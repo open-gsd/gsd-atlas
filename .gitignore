@@ -7,3 +7,4 @@ coverage/
 .memdb/
 .planning/milestone.lock
 .planning/state.json
+.DS_Store
