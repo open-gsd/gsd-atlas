@@ -31,3 +31,14 @@ Live code indexing and platform SDK facts were first drafted as a gsd‑graph fe
 ## Alternatives considered
 - **Extend gsd‑graph:** rejected; too many frozen decisions overridden, and docs‑graph users would carry the code engine's footprint.
 - **Shared library package for both:** deferred; copy first, extract a shared package only if drift becomes costly.
+
+## Amendment 2026-11-15: Positioning as the code-fact producer layer
+
+Sources: [atlas-vs-omnigraph.md](../eval/atlas-vs-omnigraph.md); the registered eval verdict ([analysis.md](../eval/analysis.md)); [gate-redefinition-proposal.md](../eval/gate-redefinition-proposal.md) §5a.
+
+Decision 1 is refined, not rewritten; the original text stands unedited and this section governs where they differ.
+
+1. **Positioning.** gsd-atlas is positioned as the **code-fact producer layer** for coding agents and for shared agent world models: it produces compiler-precise, fresh, cited code facts (definitions, references, imports, inheritance, ADR citations) and platform-SDK facts. It is **not** positioned as a "cheaper than grep" product, and its value is not claimed on per-question token cost.
+2. **Value claim.** The value is **cited exact facts at bounded cost**, amortized over a session or a fleet, not minimized per question. This aligns with the owner decision of 2026-10-22 recorded in [gate-redefinition-proposal.md](../eval/gate-redefinition-proposal.md) §5a; that decision governs the *gate*, this point governs the *positioning*.
+3. **Export is a first-class surface.** The `bridge export` (code-to-decision links) and the Phase 9 SCIP import are the means by which gsd-atlas's facts enter a shared world model. Decision 2 (sibling of the docs graph; never writes its store) is unchanged: gsd-atlas **exports** facts it derives; it does not become the world model.
+4. **The memory half is a separate decision.** Whether gsd-atlas also provides the writable, branch-coordinated *memory* half (authored knowledge, a branch per agent) is **open** and out of scope for this amendment. It may be satisfied by adopting an external world model (e.g. Omnigraph) or by a later record; it is not assumed here.

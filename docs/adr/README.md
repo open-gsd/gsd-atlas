@@ -95,6 +95,9 @@ Dated amendment sections appended to Accepted ADRs, one line per amendment. The 
 - Amendment 2026-10-18: command-runner - Compiler worker built-in and exact-argv approvals
 - Amendment 2026-10-18: trust-boundaries - Per-command approvals, MCP origin and compiler trust
 - Amendment 2026-10-18: language-modules - TypeScript project model, adapter ids and manifest version 2
+- Amendment 2026-11-15: product-boundary - Positioning as the code-fact producer layer (atlas-vs-omnigraph.md P1)
+- Amendment 2026-11-15: mcp-contract - Value claim is cited exact facts at bounded cost (gate-redefinition §5a)
+- Amendment 2026-11-15: value-dashboard - Premise is cited exact facts at bounded cost (gate-redefinition §5a)
 
 ## Before M4 (not needed for the MVP)
 - **SDK facts and providers** (A10, A29–A31): local‑only SDK facts, provider order, language levels, TypeScript 6/7 adapters.
