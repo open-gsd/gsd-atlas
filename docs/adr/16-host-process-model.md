@@ -1,6 +1,6 @@
 # ADR: Host process model — one host per user, repos as tenants
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#16](https://github.com/open-gsd/gsd-atlas/issues/16)
 - **Ratified:** 2026-10-18
 - **DESIGN.md:** A22–A28, A39–A43, A46, A49
@@ -55,3 +55,7 @@ Developers run several repos at once, each with its own sessions, and agent tool
 - **MCP server per agent (stdio):** memory grows linearly with agents.
 - **One host for all versions:** forces lockstep upgrades across every repo.
 - **Random port per start:** static hook settings can't find it.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

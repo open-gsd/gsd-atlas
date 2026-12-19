@@ -1,6 +1,6 @@
 # ADR: Query and Policy modules
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#12](https://github.com/open-gsd/gsd-atlas/issues/12)
 - **Ratified:** 2026-10-16
 - **DESIGN.md:** A11, A12, A26, A32, A33, A34, A35, A36, A37, A44, A51, A58
@@ -73,3 +73,7 @@ Decision 1 lists `explain` among the tool kinds a request can name, and decision
 3. **Handles stay opaque.** Query passes a handle to the reader unchanged and never parses it. A malformed, unknown or stale handle becomes a fixed-text error diagnostic in the envelope, not an exception, and the text does not echo the handle.
 4. **`answer_id` is stamped by the Host, not by Query.** Every envelope may carry an `answer_id` (a random identifier with no content). Query returns the envelope without one. The Host, which sits between the adapters and Query and is the one place every answer passes through, adds it after the answer exists and records the answer in its bounded per-tenant record. Query therefore stays free of identity, clock and file concerns, and the CLI and the MCP tool, which both call the Host, return the same JSON apart from this field. Policy is unaffected: it still never calls Query (decision 8).
 5. **Fencing applies.** Repository text in an explanation appears only inside `untrusted_text` (decision 2); the rest is fact data and fixed sentences.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

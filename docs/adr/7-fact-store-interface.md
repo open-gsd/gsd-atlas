@@ -1,6 +1,6 @@
 # ADR: Fact Store module and its interface
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#7](https://github.com/open-gsd/gsd-atlas/issues/7)
 - **Ratified:** 2026-10-15
 - **DESIGN.md:** A2, A3, A5, A17, A20, A21, A26, A45, A46
@@ -101,3 +101,7 @@ The compiler-precise tier needs the injected resolver to know more than a Phase 
 8. **Negative markers and relation markers.** The store records "asked, no edge" per site and "asked" per file for relations, as derived data under the fact-model amendment of the same date. Both are discarded with the snapshot or when the context changes.
 9. **`SourceTree.listDirectory` (G6 and ADR citations).** Source Tree gains a confined directory listing used to find the ADR directory's files: regular files only, no links followed, a bounded number of names, unsafe names skipped. File contents are never read through it. It is a Source Tree method, not a store method.
 10. **Schema version bump (G8, Pitfall 11).** Stored local facts change shape (citations) and derived tables are added, so the store's schema version moves from 1 to 2 in this phase. A store written by the Phase 2 build is derived data: this build does not open it for reading. Every repo-scoped request other than `build` answers `not_indexed` and names `gsd-atlas build`, which recreates the store ([13-mcp-contract](13-mcp-contract.md), amendment 2026-10-17). A Phase 2 development store therefore needs one rebuild; nothing is migrated and no data is lost that source and git cannot restore. `SchemaTooNew` for a newer store is unchanged.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

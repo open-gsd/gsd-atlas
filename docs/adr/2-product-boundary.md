@@ -1,6 +1,6 @@
 # ADR: gsd‑atlas product boundary
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#2](https://github.com/open-gsd/gsd-atlas/issues/2)
 - **Ratified:** 2026-10-15
 - **DESIGN.md:** A1, A13, A14, A16
@@ -42,3 +42,7 @@ Decision 1 is refined, not rewritten; the original text stands unedited and this
 2. **Value claim.** The value is **cited exact facts at bounded cost**, amortized over a session or a fleet, not minimized per question. This aligns with the owner decision of 2026-10-22 recorded in [gate-redefinition-proposal.md](../eval/gate-redefinition-proposal.md) §5a; that decision governs the *gate*, this point governs the *positioning*.
 3. **Export is a first-class surface.** The `bridge export` (code-to-decision links) and the Phase 9 SCIP import are the means by which gsd-atlas's facts enter a shared world model. Decision 2 (sibling of the docs graph; never writes its store) is unchanged: gsd-atlas **exports** facts it derives; it does not become the world model.
 4. **The memory half is a separate decision.** Whether gsd-atlas also provides the writable, branch-coordinated *memory* half (authored knowledge, a branch per agent) is **open** and out of scope for this amendment. It may be satisfied by adopting an external world model (e.g. Omnigraph) or by a later record; it is not assumed here.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

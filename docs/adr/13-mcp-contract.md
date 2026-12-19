@@ -1,6 +1,6 @@
 # ADR: MCP tool contract and CLI parity
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#13](https://github.com/open-gsd/gsd-atlas/issues/13)
 - **Ratified:** 2026-10-16
 - **DESIGN.md:** A11, A12, A26, A32, A44, A51
@@ -110,3 +110,7 @@ Point 2 of the amendment above says that explaining a recorded answer by its `an
 Sources: [gate-redefinition-proposal.md](../eval/gate-redefinition-proposal.md) §5a (owner decision 2026-10-22); [atlas-vs-omnigraph.md](../eval/atlas-vs-omnigraph.md); the registered eval verdict ([analysis.md](../eval/analysis.md)).
 
 The Context's premise that "gsd-atlas has to be cheaper than grep and file reading" is superseded as the *claim*. The registered eval (H2 tokens, H3 citations) did not meet a cheaper-than-grep gate, and the owner redefined the 1.0 claim on 2026-10-22 to **cited exact facts at bounded cost**: tokens are reported, not a goal. The original Context stands unedited; where it differs from this section on the *claim*, this section governs. The token-budget mechanics of decision 3 (`budget_tokens`, cut-to-fit, the server-side output ceiling) are unchanged and remain part of the contract: they bound a single answer's size. What changes is what the product claims to be worth — exact, cited, current facts at a bounded cost, not the cheaper path.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

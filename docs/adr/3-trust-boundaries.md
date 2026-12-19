@@ -1,6 +1,6 @@
 # ADR: Trust boundaries
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#3](https://github.com/open-gsd/gsd-atlas/issues/3)
 - **Ratified:** 2026-10-15
 - **DESIGN.md:** A9, A16, A27, A44
@@ -82,3 +82,7 @@ The decisions above and the earlier amendments stand unedited; where this sectio
 2. **It is untrusted data.** Before git is told to read any `.atlasignore`, Source Tree reads every one the listings name through the confined reader. Each must be a regular file inside the worktree (a link is never followed, and a link or submodule mode in the index, or a directory of that name, is refused), the files together must hold at most 64 KiB (the approved cap of every repository-supplied file), and the text must be valid UTF-8 without a NUL byte. If any one fails, `.atlasignore` is unusable for the whole worktree in that call, because git cannot skip one file of a per-directory set: git is not told to read it, the listing still succeeds, and one fixed warning, `atlasignore_unusable`, with no path in it is reported. A failure or timeout of the second-stage listing is handled the same way: the first stage's list stands, with the same warning.
 3. **The only git surface added.** Three `ls-files` tokens and one value rule, recorded in the command-runner amendment of the same date. The built-in patterns are constants of the program; no text from a repository or from a watcher becomes an argument. The cases run against the installed git on every operating system of the CI matrix, and a hostile-repository test feeds option-looking lines through both ignore files and asserts that every recorded argument is a constant.
 4. **Residual risks, accepted.** (a) A repository author can hide files from the index with a hostile `.atlasignore`, which can mislead an agent that trusts the index. Shrink-only is the accepted trade; the numbers are visible in `status` and in the build note, as counts with no names. (b) A gitignored, untracked `.atlasignore` is never listed, so it is not vetted, yet git reads it once the flag is sent because another one was listed. A cloned repository cannot carry such a file; git itself refuses a pattern file over 100 MiB (verified on git 2.54.0: it prints a warning and applies nothing) and does not follow a link. (c) A pathological pattern list can slow git until its timeout, which falls back to ignoring the file.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

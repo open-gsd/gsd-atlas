@@ -1,6 +1,6 @@
 # ADR: Fact model, provenance and identity
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#6](https://github.com/open-gsd/gsd-atlas/issues/6)
 - **Ratified:** 2026-10-15
 - **DESIGN.md:** A2, A8, A19, A45
@@ -52,3 +52,7 @@ Phase 3 puts five predicates of the fixed vocabulary (decision 2) to work for th
 5. **`extends`, `implements` and `overrides` from the precise tier (OQ1, confirmed).** These are symbol-to-symbol relations, and `overrides` has no reference site at all, so they cannot ride on resolved edges. A precise resolver may offer an optional `relations` method. Its results are derived data, held in a table named `resolved_relations` keyed like resolved edges by overlay snapshot and resolution context, with a per-file marker that the file was asked. They are read through `Reader.relations` ([7-fact-store-interface](7-fact-store-interface.md), amendment of the same date). Per decision 4 a compiler-resolved relation is `EXTRACTED`. A resolver without the method yields no relations and no degraded code, so the Phase 2 contract is unchanged. A relation is kept only when both endpoints map to exactly one grammar symbol under the identity rule of decision 6; otherwise it is dropped and counted, never guessed. If OQ1 had been overturned this point would state the alternative; it was not.
 6. **Negative resolved-edge marker.** When a resolver is asked about a reference site and finds no edge, that negative answer is itself recorded: a derived row keyed by overlay snapshot, resolution context and site, with no target. Without it a site that has no project definition (a local alias binding, a library symbol) would be asked again on every read. The marker is not a fact, has no provenance of its own and is never shown as an edge; it is discarded with the snapshot or when the context changes, and it lets `explain` tell "asked, no edge" from "never asked".
 7. **Compiler identity joins the resolution context (decision 1).** The context id already hashes the module's config files and lockfile. For a module with a compiler it also names the compiler, as version and whether it is the project's own copy or the bundled one, so edges computed by one compiler never serve a question asked under another.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

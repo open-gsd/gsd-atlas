@@ -1,6 +1,6 @@
 # ADR: Languages are modules (data, not code)
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#5](https://github.com/open-gsd/gsd-atlas/issues/5)
 - **Ratified:** 2026-10-15
 - **DESIGN.md:** A6, A7, A9, A25, A47, A48
@@ -128,3 +128,7 @@ Decision 7 says what counts as source: `git ls-files` plus untracked, non-ignore
 6. **Counts and notes.** The Reconcile that builds the overlay counts what was left out and reports it as numbers in `status` and `atlas_status` (`excluded.byDefaults`, `excluded.byAtlasignore`; null before a Reconcile recorded them) and in the build result as two pathless info notes, `index_excluded_by_defaults` and `index_excluded_by_atlasignore`, each only when its count is above zero. The warning `atlasignore_unusable` is the third. The counts add no health reason and no degraded code, and no note carries a path, a pattern or repository text. A file that both rules would remove is counted under the defaults.
 7. **The config note.** Point 4 of the amendment of 2026-10-18 lets a repository carry `.gsd-atlas/config.json` for non-privileged settings, with one key. The exclusions are not a key of that file: by the owner's decision they are a separate file in git syntax, repo-level only, with no user-level file in this change.
 8. **What does not change.** What a module claims, how the TypeScript adapter resolves from `node_modules`, and history reads (`listTree` and `readMany` of a commit use `git ls-tree`, which cannot apply exclude patterns, and stay bounded by the existing history file cap). Applying the defaults to history reads is a follow-up.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
