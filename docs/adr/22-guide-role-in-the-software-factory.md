@@ -1,0 +1,24 @@
+# ADR: Atlas is the guide in a three-role software factory
+
+- **Status:** Proposed (draft, 2026-12-19). Atlas is alpha; this record and the records it touches are open proposals.
+- **Issue:** [#22](https://github.com/open-gsd/gsd-atlas/issues/22)
+- **Touches:** [2-product-boundary](2-product-boundary.md), [12-query-and-policy](12-query-and-policy.md), [13-mcp-contract](13-mcp-contract.md), `docs/AGENT-INTEGRATION.md` (R0 to R4)
+- **Checked against:** `main` at 7147e43
+
+## Context
+
+The owner (@trek-e, 2026-12-18 and 2026-12-19) describes an autonomous software factory with three roles that develop in parallel: a **builder**, which takes the best concepts of Sandcastle, GSD Core and GSD Path and runs each build in its own container; a **guide**, which is gsd-atlas; and a **maintainer**, which is Warden of the Gate. In his words, "atlas is the guide and adr/prd/rules enforcer", and "Core and atlas work in tandem with warden not developed by warden". Atlas has no model, so it cannot read prose and judge code against it; it enforces what can be checked deterministically.
+
+## Decision
+
+1. **Atlas is the guide.** In the builder's session it supplies the brief (R0), the edit gate on protected rules and checked decisions (R2), checks after each edit (R3) and the done gate on open violations (R4), as `AGENT-INTEGRATION.md` describes today.
+2. **Atlas answers the maintainer.** For triage and review, Warden asks Atlas where symbols live, who calls them, which decisions and governed rules cover the changed code, and for per-rule results (`check --governed`). The answer is the existing envelope; no new trust is granted.
+3. **Tandem, never pinned.** Atlas, Warden and the builder develop in parallel. None pins another's version; each run records the versions it used.
+4. **Requirements reach Atlas as checks.** A PRD's acceptance criteria become frozen acceptance tests run by the maintainer; its structural requirements become governed rules that Atlas checks.
+5. **Candidate rules arrive as proposals.** Rules proposed by the maintainer's retro or its optional dreaming loop arrive as draft governed rules and take effect only when a person promotes them.
+6. **Solo and enterprise.** Everything here runs on one machine with local models and local embedding models (an NVIDIA gaming card or an Apple M-series Mac), and also in enterprise setups. Atlas itself needs no hosted service.
+
+## Consequences
+
+- No change to Atlas's code until the governed-rules work lands; this record names the role the code must serve.
+- Languages beyond TypeScript and Swift, and how strictly Atlas enforces outside them, stay open.
