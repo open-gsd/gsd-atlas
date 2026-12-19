@@ -31,6 +31,14 @@ These decisions shape the MVP's code and data, and are expensive to reverse once
 | [14-value-dashboard](14-value-dashboard.md) | Local dashboard: separate Metrics module and database; every figure labeled measured/estimated/A/B; no single score; no telemetry | A16, A18, A32, A36, A50, A52, A63 | Accepted |
 | [3-trust-boundaries](3-trust-boundaries.md) | Permissions only from user config; built‑in providers on by default; endpoint security; untrusted text fenced | A9, A16, A27, A44 | Accepted |
 
+## Proposed records
+Records written after the MVP gate and still under review. Nothing in them is accepted; the maintainer decides on each through its issue.
+
+| ADR | Decision | Status |
+|-----|----------|--------|
+| [22-guide-role-in-the-software-factory](22-guide-role-in-the-software-factory.md) | Atlas is the guide in a three-role software factory, in tandem with a builder and Warden of the Gate, never pinned | Proposed |
+| [23-governed-rules-as-okf-concepts](23-governed-rules-as-okf-concepts.md) | Governed rules and decisions are Open Knowledge Format concepts; only human-verified stable rules are enforced | Proposed |
+
 ## Ratification log
 Phase 1 ratification (FND-09): one issue per ADR in open-gsd/gsd-atlas, each file renamed to `<issue#>-<slug>.md` and moved from Proposed to Accepted. Every issue in the log is closed: the issues of the earlier records and of the last two were closed as completed on 2026-10-18, after the pull request that numbered the last two.
 
