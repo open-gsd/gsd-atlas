@@ -32,7 +32,7 @@ These decisions shape the MVP's code and data, and are expensive to reverse once
 | [3-trust-boundaries](3-trust-boundaries.md) | Permissions only from user config; built‑in providers on by default; endpoint security; untrusted text fenced | A9, A16, A27, A44 | Accepted |
 
 ## Proposed records
-Records written after the MVP gate and still under review. They are drafts: nothing in them is accepted, and their issues stay open until the owner decides.
+Records written after the MVP gate and still under review. Nothing in them is accepted; the maintainer decides on each through its issue.
 
 | ADR | Decision | Status |
 |-----|----------|--------|

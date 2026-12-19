@@ -67,6 +67,13 @@ function rmTree(dir: string): void {
 // whether the pass has run, so tests that need the pre-pass state rebuild it on a temporary copy.
 const KNOWN_AT_GATE: readonly string[] = ['host-process-model', 'user-controlled-diagnostics'];
 
+// Records proposed after the MVP gate (Atlas is alpha; maintainer, 2026-12-19). Each is numbered after its proposal
+// issue, carries status Proposed and is listed under "Proposed records" in the README, never in the Ratification log.
+const PROPOSED_AFTER_GATE: Readonly<Record<string, number>> = {
+  'guide-role-in-the-software-factory': 22,
+  'governed-rules-as-okf-concepts': 23,
+};
+
 const SCHEDULE_PHASE: Readonly<Record<string, string>> = {
   'user-controlled-diagnostics': 'Phase 3',
   'host-process-model': 'Phase 4',
@@ -1026,18 +1033,33 @@ describe('Phase 1 ADR set (integration over the real docs/adr)', () => {
   }
 
   it('docs/adr holds exactly the known records and no unknown file', () => {
-    const known = new Set<string>([...RATIFIED, ...KNOWN_AT_GATE]);
+    const known = new Set<string>([...RATIFIED, ...KNOWN_AT_GATE, ...Object.keys(PROPOSED_AFTER_GATE)]);
     const names = fs.readdirSync(ADR_DIR).filter((n) => n !== 'README.md');
     assert.equal(names.length, known.size, `unexpected files: ${names.join(', ')}`);
     for (const name of names) {
       const slug = /^(?:draft|\d+)-([a-z0-9-]+)\.md$/.exec(name)?.[1];
       assert.ok(slug !== undefined && known.has(slug), `${name} is not a known record`);
     }
-    assert.equal(names.filter((n) => /^\d+-/.test(n)).length, numberedKnown.length);
+    assert.equal(names.filter((n) => /^\d+-/.test(n)).length, numberedKnown.length + Object.keys(PROPOSED_AFTER_GATE).length);
     assert.equal(names.filter((n) => n.startsWith('draft-')).length, gateDrafts.length);
     assert.deepEqual(mvpGateSlugs(ADR_DIR), [...gateDrafts].sort());
     assert.deepEqual(unnumberedAdrFiles(ADR_DIR), gateDrafts.map((s) => `draft-${s}.md`).sort());
   });
+
+  for (const [slug, issue] of Object.entries(PROPOSED_AFTER_GATE)) {
+    it(`${slug} is a Proposed record numbered after issue #${issue} and listed under Proposed records`, () => {
+      const file = `${issue}-${slug}.md`;
+      assert.equal(findAdrFile(ADR_DIR, slug), file);
+      const body = fs.readFileSync(path.join(ADR_DIR, file), 'utf8');
+      assert.match(body, /^- \*\*Status:\*\* Proposed\b/m);
+      assert.ok(body.includes(`- **Issue:** [#${issue}](${REPO_URL}/issues/${issue})`), `${file}: the Issue line does not name #${issue}`);
+      const proposed = (readme.split(/^## Proposed records$/m)[1] ?? '').split(/^## /m)[0] ?? '';
+      const row = proposed.split('\n').find((l) => l.includes(`](${file})`));
+      assert.ok(row?.trimEnd().endsWith('| Proposed |'), `README has no Proposed row for ${file}`);
+      const afterLog = readme.split(/^## Ratification log$/m)[1] ?? '';
+      assert.equal(afterLog.includes(`| ${slug} |`), false, `${slug} must not appear in the Ratification log`);
+    });
+  }
 
   it('README has a Ratification log row per numbered ADR and a schedule row per remaining draft', () => {
     assert.match(readme, /^## Ratification log$/m);
@@ -1613,7 +1635,7 @@ describe('every decision record is numbered and Accepted (SKL-03)', () => {
       assert.ok(row?.trimEnd().endsWith('| Accepted |'), `README row for ${slug} is not Accepted`);
       assert.ok(logBlock.includes(`| ${slug} |`), `the Ratification log has no row for ${slug}`);
     }
-    assert.equal(readme.split('\n').filter((l) => /\|\s*Proposed\s*\|\s*$/.test(l)).length, 0);
+    assert.equal(readme.split('\n').filter((l) => /\|\s*Proposed\s*\|\s*$/.test(l)).length, Object.keys(PROPOSED_AFTER_GATE).length);
   });
 
   it('README states no unratified record', () => {
