@@ -1,6 +1,6 @@
 # ADR: Local value dashboard and honest metrics
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#14](https://github.com/open-gsd/gsd-atlas/issues/14)
 - **Ratified:** 2026-10-16
 - **DESIGN.md:** A16, A18, A32, A36, A50, A52, A63
@@ -85,3 +85,7 @@ Phase 3 lets a user rate an answer, and the headline panel "index health and ans
 Sources: [gate-redefinition-proposal.md](../eval/gate-redefinition-proposal.md) §5a (owner decision 2026-10-22); [atlas-vs-omnigraph.md](../eval/atlas-vs-omnigraph.md); the registered eval verdict ([analysis.md](../eval/analysis.md)).
 
 The Context's premise "A32 says atlas must be the cheaper path" is superseded: A32 now reads *cited exact facts at bounded cost* (amended the same date in `DESIGN.md`). The dashboard's job is unchanged in kind — show, with honest labels, what atlas delivers and costs — but the *headline* shifts from "is atlas cheaper" to "does atlas deliver exact, cited, current facts at a bounded cost." The honesty rules (decision 7), the counterfactual methods (decision 9) and the agent-invisibility rule (decision 10) all stand; they fit the new claim better than the old one. The headline panels (decision 8) should lead with correctness and citation rate (the claim), with cost shown as a bound, not the headline. The original Context stands unedited; where it differs from this section on the *premise*, this section governs.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

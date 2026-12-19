@@ -1,6 +1,6 @@
 # ADR: User‑controlled diagnostics, ratings and defect forensics
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#15](https://github.com/open-gsd/gsd-atlas/issues/15)
 - **Ratified:** 2026-10-18
 - **DESIGN.md:** A16, A52
@@ -46,3 +46,7 @@ gsd‑atlas is privacy‑first: no network and no telemetry by default. That lea
 - **Opt‑in telemetry to a hosted endpoint:** needs a server and trust in it; consent is all‑or‑nothing.
 - **Free‑form bug reports only:** no consistent data to aggregate; no way to check budgets across machines.
 - **Thumbs up/down only:** loses the most useful signal, "it worked but wasn't better" (↔).
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

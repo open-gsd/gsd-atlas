@@ -1,6 +1,6 @@
 # ADR: Worktree overlays, retirement and history from git
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#11](https://github.com/open-gsd/gsd-atlas/issues/11)
 - **Ratified:** 2026-10-16
 - **DESIGN.md:** A5, A20, A21, A43
@@ -78,3 +78,7 @@ The first gap-closure round found that the idle loop never reclaimed the space o
 4. **Leadership means the store can write (refines amendment 2026-10-16, point 4).** A follower that wins the lease reports leadership only after its recovery has left a store it can write to. If recovery fails, it gives the lease back, restores its read connections, or closes the store when it cannot, and tries again on its jittered timer. When the rebuild of `check` fails, `check` resolves `ok: false` with a final `rebuild failed:` line. A leader or follower whose database connections could not be restored after a failed replacement is closed and releases the lease (a leader is told `onLeaseChange(false)`); callers see `store_unavailable`.
 5. **Lease messages (refines amendment 2026-10-16, point 5).** `lease_held`, and `not_indexed` for a worktree of an indexed repository, name the process that holds the writer lease (its process id and version, from `lease.json`; never a path). Until the Phase 4 host lets the CLI hand a build to the leader, the only way to build while another process leads is to end that process, so the message says to end the agent session, run `gsd-atlas build` in a terminal, and start the agent again. The error codes and exit code 3 are unchanged.
 6. **Unchanged.** The 200 ms slice, the 15-minute Collect, the 10-minute Reconcile, the lease file and the leader/follower roles. The Compact row and the longest-pause budget in `docs/DESIGN.md` keep their numbers and point here.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

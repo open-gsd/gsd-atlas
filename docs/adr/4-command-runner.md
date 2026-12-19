@@ -1,6 +1,6 @@
 # ADR: One CommandRunner for every child process
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#4](https://github.com/open-gsd/gsd-atlas/issues/4)
 - **Ratified:** 2026-10-15
 - **DESIGN.md:** A9, A44, A54
@@ -114,3 +114,7 @@ The index now leaves out built-in tooling and build-output paths and the files a
 3. **Why each is needed.** `--exclude <pattern>` carries the built-in defaults as constants: it prunes untracked directories without walking them (verified on git 2.54.0 with an unreadable directory that produced no warning) and ranks above every ignore file, so a negation in `.gitignore` or `.atlasignore` cannot undo it. `--cached --ignored` with the same patterns is the only way to list the tracked paths a pattern matches, so that they can be dropped, and it starts no walk of the work tree. `--exclude-per-directory=.atlasignore` makes git itself evaluate the repository's `.atlasignore` files for tracked and untracked paths. It replaces `--exclude-standard` rather than adding to it (the later of the two wins, in both orders), so Source Tree runs the listings that apply `.gitignore` and the ones that apply `.atlasignore` apart and intersects them in process. It sends the flag only after every listed `.atlasignore` passed the vetting described in the trust-boundaries amendment of the same date.
 4. **The shapes Source Tree sends, all without a pathspec and with nothing on stdin.** A snapshot: `-z -s`; `-z --others --exclude-standard` with all defaults; `-z --cached --ignored` with the tracked defaults; `-z --others --exclude-standard` alone (only to count what the defaults removed). The ignore check: `-z --cached --others --exclude-standard` with all defaults, and the same tracked-defaults listing. With a usable `.atlasignore`, two more listings per call: `-z --others` (or `-z --cached --others`) and `-z --cached --ignored`, each with `--exclude-per-directory=.atlasignore` and the defaults, and without `--exclude-standard`.
 5. **Tested against the installed git, as the amendment of 2026-10-17 requires.** `git-allowlist.test.ts` runs every shape above through the production runner in a temporary repository, on every operating system of the CI matrix; an option git does not know fails there with exit 129. The cost is recorded in `261021-re7-MEASUREMENTS.md`: the tracked-defaults listing costs about half a second on a 68,000-path tree and 19 ms on a 4,000-path one, and the time does not depend on how many directory patterns it carries.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

@@ -1,6 +1,6 @@
 # ADR: Tenant composition, Source Tree, Indexer and Governor
 
-- **Status:** Accepted
+- **Status:** Proposed (was Accepted until 2026-12-19; see the amendment at the end)
 - **Issue:** [#9](https://github.com/open-gsd/gsd-atlas/issues/9)
 - **Ratified:** 2026-10-15
 - **DESIGN.md:** A4, A5, A19, A20, A21, A22, A24, A25, A26, A28, A40, A43, A47, A49, A59–A62
@@ -74,3 +74,7 @@ Hosted Windows freshness figures were the debounce plus a number of sequential g
 2. **`pathAttributes(worktree, paths)` (refines decision 1, `sourceSet` rules).** One `check-attr` run over the paths that `hashPaths` would hash (the same vetting, so a deleted path starts no git), with an entry for every path asked, and `SourceSetOptions.attributes` lets `sourceSet` use that map instead of asking again (a path the map lacks is still asked for, so the result never depends on the map). `prepare` starts `pathAttributes` before it awaits `hashPaths`, so `config` and `check-attr` run together and `hash-object` follows. Errors surface in the old order: a failure of the filter enumeration is reported at once and the attribute query is abandoned with its rejection handled; an attribute failure is reported only when something was hashed.
 3. **The filter list is still enumerated on every hash and never cached.** The order "enumerate filters, then hash" is unchanged, so a driver added between two batches is neutralised in the second.
 4. **Counts.** An edit of a file the filter already knows costs 3 git starts in 2 sequential stages (was 3 in 3), and a new file 4 in 3 (was 7 in 7). The listing is O(tree) per batch of new files with no hashing; its hosted Windows cost is measured by the trace of plan 02-46, not claimed here. No bound, debounce, timeout or other constant changed.
+
+## Amendment 2026-12-19: status is Proposed
+
+Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
