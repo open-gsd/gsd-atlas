@@ -67,6 +67,11 @@ function rmTree(dir: string): void {
 // whether the pass has run, so tests that need the pre-pass state rebuild it on a temporary copy.
 const KNOWN_AT_GATE: readonly string[] = ['host-process-model', 'user-controlled-diagnostics'];
 
+// Atlas is alpha (maintainer, 2026-12-18 and 2026-12-19): every record that was ratified is now Proposed. Its status
+// line says so, a dated amendment at the end records why, and the Ratification log is kept as history.
+const RELABELED_STATUS = /^- \*\*Status:\*\* Proposed \(was Accepted until 2026-12-19; see the amendment at the end\)$/m;
+const RELABEL_AMENDMENT = '## Amendment 2026-12-19: status is Proposed';
+
 // Records proposed after the MVP gate (Atlas is alpha; maintainer, 2026-12-19). Each is numbered after its proposal
 // issue, carries status Proposed and is listed under "Proposed records" in the README, never in the Ratification log.
 const PROPOSED_AFTER_GATE: Readonly<Record<string, number>> = {
@@ -975,7 +980,7 @@ describe('Phase 1 ADR set (integration over the real docs/adr)', () => {
   const readme = fs.readFileSync(path.join(ADR_DIR, 'README.md'), 'utf8');
 
   for (const slug of RATIFIED) {
-    it(`${slug} is ratified: renamed, Accepted, Issue line matches the file prefix`, () => {
+    it(`${slug} is ratified and now Proposed: renamed, Issue line matches the file prefix`, () => {
       const file = findAdrFile(ADR_DIR, slug);
       assert.ok(file, `no ADR file found for ${slug}`);
       const m = /^(\d+)-/.exec(file);
@@ -984,14 +989,14 @@ describe('Phase 1 ADR set (integration over the real docs/adr)', () => {
       assert.equal(fs.existsSync(path.join(ADR_DIR, `draft-${slug}.md`)), false);
 
       const body = fs.readFileSync(path.join(ADR_DIR, file), 'utf8');
-      assert.match(body, /^- \*\*Status:\*\* Accepted$/m);
+      assert.match(body, RELABELED_STATUS);
       assert.ok(body.includes(`- **Issue:** [#${n}](${REPO_URL}/issues/${n})`));
       assert.match(body, /^- \*\*Ratified:\*\* \d{4}-\d{2}-\d{2}$/m);
 
       assert.ok(readme.includes(`](${file})`), `README does not link ${file}`);
       assert.equal(readme.includes(`draft-${slug}`), false);
       const row = readme.split('\n').find((l) => l.includes(`](${file})`));
-      assert.ok(row?.trimEnd().endsWith('| Accepted |'), `README row for ${slug} is not Accepted`);
+      assert.ok(row?.trimEnd().endsWith('| Proposed |'), `README row for ${slug} is not Proposed`);
 
       const planningProject = path.join(ROOT, '.planning', 'PROJECT.md');
       if (fs.existsSync(planningProject)) {
@@ -1007,7 +1012,7 @@ describe('Phase 1 ADR set (integration over the real docs/adr)', () => {
   const numberedKnown = [...RATIFIED, ...gateNumbered];
 
   for (const slug of KNOWN_AT_GATE) {
-    it(`${slug} is a Proposed draft with a schedule row, or numbered and Accepted with a log row`, () => {
+    it(`${slug} is a Proposed draft with a schedule row, or numbered with a log row and now Proposed`, () => {
       const file = findAdrFile(ADR_DIR, slug);
       assert.ok(file, `no ADR file found for ${slug}`);
       const body = fs.readFileSync(path.join(ADR_DIR, file), 'utf8');
@@ -1023,10 +1028,10 @@ describe('Phase 1 ADR set (integration over the real docs/adr)', () => {
       } else {
         const n = /^(\d+)-/.exec(file)?.[1];
         assert.ok(n, `${file} is not named <issue#>-${slug}.md`);
-        assert.match(body, /^- \*\*Status:\*\* Accepted$/m);
+        assert.match(body, RELABELED_STATUS);
         assert.ok(body.includes(`- **Issue:** [#${n}](${REPO_URL}/issues/${n})`));
         assert.match(body, /^- \*\*Ratified:\*\* \d{4}-\d{2}-\d{2}$/m);
-        assert.ok(row.trimEnd().endsWith('| Accepted |'), `README row for ${slug} is not Accepted`);
+        assert.ok(row.trimEnd().endsWith('| Proposed |'), `README row for ${slug} is not Proposed`);
         assert.equal(readme.includes(`draft-${slug}`), false);
       }
     });
@@ -1602,7 +1607,7 @@ const DIAGNOSTICS_COMMENT_FILES: readonly string[] = [
   'src/host/diagnostics.ts',
 ];
 
-describe('every decision record is numbered and Accepted (SKL-03)', () => {
+describe('every decision record is numbered, ratified once and now Proposed (SKL-03, 2026-12-19)', () => {
   const readme = fs.readFileSync(path.join(ADR_DIR, 'README.md'), 'utf8');
 
   it('every ADR file has a number', () => {
@@ -1614,28 +1619,30 @@ describe('every decision record is numbered and Accepted (SKL-03)', () => {
     );
   });
 
-  it('every record is Accepted with an Issue line that matches its number and a Ratified date', () => {
+  it('every record is Proposed with a dated amendment, an Issue line that matches its number and a Ratified date', () => {
     for (const slug of ALL_KNOWN) {
       const file = findAdrFile(ADR_DIR, slug);
       const n = /^(\d+)-/.exec(file ?? '')?.[1];
       assert.ok(file !== null && n !== undefined, `${slug} is not a numbered file`);
       const body = fs.readFileSync(path.join(ADR_DIR, file), 'utf8');
-      assert.match(body, /^- \*\*Status:\*\* Accepted$/m, file);
+      assert.match(body, RELABELED_STATUS, file);
+      assert.ok(body.includes(RELABEL_AMENDMENT), `${file} has no dated amendment for its Proposed status`);
       assert.ok(body.includes(`- **Issue:** [#${n}](${REPO_URL}/issues/${n})`), `${file}: the Issue line does not name #${n}`);
       assert.match(body, /^- \*\*Ratified:\*\* \d{4}-\d{2}-\d{2}$/m, file);
     }
   });
 
-  it('README lists every record as Accepted and in the Ratification log', () => {
+  it('README lists every record as Proposed and in the Ratification log', () => {
     const afterLog = readme.split(/^## Ratification log$/m)[1] ?? '';
     const logBlock = afterLog.split(/^## /m)[0] ?? '';
     for (const slug of ALL_KNOWN) {
       const file = findAdrFile(ADR_DIR, slug);
       const row = readme.split('\n').find((l) => l.includes(`](${file})`) && /\| (Proposed|Accepted) \|\s*$/.test(l));
-      assert.ok(row?.trimEnd().endsWith('| Accepted |'), `README row for ${slug} is not Accepted`);
+      assert.ok(row?.trimEnd().endsWith('| Proposed |'), `README row for ${slug} is not Proposed`);
       assert.ok(logBlock.includes(`| ${slug} |`), `the Ratification log has no row for ${slug}`);
     }
-    assert.equal(readme.split('\n').filter((l) => /\|\s*Proposed\s*\|\s*$/.test(l)).length, Object.keys(PROPOSED_AFTER_GATE).length);
+    assert.equal(readme.split('\n').filter((l) => /\|\s*Proposed\s*\|\s*$/.test(l)).length, ALL_KNOWN.length + Object.keys(PROPOSED_AFTER_GATE).length);
+    assert.equal(readme.split('\n').filter((l) => /\|\s*Accepted\s*\|\s*$/.test(l)).length, 0);
   });
 
   it('README states no unratified record', () => {
