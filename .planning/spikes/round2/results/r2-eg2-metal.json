@@ -1,7 +1,7 @@
 {
  "tag": "eg2-gguf",
  "backend": "llama",
- "model": "/private/tmp/claude-501/-Users-USER-projects-gsd-atlas--claude-worktrees-embedding-models-gemma-research-707b63/62ed6f5d-2e62-40a3-af65-74c77bb0954b/scratchpad/hf-home/hub/models--ggml-org--embeddinggemma-2-GGUF/snapshots/58faf90940886df2d62be555c8765d00dac362c5/embeddinggemma-2-Q8_0.gguf",
+ "model": "/private/tmp/claude-501/-Users-trekkie-projects-gsd-atlas--claude-worktrees-embedding-models-gemma-research-707b63/62ed6f5d-2e62-40a3-af65-74c77bb0954b/scratchpad/hf-home/hub/models--ggml-org--embeddinggemma-2-GGUF/snapshots/58faf90940886df2d62be555c8765d00dac362c5/embeddinggemma-2-Q8_0.gguf",
  "dtype": null,
  "dim": 768,
  "poolSize": 9558,

@@ -86,7 +86,7 @@
 
 ## Project Constraints (from CLAUDE.md)
 
-Read from `~/projects/gsd-atlas/.claude/CLAUDE.md` and `~/.claude/CLAUDE.md`. [VERIFIED: files supplied in session context]
+Read from `/Users/trekkie/projects/gsd-atlas/.claude/CLAUDE.md` and `/Users/trekkie/.claude/CLAUDE.md`. [VERIFIED: files supplied in session context]
 
 - TypeScript, Node >= 24 (floor 24.16.0), SQLite via `node:sqlite` with `better-sqlite3` as fallback; single npm package `@opengsd/gsd-atlas`, bins `gsd-atlas` and `gsd-atlas-mcp`.
 - macOS, Linux and Windows are 1.0 platforms in every budget's CI run. Windows CI cost is a known pain point.

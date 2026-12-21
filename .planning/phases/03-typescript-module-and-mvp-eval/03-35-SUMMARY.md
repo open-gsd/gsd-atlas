@@ -52,7 +52,7 @@ Projected wall time at the registered concurrency 2: sessions plus the atlas ind
 
 ## The command that Task 3 will run (not executed here)
 
-Claude Code 2.1.302 must be the `claude` on PATH for every `node` command that runs or checks the harness (the installed 2.1.303 is refused by the scored gate): the scratch directory `.../scratchpad/claude-2.1.302-bin/` holds a `claude` symlink to `~/.local/share/claude/versions/2.1.302`. Only `node` commands are prefixed.
+Claude Code 2.1.302 must be the `claude` on PATH for every `node` command that runs or checks the harness (the installed 2.1.303 is refused by the scored gate): the scratch directory `.../scratchpad/claude-2.1.302-bin/` holds a `claude` symlink to `/Users/trekkie/.local/share/claude/versions/2.1.302`. Only `node` commands are prefixed.
 
 ```
 PATH="<scratch>/claude-2.1.302-bin:$PATH" node scripts/eval/harness.ts run --scored \
@@ -63,7 +63,7 @@ PATH="<scratch>/claude-2.1.302-bin:$PATH" node scripts/eval/harness.ts run --sco
   --prereg docs/eval/preregistration.md --stop-at-cost-usd 37.5
 ```
 
-`<scratch>` is `/private/tmp/claude-501/-Users-USER-projects-gsd-atlas/38c0b34a-c419-49e3-bc93-62fb2dc2512b/scratchpad`. The scored gate checks that `dist/` matches the registered atlas build, so the run must be started from a checkout where `npm ci --ignore-scripts && npm run build` has been run at this commit (this worktree has it).
+`<scratch>` is `/private/tmp/claude-501/-Users-trekkie-projects-gsd-atlas/38c0b34a-c419-49e3-bc93-62fb2dc2512b/scratchpad`. The scored gate checks that `dist/` matches the registered atlas build, so the run must be started from a checkout where `npm ci --ignore-scripts && npm run build` has been run at this commit (this worktree has it).
 
 ## What the verdict measures (for the analysis)
 
@@ -170,7 +170,7 @@ Tool-call rate and wall time (reported, not judged): 3.75 tool calls per atlas s
 
 **Hook-isolation re-check (the Memtrace-first guard and `GSD_MEMTRACE_GUARD_OFF`).** Over all 450 raw streams (450 files, one per attempt): `codegraph` 0 files, `memtrace` 0, `MEMTRACE-FIRST` 0, `GSD_MEMTRACE` 0, `"subtype":"hook` 0, `hook_started` or `hook_response` 0. The system events present are `init` (450), `thinking_tokens` (608) and `permission_denied` (21: 5 atlas, 16 grep, shell commands refused because a variable could not be checked; no session failed because of one). The ten streams containing the string `PreToolUse` contain it only in repository source text printed by a tool (a function name or a documentation path in gsd-core), never as an event. The scored sessions therefore ran without the user's hooks, with or without the environment variable.
 
-**Committed files.** `docs/eval/analysis.md` (the registered report), `docs/eval/diagnosis.md`, and `docs/eval/results/results.jsonl` (450 rows), `sessions.meta.jsonl` (456 lines: 450 session records, 4 run starts, 2 cost stops) and `attempts.jsonl` (450). The meta and attempts files had the scratch and temporary directory paths replaced by `<scratch>` and `<tmp>` (as in the pilot files); the rows are byte-identical to the run directory's. Checked before commit: no home directory path, no `/private` path and no mention of the word that names raw session text in any of the three files; no field of any row holds an answer text. **Raw results location (not committed):** `/private/tmp/claude-501/-Users-USER-projects-gsd-atlas/38c0b34a-c419-49e3-bc93-62fb2dc2512b/scratchpad/run` (`results.jsonl`, `attempts.jsonl`, `sessions.meta.jsonl`, `streams/` with 450 raw streams); the registered analysis recomputes from the committed rows alone.
+**Committed files.** `docs/eval/analysis.md` (the registered report), `docs/eval/diagnosis.md`, and `docs/eval/results/results.jsonl` (450 rows), `sessions.meta.jsonl` (456 lines: 450 session records, 4 run starts, 2 cost stops) and `attempts.jsonl` (450). The meta and attempts files had the scratch and temporary directory paths replaced by `<scratch>` and `<tmp>` (as in the pilot files); the rows are byte-identical to the run directory's. Checked before commit: no home directory path, no `/private` path and no mention of the word that names raw session text in any of the three files; no field of any row holds an answer text. **Raw results location (not committed):** `/private/tmp/claude-501/-Users-trekkie-projects-gsd-atlas/38c0b34a-c419-49e3-bc93-62fb2dc2512b/scratchpad/run` (`results.jsonl`, `attempts.jsonl`, `sessions.meta.jsonl`, `streams/` with 450 raw streams); the registered analysis recomputes from the committed rows alone.
 
 **Prohibitions kept.** No registered file was changed (`verify-prereg: ok` before the run and after the analysis; `git status` showed only the new result files and reports), no parameter, question, skill or flag was changed, no cell was rerun, no failed session existed to drop, and the verdict is the one `analyze.ts` printed. ROADMAP.md, STATE.md and REQUIREMENTS.md were not edited by this executor (the orchestrator owns them).
 

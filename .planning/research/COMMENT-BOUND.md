@@ -126,6 +126,6 @@ Store growth under a hostile repo (`tools/mkrepo.mjs`, 3,000 files, each with a 
 
 ## Where research notes live in this repo
 
-- Project-level topic notes: `~/projects/gsd-atlas/.planning/research/*.md` (UPPER-KEBAB names: `STACK.md`, `PITFALLS.md`, `MCP-HOST-CONFIGS.md`, `MCP-HOST-LIVE-CHECK.md`; committed as `docs(02): add MCP host config research note`).
-- Phase research: `~/projects/gsd-atlas/.planning/phases/03-typescript-module-and-mvp-eval/03-RESEARCH.md` (one per phase; constants in `03-CONSTANTS.md`, same dir).
-- Suggested placement: `~/projects/gsd-atlas/.planning/research/COMMENT-BOUND.md`. `docs/` holds product docs (DESIGN, DESIGN-REVIEW, ADRs, `docs/eval`), not research notes.
+- Project-level topic notes: `/Users/trekkie/projects/gsd-atlas/.planning/research/*.md` (UPPER-KEBAB names: `STACK.md`, `PITFALLS.md`, `MCP-HOST-CONFIGS.md`, `MCP-HOST-LIVE-CHECK.md`; committed as `docs(02): add MCP host config research note`).
+- Phase research: `/Users/trekkie/projects/gsd-atlas/.planning/phases/03-typescript-module-and-mvp-eval/03-RESEARCH.md` (one per phase; constants in `03-CONSTANTS.md`, same dir).
+- Suggested placement: `/Users/trekkie/projects/gsd-atlas/.planning/research/COMMENT-BOUND.md`. `docs/` holds product docs (DESIGN, DESIGN-REVIEW, ADRs, `docs/eval`), not research notes.

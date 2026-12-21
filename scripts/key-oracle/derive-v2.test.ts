@@ -3,8 +3,8 @@
  *
  * Run: node --test scripts/key-oracle/derive-v2.test.ts
  *
- * Needs a local clone of gsd-core that contains the pinned commit (GSD_CORE_REPO, default a
- * gsd-core checkout beside this repository). Without it the corpus tests are skipped, the synthetic rule
+ * Needs a local clone of gsd-core that contains the pinned commit (GSD_CORE_REPO, default
+ * /Users/trekkie/projects/gsd-core). Without it the corpus tests are skipped, the synthetic rule
  * tests still run.
  */
 import assert from 'node:assert/strict';
