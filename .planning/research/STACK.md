@@ -1,204 +1,230 @@
 # Stack Research
 
-**Domain:** Local code-intelligence + platform-SDK-facts server for coding agents (MCP, CLI, Agent Skill), single npm package `@opengsd/gsd-atlas`
-**Researched:** 2026-10-15
-**Confidence:** HIGH on runtime/SQLite/tree-sitter/MCP/CI (versions read from the npm registry and official docs today, and most claims exercised hands-on on Node 24.22.0 and 26.11/26.12 on macOS arm64). MEDIUM on TypeScript 7 adapter and on Swift grammar quality (both moving targets). Windows and Linux behaviour was NOT run locally; it is sourced from docs only.
+**Domain:** Stack additions for gsd-atlas milestone v0.2 "Guide, Map and Memory" (SDK and rules manager, code graph through codegraph, memory beside MemPalace), on top of the v0.1 alpha stack
+**Researched:** 2026-12-21
+**Confidence:** HIGH for package versions, codegraph's packaging and API, MemPalace 3.12.0's tools and flags, Apple and Node JSON shapes (all read from the registry, the published artifacts or the live endpoint today). MEDIUM for the Swift precise tier and Xcode MCP (Apple-side behaviour read from upstream docs and third-party references; nothing run on a Mac in this pass). LOW where marked ASSUMED.
 
-Method note: Context7 was not reachable as a tool in this run. Every version below comes from `npm view` on 2026-10-15; behaviour claims come from official docs (nodejs.org, ts.sdk.modelcontextprotocol.io, modelcontextprotocol.io, devblogs.microsoft.com/typescript, actions/runner-images) or from a smoke test marked **[verified]**. Scratch labs live in the session scratchpad, not in the repo.
+**Scope.** The v0.1 stack in `.planning/milestones/v0.1-research/STACK.md` is validated and not re-researched: Node `>=24.16`, `node:sqlite` with `better-sqlite3` kept working, `web-tree-sitter`, the MCP TypeScript SDK v2, the TypeScript 6 precise resolver, the Command Runner. This file covers only what v0.2 adds or changes. Everything here is a proposal for the Open GSD team; the PRD and every ADR remain Proposed.
 
-The A-table decisions are taken as given. This file only makes them concrete and lists where reality differs from the docs.
+**Evidence tags.** VERIFIED = read today from the primary source (registry metadata, the published package contents, the live endpoint, the upstream repository file). CITED = read from upstream documentation or a secondary source, not exercised. ASSUMED = reasoning or memory, needs checking in the phase that uses it.
+
+**Method note.** The gsd-tools seams (`research-plan`, `research-store put`, `classify-confidence`) are not available in this environment and were skipped; confidence tags were assigned by hand with the rule above. No package was installed. codegraph 1.6.7 (main package and the linux-x64 bundle) and the MemPalace 3.12.0 wheel were downloaded into scratch folders and read as files.
 
 ## Findings that change plans (read first)
 
-| # | Finding | Impact |
-|---|---------|--------|
-| 1 | **MCP TypeScript SDK v2 is stable (2.3.1, released 2026-07-27) and implements spec 2026-07-28, which removes protocol sessions and `initialize`; Roots are deprecated.** v1.32.1 (`@modelcontextprotocol/sdk`) is only in security-fix mode. **[verified]** a v2 server on a Unix socket served a 2025-06-18 `initialize` + `tools/list` statelessly, with no session id. | Build on v2. Reword A27/A37 wherever they assume "MCP session" or "MCP roots": the agent's repo/cwd must arrive as an explicit tool argument, hook payload field or `_meta`, and the session ledger key must come from hook payloads, not `Mcp-Session-Id`. A23 "stateless requests" now matches the protocol. |
-| 2 | **v2's HTTP handler does NOT validate `Host`/`Origin`.** **[verified]** (`Host: evil.example` was served.) Validators are separate: `localhostHostValidation()`, `localhostOriginValidation()` in `@modelcontextprotocol/node`. | A27's token + Host/Origin checks must be implemented in Host, not assumed from the SDK. |
-| 3 | **TypeScript 7.0.2 is `latest` on npm and ships NO supported API.** The package exports `typescript/unstable/sync|async` (works, **[verified]**), but Microsoft's announcement says "it does not ship with an API" and that 7.1 ships "a new (and different) API". **[verified]** `typescript@next` (7.1.0-dev.20261015.1) has already renamed the subpath to `typescript/sync` and refactored internals. Also `npm i typescript` in a user's repo now gives 7.x with no classic `createProgram`/`createLanguageService`. | The classic 6.x adapter is the MVP; the 7.x adapter must feature-detect subpaths (`unstable/sync` then `sync`), be pinned per minor, and be treated as a late, replaceable adapter. Ship our own `typescript` 6.0.3 as the fallback. |
-| 4 | **tree-sitter-swift is the weakest link.** Release 0.7.3 (GitHub tarball; npm is stuck on 0.7.1 from 2025-06) failed to parse **11.8% (80/680)** and **6.9% (15/217)** of two real local Swift 6 codebases. Upstream `main` @ 9e3b87f (2026-10-13) drops that to **2.4% / 1.8%**, but its `scanner.c` calls `fprintf(stderr, ...)`, which makes the WASM fail to load in web-tree-sitter ("bad export type for 'stderr'") until patched. **[verified]** | The A48 budget (<= 0.5% parse-error files per module) is not achievable for Swift today without a patch queue. M3 needs a pinned upstream commit + our own patches + an upstream contribution plan, and a Swift-specific measured budget. |
-| 5 | **tree-sitter-typescript 0.23.2 is the final upstream release (Nov 2024) and lacks newer syntax.** **[verified]** parse failures: `accessor` fields, `export type * from`, `interface I<in out T>`, `import defer`/`import source`, `for (using x of xs)`. Real corpora: gsd-core `src/` 0/270 files, gsd-pi 13/3,886 (0.33%), gsd-core tracked `.cjs` 6/1,338 (0.45%, same for the JavaScript grammar). | A48 is right to build from pinned upstream; add a grammar patch queue (patches applied over the pinned tarball before `tree-sitter generate`/`build`). Budget is tight but met on today's corpora. |
-| 6 | **A GitHub-hosted Xcode 27 runner exists (`runs-on: xcode-27`, arm64, public preview)** with iOS 27.0/27.1/27.2 SDKs. | PROJECT.md's "Mac-only gates are local/self-attested" can become CI-run (criteria 6 and 15), at least as an allowed-to-fail preview lane. |
-| 7 | **npm 11.20 blocks dependency install scripts by default** (`allowScripts` in package.json; `npm install -g` needs `--allow-scripts`). In this run `@parcel/watcher` and `tree-sitter-cli` printed the "not covered by allowScripts" warning yet still worked. | Runtime dependencies must work with scripts disabled. better-sqlite3 13 and web-tree-sitter qualify (no install script). `@parcel/watcher` works because its binaries are optional-dependency packages. Add `allowScripts` for the dev-only `tree-sitter-cli`. |
-| 8 | **Node 26 becomes LTS on 2026-10-28; Node 24 goes to maintenance on 2026-10-20; Node 22 ends 2027-04-30.** `node:sqlite` is Stability 1.2 (release candidate) since v25.7.0, backported to 24.15; **no ExperimentalWarning and no flag** on 24.22.0 and 26.12.0. **[verified]** | A13 holds. Declare a floor of Node 24.15 (see below) and test 24 and 26. |
-| 9 | **Unix socket paths have a hard length limit.** **[verified]** a 130-char path under `$TMPDIR` failed (`curl: Unix socket path too long`); macOS limit is 104, Linux 108. | `~/.cache/gsd-atlas/host-<major>/host.sock` is fine, but tests and `store.dir` overrides under long temp dirs will break; Host must check the length and fall back to a short hashed path. |
-| 10 | web-tree-sitter offsets are **UTF-16 code units**, not bytes. **[verified]** (`startIndex` 17 vs UTF-8 byte offset 20 for text with an emoji.) | Store spans as (line, column in UTF-16 units) like TypeScript's compiler; convert when importing SCIP (`Document.position_encoding`) and when mapping to blob byte offsets (A19). |
+| # | Finding | Evidence | Impact on v0.2 |
+|---|---------|----------|----------------|
+| 1 | **codegraph's library refuses to be a plain in-process dependency on Node 26.** The 1.6.7 library declares `engines: node >=20.0.0 <25.0.0`; its CLI exits on Node `>=25` with a banner about a V8 WASM "Zone" out-of-memory crash while compiling tree-sitter grammars, and the changelog says "Node 25+ remains blocked". Large indexing also wants the `--liftoff-only` V8 flag, which the CLI adds by re-launching itself. Atlas's CI runs Node 24.16.0 and 26. | VERIFIED: `lib/package.json`, `dist/bin/codegraph.js` lines 88-100, `dist/extraction/wasm-runtime-flags.js`, CHANGELOG | The codegraph adapter should host codegraph **out of process**, in a child started through the Command Runner, on the Node 24 runtime that codegraph's platform bundle ships (`v24.22.1` in the linux-x64 1.6.7 bundle) with `--liftoff-only`. Atlas itself stays on Node 24/26. Calling `CodeGraph` in Atlas's own process is only safe on Node 24 and is not the default. |
+| 2 | **codegraph ships as a thin shim plus a ~310 MB per-platform bundle** (`@colbymchenry/codegraph-<os>-<arch>`, darwin/linux/win32 x64+arm64, **no linux-musl build**). The bundle carries its own Node binary, `web-tree-sitter` 0.25.10, `tree-sitter-wasms` 0.1.13, a native Rust parse kernel (`codegraph-kernel.node`) and CJS `lib/dist`. `require('@colbymchenry/codegraph')` re-exports `<bundle>/lib/dist/index.js`. | VERIFIED: `npm-sdk.js`, platform package metadata (unpackedSize 310,255,668 bytes), bundle listing | No version conflict with Atlas's `web-tree-sitter` 0.27 or its own grammars: codegraph's copies live in its bundle and its process. Container images must be glibc (Debian), never Alpine. Install size goes up by roughly 300 MB per platform when codegraph is enabled, so make it an optional dependency of Atlas with a clear diagnostic when missing. |
+| 3 | **codegraph always writes its database inside the project root** (`.codegraph/`, or a single-segment `CODEGRAPH_DIR` override that must stay in the root). It cannot be pointed at Atlas's cache folder. | VERIFIED: `dist/directory.d.ts` | Each worktree gets its own `.codegraph*` folder inside the worktree. Atlas must keep it out of git without editing tracked files (write the pattern to `.git/info/exclude`, which is local) and must count this as the per-worktree cost ADR 34 already flags. |
+| 4 | **Using codegraph as a library sends no usage telemetry; its CLI, MCP server and installer do.** `lib/dist/index.js` never touches the telemetry module; `bin`, `mcp/*` and `installer` do. Precedence is `DO_NOT_TRACK=1` > `CODEGRAPH_TELEMETRY=0/1` > dev build > stored config > default on. The daily update check is off with `CODEGRAPH_NO_UPDATE_CHECK=1` or `DO_NOT_TRACK`. | VERIFIED: grep of the bundle, `telemetry/index.js` lines 235-262, `upgrade/update-check.js` | Belt and braces: the adapter calls the library only, and still starts its child with `CODEGRAPH_TELEMETRY=0`, plus `CODEGRAPH_NO_UPDATE_CHECK=1` unless the user opted in to Atlas's usage counts (ADR 15, telemetry decisions of 2026-12-21). `gsd-atlas status` reports both. |
+| 5 | **MemPalace 3.12.0 (released 2026-11-12) is still the current release**; 3.13.0 is not on PyPI. It exposes exactly 47 MCP tools, an HTTP transport with bearer token, a `--palace` flag, a `--read-only` surface, and a published image `ghcr.io/mempalace/mempalace:3.12.0`. It speaks MCP protocol `2025-11-25` and older (the `initialize` era), not `2026-07-28`. | VERIFIED: PyPI JSON, the 3.12.0 wheel, GHCR tag list | Atlas needs an MCP **client** at runtime (`@modelcontextprotocol/client` 2.6.0) using the default legacy `initialize` negotiation for MemPalace. One palace per repository maps to one MemPalace server process (or container) per repository, each with its own `--palace` path or server-backend namespace. |
+| 6 | **The MCP TypeScript SDK moved from 2.3.1 to 2.6.0** (2.5.0 on 2026-12-08, 2.6.0 on 2026-12-17). 2.5 adds `@opentelemetry/api` as a dependency, experimental `extensions`, and inserts a text block when a tool returns `structuredContent` without `content`. 2.6 adds experimental Events, Tasks and Skills-as-extensions (2026-07-28 only), makes `createMcpHandler` require the `Mcp-Name` header on 2026-07-28, and returns `-32602` for invalid params. | VERIFIED: npm registry; CITED: GitHub release notes | Take 2.6.0 for `server`, `client` and `node` together at the next Atlas release, with Atlas's MCP contract tests re-run. Do not build ask/tell on the experimental Tasks or Events: `ask` and `tell` are two ordinary tools. |
+| 7 | **TypeScript 7.1.2 is `latest` (2026-12-17) and now exports a public API** (`typescript/sync`, `typescript/async`, `typescript/ast`, ...). Its `lib.*.d.ts` files are **not in the `typescript` package**; they ship in the platform package `@typescript/typescript-<os>-<arch>/lib/`. typescript-eslint 8.77.0 still requires `typescript >=4.8.4 <6.1.0`. | VERIFIED: registry metadata, both tarball listings | The SDK Catalog's TypeScript provider must find lib files in either layout (TS 6: `typescript/lib/`; TS 7: the platform package's `lib/`). The repo's own compiler stays at 6.0.3 for lint. The v0.1 7.x adapter probe order still holds, with `typescript/sync` now the 7.1 path. |
+| 8 | **Apple's documentation JSON carries the fields the SDK Catalog needs, with cheap revalidation.** Symbol pages give `metadata.externalID` (the Swift USR, e.g. `s:7SwiftUI4ListV`), `metadata.platforms[]` with `introducedAt`, `deprecatedAt` and a `message`, plus `deprecationSummary`; HIG pages give `customMetadata.alert-date`/`alert-text` and a "Change log" table; responses carry `ETag`, `Last-Modified` and `Cache-Control: max-age=300`. `schemaVersion` is 0.3.0. | VERIFIED: live `swiftui/list.json`, `swiftui/navigationview.json`, `design/human-interface-guidelines/sheets.json`, headers | Store USR, availability and links only (Apple terms, never ship a corpus). The USR in `externalID` is the same key sourcekit-lsp and symbol graphs use, so the SDK Catalog, the Swift precise tier and Code Map `sdkUses` can join on it. |
+| 9 | **Node 26 is the active LTS (26.15.1, 2026-12-17); Node 24 is in maintenance (24.24.0).** `nodejs.org/api/all.json` (about 9.3 MB, `ETag`/`Last-Modified`) has module `stability` (e.g. `sqlite` 1.2 "Release candidate") and per-API `meta.added`/`deprecated`/`removed`/`changes`. A per-version copy exists at `nodejs.org/dist/vX.Y.Z/docs/api/all.json`. | VERIFIED: live fetch of both URLs, `dist/index.json` | The Node provider fetches the `all.json` for the version the environment profile names, not the latest one. |
+| 10 | **Hooks can block and redirect in all three agents, with near-identical shapes.** Claude Code `PreToolUse` takes `hookSpecificOutput.permissionDecision: "deny"` + `permissionDecisionReason` (shown to the model) or exit 2; it also offers `http` and `mcp_tool` hook types. Codex accepts the same `permissionDecision: "deny"` shape (or legacy `decision: "block"`), covers shell, `apply_patch` (matched as `Edit`/`Write`) and MCP tools, and rejects `"ask"`. Cursor's hook file (`.cursor/hooks.json`) uses `permission: "deny"` with `user_message`/`agent_message`; its docs now redirect to docs.grok.com under the Grok Build name. | CITED: code.claude.com/docs/en/hooks, learn.chatgpt.com/docs/hooks.md, docs.grok.com hooks page | One Atlas hook binary with three small output adapters. A Claude Code `mcp_tool` hook could call Atlas's MCP tool directly, but the command hook stays the default so the fail-open rule (ADR 31) is under Atlas's control. |
 
 ## Recommended Stack
 
-### Core Technologies
+### Core Technologies (new or changed in v0.2)
 
-| Technology | Version | Purpose | Why Recommended | Confidence |
-|------------|---------|---------|-----------------|------------|
-| Node.js | `engines: ">=24.15.0"`; CI 24.15.0 (floor), 24 latest (24.22.0 today), 26 latest (26.12.0) | Runtime | 24.15 is where `node:sqlite` reached release-candidate status. Type stripping is stable (24.12+), so dev and tests run `.ts` directly. Node 26 is LTS from 2026-10-28; this machine runs 26.11.1. | HIGH |
-| TypeScript | `~6.0.3` (repo compiler and linter peer), plus alias dev dep `typescript-7: npm:typescript@7.0.2` for adapter tests | Type check + emit | 6.0.3 is the last classic-API release and is what gsd-core uses. typescript-eslint 8.71.2 requires `typescript <6.1.0`, so the repo cannot move to 7 for lint yet. | HIGH |
-| `node:sqlite` | built in (SQLite 3.53.4 on Node 24.22, 3.54.0 on 26.12) | Fact Store driver (A3) | **[verified]** on 24.22 and 26.12: WAL + `synchronous=NORMAL`, `readOnly` connections, `allowExtension: true` + `loadExtension` (throws `ERR_LOAD_SQLITE_EXTENSION`), `timeout` (busy), `defensive` on by default, `limits`, `backup()`, `serialize`, `FTS5` with `tokenize='trigram'`, JSON, math, RTREE, SESSION compiled in. | HIGH |
-| `better-sqlite3` | 13.0.3 (exact in CI), optional peer | Fallback driver (A3, A13) | MIT, `engines node >=22`. v13 ships N-API prebuilds for win32/darwin/linux x64+arm64 and musl inside the tarball, `gypfile: false`, no install script, SQLite 3.53.4. Runs the same Fact Store contract suite in CI. | HIGH |
-| web-tree-sitter | **0.27.1 exact** | WASM parser runtime (A6, A48) | ESM + CJS, loads ABI 14 and 15 grammars **[verified]**. API: `await Parser.init()`, `Language.load(pathOrBytes)`, `parser.parse(str, oldTree, {progressCallback})` (replaces the old timeout), `Query` with `matches/captures` and `matchLimit`. Everything holding WASM memory needs `.delete()` (Parser, Tree, Query, TreeCursor). | HIGH |
-| tree-sitter-cli | **0.27.1 exact, dev only** (must equal web-tree-sitter) | Grammar build (A48) | `tree-sitter build --wasm` downloads wasi-sdk + binaryen itself; no Docker, no emscripten. **[verified]** TS grammar builds in ~8 s (1.4 MB), Swift in ~5 s (3.7 MB), and two builds are byte-identical (same sha256). | HIGH |
-| `@modelcontextprotocol/server` | 2.3.1 | MCP server (stdio + Streamable HTTP) | See Finding 1. Exports `McpServer`, `createMcpHandler(buildServer, {legacy})`, `isLegacyRequest`, `legacyStatelessFallback`; `/stdio` subpath exports `serveStdio`, `StdioServerTransport`. Node 20+, ESM-first with CJS build. | HIGH |
-| `@modelcontextprotocol/node` | 2.1.1 | Node `http` adapter | `toNodeHandler(handler)` plugs into `http.createServer(...).listen(socketPath)`. **[verified]** works on a Unix domain socket. Also `localhostHostValidation`, `localhostOriginValidation`. Pulls in `hono` + `@hono/node-server` (about 3 MB). | HIGH |
-| zod | 4.6.7 | Schemas for MCP tools (required, >=4.2), manifest, config | Already a hard dependency of the v2 SDK, so a single validation library. `z.toJSONSchema(schema, {target: 'draft-2020-12'})` **[verified]** emits the published JSON Schemas. | HIGH |
-| `@parcel/watcher` | 2.6.0 | File watcher (Indexer) | Native FSEvents / inotify / ReadDirectoryChangesW, prebuilt as optional-dependency packages (darwin, win32, linux glibc+musl, arm64). **[verified]** live events and `writeSnapshot` + `getEventsSince`, which lets the Indexer replay what changed while the host was down (feeds Reconcile, A21). | MEDIUM-HIGH |
-| `@bufbuild/protobuf` | 2.16.0 | SCIP index decoding (M5) | Maintained, typed, ESM; replaces `google-protobuf`, which the official SCIP bindings use. | MEDIUM-HIGH |
-| `node:worker_threads` | built in | Parser pool, read pool, compiler pool | The Governor (A61) owns scheduling, so use raw workers, not a pool library. Each worker opens its own `DatabaseSync` and calls `Parser.init()` once. | HIGH |
-
-### Grammar pins (A48, built by our pipeline, never third-party WASM)
-
-| Grammar | Pin | Source of pin | Parse-error evidence **[verified]** | Notes |
-|---------|-----|---------------|-------------------------------------|-------|
-| tree-sitter-typescript (`typescript`, `tsx`) | 0.23.2 (tag `v0.23.2`) | npm tarball includes generated `src/parser.c` | gsd-core `src/` 0/270; gsd-pi `.ts` 13/3,886 (0.33%) | Upstream idle since Jan 2025. Known gaps in Finding 5. To build `tsx` copy the whole package (it includes `../common`), not just `tsx/`. |
-| tree-sitter-javascript | 0.25.0 | npm tarball | gsd-core tracked `.cjs` 6/1,338 (0.45%); same count as the TS grammar | Use for `.js/.cjs/.mjs/.jsx` so JS stays JS. |
-| tree-sitter-python | 0.25.0 | npm tarball (ships `parser.c`) | 0 errors on 13,341 local `.py` files | Needed for the M5 bring-your-own proof. |
-| tree-sitter-swift (alex-pinkus) | **do not use npm 0.7.1.** Pin a git commit of `main` (tested: 9e3b87f, 2026-10-13); release 0.7.3 (2026-06-01) only as a floor | GitHub. `main` has no committed `parser.c`; run `tree-sitter generate` (fast, about 1 s) and then patch `scanner.c` to remove `fprintf(stderr, ...)` | 0.7.3: 11.8% / 6.9% error files. main + scanner patch: 2.4% / 1.8% | Remaining failures: `nonisolated(unsafe) let`, attributes like `@Model`/`@_silgen_name` on some statements, regex literals, `override ?? default` forms. Plan a patch queue and upstream PRs. Upstream is active (commits within days). |
-
-Reproducible-build recipe (put in `scripts/grammars/`): `grammars.lock.json` records upstream tag/commit, tarball sha256, tree-sitter-cli version, patch list, output wasm sha256. CI job on Linux rebuilds and compares hashes; the wasi-sdk cache is `~/.cache/tree-sitter` (about 171 MB download, 606 MB on disk), keyed on the CLI version. Commit the built `.wasm` files (1-4 MB each) or attach them to the release; do not build grammars in `npm install`.
-
-### Database
-
-| Technology | Version | Purpose | Why |
-|------------|---------|---------|-----|
-| SQLite via `node:sqlite` | bundled | Per-repo store, shared `sdk.db`/`pkg.db`, metrics db | See above. Write a thin Fact Store driver layer over both drivers that supplies what `node:sqlite` lacks: no `.pragma()` helper, no `.transaction()` (use `BEGIN IMMEDIATE`/`SAVEPOINT`), rows are null-prototype objects (normalise before `deepStrictEqual`), and integers beyond 2^53 throw unless `readBigInts`. |
-| `sqlite-vec` | 0.1.9 (post-1.0 only, A15) | Vectors | Loaded through `allowExtension: true` + `loadExtension`; do not enable extension loading in 1.0 builds. |
-
-Startup capability probe (required): a Node built `--shared-sqlite` (some distro packages) may lack FTS5/trigram. On open, check `pragma_compile_options` for `ENABLE_FTS5` and try creating a trigram table; if it fails, select `better-sqlite3` or report a clear diagnostic.
-
-### Infrastructure (CI, release)
-
-| Technology | Version | Purpose | Why |
-|------------|---------|---------|-----|
-| GitHub Actions runners | `ubuntu-latest` (24.04), `macos-latest` (macOS 26 arm64), `windows-latest` (Windows Server 2025); optional `ubuntu-24.04-arm`, `windows-11-arm`; Xcode lane `xcode-27` (public preview, arm64) | Three-OS matrix from M1 (A13) | Runner images preinstall Node 24.20 to 24.21; use `setup-node` to get the exact floor and Node 26. macOS 14 is being retired (unsupported by 2026-11-02): do not use. |
-| `actions/checkout` v7.0.1, `actions/setup-node` v7.1.0, `actions/cache` v6.1.0, `actions/upload-artifact` v7.0.2, `actions/download-artifact` v8.0.2 | as listed | Workflow steps | Pin to commit SHAs with a version comment, as gsd-core does. |
-| npm publish with provenance | npm 11.x | Release | Single package, two bins. |
-
-CI matrix recommendation: `os` {ubuntu-latest, macos-latest, windows-latest} x `node` {24.15.0, 24, 26} for unit + integration. Run the SQLite driver contract suite twice (`node:sqlite`, `better-sqlite3`) on 24.15.0 and 26 only. Benchmarks and soak tests run on a dedicated lane per OS, not on every PR. Grammar rebuild-and-compare on Linux only.
+| Technology | Version | Purpose | Why Recommended |
+|------------|---------|---------|-----------------|
+| `@colbymchenry/codegraph` | **1.6.7**, locked between Atlas releases (team direction, answer 2) | Graph back-end behind the Code Map's back-end seam (ADR 34): definitions, references, callers/callees, impact radius, file dependents, cycles, dead-code candidates, routes | MIT (VERIFIED: LICENSE). About 37 languages including Swift ("Full support", measured 95.3% cross-file coverage on Alamofire) and Objective-C ("Partial", 91.6% on SDWebImage), with Swift↔ObjC `@objc` bridging (CITED: README). Native Rust parse kernel for 20 languages. Reached only through Atlas's adapter, which refuses any other version. |
+| codegraph host process (Atlas code) | n/a | Runs `CodeGraph` in a child process on codegraph's bundled Node 24 with `--liftoff-only`, one per worktree, JSON-RPC over stdio | Avoids Finding 1 on Node 26, keeps codegraph's ~300 MB of WASM, grammars and native kernel out of Atlas's heap, and makes a crash a back-end failure that the Code Map reports as a gap (ADR 34 decision 12). Started through the Command Runner (see Integration). |
+| `@modelcontextprotocol/server` + `@modelcontextprotocol/node` | **2.6.0** / **2.1.3** (v0.1 shipped 2.3.1) | Atlas's MCP surface: `ask`/`tell` and the generated per-intent tools | Same SDK line as v0.1; see Finding 6 for the changes to re-test. Apache-2.0 (VERIFIED). |
+| `@modelcontextprotocol/client` | **2.6.0**, runtime dependency (was dev-only in v0.1) | Memory port's MemPalace adapter; Xcode MCP (`xcrun mcpbridge`) adapter in the SDK Catalog and the Swift tier | Default `versionNegotiation` is the legacy `initialize` handshake, which is what MemPalace 3.12.0 (protocol 2025-11-25) and Xcode's bridge need; `mode: 'auto'` probes `server/discover` and falls back (CITED: Context7 `/modelcontextprotocol/typescript-sdk`, `docs/protocol-versions.md`). |
+| MemPalace | **3.12.0** (PyPI `mempalace`, MIT; image `ghcr.io/mempalace/mempalace:3.12.0`) | Memory beside Atlas (ADR 35): event log, fact timeline with `valid_from`/`valid_to`, verbatim drawers, hybrid search, capture hooks | Team direction: "run it beside for now". Python `>=3.10`, `chromadb >=1.5.4,<2` (1.5.9 today), ONNX Runtime, `huggingface_hub`, `tokenizers`, `numpy` (VERIFIED: wheel METADATA). Installed by the user as a tool (`uv tool install mempalace==3.12.0` or `pipx`), or run from the image. Never bundled into Atlas's npm package. |
+| sourcekit-lsp | the one in the user's installed Xcode (`xcrun sourcekit-lsp`) | Precise Swift refiner (ADR 34 decision 6) | Ships with Xcode and the Swift toolchains (CITED: upstream README). Background indexing is on by default from Swift 6.1 (CITED: `Documentation/Enable Experimental Background Indexing.md`). Gives USR-keyed requests `sourcekit/workspace/references`, `sourcekit/workspace/symbolsForUSRs`, call and type hierarchy, and `sourcekit/workspace/synchronize` to wait for indexing (CITED: `Contributor Documentation/LSP Extensions.md`; the `sourcekit/*` ones are marked experimental and are feature-detected from the server's experimental capabilities). |
+| `vscode-jsonrpc` + `vscode-languageserver-protocol` | **10.0.2** / **3.18.7** (MIT) | Atlas's LSP client to sourcekit-lsp over stdio | The reference LSP framing and types; small, no install scripts. TypeScript 7 vendors the same `vscode-jsonrpc`, so it is a known quantity. |
+| OKF reader (Atlas code) on `yaml` | `yaml` **2.9.1** (ISC) | Read and write OKF v0.3 concepts: environment profile, rules, rule families, decisions, glossary | OKF is the documentation engine (PRD 3.2). The format is Markdown plus YAML frontmatter with a short conformance section (SPEC §11), so a small Atlas module over `yaml` and the existing `zod` schemas is less code than adopting a young third-party library, and keeps the conformance rules where Atlas's tests can see them. |
 
 ### Supporting Libraries
 
 | Library | Version | Purpose | When to Use |
 |---------|---------|---------|-------------|
-| `typescript` (our fallback, aliased e.g. `typescript-6: npm:typescript@6.0.3`) | 6.0.3 | Classic adapter fallback when the project has no usable `typescript` | Always bundled (PRD: "fallback: bundled"). Do not use `@typescript/typescript6` for this: it stops at 6.0.2. |
-| typescript 7 native API (project's own `typescript@7.x`) | 7.0.2 today | 7.x adapter | Probe order: `typescript/unstable/sync` (7.0.x) then `typescript/sync` (7.1+). **[verified]** 7.0.2: `new API({cwd})`, `updateSnapshot({openProject})`, `checker.getSymbolAtPosition(file,pos)`, `getReferencedSymbolsForNode`, `getReferencesToSymbolInFile`. It spawns a platform-native binary (`@typescript/typescript-<os>-<arch>` optional deps), one process per API instance, which counts against A25's memory budget. |
-| `@modelcontextprotocol/client` | 2.3.1 | Tests, eval harness | Dev only. Client for in-process and socket tests. |
-| `@bufbuild/protoc-gen-es` + `@bufbuild/buf` | 2.16.0 / 1.74.0 | Generate SCIP TS types | Dev only. Pin `scip.proto` at tag v0.10.0 (Apache-2.0, keep header/NOTICE), run `buf generate`, and commit the generated file. Never generate at install time. Decode the `Index` stream document by document (top-level `documents` field) to bound memory on large indexes. |
-| `@sourcegraph/scip-typescript` | 0.4.0 (npm, Oct 2025; repo active, last commit 2026-10-08) | Test oracle for the SCIP importer | Dev only, run as an external command. It bundles TypeScript ^5.6.2, so do not assume it handles TS-6-only configs. Primary SCIP fixtures should come from `scip-python` 0.6.6 and checked-in `.scip` files. |
-| `ajv` + `ajv-formats` | 8.20.0 / 3.0.1 (`ajv/dist/2020`) | Conformance test only | Dev only: validates that the JSON Schema exported from Zod accepts/rejects the same manifest fixtures as the runtime parser. Not a runtime dependency. |
-| `semver` | 7.8.5 | Version/range comparison for SDK ids, compiler versions | Runtime; small, no install scripts. |
-| `node:util` `parseArgs`, `node:crypto`, `node:child_process`, `node:test`, `node:assert` | built in | CLI parsing, hashing (git blob id = sha1 over `blob <len>\0` + bytes when no clean filter applies), process spawn, tests | Zero dependencies, deliberately. |
+| `@typescript-eslint/eslint-plugin` (read only) | **8.77.0** | Rule catalogue for TypeScript check rules: each rule's `meta.type`, `meta.docs.description`, `meta.docs.recommended`, `meta.docs.requiresTypeChecking`, `meta.fixable`, `meta.deprecated` (VERIFIED: `dist/rules/no-floating-promises.js`; 283 rule files) | Read from the **project's own** installed copy when present; the linter itself runs through the Command Runner. Atlas keeps its own copy as a dev dependency only. |
+| `typescript` (project's installed copy) | 6.0.x classic or 7.1.x native | `lib.*.d.ts` for the TypeScript SDK facts; `@types/*` declarations and their `package.json` `version` | Probe the project's compiler first (A54 from v0.1); fall back to Atlas's bundled 6.0.3. Find lib files in both layouts (Finding 7). |
+| `pg` | **8.23.1** (MIT) | Only if the PRD 14.2 team-store evaluation tries a server database | Evaluation spike only. Do not add to the runtime dependencies until the team has decided. |
+| `semver` | **7.8.6** | Comparing SDK ids, availability versions, codegraph's locked version | Already in the v0.1 plan; bump patch. |
+| `@okfit/core` | 0.21.0 (MIT, Node `>=24.11`, first published 2026-09-04) | Optional dev-only cross-check of Atlas's OKF reader against an independent OKF v0.3 implementation | Only as a test oracle; not a runtime dependency (young, single maintainer, fast-moving 0.x). The spec's own Python `skills/okf-generate/scripts/validate.py` is the other reference. |
+
+### External tools Atlas drives (never bundled, run through the Command Runner)
+
+| Tool | Where it comes from | Purpose | Notes |
+|------|--------------------|---------|-------|
+| `xcrun --show-sdk-path`, `SDKSettings.json` | Installed Xcode | SDK ids: version, build, supported targets and deployment-target ranges per platform | Exact facts (ADR 33 decision 4). CITED. |
+| `xcrun swift-symbolgraph-extract` | Installed Xcode | Symbol graphs (JSON, SymbolKit format) with availability per platform for Swift modules in an SDK, keyed by USR | Run per module and target triple (`-module-name`, `-target`, `-sdk`, `-minimum-access-level public`, `-output-dir`). CITED; exact flags to confirm on a Mac. Objective-C headers need `clang -extract-api` for the same format (CITED). |
+| `.swiftinterface` files | Installed SDKs | Fallback source for declarations and `@available` attributes | Read as text; no extra library. |
+| `xcrun mcpbridge` (Xcode MCP) | Xcode 26.3+ | `DocumentationSearch`, `BuildProject`, `GetBuildLog`, `XcodeListNavigatorIssues`, `RunSomeTests`, `RenderPreview`, `GetTargetBuildSettings`, and others | Needs "Allow External Agents to Use Xcode Tools" turned on in Xcode's Intelligence settings and the project open (VERIFIED: Apple's `giving-external-agents-access-to-xcode.json`). A third-party reference lists 51 tools on the headless service and 58 attached to a window, with `workspaceIdentifier`/`tabIdentifier` arguments that differ by surface (CITED: Axiom xcode-mcp-ref). Atlas must read `tools/list` live and treat every tool as optional. |
+| `xcodebuild` | Installed Xcode | Produces the index store in DerivedData for Xcode projects, so sourcekit-lsp has cross-file data | An approved build command under the Command Runner's approval model (ADR 4). |
+| Build Server Protocol bridge for Xcode projects | `xcode-build-server` (third party; `buildServer.json`, reads the newest Xcode build log) | sourcekit-lsp handles SwiftPM and `compile_commands.json` natively; plain `.xcodeproj`/`.xcworkspace` need a BSP bridge | CITED: upstream README. Licence and current release were not visible today; check both before recommending it to users. A newer `sourcekit-xcode-bsp` was announced on the Swift forums; evaluate both in the Swift-tier phase. |
+| SwiftLint | **0.65.1** (MIT) | Swift check rules; rule catalogue from its SARIF reporter's `rules` array (added in 0.63.3) or `swiftlint rules` | CITED: GitHub releases and README. Runs on Linux too (needs `libsourcekitdInProc.so`). |
+| swift-format | **604.0.0** (Apache-2.0) | Swift formatting rules; `dump-effective-configuration` (602.0.0+) gives the rule set in force | CITED: GitHub releases. |
+| ESLint + typescript-eslint | the project's own | TypeScript check rules | Run the project's install, never Atlas's. |
+| `git` | system | Code history and co-change (PRD 4.5) through Source Tree | Already allowlisted in the alpha's `git-spec.ts`. No new library. |
 
 ### Development Tools
 
-| Tool | Version | Purpose | Notes |
-|------|---------|---------|-------|
-| `node:test` + `c8` | built in / c8 12.0.0 | Test runner + coverage | Same runner as gsd-core (`node --test`, `c8`, Stryker). Tests run the real Node: worker_threads, `node:sqlite`, WASM loading, SIGKILL durability tests, Unix sockets. Mutation testing with `@stryker-mutator/core` 10.0.0 is optional, later. Vitest 5.0.5 is fine software (needs `vite ^6.4 || ^7 || ^8` peer) but adds a bundler layer that gives nothing this project needs. |
-| Native type stripping | Node 24.12+ stable | Run `.ts` in dev/tests with no loader | Rules: `.ts` extensions in imports, `import type` for types, no `enum`/`namespace`/parameter properties/decorators (`--experimental-transform-types` was removed in Node 26). Enforce with tsconfig `erasableSyntaxOnly`, `verbatimModuleSyntax`, `rewriteRelativeImportExtensions`, `module: nodenext`, `noEmit` for typecheck. Node refuses `.ts` under `node_modules`, so the published package ships compiled JS. |
-| `tsc` 6.0.3 | 6.0.3 | Build (emit `dist/` JS + `.d.ts`) and typecheck | Plain emit, no bundler. Same approach as gsd-core (`tsc -p tsconfig.build.json`). |
-| ESLint 10.12.0 + typescript-eslint 8.71.2 | as listed | Lint | Type-aware rules (`no-floating-promises`, `no-misused-promises`) matter for a daemon full of async code. Pins the repo to TS `<6.1`. |
-| `@types/node` | `^24.19` | Types | Use 24, not 26, so we cannot accidentally call APIs missing from the Node 24 floor. |
-| `module.enableCompileCache()` | built in | Faster cold start for the bins | **[verified]** present on Node 26; call at the top of both bin entry files (guard with a typeof check). |
-
-### Packaging and bundling
-
-- One package, ESM (`"type": "module"`), `bin: { "gsd-atlas": "dist/cli/main.js", "gsd-atlas-mcp": "dist/mcp-shim/main.js" }`, `exports` map, `files` whitelist (`dist`, `grammars/*.wasm`, `modules`, `schemas`, `skills`).
-- **No bundler for 1.0.** WASM, worker files and the project-local `typescript` load all depend on real file layout (`new Worker(new URL('./parser-worker.js', import.meta.url))`, `import.meta.dirname` for assets). tsdown (0.23.1, pre-1.0, rolldown-based) and tsup (9.0.0) add risk for no benefit here. If shim cold start misses budget, bundle only the shim with esbuild 0.28.2.
-- Shim startup **[verified]**: bare `node` is about 75 ms on this machine; importing `@modelcontextprotocol/server` + `/stdio` adds about 30 ms, with the Node adapter about 40 ms. The shim must not load SQLite, grammars or the compiler (A27); consider a dependency-free relay (stdio JSON-RPC lines to the host) if the stdio path needs to be faster than that.
-- Worker entry files are looked up differently when running from `src/*.ts` (dev/tests) and `dist/*.js` (published); wrap in one `resolveWorkerUrl()` helper.
+| Tool | Purpose | Notes |
+|------|---------|-------|
+| Recorded fixtures for every new adapter | Contract tests for codegraph, MemPalace, sourcekit-lsp, Xcode MCP, Apple docs JSON, Node `all.json` | ADR 33/34/35 call for recorded fixtures. Record on a developer machine; commit only Atlas-authored fixtures and tiny synthetic projects. Never commit Apple page bodies or anything from the private Apple validation app. |
+| `tree-sitter-cli` / `web-tree-sitter` | Atlas's own grammar tier | Latest is 0.27.3 for both; the alpha is on 0.27.1. Bump together, never apart (v0.1 rule). |
+| ESLint | Lint | 10.17.0 is current; the alpha is on 10.12.0. Routine bump. |
 
 ## Installation
 
-```bash
-# Runtime
-npm install @modelcontextprotocol/server@2.3.1 @modelcontextprotocol/node@2.1.1 zod@^4.6 \
-  web-tree-sitter@0.27.1 @parcel/watcher@2.6.0 @bufbuild/protobuf@2.16.0 semver@^7.8 \
-  typescript-6@npm:typescript@6.0.3
-# Optional fallback SQLite driver (peerDependenciesMeta.optional, not a hard dependency)
-npm install -D better-sqlite3@13.0.3
+```sh
+# Runtime additions (Atlas's own package.json)
+npm install @modelcontextprotocol/server@2.6.0 @modelcontextprotocol/node@2.1.3 \
+  @modelcontextprotocol/client@2.6.0 vscode-jsonrpc@10.0.2 \
+  vscode-languageserver-protocol@3.18.7 yaml@2.9.1 semver@7.8.6
 
-# Dev
-npm install -D typescript@~6.0.3 typescript-7@npm:typescript@7.0.2 tree-sitter-cli@0.27.1 \
-  @types/node@^24.19 eslint@^10.12 typescript-eslint@8.71.2 c8@^12 \
-  @modelcontextprotocol/client@2.3.1 @bufbuild/buf @bufbuild/protoc-gen-es@2.16.0 \
-  ajv@^8.20 ajv-formats@^3
+# codegraph: optional, exact version, locked between Atlas releases
+npm install --save-optional --save-exact @colbymchenry/codegraph@1.6.7
+
+# Dev only
+npm install -D @typescript-eslint/eslint-plugin@8.77.0 @okfit/core@0.21.0
+
+# MemPalace beside Atlas (user's machine; one tool install, one palace per repository)
+uv tool install mempalace==3.12.0          # or: pipx install mempalace==3.12.0
+# or as a container
+docker pull ghcr.io/mempalace/mempalace:3.12.0
 ```
 
-package.json additions: `"engines": {"node": ">=24.15.0"}`, `"allowScripts"` covering `tree-sitter-cli` (dev only), and `publishConfig.provenance: true`. Grammar sources (tree-sitter-typescript/javascript/python, swift commit) are fetched by the grammar build script into a gitignored cache and verified against `grammars.lock.json`; they are not npm dependencies of the published package.
+Notes for the planner: `optionalDependencies` plus `--save-exact` matches "version locked between Atlas releases". npm 11's `allowScripts` default is not a problem for codegraph: neither the shim nor the bundle has an install script (VERIFIED: no `scripts` in the published `package.json`).
+
+## Integration with the alpha in `src/`
+
+| v0.2 need | Alpha code it touches | What to add |
+|-----------|----------------------|-------------|
+| Long-lived child processes (codegraph host, sourcekit-lsp, MemPalace over stdio, `xcrun mcpbridge`) | `src/command-runner/` (`real.ts` spawns with `shell: false` and pipes, then waits for exit) | A `start(spec)` sibling of `run(spec)` that returns a handle with stdio streams, a stop method and the same approval and environment filtering. This keeps "the only place a child process starts" (ADR 4) true. The environment builder in `env.ts` is where `CODEGRAPH_TELEMETRY=0`, `CODEGRAPH_NO_UPDATE_CHECK=1`, `ORT_DISABLE_TELEMETRY=1` and `HF_HUB_DISABLE_TELEMETRY=1` are set. |
+| codegraph back-end | `src/indexer`, `src/grammar-engine`, `src/query` (the alpha back-end), `src/source-tree` (snapshot = truth) | A `GraphBackend` adapter that talks to the codegraph host; never call `cg.watch()` (one watcher per worktree is the Code Map's, from `@parcel/watcher` 2.6.0 already in the alpha); push changed paths with `cg.sync({ paths })`; report `getIndexRevision()`/`getLastIndexedAt()` for the watermark. |
+| Affected tests | none | codegraph has no public "affected tests" method; the CLI's `codegraph affected` composes file dependents and a test-code reading that lives in an internal module not exposed by the package's `exports` map (VERIFIED: `exports` has only `.` and `./package.json`). The adapter computes it from `getFileDependents(path, { skipTiers: true })` transitively plus Atlas's own test-path rules, rather than importing internals. |
+| Swift refiner | `src/precise-resolver/` (`contract.ts`, the TypeScript tier) | A Swift refiner behind the same contract, using the LSP client above. A remote Mac runner adapter implements the same `SwiftIndexTransport` (ADR 34 decision 7). |
+| SDK Catalog tables, rule families, memory links | `src/fact-store`, `src/sqlite` | New tables only; `node:sqlite` and `better-sqlite3` both keep working. No new database engine for solo use. |
+| OKF reader | `src/project-model` (already parses `package.json`, `tsconfig`, JSONC) | The environment profile proposal reads the same project files; the OKF module writes the proposal as a concept for a person to confirm. |
+| MCP surface | `src/mcp-shim`, `src/host`, `src/query` | Upgrade the SDK to 2.6.0; add `ask`/`tell` and the generated intent tools; keep stateless handlers. |
+
+## PRD 14.2 evaluation: alpha indexer vs codegraph (method inputs, not a verdict)
+
+This is a research and evaluation item for the team. The retired registered evaluation, its gates and corpora are not reused.
+
+| Input | What to prepare |
+|-------|-----------------|
+| Subject | gsd-core at one recorded commit, indexed by both back-ends from a clean checkout; a second worktree of the same repository for the freshness and worktree-cost questions. The private Apple app is run the same way on a Mac, with results kept out of this repository. |
+| Question set | One list per ADR 34 question kind: definitions, references, callers, callees, hierarchy, impact at depths 1-3, file dependents, affected tests, routes, cycles, dead code. Draw targets from symbols agents actually asked about (Atlas's own Metrics once the shadow back-end runs), plus a stratified sample of exported and internal symbols. |
+| Reference answers | For TypeScript, the alpha's TypeScript compiler tier (`findAllReferences`-level precision) is the reference; for Swift, sourcekit-lsp on a built project. Where neither reaches (routes, dead code), a person reviews a sample, and each review is recorded. |
+| Measures | Per question kind: agreement with the reference (missing and extra results), answers flagged as gaps, freshness after an edit (watermark catch-up measured in events, not as a time target), database size per worktree, peak memory of each back-end process, cold-index work. All are counts or sizes compared side by side; none is a pass mark until the team agrees what it tests (PRD 13). |
+| Harness | The Code Map's routing table with codegraph as the shadow back-end (ADR 34 decision 5); disagreements go to Metrics. The same harness then runs continuously. |
+| Open technical checks | Whether codegraph's `sync` works on a database copied from a sibling worktree (unchecked, ADR 34); identity mapping from codegraph node ids to Atlas symbol identity across renames; codegraph's behaviour under Node 26 in-process (expected to be unsupported, Finding 1). |
+
+## Server store for teams (PRD 14.2): options at the stack level, for evaluation
+
+Not a decision. The options and what each would need:
+
+| Option | Stack | Known constraints |
+|--------|-------|-------------------|
+| Per-repository SQLite in the Atlas pod | `node:sqlite` as today; one writer pod per repository (Kubernetes `StatefulSet`, `ReadWriteOnce` volume such as an Azure Disk) | SQLite's WAL mode needs shared memory on one host and is not safe on network file systems (CITED: sqlite.org/wal.html), so Azure Files (SMB or NFS) is the wrong volume type. Matches the alpha's writer lease. Scales by repository, not by request. |
+| Server database | PostgreSQL (Azure Database for PostgreSQL in the AKS case) via `pg` 8.23.1 | A second Fact Store driver behind the ADR 7 interface; SQL dialect differences (FTS5 trigram has no direct twin). MemPalace 3.12.0 also has a `pgvector` backend with a namespace setting (`MEMPALACE_PGVECTOR_DSN`, `MEMPALACE_PGVECTOR_NAMESPACE`), so one Postgres could hold Atlas's store and the palaces, with one namespace per repository (VERIFIED: env names in the 3.12.0 wheel). |
+| Hybrid | SQLite per repository for the graph and facts; a server database only for shared items (rule approvals, coordination leases) | Two drivers to keep; evaluate only if the first two both fall short. |
+
+## MemPalace details for the Memory adapter (3.12.0, VERIFIED from the wheel unless marked)
+
+- **Tools Atlas would call:** `mempalace_event_append`, `mempalace_event_list`, `mempalace_event_wait`, `mempalace_event_ack` (event and action log); `mempalace_kg_add` (with `valid_from`, `valid_to` and provenance), `mempalace_kg_query` (with `as_of`), `mempalace_kg_timeline`, `mempalace_kg_invalidate`, `mempalace_kg_supersede` (fact timeline); `mempalace_add_drawer`, `mempalace_get_drawer`, `mempalace_update_drawer` (verbatim records); `mempalace_search` (hybrid keyword and vector; weights via `MEMPALACE_HYBRID_VECTOR_WEIGHT`/`MEMPALACE_HYBRID_BM*`); `mempalace_diary_write`/`_read` and `mempalace_task_create`, `mempalace_artifact_put`/`_get` for coordination; `mempalace_status`, `mempalace_hook_settings`. The other tools (wings, rooms, tunnels, hallways, mesh, sync) stay behind the port.
+- **Transport:** stdio by default; `--transport http --host --port` (default 127.0.0.1:8765), bearer token `MEMPALACE_MCP_HTTP_TOKEN` required for non-loopback binds, optional TLS, `--read-only`. `mempalace serve` is the server command used by its team compose file.
+- **One palace per repository:** run one server per repository with `--palace <path>` (or `MEMPALACE_PALACE_PATH`). Whether one server process can serve several palaces was not found in 3.12.0 (ASSUMED: it cannot; the adapter routes by repository to the right process).
+- **Capture hooks:** `mempalace hook run` supports Claude Code and Codex (`SUPPORTED_HARNESSES = claude-code, codex, dsh`) for `session-start`, `stop`, `session-end`, `precompact`; Cursor has its own scripts under `hooks/cursor/` (CITED: hooks README). The supported Claude Code install is MemPalace's plugin.
+- **Embedded, no-cost model:** default `minilm` (`all-MiniLM-L6-v2`, 384 dimensions, English, about 80 MB, cached by ChromaDB) or `embeddinggemma` (`onnx-community/embeddinggemma-300m-ONNX`, q8, multilingual, about 300 MB from Hugging Face), both on ONNX Runtime CPU, chosen with `MEMPALACE_EMBEDDING_MODEL`. **Recommend `minilm`** for code and English project records: smaller, already the default, and its model licence is Apache-2.0 (ASSUMED, check the model card). EmbeddingGemma's weights are under Google's Gemma terms rather than an OSI licence (ASSUMED, check before offering it as an option).
+- **Telemetry:** MemPalace sets `ANONYMIZED_TELEMETRY=False` and passes `anonymized_telemetry=False` to ChromaDB itself (VERIFIED: `__init__.py`, `backends/chroma.py`). Atlas also sets `ORT_DISABLE_TELEMETRY=1` and `HF_HUB_DISABLE_TELEMETRY=1` in the environment of any MemPalace process it starts (per the telemetry decisions; the Hugging Face variable is CITED from huggingface_hub docs).
+- **Storage backends:** `chroma` (default, embedded), `sqlite_exact`, `rust_exact`, `milvus`, `qdrant`, `pgvector`. Local single-user: default `chroma`. Server deployments: evaluate `qdrant` or `pgvector` with one namespace per repository.
+- **Footprint:** about 0.5 GB installed plus the model (CITED: PRD 6.1 research). Image: Python 3.12 slim, non-root uid 1000, everything under one `/data` volume.
+
+## Deployment stack (reference Docker Compose and Kubernetes)
+
+| Piece | Image | Why |
+|-------|-------|-----|
+| Atlas | `node:26-trixie-slim` (Node 26 LTS; `node:24-trixie-slim` also tested) | glibc base, because codegraph publishes no musl bundle (Finding 2). The codegraph host runs on codegraph's own bundled Node 24 inside the same image. VERIFIED: Docker Hub tags. |
+| MemPalace | `ghcr.io/mempalace/mempalace:3.12.0` | Published image; use the version tag, not `latest`, in line with evaluating each MemPalace release. One container (or one server process) per repository palace, `/data` on its own volume. |
+| Mac runner | a Mac with Xcode, running Atlas | Builds Apple SDK facts and answers Swift precise questions at a commit (ADR 39). No container. |
+| Store | see the team-store options above | Open evaluation. |
 
 ## Alternatives Considered
 
 | Recommended | Alternative | When to Use Alternative |
 |-------------|-------------|-------------------------|
-| MCP SDK v2 (`@modelcontextprotocol/server` 2.3.1) | v1.32.1 `@modelcontextprotocol/sdk` | Only if a required client breaks against v2's legacy-stateless path. v1 gets fixes for about 6 months after 2026-07-27, so it is a bridge, not a base. |
-| `@parcel/watcher` 2.6.0 | chokidar 5.0.0 (ESM only, Node >=20.19, built on `fs.watch` + readdirp) | If a platform lacks a parcel prebuild (e.g. FreeBSD, rare ARCH). Chokidar has no equivalent of `getEventsSince`. Either way Reconcile (A21) is the correctness backstop, since network/synced/WSL mounts deliver no events. |
-| `@parcel/watcher` | raw `fs.watch({recursive:true})` | Not for the Indexer: on Linux recursive mode is emulated with one watcher per directory, drops events silently under load, and has no ignore support. Fine for a single known file such as the token file. |
-| `node:test` + `c8` | Vitest 5.0.5 | If the team later wants snapshot/watch-mode ergonomics. Not now: consistency with gsd-core and real-Node semantics win. |
-| Zod 4 as source, exported JSON Schema | Hand-written JSON Schema + Ajv at runtime | If third-party language-module authors need a schema that is the source of truth rather than generated. Then Ajv 2020 becomes a runtime dependency (the MCP SDK also ships an Ajv validator option). |
-| `@bufbuild/protobuf` generated from `scip.proto` | Official `@sourcegraph/scip`-style `google-protobuf` bindings | The official TS bindings are not published to npm (404 for `@sourcegraph/scip`), are CJS, and rely on a pinned old `protoc-gen-ts`. |
-| tsc emit | tsdown / tsup / esbuild bundle | See "Packaging and bundling". |
-| Our bundled `typescript@6.0.3` fallback | `@typescript/typescript6` 6.0.2 | Only when the project already aliases it; probe the project's installed `typescript` first (A54), then fall back to ours. |
+| codegraph in its own process on its bundled Node 24 | `CodeGraph` imported into Atlas's process | Only when Atlas itself runs on Node 24 and the indexing load is small; on Node 26 it is outside codegraph's declared `engines`. |
+| codegraph library calls from the host process | codegraph's CLI with JSON output, or its MCP server | The CLI and MCP surfaces carry the telemetry and update-check code, change shape between releases (the MCP surface was reshaped several times), and give less structured results. |
+| LSP client to sourcekit-lsp | A small Swift helper linking IndexStoreDB, built on the user's Mac with `swift build` | If sourcekit-lsp's experimental `sourcekit/*` requests disappear or the LSP path is too slow for bulk refinement. IndexStoreDB is a Swift library with no command line (CITED), so this means compiling Atlas-authored Swift on the user's machine through the Command Runner. Keep as the fallback in the Swift-tier evaluation. |
+| Atlas's own OKF module on `yaml` | `@okfit/core` or `@equationalapplications/core-okf` at runtime | If the team prefers to share an OKF implementation once one matures; both are MIT and young. |
+| `minilm` embeddings | `embeddinggemma` | Multilingual project records; check its licence terms first. |
+| MemPalace `chroma` backend locally | `qdrant`/`pgvector` | Team server deployments, as part of the PRD 14.2 evaluation. |
+| `@modelcontextprotocol/client` default legacy negotiation | `versionNegotiation: { mode: 'auto' }` | Once MemPalace or Xcode's bridge serves protocol 2026-07-28. |
 
 ## What NOT to Use
 
 | Avoid | Why | Use Instead |
 |-------|-----|-------------|
-| `tree-sitter-wasms` (or any prebuilt third-party WASM bundle) | Already measured at 2.8% / 0.9% parse-error files (design review LM-1). | Grammars built by our pipeline from pinned upstream (A48). |
-| npm `tree-sitter-swift@0.7.1` | Stale (2025-06), depends on `tree-sitter-cli ^0.23`, and is behind 0.7.3 and `main`. | A pinned git commit of alex-pinkus/tree-sitter-swift plus our patches. |
-| Native `tree-sitter` Node bindings | Install scripts and prebuilds per grammar, contradicts A48's sandboxed-WASM stance, and peer-pinned per grammar (`tree-sitter ^0.21/0.22/0.25`). | `web-tree-sitter`. |
-| `@modelcontextprotocol/server-legacy` (`SSEServerTransport`) | HTTP+SSE is removed in v2 and deprecated in the spec. | Streamable HTTP (`createMcpHandler`). |
-| MCP Roots, Sampling, Logging features | Deprecated by SEP-2577 in 2026-07-28. | Explicit `cwd`/`repo` argument, own LLM-free design, stderr logging. |
-| MCP protocol sessions (`Mcp-Session-Id`, resumability, `Last-Event-ID`) | Removed by SEP-2567/2575. | Stateless handlers; Policy keeps its own bounded ledger keyed by hook payload session/agent ids (A37). |
-| `piscina` / any worker-pool library | The Governor (A61) must own admission, fairness and memory budgets. | Raw `worker_threads` behind the Governor. |
-| `ts.createProgram` / `ts.createLanguageService` against an unprobed `typescript` | With TS 7 as `latest`, the project's `typescript` may have no classic API. | Probe capabilities first (see adapter selection). |
-| `typescript@7` as the repo's own compiler today | typescript-eslint caps at `<6.1.0`, and the 7.x API is unstable. | `typescript@~6.0.3`; use 7 only as an alias for adapter tests. |
-| `tsx`, `ts-node`, `tsup` in the dev loop | Node 24+ strips types natively; extra loaders hide the erasable-syntax rule the published JS depends on. | `node file.ts`, `node --test`. |
-| `child_process.spawn('npx' \| 'tsc' \| any .cmd/.bat, ...)` without a shell on Windows | Node rejects `.cmd`/`.bat` spawns without `shell: true` (EINVAL since the 2024 hardening). A shell breaks A54's "argument arrays, never a shell". | Resolve real executables (`node bin.js`, `git.exe`) in CommandRunner; never route through npm shims. |
-| `google-protobuf` | Legacy CJS runtime. | `@bufbuild/protobuf`. |
-| Reading `Mcp-Session-Id`-style state from the SDK | None exists in 2026-07-28. | Explicit handles passed as tool arguments if cross-call state is ever needed. |
+| Alpine (`*-alpine`) base images for Atlas | codegraph has no linux-musl bundle; the Node binary it ships is glibc | Debian `trixie-slim` images |
+| `cg.watch()` / codegraph's daemon | Two watchers per worktree; the Code Map owns freshness (ADR 34 decision 8) | Atlas's `@parcel/watcher` plus `cg.sync({ paths })` |
+| Importing codegraph internals (`dist/graph/*`, `dist/db/*` beyond the exported `QueryBuilder`) | Not in the package's `exports` map, and schema v17-era internals change often; that is a fork without the name | The `CodeGraph` class and the exported building blocks only |
+| codegraph's MCP server or installer inside Atlas | Telemetry default-on paths, agent config edits, a second MCP server per project | The library in Atlas's host process |
+| MemPalace `latest` image or unpinned `pip install mempalace` | Each MemPalace release is evaluated against the team's definition of breakage before Atlas uses it | `mempalace==3.12.0` / `:3.12.0` until the next evaluated release |
+| MemPalace's single shared team palace (its `docker-compose.server.yml` default) | Team direction is one palace per repository ("a large team could blow up a single one quickly") | One server or namespace per repository |
+| Experimental MCP Tasks, Events, `extensions` for ask/tell | 2026-07-28-only, experimental in 2.6.0, and agent hosts may not support them | Two ordinary tools, `ask` and `tell` |
+| Azure Files (SMB/NFS) volumes for SQLite stores | SQLite WAL is not safe on network file systems | Block volumes (Azure Disk) with one writer per repository, or the server-database option |
+| Scraping developer.apple.com HTML | The JSON behind each page is structured and revalidates with `ETag` | `tutorials/data/documentation/...json` and `tutorials/data/design/human-interface-guidelines/...json`, fetched on the user's machine, facts and links stored only |
+| Shipping or committing Apple doc bodies, symbol graphs or SDK files | Apple's site terms; "never ship a corpus" | Build on the user's machine; store facts, USRs and links; quote briefly |
+| `typescript@7` as the repo's own compiler | typescript-eslint 8.77.0 still caps at `<6.1.0` | `typescript@6.0.3` for the repo; the project's own 7.x via the adapter probe |
 
 ## Stack Patterns by Variant
 
-**If the project's installed `typescript` is 6.x:** classic adapter, in a worker, `ts.createLanguageService` over the repo's tsconfig(s) with a version-stamped host (incremental on save); take the Checker from `languageService.getProgram()` for symbol walks. Use `findReferences`/`getDefinitionAtPosition` semantics for `EXTRACTED` edges. Honour tsconfig emit mapping (`.cts` to `.cjs`) from compiler options, not from file extensions.
+**Solo, macOS with Xcode:**
+- Atlas over stdio or a local socket; codegraph host per worktree; sourcekit-lsp per worktree for Swift; Xcode MCP when Xcode is open with the setting on; MemPalace as a `uv` tool, one palace per repository.
+- Because every Apple fact must come from the developer's own tools.
 
-**If it is 7.0.x:** native adapter via `typescript/unstable/sync`. If it is 7.1+: `typescript/sync`. Same `PreciseResolver` seam. If neither subpath resolves or the API shape differs from the pinned test matrix, mark the tier `degraded` and fall back to the bundled 6.0.3 over the same tsconfig.
+**Solo, Linux or CI:**
+- Same, without the Swift precise tier, local SDK extraction or Xcode MCP; Swift answers come from codegraph's parser tier and say so.
+- Because those need a Mac with Xcode (team direction, answer 4).
 
-**If `node:sqlite` is missing, too old, or lacks FTS5 trigram:** select `better-sqlite3`; surface which driver is active in `status`.
-
-**If a client speaks only stdio:** `gsd-atlas-mcp` shim relaying to the host. **If a client speaks HTTP:** loopback port + token (Host/Origin validation added by us). Unix socket / named pipe is Host-to-shim only; no mainstream MCP client takes a socket path.
-
-**If Swift project:** run the grammar tier on the patched pinned commit; report parse-error percentage in `status`; precise tier later via IndexStoreDB helper or SCIP import.
-
-## Platform gotchas that need tests from M1
-
-- **Windows:** `node:sqlite`/better-sqlite3 files stay locked while a connection is open (close DBs before deleting temp dirs, EBUSY); runner temp paths can be 8.3 short names (`RUNNER~1`), so compare with `fs.realpathSync.native`; CRLF and `core.autocrlf` interact with A19 hashing (pin `.gitattributes` in fixtures); named pipe names are `\\.\pipe\...`; FS events can be dropped on ReadDirectoryChangesW buffer overflow (Reconcile covers it).
-- **macOS/Windows:** case-insensitive file systems; path identity must be normalised once in Source Tree.
-- **All:** `git` is a hard external dependency (clean-filter hashing via `git hash-object --path`, `ls-files -s`); long-lived `git cat-file --batch` is the fast read path. SHA-256 object-format repos exist; do not assume 40-hex ids.
-- **Linux CI:** `~/.cache/tree-sitter` holds wasi-sdk (606 MB on disk); cache it only in the grammar job.
+**Docker Compose / Kubernetes (AKS):**
+- Atlas container (Debian slim), one MemPalace container or namespace per repository, Mac runner for Apple facts, store per the 14.2 evaluation.
+- Because deployments are compositions of the same modules (ADR 39).
 
 ## Version Compatibility
 
 | Package A | Compatible With | Notes |
 |-----------|-----------------|-------|
-| web-tree-sitter 0.27.1 | tree-sitter-cli 0.27.1 | Keep them identical. **[verified]** loads ABI 14 (typescript) and ABI 15 (swift) wasm built by 0.27.1. |
-| `@modelcontextprotocol/server` 2.3.1 | `@modelcontextprotocol/node` ^2.3 peer (2.1.1 installed), zod ^4.2 | Zod 3 is unsupported. Node 20+. |
-| `@modelcontextprotocol/server` 2.x | clients on 2025-era protocol | Default `legacy: 'stateless'` over HTTP, `legacy: 'serve'` over stdio. **[verified]** over a Unix socket. Modern requests need `MCP-Protocol-Version` and `Mcp-Method`/`Mcp-Name` headers. |
-| typescript-eslint 8.71.2 | typescript >=4.8.4 <6.1.0, eslint 8.57 / 9 / 10 | Keeps the repo on TS 6.0.x. |
-| `node:sqlite` | Node >=24.15 (RC); `serialize/deserialize` need >=24.16; `createModule` is 26.11+ only | Do not use features newer than the floor. |
-| better-sqlite3 13.0.3 | Node >=22 | Prebuilds inside the package; no install script. |
-| `@parcel/watcher` 2.6.0 | Node >=10 (N-API) | Works on Node 26.11.1 **[verified]**. Has an `install` script that only compiles from source when no prebuilt optional package matches; with scripts blocked it is harmless where a prebuild exists. |
-| typescript 7.0.2 | exports `./unstable/sync|async|ast|proto|fs` | 7.1.0-dev: `./sync|async|ast|proto|fs|path`, `unstable/` prefix gone. Pin per minor. |
-| tree-sitter-swift `main` | tree-sitter-cli 0.27.1 | Generates ABI 15 `parser.c` (about 23 MB, not committed upstream). |
-| `@types/node` 24 | Node 24 floor | Avoid 26 types. |
+| `@colbymchenry/codegraph@1.6.7` library | Node `>=20 <25` (declared); `node:sqlite` needs Node `>=22.5` | Run it on its bundled Node 24.22.1; Atlas on Node 24.16+ or 26. |
+| codegraph bundle's `web-tree-sitter@0.25.10` | Atlas's `web-tree-sitter@0.27.x` | Separate processes, no conflict. |
+| `@modelcontextprotocol/client@2.6.0` | MemPalace 3.12.0 (protocols 2025-11-25 to 2024-11-05) | Default legacy `initialize` handshake. |
+| `@modelcontextprotocol/server@2.6.0` | Clients on protocol 2026-07-28 must send `Mcp-Name` | SDK clients up to 2.5.0 don't; matters only for Atlas-to-Atlas HTTP calls in team deployments. |
+| `typescript-eslint@8.77.0` | `typescript >=4.8.4 <6.1.0`, `eslint ^8.57 || ^9 || ^10` | Repo stays on TypeScript 6.0.3. |
+| `tree-sitter-cli` | `web-tree-sitter` | Same version, always (0.27.3 is current for both). |
+| MemPalace 3.12.0 | Python 3.10 to 3.14, `chromadb >=1.5.4,<2` | Image uses Python 3.12. |
+| Xcode MCP | Xcode 26.3+ | Tool set differs between the headless and window-attached surfaces. |
 
 ## Sources
 
-- npm registry (`npm view`, 2026-10-15): all version numbers, dist-tags, engines, dependency lists, publish dates. HIGH.
-- Node.js docs: nodejs.org/docs/latest-v24.x/api/sqlite.html and /latest/api/sqlite.html (stability 1.2 RC, history table, options); /api/typescript.html (v24 and v26: type stripping stable, limits); github.com/nodejs/Release schedule.json (LTS dates). HIGH.
-- MCP: ts.sdk.modelcontextprotocol.io/v2 (migration, serving/http, legacy-clients, sessions-state-scaling); modelcontextprotocol.io/specification/2026-07-28/changelog; raw README of modelcontextprotocol/typescript-sdk `main`. HIGH.
-- TypeScript: devblogs.microsoft.com/typescript/announcing-typescript-7-0 (no API in 7.0, API in 7.1, `@typescript/typescript6` alias advice); unpacked `typescript@7.0.2` and `typescript@next` tarballs (exports, `.d.ts` surface). HIGH for 7.0.2, MEDIUM for 7.1 (dev build).
-- tree-sitter: unpacked `web-tree-sitter@0.27.1` (README, `.d.ts`), grammar tarballs, `gh api` for upstream releases/commits/trees (tree-sitter/tree-sitter, tree-sitter-typescript, alex-pinkus/tree-sitter-swift, tree-sitter-python). HIGH.
-- SCIP: `gh api` sourcegraph/scip (v0.10.0 2026-09-03, Apache-2.0, bindings layout, `scip.proto`), sourcegraph/scip-typescript (0.4.0, active repo). MEDIUM (TS 6 behaviour of scip-typescript not tested).
-- GitHub Actions: actions/runner-images README and `images/macos/xcode-27-arm64-Readme.md`; `gh api` latest releases of the official actions. HIGH.
-- npm `install-scripts` man page (npm 11.20). HIGH on the documented default, MEDIUM on observed behaviour (scripts appeared to run in this install).
-- Hands-on labs (session scratchpad): tree-sitter WASM builds and parse runs over gsd-core, gsd-pi (shallow clone), local Swift and Python code; node:sqlite probes on Node 24.22.0 and 26.x; MCP v2 server over a Unix socket with curl; TS 7.0.2 sync API; @parcel/watcher snapshot test. Single-machine (macOS arm64) evidence. HIGH for what ran, not generalisable to Windows/Linux without CI.
+All checked 2026-12-21.
+
+- npm registry metadata (VERIFIED): `@colbymchenry/codegraph` 1.6.7 and `@colbymchenry/codegraph-linux-x64` 1.6.7 (tarballs read: `package.json`, `npm-sdk.js`, `dist/index.d.ts`, `dist/directory.d.ts`, `dist/telemetry/index.d.ts`, `lib/package.json`, `lib/dist/bin/codegraph.js`, `lib/dist/telemetry/index.js`, `lib/dist/extraction/wasm-runtime-flags.js`); `@modelcontextprotocol/server` 2.6.0, `client` 2.6.0, `node` 2.1.3; `typescript` 7.1.2 and `@typescript/typescript-linux-x64` 7.1.2 (tarball listings); `typescript-eslint` and `@typescript-eslint/eslint-plugin` 8.77.0 (tarball read); `web-tree-sitter`/`tree-sitter-cli` 0.27.3; `better-sqlite3` 13.2.0; `vscode-jsonrpc` 10.0.2; `vscode-languageserver-protocol` 3.18.7; `yaml` 2.9.1; `pg` 8.23.1; `@okfit/core` 0.21.0; `zod` 4.6.7; `@parcel/watcher` 2.6.0; `eslint` 10.17.0; `semver` 7.8.6.
+- github.com/colbymchenry/codegraph raw files (VERIFIED): `LICENSE` (MIT), `CHANGELOG.md` (1.6.7 dated 2026-11-30; Node 25+ block), `TELEMETRY.md`, README (language table, coverage, library usage).
+- PyPI `mempalace` JSON and the 3.12.0 wheel (VERIFIED): METADATA, `mcp_server/*.py` (47 tool names, flags, protocol versions, HTTP auth), `embedding.py`, `hooks_cli.py`, `__init__.py`, `backends/chroma.py`, `cli/cmd_serve.py`. github.com/mempalace/mempalace at tag `v3.12.0`: `README.md`, `pyproject.toml`, `hooks/README.md`; default-branch `Dockerfile`, `docker-compose.yml`, `deploy/docker-compose.server.yml` (CITED for 3.12.0). GHCR tag list for `ghcr.io/mempalace/mempalace` (VERIFIED: `3.12.0` present).
+- Context7 `/modelcontextprotocol/typescript-sdk` v2.6.0: legacy handshake and `versionNegotiation` (CITED). github.com/modelcontextprotocol/typescript-sdk/releases: 2.5.0, 2.6.0 notes (CITED).
+- github.com/swiftlang/sourcekit-lsp raw: `README.md`, `Documentation/Configuration File.md`, `Documentation/Enable Experimental Background Indexing.md`, `Contributor Documentation/LSP Extensions.md` (CITED).
+- github.com/SolaWing/xcode-build-server README (CITED); forums.swift.org "sourcekit-xcode-bsp" announcement (search result only, not read).
+- developer.apple.com live JSON (VERIFIED): `tutorials/data/documentation/xcode/giving-external-agents-access-to-xcode.json`, `.../swiftui/list.json`, `.../swiftui/navigationview.json`, `.../bundleresources/.../nsprivacyaccessedapitypereasons.json` (200), `tutorials/data/index/swiftui` (200), `tutorials/data/design/human-interface-guidelines/sheets.json`, with response headers.
+- charleswiltgen.github.io/Axiom/reference/xcode-mcp-ref (CITED, third party): Xcode MCP tool list and surfaces.
+- nodejs.org (VERIFIED): `api/all.json`, `dist/v24.16.0/docs/api/all.json`, `dist/index.json`.
+- code.claude.com/docs/en/hooks (CITED); learn.chatgpt.com/docs/hooks.md, redirected from developers.openai.com/codex/hooks.md (CITED); docs.grok.com/build/agents-window/hooks.md, redirected from cursor.com/docs/hooks.md (CITED).
+- github.com/realm/SwiftLint README and releases (CITED: 0.65.1, MIT, SARIF `rules` array); github.com/swiftlang/swift-format releases (CITED: 604.0.0).
+- github.com/GoogleCloudPlatform/open-knowledge-format (also served at open-knowledge-format/open-knowledge-format): `SPEC.md` v0.3, `README.md`, `LICENSE.md` Apache-2.0 (VERIFIED).
+- Docker Hub tag API for `library/node` and `library/python` (VERIFIED).
+- sqlite.org/wal.html on network file systems (CITED, not re-read today).
+- gsd-atlas: `docs/PRD.md`, ADRs 23, 30, 33, 34, 35, 39, `.planning/PROJECT.md`, `.planning/milestones/v0.1-research/STACK.md`, `/mnt/project-files/gsd-atlas/module-map.md`, `/mnt/project-files/gsd-atlas/telemetry-options.md`, `src/command-runner/real.ts`, `package.json`, `.github/workflows/ci.yml`.
 
 ---
-*Stack research for: local code-intelligence and platform-SDK facts server (gsd-atlas)*
-*Researched: 2026-10-15*
+*Stack research for: gsd-atlas v0.2 Guide, Map and Memory*
+*Researched: 2026-12-21*

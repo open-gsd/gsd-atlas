@@ -1,323 +1,443 @@
 # Requirements: gsd-atlas
 
-**Defined:** 2026-10-15
-**Core Value:** Agents get correct, cited, current answers about the code and the platform they are building against, instead of guessing from stale training data or sweeping the repo with grep.
+**Defined:** 2026-12-21
+**Milestone:** v0.2 "Guide, Map and Memory" (phases continue from v0.1; the first v0.2 phase is Phase 4)
+**Core Value:** When an agent asks Atlas how to do something in this environment, the answer is the rule it must follow, with the facts and citations behind it, and Atlas holds the agent to it (block and redirect) at the moments agents skip.
 
-Source of truth for behaviour: `docs/PRD.md`, `docs/DESIGN.md`, `docs/adr/`. Research adjustments are in `.planning/research/SUMMARY.md`. "Beats grep" means fewer tokens consumed at non-inferior accuracy, not speed. *(Superseded 2026-10-22 by owner decision: atlas's claim is cited exact facts at bounded cost, see EVL-05; tokens are reported, not a goal. The original definition is kept as the basis of the registered EVL-03 result.)*
+Source of truth for behaviour: `docs/PRD.md` (rewritten 2026-12-21) and `docs/adr/` (records 30 to 39 and the 2026-12-21 amendments to the earlier records). Atlas is alpha: the PRD and every ADR are Proposed, and nothing here makes any of them Accepted. "Team direction" means the Open GSD team's interview answers in PRD section 14.1. Scope comes from the PRD (sections 4, 5, 7 to 10, 12 to 14); the v0.2 versus later cut follows `.planning/research/FEATURES.md` ("v0.2 Scope Recommendation") and `.planning/research/SUMMARY.md` ("Implications for Roadmap"). Each requirement names its source in brackets. The v0.1 requirements are archived in `milestones/v0.1-REQUIREMENTS.md`; the alpha code they describe is kept and evaluated as each phase touches it.
 
-## v1 Requirements
+The private Apple validation app named in PRD section 5 is "a private, closed-source app". Its code and results never enter this repository; requirements below that use it report the outcome only.
 
-Scope is the full PRD 1.0 (M0-M6), with M4 split into SDK facts, agent integration and dashboard/eval.
+## Milestone v0.2 Requirements
 
-### Foundations (FND)
+### Foundation (FOUND)
 
-- [x] **FND-01**: CI builds and tests every PR on macOS, Linux and Windows
-- [x] **FND-02**: Repo is one npm package `@opengsd/gsd-atlas` (Node >= 24.16, tsc emit) exposing bins `gsd-atlas` and `gsd-atlas-mcp`
-- [x] **FND-03**: A language-module manifest is validated against a JSON Schema generated from Zod; an invalid module is skipped with a diagnostic
-- [x] **FND-04**: Grammar WASM is built reproducibly from pinned upstream releases with a pinned tree-sitter CLI, on all three OSes
-- [x] **FND-05**: Each module seam (Fact Store, Source Tree, CommandRunner, Grammar Engine, PreciseResolver, Governor) has a fixed interface and a test double or conformance suite
-- [x] **FND-06**: Every child process starts through the CommandRunner, enforced by lint, with streaming and batch support (e.g. one batched `git hash-object --stdin-paths`)
-- [x] **FND-07**: Module-boundary lint rules are enforced from day one (child_process only in the runner; `sqlite/` only for the Fact Store, Metrics and SDK stores; imports via `index.ts`; Policy imports only `facts/`; adapters import only `HostClient`)
-- [x] **FND-08**: Each eval corpus is pinned to a commit SHA in a corpus manifest
-- [x] **FND-09**: Each ADR is ratified (issue opened, file renamed to `<issue#>-<slug>.md`, Proposed to Accepted) before the first phase that depends on it
-- [x] **FND-10**: Three of the five ADR gaps found in research (ProjectModel seam, read-triggered cache write, SQLite-access wording) are amended in the language-modules, fact-store-interface and sqlite-store ADRs as they are ratified in Phase 1; the other two are FND-12
-- [x] **FND-11**: `gsd-atlas lang test` runs a fixture module end to end on all three OSes (walking skeleton)
-- [x] **FND-12**: The other two ADR gaps found in research (writer contention and leader/follower, metrics migrations) are amended in the worktree-lifecycle and value-dashboard ADRs as they are ratified at the start of Phase 2
+- [ ] **FOUND-01**: CI and the repository's required checks no longer run the retired registered evaluation: `scripts/eval/verify-prereg.ts`, the `gates` job (corpus build, size, freshness and precise-tier gates) and the strict gates in `nightly.yml` are gone from every workflow, and no workflow fetches an evaluation corpus. Whether the gate scripts are deleted or archived is the team's choice. [PRD 11, 13; Pitfall 19]
+- [ ] **FOUND-02**: On a developer's machine one resident Atlas host per user serves every repository over a local socket, with a token file and lock election, so a second start joins the running host instead of starting another. [ADR 16 amendment; ADR 31]
+- [ ] **FOUND-03**: The resident host exposes an HTTP route for hooks, so a Claude Code `http` hook reaches the Guide without starting a Node process per call. [ADR 31 d12; Pitfall 24]
+- [ ] **FOUND-04**: `gsd-atlas-mcp` over stdio forwards to the resident host (starting it when absent) and keeps working across a host restart between two tool calls. [ADR 16, 39 d2]
+- [ ] **FOUND-05**: The Command Runner offers a long-lived `start(spec)` beside `run(spec)` (stdio handles, stop, the same approval and environment filtering), and lint still enforces that no child process starts anywhere else. [ADR 4 and its amendment; SUMMARY cross-cutting 1]
+- [ ] **FOUND-06**: The Fact Store holds SDK catalog tables, rule families with their scope, and memory links as typed tables behind the fact-level interface, and its conformance suite passes on both `node:sqlite` and `better-sqlite3`. [ADR 6, 7, 8 amendments]
+- [ ] **FOUND-07**: Each v0.2 phase that touches an alpha part records the PRD section 11 verdict for it (keep, extend, evaluate against codegraph, retire) with the evidence, so the alpha is evaluated as it is touched rather than rewritten. [PRD 11]
 
-### Fact Store and Lifecycle (STO)
+### Environment Profile (PROF)
 
-- [x] **STO-01**: Facts are stored in SQLite via `node:sqlite` with `better-sqlite3` working as fallback, behind one Fact Store interface and one conformance suite run over both drivers
-- [x] **STO-02**: Local facts are keyed by git blob id computed with git's clean filters, and spans line up on CRLF and BOM files
-- [x] **STO-03**: Each worktree or branch is an overlay; two worktrees of one repo share local facts and a branch switch re-parses only changed files
-- [x] **STO-04**: Resolved edges are keyed by overlay snapshot plus resolution context, so one file resolving to different targets on two branches gives each branch its correct target
-- [x] **STO-05**: Retired file versions are collected when in git or past the grace period; after 20,000 edits the store is <= 1.25x a fresh build
-- [x] **STO-06**: A store corrupted or interrupted by SIGKILL during writes is detected and rebuilt automatically
-- [x] **STO-07**: The store lives in the git common dir, falling back to the cache dir for non-git, read-only or synced paths, with `store.dir` override
-- [x] **STO-08**: Two sessions on one repo do not collide on the writer lease; followers read and report `degraded: ['follower']`
-- [x] **STO-09**: `history --at <commit>` answers from git without writing to the store
-- [x] **STO-10**: Maintenance tasks (reconcile, resolve, refresh, collect, compact, check) run in idle time and as `maintain` CLI commands
+- [ ] **PROF-01**: On a TypeScript repository (gsd-core first), a person can ask Atlas through the CLI to propose an environment profile from `package.json` `engines`, `tsconfig` `target` and `lib`, `.nvmrc` and the installed `typescript` and `@types/node`, with the evidence shown for each field. [PRD 4.1; ADR 32 d6]
+- [ ] **PROF-02**: On an Apple project, Atlas proposes a profile per target from Xcode build settings (platforms and deployment targets) and each installed SDK's `SDKSettings.json`, covering macOS, iOS, iPadOS, watchOS, tvOS and visionOS as the project selects. [PRD 4.1, 5]
+- [ ] **PROF-03**: A person confirms the proposed profile (as proposed or edited) through the CLI; a confirmation sent by an agent is refused with `not_permitted`. [ADR 32 d6, ADR 31 d13]
+- [ ] **PROF-04**: The confirmed profile is an OKF concept in the repository naming platforms, deployment targets, language levels and the rule packs that apply (for example HIG per platform, App Store Review Guidelines, the business bundle), reviewable in a pull request. [PRD 4.1, 3.2]
+- [ ] **PROF-05**: Until a person confirms the profile, every finding only advises, and every verdict, the SessionStart context and `gsd-atlas status` say that the profile is unconfirmed and Atlas is advising only. [ADR 32 d6; Pitfall 23]
+- [ ] **PROF-06**: Every answer and verdict is scoped by the confirmed profile: an agent working on a target below an API's introduced version is never told to use that API without an availability guard. [PRD 4.1]
+- [ ] **PROF-07**: When a profile input changes (`SDKSettings.json`, the installed `typescript` version, `engines`), Atlas proposes the updated profile and shows the difference for a person to confirm; the confirmed profile keeps applying meanwhile. [FEATURES 4.1]
 
-### Language Modules and Grammar Engine (LNG)
+### SDK Catalog (SDK)
 
-- [x] **LNG-01**: A language module is a folder (manifest, grammar.wasm, queries, fixtures) resolved repo > user > npm > built-in, and `lang list` shows source and active tiers
-- [x] **LNG-02**: The Grammar Engine extracts definitions, containment and imports with per-construct recall >= 90% against ground truth
-- [x] **LNG-03**: Name-matched references are recorded as `INFERRED`; definitions and imports as `EXTRACTED`
-- [x] **LNG-04**: Every fact carries `source_path`, `span`, `extractor`, `content_hash`, `first_seen`, `last_seen` and `confidence`
-- [x] **LNG-05**: Only `git ls-files` plus untracked non-ignored files are indexed; `linguist-generated` and `linguist-vendored` are honoured; binaries and LFS pointers are skipped
-- [x] **LNG-06**: Grammar parse quality is measured as bytes inside ERROR nodes per module, with a CI budget
-- [x] **LNG-07**: Parser objects are released deterministically and workers are recycled so WASM memory does not grow unbounded
-- [x] **LNG-08**: A second non-TypeScript fixture language runs through the Grammar Engine tests from M1
+- [ ] **SDK-01**: The Node provider builds API facts (stability, added and deprecated per version) from nodejs.org `api/all.json` for the profile's Node version, on the developer's machine. [PRD 8; ADR 33 d3]
+- [ ] **SDK-02**: The TypeScript provider builds lib facts from the project's own installed compiler (`lib.*.d.ts` in both the TypeScript 6 layout and the 7.x platform-package layout) and from installed `@types` packages. [ADR 33 d3; STACK]
+- [ ] **SDK-03**: `lookup(symbol, sdkId)` returns the declaration, availability per platform (introduced, deprecated, obsoleted, renamed, with the replacement), privacy reason category, source and date read; SDK ids carry platform, version, build and variant so betas and variants never collide. [ADR 33 d1, d5]
+- [ ] **SDK-04**: On a Mac, the Apple provider builds facts from the installed SDKs (`xcrun --show-sdk-path`, `SDKSettings.json`, `.swiftinterface`, `swift-symbolgraph-extract`), keyed by USR. [PRD 8; ADR 33 d3]
+- [ ] **SDK-05**: Apple documentation JSON is fetched on the user's machine, lazily for symbols in use, and refreshed with `ETag`/`Last-Modified`; Atlas stores facts, ids, links and brief quotes only; the installed SDK wins where the two disagree; a missing field is `unknown`, never a fact. [PRD 8; ADR 33 d2, d4, d6; Pitfall 9]
+- [ ] **SDK-06**: Privacy required-reason codes are built from the documentation JSON, so whether an API category needs a reason code is an exact fact. [PRD 4.2, 8]
+- [ ] **SDK-07**: No SDK or rules corpus is committed, packaged or published: a CI check on the repository and on the npm package contents fails if fetched or built SDK content is present. [PRD 8, answer 11]
+- [ ] **SDK-08**: Every Apple fixture in the repository is synthetic or from public sample code and carries a provenance header; CI fails on a fixture without one; no code, results, store, palace or diagnostics data from the private Apple validation app enter the repository. [PRD 5; Pitfalls 9, 18]
+- [ ] **SDK-09**: A missing Xcode, SDK or source puts the rules that depend on it under `unchecked` with the reason; a CI run without Apple facts reports the count of unchecked Apple rules instead of passing quietly. [ADR 32 d5, ADR 33; Pitfall 4]
+- [ ] **SDK-10**: When Xcode is running, Atlas uses Xcode MCP (`xcrun mcpbridge`) as an optional source, reading its tool list live; every Xcode MCP tool is optional and its absence degrades answers without failing them. [PRD 7, 8; ADR 33 d3]
 
-### Indexing and Freshness (IDX)
+### Rulebook (RULE)
 
-- [x] **IDX-01**: A file save updates grammar-tier facts in < 1 s
-- [x] **IDX-02**: Repeated change events coalesce into one index job per (worktree, path)
-- [x] **IDX-03**: Reconcile repairs missed file events, and any watcher overflow triggers a Reconcile
-- [x] **IDX-04**: A request with `fresh` paths indexes them first and answers with the updated facts
+- [ ] **RULE-01**: Exact-fact rules come as a handful of OKF rule-family concepts over the SDK Catalog's tables (availability must cover the deployment target; deprecated API with its replacement; required-reason API without a reason; Node API experimental or above the `engines` floor), not one file per fact. [ADR 32 d7; ADR 23 amendment]
+- [ ] **RULE-02**: Atlas reads authored rules from the repository's OKF bundle and from a business's shared OKF bundle, and enforces them under the lifecycle; business rules are authored in OKF. [PRD 3.2, 4.2, answer 5]
+- [ ] **RULE-03**: Every rule carries its source, the version or date read, the platforms and environments it applies to, a status (draft, stable, deprecated, superseded), who verified it and how it is enforced, and these appear in verdict citations. [PRD 4.2]
+- [ ] **RULE-04**: A rule's derivation class (exact fact, prose interpreted, authored) is set by its source adapter; a rule file cannot move itself to a looser class, and only user-level configuration can register an exact-fact source (repository configuration that tries is refused). [ADR 32 d3; ADR 3 amendment]
+- [ ] **RULE-05**: A finding blocks only when the break is proven, the profile is confirmed, the rule may be enforced under its class and the rule names the approved way; otherwise it is served as advice, and guidance rules never block. [ADR 32 d4; ADR 31 d4]
+- [ ] **RULE-06**: Unknown is never a break: a missing source, stale map or missing Xcode lists the rule under `unchecked` with the reason, not under findings. [ADR 32 d5]
+- [ ] **RULE-07**: Where business, repository and canonical rules overlap, the stricter rule wins, and a repository rule can never weaken a business rule. [ADR 32 d9]
+- [ ] **RULE-08**: `judge` has a `fast` lane that reads stored facts only and starts no process, and a `full` lane that also runs linters through the Command Runner (typescript-eslint for TypeScript; SwiftLint and swift-format for Swift), mapping linter rule ids to Atlas rules; a redirect for a linter-only rule says it is caught at commit and in CI. [ADR 32 d8; ADR 4 amendment]
+- [ ] **RULE-09**: When an exact-fact source changes, its rules move to the new revision at once and the change is listed; when a prose source changes, the signed revision keeps enforcing, flagged `source-changed`, until a person signs the new one. [PRD 4.2; ADR 32 d3]
+- [ ] **RULE-10**: Prose-interpreted rules (HIG per platform, App Store Review Guidelines cited by number, swift.org guidelines) are served as cited guidance and enforced only after a person signs them, from a sign-off queue ordered by how often a rule would fire and grouped by source page and platform. [ADR 32 d3; ADR 23 amendment; Pitfall 11]
+- [ ] **RULE-11**: A signed rule stays signed after Atlas's own lifecycle writes; lifecycle-only writes never reset its verification. [Pitfall 11]
+- [ ] **RULE-12**: Agents can propose rules only as `status: draft` with `generated.by` naming the agent; only a person makes a prose-interpreted or authored rule stable; Atlas never rewrites the text of a stable rule and writes only proposed rules, review records and `x-atlas-*` lifecycle keys. [ADR 32 d10]
+- [ ] **RULE-13**: `apply` is the one writer per repository and runs one change at a time; it refuses approvals sent by an agent (`not_permitted`); `judge` never writes, never uses the network and never waits on `apply`. [ADR 32 d2]
+- [ ] **RULE-14**: An agent session's edit to a rule, profile or checklist file is redirected to `apply` as a draft, and a CI check requires a person's verification for status raises, profile changes and checklist removals. [Pitfall 12]
+- [ ] **RULE-15**: Atlas reads OKF v0.3 concepts with its own reader, and reports every OKF file it cannot read by name and count in `status` and CI instead of skipping it silently. [ADR 23; Pitfall 22]
+- [ ] **RULE-16**: `apply` lists each source's failure separately, and a source that disappears marks its rules stale without deleting them. [ADR 32 d11]
 
-### Query, CLI and MCP (QRY)
+### Guide and Enforcement (GUIDE)
 
-- [x] **QRY-01**: Every response carries `schema`, citations with debug handles, a watermark, a `degraded` flag and `untrusted_text`
-- [x] **QRY-02**: `code_find`, `code_refs`, `code_context` and `code_impact` return ranked, cited results with inline matched line text, `budget_tokens` (default 2,000), a `more` cursor and a server-side output ceiling
-- [x] **QRY-03**: `atlas_status` and `lang_list` report freshness, health, policy mode and active tiers
-- [x] **QRY-04**: The CLI and MCP tools return identical JSON for the same request; the CLI uses JSON on stdout, reasons on stderr and exit codes 0/1/2/3
-- [x] **QRY-05**: Repo- and package-derived text is fenced with a random nonce and every derived field is normalized; injection text in a doc comment returns fenced
-- [x] **QRY-06**: The default MCP tool profile is about 6 tools; the rest are opt-in or deferred
-- [ ] **QRY-07**: `explain` reports why atlas said something (extractor, tier, grammar version, resolution context, overlay)
+- [ ] **GUIDE-01**: An agent can ask Atlas over MCP through one named tool per Guide intent (`how`, `impact`, `history`, `check`, `plan`, `review`), generated from one published schema, and the CLI returns identical JSON for the same request. [ADR 31 d1, d11; ADR 13 amendment]
+- [ ] **GUIDE-02**: An `ask` answer states the applicable rules as requirements, with the approved way first, the facts and citations, the tier that answered, the watermark and `degraded`, cut to a token budget (default 2,000) with a cursor for the rest, and repository-derived text fenced as untrusted. [PRD 4.3; ADR 31 d10, d12]
+- [ ] **GUIDE-03**: `ask` writes nothing durable (only a disposable consulted mark in the session); memory, decisions, answers and checklists change only through `tell`. [ADR 31 d2]
+- [ ] **GUIDE-04**: `tell` accepts session start and end, stop, before and after an action (edit, write, search, command, commit, push, pull request), a grilling answer, a decision and an external event, is idempotent by event id, and returns `proceed`, `redirect` or `escalate`, typed so that `redirect` and `escalate` cannot be built without the rule, the approved way and the facts. [ADR 31 d1, d3, d13]
+- [ ] **GUIDE-05**: A Claude Code `PreToolUse` hook on file edits (`Write`, `Edit`, `MultiEdit`) and on Xcode MCP write tools turns a `redirect` into a deny whose reason holds the rule, the approved way and the facts, judged against the proposed content; the agent's compliant retry passes. [PRD 4.3; ADR 31 d5; ADR 34 d2]
+- [ ] **GUIDE-06**: Whether a change is blocked depends on the change, not on whether the agent asked first, and reads and searches are never blocked (Atlas's answer is attached as context only). [ADR 31 d5; FEATURES 4.3 anti-features]
+- [ ] **GUIDE-07**: No facts, no block: when facts stay stale or Atlas has no approved way to offer, the verdict is `proceed` with the reason in `degraded`. [ADR 31 d4]
+- [ ] **GUIDE-08**: When the same session, rule and target have been redirected twice, the next verdict is `escalate` (still a block, handed to the planner or a person); repeats are also counted per session and rule; the session ledger is persisted and survives a host restart. [ADR 31 d6; Pitfall 3]
+- [ ] **GUIDE-09**: Writes made another way (shell commands, MCP write tools, subagents) are judged by a diff check against the Source Tree snapshot after shell tool calls and at Stop, and writing a redirected target another way escalates. [ADR 31 d5; Pitfall 1]
+- [ ] **GUIDE-10**: Atlas merges its findings (diff check, checklist, coordination) into at most one Stop redirect per stop attempt and escalates on the second consecutive one, verified with MemPalace's own Stop and PreCompact hooks enabled. [Pitfall 3]
+- [ ] **GUIDE-11**: The same event gets the same verdict on every surface and in every deployment; there are no enforcement modes, and the surface changes only who receives grilling questions. [ADR 31 d7, answer 7]
+- [ ] **GUIDE-12**: When a hook cannot reach Atlas it fails open, and the outage shows in the next SessionStart context and in `status`; each host adapter sets an explicit short timeout, emits valid JSON or nothing, and is tested with malformed-output, timeout and Atlas-down fixtures. [ADR 31 d8; Pitfalls 2, 4]
+- [ ] **GUIDE-13**: A git pre-commit hook and a CI check run `tell(before commit)` on the `full` lane with the same verdict schema, exit non-zero with the redirect text on a block, and report how many rules came back `unchecked`. [ADR 31 d8; Pitfall 4]
+- [ ] **GUIDE-14**: At SessionStart and before compaction the agent receives a short context with the profile status, open findings and open checklist items. [PRD 4.3 layer 3]
+- [ ] **GUIDE-15**: Atlas's skills (`gsd-atlas`, `gsd-atlas-module-author`) are rewritten around ask-then-follow and carry process only (when to ask, how to record a decision); no facts or rules live in skill text. [PRD 7, 11; ADR 23 amendment]
+- [ ] **GUIDE-16**: The verdict schema is published in the repository as an interface gsd-core and Warden can read without either side pinning a version of the other; the cold and warm hook round trip on each host is measured and reported, not used as a gate. [PRD 3.4, 4.3; ADR 31; PRD 13]
 
-### Host and Transport (HST)
+### Integrations (INTG)
 
-- [x] **HST-01**: `gsd-atlas-mcp` serves MCP over stdio, stateless, and survives a host restart between two tool calls
-- [x] **HST-02**: The Host composes a Tenant per repo from M1, with a two-tenant smoke test
-- [x] **HST-03**: The Governor schedules by priority class (interactive > fresh > indexing > maintenance) and answers `busy` with `retry_after` under saturation
-- [x] **HST-04**: `gsd-atlas init` registers MCP and hooks at user scope for detected agent hosts, never in repo config
+- [ ] **INTG-01**: A Codex forwarder (`.codex/hooks.json`, `PreToolUse` on `apply_patch`, `Edit` and `Write`) returns the same deny shape as Claude Code and reads `apply_patch` payloads. [PRD 7; FEATURES 4.3]
+- [ ] **INTG-02**: Atlas ships a gsd-core capability manifest with an open-ended `engines.gsd` range (never a pin), installed through gsd-core's own consent gate. [PRD 3.4, 7]
+- [ ] **INTG-03**: gsd-core's planner receives, through a read-only `plan:pre` contribution with `onError: skip`, the environment's rules, the blast radius, affected tests and SDK-fit warnings for the phase's targets. [FEATURES "What gsd-core would call first" 1]
+- [ ] **INTG-04**: gsd-core's discuss and spec steps receive, through a `discuss:pre` contribution, Atlas's grilling questions with recommended answers, facts already looked up, and researched pitfalls. [PRD 4.9, answer 9]
+- [ ] **INTG-05**: Atlas writes the request checklist as an artifact with `items_open: N` in its frontmatter, readable by gsd-core's `artifact-frontmatter-equals` gate at `verify:pre` or `ship:pre`; whether that gate blocks is gsd-core's choice. [FEATURES "What gsd-core would call first" 4]
+- [ ] **INTG-06**: A person installs Atlas's MCP server, hooks and skills for each detected agent host (Claude Code, Codex, Xcode's agent configuration) at user scope with one CLI command, never into repository configuration. [PRD 7]
 
-### Metrics (MET)
+### Code Map (MAP)
 
-- [x] **MET-01**: A separate Metrics module with its own database file and real migrations records answers, tokens, freshness and index health locally, with no source text, paths, symbols or prompts
-- [x] **MET-02**: `gsd-atlas status` shows basic panels; a metrics write failure never blocks an answer
+- [ ] **MAP-01**: `touch(target)` returns the resolved targets, dependents to a given depth, affected subsystems, affected tests, the SDK symbols used (reported, not judged), which back-end and tier answered each section, and gaps (stale, ambiguous, not found, capped, back-end failed, precise tier missing). [PRD 4.4; ADR 34 d1, d11]
+- [ ] **MAP-02**: The Code Map answers definitions, references, callers, callees, hierarchy (inheritance and conformance), imports, paged impact, routes, cycles and dead code, and `status` shows active tiers, the routing table, back-end versions and the watermark per back-end. [PRD 4.4; ADR 34 d1]
+- [ ] **MAP-03**: codegraph is reached only through Atlas's own adapter at one locked version; the adapter refuses any other version, and the back-end then drops out of routing with a gap instead of throwing. [PRD 6.3, answer 2; ADR 34 d4]
+- [ ] **MAP-04**: codegraph runs out of Atlas's process, as a child started through `start(spec)` on its own supported Node runtime, while Atlas itself runs on its supported Node versions. [STACK; SUMMARY cross-cutting 1]
+- [ ] **MAP-05**: codegraph's usage tracking and update check stay off unless the person opted in to usage counts, its own watcher is never started, its database files are kept out of git, and a network-denied test asserts nothing leaves. [PRD 6.3; ADR 15 d10; Pitfall 21]
+- [ ] **MAP-06**: Routing is configuration: a table maps each question kind and language to an ordered list of back-ends with an optional shadow back-end whose disagreements are counted in Metrics, and changing it needs no caller change. [ADR 34 d5]
+- [ ] **MAP-07**: Every result carries Atlas's symbol identity and back-end ids never leave the Code Map; identity contract tests (rename, move, overload, same name in two files) pass across a re-index, a file move and every codegraph version change. [ADR 34 d9; ADR 6 amendment; Pitfall 6]
+- [ ] **MAP-08**: Answers stay current on every branch and worktree: Source Tree's snapshot is the truth, each back-end reports what it has synced, the watermark compares the two, and there is one watcher per worktree. [PRD 4.4; ADR 34 d8; ADR 11 amendment]
+- [ ] **MAP-09**: A caller can pass pending content for unwritten paths and get answers on a throw-away overlay that is never stored and never moves the watermark. [ADR 34 d2]
+- [ ] **MAP-10**: The TypeScript compiler refiner rebinds name-matched edges at the same span over any back-end's results. [ADR 34 d6; ADR 5 amendment]
+- [ ] **MAP-11**: Swift and Objective-C questions are answered by codegraph's parser tier wherever no Mac build is available, and the answer says so. [PRD 4.4, 6.3]
+- [ ] **MAP-12**: On a Mac with Xcode, the precise Swift tier (sourcekit-lsp and IndexStoreDB, started through the Command Runner) answers references and call hierarchy labelled with its tier and build watermark, and falls back to the parser tier, saying so, when its index is stale or missing. [PRD 4.4, answer 4; ADR 34 d6, d7; Pitfall 10]
+- [ ] **MAP-13**: Before each Atlas release, and before any out-of-sequence update for a needed fix, the next codegraph version is checked against the team's definition of breakage ("this feature went away" or "this feature was completely rewritten"), with re-index cost and node-id stability recorded beside it; problems found go upstream as feedback. [PRD 3.3, 6.3; Pitfall 5]
 
-### TypeScript Module (TSM)
+### Code History (HIST)
 
-- [ ] **TSM-01**: The TypeScript 6.x adapter produces resolved edges (`calls`, `references`, `extends`, `implements`, `overrides`) over the project's tsconfig(s), with a bundled `typescript@6.0.3` fallback marked `degraded`
-- [ ] **TSM-02**: The 7.x subpaths are feature-detected at runtime and the adapter degrades to 6.x when they are absent or change
-- [ ] **TSM-03**: `rootDir`/`outDir`/extension rules produce `emitted_as` edges (`.cts` to `.cjs`), no gsd-core fact points under `outDir`, and `require`s of emitted paths resolve to `.cts` sources
-- [ ] **TSM-04**: ADR ids in comments become `cites_adr` facts, resolved against the repo's ADR directory
-- [ ] **TSM-05**: Precise resolution runs in a bounded, killable worker started through the CommandRunner; programs beyond the memory budget fall back to grammar facts flagged `degraded`
-- [ ] **TSM-06**: A full gsd-core build completes in < 30 s and a one-file precise update in < 5 s; queries on a warm index take < 2 s
-- [ ] **TSM-07**: A compiler-free ProjectModel seam supplies tsconfig chains, file sets and resolution-context inputs
+- [ ] **HIST-01**: "When did this change?" for a file or symbol returns the commits with their messages cited, following the symbol's current span. [PRD 4.5]
+- [ ] **HIST-02**: "What changed since commit X or session Y?" returns the changed files and symbols. [PRD 4.5]
+- [ ] **HIST-03**: "When did this rule change?" for an Atlas rule or the profile returns the history of its OKF file and lifecycle keys. [FEATURES 4.5]
+- [ ] **HIST-04**: History is derived from git through Source Tree and cached per commit, with no separate history store; `git log` and `git diff-tree` run only through the Command Runner allowlist with `--no-ext-diff` and `--no-textconv`. [ADR 34 d10; SUMMARY Phase 6]
+- [ ] **HIST-05**: When Memory holds them, history answers link to the decisions and activity that explain the change. [PRD 4.5]
 
-### Evaluation (EVL)
+### Memory (MEM)
 
-- [ ] **EVL-01**: A free-alternatives evaluation (LSP-wrapping MCP servers, agent repo-maps, colbymchenry/codegraph, Claude Code LSP, Memtrace) records the gap each leaves, done before the M2 eval
-- [ ] **EVL-02**: The eval design is pre-registered: >= 50 questions per corpus including abstain cases, >= 3 runs per configuration, an independent oracle, paired analysis pooled across corpora, accuracy non-inferiority margin, and tool-call rate logged
-- [ ] **EVL-03**: On gsd-core, agents using atlas consume fewer tokens than the grep-only baseline at non-inferior accuracy, with verifiable file:line citations >= 80% of the time *(Not met: registered verdict "MVP not met", H2 tokens and H3 citations, 2026-10. Text unchanged; superseded as the 1.0 claim by EVL-05 on 2026-10-22 by owner decision. The registered result is never edited.)*
-- [ ] **EVL-04**: The pooled eval shows that atlas gives more correct answers with verifiable file:line citations than the grep-only baseline, at a cost no higher than the bound registered for EVL-05, across gsd-core, gsd-pi, gsd-path and the Swift reference app (PRD M5 gate). *(Amended 2026-10-22 by owner decision. Previous text: "The pooled eval beats the grep-only baseline on tokens at non-inferior accuracy across gsd-core, gsd-pi, gsd-path and the Swift reference app (PRD M5 gate)".)*
-- [ ] **EVL-05**: On a corpus and a fresh question set (at least 40 questions) fixed before any data, atlas with its registered tools and skill is compared with a grep-only arm over 3 runs, and all four hold: N1, correctness exceeds grep, with the lower bound of the 90% paired interval above 0; N2, the citation rate by the registered H3 definition is at least 0.80 and at least grep's; N3, the priced-cost ratio's upper bound is at most 1.5; N4, atlas is called in at least 50% of atlas sessions on caller, reference and impact questions. The gate is registered in its own document before the first session and is never changed after data. Added 2026-10-22; draft in `docs/eval/gate-redefinition-proposal.md` (unregistered).
-- [ ] **EVL-06**: The platform-SDK facts have a gate drafted and registered before the first measured session of the Phase 6 tools, with ground truth from the installed SDK and questions grep cannot answer from names. Added 2026-10-22.
+- [ ] **MEM-01**: Atlas records actions and decisions verbatim with their source and actor (agent or person), arriving only through the Guide's `tell` and queued, so a verdict never waits on Memory. [PRD 4.6; ADR 35 d1, d6]
+- [ ] **MEM-02**: A person or agent can ask "when was this decided?" and "when did this change?" and get an answer with a cited source, leading from a symbol to the decision and the activity behind it. [PRD 4.6, 12.8; ADR 35 d1]
+- [ ] **MEM-03**: `link` ties a memory record to a symbol (Atlas identity, span and commit), a rule or a decision in the Fact Store; links that no longer resolve are reported as a count and never dropped. [ADR 35 d4; Pitfall 6]
+- [ ] **MEM-04**: The Memory port has two adapters, MemPalace over MCP and an in-memory fake, and Atlas's tests pass without Python installed. [ADR 35 d2]
+- [ ] **MEM-05**: Each repository has one palace, served by one MemPalace server on loopback with a token, started through `start(spec)` with MemPalace's model-runtime telemetry switched off; a palace path inside a tracked directory is refused. [PRD 4.6, answer 3; ADR 35 d5; Pitfall 7]
+- [ ] **MEM-06**: On connect the adapter checks MemPalace's version and tool list and uses a small named subset of its tools; a mismatch degrades memory answers with the reason. [ADR 35; Pitfall 7]
+- [ ] **MEM-07**: With MemPalace absent or down, memory answers come back `degraded` and verdicts are unaffected. [FEATURES 4.6]
+- [ ] **MEM-08**: Secrets are scrubbed before a record is written, and recalled text is fenced as untrusted. [Pitfall 8]
+- [ ] **MEM-09**: Every verdict, redirect, escalation and dismissed finding is recorded in Memory. [ADR 35 d6; ADR 37 d2]
+- [ ] **MEM-10**: A person can promote a recorded decision to an OKF Decision concept after seeing its source, through the Rulebook's `apply`; an agent cannot promote one. [PRD 4.6; ADR 35 d7]
+- [ ] **MEM-11**: GitHub events (issues, triage, pull requests, reviews) reach Memory as external events through `tell`. [PRD 4.6, 7; ADR 35 d6]
+- [ ] **MEM-12**: Each MemPalace release is checked against the team's definition of breakage before Atlas's adapter accepts it, and the result is recorded. [PRD 6.3; ADR 35 d8]
 
-### Skill, Ratings and Diagnostics (SKL)
+Note for planning: gsd-core's own `mempalace` capability already writes a wing per project, while team direction is one palace per repository for Atlas. How the two share a palace and who writes what is a question for the Open GSD team (SUMMARY open question 1); it is not settled by these requirements and is put to the team before capture is wired.
 
-- [ ] **SKL-01**: The `gsd-atlas` Agent Skill routes agents to atlas tools; `gsd-atlas-module-author` guides writing language modules
-- [ ] **SKL-02**: Users can rate a session, feature or last answer as up, meh or down
-- [ ] **SKL-03**: Diagnostics are off by default, approved per data type, previewed before manual submission, and never include code, paths, names, prompts or environment
-- [ ] **SKL-04**: `gsd-atlas bug` captures a flight recorder, versions, config, store health and the failing answer with hashed names/paths by default
+### Grilling and Completeness (GRILL)
 
-### Host Hardening (HRD)
+- [ ] **GRILL-01**: For a feature request, `ask({intent: 'plan'})` returns numbered questions in rounds (each round asks every question whose prerequisites are settled), each with Atlas's recommended answer and the environment's rules and facts as context. [PRD 4.9; ADR 36 d1, d3]
+- [ ] **GRILL-02**: When a planner is in use, Atlas returns its questions to the planner, which asks the person; in a direct conversation Atlas asks itself; Atlas never runs its own interview inside a gsd-core session. [PRD 4.9, answer 9; ADR 36 d2]
+- [ ] **GRILL-03**: Atlas looks up what the Code Map, SDK Catalog and Memory can answer before posing a question, and counts looked-up points against asked ones. [PRD 4.9; Pitfall 14]
+- [ ] **GRILL-04**: A point left unanswered or answered `unknown` is researched through the Code Map, Memory and canonical sources and reported as pitfalls and issues needing resolution; Atlas never silently guesses. [PRD 4.9; ADR 36 d4]
+- [ ] **GRILL-05**: Settled answers and decisions become OKF Decision and glossary proposals linked to the request, which a person approves. [PRD 4.9; ADR 36 d5]
+- [ ] **GRILL-06**: The request becomes a checklist of its features and enhancements, each item delivered, open or removed from scope by a person; an agent cannot remove an item. [PRD 4.9, 12.1; ADR 36 d6]
+- [ ] **GRILL-07**: On stop, commit and pull-request events, an open checklist item produces a redirect (merged into the one Stop verdict). [ADR 36 d6; Pitfall 3]
+- [ ] **GRILL-08**: An item counts as delivered only with evidence (its linked symbols are reachable, an affected test calls them, no stub markers), never on the agent's own report. [ADR 36; Pitfall 13]
+- [ ] **GRILL-09**: A contradiction between a checklist item and an environment rule escalates at once. [SUMMARY Phase 8]
 
-- [ ] **HRD-01**: One host per user and major version serves many repos as isolated tenants; a stuck tenant is unloaded without affecting others
-- [ ] **HRD-02**: The protocol is versioned; two repos pinned to different majors run side by side and an older host refuses a newer store with a clear message
-- [ ] **HRD-03**: The host listens on a Unix socket or named pipe where supported; every route needs a `0600`-file token, browser-style requests are rejected, and there is no fixed-port fallback that can leak the token
-- [ ] **HRD-04**: A supervisor restarts the host on crash and per-tenant watchdogs report in `status`
-- [ ] **HRD-05**: The full Governor applies weighted round-robin across tenants, a memory budget and parser/compiler pools; 1,000 concurrent short-lived agents run with zero errors and read p99 <= 100 ms
-- [ ] **HRD-06**: Ten active repos fit in <= 200 MB before compilers, and a repo outside a declared workspace returns no facts to another repo's agents
-- [ ] **HRD-07**: Public SDK and package facts are stored once per machine and shared across tenants
-- [ ] **HRD-08**: Diagnostics auto-submit is a separate opt-in that never includes notes, and the repo intake workflow validates, redacts, deduplicates and routes reports
+### Improver (IMPR)
 
-### Swift Module (SWF)
+- [ ] **IMPR-01**: `review(since)` runs on demand, at ship, or when recorded events cross a configured threshold (never as a constantly running scheduler), reading verdict history, dismissed findings, frequent questions, changed sources and local Metrics. [ADR 37 d1, d2]
+- [ ] **IMPR-02**: `review` proposes a hook for a rule agents keep breaking, a skill for a question asked often, a review of a rule people keep dismissing and a refresh of rules whose source changed. [PRD 4.7; ADR 37 d3]
+- [ ] **IMPR-03**: Every proposal goes through the Rulebook's `apply` as a draft, never as a stable rule, and a person approves each by default. [ADR 37 d4, d5]
+- [ ] **IMPR-04**: Each proposal shows its evidence, and no proposal rests only on a measure that the proposal itself would move. [Pitfall 15]
+- [ ] **IMPR-05**: The autonomy level is configuration data set by a person in user-level configuration, defaulting to "a person approves every change"; an agent, an MCP tool or repository configuration cannot raise it, and stable prose-interpreted and business rules never change without a person at any level. [PRD 4.7; ADR 37 d5, d6]
+- [ ] **IMPR-06**: Every change Atlas writes to its rules, skills or memory is recorded in Memory with its OKF difference and can be reverted from that record. [PRD 4.7; ADR 37 d5]
 
-- [ ] **SWF-01**: A Swift module (pinned, patched grammar plus its own `refs.scm`) yields definitions, imports and name-matched references on Linux with no Xcode
-- [ ] **SWF-02**: SwiftPM `Package.swift` and Xcode `project.pbxproj` build settings give targets and deployment targets on any OS
-- [ ] **SWF-03**: `@available` and `#available` in user code become availability facts checked against the deployment target
-- [ ] **SWF-04**: Grammar-tier resolved references are >= 85% precise on a chosen open-source Swift reference app, measured before Swift launches
-- [ ] **SWF-05**: The Swift reference app is chosen and pinned to a commit
+### Coordination and Review (COORD)
 
-### Platform SDK Facts (SDK)
+- [ ] **COORD-01**: An agent can `claim(intent)` for the targets it means to change and get a lease with the targets' blast radius from `touch`, and `release` it. [PRD 4.8; ADR 38 d1, d2]
+- [ ] **COORD-02**: Claims are all-or-nothing on direct targets; dependents of another agent's targets come back as warnings, not conflicts. [SUMMARY Phase 12]
+- [ ] **COORD-03**: An edit that touches what another agent's lease covers gets a redirect naming the other intent and agent, under the same block, redirect and escalate rules. [ADR 38 d3]
+- [ ] **COORD-04**: Leases renew on every `tell` and expire on session end, after a configured idle period or on missed renewals; crashed, paused and two-agent-cycle cases are tested and never deadlock. [ADR 38 d4; Pitfall 16]
+- [ ] **COORD-05**: The pre-commit check honours other agents' leases, checking lease generation numbers at commit. [FEATURES 4.8; Pitfall 16]
+- [ ] **COORD-06**: Leases are recorded in Memory's event log. [ADR 38 d2]
+- [ ] **COORD-07**: `status` states that coordination covers one machine until the team-store evaluation (EVAL-03) reports. [ADR 38 d5]
+- [ ] **COORD-08**: `ask({intent: 'check'})` over a diff or pull request returns the same verdicts as the hooks, with citations. [PRD 4.8 item 2; ADR 30 d3; ADR 38 d6]
+- [ ] **COORD-09**: Review verdicts are published in a schema that gsd-core's `code-review` lane and Warden can read; Atlas posts no review comments itself. [PRD 4.8, 7]
 
-- [ ] **SDK-01**: The Apple provider detects installed SDKs and extracts symbols with availability per SDK id, keeping earlier versions side by side
-- [ ] **SDK-02**: The Node provider reads versions and APIs from `engines`, `.nvmrc`, `@types/node` and the TypeScript `lib`
-- [ ] **SDK-03**: `sdk export` and `sdk import` move an SDK pack from a Mac to Linux or CI with nothing downloaded
-- [ ] **SDK-04**: `platform_card` and `sdk_lookup` name the installed SDK version, declaration, availability and project deployment target
-- [ ] **SDK-05**: `sdk_check` flags 100% of symbols missing from the installed SDK and of uses above the deployment target without a guard on a 50-use fixture
-- [ ] **SDK-06**: `sdk_diff` compares two SDK versions, defaulting to frameworks the project imports and summarising by framework
-- [ ] **SDK-07**: `syntax_check` flags syntax newer than the project's language level
-- [ ] **SDK-08**: With Xcode 27, `platform_card` reports iOS SDK 27.0 and the project's deployment target; CI uses the `xcode-27` runner where available, otherwise the gate is local
+### Deployments (DEPL)
 
-### Opt-in Local Retrieval (EMB)
+- [ ] **DEPL-01**: A team can run Atlas from a reference Docker Compose file, with one MemPalace container per palace (embedding model pre-seeded) and the store on local block storage. [PRD 10; ADR 39 d3]
+- [ ] **DEPL-02**: A team can run the same modules from reference Kubernetes manifests, with Azure AKS as the enterprise case. [PRD 10; ADR 39 d3]
+- [ ] **DEPL-03**: In the server deployments the Guide is reached over HTTP routed by repository and worktree; a test with two replicas and a pod restart mid-session keeps sessions on the right replica. [ADR 31 consequences; ADR 39; Pitfall 17]
+- [ ] **DEPL-04**: CI and pull-request events reach a server Atlas through `tell`. [SUMMARY Phase 13]
+- [ ] **DEPL-05**: A Mac runner builds an Apple SDK facts snapshot keyed by SDK id that a server imports, and answers precise Swift questions at a commit; uncommitted files fall back to the parser tier and the answer says so. [PRD 10; ADR 33 d3; ADR 34 d7; ADR 39 d4]
+- [ ] **DEPL-06**: A Linux CI job runs the reference compositions and asserts that no Mac-only binary is called. [Pitfall 17]
+- [ ] **DEPL-07**: Every module can be deployed on its own, with its configuration documented. [PRD 10; ADR 39 d5]
+- [ ] **DEPL-08**: The deployment docs state that developers keep a local Atlas for edit-time hooks, because a server cannot see uncommitted edits. [ADR 39 consequences]
 
-Folded into Phase 6 on 2026-10-29 (see `.planning/proposals/post-phase-3-embedding-retrieval.md`). Off by default; a candidate lane only, never a fact source.
+### Opt-in Usage Counts (TELE)
 
-- [ ] **EMB-01**: Opt-in local embedding search feeds dense candidates into the same cited-fact path, fused by a fixed recorded rule (RRF), off by default, with no network at query time; a `sqlite-vec` extension is used only if a JS BLOB scan misses the latency budget, and `loadExtension` stays off in default builds
-- [ ] **EMB-02**: The vector store is per-symbol and content-hash keyed, records model, revision, quantization, backend, pooling, prefix and dimension, treats any mismatch as stale and re-embeds, and stays within A18
-- [ ] **EMB-03**: Model fetch is a separate explicit user action that shows the size first; backends sit behind one interface, and an optional OpenAI-compatible `/v1/embeddings` endpoint (loopback or LAN allowlist) is read from user-level config only
-- [ ] **EMB-04**: Retrieval eval slices a, b, c1 and c2 report per slice with a paired bootstrap and non-inferiority on identifier queries, and run on real SDK packs (builds on EVL-06)
+- [ ] **TELE-01**: Usage counts are off by default; the installer asks once, "Would you be willing to provide…", lists exactly what is sent, says the counts are used only to improve Atlas and are never sold or shared, and defaults to No; installs that never show the installer (MCP-only, `npx`) stay off. [ADR 15 d10]
+- [ ] **TELE-02**: `gsd-atlas telemetry on|off|show` changes or shows the choice; only a person can opt in, through the CLI or user-level configuration, never an agent, an MCP tool or repository configuration. [ADR 15 d8, d10]
+- [ ] **TELE-03**: Usage counts are always off when `CI` is set, when `DO_NOT_TRACK=1` or when `ATLAS_TELEMETRY=0`. [ADR 15 d10]
+- [ ] **TELE-04**: The weekly report holds only the ten published counts (Atlas version; OS and CPU type; Node.js major version; agent tools connected; languages and SDK sets indexed; repository size; uses per Atlas tool; answer time per tool; errors by code; rule findings raised, followed and overruled), with sizes and times as ranges, no ID of any kind, and nothing on ADR 15's never-collected list. [ADR 15 d3, d10]
+- [ ] **TELE-05**: Each weekly report is written locally as readable JSON before it is sent, and kept. [ADR 15 d10]
+- [ ] **TELE-06**: Reports go over OTLP/HTTP to the team's OpenTelemetry Collector, whose configuration and aggregation code are public in the repository; the collector drops anything not on the list, keeps no IP addresses or access logs, deletes raw files within ADR 15's retention limit and publishes totals only. [ADR 15 d10]
+- [ ] **TELE-07**: Telemetry and update checks of libraries Atlas runs (codegraph; MemPalace's model runtime) follow the same answer and stay off unless the person opted in; a network-denied test asserts nothing leaves when off. [ADR 15 d10; Pitfall 21]
+- [ ] **TELE-08**: The published list in the repository matches what `telemetry show` prints (checked in CI), and a newly added count stays off for an existing opt-in until the person opts in again. [ADR 15 d10]
 
-### Agent Integration (AGT)
+### Success Measures (MEAS)
 
-- [ ] **AGT-01**: A pure Policy module decides hook behaviour from the session ledger, with block counters persisted and absent state treated as allow
-- [ ] **AGT-02**: The `atlas-scout` read-only subagent explores via atlas tools for swarms
-- [ ] **AGT-03**: Hooks R0-R4 run in advise and enforce modes, fail open, demand at most one cheap atlas call, cap Stop blocks at 3 and set explicit timeouts
-- [ ] **AGT-04**: `gsd-atlas check --staged` works as a git pre-commit hook and CI step
-- [ ] **AGT-05**: In enforce mode on the eval tasks, broken-caller edits, stale/invented API uses and syntax violations reaching a commit drop versus hooks off, with total tokens no higher; hook p99 <= 20 ms at 1,000 agents; no gate blocks when the host is down
+- [ ] **MEAS-01**: Local Metrics records verdicts (`proceed`, `redirect`, `escalate`), findings followed and overruled, `unchecked` counts, shadow-back-end disagreements and grilling lookups against questions, with no source text, paths, symbols or prompts, and a Metrics write failure never blocks an answer. [ADR 14 amendment; ADR 34 d5]
+- [ ] **MEAS-02**: `gsd-atlas status` reports per repository the PRD section 12 measures Atlas can count: completeness against the request checklist, vague points that reached code unresolved, rules followed when first written, wrong-platform API use reaching a commit, dismissed findings, work that does not complete for a reason Atlas should have answered, and memory questions answered with a cited source. [PRD 12]
+- [ ] **MEAS-03**: Reverted pull requests are counted from GitHub events, and each is marked when Atlas held a rule or finding that covered the reverted change. [PRD 12.5]
 
-### Value Dashboard (DSH)
+### Evaluation (EVAL)
 
-- [ ] **DSH-01**: `gsd-atlas dashboard [--since 7d] [--html]` labels every figure `measured`, `estimated` or `A/B` with method, denominator and interval, and never adds values of different classes
-- [ ] **DSH-02**: The HTML report is static and self-contained, contains no secret, path, symbol name or prompt, and no value statistic appears in MCP output, `atlas_status` or hook briefs
-- [ ] **DSH-03**: `gsd-atlas eval` runs hooks off / advise / enforce and feeds the A/B panel
+These run the evaluations and record the evidence for the Open GSD team's decision. None of them makes the decision.
 
-### Precise Imports, Bring-Your-Own and Bridge (INT)
+- [ ] **EVAL-01**: Run the evaluation of the alpha indexer against codegraph (PRD 14.2 item 1) and record the evidence for the team's decision: the shadow comparison on gsd-core at a recorded commit, by question kind, against the TypeScript compiler tier as reference, reporting agreement, gaps, freshness catch-up in events, database size and peak memory per worktree, and whether codegraph's `sync` works on a database seeded from a sibling worktree; the Swift and Objective-C half runs on the private Apple validation app on a Mac with only the outcome reported here. The routing table is not changed until the team decides. [PRD 6.4, 14.2; ADR 34; SUMMARY Phases 6, 9]
+- [ ] **EVAL-02**: Run the evaluation of linked projects (PRD 14.2 item 2) and record the evidence for the team's decision: instrument whether cross-repository questions are asked, and spike the smallest option (search-only fan-out across the gsd-atlas and gsd-core palaces from a user-level workspace declaration), measured by memory questions answered with a cited source; shared decisions, shared rules and cross-repository blast radius are described for the team, not built. [PRD 4.6, 14.2; SUMMARY Phase 7]
+- [ ] **EVAL-03**: Run the evaluation of the server store for teams (PRD 14.2 item 3) and record the evidence for the team's decision: compare per-repository SQLite on block storage, a server database as a second Fact Store implementation, and the hybrid (server database only for leases and the session ledger) in the Docker Compose and Kubernetes deployments, against criteria the team chooses. [PRD 9, 14.2; ADR 39 d6; SUMMARY Phase 13]
+- [ ] **EVAL-04**: A new evaluation is designed with the Open GSD team around what it wants Atlas to do (make an agent follow the environment's rules while building a real feature, on gsd-core and on the private Apple validation app) before any gate is added; until the team agrees what a gate tests, no phase adds one. [PRD 13]
 
-- [ ] **INT-01**: Any SCIP index imports as a PreciseResolver adapter
-- [ ] **INT-02**: A first-party Swift helper over IndexStoreDB provides compiler-precise references on macOS after a build
-- [ ] **INT-03**: The Python example module passes its fixtures and indexes gsd-path with no change to atlas source (553 files stored as 230 distinct contents)
-- [ ] **INT-04**: An authoring guide documents how to write a language module
-- [ ] **INT-05**: `bridge export` writes code-to-decision links that gsd-graph ingests and answers "which code implements ADR-457?" with citations
+## Future Requirements
 
-### Security (SEC)
+Acknowledged and deferred past v0.2. Not in the current roadmap.
 
-- [ ] **SEC-01**: A fixture repo with committed config enabling commands and a module with `precise.command` runs no command; permissions come only from user-level config
-- [ ] **SEC-02**: Built-in first-party providers run by default and can be turned off; any other command needs per-repo, per-command user approval and never runs via MCP without `--allow-build`
+### Style Fingerprint
 
-### Release (REL)
+- **STYL-01**: A description of how a repository writes code, as a prose-interpreted Rulebook source served as guidance until a person signs it, offered to gsd-core's `pattern-mapper` as an input. Third in team order (PRD 4.8); research places it after v0.2 because it overlaps `pattern-mapper` (FEATURES; SUMMARY open question 10 asks the team).
 
-- [ ] **REL-01**: Docs, an install and upgrade guide, and `gsd-atlas uninstall` exist
-- [ ] **REL-02**: The benchmark suite meets every DESIGN.md performance budget at 1M LOC and on gsd-core, with count/relative checks as PR gates and wall-clock p99 nightly
-- [ ] **REL-03**: The free-alternatives evaluation is re-checked before 1.0
-- [ ] **REL-04**: Acceptance criteria 1-21 are green, with Mac-hardware criteria on `xcode-27` CI or documented local gates
+### Autonomy
 
-## v2 Requirements
+- **AUTO-01**: Autonomy levels above the default, letting Atlas apply chosen kinds of change itself (for example refreshing exact facts from a canonical source). Needs a track record of approved proposals first (FEATURES, PRD 4.7).
 
-Deferred; tracked but not in the current roadmap.
+### Host Adapters
 
-### Post-1.0
+- **HOOK-01**: A Grok Build (formerly Cursor) hook adapter, after its renamed hook surface and pre-edit coverage are re-checked; it fails closed on malformed output, so it needs its own fixtures (FEATURES; SUMMARY open question 9).
 
-- **OKF-01**: `gsd-atlas export --format okf` writes a module-level markdown bundle (gated on spec license and maturity check)
-- **LNG2-01**: SDK/language-level providers for Python, Go, Java, Rust, C#, C/C++, then installed package facts
-- **NET-01**: Network sharing after privacy review
+### Team Scale
+
+- **SHRD-01**: A shared lease store and a shared session ledger for multi-machine coordination and Guide replicas without sticky routing. Hypothetical seams until the team-store evaluation (EVAL-03) reports (ADR 30 d5).
+- **TSTO-01**: A server database Fact Store implementation, if the team decides for it after EVAL-03.
+- **LINK-01**: Linked projects (shared decisions, shared rules, cross-repository blast radius or search), if the team decides for it after EVAL-02.
+
+### Code History
+
+- **COCH-01**: Co-change ("which files tend to change together", PRD 4.5) as a history answer and ranked inside `touch`. Useful, not needed for block and redirect (FEATURES).
+
+### Memory
+
+- **MPRB-01**: Rebuild MemPalace's small core (action log, fact timeline, verbatim records, search, capture hooks) behind the Memory port as a third adapter, only if running MemPalace beside Atlas becomes a problem (team direction, PRD 6.3).
+
+### Languages and Platforms
+
+- **LANG-01**: More SDK providers and languages through the same provider seam (PRD 9 item 3).
+- **WIN-01**: Windows as a blocking CI platform (postponed past the initial alpha, decision 2026-10-18).
 
 ## Out of Scope
 
+Explicitly excluded, with the reason.
+
 | Feature | Reason |
 |---------|--------|
-| Data-flow, taint, type inference beyond compilers/indexers | Different engine, not needed for core value |
-| LSP bridge | Candidate later tier |
-| Fetching documentation from the web | Privacy; SDK facts come from disk |
-| GUI | Static HTML dashboard is not a GUI |
-| Telemetry | Only user-approved diagnostics leave the machine |
-| Edit/rename tools, `execute_cypher`, graph analytics, agent memory stores | Anti-features per research; outside the product's one job |
-| Writing into gsd-graph's store | Bridge export only |
+| Shipping any SDK or rules corpus | Team direction: "never ship a corpus, built from developers tools only" (PRD 8); Apple's site terms bar redistribution |
+| The retired registered evaluation, its gates and corpora as success measures or gates | Retired by the team: "it wasn't testing what I wanted just wasting resources" (PRD 11, 13) |
+| Time-based success measures, targets or estimates | Success is never time-bound (PRD 3.9, 12) |
+| Pinning Atlas to a version of gsd-core or Warden, either way | They meet at published interfaces only (PRD 3.4) |
+| Memtrace code | Closed and paid; ideas only (PRD 6.3) |
+| A fork or vendored copy of codegraph | Only if its licence changes, then from its last MIT release (PRD 6.3, answer 1) |
+| Merging codegraph's facts into Atlas's store or re-implementing its resolver | A fork without the name over a schema that changes often (ADR 34 d3) |
+| Exposing graph back-end ids to callers | Memory links break silently when a back-end changes (ADR 34 d9) |
+| Declaring the alpha-versus-codegraph winner up front | PRD 14.2 keeps it an evaluation (EVAL-01) |
+| Enforcement modes per surface or deployment | Team direction: "block and redirect to appropriate path, always. does not differ" (answer 7) |
+| Fail-closed hooks when Atlas is unreachable | Team direction is fail open, with pre-commit and CI as the backstop (ADR 31 d8) |
+| Blocking reads or searches | Not a rule break; invites dismissed findings (FEATURES 4.3) |
+| Linters in the pre-edit hook | Breaks the hot path; the `full` lane runs them at commit and in CI (ADR 32 d8) |
+| Gating on whether the agent asked first | Judge the change, not the ledger (ADR 31 d5) |
+| Rules as prompt text (`CLAUDE.md`, `AGENTS.md`, editor rules, skill bodies) | Guidance only, which agents ignore; rules live in OKF and the store (PRD 7) |
+| Model-judged blocking of guidance rules | Non-deterministic blocks erode trust; guidance never blocks (ADR 32 d4) |
+| Auto-confirming the proposed profile, or writing it into agent instruction files | Blocks would start on a guessed profile; two sources of truth drift (FEATURES 4.1) |
+| Atlas changing stable prose-interpreted or business rules on its own | A person approves (PRD 3.7, 4.7; ADR 37 d5) |
+| Atlas running its own interview inside a gsd-core session, or a second numeric ambiguity gate | Duplicates gsd-core's `spec-phase` and `discuss-phase`; the planner owns grilling (answer 9) |
+| Model-written summaries replacing verbatim decisions | Loses the verbatim source the team asked for (PRD 4.6) |
+| Cross-repository memory by default | Team direction: per repository; linking is an evaluation (answer 3, 6) |
+| Recording every working-tree save as a history episode, or a separate history store | Heavy hot-path writes; git already holds history (FEATURES 4.5) |
+| Hard locks that wait or queue; agent-judged conflict resolution that applies itself | Deadlocks and stalled swarms; conflicts escalate to the planner or a person (FEATURES 4.8) |
+| A separate review module or a bot posting review comments | Overlaps Warden, which consumes Atlas's verdicts (PRD 4.8, 7) |
+| Planning or building Warden features | Warden is a consumer of Atlas's published verdicts only (PRD 7) |
+| Code, results, store, palace or diagnostics data from the private Apple validation app in this repository | It is a private, closed-source app (PRD 5) |
+| Upstream telemetry or update checks on by default | Opt-in only (ADR 15 d10; PRD 6.3) |
+| Hosted analytics products, docs-site analytics, any install or machine ID | Rejected in ADR 15 and the team's telemetry decisions |
+| A constantly running Improver scheduler | Fails the deletion test if it only calls other modules (ADR 37 consequences) |
 
 ## Traceability
 
-Which phases cover which requirements. Updated during roadmap creation.
+Which phases cover which requirements. Each v0.2 requirement maps to exactly one phase of `ROADMAP.md`.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| FND-01 | Phase 1 | Complete |
-| FND-02 | Phase 1 | Complete |
-| FND-03 | Phase 1 | Complete |
-| FND-04 | Phase 1 | Complete |
-| FND-05 | Phase 1 | Complete |
-| FND-06 | Phase 1 | Complete |
-| FND-07 | Phase 1 | Complete |
-| FND-08 | Phase 1 | Complete |
-| FND-09 | Phase 1 | Complete |
-| FND-10 | Phase 1 | Complete |
-| FND-11 | Phase 1 | Complete |
-| FND-12 | Phase 2 | Complete |
-| STO-01 | Phase 2 | Complete |
-| STO-02 | Phase 2 | Complete |
-| STO-03 | Phase 2 | Complete |
-| STO-04 | Phase 2 | Complete |
-| STO-05 | Phase 2 | Complete |
-| STO-06 | Phase 2 | Complete |
-| STO-07 | Phase 2 | Complete |
-| STO-08 | Phase 2 | Complete |
-| STO-09 | Phase 2 | Complete |
-| STO-10 | Phase 2 | Complete |
-| LNG-01 | Phase 1 | Complete |
-| LNG-02 | Phase 2 | Complete |
-| LNG-03 | Phase 2 | Complete |
-| LNG-04 | Phase 2 | Complete |
-| LNG-05 | Phase 2 | Complete |
-| LNG-06 | Phase 1 | Complete |
-| LNG-07 | Phase 2 | Complete |
-| LNG-08 | Phase 2 | Complete |
-| IDX-01 | Phase 2 | Complete |
-| IDX-02 | Phase 2 | Complete |
-| IDX-03 | Phase 2 | Complete |
-| IDX-04 | Phase 2 | Complete |
-| QRY-01 | Phase 2 | Complete |
-| QRY-02 | Phase 2 | Complete |
-| QRY-03 | Phase 2 | Complete |
-| QRY-04 | Phase 2 | Complete |
-| QRY-05 | Phase 2 | Complete |
-| QRY-06 | Phase 2 | Complete |
-| QRY-07 | Phase 3 | Pending |
-| HST-01 | Phase 2 | Complete |
-| HST-02 | Phase 2 | Complete |
-| HST-03 | Phase 2 | Complete |
-| HST-04 | Phase 2 | Complete |
-| MET-01 | Phase 2 | Complete |
-| MET-02 | Phase 2 | Complete |
-| TSM-01 | Phase 3 | Pending |
-| TSM-02 | Phase 3 | Pending |
-| TSM-03 | Phase 3 | Pending |
-| TSM-04 | Phase 3 | Pending |
-| TSM-05 | Phase 3 | Pending |
-| TSM-06 | Phase 3 | Pending |
-| TSM-07 | Phase 3 | Pending |
-| EVL-01 | Phase 3 | Pending |
-| EVL-02 | Phase 3 | Pending |
-| EVL-03 | Phase 3 | Not met (registered 2026-10; superseded by EVL-05) |
-| EVL-05 | Phase 3 | Pending (draft gate, unregistered) |
-| SKL-01 | Phase 3 | Pending |
-| SKL-02 | Phase 3 | Pending |
-| SKL-03 | Phase 3 | Pending |
-| SKL-04 | Phase 3 | Pending |
-| HRD-01 | Phase 4 | Pending |
-| HRD-02 | Phase 4 | Pending |
-| HRD-03 | Phase 4 | Pending |
-| HRD-04 | Phase 4 | Pending |
-| HRD-05 | Phase 4 | Pending |
-| HRD-06 | Phase 4 | Pending |
-| HRD-07 | Phase 4 | Pending |
-| HRD-08 | Phase 4 | Pending |
-| SWF-01 | Phase 5 | Pending |
-| SWF-02 | Phase 5 | Pending |
-| SWF-03 | Phase 5 | Pending |
-| SWF-04 | Phase 5 | Pending |
-| SWF-05 | Phase 5 | Pending |
-| SDK-01 | Phase 6 | Pending |
-| SDK-02 | Phase 6 | Pending |
-| SDK-03 | Phase 6 | Pending |
-| SDK-04 | Phase 6 | Pending |
-| SDK-05 | Phase 6 | Pending |
-| SDK-06 | Phase 6 | Pending |
-| SDK-07 | Phase 6 | Pending |
-| SDK-08 | Phase 6 | Pending |
-| EMB-01 | Phase 6 | Pending |
-| EMB-02 | Phase 6 | Pending |
-| EMB-03 | Phase 6 | Pending |
-| EMB-04 | Phase 6 | Pending |
-| AGT-01 | Phase 7 | Pending |
-| AGT-02 | Phase 7 | Pending |
-| AGT-03 | Phase 7 | Pending |
-| AGT-04 | Phase 7 | Pending |
-| AGT-05 | Phase 8 | Pending |
-| DSH-01 | Phase 8 | Pending |
-| DSH-02 | Phase 8 | Pending |
-| DSH-03 | Phase 8 | Pending |
-| INT-01 | Phase 9 | Pending |
-| INT-02 | Phase 9 | Pending |
-| INT-03 | Phase 9 | Pending |
-| INT-04 | Phase 9 | Pending |
-| INT-05 | Phase 9 | Pending |
-| SEC-01 | Phase 3 | Pending |
-| SEC-02 | Phase 3 | Pending |
-| REL-01 | Phase 9 | Pending |
-| REL-02 | Phase 9 | Pending |
-| REL-03 | Phase 9 | Pending |
-| EVL-04 | Phase 9 | Pending |
-| EVL-06 | Phase 6 | Pending |
-| REL-04 | Phase 9 | Pending |
+| FOUND-01 | Phase 4 | Pending |
+| FOUND-02 | Phase 4 | Pending |
+| FOUND-03 | Phase 4 | Pending |
+| FOUND-04 | Phase 4 | Pending |
+| FOUND-05 | Phase 6 | Pending |
+| FOUND-06 | Phase 5 | Pending |
+| FOUND-07 | Phase 4 | Pending |
+| PROF-01 | Phase 4 | Pending |
+| PROF-02 | Phase 9 | Pending |
+| PROF-03 | Phase 4 | Pending |
+| PROF-04 | Phase 4 | Pending |
+| PROF-05 | Phase 4 | Pending |
+| PROF-06 | Phase 5 | Pending |
+| PROF-07 | Phase 4 | Pending |
+| SDK-01 | Phase 5 | Pending |
+| SDK-02 | Phase 5 | Pending |
+| SDK-03 | Phase 5 | Pending |
+| SDK-04 | Phase 9 | Pending |
+| SDK-05 | Phase 9 | Pending |
+| SDK-06 | Phase 9 | Pending |
+| SDK-07 | Phase 5 | Pending |
+| SDK-08 | Phase 9 | Pending |
+| SDK-09 | Phase 9 | Pending |
+| SDK-10 | Phase 10 | Pending |
+| RULE-01 | Phase 5 | Pending |
+| RULE-02 | Phase 5 | Pending |
+| RULE-03 | Phase 5 | Pending |
+| RULE-04 | Phase 5 | Pending |
+| RULE-05 | Phase 5 | Pending |
+| RULE-06 | Phase 5 | Pending |
+| RULE-07 | Phase 5 | Pending |
+| RULE-08 | Phase 5 | Pending |
+| RULE-09 | Phase 10 | Pending |
+| RULE-10 | Phase 10 | Pending |
+| RULE-11 | Phase 5 | Pending |
+| RULE-12 | Phase 5 | Pending |
+| RULE-13 | Phase 5 | Pending |
+| RULE-14 | Phase 5 | Pending |
+| RULE-15 | Phase 5 | Pending |
+| RULE-16 | Phase 5 | Pending |
+| GUIDE-01 | Phase 4 | Pending |
+| GUIDE-02 | Phase 4 | Pending |
+| GUIDE-03 | Phase 4 | Pending |
+| GUIDE-04 | Phase 4 | Pending |
+| GUIDE-05 | Phase 5 | Pending |
+| GUIDE-06 | Phase 5 | Pending |
+| GUIDE-07 | Phase 4 | Pending |
+| GUIDE-08 | Phase 5 | Pending |
+| GUIDE-09 | Phase 5 | Pending |
+| GUIDE-10 | Phase 7 | Pending |
+| GUIDE-11 | Phase 4 | Pending |
+| GUIDE-12 | Phase 4 | Pending |
+| GUIDE-13 | Phase 5 | Pending |
+| GUIDE-14 | Phase 4 | Pending |
+| GUIDE-15 | Phase 4 | Pending |
+| GUIDE-16 | Phase 4 | Pending |
+| INTG-01 | Phase 5 | Pending |
+| INTG-02 | Phase 6 | Pending |
+| INTG-03 | Phase 6 | Pending |
+| INTG-04 | Phase 8 | Pending |
+| INTG-05 | Phase 8 | Pending |
+| INTG-06 | Phase 4 | Pending |
+| MAP-01 | Phase 6 | Pending |
+| MAP-02 | Phase 6 | Pending |
+| MAP-03 | Phase 6 | Pending |
+| MAP-04 | Phase 6 | Pending |
+| MAP-05 | Phase 6 | Pending |
+| MAP-06 | Phase 6 | Pending |
+| MAP-07 | Phase 6 | Pending |
+| MAP-08 | Phase 6 | Pending |
+| MAP-09 | Phase 6 | Pending |
+| MAP-10 | Phase 6 | Pending |
+| MAP-11 | Phase 9 | Pending |
+| MAP-12 | Phase 10 | Pending |
+| MAP-13 | Phase 6 | Pending |
+| HIST-01 | Phase 6 | Pending |
+| HIST-02 | Phase 6 | Pending |
+| HIST-03 | Phase 6 | Pending |
+| HIST-04 | Phase 6 | Pending |
+| HIST-05 | Phase 7 | Pending |
+| MEM-01 | Phase 7 | Pending |
+| MEM-02 | Phase 7 | Pending |
+| MEM-03 | Phase 7 | Pending |
+| MEM-04 | Phase 7 | Pending |
+| MEM-05 | Phase 7 | Pending |
+| MEM-06 | Phase 7 | Pending |
+| MEM-07 | Phase 7 | Pending |
+| MEM-08 | Phase 7 | Pending |
+| MEM-09 | Phase 7 | Pending |
+| MEM-10 | Phase 7 | Pending |
+| MEM-11 | Phase 7 | Pending |
+| MEM-12 | Phase 7 | Pending |
+| GRILL-01 | Phase 8 | Pending |
+| GRILL-02 | Phase 8 | Pending |
+| GRILL-03 | Phase 8 | Pending |
+| GRILL-04 | Phase 8 | Pending |
+| GRILL-05 | Phase 8 | Pending |
+| GRILL-06 | Phase 8 | Pending |
+| GRILL-07 | Phase 8 | Pending |
+| GRILL-08 | Phase 8 | Pending |
+| GRILL-09 | Phase 8 | Pending |
+| IMPR-01 | Phase 11 | Pending |
+| IMPR-02 | Phase 11 | Pending |
+| IMPR-03 | Phase 11 | Pending |
+| IMPR-04 | Phase 11 | Pending |
+| IMPR-05 | Phase 11 | Pending |
+| IMPR-06 | Phase 11 | Pending |
+| COORD-01 | Phase 12 | Pending |
+| COORD-02 | Phase 12 | Pending |
+| COORD-03 | Phase 12 | Pending |
+| COORD-04 | Phase 12 | Pending |
+| COORD-05 | Phase 12 | Pending |
+| COORD-06 | Phase 12 | Pending |
+| COORD-07 | Phase 12 | Pending |
+| COORD-08 | Phase 5 | Pending |
+| COORD-09 | Phase 12 | Pending |
+| DEPL-01 | Phase 13 | Pending |
+| DEPL-02 | Phase 13 | Pending |
+| DEPL-03 | Phase 13 | Pending |
+| DEPL-04 | Phase 13 | Pending |
+| DEPL-05 | Phase 13 | Pending |
+| DEPL-06 | Phase 13 | Pending |
+| DEPL-07 | Phase 13 | Pending |
+| DEPL-08 | Phase 13 | Pending |
+| TELE-01 | Phase 11 | Pending |
+| TELE-02 | Phase 11 | Pending |
+| TELE-03 | Phase 11 | Pending |
+| TELE-04 | Phase 11 | Pending |
+| TELE-05 | Phase 11 | Pending |
+| TELE-06 | Phase 11 | Pending |
+| TELE-07 | Phase 11 | Pending |
+| TELE-08 | Phase 11 | Pending |
+| MEAS-01 | Phase 5 | Pending |
+| MEAS-02 | Phase 8 | Pending |
+| MEAS-03 | Phase 7 | Pending |
+| EVAL-01 | Phase 6 | Pending |
+| EVAL-02 | Phase 7 | Pending |
+| EVAL-03 | Phase 13 | Pending |
+| EVAL-04 | Phase 8 | Pending |
 
 **Coverage:**
-- v1 requirements: 108 total
-- Mapped to phases: 108
+- v0.2 requirements: 139 total
+- Mapped to phases: 139
 - Unmapped: 0
 
+## Definition of Done
+
+Milestone v0.2 is done when every v0.2 requirement above is verified, and when Atlas, used on gsd-core and (outcome reported only) on the private Apple validation app, counts and reports the PRD section 12 measures so the Open GSD team can read them:
+
+1. **Code completeness:** every feature and enhancement in a feature request is delivered, checked against the request's checklist, so nothing is quietly dropped.
+2. **Vagueness grilled before work starts:** vague points that reached code unresolved.
+3. **Rules followed:** agent code meets the environment's rules when first written, rather than being caught later by a hook, check or reviewer.
+4. **Wrong-platform API use:** deprecated, unavailable or above-target SDK calls that reach a commit.
+5. **Reverted pull requests:** changes later reverted for a reason Atlas knew or should have known.
+6. **Dismissed findings:** Atlas rules or verdicts that people overrule.
+7. **Work that does not complete:** requests where an agent stopped or failed for a reason Atlas should have answered.
+8. **Memory questions answered:** "when did this change" and "when was this decided" answered with a cited source.
+
+No measure is time-bound, and no threshold on any measure becomes a gate until the Open GSD team agrees what the new evaluation tests (PRD 13, EVAL-04).
+
 ---
-*Requirements defined: 2026-10-15*
-*Last updated: 2026-10-29 (EMB-01 promoted from v2 and EMB-02..04 added to Phase 6 by owner decision; previously: 2026-10-22 (EVL-03 note, EVL-04 amended, EVL-05 and EVL-06 added by owner decision; previously: 2026-10-15 after phase 1 plan revision (FND-10 split: three amendments stay in Phase 1, two move to FND-12 in Phase 2)))*
+*Requirements defined: 2026-12-21*
+*Last updated: 2026-12-21 after the v0.2 roadmap mapped every requirement to one phase (Phases 4 to 13)*
