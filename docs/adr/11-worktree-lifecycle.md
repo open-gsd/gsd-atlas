@@ -82,3 +82,11 @@ The first gap-closure round found that the idle loop never reclaimed the space o
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: the Code Map owns the freshness contract
+
+With codegraph and the alpha evaluated side by side ([34](34-code-map-routing.md)), freshness is owned by the Code Map across back-ends: Source Tree's snapshot is the truth, each back-end reports what it has synced, and the watermark compares the two. There is one watcher per worktree, and codegraph's own watcher is switched off.
+
+The overlays, lifecycle, history from git and self-maintenance in this record become the design of the alpha graph back-end. codegraph has no overlays, so each worktree needs its own codegraph database; that cost is measured in the evaluation.
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

@@ -67,3 +67,11 @@ Phase 2 builds the Fact Store, and these points follow from the code. The decisi
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: network wording and the team store
+
+1. The record's location and size rules carry over for one machine. The "no network" assumptions behind it no longer hold (the Open GSD team: "no-network isn't a rule it was a misinterpretation"); fetched SDK facts are stored as SDK catalog tables ([33](33-sdk-catalog.md)).
+2. **The team store stays open.** Whether Docker Compose and Kubernetes deployments keep SQLite per repository or use a server database is to be evaluated (PRD section 14.2, [39](39-deployments.md)). Until then it is a hypothetical seam in [30-atlas-module-map](30-atlas-module-map.md): one adapter, no port.
+3. The release-gate budgets in decision 8 were tied to the dropped registered evaluation; budgets are re-set with the new evaluation.
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

@@ -56,3 +56,11 @@ Phase 3 puts five predicates of the fixed vocabulary (decision 2) to work for th
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: identity across graph back-ends and new fact kinds
+
+1. **Symbol identity is the identity shared across graph back-ends.** The Code Map maps codegraph node ids and Swift USRs to this record's symbol identity (repo, path, qualified name, kind, overload discriminator), and Memory links point at it ([34](34-code-map-routing.md), [35](35-memory-beside-mempalace.md)). Back-end ids never leave the Code Map.
+2. **New fact kinds:** SDK catalog facts keyed by SDK id and symbol key ([33](33-sdk-catalog.md)), rule families and their scope ([32](32-rulebook-and-rule-lifecycle.md)), and links from memory records to symbols, rules and decisions.
+3. Provenance, spans and confidence carry over unchanged, and every answer names the tier that produced it.
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

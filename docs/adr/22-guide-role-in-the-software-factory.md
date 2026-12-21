@@ -32,3 +32,12 @@ From Apple Developer's *Agentic coding practice* Episodes 3 to 5 (speakers' reco
 3. **Guardrails the compiler enforces.** Governed rules may require type-state boundaries and, for Swift, structured concurrency, so wrong code fails to compile and R3 reports it within the edit loop.
 4. **Two output forms.** Atlas's answers keep the token-budgeted envelope for agents and a readable form for people on the CLI.
 5. **Earn its place.** Each Atlas rule kind and hook is kept only while the maintainer's replay shows the work goes better with it than without it.
+
+## Amendment 2026-12-21: block and redirect, and success measures
+
+1. **Block and redirect replaces the rules R1 to R4 and their modes.** The Open GSD team: "block and redirect to appropriate path, always. does not differ." The Guide's verdicts ([31](31-guide-ask-and-tell.md)) carry the rule, the approved way and the facts; repeated redirects escalate to the planner or a person.
+2. **"Atlas has no model" no longer holds in full.** Memory search uses an embedded local model, and grilling researches unanswered points ([35](35-memory-beside-mempalace.md), [36](36-spec-grilling-and-completeness.md)). Enforcement still rests on checkable rules.
+3. **Earning its place** is measured by the PRD's success measures (section 12), not by the maintainer's replay alone.
+4. The guide role is the Guide module of [30-atlas-module-map](30-atlas-module-map.md); it stays never pinned to the builder or Warden.
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

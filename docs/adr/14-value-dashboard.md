@@ -89,3 +89,11 @@ The Context's premise "A32 says atlas must be the cheaper path" is superseded: A
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: proposed retirement
+
+This record is built around the earlier value claim (cited exact facts at bounded cost, set against raw search) and the registered evaluation, which the Open GSD team dropped: "it wasn't testing what I wanted just wasting resources". The PRD's success measures (section 12) replace it: code completeness, vagueness grilled before work starts, rules followed, wrong-platform API use, reverted pull requests, dismissed findings, work that does not complete, and memory questions answered.
+
+This record is proposed for retirement. Its status stays Proposed while that proposal is reviewed. Local Metrics stays, counts those measures and feeds the Improver ([37](37-self-improvement-and-autonomy.md)); anything that leaves the machine is the opt-in usage counts of [15](15-user-controlled-diagnostics.md).
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

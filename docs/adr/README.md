@@ -2,44 +2,58 @@
 
 Each ADR records one decision: what was decided, why, and what follows. ADRs are append‑only; later changes are dated amendment sections, never rewrites. Conventions follow open‑gsd/gsd‑core `docs/adr/README.md`.
 
+Atlas is alpha. Every record in this folder has the status **Proposed**: an open proposal under the Open GSD team's review, accepted only when the team says so.
+
 ## Ratification status
-Every record in this folder has a number and the status Accepted. The twelve records numbered before the MVP gate (their Ratified dates are in the Ratification log) were ratified together with the last two in one pass on 2026-10-18; the log lists the issues and describes the pass. From now on a record is changed only by a dated amendment section appended to it, or replaced by a new record that supersedes it. New records are named `<issue#>-<kebab-slug>.md` from the start.
+Every record numbered before the MVP gate was ratified once: the twelve earlier records and the last two were ratified together in one pass on 2026-10-18, and the Ratification log lists the issues and describes the pass. A record is changed only by a dated amendment section appended to it, or replaced by a new record that supersedes it. New records are named `<issue#>-<kebab-slug>.md` from the start.
 
 **Amendment 2026-12-19:** every record below is now **Proposed**, not Accepted. Atlas is alpha, and the Open GSD team (2026-12-18) said its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". The ratification history below is kept as history only.
+
+**Amendment 2026-12-21:** the records were redesigned around the rewritten [PRD](../PRD.md). The Open GSD team asked for the design to be mapped with the codebase-design method (github.com/mattpocock/skills, `skills/engineering/codebase-design`): the deletion test on each module, seams only where two adapters really vary, and three alternative designs for each key interface. The result is records 30 to 39 below, and a dated amendment on each earlier record that says whether it is kept, proposed for supersession, merged or retired. Nothing in the redesign is accepted until the team says so.
 
 ## Naming
 ADRs are named `<issue#>-<kebab-slug>.md`, with the number of the GitHub issue that proposes them. The eight Phase 1 ADRs were ratified on 2026-10-15 (issue opened, file renamed, Status Accepted); the Ratification log below lists the issues. The four Phase 2 ADRs were ratified on 2026-10-16 (issues 11 to 14). The last two ADRs were numbered at the MVP gate on 2026-10-18 (issues 15 and 16).
 
 ## Status vocabulary
-`Proposed` (written and under review, not yet accepted) · `Accepted` · `Superseded` (must link its successor) · `Retired`.
+`Proposed` (written and under review, not yet accepted) · `Accepted` · `Superseded` (must link its successor) · `Retired`. A supersession, merge or retirement proposed by an amendment takes effect only when the Open GSD team accepts it; until then the record's status line is unchanged.
 
-## Pre‑MVP set
-These decisions shape the MVP's code and data, and are expensive to reverse once data exists. **MVP = working with gsd‑core development:** TypeScript (`.cts` → `.cjs`) on gsd‑core, local and resolved facts, the store, a single‑tenant host, the MCP read tools and the skill (PRD milestones M0–M2). All ADRs were revised after the adversarial design review (`../DESIGN-REVIEW.md`).
+## Earlier records and their proposed disposition
+The fourteen records ratified before the MVP gate. The disposition is what the 2026-12-21 redesign proposes for each, in a dated amendment at the end of the record.
 
-| ADR | Decision | DESIGN.md | Status |
-|-----|----------|-----------|--------|
-| [2-product-boundary](2-product-boundary.md) | Standalone sibling of gsd‑graph; MIT; three OSes; MVP = gsd‑core development; justified against free tools | A1, A13, A14, A16 | Proposed |
-| [6-fact-model](6-fact-model.md) | Local facts by blob id, resolved edges by overlay and context; stable symbol identity; provenance, spans, confidence | A2, A8, A19, A45 | Proposed |
-| [8-sqlite-store](8-sqlite-store.md) | SQLite via `node:sqlite` behind the Fact Store, driver internal and conformance‑tested; synced‑folder fallback; lazy rebuilds; real‑corpus budgets | A3, A4, A13, A17, A18, A50 | Proposed |
-| [7-fact-store-interface](7-fact-store-interface.md) | One Fact Store module with a fact‑level seam; `at(worktree)` reader with `Answer<T>`; single writer lease; typed maintenance; SQL driver internal; no fake store | A2, A3, A5, A17, A20, A21, A26, A45, A46 | Proposed |
-| [16-host-process-model](16-host-process-model.md) | One host per user and major version; repos as isolated tenants; versioned protocol; secure local transport; fair scheduling; no caps | A22–A28, A39–A43, A46, A49 | Proposed |
-| [5-language-modules](5-language-modules.md) | Languages are data; shared Grammar Engine; PreciseResolver seam; three tiers; grammars built from pinned upstream with a parse‑error budget; what counts as source | A6, A7, A9, A25, A47, A48 | Proposed |
-| [11-worktree-lifecycle](11-worktree-lifecycle.md) | Overlays; collect when in git or past grace; history from git; submodules; watch fallback | A5, A20, A21, A43 | Proposed |
-| [13-mcp-contract](13-mcp-contract.md) | MCP tool set, response envelope, ranking, token budgets, freshness and degraded flags, untrusted‑text fencing, CLI parity | A11, A12, A26, A32, A44, A51 | Proposed |
-| [15-user-controlled-diagnostics](15-user-controlled-diagnostics.md) | No telemetry; diagnostics off by default, approved per data type, submitted as GitHub issues; ↑ ↔ ↓ ratings; `gsd-atlas bug` defect forensics; automatic intake in the repo | A16, A52, A53 | Proposed |
-| [12-query-and-policy](12-query-and-policy.md) | One Query module behind MCP, CLI and hooks; a separate pure Policy module with the session ledger | A11, A12, A26, A32–A37, A44, A51, A58 | Proposed |
-| [9-tenant-composition](9-tenant-composition.md) | Host composes per‑repo Tenants; Source Tree, Indexer and Governor modules; read‑your‑writes via the Indexer | A4, A19, A22, A24–A28, A40, A47, A49, A59–A62 | Proposed |
-| [4-command-runner](4-command-runner.md) | One CommandRunner for every child process; providers declare a CommandSpec, the runner alone decides; sandboxed TypeScript adapter | A9, A44, A54 | Proposed |
-| [14-value-dashboard](14-value-dashboard.md) | Local dashboard: separate Metrics module and database; every figure labeled measured/estimated/A/B; no single score; no telemetry | A16, A18, A32, A36, A50, A52, A63 | Proposed |
-| [3-trust-boundaries](3-trust-boundaries.md) | Permissions only from user config; built‑in providers on by default; endpoint security; untrusted text fenced | A9, A16, A27, A44 | Proposed |
+| ADR | Decision | Proposed disposition | Status |
+|-----|----------|----------------------|--------|
+| [2-product-boundary](2-product-boundary.md) | Standalone sibling of gsd‑graph; MIT; three OSes; MVP = gsd‑core development | Superseded by 30 and the PRD | Proposed |
+| [3-trust-boundaries](3-trust-boundaries.md) | Permissions only from user config; built‑in providers on by default; endpoint security; untrusted text fenced | Kept: network allowed, who signs off rules, exact-fact sources from user config only | Proposed |
+| [4-command-runner](4-command-runner.md) | One CommandRunner for every child process; providers declare a CommandSpec, the runner alone decides | Kept: linters and the Swift refiner run through it | Proposed |
+| [5-language-modules](5-language-modules.md) | Languages are data; shared Grammar Engine; PreciseResolver seam; three tiers | Merged into 34 as the alpha graph back-end | Proposed |
+| [6-fact-model](6-fact-model.md) | Local facts by blob id, resolved edges by overlay and context; stable symbol identity; provenance | Kept: symbol identity shared across graph back-ends; new fact kinds | Proposed |
+| [7-fact-store-interface](7-fact-store-interface.md) | One Fact Store module with a fact‑level seam; single writer lease; SQL driver internal | Kept: SDK catalog, rule families and memory links as typed tables | Proposed |
+| [8-sqlite-store](8-sqlite-store.md) | SQLite via `node:sqlite` behind the Fact Store; synced‑folder fallback; lazy rebuilds | Kept: team store left to evaluation | Proposed |
+| [9-tenant-composition](9-tenant-composition.md) | Host composes per‑repo Tenants; Source Tree, Indexer and Governor modules | Superseded by 30 | Proposed |
+| [11-worktree-lifecycle](11-worktree-lifecycle.md) | Overlays; collect when in git or past grace; history from git | Kept as the alpha back-end's design; the Code Map owns freshness | Proposed |
+| [12-query-and-policy](12-query-and-policy.md) | One Query module behind MCP, CLI and hooks; a separate pure Policy module | Superseded by 31 | Proposed |
+| [13-mcp-contract](13-mcp-contract.md) | MCP tool set, response envelope, ranking, token budgets, freshness and degraded flags, fencing | Merged into 31: envelope kept, one tool per question intent | Proposed |
+| [14-value-dashboard](14-value-dashboard.md) | Local dashboard; every figure labeled measured/estimated/A/B | Retired: the PRD's success measures replace it | Proposed |
+| [15-user-controlled-diagnostics](15-user-controlled-diagnostics.md) | Diagnostics approved per data type; opt-in usage counts | Kept unchanged | Proposed |
+| [16-host-process-model](16-host-process-model.md) | One host per user and major version; repos as isolated tenants | Kept as the solo runtime; servers in 39 | Proposed |
 
 ## Proposed records
-Records written after the MVP gate and still under review. Nothing in them is accepted; the maintainer decides on each through its issue.
+Records written after the MVP gate. Each is numbered after its proposal issue and is an open proposal; the Open GSD team decides on each through its issue.
 
 | ADR | Decision | Status |
 |-----|----------|--------|
 | [22-guide-role-in-the-software-factory](22-guide-role-in-the-software-factory.md) | Atlas is the guide in a three-role software factory, in tandem with a builder and Warden of the Gate, never pinned | Proposed |
-| [23-governed-rules-as-okf-concepts](23-governed-rules-as-okf-concepts.md) | Governed rules and decisions are Open Knowledge Format concepts; only human-verified stable rules are enforced | Proposed |
+| [23-governed-rules-as-okf-concepts](23-governed-rules-as-okf-concepts.md) | Governed rules and decisions are Open Knowledge Format concepts; enforcement follows the settled sign-off split (amendment 2026-12-21) | Proposed |
+| [30-atlas-module-map](30-atlas-module-map.md) | Seven product modules (Guide, Rulebook, SDK Catalog, Code Map, Memory, Improver, Coordination) and the seams where two adapters really vary | Proposed |
+| [31-guide-ask-and-tell](31-guide-ask-and-tell.md) | The Guide's `ask` and `tell`; a block always carries the rule, the approved way and the facts; repeated redirects escalate; hooks fail open | Proposed |
+| [32-rulebook-and-rule-lifecycle](32-rulebook-and-rule-lifecycle.md) | The Rulebook's `judge` and `apply`; the source sets the sign-off class; exact facts enforced at once, prose rules after sign-off | Proposed |
+| [33-sdk-catalog](33-sdk-catalog.md) | SDK facts built on the developer's machine from their own tools, never shipped; a Mac runner for servers | Proposed |
+| [34-code-map-routing](34-code-map-routing.md) | The Code Map's `touch`, `ask` and `status`; each kind of question routed to codegraph or the alpha, with a shadow comparison | Proposed |
+| [35-memory-beside-mempalace](35-memory-beside-mempalace.md) | MemPalace beside Atlas, one palace per repository; Atlas keeps the links to symbols, rules and decisions | Proposed |
+| [36-spec-grilling-and-completeness](36-spec-grilling-and-completeness.md) | Grilling inside the Guide, through the planner when one is in use; the request's checklist checked on delivery | Proposed |
+| [37-self-improvement-and-autonomy](37-self-improvement-and-autonomy.md) | The Improver proposes; a person approves every change by default; higher autonomy levels are recorded and reversible | Proposed |
+| [38-multi-agent-coordination](38-multi-agent-coordination.md) | Intents and leases on the Code Map and Memory's event log; conflicts reach agents through the Guide | Proposed |
+| [39-deployments](39-deployments.md) | Solo, Docker Compose and Kubernetes as compositions of the same modules; a Mac runner for Apple work | Proposed |
 
 ## Ratification log
 Phase 1 ratification (FND-09): one issue per ADR in open-gsd/gsd-atlas, each file renamed to `<issue#>-<slug>.md` and moved from Proposed to Accepted. Every issue in the log is closed: the issues of the earlier records and of the last two were closed as completed on 2026-10-18, after the pull request that numbered the last two.
@@ -110,8 +124,18 @@ Dated amendment sections appended to Accepted ADRs, one line per amendment. The 
 - Amendment 2026-11-15: product-boundary - Positioning as the code-fact producer layer (atlas-vs-omnigraph.md P1)
 - Amendment 2026-11-15: mcp-contract - Value claim is cited exact facts at bounded cost (gate-redefinition §5a)
 - Amendment 2026-11-15: value-dashboard - Premise is cited exact facts at bounded cost (gate-redefinition §5a)
-
-## Before M4 (not needed for the MVP)
-- **SDK facts and providers** (A10, A29–A31): local‑only SDK facts, provider order, language levels, TypeScript 6/7 adapters.
-- **Agent enforcement** (A33–A38): skill routing, hooks, policy modes, pre‑commit backstop.
-- **Embeddings** (A15): opt‑in vectors post‑1.0.
+- Amendment 2026-12-21: product-boundary - proposed supersession by the module map
+- Amendment 2026-12-21: trust-boundaries - network, sign-off and exact-fact sources
+- Amendment 2026-12-21: command-runner - linters as check runners
+- Amendment 2026-12-21: language-modules - proposed merge into the Code Map
+- Amendment 2026-12-21: fact-model - identity across graph back-ends and new fact kinds
+- Amendment 2026-12-21: fact-store-interface - second and third fact kinds
+- Amendment 2026-12-21: sqlite-store - network wording and the team store
+- Amendment 2026-12-21: tenant-composition - proposed supersession by the module map
+- Amendment 2026-12-21: worktree-lifecycle - the Code Map owns the freshness contract
+- Amendment 2026-12-21: query-and-policy - proposed supersession by the Guide
+- Amendment 2026-12-21: mcp-contract - proposed merge into the Guide
+- Amendment 2026-12-21: value-dashboard - proposed retirement
+- Amendment 2026-12-21: host-process-model - the solo runtime
+- Amendment 2026-12-21: guide-role-in-the-software-factory - block and redirect, and success measures
+- Amendment 2026-12-21: governed-rules-as-okf-concepts - the settled sign-off split and rule families

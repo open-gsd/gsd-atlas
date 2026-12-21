@@ -118,3 +118,11 @@ The index now leaves out built-in tooling and build-output paths and the files a
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: linters as check runners
+
+The Rulebook's full lane ([32](32-rulebook-and-rule-lifecycle.md)) runs linters (SwiftLint, swift-format, typescript-eslint) as check runners, and the Code Map's Swift refiner starts sourcekit-lsp ([34](34-code-map-routing.md)). Both go through this module, under the same rules: a built-in with a fixed command line runs by default and can be turned off; any other command needs user-level approval per repository and per command.
+
+Nothing else in this record changes. It stays one of the kept modules in [30-atlas-module-map](30-atlas-module-map.md).
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
