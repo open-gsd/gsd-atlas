@@ -7,7 +7,7 @@
 
 ## Context
 
-The owner (@trek-e, 2026-12-18 and 2026-12-19) describes an autonomous software factory with three roles that develop in parallel: a **builder**, which takes the best concepts of Sandcastle, GSD Core and GSD Path and runs each build in its own container; a **guide**, which is gsd-atlas; and a **maintainer**, which is Warden of the Gate. In his words, "atlas is the guide and adr/prd/rules enforcer", and "Core and atlas work in tandem with warden not developed by warden". Atlas has no model, so it cannot read prose and judge code against it; it enforces what can be checked deterministically.
+The Open GSD team (2026-12-18 and 2026-12-19) describes an autonomous software factory with three roles that develop in parallel: a **builder**, which takes the best concepts of Sandcastle, GSD Core and GSD Path and runs each build in its own container; a **guide**, which is gsd-atlas; and a **maintainer**, which is Warden of the Gate. In his words, "atlas is the guide and adr/prd/rules enforcer", and "Core and atlas work in tandem with warden not developed by warden". Atlas has no model, so it cannot read prose and judge code against it; it enforces what can be checked deterministically.
 
 ## Decision
 
@@ -25,7 +25,7 @@ The owner (@trek-e, 2026-12-18 and 2026-12-19) describes an autonomous software 
 
 ## Amendment 2026-12-21: Apple's agentic coding practice
 
-From Apple Developer's *Agentic coding practice* Episodes 3 to 5 (speakers' recommendations, adopted as proposals at the maintainer's request, @trek-e, 2026-12-21):
+From Apple Developer's *Agentic coding practice* Episodes 3 to 5 (speakers' recommendations, adopted as proposals at the Open GSD team's request, 2026-12-21):
 
 1. **The brief stays short.** R0 gives a few sentences (why the project exists, where its knowledge lives) and points at the OKF bundle, rather than loading the archive into every session.
 2. **Done conditions become checks.** Where a plan's "how we know it is done" is structural, it becomes a governed rule Atlas checks; behaviour stays with the maintainer's frozen tests.

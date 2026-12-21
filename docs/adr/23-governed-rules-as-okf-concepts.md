@@ -7,7 +7,7 @@
 
 ## Context
 
-The owner's rule (@trek-e, 2026-12-18): "I want to use okf as the documentation engine not write our own." The factory shares rules, decisions, requirements and compliance packs between people who don't write code, the maintainer, the builder and Atlas. OKF is a directory of Markdown files with YAML frontmatter; only `type` is required, and it already defines provenance (`sources`), trust (`generated`, `verified` with `human:` actors), lifecycle (`status`, `superseded_by`, `stale_after`) and `x-` extension keys. Its validator and scanner are standard-library Python.
+The Open GSD team's rule (2026-12-18): "I want to use okf as the documentation engine not write our own." The factory shares rules, decisions, requirements and compliance packs between people who don't write code, the maintainer, the builder and Atlas. OKF is a directory of Markdown files with YAML frontmatter; only `type` is required, and it already defines provenance (`sources`), trust (`generated`, `verified` with `human:` actors), lifecycle (`status`, `superseded_by`, `stale_after`) and `x-` extension keys. Its validator and scanner are standard-library Python.
 
 ## Decision
 
@@ -25,7 +25,7 @@ The owner's rule (@trek-e, 2026-12-18): "I want to use okf as the documentation 
 
 ## Amendment 2026-12-21: performance budgets and skills
 
-From Apple Developer's *Agentic coding practice* Episodes 4 and 5 (maintainer's request, @trek-e, 2026-12-21):
+From Apple Developer's *Agentic coding practice* Episodes 4 and 5 (the Open GSD team's request, 2026-12-21):
 
 1. **Performance budgets are OKF concepts.** A budget is a concept with `type: Attested Computation` that names the sanctioned measurement; a governed rule links to it. The builder and the maintainer run the measurement, on real hardware where the platform allows; Atlas records which rules a change was held to and does not judge performance by reading code.
 2. **Knowledge goes in concepts, not skills.** Facts about the project belong in OKF concepts, types and API docs; agent skills carry process only.

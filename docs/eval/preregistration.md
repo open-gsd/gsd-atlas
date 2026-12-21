@@ -1,7 +1,7 @@
 # Pre-registration of the MVP eval (plan 03-16)
 
-Status: Frozen (Stage A, revision 1, 2026-10-19, by Tom Boucher)
-Status: Frozen (Stage B, 2026-10-19, by Tom Boucher)
+Status: Frozen (Stage A, revision 1, 2026-10-19, by the Open GSD team)
+Status: Frozen (Stage B, 2026-10-19, by the Open GSD team)
 
 This document records the design of the eval that decides whether the gsd-atlas MVP meets its claim. It describes the design only. It reports no scored result and hints at none. Once the status line above reads `Frozen`, `node scripts/eval/verify-prereg.ts` (run by the static CI job) fails when any of the sixteen registered files changes, and a changed registered value is a new registered run (see Deviations policy).
 
@@ -159,7 +159,7 @@ OQ4 confirmed by the user: point_estimate
   "supersedes": [
     {
       "revision": 0,
-      "status": "Status: Frozen (Stage A, 2026-10-18, by Tom Boucher)",
+      "status": "Status: Frozen (Stage A, 2026-10-18, by the Open GSD team)",
       "frozenAtCommit": "8a1da047ad61aa6d2f41b69dae7de9206d654147",
       "params": {
         "marginPoints": 5,
@@ -222,7 +222,7 @@ OQ4 confirmed by the user: point_estimate
 
 ## Revision 1 (2026-10-18)
 
-Opened on 2026-10-18 by Tom Boucher. Reason: Under the registered --tools Bash,Read the atlas model sees no skill (the init event lists it, the model has no Skill tool); the atlas arm gets the Skill tool so the scored run carries the skill, per the user's instruction of 2026-10-18.
+Opened on 2026-10-18 by the Open GSD team. Reason: Under the registered --tools Bash,Read the atlas model sees no skill (the init event lists it, the model has no Skill tool); the atlas arm gets the Skill tool so the scored run carries the skill, per the user's instruction of 2026-10-18.
 
 ### What changed
 
@@ -282,7 +282,7 @@ The direction of the change is against the atlas arm on cost and for it on routi
 
 | Record | Value |
 | --- | --- |
-| Superseded status line | `Status: Frozen (Stage A, 2026-10-18, by Tom Boucher)` |
+| Superseded status line | `Status: Frozen (Stage A, 2026-10-18, by the Open GSD team)` |
 | Superseded at commit | `8a1da047ad61aa6d2f41b69dae7de9206d654147` |
 | `scripts/eval/questions/gsd-core.questions.json` | `841b2bdb202f286c3da5ac3a2c6b01ec4a1520e4a6d343089697e1f8f326700f` |
 | `scripts/eval/questions/gsd-core.answers.json` | `e9e43d565bfbacc1c2ce045debdae4ee11e32510471c85465ad1e1f50d92413a` |

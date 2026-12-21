@@ -5,7 +5,7 @@ Each ADR records one decision: what was decided, why, and what follows. ADRs are
 ## Ratification status
 Every record in this folder has a number and the status Accepted. The twelve records numbered before the MVP gate (their Ratified dates are in the Ratification log) were ratified together with the last two in one pass on 2026-10-18; the log lists the issues and describes the pass. From now on a record is changed only by a dated amendment section appended to it, or replaced by a new record that supersedes it. New records are named `<issue#>-<kebab-slug>.md` from the start.
 
-**Amendment 2026-12-19:** every record below is now **Proposed**, not Accepted. Atlas is alpha, and the maintainer (@trek-e, 2026-12-18) said its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". The ratification history below is kept as history only.
+**Amendment 2026-12-19:** every record below is now **Proposed**, not Accepted. Atlas is alpha, and the Open GSD team (2026-12-18) said its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". The ratification history below is kept as history only.
 
 ## Naming
 ADRs are named `<issue#>-<kebab-slug>.md`, with the number of the GitHub issue that proposes them. The eight Phase 1 ADRs were ratified on 2026-10-15 (issue opened, file renamed, Status Accepted); the Ratification log below lists the issues. The four Phase 2 ADRs were ratified on 2026-10-16 (issues 11 to 14). The last two ADRs were numbered at the MVP gate on 2026-10-18 (issues 15 and 16).
