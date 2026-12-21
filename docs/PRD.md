@@ -1,14 +1,14 @@
 # gsd-atlas: Product Requirements (draft, rewritten from the start)
 
-- **Status:** Draft for Tom's review. Atlas is alpha. Nothing in this document, the old PRD or any ADR is settled.
+- **Status:** Draft for the Open GSD team's review. Atlas is alpha. Nothing in this document, the old PRD or any ADR is settled.
 - **Date:** 2026-12-21
 - **Replaces:** the 0.1.0 PRD (2026-10-15). The old PRD and the ADRs were read as background only.
 - **Changes:** this draft is updated through pull requests as the open questions in §14 are settled.
-- **How to read it:** Lines quoted in "double quotes" are Tom's words. **[I]** marks my interpretation of them, **[A]** marks an assumption I made, and **[R]** marks a research finding with its source in §15. Every open choice is collected in §14.
+- **How to read it:** Lines quoted in "double quotes" are the Open GSD team's own words, from its interview on 2026-12-21. **[I]** marks my interpretation of them, **[A]** marks an assumption I made, and **[R]** marks a research finding with its source in §15. Every open choice is collected in §14.
 
 ---
 
-## 1. Purpose, in Tom's words
+## 1. Purpose, in the team's words
 
 > "The goal of gsd-atlas is to be the code warden and atlas. You use it to assign the SDKs for the environment you are using, and the language rules for the code you are using."
 
@@ -34,10 +34,10 @@ When an agent asks, Atlas is the warden: its answer is the rule the agent must f
 
 ## 3. Principles
 
-1. **Alpha, nothing settled.** Decisions are proposals until Tom accepts them. Documents must not say otherwise.
-2. **OKF is the documentation engine, and it is central.** Rules, decisions and business standards are written as Open Knowledge Format concepts (Markdown with YAML frontmatter). People who are not developers can read them, and Atlas can check against them. Business rules are authored in OKF too (Tom, answer 5: "yes").
+1. **Alpha, nothing settled.** Decisions are proposals until the Open GSD team accepts them. Documents must not say otherwise.
+2. **OKF is the documentation engine, and it is central.** Rules, decisions and business standards are written as Open Knowledge Format concepts (Markdown with YAML frontmatter). People who are not developers can read them, and Atlas can check against them. Business rules are authored in OKF too (answer 5: "yes").
 3. **Don't reinvent, and don't break when upstream changes.** "I do not want to waste time re-inventing it", and no "conflicts and branching or changes in upstream cause breakage". Adopt existing open-source code where its licence allows, and evaluate each upstream release before taking it.
-   - **Breakage, in Tom's words:** "a breakage is 'this feature went away' or 'this feature was completely rewritten'".
+   - **Breakage, in the team's words:** "a breakage is 'this feature went away' or 'this feature was completely rewritten'".
    - **Not breakage:** "a token for security is not a breakage". The same goes for other security changes.
    - **Local models are fine:** "I'm perfectly fine using an embedded model that isn't a cost."
 4. **Never pinned to gsd-core or Warden.** The three are developed in parallel. They meet at published interfaces (MCP tools, OKF concepts, hook contracts), never at a fixed version of each other.
@@ -102,7 +102,7 @@ When an agent asks, Atlas is the warden: its answer is the rule the agent must f
   2. **Skills** tell the agent when to ask (before planning, before editing a file, before using an SDK symbol).
   3. **Hooks** check at the moments agents skip: before an edit is written, before a commit, at session start and before compaction.
      - When a hook finds a rule broken, it **blocks and redirects the agent to the right path**: the rule, the approved way to do the thing, and the facts behind it.
-     - Tom (answer 7): "block and redirect to appropriate path, always. does not differ". The default is the same for solo and enterprise use.
+     - Answer 7: "block and redirect to appropriate path, always. does not differ". The default is the same for solo and enterprise use.
   4. **Checks after the fact** (lint and build) catch what slipped through, and the result goes to memory.
 - Atlas is the enforcer for what it was asked. Warden and gsd-core may enforce on their own as well. Atlas publishes its rules and verdicts so they can reuse them, and doesn't require them to.
 
@@ -120,7 +120,7 @@ Before an agent starts a request, Atlas must be able to answer what is affected:
 The graph must also:
 
 - stay current as files change, on every branch and worktree, cheaply enough to run all day;
-- be precise for Swift on a Mac with Xcode, using the compiler's index through sourcekit-lsp/IndexStoreDB. Use a parser-based graph where a build isn't possible (Linux CI, unbuildable code) and say which tier answered. Tom (answer 4): "yes". **[R]** neither codegraph nor Memtrace models Apple SDK symbols.
+- be precise for Swift on a Mac with Xcode, using the compiler's index through sourcekit-lsp/IndexStoreDB. Use a parser-based graph where a build isn't possible (Linux CI, unbuildable code) and say which tier answered. Answer 4: "yes". **[R]** neither codegraph nor Memtrace models Apple SDK symbols.
 
 ### 4.5 Code history
 
@@ -138,13 +138,13 @@ These are taken from Memtrace's ideas, not its code:
   - the actions of agents and people: sessions, issues, triage, pull requests, reviews, rule changes and approvals;
   - the decisions taken along the way, kept verbatim with their source;
   - a timeline of when each fact became true and when it stopped.
-- **Where it lives:** MemPalace, running beside Atlas as its own MCP server. Tom: "run it beside for now, we'll rebuild if it becomes a problem."
+- **Where it lives:** MemPalace, running beside Atlas as its own MCP server. The team: "run it beside for now, we'll rebuild if it becomes a problem."
   - **MemPalace keeps:** verbatim records, a timeline of facts with "valid from / valid to", the event log and hybrid search.
   - **Atlas keeps:** the links between MemPalace's records and its own code, rule and decision facts. So "when was this decided?" can lead from a symbol to the decision and the activity behind it.
 - **Capture:** MemPalace's own hooks in Claude Code, Codex and Cursor (session end and before compaction). Atlas adds GitHub events (issues, triage, pull requests, reviews) and explicit "record this decision" calls, written into MemPalace over MCP. **[I]**
 - **Search:** MemPalace's keyword plus vector search, with an embedded local model, so there is no per-use cost.
-- **Scope:** "Not shared across repos by default, can link 'similar projects' like we would probably link gsd-atlas and gsd-core together possibly, I'm not sure on the use case there." Memory is per repository by default, with **one MemPalace palace per repository**. Tom (answer 3): "per repository for mempalace. a large team could blow up a single one quickly."
-  - Linking projects stays open. Tom (answer 6): "i'm not sure linking them will be useful or not, need to evaluate as we go."
+- **Scope:** "Not shared across repos by default, can link 'similar projects' like we would probably link gsd-atlas and gsd-core together possibly, I'm not sure on the use case there." Memory is per repository by default, with **one MemPalace palace per repository**. Answer 3: "per repository for mempalace. a large team could blow up a single one quickly."
+  - Linking projects stays open. Answer 6: "i'm not sure linking them will be useful or not, need to evaluate as we go."
 - **Decisions as OKF:** a decision recorded in memory can be promoted to an OKF Decision concept after a person approves it. That way PRDs and ADRs become something Atlas checks against, not files agents ignore.
 
 ### 4.7 Self-improvement
@@ -159,9 +159,9 @@ These are taken from Memtrace's ideas, not its code:
   - **Higher levels** let Atlas apply chosen kinds of change itself, for example refreshing facts from a canonical source. Every change it makes is recorded in memory and can be reversed.
 - Stable rules and business rules never change without a person. **[A]**
 
-### 4.8 Other Memtrace features, in Tom's order
+### 4.8 Other Memtrace features, in the team's order
 
-Tom (answer 10): "multi-agent coordination is focus, code review second, and fingerprint last." Tom (answer 1): "I want to add memtrace features that are missing, if they can be done using codegraph + atlas features then that is what I want."
+Answer 10: "multi-agent coordination is focus, code review second, and fingerprint last." Answer 1: "I want to add memtrace features that are missing, if they can be done using codegraph + atlas features then that is what I want."
 
 1. **Coordination across agents:** intents, leases and conflict warnings when several agents work in one repository. It is built on codegraph's blast radius (who touches what) plus Atlas's own state, with MemPalace's event log as the shared record [R].
 2. **Code review:** Atlas's rules and graph applied to a change or pull request. **[I]** This overlaps Warden; Atlas would supply verdicts and Warden would act on them.
@@ -181,7 +181,7 @@ Before a feature request is built, Atlas grills it for vagueness, in the style o
 
 **Atlas's version** **[I]**:
 
-- **Questions get asked**, with Atlas's recommended answer and the environment's rules as context. Who owns the conversation depends on the route. Tom (answer 9): "if planner is used, send back to planner, if direct conversation atlas owns."
+- **Questions get asked**, with Atlas's recommended answer and the environment's rules as context. Who owns the conversation depends on the route. Answer 9: "if planner is used, send back to planner, if direct conversation atlas owns."
   - When gsd-core's planner (or another planner) is in use, Atlas sends its questions back to the planner, which asks the person.
   - When an agent or person talks to Atlas directly, Atlas runs the grilling itself.
 - **Unanswered questions get researched.** Where no answer comes, Atlas researches the point (code graph, memory, canonical sources) and reports the pitfalls and the issues that need resolution. It doesn't silently guess.
@@ -193,11 +193,11 @@ Before a feature request is built, Atlas grills it for vagueness, in the style o
 "Do both, the Apple is a heavier lift than typescript, and want to test the full sdk set."
 
 1. **TypeScript, with gsd-core as the first real codebase.** Node, TypeScript lib levels, `@types` packages, and gsd-core's own conventions and decisions as OKF rules.
-2. **Apple, with the full SDK set.** macOS, iOS, iPadOS, watchOS, tvOS and visionOS, as the project's profile selects. Includes HIG per platform, App Store Review Guidelines, privacy manifest reasons, Swift and Objective-C code, and Xcode MCP integration. It is proven on Tom's own app, Coincert. Tom (answer 8): "my private closed source app Coincert". Because Coincert is private, its code and results stay out of this public repository; only the outcome of the validation is reported here.
+2. **Apple, with the full SDK set.** macOS, iOS, iPadOS, watchOS, tvOS and visionOS, as the project's profile selects. Includes HIG per platform, App Store Review Guidelines, privacy manifest reasons, Swift and Objective-C code, and Xcode MCP integration. It is proven on Coincert, a private, closed-source app (answer 8). Because Coincert is private, its code and results stay out of this public repository; only the outcome of the validation is reported here.
 
 ## 6. Build or adopt (research, 2026-12-21)
 
-Tom's question 4: "I don't know yet, research the options. Since code is MIT we can, I am not married to a particular code base and not against using existing but don't want to have conflicts and branching or changes in upstream cause breakage, but I do not want to waste time re-inventing it."
+Question 4, in the team's words: "I don't know yet, research the options. Since code is MIT we can, I am not married to a particular code base and not against using existing but don't want to have conflicts and branching or changes in upstream cause breakage, but I do not want to waste time re-inventing it."
 
 ### 6.1 What each project offers [R]
 
@@ -216,7 +216,7 @@ Tom's question 4: "I don't know yet, research the options. Since code is MIT we 
 | Multi-agent coordination | No | Yes (event log, per-agent diaries, shared hub) | Yes (intents, leases, conflicts) |
 | Apple SDK symbols | No | No | No |
 
-### 6.2 The ways to bring code in, against Tom's two constraints
+### 6.2 The ways to bring code in, against the team's two constraints
 
 | Option | Upstream breakage | Reinvention | Verdict |
 |---|---|---|---|
@@ -229,17 +229,17 @@ Tom's question 4: "I don't know yet, research the options. Since code is MIT we 
 ### 6.3 Direction
 
 1. **codegraph: use it through Atlas's own adapter, and upgrade as we go.**
-   - Tom (2026-12-21): "would like to evaluate and upgrade as we go, we can provide feedback and worst case fork it if it changes."
-   - Tom (answer 2): "atlas should reach through own adapter. possibly lock a version between releases of atlas, unless we find a bug we need a fix for then we update out of sequence."
+   - The team (2026-12-21): "would like to evaluate and upgrade as we go, we can provide feedback and worst case fork it if it changes."
+   - Answer 2: "atlas should reach through own adapter. possibly lock a version between releases of atlas, unless we find a bug we need a fix for then we update out of sequence."
      - Atlas reaches codegraph only through its own adapter.
      - Atlas locks a codegraph version between Atlas releases, and evaluates the next version before each Atlas release.
      - When Atlas needs an upstream bug fix, it updates out of sequence.
      - Problems and fixes go upstream as feedback.
-   - Tom (answer 1): "I only want to not use codegraph if it changes license and then we'll take it from its last MIT release."
+   - Answer 1: "I only want to not use codegraph if it changes license and then we'll take it from its last MIT release."
    - Usage tracking is switched off in Atlas's use. **[A]**
-2. **MemPalace: run it beside Atlas over MCP, for now.** Tom (2026-12-21): "run it beside for now, we'll rebuild if it becomes a problem."
+2. **MemPalace: run it beside Atlas over MCP, for now.** The team (2026-12-21): "run it beside for now, we'll rebuild if it becomes a problem."
    - Atlas talks to MemPalace through its MCP tools and keeps the links to its own code and rule facts.
-   - Each MemPalace release is evaluated the same way as codegraph's, against Tom's definition of breakage (§3).
+   - Each MemPalace release is evaluated the same way as codegraph's, against the team's definition of breakage (§3).
    - **[R] Breakage by that definition so far:**
      - v3.11 removed a pair of entity "research" calls;
      - v3.10 replaced one command option;
@@ -253,7 +253,7 @@ Tom's question 4: "I don't know yet, research the options. Since code is MIT we 
 
 ### 6.4 Still to decide
 
-Whether the alpha's own indexer or codegraph answers each kind of question better, evaluated side by side (§11; Tom, answer 1: "Evaluate").
+Whether the alpha's own indexer or codegraph answers each kind of question better, evaluated side by side (§11; answer 1: "Evaluate").
 
 ## 7. Integrations
 
@@ -280,7 +280,7 @@ Whether the alpha's own indexer or codegraph answers each kind of question bette
 | Node | `nodejs.org/api/all.json` (stability index, added and deprecated per version) | Per release | Permissive |
 | TypeScript | `lib.*.d.ts` from the installed compiler; handbook | Per release | CC BY 4.0 for the handbook |
 
-Atlas never ships a corpus. Tom (answer 11): "never ship a corpus, built from developers tools only."
+Atlas never ships a corpus. Answer 11: "never ship a corpus, built from developers tools only."
 - Each installation builds its own rules and facts on the developer's machine, from the developer's own tools: the installed Xcode and SDKs, Xcode MCP, and the documentation those tools reach.
 - This holds for every environment, not only Apple's. **[I]**
 
@@ -288,7 +288,7 @@ Atlas never ships a corpus. Tom (answer 11): "never ship a corpus, built from de
 
 **Subsystems** **[I]**. Each sits behind a published interface so it can be replaced or deployed separately:
 
-1. **Store:** facts, graph and rules (memory lives in MemPalace). SQLite locally. Whether team deployments keep SQLite per repository or use a server database is still open: "needs to be evaluated and researched based on docker-ized deployment" (Tom, answer 12).
+1. **Store:** facts, graph and rules (memory lives in MemPalace). SQLite locally. Whether team deployments keep SQLite per repository or use a server database is still open: "needs to be evaluated and researched based on docker-ized deployment" (answer 12).
 2. **Graph back-ends:** codegraph (upgraded as we go), the precise Swift tier (sourcekit-lsp/IndexStoreDB), the TypeScript compiler tier, and the alpha's own tiers where they win (§11).
 3. **SDK providers:** Apple (web JSON plus local SDK) and Node/TypeScript, then more languages through the same provider interface.
 4. **Rules engine:** OKF reader; fact, check and guidance rules; linter bridges.
@@ -308,7 +308,7 @@ Atlas never ships a corpus. Tom (answer 11): "never ship a corpus, built from de
 
 ## 11. What the alpha already has, and how it maps
 
-Tom: "I don't want to trash and start over, evaluate as you go." The alpha (main at `d64614a`) holds about 47,000 lines of TypeScript. The first-pass verdicts below get checked as each part is built.
+The team: "I don't want to trash and start over, evaluate as you go." The alpha (main at `d64614a`) holds about 47,000 lines of TypeScript. The first-pass verdicts below get checked as each part is built.
 
 | Alpha part | Size (lines) | Maps to | First-pass verdict |
 |---|---|---|---|
@@ -320,12 +320,12 @@ Tom: "I don't want to trash and start over, evaluate as you go." The alpha (main
 | `governor`, `diagnostics`, `metrics` | ~4,200 | Improver input, health | Keep; metrics feed self-improvement |
 | `docs/SDK-PROVIDERS.md` (research) | n/a | SDK providers | Useful research. No provider code exists in `src/` yet |
 | Skills `gsd-atlas`, `gsd-atlas-module-author` | n/a | Surfaces | Rewrite around ask-then-follow |
-| Registered evaluation, gates and corpora (`docs/eval`, `scripts/*gate*`) | n/a | n/a | **Retire.** Tom: "it wasn't testing what I wanted just wasting resources" |
+| Registered evaluation, gates and corpora (`docs/eval`, `scripts/*gate*`) | n/a | n/a | **Retire.** The team: "it wasn't testing what I wanted just wasting resources" |
 | ADRs 1–23 | n/a | Background | All proposals. Re-decide each one as the new PRD needs it |
 
 ## 12. Success measures
 
-Never time-bound. Tom (answer 13): "examples are good, code completeness. All features delivered in a feature request, all enhancements delivered, vagueness in spec is grilled... if there are questions they are asked and if answers aren't provided it researches and provides feedback on pitfalls and issues that need resolution."
+Never time-bound. Answer 13: "examples are good, code completeness. All features delivered in a feature request, all enhancements delivered, vagueness in spec is grilled... if there are questions they are asked and if answers aren't provided it researches and provides feedback on pitfalls and issues that need resolution."
 
 1. **Code completeness:** every feature in a feature request is delivered, and every enhancement is delivered. Atlas holds the request's list of features and enhancements and checks delivered work against it, so nothing is quietly dropped.
 2. **Vagueness grilled before work starts:** each vague point in a spec is either answered by a person or researched, with the pitfalls reported (§4.9). The measure is vague points that reached code unresolved.
@@ -338,15 +338,15 @@ Never time-bound. Tom (answer 13): "examples are good, code completeness. All fe
 
 ## 13. Evaluation
 
-The old registered evaluation is dropped. A new one is designed with Tom around what he wants Atlas to do: make an agent follow the environment's rules while building a real feature, on gsd-core and on an Apple app. Gates come only after Tom agrees what they test.
+The old registered evaluation is dropped. A new one is designed with the Open GSD team around what it wants Atlas to do: make an agent follow the environment's rules while building a real feature, on gsd-core and on Coincert. Gates come only after the team agrees what they test.
 
 ## 14. Decisions and open questions
 
-Tom answered the first round of 12 questions on 2026-12-21. "Answer N" elsewhere in this document refers to these numbers, and his words are quoted where each answer is folded in.
+The Open GSD team answered the first round of 12 questions on 2026-12-21. "Answer N" elsewhere in this document refers to these numbers, and the team's words are quoted where each answer is folded in.
 
 ### 14.1 Settled in the first round
 
-| # | Question | Tom's answer | Where |
+| # | Question | Answer | Where |
 |---|---|---|---|
 | 1 | Missing Memtrace features | Add them, from codegraph plus Atlas wherever they can be. Stop using codegraph only if its licence changes, then take its last MIT release | §4.8, §6.3 |
 | 2 | How Atlas reaches codegraph | Through Atlas's own adapter; lock a version between Atlas releases; update out of sequence for a needed bug fix | §6.3, §9 |
@@ -354,7 +354,7 @@ Tom answered the first round of 12 questions on 2026-12-21. "Answer N" elsewhere
 | 4 | Precise Swift tier needs a Mac with Xcode | Yes, with a parser-based fallback elsewhere | §4.4 |
 | 5 | Business rules written in OKF | Yes | §3 |
 | 7 | Enforcement default | "block and redirect to appropriate path, always. does not differ" | §4.3 |
-| 8 | Apple validation app | Coincert, Tom's private closed-source app | §5 |
+| 8 | Apple validation app | Coincert, a private, closed-source app | §5 |
 | 9 | Who owns grilling | The planner when one is in use; Atlas in a direct conversation | §4.9 |
 | 10 | Priority of the extras | Multi-agent coordination, then code review, then style fingerprint | §4.8 |
 | 11 | Shipping an Apple corpus | Never; built from developer tools only | §8 |
