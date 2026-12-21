@@ -1,440 +1,379 @@
-# Product Requirements Document (PRD) – gsd‑atlas
+# gsd-atlas: Product Requirements (draft, rewritten from the start)
 
-**Version:** 0.1.0
-**Owner:** Open GSD team
-**Date:** 2026‑10‑15
-**Status:** Draft – under review
-**Package:** `@opengsd/gsd-atlas` · CLI `gsd-atlas` · MCP `gsd-atlas-mcp`
-**License:** MIT (planned, matching gsd‑graph)
-
-| Version | Date | Change |
-|---------|------|--------|
-| 0.1.0 | 2026‑10‑15 | Founding PRD. Carries over the code‑support‑modules work drafted as gsd‑graph PRD 0.2.0, which is withdrawn from gsd‑graph. gsd‑graph keeps a small bridge (see *gsd‑graph PRD: Atlas bridge*). |
+- **Status:** Draft for the Open GSD team's review. Atlas is alpha. Nothing in this document, the old PRD or any ADR is settled.
+- **Date:** 2026-12-21
+- **Replaces:** the 0.1.0 PRD (2026-10-15). The old PRD and the ADRs were read as background only.
+- **Changes:** this draft is updated through pull requests as the open questions in §14 are settled.
+- **How to read it:** Lines quoted in "double quotes" are the Open GSD team's own words, from its interview on 2026-12-21. **[I]** marks my interpretation of them, **[A]** marks an assumption I made, and **[R]** marks a research finding with its source in §15. Every open choice is collected in §14.
 
 ---
 
-## 1. Overview
-**gsd‑atlas** is a local map of a codebase and the platform it targets, built for coding agents. It answers two questions agents currently guess at:
-
-1. **What is in this code?** Definitions, references, imports, inheritance, and which decisions (ADRs) the code cites, on every branch and worktree, kept current as files change.
-2. **What does the platform actually offer?** The APIs in the SDKs installed on this machine, with the OS version each was introduced or deprecated in, so agents use iOS 27 when iOS 27 is what builds the app, not iOS 18 from training data.
-
-It ships as:
-
-- **Code support modules.** A language is data (a manifest, a grammar and query files), so anyone can add one without changing gsd‑atlas.
-- **Two launch modules:** TypeScript (including `.cts`, as GSD's own projects use) and Swift (iOS, iPadOS, macOS, watchOS, tvOS, visionOS).
-- **Platform SDK providers:** Apple (Xcode SDKs) and Node.
-- **An MCP server and an Agent Skill** for any agent client.
-
-**MVP: working with gsd‑core development.** The first usable release indexes gsd‑core (TypeScript `.cts` → `.cjs`, its ADRs) and serves the agents working on it: local and resolved facts, the store, a single‑tenant host, the MCP read tools and the skill (milestones M0–M2). Swift, SDK facts, multi‑repo and swarm hardening and enforcement hooks follow on the same design.
-
-**Platforms:** macOS, Linux and Windows, tested in CI from the MVP.
-
-gsd‑atlas is a sibling of **gsd‑graph**, not a part of it. gsd‑graph stays the knowledge graph for docs, planning and decisions; gsd‑atlas exports the code‑to‑decision links gsd‑graph needs through a bridge (§9). It borrows gsd‑graph's provenance shape, CLI contract and safety code (DESIGN.md §Borrowed).
-
-### 1.1 Why build it
-The motivation is replacing paid code‑memory and code‑graph tools (Memtrace and others) with a free, local, open tool. Before 1.0 the team evaluates the free alternatives and records the gap each leaves:
-
-| Category | What it covers | Gap gsd‑atlas fills (to verify) |
-|----------|----------------|---------------------------------|
-| MCP servers that wrap language servers (LSP) | Definitions and references per language, precise where a server exists | Freshness across many worktrees, SDK facts, ADR links, multi‑repo, enforcement hooks, one host for many agents |
-| Repo‑map features inside coding agents | Compact symbol summaries for one session | Persistent, shared, cited facts across sessions and agents |
-| Paid code‑memory and code‑graph services | Varies | Cost, privacy (local only), store size and corruption seen in practice |
-
----
-
-## 2. Goals & Non‑Functional Requirements
-| Goal | Success Metric |
-|------|----------------|
-| **Accurate code facts** | Per‑construct recall ≥ 90 % for functions, types (classes/structs/protocols/interfaces), methods and imports, against a tree‑sitter ground truth (grammar tier) and the compiler's symbol table (precise tier). |
-| **Provenance on every fact** | Each fact carries `source_path`, `span` (start/end line, mandatory), `extractor`, `content_hash`, `first_seen`, `last_seen`, `confidence`, in gsd‑graph's provenance shape. |
-| **Answers with citations** | On ≥ 50 pre‑written questions per corpus (gsd‑core first; then gsd‑pi, gsd‑path and one Swift app), including questions atlas should abstain on, run ≥ 3 times per configuration: agents using gsd‑atlas answer correctly with a verifiable file:line citation ≥ 80 % of the time and beat a grep‑only baseline on the same model and token budget, with the difference outside the run‑to‑run interval. |
-| **Precision** | A hand‑verified sample of `EXTRACTED` edges is ≥ 98 % correct per corpus; Swift grammar‑tier resolved references ≥ 85 % precise on a reference app. |
-| **Bring‑your‑own language** | A new language reaches the grammar tier by adding a module folder; zero changes to gsd‑atlas source, no release. |
-| **Platform currency** | SDK answers name the installed SDK version. On a 50‑use fixture, `sdk_check` flags 100 % of symbols missing from the installed SDK and of uses above the deployment target with no availability guard. |
-| **Freshness** | File save → grammar‑tier facts updated < 1 s; precise‑tier facts for one changed file in gsd‑core < 5 s. |
-| **Branch & worktree aware** | Every worktree of a repo reads one shared index; switching branches re‑indexes only changed files. |
-| **Performance** | Full build of gsd‑core (274 `.cts` files in its tsconfig) < 30 s on a modern laptop (the strict CI gate ceiling is 60 s, raised from 30 s on 2026-10-18 after hosted-Linux measurements; see 03-30-SUMMARY.md); queries < 2 s on a warm index. |
-| **Uncapped agents** | No designed limit on concurrent agents. Constant, small cost per agent (no per‑agent process over HTTP MCP); 1,000 concurrent short‑lived agents with zero errors and read p99 ≤ 100 ms on a laptop; heavy resources held to a memory budget at any agent or worktree count (DESIGN.md *Concurrency & scale*). |
-| **Multi‑repo** | Many repos active at once, each with its own sessions and swarms, on one host: disk grows with each repo's unique code plus each shared SDK/package version once; memory doesn't grow with repo count (10 repos ≤ 200 MB before compilers); repos isolated unless grouped in a workspace (DESIGN.md *Multi‑repo workstation*). |
-| **Privacy** | No network by default, no telemetry; the only outbound data is a user‑approved diagnostics report (§11.2). SDK facts come from SDKs on disk. External commands run only when allowed (§4.6). |
-
----
-
-## 3. Scope
-### In‑Scope (1.0)
-- Code support module system: manifest, resolution, three tiers, runtime interface.
-- TypeScript launch module with tsconfig‑driven emit mapping and ADR citations.
-- Swift launch module with SwiftPM/Xcode project model and availability facts.
-- Apple and Node SDK providers; SDK packs for machines without the SDK.
-- SQLite fact store shared across worktrees; file watcher.
-- MCP server, CLI, Agent Skill, `atlas-scout` subagent, enforcement hooks and pre‑commit check.
-- Python example module (proof of bring‑your‑own), validated on gsd‑path.
-- Bridge export to gsd‑graph.
-- Local value dashboard (`gsd-atlas status` panels, `gsd-atlas dashboard`, `gsd-atlas eval`): honest, labeled metrics of what atlas delivers and costs; nothing leaves the machine (§8.4).
-
-### Out‑of‑Scope (1.0)
-- Data‑flow, taint or type inference beyond what compilers and indexers provide.
-- An LSP bridge (candidate later tier).
-- Fetching documentation from the web.
-- Embedding/vector search (planned post‑1.0, opt‑in, local models; see DESIGN.md A15).
-- Network sharing (pending privacy review).
-- GUI. (The dashboard's generated, static, read-only HTML report is not a GUI.)
-
-### Post‑1.0
-- **Open Knowledge Format (OKF) export:** `gsd-atlas export --format okf` writes a readable bundle per repo at module level: one markdown concept per module with a summary, the ADRs it implements, its dependencies and platform targets, linked to each other. OKF is a v0.1 spec (June 2026) from Google Cloud's Data Cloud team: markdown files with YAML frontmatter where only `type` is required, and plain links forming the graph. It can't carry typed edges, spans, confidence or availability, so it stays an export, never the store. Before building: confirm the spec's license is compatible with MIT and re‑check maturity (v1, governance).
-
----
-
-## 4. Code Support Modules
-### 4.1 Principle
-gsd‑atlas is a language‑neutral engine. A module says which files it claims, how to parse them, how to find definitions, references and imports, and optionally how to get compiler‑precise facts and SDK facts. Built‑in modules use the same format as community ones.
-
-### 4.2 Module layout
-```
-<module>/
-  atlas-lang.json        # manifest (JSON Schema validated)
-  grammar.wasm           # tree-sitter grammar compiled to WebAssembly
-  queries/
-    tags.scm             # definitions
-    refs.scm             # references and calls
-    imports.scm          # imports / requires
-  fixtures/              # sample files + expected facts (`gsd-atlas lang test`)
-```
-
-Example (Python, the bring‑your‑own proof):
-```json
-{
-  "id": "python",
-  "version": "0.1.0",
-  "extensions": [".py", ".pyi"],
-  "grammar": { "wasm": "grammar.wasm", "source": "tree-sitter-python@<pinned>" },
-  "queries": { "tags": "queries/tags.scm", "refs": "queries/refs.scm", "imports": "queries/imports.scm" },
-  "project": { "markers": ["pyproject.toml", "setup.cfg"] },
-  "precise": { "scip": { "command": ["scip-python", "index", "."], "output": "index.scip" } }
-}
-```
-
-| Field | Required | Purpose |
-|-------|----------|---------|
-| `id`, `version`, `extensions` | yes | Identity and claimed extensions; a collision fails loudly unless `replace`. |
-| `grammar.wasm`, `queries.tags` | yes | Grammar tier. |
-| `queries.refs`, `queries.imports` | no | References and module edges. |
-| `project.markers` | no | Files that mark a project root. |
-| `precise` | no | A SCIP file, a command that makes one, or a built‑in adapter (`"adapter": "typescript"`). |
-
-### 4.3 Tiers
-| Tier | Contributor supplies | Facts | Confidence | Runs |
-|------|---------------------|-------|-----------|------|
-| **Grammar** (required) | `.wasm` + queries | Definitions, containment, imports; name‑matched references | Definitions/imports `EXTRACTED`; name‑matched references `INFERRED` | Every save, every branch; no build |
-| **Precise** (optional) | SCIP indexer or compiler adapter | Resolved references, overrides, implementations, types | `EXTRACTED` | On demand or after a build; supersedes grammar references at the same span |
-| **Platform** (optional) | SDK provider | SDK symbols with availability; project target versions | `EXTRACTED` | When the installed SDK changes |
-
-Any SCIP index works for the precise tier, so scip‑typescript, scip‑python, scip‑java (Java/Kotlin/Scala), scip‑go, scip‑clang and rust‑analyzer need no new code.
-
-### 4.4 Resolution
-First match per `id` wins:
-1. Repo: `.gsd-atlas/languages/<id>/`
-2. User: `~/.config/gsd-atlas/languages/<id>/`
-3. npm: `gsd-atlas-lang-<id>` or `@opengsd/atlas-lang-<id>`
-4. Built‑ins
-
-`gsd-atlas lang list` shows modules, source and active tiers; `gsd-atlas lang test <id>` runs fixtures.
-
-### 4.5 Runtime interface
-```ts
-// A language module is data (manifest, grammar, queries, fixtures). The shared Grammar Engine
-// runs it: parsing, queries, normalizing and name-matched (INFERRED) resolution.
-interface LanguageModule {
-  manifest: LanguageManifest;     // includes import-path and project-marker rules used by the Grammar Engine
-  testGlobs?: string[];           // for tested_by
-  precise?: PreciseResolver;      // optional; the only code a language module may add
-}
-
-interface PreciseResolver {       // adapters: SCIP import, TypeScript 6 / 7 compiler, IndexStoreDB
-  resolve(overlay: OverlaySnapshot, context: ResolutionContext, sites: RefSite[]): AsyncIterable<ResolvedEdge>;
-                                  // EXTRACTED; supersedes name-matched edges at the same span
-}
-
-// SDK providers are registered by id and selected by project targets, not by language.
-interface SdkProvider {
-  id: string;                     // "apple" | "node" | ...
-  detect(root: string): Promise<PlatformTarget[]>;     // installed SDKs + project targets
-  extract(target: PlatformTarget, symbols: string[]): AsyncIterable<SdkFact>;  // keyed by a provider-native symbol_key
-}
-
-// Every external program starts through the CommandRunner (command-runner ADR).
-interface CommandSpec { executable: string; args: string[]; builtinId?: string }
-```
-
-### 4.6 Safety
-Full model: trust‑boundaries ADR.
-- Grammars run as WebAssembly with no file or network access; queries are data. Grammars are built from pinned upstream releases by gsd‑atlas's own build, with a parse‑error budget per module in CI.
-- Manifests are schema‑validated; invalid modules are skipped with a diagnostic.
-- **Permissions come only from user‑level config** (`~/.config/gsd-atlas/`). Repo‑committed config and repo or npm modules can never enable commands or network.
-- **Built‑in first‑party providers** with fixed command lines (`git`, the TypeScript adapter, `xcrun` and `swift symbolgraph-extract` on macOS) run by default and can be turned off. Any other command needs user approval per repo and per command, and never runs through MCP unless the host was started with `--allow-build`.
-- Only `git ls-files` plus untracked, non‑ignored files are indexed; `linguist-generated` and `linguist-vendored` are honoured; binaries and LFS pointers are skipped.
-- Path safety, per‑file size cap and secret redaction are borrowed from gsd‑graph.
-
-### 4.7 Fact vocabulary
-| Predicate | Subject → Object | Tier |
-|-----------|------------------|------|
-| `defines`, `contains` | File/Symbol → Symbol | Grammar |
-| `imports` | File → Package/File | Grammar |
-| `calls`, `references` | Symbol → Symbol | Grammar (`INFERRED`), Precise (`EXTRACTED`) |
-| `reexports` | File → Package/File | Grammar |
-| `extends`, `extension_of`, `implements`, `conforms_to`, `overrides` | Symbol → Symbol | Grammar / Precise |
-| `tested_by` | Symbol → Test file/Symbol | Module test globs + references (`INFERRED`) |
-| `emitted_as` | Source file → Emitted file | TypeScript adapter |
-| `cites_adr` | Symbol/File → ADR id | Comment scan (pattern configurable, default `ADR-\d+`) |
-| `uses_sdk_symbol` | Symbol → SdkSymbol | Precise / Platform |
-| `targets_platform` | Target → Platform version | Platform |
-
-Entity kinds: `File`, `Package`, `Symbol` (with `kind`), `SdkSymbol`, `Sdk` (e.g. `sdk:ios-27.0-27A266a-device`), `Target`. Availability (introduced, deprecated, obsoleted, renamed, per axis) is data on SDK symbols, not predicates; storage is typed tables.
-
-**Two layers (fact‑model ADR):** *local facts* (definitions, containment, imports and reference sites as written) are keyed by file content and shared across branches; *resolved edges* (a reference bound to its target) depend on the rest of the project and are keyed by the overlay snapshot plus the resolution context (config files and lockfile). Symbol identity is (repo, path, qualified name, kind, overload discriminator), so edits don't break references. ADR ids resolve against the repo's ADR directory; ambiguous ids point at every candidate as `INFERRED`.
-
----
-
-## 5. Launch Module: TypeScript
-**Goal:** compiler‑precise facts for GSD's TypeScript projects, including `.cts`.
-
-- **Precise tier:** the project's own `typescript` package over its tsconfig(s) (fallback: bundled); incremental on save. TypeScript 6.x through the classic LanguageService API; TypeScript 7.x through its native `unstable/sync` API (see Risks). A compiler program is per file set (~357 MB for gsd‑core), so precise resolution runs for a bounded number of active worktrees under the memory budget; others get grammar facts plus their base commit's precise edges, flagged `degraded`.
-- **Files:** `.ts`, `.tsx`, `.mts`, `.cts`, declarations; `.js`/`.cjs`/`.mjs` via `allowJs` for `require`/`import` edges.
-- **Emit mapping:** `rootDir`, `outDir` and extension rules (`.cts` → `.cjs`, `.mts` → `.mjs`, `.ts` → `.js`) produce `emitted_as` edges; emitted files are not indexed; `require`s of emitted paths resolve to source. Driven by tsconfig only, with no project‑specific code.
-- **ADR citations:** ADR ids in comments become `cites_adr` facts.
-- **Fallback:** tree‑sitter TypeScript/TSX when there is no tsconfig or the compiler fails.
-- **Platform:** Node provider (§7.3).
-
-**Monorepo corpus, gsd‑pi:** a pnpm workspace with 12 packages and 14 tsconfigs, ~3,900 `.ts` files and a 2,381‑file extension tree; tests per‑package tsconfig discovery, project references and scale.
-
-**Validation corpus, gsd‑core:** 284 `.cts` sources in `src/` (274 in tsconfig `include`) compiled to gitignored `.cjs` in `gsd-core/bin/lib` (ADR‑457), 1,359 hand‑written `.cjs`, `module: nodenext`, TypeScript 6.0.3, Node ≥ 24.
-
-**Spike (2026‑10‑15):** TypeScript 6.0.3 over those 274 files, cold, in a cloud container: 5.4 s; 21,342 declarations, 804 imports, 28,071 call sites resolved to declarations, 59 distinct ADR ids in comments.
-
----
-
-## 6. Launch Module: Swift / iOS / macOS
-**Goal:** useful facts anywhere with no build; compiler precision on a Mac when a build exists.
-
-- **Grammar tier:** tree‑sitter‑swift as WebAssembly. Upstream `tags.scm` captures definitions but no call references (spike, 2026‑10‑15), so the module ships its own `refs.scm`. Grammar and queries are pinned together (upstream npm 0.7.1, June 2025); fixtures cover Swift 6.x syntax (macros, typed throws, noncopyable types).
-- **Project model:** SwiftPM `Package.swift` (targets, products, `platforms:`); Xcode build settings per target/configuration (`IPHONEOS_DEPLOYMENT_TARGET`, `MACOSX_DEPLOYMENT_TARGET`, `SWIFT_VERSION`, `SDKROOT`) from `project.pbxproj` on any OS, or `xcodebuild -showBuildSettings -json` on a Mac when commands are allowed.
-- **Availability:** `@available` / `#available` in user code become availability facts checked against the deployment target; `import <Framework>` links to the SDK module.
-- **Precise tier (optional, macOS after a build):** a small first‑party helper over IndexStoreDB (spike first), or import any SCIP index made from Xcode's index store. No hard dependency on a community indexer.
-- **Quality target:** grammar‑tier resolved references ≥ 85 % precise on a reference app, measured before Swift launches.
-- **Platform:** Apple provider (§7.2).
-
-**Validation:** an iOS/macOS app repo indexes at the grammar tier on Linux CI with no Xcode; on a Mac it adds SDK facts.
-
----
-
-## 7. Platform SDK Facts
-### 7.1 Problem
-Models default to SDKs from their training data. Xcode 27 (iOS 27, macOS 27, Swift 6.4) shipped on 2026‑09‑14, yet agents still propose iOS 18 APIs, miss deprecations and invent symbols. The installed SDK is the ground truth for what compiles, and it is already on disk.
-
-### 7.2 Apple provider
-Built‑in first‑party provider: **on by default on macOS**, no configuration needed (trust‑boundaries ADR).
-
-1. **Detect:** `xcode-select -p`, `xcrun --sdk <iphoneos|iphonesimulator|macosx|…> --show-sdk-version` / `--show-sdk-path` / `--show-sdk-build-version`, `swift --version`. SDK id = platform + version + build + variant (`ios-27.0-27A266a-device`), so betas, releases, simulator and Mac Catalyst don't collide.
-2. **Extract:** `swift symbolgraph-extract -module-name <Framework> -target <arch>-apple-<os><version> -sdk <path> -minimum-access-level public`, for frameworks the project imports (all with `--all-frameworks`).
-3. **Store:** per SDK id, each symbol's kind, declaration, availability (introduced, deprecated, obsoleted, renamed) and doc comment when present (often absent; declarations and availability are the core).
-4. **Refresh:** re‑extract when the SDK version or Xcode path changes; keep earlier versions so `sdk_diff ios-26.x ios-27.0` works.
-
-### 7.3 Node provider
-Node version from `engines`, `.nvmrc` or the running binary; APIs from the repo's `@types/node` and the TypeScript `lib` for the tsconfig `target`.
-
-### 7.4 Open toolchains and language levels
-Every major open toolchain already ships versioned API data on disk, so the same provider interface covers them without the network (full research: `SDK-PROVIDERS.md`):
-
-| Language | "Since" data on disk |
-|----------|----------------------|
-| JavaScript (browsers, Node, Deno) | MDN browser‑compat‑data (CC0) + TypeScript lib files |
-| C / C++ | glibc symbol versions; C++ `<version>` feature‑test macros; headers via clang |
-| C# / .NET | Reference packs with XML docs, diffed across target frameworks |
-| Java | JDK `lib/ct.sym` (signatures for every past release) |
-| Python | typeshed `stdlib/VERSIONS` + `sys.version_info` guards |
-| Go | `$GOROOT/api/go1.N.txt` |
-| Rust | `#[stable(since = …)]` attributes in `rust-src` |
-
-Each project's **language level** (`requires-python`, `-std=`, `LangVersion`, `--release`, go.mod `go`, `rust-version`, `browserslist`) is read too, and `syntax_check` flags syntax newer than that level. The same mechanism reads **installed third‑party package** APIs from lockfiles and local caches. Order after 1.0: Python and Go, then Java and Rust, then C#, C and C++, then package facts.
-
-### 7.5 Machines without the SDK
-`gsd-atlas sdk export` writes a read‑only SQLite pack on a Mac; `gsd-atlas sdk import` loads it on Linux or CI. Nothing is downloaded.
-
-### 7.6 Agent surfaces
-- **`platform_card`** at session start:
-  ```
-  Platform: iOS SDK 27.0 (Xcode 27.0, Swift 6.4)
-  Project target: iOS 17.0 (app), iOS 17.0 (widget)
-  Latest installed SDK is 27.0. Guard APIs introduced after 17.0 with #available.
-  ```
-- **`sdk_lookup(symbol)`**: declaration, availability, SDK id.
-- **`sdk_check(files | diff)`**: symbols missing from the SDK, uses above the deployment target without a guard, deprecated APIs.
-
----
-
-## 8. Interfaces
-### 8.1 MCP tools
-| Tool | Privilege | Purpose |
-|------|-----------|---------|
-| `atlas_build` | Privileged (`--allow-build`) | Build or refresh facts. |
-| `code_find` | Read | Definitions by name or kind. |
-| `code_refs` | Read | Callers and references with spans. |
-| `code_context` | Read | A symbol with its definition, callers, callees, cited ADRs and tests, in a token budget. |
-| `code_impact` | Read | What a change to a symbol or file reaches: transitive callers, dependent modules, tests. |
-| `atlas_status` | Read | Freshness, health, policy mode, local usage metrics. |
-| `lang_list` | Read | Modules, sources, active tiers. |
-| `platform_card`, `sdk_lookup`, `sdk_check`, `sdk_diff` | Read | SDK facts (§7.6). |
-| `syntax_check` | Read | Syntax newer than the project's language level (§7.4). |
-| `explain` | Read | Why atlas said something: extractor, tier, grammar version, resolution context, overlay. |
-
-All tools are served by one gsd‑atlas host per user and major version, with each repository an isolated tenant (own store, writer, policy, watchdog); public SDK and package facts are stored once per machine. Clients connect over a Unix socket or named pipe where supported, otherwise loopback HTTP at a fixed port; every route needs the token and browser‑style requests are rejected. Stdio‑only clients use the thin shim `gsd-atlas-mcp`.
-
-Every response carries `schema`, citations with `debug` handles, a watermark, a `degraded` flag and an `untrusted_text` field that fences repo and package prose. A `fresh` option makes the host index named files first; under saturation it answers `busy` with `retry_after`. Ranking per tool is defined in the MCP‑contract ADR; `code_impact` expands only `EXTRACTED` edges by default.
-
-### 8.2 CLI
-Same machine contract as gsd‑graph: JSON on stdout, reasons on stderr, exit codes 0/1/2/3. Commands: `init`, `build`, `watch`, `status`, `find`, `refs`, `context`, `history`, `maintain <reconcile|resolve|refresh|collect|compact|check>`, `lang list|test`, `sdk detect|extract|export|import|diff|check`, `bridge export`, `dashboard [--since 7d] [--html]`, `eval`.
-
-Every tool takes `budget_tokens` (default 2,000) and returns ranked, cited results with a `more` cursor, so atlas answers stay far below hosts' tool‑output limits and cost less than reading files.
-
-### 8.3 Skill, subagent and enforcement hooks
-Full design: `AGENT-INTEGRATION.md`.
-- **Skill `gsd-atlas`** (auto‑invoked): routing table and three rules — `code_context` before editing a symbol, `sdk_check` and `syntax_check` before proposing a diff, `fresh` after your own edits. `gsd-atlas-module-author` is a user‑invoked skill for writing language modules.
-- **Subagent `atlas-scout`:** read‑only explorer (atlas tools plus Read) for swarms, so exploration costs atlas queries, not repo sweeps.
-- **Hooks** (served by the daemon over HTTP hooks; thin forwarder elsewhere; all fail open):
-
-| Rule | When | advise (default) | enforce / strict |
-|------|------|------------------|------------------|
-| R0 Brief | Session/subagent start | Inject platform card, status, routing | Same |
-| R1 Search assist | Before grep/glob/find | Attach the atlas answer | strict: deny only when atlas has an exact, complete answer (an indexed symbol's definition or references); text, string, log and config searches always pass |
-| R2 Edit gate | Before an edit that changes a signature or removes a symbol with callers above a threshold | Attach callers and ADRs | Deny until context is delivered (one retry passes) |
-| R3 Check after edit | After an edit | Run `sdk_check` + `syntax_check` on changed lines | Same; findings recorded |
-| R4 Done gate | Agent tries to stop | Summarise open findings | Block while findings or broken references remain (max 3 blocks) |
-
-- Gates only ever demand one cheap atlas call, open whenever atlas can't answer or facts are stale, and can be overridden only by the user. On hosts that don't provide session and agent ids, gates run in advise mode only.
-- Hook and session context fences repo‑derived text as untrusted data.
-- **Backstop for every host and for humans:** `gsd-atlas check --staged` as a git pre‑commit hook and CI step.
-
-### 8.4 Value dashboard
-Full design: [14-value-dashboard](adr/14-value-dashboard.md); research: `DASHBOARD-METRICS.md`.
-- **Surfaces:** `gsd-atlas status` (always; basic panels) and `gsd-atlas dashboard [--since 7d] [--html]`. The HTML output is a generated, static, self-contained file; the Host serves no dashboard route.
-- **Headline panels:** answers and tokens delivered; atlas vs raw search share; context kept out; problems caught before commit (raised / fixed / overridden / open at commit); gate behaviour; freshness; atlas's own cost; index health and answer quality. An optional A/B panel shows the last `gsd-atlas eval` result (hooks off / advise / enforce).
-- **Honesty rules:** every figure is labeled `measured`, `estimated`, or `A/B` with its method, denominator and interval; the low bound is the headline; no single score; atlas's own cost sits beside its savings; no value statistics reach agent context.
-- **Local only:** a per‑Tenant Metrics module with its own database file; no source text, paths, symbol names or prompts; nothing is uploaded except a diagnostics report the user approves (§11.2).
-
----
-
-## 9. Interop with gsd‑graph
-gsd‑atlas does not write into gsd‑graph's store. `gsd-atlas bridge export` writes the code‑to‑decision links (which modules and symbols cite which ADRs, which modules depend on which) in a format gsd‑graph ingests. The gsd‑graph side is specified in *gsd‑graph PRD: Atlas bridge*. Neither package depends on the other at install time.
-
----
-
-## 10. User Stories
-| ID | User Story |
-|----|------------|
-| **U1** | As a developer I run `gsd-atlas init && gsd-atlas watch` once and my agent always has current code facts on every worktree. |
-| **U2** | As an agent user I ask "what calls `parseDecisions` and which ADRs govern it?" and get callers with file:line and the cited ADRs. |
-| **U3** | As a developer using a language gsd‑atlas doesn't ship, I drop a module into `.gsd-atlas/languages/` and get definitions and references with no release. |
-| **U4** | As an iOS developer my agent uses the iOS 27 SDK installed on my Mac and my app's deployment target, not iOS 18 from memory. |
-| **U5** | As a gsd‑core maintainer I get facts from `src/*.cts`, with emitted `.cjs` mapped back to source, so agents edit source, not build output. |
-| **U6** | As a reviewer, `sdk_check` flags invented or deprecated APIs before the agent proposes a diff. |
-| **U7** | As a Linux CI job I import an SDK pack built on a Mac and run `sdk_check` without Xcode. |
-| **U8** | As a gsd‑graph user I see which code implements which ADR in my decision graph. |
-| **U9** | As a developer I never run cleanup: old file versions are retired and collected, missed changes are repaired, and the store stays near the size of a fresh build. |
-| **U10** | As an agent user I ask what a function looked like at a past commit and get an answer rebuilt from git, without the store keeping that history. |
-| **U11** | As a developer running an agent swarm, hundreds of short‑lived agents in their own worktrees all query gsd‑atlas at once, and each gets current answers in milliseconds without the machine running out of memory. |
-| **U12** | As a maintainer, agents that try to grep or edit around atlas get the atlas answer handed to them, and can't finish with stale APIs or broken callers. |
-| **U13** | As a developer working in several repos at once, each with its own sessions and agents, one atlas host serves them all, the iOS SDK facts are stored once, and no repo's facts leak into another's agents unless I group them. |
-
----
-
-## 11. Acceptance Criteria
-1. **Build:** on gsd‑core, per‑construct recall ≥ 90 % against the compiler symbol table; every fact has `span`; files with grammar parse errors ≤ 0.5 %; a hand‑verified sample of `EXTRACTED` edges ≥ 98 % correct.
-2. **Citations:** `code_refs` and `code_context` results carry file, line and fact id; each line lies inside the fact's `span`.
-3. **Bring‑your‑own:** the Python example module passes its fixtures and indexes gsd‑path with no change to gsd‑atlas source; gsd‑path's 553 Python files are stored as their 230 distinct contents.
-4. **Emit mapping:** no gsd‑core fact points under its `outDir`; `require`s of emitted paths resolve to `.cts` sources.
-5. **Swift without a build:** a Swift app repo yields definitions, references and deployment targets on Linux with no Xcode; grammar‑tier resolved references ≥ 85 % precise on the reference app.
-6. **Platform currency:** with Xcode 27, `platform_card` reports iOS SDK 27.0 and the project's deployment target; `sdk_check` meets the §2 fixture target.
-7. **Worktrees:** two worktrees of one repo share local facts; a branch switch re‑parses only changed files; on a fixture where the same file resolves to different targets on two branches, each branch gets its own correct target.
-8. **Offline:** build plus SDK extraction completes with networking disabled.
-9. **Interop:** gsd‑graph ingests `bridge export` output and answers "which code implements ADR‑457?" with citations.
-10. **Parity:** MCP tools and CLI return identical JSON for the same request.
-11. **Performance budgets:** the benchmark suite meets every budget in DESIGN.md *Performance & durability* at 1M LOC and on gsd‑core.
-12. **Durability:** every durability test in DESIGN.md passes, including SIGKILL during writes and automatic rebuild of a corrupted store.
-13. **Lifecycle:** every budget in DESIGN.md *Lifecycle, compaction & self‑healing* is met: after 20,000 edits the store is ≤ 1.25× a fresh build; a missed file event is repaired by the next Reconcile; `history --at` answers from git without writing to the store.
-14. **Scale:** every budget in DESIGN.md *Concurrency & scale* is met in CI at 100 and 1,000 concurrent short‑lived agents and 500 worktrees; the nightly soak returns to baseline memory.
-15. **Enforcement:** in `enforce` mode on the eval tasks, broken‑caller edits, stale or invented API uses and syntax‑level violations reaching a commit drop versus hooks off, with total tokens no higher; hook p99 ≤ 20 ms at 1,000 agents; no gate ever blocks when the daemon is down.
-16. **Multi‑repo:** every budget in DESIGN.md *Multi‑repo workstation* is met with 10 active repos, including the open‑gsd reference set (gsd‑core, gsd‑pi, gsd‑path, gsd‑graph, gsd‑atlas); a repo outside a declared workspace returns no facts to another repo's agents.
-17. **Security:** a fixture repo with committed config enabling commands and a module with `precise.command` runs no command; a browser‑style request to the host is rejected; injection text in a doc comment comes back fenced in `untrusted_text`.
-18. **Version skew:** two repos pinned to different gsd‑atlas majors run side by side; an older host refuses a newer store with a clear message.
-19. **Platforms:** criteria 1, 2, 4, 7, 10 and 12 pass on macOS, Linux and Windows.
-20. **Diagnostics and forensics:** every acceptance test in `DIAGNOSTICS.md` §8 and §9.6 passes: nothing collected or sent by default, per‑type consent enforced, new types off until approved, fixture secrets and names never appear in a report, repo config can't enable it, the intake bot validates and redacts.
-21. **Dashboard:** `gsd-atlas dashboard` on the eval fixtures labels every figure `measured`, `estimated` or `A/B`; no total adds values of different classes; an estimate always shows its range and denominator; a fixture agent that makes needless calls does not raise the context‑kept‑out headline; no value statistic appears in `atlas_status`, hook briefs or MCP output; the report contains no fixture secret, path, symbol name or prompt; a metrics write failure never blocks an answer or a gate; deleting a Tenant deletes its metrics.
-
----
-
-## 11.1 Install and upgrade
-- **Install:** `npm i -g @opengsd/gsd-atlas` (or per repo as a devDependency); `gsd-atlas init` registers MCP and hooks for the detected agent hosts, the same way gsd‑graph's `mcp-install` does.
-- **Host:** started on demand by the first client; one per major version (A46).
-- **Upgrade:** a minor or patch upgrade replaces the running host after it drains requests; a major upgrade starts a new host beside the old one, and repos move when their pinned version does.
-- **Uninstall:** `gsd-atlas uninstall` removes registrations; stores are derived and can be deleted at any time.
-
-## 11.2 User‑controlled diagnostics and ratings
-Full design: `DIAGNOSTICS.md`.
-- **Off by default; no telemetry.** Turning it on walks through each **data type**, showing its fields, the real values from this machine, how it helps and what it can't reveal. Every type starts denied and is approved individually.
-- **Data types:** Report header, Platform, Agent setup, Languages and index quality, Scale profile, Performance, Reliability, Agent behaviour, Ratings, Notes. Never sent: code, paths, names, repos, branches, commits, doc text, prompts, environment, user or host identity.
-- **Ratings:** ↑ worked · ↔ meh (worked but not impressed) · ↓ didn't work, for a session, a feature or the last answer; user only.
-- **Submission:** the user previews the exact issue and submits it with their own `gh` CLI or a pre‑filled issue page; automatic weekly or monthly submission is a separate opt‑in that never includes notes.
-- **Repo intake:** a GitHub Action validates each report against the published catalog, redacts anything else, records it without author or issue number, routes budget breaches, crashes and ↓ ratings, posts a weekly roll‑up and closes the issue.
-- **Defect forensics:** `gsd-atlas bug` captures everything a maintainer needs for one failure.
-  - **Sources:** a local flight recorder of recent events, the problem statement, versions and effective config, store and host health, the failing answer with `explain`, and an optional minimal repro.
-  - **Approval:** each data type is approved, with names and paths hashed by default.
-  - **Destination:** a public bug issue, a private security report, or a local bundle.
-  - **Intake:** the workflow deduplicates and routes defects but never closes them automatically.
-
----
-
-## 12. Risks & Open Questions
-- **Grammar drift** (Swift ships yearly): pin grammar + queries, fixtures per language version, file‑level fallback on parse errors.
-- **Compiler mismatch:** load the project's own `typescript`; report it in `lang_list`.
-- **TypeScript 7 API change:** TypeScript 7.0 (native, July 2026) replaces the classic `ts.createProgram` API with `typescript/unstable/sync|async` over IPC. The TypeScript module ships two adapters (6.x classic, 7.x native) chosen by the project's installed version; the 7.x API is marked unstable, so it is pinned and tested per minor release.
-- **Swift precision needs a Mac and a build:** grammar tier and project model work everywhere; precise is additive.
-- **SDK extraction cost:** imported frameworks only by default; cache per SDK id.
-- **Sparse SDK doc comments:** declarations + availability are the core value.
-- **Untrusted repos and modules:** permissions only from user config; WebAssembly sandbox; repo text fenced as untrusted (trust‑boundaries ADR).
-- **Grammar drift is already measurable:** the third‑party TypeScript WASM bundle mis‑parsed 2.8 % of gsd‑core files; grammars are built from pinned upstream with a parse‑error budget.
-- **Precise tier memory:** compiler programs don't share across worktrees; precise resolution is bounded and flagged `degraded` elsewhere.
-- **Single host:** a crash affects every repo; mitigated by a supervisor, per‑tenant watchdogs and fail‑open hooks, and reported in `status`.
-- **Scope:** the full design is large; the MVP is deliberately gsd‑core only, single tenant, stdio.
-- **Dynamic `require` / `eval`:** grammar‑tier pattern fallback, `INFERRED`.
-- **Over‑enforcement:** gates that annoy or loop make agents worse. Mitigation: advise by default, gates demand one cheap call, one retry passes, Stop blocks capped at 3, local metrics to tune.
-- **Host hook differences:** hosts expose different events and outputs. Mitigation: build on gsd‑core's portable event floor, degrade to rule text, and keep the git pre‑commit backstop.
-- **Open:** results of the free‑alternatives evaluation (§1.1); IndexStoreDB helper spike for Swift; whether ADR ids should resolve to gsd‑graph `Decision` or `Document` nodes (bridge PRD); network sharing after privacy review.
-
----
-
-## 13. Success Metrics
-- Per‑construct recall by language and tier.
-- Answer accuracy with valid citations versus a grep‑only baseline.
-- Freshness lag from save to updated facts.
-- SDK catch rate on the fixture set.
-- Ratings ↑ ↔ ↓ per feature and budget breaches per release, from user‑submitted diagnostics (§11.2).
-- Community modules published (npm `gsd-atlas-lang-*`). No telemetry; public download counts only.
-
----
-
-## 14. Roadmap
-| Milestone | Scope | Gate |
-|-----------|-------|------|
-| **M0** – Repo & seams | Repo, borrowed gsd‑graph modules, ADRs ratified, manifest schema, grammar build pipeline, module resolution, trust model. Module interfaces fixed with their test doubles: Fact Store (fact‑level seam; one conformance suite over both SQL drivers), Source Tree (real temp git repos), CommandRunner (real and recording fake; Source Tree runs git through it), Grammar Engine, PreciseResolver seam, Governor interface | `lang test` runs a fixture module end to end on all three OSes; Fact Store and CommandRunner interface tests green |
-| **M1** – Grammar tier + store + host (MVP part 1) | Metrics module recording answers, tokens, freshness and index health, with `status` panels; Grammar Engine with self‑built grammars, Source Tree, Indexer (watcher, coalescing queue, Reconcile, `ensureFresh`), Fact Store (local facts, overlays, lifecycle, maintenance), Query with the full response envelope and the read tools, CLI as an adapter over Query, single‑tenant Host over stdio MCP, Governor with priority classes and `busy` | gsd‑core local facts on all three OSes; criteria 2, 10, 12 |
-| **M2** – TypeScript module (**MVP: gsd‑core development**) | PreciseResolver adapters for TypeScript 6.x and 7.x (sandboxed, started through the CommandRunner), resolved edges, emit mapping, ADR citations, `explain`, skill, ↑ ↔ ↓ ratings, manual diagnostics reports, flight recorder and `gsd-atlas bug` | gsd‑core build < 30 s; criteria 1, 4, 7, 17; 50‑question gsd‑core eval beats grep‑only |
-| **M2.5** – Host hardening | Diagnostics auto‑submit and the repo intake workflow; Host composing a Tenant per repo, versioned protocol, socket/HTTP transport with endpoint security, supervisor and watchdogs; full Governor (weighted round‑robin across tenants, memory budget, parser and compiler pools); shared public SDK/package stores | Criteria 14, 16, 18, 20 |
-| **M3** – Swift module | Swift language module (data for the Grammar Engine, including `refs.scm`), SwiftPM/Xcode project model, availability facts | Criterion 5 met on Linux CI |
-| **M4** – Platform SDK facts + agent integration | Apple SDK provider (registered by id, per‑axis availability table), SDK packs, `platform_card`, `sdk_lookup`, `sdk_check`, `sdk_diff`, `syntax_check`; Policy module with skill, `atlas-scout`, hooks R0–R4 (advise + enforce), pre‑commit check; dashboard (gate and findings panels, static HTML report), `gsd-atlas eval` and the A/B panel | Criteria 6 and 15 met with Xcode 27 |
-| **M5** – Precise imports, BYO proof, bridge | SCIP importer and the Swift IndexStoreDB helper (both PreciseResolver adapters), Python example module, authoring guide, `bridge export` | Criteria 3 and 9 met; eval beats grep‑only on gsd‑core, gsd‑pi, gsd‑path and the Swift app |
-| **M6** – 1.0 | Docs, install and upgrade guide, performance pass, free‑alternatives re‑check | All criteria green |
-
----
-
-*End of PRD*
+## 1. Purpose, in the team's words
+
+> "The goal of gsd-atlas is to be the code warden and atlas. You use it to assign the SDKs for the environment you are using, and the language rules for the code you are using."
+
+> "While designing the application, the agents can inquire to the atlas how to do functions they're doing, and are required to follow the specs defined that the atlas provides. This is done via combination of MCP, Skills, or hooks, whatever required to keep the agent on task."
+
+> "gsd-core is the builder, it exists already and has a model, the goal is to plug in the atlas to it to give it a full code base map. The idea being a SDK manager + code graph."
+
+> "The next piece is agentic memory. I use PRDs and ADRs today, but agentic coding tends to ignore and not follow (this project is an example of that)."
+
+**[I] Atlas is three things behind one interface:**
+
+1. **The atlas (SDK and rules manager).** It knows which SDKs, platforms and languages a project targets and what the rules for them are. Those rules come from canonical sources plus the project's own and the business's rules.
+2. **The map (code graph).** It knows what is in the code and what a change will touch before anyone writes it.
+3. **The memory.** It knows what was done, by whom, when and why. It uses that history to answer questions and to improve itself.
+
+When an agent asks, Atlas is the warden: its answer is the rule the agent must follow.
+
+## 2. Who uses it
+
+- "Any AI Agent uses it, gsd-core is just the builder we support if they want it, they can use atlas standalone, but our focus is to enable gsd-core."
+- **[I]** Atlas works standalone with any agent that speaks MCP or runs skills and hooks (Claude Code, Codex, Cursor, Xcode's built-in agents). gsd-core is the first-class integration and the one whose needs set priorities.
+- People use it too. They set the environment, write or approve rules, approve Atlas's own changes, and ask the memory questions such as "when did this change?" and "when was this decided?".
+
+## 3. Principles
+
+1. **Alpha, nothing settled.** Decisions are proposals until the Open GSD team accepts them. Documents must not say otherwise.
+2. **OKF is the documentation engine, and it is central.** Rules, decisions and business standards are written as Open Knowledge Format concepts (Markdown with YAML frontmatter). People who are not developers can read them, and Atlas can check against them. Business rules are authored in OKF too (answer 5: "yes").
+3. **Don't reinvent, and don't break when upstream changes.** "I do not want to waste time re-inventing it", and no "conflicts and branching or changes in upstream cause breakage". Adopt existing open-source code where its licence allows, and evaluate each upstream release before taking it.
+   - **Breakage, in the team's words:** "a breakage is 'this feature went away' or 'this feature was completely rewritten'".
+   - **Not breakage:** "a token for security is not a breakage". The same goes for other security changes.
+   - **Local models are fine:** "I'm perfectly fine using an embedded model that isn't a cost."
+4. **Never pinned to gsd-core or Warden.** The three are developed in parallel. They meet at published interfaces (MCP tools, OKF concepts, hook contracts), never at a fixed version of each other.
+5. **Canonical sources.** "Rules are created and interpreted from canonical sources (developer.apple.com). Xcode MCP, and other sources." Network access is allowed ("no-network isn't a rule it was a misinterpretation").
+6. **Enforcer when asked.** "If it's inquired, its the enforcer. Warden and gsd-core have their own enforcement mechanisms as well." Atlas doesn't need to be the only gate.
+7. **A person approves by default.** Atlas's own changes to rules, skills or memory need approval, unless the user grants more autonomy (§6.7).
+8. **Flexible deployment.** It runs as one person's local tool or as an enterprise service on Azure AKS, with modular subsystems (§10).
+9. **Success is never time-bound** (§12).
+
+## 4. Requirements by capability
+
+### 4.1 Environment profile (the "assign the SDKs" step)
+
+- A project declares its environment. That covers platforms and SDKs (for example macOS, iOS, iPadOS and watchOS "as your app needs"), deployment targets, languages and their levels, and the rule packs that apply (Apple HIG for those platforms, the App Store Review Guidelines, the team's standards).
+- Atlas proposes a profile from the project's own files and the installed toolchain. The person confirms it. For example:
+  - Xcode project settings and `SDKSettings.json`;
+  - `package.json` `engines`, `tsconfig` `target`/`lib`, `.nvmrc`.
+- The profile is an OKF concept in the repository, so it is reviewable and versioned with the code. **[A]**
+- The profile decides which facts and rules every answer uses. An agent working on an iOS 18 target never gets told to use an iOS 27-only API without an availability guard.
+
+### 4.2 Rules: sources, kinds and lifecycle
+
+**Sources** (see §8 for how each is pulled):
+
+| Source | What Atlas gets from it |
+|---|---|
+| Apple developer documentation | Symbols, availability (introduced, deprecated, with replacement) per platform |
+| Human Interface Guidelines | Per-platform guidance with dated change logs |
+| App Store Review Guidelines | Numbered guidelines, cited by number |
+| Privacy manifest required-reason codes | Machine-readable reason codes |
+| Local SDK files | `SDKSettings.json`, `.swiftinterface`, symbol graphs |
+| Xcode MCP | Doc search, build diagnostics, tests, previews |
+| TypeScript side | Node API stability data, TypeScript lib files and handbook, typescript-eslint metadata |
+| Swift side | swift.org guidelines, SwiftLint and swift-format rule catalogues |
+| The project's and business's own rules | "Think business rules if being used in a corporate environment, standards that must be followed" |
+
+**Kinds of rule** **[I]**:
+
+- **Fact rules** are checkable from data. Examples: "this API needs iOS 17", "this API is deprecated, use X", "this API category needs a privacy reason code", "this Node API is experimental".
+- **Check rules** are deterministic checks that Atlas runs, or that it maps to a linter rule and runs through it.
+- **Guidance rules** are judgement-level advice (most of the HIG). Atlas serves them as cited guidance when asked, and can't prove them from code alone.
+
+**Every rule carries:**
+
+- its source and the version or date it was read;
+- the platforms and environments it applies to;
+- a status (draft, stable, deprecated, superseded);
+- who verified it;
+- how it is enforced (answer, hook, check, linter).
+
+**Lifecycle:**
+
+- Rules drawn from canonical sources refresh when the source changes. Apple pages carry change logs and `Last-Modified` headers [R].
+- A changed source puts its derived rules back up for review, and nothing silently changes meaning.
+- Business rules change only by a person's edit or approval.
+
+### 4.3 Ask, then follow (the warden role)
+
+- Agents ask Atlas how to do a thing in this environment. Example: "present a sheet on iOS and macOS with SwiftUI at our targets". The answer is the rule set, the facts behind it and citations.
+- "Required to follow the specs" is held by layers **[I]**:
+  1. **MCP answers** state the rules as requirements, not suggestions.
+  2. **Skills** tell the agent when to ask (before planning, before editing a file, before using an SDK symbol).
+  3. **Hooks** check at the moments agents skip: before an edit is written, before a commit, at session start and before compaction.
+     - When a hook finds a rule broken, it **blocks and redirects the agent to the right path**: the rule, the approved way to do the thing, and the facts behind it.
+     - Answer 7: "block and redirect to appropriate path, always. does not differ". The default is the same for solo and enterprise use.
+  4. **Checks after the fact** (lint and build) catch what slipped through, and the result goes to memory.
+- Atlas is the enforcer for what it was asked. Warden and gsd-core may enforce on their own as well. Atlas publishes its rules and verdicts so they can reuse them, and doesn't require them to.
+
+### 4.4 Code graph (the map)
+
+Before an agent starts a request, Atlas must be able to answer what is affected:
+
+- definitions, references, calls, imports, inheritance and conformance;
+- routes linked to their handlers;
+- **blast radius:** callers and dependents up to a set depth;
+- **affected subsystems and affected tests;**
+- circular imports and dead code;
+- which SDK symbols the code uses, and whether each one fits the environment profile (deprecated, above the deployment target, missing a privacy reason).
+
+The graph must also:
+
+- stay current as files change, on every branch and worktree, cheaply enough to run all day;
+- be precise for Swift on a Mac with Xcode, using the compiler's index through sourcekit-lsp/IndexStoreDB. Use a parser-based graph where a build isn't possible (Linux CI, unbuildable code) and say which tier answered. Answer 4: "yes". **[R]** neither codegraph nor Memtrace models Apple SDK symbols.
+
+### 4.5 Code history
+
+These are taken from Memtrace's ideas, not its code:
+
+- "When did this change?" for a symbol, file or rule, across commits.
+- Which files tend to change together (co-change).
+- What changed since a given commit or session, and the evolution of a symbol over time.
+- Answers link back to the decisions and activity that explain them (§4.6).
+
+### 4.6 Agent memory (activity and decisions)
+
+- "Share memory for actions taken so past issue/triage/pr by agents and humans can be reviewed for diag or finding reasons. When did this change? When was this decided? That type of questions."
+- **What it records** **[I]**:
+  - the actions of agents and people: sessions, issues, triage, pull requests, reviews, rule changes and approvals;
+  - the decisions taken along the way, kept verbatim with their source;
+  - a timeline of when each fact became true and when it stopped.
+- **Where it lives:** MemPalace, running beside Atlas as its own MCP server. The team: "run it beside for now, we'll rebuild if it becomes a problem."
+  - **MemPalace keeps:** verbatim records, a timeline of facts with "valid from / valid to", the event log and hybrid search.
+  - **Atlas keeps:** the links between MemPalace's records and its own code, rule and decision facts. So "when was this decided?" can lead from a symbol to the decision and the activity behind it.
+- **Capture:** MemPalace's own hooks in Claude Code, Codex and Cursor (session end and before compaction). Atlas adds GitHub events (issues, triage, pull requests, reviews) and explicit "record this decision" calls, written into MemPalace over MCP. **[I]**
+- **Search:** MemPalace's keyword plus vector search, with an embedded local model, so there is no per-use cost.
+- **Scope:** "Not shared across repos by default, can link 'similar projects' like we would probably link gsd-atlas and gsd-core together possibly, I'm not sure on the use case there." Memory is per repository by default, with **one MemPalace palace per repository**. Answer 3: "per repository for mempalace. a large team could blow up a single one quickly."
+  - Linking projects stays open. Answer 6: "i'm not sure linking them will be useful or not, need to evaluate as we go."
+- **Decisions as OKF:** a decision recorded in memory can be promoted to an OKF Decision concept after a person approves it. That way PRDs and ADRs become something Atlas checks against, not files agents ignore.
+
+### 4.7 Self-improvement
+
+- Atlas reviews its activity memory and proposes improvements. Examples:
+  - a rule agents keep breaking, which needs a hook;
+  - a question asked often, which needs a skill;
+  - a source that changed;
+  - a finding people keep dismissing, which means the rule may be wrong.
+- "User configurable, must approve everything to allow self resolution as with varying levels of autonomy granted."
+  - **Default:** a person approves every change.
+  - **Higher levels** let Atlas apply chosen kinds of change itself, for example refreshing facts from a canonical source. Every change it makes is recorded in memory and can be reversed.
+- Stable rules and business rules never change without a person. **[A]**
+
+### 4.8 Other Memtrace features, in the team's order
+
+Answer 10: "multi-agent coordination is focus, code review second, and fingerprint last." Answer 1: "I want to add memtrace features that are missing, if they can be done using codegraph + atlas features then that is what I want."
+
+1. **Coordination across agents:** intents, leases and conflict warnings when several agents work in one repository. It is built on codegraph's blast radius (who touches what) plus Atlas's own state, with MemPalace's event log as the shared record [R].
+2. **Code review:** Atlas's rules and graph applied to a change or pull request. **[I]** This overlaps Warden; Atlas would supply verdicts and Warden would act on them.
+3. **Style fingerprint:** a description of how this repository writes code, served to agents so new code matches.
+
+### 4.9 Grilling the spec, and completeness
+
+Before a feature request is built, Atlas grills it for vagueness, in the style of Matt Pocock's `grill-with-docs` skill (github.com/mattpocock/skills, MIT). That skill loads `grilling` and `domain-modeling`.
+
+**[R] How grilling works there:**
+
+- The plan is mapped as a design tree.
+- Each round asks every question whose prerequisites are already settled. Each question is numbered and comes with a recommended answer.
+- Facts are looked up rather than asked.
+- Decisions go to the person.
+- Fuzzy terms are sharpened into a glossary, and decisions are recorded as they settle.
+
+**Atlas's version** **[I]**:
+
+- **Questions get asked**, with Atlas's recommended answer and the environment's rules as context. Who owns the conversation depends on the route. Answer 9: "if planner is used, send back to planner, if direct conversation atlas owns."
+  - When gsd-core's planner (or another planner) is in use, Atlas sends its questions back to the planner, which asks the person.
+  - When an agent or person talks to Atlas directly, Atlas runs the grilling itself.
+- **Unanswered questions get researched.** Where no answer comes, Atlas researches the point (code graph, memory, canonical sources) and reports the pitfalls and the issues that need resolution. It doesn't silently guess.
+- **What settles goes into OKF.** Answers and decisions become OKF concepts, such as Decisions and glossary terms, linked to the request.
+- **The request becomes a checklist.** Its list of features and enhancements is what completeness (§12) is checked against when the work is delivered.
+
+## 5. First environments
+
+"Do both, the Apple is a heavier lift than typescript, and want to test the full sdk set."
+
+1. **TypeScript, with gsd-core as the first real codebase.** Node, TypeScript lib levels, `@types` packages, and gsd-core's own conventions and decisions as OKF rules.
+2. **Apple, with the full SDK set.** macOS, iOS, iPadOS, watchOS, tvOS and visionOS, as the project's profile selects. Includes HIG per platform, App Store Review Guidelines, privacy manifest reasons, Swift and Objective-C code, and Xcode MCP integration. It is proven on Coincert, a private, closed-source app (answer 8). Because Coincert is private, its code and results stay out of this public repository; only the outcome of the validation is reported here.
+
+## 6. Build or adopt (research, 2026-12-21)
+
+Question 4, in the team's words: "I don't know yet, research the options. Since code is MIT we can, I am not married to a particular code base and not against using existing but don't want to have conflicts and branching or changes in upstream cause breakage, but I do not want to waste time re-inventing it."
+
+### 6.1 What each project offers [R]
+
+| | codegraph | MemPalace | Memtrace |
+|---|---|---|---|
+| Licence | MIT | MIT | Closed (proprietary EULA), paid tiers |
+| Runtime | TypeScript, Node's built-in SQLite, tree-sitter wasm (optional Rust kernel) | Python 3.10+, ChromaDB; about 0.5 GB install plus a 30–300 MB model | Hosted/closed binary |
+| Library API | Yes: `CodeGraph` class, about 100 methods | MCP (47 tools), CLI, Python import | n/a |
+| Health | Active (149 commits in Nov). One author wrote 237 of the last 256 commits. Schema v17, and the MCP surface was reshaped several times. Usage tracking on by default. A "Pro" waitlist suggests a paid tier. | Very active, many contributors, but one maintainer wrote 1,730 of 2,937 commits. 316 issues and 445 PRs open. Most releases list behaviour changes in upgrade notes. 3.13.0 is dated Dec 19 in the changelog but not yet released. Some benchmark claims were retracted in April 2026. | n/a |
+| Code graph | Yes: 23 node kinds, about 37 languages, impact, affected tests, cycles, routes, dead code. Swift full, Objective-C partial, Swift↔ObjC bridging. | No: code is stored as text chunks only | Yes |
+| Semantic search | No (name search only) | Yes (hybrid keyword and vector) | Yes |
+| History over time | No | Yes for memories (validity windows, timeline), not for code commits | Yes (episodes, time travel, co-change) |
+| Decision memory | No | Partly (decisions as facts and triples) | Yes ("Cortex": decisions, bans, contracts, checked against code) |
+| Style fingerprint | No | No | Yes |
+| Code review | No | No | Yes |
+| Multi-agent coordination | No | Yes (event log, per-agent diaries, shared hub) | Yes (intents, leases, conflicts) |
+| Apple SDK symbols | No | No | No |
+
+### 6.2 The ways to bring code in, against the team's two constraints
+
+| Option | Upstream breakage | Reinvention | Verdict |
+|---|---|---|---|
+| Depend on the package as is | Low: Atlas reaches it through its own adapter and locks a version between Atlas releases | None | **Chosen for codegraph** |
+| Vendor a copy | None until you want fixes, then manual merges | None | Becomes a fork without saying so |
+| Fork | Atlas owns every merge ("branching") | None | For codegraph, only if its licence changes; then Atlas takes its last MIT release |
+| Run it beside Atlas as its own MCP server or process | Tool names and arguments can change; also a second runtime to install | None | **Chosen for MemPalace, for now** |
+| Rebuild | None | Yes | Fallback for MemPalace if it becomes a problem; Atlas's own job for the Memtrace ideas |
+
+### 6.3 Direction
+
+1. **codegraph: use it through Atlas's own adapter, and upgrade as we go.**
+   - The team (2026-12-21): "would like to evaluate and upgrade as we go, we can provide feedback and worst case fork it if it changes."
+   - Answer 2: "atlas should reach through own adapter. possibly lock a version between releases of atlas, unless we find a bug we need a fix for then we update out of sequence."
+     - Atlas reaches codegraph only through its own adapter.
+     - Atlas locks a codegraph version between Atlas releases, and evaluates the next version before each Atlas release.
+     - When Atlas needs an upstream bug fix, it updates out of sequence.
+     - Problems and fixes go upstream as feedback.
+   - Answer 1: "I only want to not use codegraph if it changes license and then we'll take it from its last MIT release."
+   - Usage tracking is switched off in Atlas's use. **[A]**
+2. **MemPalace: run it beside Atlas over MCP, for now.** The team (2026-12-21): "run it beside for now, we'll rebuild if it becomes a problem."
+   - Atlas talks to MemPalace through its MCP tools and keeps the links to its own code and rule facts.
+   - Each MemPalace release is evaluated the same way as codegraph's, against the team's definition of breakage (§3).
+   - **[R] Breakage by that definition so far:**
+     - v3.11 removed a pair of entity "research" calls;
+     - v3.10 replaced one command option;
+     - the unreleased 3.13.0 notes remove nothing.
+
+     None of these touch the log, timeline, hooks or search Atlas uses.
+   - **Runtime:** Python and ChromaDB with an embedded model. On a server it runs as its own container in the Docker Compose and Kubernetes deployments.
+   - **If it becomes a problem, rebuild its small core in Atlas.** That core is the action log, the fact timeline, verbatim records, search and the transcript hooks.
+3. **Memtrace: take ideas only.** Its missing features (decision checks, code history, coordination, review, style fingerprint) are built from codegraph plus Atlas's own features wherever they can be (answer 1), in the order in §4.8.
+4. **Swift precision** comes from Apple's open-source sourcekit-lsp/IndexStoreDB on a Mac with Xcode (answer 4). codegraph's parser-based Swift graph serves everywhere else.
+
+### 6.4 Still to decide
+
+Whether the alpha's own indexer or codegraph answers each kind of question better, evaluated side by side (§11; answer 1: "Evaluate").
+
+## 7. Integrations
+
+- **MCP server:** the main surface for any agent.
+- **Skills:** process only (when to ask Atlas, how to record a decision). Facts and rules live in OKF and the store, not in skill text. **[A]**
+- **Hooks:** Claude Code, Codex and Cursor; git hooks; and a gsd-core hook contract.
+- **Xcode:** Atlas installs as an MCP server plus skills into Xcode's agent configuration, and calls Xcode's own MCP (`xcrun mcpbridge`) for doc search, build diagnostics, tests and previews [R].
+- **gsd-core:** first-class. Atlas answers its planning and pre-edit questions, and receives its activity. They are never pinned to each other's versions.
+- **Warden:** consumes Atlas's rules and verdicts through the same published interfaces. It is not developed by or against Atlas.
+- **GitHub (and GitHub Enterprise):** issues, triage, pull requests and reviews flow into memory.
+
+## 8. Canonical sources: what and how [R]
+
+| Source | How Atlas gets it | Freshness | Terms |
+|---|---|---|---|
+| Apple docs | JSON behind every page: `developer.apple.com/tutorials/data/documentation/<path>.json`, plus framework index trees. Holds availability per platform, deprecation messages and Swift USRs. | `Last-Modified`/`ETag`, so cheap re-checks | Apple's site terms forbid copying or redistributing. Fetch on the user's machine; store facts, IDs and links; quote briefly. Undocumented API, so it can change |
+| HIG | Same JSON pattern, `tutorials/data/design/human-interface-guidelines/<page>.json`. Per-platform sections and a dated change log on each page. | Change-log dates | Same as docs |
+| App Store Review Guidelines | HTML, numbered anchors | Page date | Same; cite by number |
+| Privacy required-reason codes | Docs JSON (`nsprivacyaccessedapitypereasons`) | As docs | Same |
+| Xcode MCP | `xcrun mcpbridge` (Xcode 26.3+), with Xcode running and the project open | Live | Local use |
+| Local SDKs (Mac) | `xcrun --show-sdk-path`; `SDKSettings.json`, `.swiftinterface`, `swift-symbolgraph-extract` | Matches the installed Xcode exactly | Local use, no redistribution |
+| swift.org guidelines | Website repository | Git | Apache-2.0, can be stored with attribution |
+| SwiftLint, swift-format | Rule catalogues | Releases | MIT, Apache-2.0 |
+| Node | `nodejs.org/api/all.json` (stability index, added and deprecated per version) | Per release | Permissive |
+| TypeScript | `lib.*.d.ts` from the installed compiler; handbook | Per release | CC BY 4.0 for the handbook |
+
+Atlas never ships a corpus. Answer 11: "never ship a corpus, built from developers tools only."
+- Each installation builds its own rules and facts on the developer's machine, from the developer's own tools: the installed Xcode and SDKs, Xcode MCP, and the documentation those tools reach.
+- This holds for every environment, not only Apple's. **[I]**
+
+## 9. Architecture (modular)
+
+**Subsystems** **[I]**. Each sits behind a published interface so it can be replaced or deployed separately:
+
+1. **Store:** facts, graph and rules (memory lives in MemPalace). SQLite locally. Whether team deployments keep SQLite per repository or use a server database is still open: "needs to be evaluated and researched based on docker-ized deployment" (answer 12).
+2. **Graph back-ends:** codegraph (upgraded as we go), the precise Swift tier (sourcekit-lsp/IndexStoreDB), the TypeScript compiler tier, and the alpha's own tiers where they win (§11).
+3. **SDK providers:** Apple (web JSON plus local SDK) and Node/TypeScript, then more languages through the same provider interface.
+4. **Rules engine:** OKF reader; fact, check and guidance rules; linter bridges.
+5. **Memory:** MemPalace beside Atlas over MCP (action log, timeline, verbatim records, search, capture hooks), plus Atlas's own links from those records to code, rules and decisions.
+6. **Improver:** reviews memory, proposes changes, applies them per the autonomy level.
+7. **Surfaces:** MCP server, CLI, skills, hooks, Xcode integration.
+
+**Upstream code:** code taken from upstream is reached only through an Atlas adapter with its own tests, and its version is locked between Atlas releases. It is updated out of sequence only for a fix Atlas needs (answer 2).
+
+## 10. Deployment
+
+- "Flexibility is the key, could be an enterprise Azure AKS application, could be one person using it... make the subsystem modular so anyone can build their own deployment but we should deploy on a kubernetes or docker compose."
+- **Solo:** a local install (CLI and MCP over stdio), with MemPalace installed beside it as a Python tool or run as a container. **[A]**
+- **Reference deployments:** Docker Compose and Kubernetes (Azure AKS as the enterprise case).
+- **Build your own:** every subsystem is deployable on its own, with documented configuration.
+- **Apple work on a server:** steps that need Xcode (the precise Swift tier, local SDK extraction, Xcode MCP) need a Mac. Server deployments get those facts from a Mac runner or a developer's machine. **[I]**
+
+## 11. What the alpha already has, and how it maps
+
+The team: "I don't want to trash and start over, evaluate as you go." The alpha (main at `d64614a`) holds about 47,000 lines of TypeScript. The first-pass verdicts below get checked as each part is built.
+
+| Alpha part | Size (lines) | Maps to | First-pass verdict |
+|---|---|---|---|
+| `host`, `tenant`, `source-tree` (worktrees, freshness, writer lease) | ~10,600 | Store and freshness | Keep: this is the "current on every branch" work codegraph does less of |
+| `fact-store`, `sqlite`, `facts` | ~11,100 | Store | Keep. Extend for rules, memory and the timeline |
+| `grammar-engine`, `indexer`, `lang`, `modules/` | ~7,000 | Graph adapters | **Evaluate against codegraph**, side by side on gsd-core and Coincert; keep whichever answers better behind the same interface |
+| `precise-resolver`, `command-runner` (approved build commands) | ~5,000 | Precise tier | Keep the approval model; add the Swift tier |
+| `query`, `mcp-shim`, `cli`, `bin` (7 read-only MCP tools) | ~6,900 | Surfaces | Keep and extend with rule, environment and memory tools |
+| `governor`, `diagnostics`, `metrics` | ~4,200 | Improver input, health | Keep; metrics feed self-improvement |
+| `docs/SDK-PROVIDERS.md` (research) | n/a | SDK providers | Useful research. No provider code exists in `src/` yet |
+| Skills `gsd-atlas`, `gsd-atlas-module-author` | n/a | Surfaces | Rewrite around ask-then-follow |
+| Registered evaluation, gates and corpora (`docs/eval`, `scripts/*gate*`) | n/a | n/a | **Retire.** The team: "it wasn't testing what I wanted just wasting resources" |
+| ADRs 1–23 | n/a | Background | All proposals. Re-decide each one as the new PRD needs it |
+
+## 12. Success measures
+
+Never time-bound. Answer 13: "examples are good, code completeness. All features delivered in a feature request, all enhancements delivered, vagueness in spec is grilled... if there are questions they are asked and if answers aren't provided it researches and provides feedback on pitfalls and issues that need resolution."
+
+1. **Code completeness:** every feature in a feature request is delivered, and every enhancement is delivered. Atlas holds the request's list of features and enhancements and checks delivered work against it, so nothing is quietly dropped.
+2. **Vagueness grilled before work starts:** each vague point in a spec is either answered by a person or researched, with the pitfalls reported (§4.9). The measure is vague points that reached code unresolved.
+3. **Rules followed:** agent code meets the environment's rules when first written, rather than being caught later by a hook, check or reviewer.
+4. **Wrong-platform API use:** deprecated, unavailable or above-target SDK calls that reach a commit.
+5. **Reverted pull requests:** changes later reverted for a reason Atlas knew or should have known.
+6. **Dismissed findings:** Atlas rules or verdicts that people overrule. These signal that a rule is wrong and feed self-improvement (§4.7).
+7. **Work that does not complete:** requests where an agent stopped or failed for a reason Atlas should have answered.
+8. **Memory questions answered:** "when did this change" and "when was this decided" answered with a cited source.
+
+## 13. Evaluation
+
+The old registered evaluation is dropped. A new one is designed with the Open GSD team around what it wants Atlas to do: make an agent follow the environment's rules while building a real feature, on gsd-core and on Coincert. Gates come only after the team agrees what they test.
+
+## 14. Decisions and open questions
+
+The Open GSD team answered the first round of 12 questions on 2026-12-21. "Answer N" elsewhere in this document refers to these numbers, and the team's words are quoted where each answer is folded in.
+
+### 14.1 Settled in the first round
+
+| # | Question | Answer | Where |
+|---|---|---|---|
+| 1 | Missing Memtrace features | Add them, from codegraph plus Atlas wherever they can be. Stop using codegraph only if its licence changes, then take its last MIT release | §4.8, §6.3 |
+| 2 | How Atlas reaches codegraph | Through Atlas's own adapter; lock a version between Atlas releases; update out of sequence for a needed bug fix | §6.3, §9 |
+| 3 | MemPalace and repositories | One palace per repository ("a large team could blow up a single one quickly") | §4.6 |
+| 4 | Precise Swift tier needs a Mac with Xcode | Yes, with a parser-based fallback elsewhere | §4.4 |
+| 5 | Business rules written in OKF | Yes | §3 |
+| 7 | Enforcement default | "block and redirect to appropriate path, always. does not differ" | §4.3 |
+| 8 | Apple validation app | Coincert, a private, closed-source app | §5 |
+| 9 | Who owns grilling | The planner when one is in use; Atlas in a direct conversation | §4.9 |
+| 10 | Priority of the extras | Multi-agent coordination, then code review, then style fingerprint | §4.8 |
+| 11 | Shipping an Apple corpus | Never; built from developer tools only | §8 |
+
+### 14.2 Still open
+
+1. **Alpha indexer vs codegraph:** "Evaluate". The alpha's indexer and codegraph run side by side on gsd-core and Coincert, and Atlas keeps whichever answers each kind of question better (§11).
+2. **Linked projects:** "i'm not sure linking them will be useful or not, need to evaluate as we go." The question is what linking gsd-atlas and gsd-core would give you: shared decisions, shared rules, cross-repo blast radius, or search only.
+3. **Server store for teams:** "needs to be evaluated and researched based on docker-ized deployment." Per-repository SQLite, or a server database, in the Docker Compose and Kubernetes deployments.
+
+## 15. Sources (checked 2026-12-21)
+
+- codegraph: github.com/colbymchenry/codegraph (LICENSE, `src/index.ts`, `src/db/migrations.ts`, CHANGELOG, TELEMETRY.md); npm `@colbymchenry/codegraph` 1.6.7.
+- MemPalace: github.com/mempalace/mempalace (LICENSE, `pyproject.toml`, `docs/schema.sql`, `docs/HISTORY.md`, `hooks/README.md`); PyPI `mempalace` 3.12.0.
+- Memtrace: memtrace.io/docs, including enterprise/plans; github.com/syncable-dev/memtrace-public README.
+- Apple:
+  - developer.apple.com/tutorials/data/documentation/swiftui.json, `.../technologies.json`, `.../xcode/giving-external-agents-access-to-xcode.json`;
+  - `.../design/human-interface-guidelines.json`;
+  - apple.com/legal/internet-services/terms/site.html;
+  - Apple Newsroom, "Xcode 26.3 unlocks the power of agentic coding" (2026-02-03).
+- Open source: swift.org website repository LICENSE (Apache-2.0); TypeScript-Website LICENSE (CC BY 4.0); nodejs.org/api/all.json.
+- Open Knowledge Format v0.3 (Apache-2.0), as cited in gsd-atlas ADR 23 (background only).
