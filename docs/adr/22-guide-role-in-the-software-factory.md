@@ -22,3 +22,13 @@ The owner (@trek-e, 2026-12-18 and 2026-12-19) describes an autonomous software 
 
 - No change to Atlas's code until the governed-rules work lands; this record names the role the code must serve.
 - Languages beyond TypeScript and Swift, and how strictly Atlas enforces outside them, stay open.
+
+## Amendment 2026-12-21: Apple's agentic coding practice
+
+From Apple Developer's *Agentic coding practice* Episodes 3 to 5 (speakers' recommendations, adopted as proposals at the maintainer's request, @trek-e, 2026-12-21):
+
+1. **The brief stays short.** R0 gives a few sentences (why the project exists, where its knowledge lives) and points at the OKF bundle, rather than loading the archive into every session.
+2. **Done conditions become checks.** Where a plan's "how we know it is done" is structural, it becomes a governed rule Atlas checks; behaviour stays with the maintainer's frozen tests.
+3. **Guardrails the compiler enforces.** Governed rules may require type-state boundaries and, for Swift, structured concurrency, so wrong code fails to compile and R3 reports it within the edit loop.
+4. **Two output forms.** Atlas's answers keep the token-budgeted envelope for agents and a readable form for people on the CLI.
+5. **Earn its place.** Each Atlas rule kind and hook is kept only while the maintainer's replay shows the work goes better with it than without it.
