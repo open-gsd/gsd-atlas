@@ -52,28 +52,32 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. With the host stopped, edits proceed (fail open) and the next SessionStart context and `gsd-atlas status` show the outage; the hook adapter passes its malformed-output, timeout and Atlas-down fixtures; before confirmation every verdict, the SessionStart context and `status` say the profile is unconfirmed and Atlas is advising only, and with no facts every verdict is `proceed` with the reason in `degraded`.
   5. CI and the required checks no longer run the retired registered evaluation or fetch a corpus; one CLI command installs the MCP server, hooks and the rewritten ask-then-follow skills (process only, no facts or rules in skill text) for each detected agent host at user scope, never into repository configuration; each alpha part this phase touches has its PRD section 11 verdict recorded with evidence.
 **Research needed at plan time:** MEDIUM. Hook adapter behaviour per host (fail-open, malformed output, timeout, parallel Stop hooks); the stdio MCP shim forwarding to the resident host; the hot-path cost on a resident Node process; where Atlas's runtime hook ships (its own plugin or user settings rather than gsd-core's hook projection). Open questions for the team, not decided here: whether the alpha's seven `code_*` MCP tools stay as aliases or map onto intents (SUMMARY open question 8), and whether the retired gate scripts are deleted or archived (open question 2).
-**Plans:** 19 plans in 8 waves
+**Plans:** 23 plans in 9 waves
 
 Plans:
 - [ ] 04-01-PLAN.md — Retire the registered evaluation from every workflow and the package scripts; team decides the gate scripts, corpus tooling, grammar budget, where alpha verdicts live and what cold and warm mean; admin updates required checks (wave 1)
 - [ ] 04-02-PLAN.md — Guide contract: verdict and intents/events schemas published and drift-checked, event ids, degraded codes, lint walls for the four new modules (wave 1)
 - [ ] 04-19-PLAN.md — Team rulings before dependent work: published surfaces first (code_* tools, profile concept path, type, id and floor rule), then how the resident host runs (launch, CLI route, upgrade handoff, ledger persistence) (wave 1)
-- [ ] 04-03-PLAN.md — Profile proposal from engines, tsconfig, .nvmrc and installed packages with evidence per field, floor rule as ruled; yaml and semver behind the legitimacy check (wave 2)
-- [ ] 04-04-PLAN.md — Resident host transport: lease election, Unix socket, tokens, origin header, hello and drain, cross-process tests (wave 2)
+- [ ] 04-23-PLAN.md — project-model reads the profile inputs (engines, declared and installed packages, .nvmrc, tsconfig target and lib) as data with evidence; profile fixture repositories (wave 1)
+- [ ] 04-03-PLAN.md — Profile proposal with evidence per field over project-model's facts, floor rule as ruled; yaml and semver behind the legitimacy check (wave 2)
+- [ ] 04-04-PLAN.md — Resident host transport: lease election, Unix socket, tokens and hook token rotation, origin header, hello and drain, cross-process tests (wave 2)
 - [ ] 04-05-PLAN.md — Guide ask and tell: typed verdicts, idempotent ledger persisted as ruled, no facts no block, profile status on every verdict, session context with the outage port (wave 2)
 - [ ] 04-06-PLAN.md — Skills rewritten around ask-then-follow, process only, enforced by the skill tests (wave 2)
-- [ ] 04-07-PLAN.md — Detached host launch as ruled, socket HostClient surviving a restart, version skew handled as ruled (wave 3)
-- [ ] 04-08-PLAN.md — Loopback hook route and the Claude Code adapter, failing open on every bad input; SessionStart and PreCompact outputs (wave 3)
+- [ ] 04-22-PLAN.md — Exact-shape Command Runner built-in launches the resident host detached, as ruled; ADR 4 amendment proposed (wave 2)
+- [ ] 04-07-PLAN.md — Resident host bin and socket HostClient launching it through the built-in, surviving a restart, version skew handled as ruled (wave 3)
+- [ ] 04-08-PLAN.md — Loopback hook route (token re-read on rotation) and the Claude Code adapter, failing open on every bad input; SessionStart and PreCompact outputs; the command hook timeout bound (wave 3)
 - [ ] 04-09-PLAN.md — Person-only profile confirmation as an OKF concept at the ruled path; drift and tamper status (wave 3)
 - [ ] 04-17-PLAN.md — Origin per request (cli, mcp, hook) in the one resident host; the CLI routed as the team ruled (wave 4)
 - [ ] 04-10-PLAN.md — The resident host serves the Guide, the profile kinds and the hook route on one configured port with no process per hook call (wave 5)
+- [ ] 04-21-PLAN.md — Gate scripts, corpus tooling and grammar budget handled as the team chose; nothing imports a removed file (wave 5)
 - [ ] 04-11-PLAN.md — One MCP tool per intent plus atlas_tell and matching CLI commands, alpha tools as ruled; CLI/MCP and hook/MCP/CLI parity (wave 6)
-- [ ] 04-12-PLAN.md — SessionStart and PreCompact command hooks with origin hook, visible outages through the Guide's outage port, status with the profile (wave 6)
-- [ ] 04-13-PLAN.md — init installs skills and Claude Code hooks at user scope with the hook port written once; team decides hook token delivery and hook values (wave 6)
+- [ ] 04-12-PLAN.md — SessionStart and PreCompact command hooks with origin hook, failing open with the outage shown next session through the Guide's outage port (wave 6)
 - [ ] 04-18-PLAN.md — gsd-atlas profile and profile confirm with the terminal check; direct-socket residual risk stated (wave 6)
-- [ ] 04-14-PLAN.md — init for Codex skills and Xcode's agent configuration, layout reported from a Mac first or the gap recorded (wave 7)
+- [ ] 04-13-PLAN.md — init installs skills and Claude Code hooks at user scope with the hook port written once, command hook timeouts above their bound, token rotation honoured by a running host; team decides hook token delivery and hook values (wave 7)
 - [ ] 04-15-PLAN.md — Team decides the MCP SDK bump; contract tests on the chosen version (wave 7)
-- [ ] 04-16-PLAN.md — Hook round trip measured and reported, not a gate; gate scripts and corpus tooling as the team chose; alpha verdict records where the team chose (wave 8)
+- [ ] 04-14-PLAN.md — init for Codex skills and Xcode's agent configuration, layout reported from a Mac first or the gap recorded with the team's word on moving it (wave 8)
+- [ ] 04-20-PLAN.md — Host start and exit record: a host killed or stopped between hook calls is reported at the next start, so the next SessionStart shows the outage; status shows profile, host and outages (wave 8)
+- [ ] 04-16-PLAN.md — Hook round trip measured and reported, not a gate; alpha verdict records where the team chose (wave 9)
 
 ### Phase 5: Rulebook and Node/TypeScript SDK Facts: First Block and Redirect
 
