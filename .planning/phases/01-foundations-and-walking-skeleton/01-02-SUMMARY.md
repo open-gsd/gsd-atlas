@@ -56,7 +56,7 @@ BASE (HEAD at plan start): `3576e2be5e8316f004c08d89af3cb14531124e98`.
 
 ## Decisions
 
-- **Task 1 (checkpoint:decision): `open-all`.** The user approved opening one issue per Phase 1 ADR (eight, one batch) in the private repo open-gsd/gsd-atlas before this run. Verified before acting: `gh` logged in as trek-e, repo visibility PRIVATE, issues enabled, no existing issues.
+- **Task 1 (checkpoint:decision): `open-all`.** The user approved opening one issue per Phase 1 ADR (eight, one batch) in the private repo open-gsd/gsd-atlas before this run. Verified before acting: `gh` logged in as a maintainer account, repo visibility PRIVATE, issues enabled, no existing issues.
 - Issue numbers came from `gh issue create` output and are recorded only in the ADR headers, README log and this summary.
 
 ## What was built

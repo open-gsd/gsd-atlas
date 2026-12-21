@@ -95,7 +95,7 @@
 
 ## Project Constraints (from CLAUDE.md)
 
-Source: `/Users/trekkie/projects/gsd-atlas/.claude/CLAUDE.md` (treated as locked) and `~/.claude/CLAUDE.md` (CodeGraph first, GSD workflow enforcement).
+Source: `~/projects/gsd-atlas/.claude/CLAUDE.md` (treated as locked) and `~/.claude/CLAUDE.md` (CodeGraph first, GSD workflow enforcement).
 
 - TypeScript, Node, SQLite via `node:sqlite` with `better-sqlite3` kept working; single npm package `@opengsd/gsd-atlas`, bins `gsd-atlas` and `gsd-atlas-mcp`; language modules under `modules/`.
 - macOS, Linux, Windows in every budget's CI run from M1. No network by default, no telemetry; permissions only from user-level config (`~/.config/gsd-atlas/`); repo text fenced as untrusted.
@@ -697,7 +697,7 @@ const clean = (s) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').toWellFormed().repl
 ### Primary (HIGH confidence)
 - In-repo, read this session: `src/facts/{degraded,file-facts,request,answer,resolution,span,clock}.ts`, `src/fact-store/{types,errors,index}.ts`, `src/grammar-engine/{types,engine,load,normalize,query,limits,with-tree}.ts`, `src/source-tree/{types,real}.ts`, `src/command-runner/{decide,spec,index,real}.ts`, `src/sqlite/{driver,open,index}.ts`, `src/governor/{types,index}.ts`, `src/lang/{manifest,grammar-lock,index}.ts`, `src/host-client/{index,in-process}.ts`, `src/cli/index.ts`, `src/mcp-shim/index.ts`, `src/bin/*.ts`, `src/test-kit/{index,git-repo}.ts`, `eslint.config.js`, `scripts/{grammar-build,adr-ratify}.ts`, `scripts/adr.test.ts` (grep), `package.json`, `.github/workflows/ci.yml`, `test/fixtures/modules/toy/*`.
 - `docs/adr/` (2-9 Accepted; draft-worktree-lifecycle, -query-and-policy, -mcp-contract, -value-dashboard), `docs/DESIGN.md` (lines 116-233), `docs/PRD.md` (sections 10-11, M1), `.planning/research/{ARCHITECTURE,PITFALLS,STACK}.md`, Phase 1 `SKELETON.md`, summaries 01-09 and 01-10, `01-VERIFICATION.md` item 3.
-- Experiments run this session in the scratchpad (`/private/tmp/claude-501/-Users-trekkie-projects-gsd-atlas/e25c4f32-3462-4760-a1d0-502dc5b9da09/scratchpad/`): `probe1..7.mjs`, `q/ts-tags.scm`, `q/js-cjs.scm`, `lease/`, `w/watch.cjs`, `w/since.cjs`, `w/gitwatch.cjs`, `mcp/srv.mjs`, `fts.mjs`, `bench.mjs`, `bench2.mjs`, `wk.mjs`, `snap.mts`.
+- Experiments run this session in the scratchpad (`/private/tmp/claude-501/-Users-USER-projects-gsd-atlas/e25c4f32-3462-4760-a1d0-502dc5b9da09/scratchpad/`): `probe1..7.mjs`, `q/ts-tags.scm`, `q/js-cjs.scm`, `lease/`, `w/watch.cjs`, `w/since.cjs`, `w/gitwatch.cjs`, `mcp/srv.mjs`, `fts.mjs`, `bench.mjs`, `bench2.mjs`, `wk.mjs`, `snap.mts`.
 - npm registry (`npm view`, 2026-10-16) and `gsd-tools query package-legitimacy check`.
 
 ### Secondary (MEDIUM confidence)

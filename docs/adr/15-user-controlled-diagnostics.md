@@ -49,4 +49,4 @@ gsd‑atlas is privacy‑first: no network and no telemetry by default. That lea
 
 ## Amendment 2026-12-19: status is Proposed
 
-Atlas is alpha. The maintainer (@trek-e) said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.

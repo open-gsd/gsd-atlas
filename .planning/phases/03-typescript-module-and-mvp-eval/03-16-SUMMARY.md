@@ -8,7 +8,7 @@ requires:
   - phase: 03-typescript-module-and-mvp-eval
     provides: "03-14 pilot, 75 questions and oracle keys, approved constants; 03-05 prereg.ts and verify-prereg.ts"
 provides:
-  - "docs/eval/preregistration.md: Status Frozen (Stage A, 2026-10-18, by Tom Boucher) with sha256 of the sixteen Stage A files"
+  - "docs/eval/preregistration.md: Status Frozen (Stage A, 2026-10-18, by the Open GSD team) with sha256 of the sixteen Stage A files"
   - "scripts/eval/freeze-prereg.ts and replacePreregBlock in prereg.ts: the freezer with refusal reasons dirty_registered_file, missing_file, tests_failed, parameter_mismatch, citation_criterion_unconfirmed, already_frozen"
   - "ci.yml static job step Pre-registration (frozen hashes) running node scripts/eval/verify-prereg.ts, asserted in scripts/ci-config.test.ts"
   - "03-CONSTANTS.md row eval.retryDelayMs 60000 (approval of DEFAULT_RETRY_DELAY_MS); 03-DECISIONS.md later OQ4 entry"
@@ -54,7 +54,7 @@ completed: 2026-10-18
 
 - Tasks 1 to 3 (earlier executor, merged here): the freezer with CRLF-normalised hashing, `replacePreregBlock`, and the Draft document.
 - Task 2 and 3 replies were applied: the Approvals section holds both replies and the clarification exchange verbatim, one line `OQ4 confirmed by the user: point_estimate`, and the prereg-json params `citationJudgedOn: point_estimate`, `tokenCriterion: upper-bound`. The prose of H2, H3, Token criterion, Citation criterion (159 of 198 sessions on the point estimate; Wilson interval reported) and Retry rule was updated to match.
-- Task 4: approvals committed first (the freezer refuses a dirty tree), then `node scripts/eval/freeze-prereg.ts --stage A --by "Tom Boucher"` ran the eval test suite, exited 0 and registered 16 files. `verify-prereg` exits 0; a one-line append to `scripts/eval/oracle.ts` made it exit 1 naming that path (registered 8d83f5d8197f, now b2d52f1f2109); the file was restored and verification passed again.
+- Task 4: approvals committed first (the freezer refuses a dirty tree), then `node scripts/eval/freeze-prereg.ts --stage A --by "the Open GSD team"` ran the eval test suite, exited 0 and registered 16 files. `verify-prereg` exits 0; a one-line append to `scripts/eval/oracle.ts` made it exit 1 naming that path (registered 8d83f5d8197f, now b2d52f1f2109); the file was restored and verification passed again.
 - CI: step `Pre-registration (frozen hashes)` added to the static job after `npm ci --ignore-scripts`; a test asserts it exists, follows npm ci, runs the right command and appears in no other job (written red first).
 - The freeze commit (8a1da04) touches only `docs/eval/preregistration.md`, `.github/workflows/ci.yml` and `scripts/ci-config.test.ts`; nothing under `scripts/eval/`.
 
@@ -79,4 +79,4 @@ None.
 
 ## Self-Check: PASSED
 
-Verified: docs/eval/preregistration.md (Status: Frozen (Stage A, 2026-10-18, by Tom Boucher), one OQ4 line), freeze commit 8a1da04 and approvals commit 7f3f8a0 are ancestors of HEAD, verify-prereg ok.
+Verified: docs/eval/preregistration.md (Status: Frozen (Stage A, 2026-10-18, by the Open GSD team), one OQ4 line), freeze commit 8a1da04 and approvals commit 7f3f8a0 are ancestors of HEAD, verify-prereg ok.

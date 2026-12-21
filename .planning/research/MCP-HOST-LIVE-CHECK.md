@@ -2,7 +2,7 @@
 
 Date: 2026-10-17. No login, no model prompt, no credentials. All runs used a scratch HOME
 (`<scratch>/host-test/home`, CODEX_HOME=`home/.codex`, XDG_* in `home/`); the real home was untouched.
-Scratch: /private/tmp/claude-501/-Users-trekkie-projects-gsd-atlas/574e2e7c-90ac-4735-937f-89838839355a/scratchpad/host-test
+Scratch: /private/tmp/claude-501/-Users-USER-projects-gsd-atlas/574e2e7c-90ac-4735-937f-89838839355a/scratchpad/host-test
 
 ## Verdicts
 - OpenAI Codex CLI (codex-cli 0.163.0): ACCEPTED (config parsed, server listed with right command/args; existing content preserved). Starting the server from Codex without a model was not possible (no such subcommand); the server was started by hand with the same command/args and answered initialize + tools/list.
@@ -16,7 +16,7 @@ Scratch: /private/tmp/claude-501/-Users-trekkie-projects-gsd-atlas/574e2e7c-90ac
 ```
 [mcp_servers.gsd-atlas]
 command = "/opt/homebrew/Cellar/node/26.11.1/bin/node"
-args = ["/Users/trekkie/projects/gsd-atlas/src/bin/gsd-atlas-mcp.ts"]
+args = ["~/projects/gsd-atlas/src/bin/gsd-atlas-mcp.ts"]
 ```
 4. `codex mcp list` (rc 0, no parse error): gsd-atlas and other both listed, enabled, Auth "Unsupported" (normal for stdio).
    `codex mcp get gsd-atlas`: transport stdio, command and args as above, enabled true. `codex mcp list --json` confirms the same.

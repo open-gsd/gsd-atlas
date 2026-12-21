@@ -456,10 +456,10 @@ function createTenant(repo: RepoRef, shared: SharedDeps): Tenant {
 
 ## Sources
 
-- `/Users/trekkie/projects/gsd-atlas/docs/DESIGN.md` (A1-A63, performance, lifecycle, concurrency, multi-repo): HIGH
-- `/Users/trekkie/projects/gsd-atlas/docs/PRD.md` §4-§8, §11, §14 (module interfaces, milestones, criteria): HIGH
-- `/Users/trekkie/projects/gsd-atlas/docs/adr/` draft-fact-store-interface, draft-tenant-composition, draft-host-process-model, draft-query-and-policy, draft-command-runner, draft-language-modules, draft-worktree-lifecycle, draft-mcp-contract, draft-value-dashboard, draft-fact-model: HIGH (primary design sources; all still "Proposed")
-- `/Users/trekkie/projects/gsd-atlas/.planning/PROJECT.md`: constraints (single package, three OSes, solo builder): HIGH
+- `~/projects/gsd-atlas/docs/DESIGN.md` (A1-A63, performance, lifecycle, concurrency, multi-repo): HIGH
+- `~/projects/gsd-atlas/docs/PRD.md` §4-§8, §11, §14 (module interfaces, milestones, criteria): HIGH
+- `~/projects/gsd-atlas/docs/adr/` draft-fact-store-interface, draft-tenant-composition, draft-host-process-model, draft-query-and-policy, draft-command-runner, draft-language-modules, draft-worktree-lifecycle, draft-mcp-contract, draft-value-dashboard, draft-fact-model: HIGH (primary design sources; all still "Proposed")
+- `~/projects/gsd-atlas/.planning/PROJECT.md`: constraints (single package, three OSes, solo builder): HIGH
 - Local experiment (2026-10-15, git on this machine): `git hash-object --stdin-paths` applies the same clean filters as `--path` (CRLF input with `core.autocrlf=true` yields the LF blob id; `--no-filters` yields a different id): HIGH for this git version
 - Not independently verified in this pass: TypeScript 7 `unstable/sync` process model, `fs.watch` recursive behaviour per OS, tree-sitter WASM build toolchain: MEDIUM, flagged for phase research
 

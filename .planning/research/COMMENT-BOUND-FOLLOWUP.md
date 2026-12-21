@@ -1,7 +1,7 @@
 # Follow-up review of plan 03-24 (executor deviations), 2026-10-18
 
-Repo: /Users/trekkie/projects/gsd-atlas, main at dd9343f (03-24 merged: f15a089, 5f108cd, 6ccff2f, 6d9aaca).
-Read-only. All scratch scripts are in this folder (fuzz-synth.ts, ref-extract.ts, mut*-extract.ts, real-corpus.ts, real-synth.ts, hostile.ts, hostile-real.ts, lying.ts, floor.ts, astral.ts, e2e/). Filing: this note belongs next to COMMENT-BOUND.md in /Users/trekkie/projects/gsd-atlas/.planning/research/ (the folder also holds ARCHITECTURE.md, FEATURES.md, PITFALLS.md, STACK.md, SUMMARY.md, MCP-HOST-*.md); suggested name `.planning/research/COMMENT-BOUND-FOLLOWUP.md`.
+Repo: ~/projects/gsd-atlas, main at dd9343f (03-24 merged: f15a089, 5f108cd, 6ccff2f, 6d9aaca).
+Read-only. All scratch scripts are in this folder (fuzz-synth.ts, ref-extract.ts, mut*-extract.ts, real-corpus.ts, real-synth.ts, hostile.ts, hostile-real.ts, lying.ts, floor.ts, astral.ts, e2e/). Filing: this note belongs next to COMMENT-BOUND.md in ~/projects/gsd-atlas/.planning/research/ (the folder also holds ARCHITECTURE.md, FEATURES.md, PITFALLS.md, STACK.md, SUMMARY.md, MCP-HOST-*.md); suggested name `.planning/research/COMMENT-BOUND-FOLLOWUP.md`.
 
 ## Verdicts
 
@@ -159,22 +159,22 @@ Not recommended: raising the bound to 35,762+ or 65,536; adding a 15th degraded 
 
 ## Files and lines cited
 
-- /Users/trekkie/projects/gsd-atlas/src/grammar-engine/extract.ts:82, 91-92, 237-313, 321-391, 400-424, 777-874
-- /Users/trekkie/projects/gsd-atlas/src/grammar-engine/limits.ts:16-34, 39-42
-- /Users/trekkie/projects/gsd-atlas/src/grammar-engine/normalize.ts:37
-- /Users/trekkie/projects/gsd-atlas/src/grammar-engine/extract.test.ts:742-992
-- /Users/trekkie/projects/gsd-atlas/src/grammar-engine/index.ts:16-17
-- /Users/trekkie/projects/gsd-atlas/src/indexer/process.ts:121-125, 263-272
-- /Users/trekkie/projects/gsd-atlas/src/indexer/reconcile.ts:164-203
-- /Users/trekkie/projects/gsd-atlas/src/indexer/build.ts:25-40
-- /Users/trekkie/projects/gsd-atlas/src/indexer/types.ts:98-114, 140-146, 162-179
-- /Users/trekkie/projects/gsd-atlas/src/tenant/create.ts:94-108, 294-304, 696-711
-- /Users/trekkie/projects/gsd-atlas/src/query/status.ts:20-30, 33-60
-- /Users/trekkie/projects/gsd-atlas/src/facts/degraded.ts:16-31; src/facts/file-facts.ts:104-124
-- /Users/trekkie/projects/gsd-atlas/src/fact-store/schema.ts:3-12, 52-66
-- /Users/trekkie/projects/gsd-atlas/src/lang/registry.ts:22-25, 126-129
-- /Users/trekkie/projects/gsd-atlas/.planning/research/COMMENT-BOUND.md:26-45, 47-75, 99-118
-- /Users/trekkie/projects/gsd-atlas/.planning/phases/03-typescript-module-and-mvp-eval/03-24-SUMMARY.md:132-134
-- /Users/trekkie/projects/gsd-atlas/.planning/phases/03-typescript-module-and-mvp-eval/03-CONSTANTS.md:40, 196
-- /Users/trekkie/projects/gsd-atlas/.planning/phases/03-typescript-module-and-mvp-eval/03-28-PLAN.md (files_modified, must_haves 51-57); 03-29-PLAN.md:127; 03-26-PLAN.md; 03-33-PLAN.md:28; 03-34-PLAN.md:28
-- /Users/trekkie/projects/gsd-atlas/docs/reference/cli.md:177-178; docs/tutorials/index-and-ask.md:103
+- ~/projects/gsd-atlas/src/grammar-engine/extract.ts:82, 91-92, 237-313, 321-391, 400-424, 777-874
+- ~/projects/gsd-atlas/src/grammar-engine/limits.ts:16-34, 39-42
+- ~/projects/gsd-atlas/src/grammar-engine/normalize.ts:37
+- ~/projects/gsd-atlas/src/grammar-engine/extract.test.ts:742-992
+- ~/projects/gsd-atlas/src/grammar-engine/index.ts:16-17
+- ~/projects/gsd-atlas/src/indexer/process.ts:121-125, 263-272
+- ~/projects/gsd-atlas/src/indexer/reconcile.ts:164-203
+- ~/projects/gsd-atlas/src/indexer/build.ts:25-40
+- ~/projects/gsd-atlas/src/indexer/types.ts:98-114, 140-146, 162-179
+- ~/projects/gsd-atlas/src/tenant/create.ts:94-108, 294-304, 696-711
+- ~/projects/gsd-atlas/src/query/status.ts:20-30, 33-60
+- ~/projects/gsd-atlas/src/facts/degraded.ts:16-31; src/facts/file-facts.ts:104-124
+- ~/projects/gsd-atlas/src/fact-store/schema.ts:3-12, 52-66
+- ~/projects/gsd-atlas/src/lang/registry.ts:22-25, 126-129
+- ~/projects/gsd-atlas/.planning/research/COMMENT-BOUND.md:26-45, 47-75, 99-118
+- ~/projects/gsd-atlas/.planning/phases/03-typescript-module-and-mvp-eval/03-24-SUMMARY.md:132-134
+- ~/projects/gsd-atlas/.planning/phases/03-typescript-module-and-mvp-eval/03-CONSTANTS.md:40, 196
+- ~/projects/gsd-atlas/.planning/phases/03-typescript-module-and-mvp-eval/03-28-PLAN.md (files_modified, must_haves 51-57); 03-29-PLAN.md:127; 03-26-PLAN.md; 03-33-PLAN.md:28; 03-34-PLAN.md:28
+- ~/projects/gsd-atlas/docs/reference/cli.md:177-178; docs/tutorials/index-and-ask.md:103

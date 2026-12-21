@@ -67,7 +67,9 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 export const CORPUS_SHA = '10ac3a7a947903ba50f538a907af036744d759d5';
-export const DEFAULT_REPO = process.env['GSD_CORE_REPO'] ?? '/Users/trekkie/projects/gsd-core';
+// Default: a gsd-core checkout beside this repository (for example ~/projects/gsd-core next to ~/projects/gsd-atlas).
+export const DEFAULT_REPO =
+  process.env['GSD_CORE_REPO'] ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'gsd-core');
 export const DERIVE_VERSION = 'v2-derive.1';
 
 const CODE_EXT = new Set(['.cts', '.ts', '.mts', '.cjs', '.js', '.mjs']);

@@ -73,7 +73,7 @@
 
 ## Project Constraints (from CLAUDE.md)
 
-Source: `/Users/trekkie/projects/gsd-atlas/.claude/CLAUDE.md` (treated as locked, same authority as CONTEXT.md).
+Source: `~/projects/gsd-atlas/.claude/CLAUDE.md` (treated as locked, same authority as CONTEXT.md).
 
 - Tech stack: TypeScript, Node >= 24, SQLite via `node:sqlite` with `better-sqlite3` kept working as fallback.
 - One npm package `@opengsd/gsd-atlas` with bins `gsd-atlas` and `gsd-atlas-mcp`; language modules under `modules/`.
@@ -525,7 +525,7 @@ All nine questions below carry a disposition and an owner. Dispositions were che
 | Node.js | everything | yes | 26.11.1 (local); 24.15.0 and 24.16.0 binaries downloaded to scratchpad for testing | CI provides floor lane |
 | npm | install | yes | 11.20.0 | `--ignore-scripts` uniformly |
 | git | Source Tree, tests, ADR rename | yes | 2.54.0 (Apple Git) | none needed |
-| gh CLI | ADR issues (D-15), SHAs | yes | authenticated as `trek-e`; repo `open-gsd/gsd-atlas` private, issues enabled, 0 issues | none |
+| gh CLI | ADR issues (D-15), SHAs | yes | authenticated as a maintainer account; repo `open-gsd/gsd-atlas` private, issues enabled, 0 issues | none |
 | wasi-sdk 34.0 + binaryen 132 | grammar build | yes (macOS cache `~/.cache/tree-sitter`) | 34.0 / 132 | CLI downloads per host on CI |
 | Docker daemon | cross-OS repro experiments | no (CLI installed, daemon not running) | n/a | CI spike |
 | Linux and Windows hosts | platform verification | no | n/a | three-OS CI is the only check (STATE blocker) |

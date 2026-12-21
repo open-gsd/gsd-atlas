@@ -7,6 +7,7 @@
  * hard-code a path into it.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -41,8 +42,15 @@ export const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const REGISTERED = 'ev' + 'al';
 export const FROZEN_DIR = path.join(ROOT, 'scripts', REGISTERED, 'questions');
 export const OUT_DIR = path.join(ROOT, 'docs', REGISTERED, 'key-set-v2');
+// The clean-room run's session streams. Set KEY_ORACLE_STREAMS to point elsewhere; the default is the
+// scratchpad of the session that ran it, under the current user's name.
 export const DEFAULT_STREAMS =
-  '/private/tmp/claude-501/-Users-trekkie-projects-gsd-atlas/5a2ac1d7-b4df-4469-8d0c-4ad3173eae03/scratchpad/fetch-cleanroom/cleanroom-run/streams';
+  process.env['KEY_ORACLE_STREAMS'] ??
+  path.join(
+    '/private/tmp/claude-501',
+    `-Users-${os.userInfo().username}-projects-gsd-atlas`,
+    '5a2ac1d7-b4df-4469-8d0c-4ad3173eae03/scratchpad/fetch-cleanroom/cleanroom-run/streams',
+  );
 
 // ---------------------------------------------------------------------------------------------------
 // Shapes (the frozen zod schema is the authority; these are for readability only)

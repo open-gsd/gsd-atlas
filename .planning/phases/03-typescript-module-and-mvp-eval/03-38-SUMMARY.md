@@ -61,7 +61,7 @@ The pre-registered eval now compares the atlas tools plus the visible `gsd-atlas
 
 - Skill (unchanged from 03-33, `ae7ac92`): `00ce2dc7ab33fe087a5ace67409a161c557c99a658f5c2a4527c7efc60bc48cb`
 - Stage B `atlasCommit` (full HEAD at the freeze, the docs-only approval commit): `37b12e32bf84f9ca1a4052c7d574ebc1aa0fe207`
-- Stage B status line: `Status: Frozen (Stage B, 2026-10-19, by Tom Boucher)`, committed in `a21ef8b`.
+- Stage B status line: `Status: Frozen (Stage B, 2026-10-19, by the Open GSD team)`, committed in `a21ef8b`.
 - Supersedes chain: Stage A revision 0 frozen at `8a1da047ad61aa6d2f41b69dae7de9206d654147` (2026-10-18) -> Stage A revision 1 frozen in `2861eaf3e8d27fc20ebfe5e6de955a032b887fe0` (approvals `dcf76e1`) -> Stage B `a21ef8b` (approval `37b12e3`).
 - Run-configuration file hashes, revision 0 -> revision 1:
   - `scripts/eval/arms.ts` e33cc7066d5a3384580baef78d54db1433d98c1ca7b03022a92681a795fd4c31 -> 012853d454054530013bf02bc35b3417f92ff8bb8593b9901841a6dac108e2ed
@@ -88,7 +88,7 @@ Probes 0.1935 USD + smoke 0.2588 USD = 0.4523 USD. Task 7 ran no live sessions (
 
 ## Running the freezer or harness with Claude Code 2.1.302
 
-The installed `claude` on PATH was 2.1.303; the registered version is 2.1.302. Create a directory holding a `claude` symlink to `/Users/trekkie/.local/share/claude/versions/2.1.302` and prefix only `node` commands with `PATH="<that dir>:$PATH"` (for example `PATH="$DIR:$PATH" node scripts/eval/freeze-prereg.ts --stage B --by "Tom Boucher"` and `... node scripts/eval/harness.ts plan --scored ...`). Do not prefix `npm`, and do not touch the user's installation or settings. `npm test` passed without the override.
+The installed `claude` on PATH was 2.1.303; the registered version is 2.1.302. Create a directory holding a `claude` symlink to `~/.local/share/claude/versions/2.1.302` and prefix only `node` commands with `PATH="<that dir>:$PATH"` (for example `PATH="$DIR:$PATH" node scripts/eval/freeze-prereg.ts --stage B --by "the Open GSD team"` and `... node scripts/eval/harness.ts plan --scored ...`). Do not prefix `npm`, and do not touch the user's installation or settings. `npm test` passed without the override.
 
 ## Re-sequenced waves
 
