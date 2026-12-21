@@ -35,7 +35,7 @@ When an agent asks, Atlas is the warden: its answer is the rule the agent must f
 ## 3. Principles
 
 1. **Alpha, nothing settled.** Decisions are proposals until Tom accepts them. Documents must not say otherwise.
-2. **OKF is the documentation engine, and it is central.** Rules, decisions and business standards are written as Open Knowledge Format concepts (Markdown with YAML frontmatter). People who are not developers can read them, and Atlas can check against them. **[A]** Business rules are authored in OKF too; Tom didn't restate this for rules.
+2. **OKF is the documentation engine, and it is central.** Rules, decisions and business standards are written as Open Knowledge Format concepts (Markdown with YAML frontmatter). People who are not developers can read them, and Atlas can check against them. Business rules are authored in OKF too (Tom, answer 5: "yes").
 3. **Don't reinvent, and don't break when upstream changes.** "I do not want to waste time re-inventing it", and no "conflicts and branching or changes in upstream cause breakage". Adopt existing open-source code where its licence allows, and evaluate each upstream release before taking it.
    - **Breakage, in Tom's words:** "a breakage is 'this feature went away' or 'this feature was completely rewritten'".
    - **Not breakage:** "a token for security is not a breakage". The same goes for other security changes.
@@ -97,10 +97,12 @@ When an agent asks, Atlas is the warden: its answer is the rule the agent must f
 ### 4.3 Ask, then follow (the warden role)
 
 - Agents ask Atlas how to do a thing in this environment. Example: "present a sheet on iOS and macOS with SwiftUI at our targets". The answer is the rule set, the facts behind it and citations.
-- "Required to follow the specs" is held by layers. **[I]** Each is optional and configurable:
+- "Required to follow the specs" is held by layers **[I]**:
   1. **MCP answers** state the rules as requirements, not suggestions.
   2. **Skills** tell the agent when to ask (before planning, before editing a file, before using an SDK symbol).
-  3. **Hooks** check at the moments agents skip: before an edit is written, before a commit, at session start and before compaction. A hook can block, warn or log, as the user sets it.
+  3. **Hooks** check at the moments agents skip: before an edit is written, before a commit, at session start and before compaction.
+     - When a hook finds a rule broken, it **blocks and redirects the agent to the right path**: the rule, the approved way to do the thing, and the facts behind it.
+     - Tom (answer 7): "block and redirect to appropriate path, always. does not differ". The default is the same for solo and enterprise use.
   4. **Checks after the fact** (lint and build) catch what slipped through, and the result goes to memory.
 - Atlas is the enforcer for what it was asked. Warden and gsd-core may enforce on their own as well. Atlas publishes its rules and verdicts so they can reuse them, and doesn't require them to.
 
@@ -118,7 +120,7 @@ Before an agent starts a request, Atlas must be able to answer what is affected:
 The graph must also:
 
 - stay current as files change, on every branch and worktree, cheaply enough to run all day;
-- be precise for Swift on a Mac, using the compiler's index through sourcekit-lsp/IndexStoreDB. Use a parser-based graph where a build isn't possible (Linux CI, unbuildable code) and say which tier answered. **[R]** neither codegraph nor Memtrace models Apple SDK symbols.
+- be precise for Swift on a Mac with Xcode, using the compiler's index through sourcekit-lsp/IndexStoreDB. Use a parser-based graph where a build isn't possible (Linux CI, unbuildable code) and say which tier answered. Tom (answer 4): "yes". **[R]** neither codegraph nor Memtrace models Apple SDK symbols.
 
 ### 4.5 Code history
 
@@ -141,7 +143,8 @@ These are taken from Memtrace's ideas, not its code:
   - **Atlas keeps:** the links between MemPalace's records and its own code, rule and decision facts. So "when was this decided?" can lead from a symbol to the decision and the activity behind it.
 - **Capture:** MemPalace's own hooks in Claude Code, Codex and Cursor (session end and before compaction). Atlas adds GitHub events (issues, triage, pull requests, reviews) and explicit "record this decision" calls, written into MemPalace over MCP. **[I]**
 - **Search:** MemPalace's keyword plus vector search, with an embedded local model, so there is no per-use cost.
-- **Scope:** "Not shared across repos by default, can link 'similar projects' like we would probably link gsd-atlas and gsd-core together possibly, I'm not sure on the use case there." Memory is per repository by default. Linking projects is an opt-in (open question 14.6).
+- **Scope:** "Not shared across repos by default, can link 'similar projects' like we would probably link gsd-atlas and gsd-core together possibly, I'm not sure on the use case there." Memory is per repository by default, with **one MemPalace palace per repository**. Tom (answer 3): "per repository for mempalace. a large team could blow up a single one quickly."
+  - Linking projects stays open. Tom (answer 6): "i'm not sure linking them will be useful or not, need to evaluate as we go."
 - **Decisions as OKF:** a decision recorded in memory can be promoted to an OKF Decision concept after a person approves it. That way PRDs and ADRs become something Atlas checks against, not files agents ignore.
 
 ### 4.7 Self-improvement
@@ -156,11 +159,13 @@ These are taken from Memtrace's ideas, not its code:
   - **Higher levels** let Atlas apply chosen kinds of change itself, for example refreshing facts from a canonical source. Every change it makes is recorded in memory and can be reversed.
 - Stable rules and business rules never change without a person. **[A]**
 
-### 4.8 Other Memtrace ideas (priority is an open question)
+### 4.8 Other Memtrace features, in Tom's order
 
-- **Style fingerprint:** a description of how this repository writes code, served to agents so new code matches.
-- **Code review:** Atlas's rules and graph applied to a change or pull request. **[I]** This overlaps Warden; Atlas would supply verdicts and Warden would act on them.
-- **Coordination across agents:** intents, leases and conflict warnings when several agents work in one repository. MemPalace has an event log for this [R].
+Tom (answer 10): "multi-agent coordination is focus, code review second, and fingerprint last." Tom (answer 1): "I want to add memtrace features that are missing, if they can be done using codegraph + atlas features then that is what I want."
+
+1. **Coordination across agents:** intents, leases and conflict warnings when several agents work in one repository. It is built on codegraph's blast radius (who touches what) plus Atlas's own state, with MemPalace's event log as the shared record [R].
+2. **Code review:** Atlas's rules and graph applied to a change or pull request. **[I]** This overlaps Warden; Atlas would supply verdicts and Warden would act on them.
+3. **Style fingerprint:** a description of how this repository writes code, served to agents so new code matches.
 
 ### 4.9 Grilling the spec, and completeness
 
@@ -176,7 +181,9 @@ Before a feature request is built, Atlas grills it for vagueness, in the style o
 
 **Atlas's version** **[I]**:
 
-- **Questions get asked.** They go to the person (or to gsd-core's planning step, which asks the person), with Atlas's recommended answer and the environment's rules as context.
+- **Questions get asked**, with Atlas's recommended answer and the environment's rules as context. Who owns the conversation depends on the route. Tom (answer 9): "if planner is used, send back to planner, if direct conversation atlas owns."
+  - When gsd-core's planner (or another planner) is in use, Atlas sends its questions back to the planner, which asks the person.
+  - When an agent or person talks to Atlas directly, Atlas runs the grilling itself.
 - **Unanswered questions get researched.** Where no answer comes, Atlas researches the point (code graph, memory, canonical sources) and reports the pitfalls and the issues that need resolution. It doesn't silently guess.
 - **What settles goes into OKF.** Answers and decisions become OKF concepts, such as Decisions and glossary terms, linked to the request.
 - **The request becomes a checklist.** Its list of features and enhancements is what completeness (§12) is checked against when the work is delivered.
@@ -186,7 +193,7 @@ Before a feature request is built, Atlas grills it for vagueness, in the style o
 "Do both, the Apple is a heavier lift than typescript, and want to test the full sdk set."
 
 1. **TypeScript, with gsd-core as the first real codebase.** Node, TypeScript lib levels, `@types` packages, and gsd-core's own conventions and decisions as OKF rules.
-2. **Apple, with the full SDK set.** macOS, iOS, iPadOS, watchOS, tvOS and visionOS, as the project's profile selects. Includes HIG per platform, App Store Review Guidelines, privacy manifest reasons, Swift and Objective-C code, and Xcode MCP integration. **[A]** It is proven on a real multi-platform app; which app is an open question (14.8).
+2. **Apple, with the full SDK set.** macOS, iOS, iPadOS, watchOS, tvOS and visionOS, as the project's profile selects. Includes HIG per platform, App Store Review Guidelines, privacy manifest reasons, Swift and Objective-C code, and Xcode MCP integration. It is proven on Tom's own app, Coincert. Tom (answer 8): "my private closed source app Coincert". Because Coincert is private, its code and results stay out of this public repository; only the outcome of the validation is reported here.
 
 ## 6. Build or adopt (research, 2026-12-21)
 
@@ -213,19 +220,23 @@ Tom's question 4: "I don't know yet, research the options. Since code is MIT we 
 
 | Option | Upstream breakage | Reinvention | Verdict |
 |---|---|---|---|
-| Depend on the package as is | Depends on how upgrades are checked; an adapter and a locked version lower it (open, 14.2) | None | **Chosen for codegraph, with feedback upstream and a fork as the worst case** |
+| Depend on the package as is | Low: Atlas reaches it through its own adapter and locks a version between Atlas releases | None | **Chosen for codegraph** |
 | Vendor a copy | None until you want fixes, then manual merges | None | Becomes a fork without saying so |
-| Fork | Atlas owns every merge ("branching") | None | Only if upstream is abandoned or goes closed; MIT keeps this door open |
+| Fork | Atlas owns every merge ("branching") | None | For codegraph, only if its licence changes; then Atlas takes its last MIT release |
 | Run it beside Atlas as its own MCP server or process | Tool names and arguments can change; also a second runtime to install | None | **Chosen for MemPalace, for now** |
 | Rebuild | None | Yes | Fallback for MemPalace if it becomes a problem; Atlas's own job for the Memtrace ideas |
 
 ### 6.3 Direction
 
-1. **codegraph: use it, evaluate it and upgrade as we go.** Tom (2026-12-21): "not sure on wrapping codegraph, would like to evaluate and upgrade as we go, we can provide feedback and worst case fork it if it changes."
-   - Atlas takes codegraph's releases as they come, after checking each one, and sends problems and fixes upstream as feedback.
-   - If upstream changes in a way that breaks Atlas, or moves features to a paid tier, Atlas forks it (MIT allows this).
+1. **codegraph: use it through Atlas's own adapter, and upgrade as we go.**
+   - Tom (2026-12-21): "would like to evaluate and upgrade as we go, we can provide feedback and worst case fork it if it changes."
+   - Tom (answer 2): "atlas should reach through own adapter. possibly lock a version between releases of atlas, unless we find a bug we need a fix for then we update out of sequence."
+     - Atlas reaches codegraph only through its own adapter.
+     - Atlas locks a codegraph version between Atlas releases, and evaluates the next version before each Atlas release.
+     - When Atlas needs an upstream bug fix, it updates out of sequence.
+     - Problems and fixes go upstream as feedback.
+   - Tom (answer 1): "I only want to not use codegraph if it changes license and then we'll take it from its last MIT release."
    - Usage tracking is switched off in Atlas's use. **[A]**
-   - Whether Atlas wraps codegraph behind its own adapter, and whether it locks a version between upgrades, are open (14.2).
 2. **MemPalace: run it beside Atlas over MCP, for now.** Tom (2026-12-21): "run it beside for now, we'll rebuild if it becomes a problem."
    - Atlas talks to MemPalace through its MCP tools and keeps the links to its own code and rule facts.
    - Each MemPalace release is evaluated the same way as codegraph's, against Tom's definition of breakage (§3).
@@ -237,12 +248,12 @@ Tom's question 4: "I don't know yet, research the options. Since code is MIT we 
      None of these touch the log, timeline, hooks or search Atlas uses.
    - **Runtime:** Python and ChromaDB with an embedded model. On a server it runs as its own container in the Docker Compose and Kubernetes deployments.
    - **If it becomes a problem, rebuild its small core in Atlas.** That core is the action log, the fact timeline, verbatim records, search and the transcript hooks.
-3. **Memtrace: take ideas only.** Decision checks, code history, style fingerprint, review and coordination are Atlas's own build. They are the heart of the warden role, so building them is the work itself, not reinvention.
-4. **Swift precision** comes from Apple's open-source sourcekit-lsp/IndexStoreDB on a Mac. codegraph's parser-based Swift graph serves everywhere else.
+3. **Memtrace: take ideas only.** Its missing features (decision checks, code history, coordination, review, style fingerprint) are built from codegraph plus Atlas's own features wherever they can be (answer 1), in the order in §4.8.
+4. **Swift precision** comes from Apple's open-source sourcekit-lsp/IndexStoreDB on a Mac with Xcode (answer 4). codegraph's parser-based Swift graph serves everywhere else.
 
 ### 6.4 Still to decide
 
-See 14.1–14.4: codegraph vs the alpha's own indexer, how codegraph upgrades are checked, how MemPalace's palaces map to repositories, and the Swift back-end.
+Whether the alpha's own indexer or codegraph answers each kind of question better, evaluated side by side (§11; Tom, answer 1: "Evaluate").
 
 ## 7. Integrations
 
@@ -269,13 +280,15 @@ See 14.1–14.4: codegraph vs the alpha's own indexer, how codegraph upgrades ar
 | Node | `nodejs.org/api/all.json` (stability index, added and deprecated per version) | Per release | Permissive |
 | TypeScript | `lib.*.d.ts` from the installed compiler; handbook | Per release | CC BY 4.0 for the handbook |
 
-**[I]** Atlas never ships a pre-built Apple corpus. Each installation builds its own from Apple's sources, on its own machine.
+Atlas never ships a corpus. Tom (answer 11): "never ship a corpus, built from developers tools only."
+- Each installation builds its own rules and facts on the developer's machine, from the developer's own tools: the installed Xcode and SDKs, Xcode MCP, and the documentation those tools reach.
+- This holds for every environment, not only Apple's. **[I]**
 
 ## 9. Architecture (modular)
 
 **Subsystems** **[I]**. Each sits behind a published interface so it can be replaced or deployed separately:
 
-1. **Store:** facts, graph, rules and memory. SQLite locally, with an interface that allows a server database for teams. **[A]**
+1. **Store:** facts, graph and rules (memory lives in MemPalace). SQLite locally. Whether team deployments keep SQLite per repository or use a server database is still open: "needs to be evaluated and researched based on docker-ized deployment" (Tom, answer 12).
 2. **Graph back-ends:** codegraph (upgraded as we go), the precise Swift tier (sourcekit-lsp/IndexStoreDB), the TypeScript compiler tier, and the alpha's own tiers where they win (§11).
 3. **SDK providers:** Apple (web JSON plus local SDK) and Node/TypeScript, then more languages through the same provider interface.
 4. **Rules engine:** OKF reader; fact, check and guidance rules; linter bridges.
@@ -283,7 +296,7 @@ See 14.1–14.4: codegraph vs the alpha's own indexer, how codegraph upgrades ar
 6. **Improver:** reviews memory, proposes changes, applies them per the autonomy level.
 7. **Surfaces:** MCP server, CLI, skills, hooks, Xcode integration.
 
-**Upstream code (open, 14.2):** whether code taken from upstream is reached only through an Atlas adapter with its own tests is not decided. For codegraph, Tom prefers to evaluate and upgrade as Atlas goes, give feedback upstream, and fork in the worst case.
+**Upstream code:** code taken from upstream is reached only through an Atlas adapter with its own tests, and its version is locked between Atlas releases. It is updated out of sequence only for a fix Atlas needs (answer 2).
 
 ## 10. Deployment
 
@@ -301,7 +314,7 @@ Tom: "I don't want to trash and start over, evaluate as you go." The alpha (main
 |---|---|---|---|
 | `host`, `tenant`, `source-tree` (worktrees, freshness, writer lease) | ~10,600 | Store and freshness | Keep: this is the "current on every branch" work codegraph does less of |
 | `fact-store`, `sqlite`, `facts` | ~11,100 | Store | Keep. Extend for rules, memory and the timeline |
-| `grammar-engine`, `indexer`, `lang`, `modules/` | ~7,000 | Graph adapters | **Evaluate against codegraph**, side by side on gsd-core and a Swift app; keep whichever answers better behind the same interface |
+| `grammar-engine`, `indexer`, `lang`, `modules/` | ~7,000 | Graph adapters | **Evaluate against codegraph**, side by side on gsd-core and Coincert; keep whichever answers better behind the same interface |
 | `precise-resolver`, `command-runner` (approved build commands) | ~5,000 | Precise tier | Keep the approval model; add the Swift tier |
 | `query`, `mcp-shim`, `cli`, `bin` (7 read-only MCP tools) | ~6,900 | Surfaces | Keep and extend with rule, environment and memory tools |
 | `governor`, `diagnostics`, `metrics` | ~4,200 | Improver input, health | Keep; metrics feed self-improvement |
@@ -327,20 +340,30 @@ Never time-bound. Tom (answer 13): "examples are good, code completeness. All fe
 
 The old registered evaluation is dropped. A new one is designed with Tom around what he wants Atlas to do: make an agent follow the environment's rules while building a real feature, on gsd-core and on an Apple app. Gates come only after Tom agrees what they test.
 
-## 14. Open questions for Tom
+## 14. Decisions and open questions
 
-1. **codegraph vs the alpha's indexer:** adopt codegraph as the default graph and keep the alpha's indexer only where it answers better? Or keep the alpha's indexer and borrow codegraph's ideas?
-2. **codegraph upgrades:** Atlas evaluates and upgrades codegraph as it goes, with a fork as the worst case. Should Atlas also reach it through its own adapter, or lock a version between upgrades? Either one would make a breaking upstream change fail a test before it reaches users.
-3. **MemPalace and repositories:** memory is per repository by default. Should each repository get its own palace, or should one palace hold a wing per repository? MemPalace scopes wings by metadata filters, so separate palaces keep repositories apart more firmly.
-4. **Swift precision:** require a Mac with Xcode for the precise Swift tier, with a parser-based fallback elsewhere?
-5. **Business rules:** written in OKF, like project rules? (assumed)
-6. **Linked projects:** what should linking gsd-atlas and gsd-core give you? Shared decisions, shared rules, cross-repo blast radius, or search only?
-7. **Enforcement defaults:** should a hook block, warn or only log by default, and does that differ between solo and enterprise?
-8. **First Apple app:** which real app proves "the full SDK set"?
-9. **Grilling owner:** should Atlas run the grilling itself, or supply questions and research to gsd-core's planner, which already talks to the person?
-10. **Priority of the extras:** where do style fingerprint, code review and multi-agent coordination sit, given Warden's overlap on review?
-11. **Apple terms:** is "fetch on each machine, store facts and links, never ship Apple text" acceptable, or should Atlas ask Apple for consent to ship a corpus?
-12. **Server store:** should team deployments keep SQLite per repository, or use a server database?
+Tom answered the first round of 12 questions on 2026-12-21. "Answer N" elsewhere in this document refers to these numbers, and his words are quoted where each answer is folded in.
+
+### 14.1 Settled in the first round
+
+| # | Question | Tom's answer | Where |
+|---|---|---|---|
+| 1 | Missing Memtrace features | Add them, from codegraph plus Atlas wherever they can be. Stop using codegraph only if its licence changes, then take its last MIT release | §4.8, §6.3 |
+| 2 | How Atlas reaches codegraph | Through Atlas's own adapter; lock a version between Atlas releases; update out of sequence for a needed bug fix | §6.3, §9 |
+| 3 | MemPalace and repositories | One palace per repository ("a large team could blow up a single one quickly") | §4.6 |
+| 4 | Precise Swift tier needs a Mac with Xcode | Yes, with a parser-based fallback elsewhere | §4.4 |
+| 5 | Business rules written in OKF | Yes | §3 |
+| 7 | Enforcement default | "block and redirect to appropriate path, always. does not differ" | §4.3 |
+| 8 | Apple validation app | Coincert, Tom's private closed-source app | §5 |
+| 9 | Who owns grilling | The planner when one is in use; Atlas in a direct conversation | §4.9 |
+| 10 | Priority of the extras | Multi-agent coordination, then code review, then style fingerprint | §4.8 |
+| 11 | Shipping an Apple corpus | Never; built from developer tools only | §8 |
+
+### 14.2 Still open
+
+1. **Alpha indexer vs codegraph:** "Evaluate". The alpha's indexer and codegraph run side by side on gsd-core and Coincert, and Atlas keeps whichever answers each kind of question better (§11).
+2. **Linked projects:** "i'm not sure linking them will be useful or not, need to evaluate as we go." The question is what linking gsd-atlas and gsd-core would give you: shared decisions, shared rules, cross-repo blast radius, or search only.
+3. **Server store for teams:** "needs to be evaluated and researched based on docker-ized deployment." Per-repository SQLite, or a server database, in the Docker Compose and Kubernetes deployments.
 
 ## 15. Sources (checked 2026-12-21)
 
