@@ -105,3 +105,11 @@ The compiler-precise tier needs the injected resolver to know more than a Phase 
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: second and third fact kinds
+
+Decision 9 said to revisit the closed fact vocabulary "when a second fact kind (for example SDK facts) needs the store". The module map ([30](30-atlas-module-map.md)) brings three: SDK catalog tables ([33](33-sdk-catalog.md)), rule families and their scope ([32](32-rulebook-and-rule-lifecycle.md)), and memory links ([35](35-memory-beside-mempalace.md)).
+
+Proposed: each arrives as its own typed tables behind the same fact-level interface, with hand-tuned indexes, rather than a generic predicate registry. The SQL driver stays an internal seam with two adapters. While codegraph and the alpha are evaluated side by side, this store also serves as the alpha graph back-end's store; codegraph keeps its own database behind its adapter.
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

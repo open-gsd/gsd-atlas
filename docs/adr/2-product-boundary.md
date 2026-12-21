@@ -46,3 +46,11 @@ Decision 1 is refined, not rewritten; the original text stands unedited and this
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: proposed supersession by the module map
+
+The PRD was rewritten from the start on 2026-12-21 and now describes Atlas as three things behind one interface: the atlas (SDKs and rules), the map (code graph) and the memory. Several decisions here no longer describe that product: Atlas as a sibling of gsd-graph, no network by default (the Open GSD team: "no-network isn't a rule it was a misinterpretation"), and a first release limited to gsd-core development (the first environments are now TypeScript and the full Apple SDK set).
+
+This record is proposed for supersession by [30-atlas-module-map](30-atlas-module-map.md) and the PRD. Its status stays Proposed while that proposal is reviewed. Decisions that still hold carry over there: the MIT licence, never being pinned to gsd-core, and feedback only through user-controlled diagnostics ([15](15-user-controlled-diagnostics.md)).
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

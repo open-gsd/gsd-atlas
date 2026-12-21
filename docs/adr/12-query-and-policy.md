@@ -77,3 +77,11 @@ Decision 1 lists `explain` among the tool kinds a request can name, and decision
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: proposed supersession by the Guide
+
+The Open GSD team settled that a hook should "block and redirect to appropriate path, always", the same for solo and enterprise use. That removes the per-rule modes (`off`, `advise`, `enforce`, `strict`), and the split here left the sequencing of a Query call followed by a Policy decision in every hook adapter.
+
+This record is proposed for supersession by [31-guide-ask-and-tell](31-guide-ask-and-tell.md). Its status stays Proposed while that proposal is reviewed. What carries over: Query's ranking, budget, citations, fencing, watermark and `degraded` handling move inside the Guide; the pure `decide` function stays as an internal seam of the Guide, tested on plain data; the session ledger stays bounded and disposable, and is never needed for a block.
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

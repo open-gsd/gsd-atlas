@@ -114,3 +114,11 @@ The Context's premise that "gsd-atlas has to be cheaper than grep and file readi
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: proposed merge into the Guide
+
+This record's contract is proposed to merge into [31-guide-ask-and-tell](31-guide-ask-and-tell.md). Its status stays Proposed while that proposal is reviewed.
+
+What carries over unchanged: the response envelope (data, citations, watermark, `degraded`, `truncated`, `more`, hints), the token budget and cursor, ranking, untrusted-text fencing and CLI parity. What changes: the tool set becomes one named MCP tool per question intent of the Guide (`how`, `impact`, `history`, `check`, `plan`, `review`), generated from a published schema, and every answer names the tier that produced it.
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

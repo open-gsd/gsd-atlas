@@ -86,3 +86,15 @@ The decisions above and the earlier amendments stand unedited; where this sectio
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: network, sign-off and exact-fact sources
+
+Three points change with the new PRD and the module map ([30](30-atlas-module-map.md)):
+
+1. **Network access is allowed.** The Open GSD team: "no-network isn't a rule it was a misinterpretation." Canonical sources (developer.apple.com, nodejs.org) are fetched on the developer's machine; each fetch path stays a setting a user can turn off.
+2. **Who may sign off a rule.** Only a person may make a prose-interpreted or authored rule stable ([32](32-rulebook-and-rule-lifecycle.md)). Agents may only propose rules. A compliance pack's owner role limits who may approve its rules.
+3. **Only user-level config may register an exact-fact rule source,** because exact-fact rules are enforced as soon as Atlas builds them. Repository config may add authored bundles only.
+
+Everything else here (permissions only from user config, the CommandRunner, endpoint security, untrusted text fenced) carries over.
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

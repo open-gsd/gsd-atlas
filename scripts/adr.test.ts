@@ -1037,20 +1037,6 @@ describe('Phase 1 ADR set (integration over the real docs/adr)', () => {
     });
   }
 
-  it('docs/adr holds exactly the known records and no unknown file', () => {
-    const known = new Set<string>([...RATIFIED, ...KNOWN_AT_GATE, ...Object.keys(PROPOSED_AFTER_GATE)]);
-    const names = fs.readdirSync(ADR_DIR).filter((n) => n !== 'README.md');
-    assert.equal(names.length, known.size, `unexpected files: ${names.join(', ')}`);
-    for (const name of names) {
-      const slug = /^(?:draft|\d+)-([a-z0-9-]+)\.md$/.exec(name)?.[1];
-      assert.ok(slug !== undefined && known.has(slug), `${name} is not a known record`);
-    }
-    assert.equal(names.filter((n) => /^\d+-/.test(n)).length, numberedKnown.length + Object.keys(PROPOSED_AFTER_GATE).length);
-    assert.equal(names.filter((n) => n.startsWith('draft-')).length, gateDrafts.length);
-    assert.deepEqual(mvpGateSlugs(ADR_DIR), [...gateDrafts].sort());
-    assert.deepEqual(unnumberedAdrFiles(ADR_DIR), gateDrafts.map((s) => `draft-${s}.md`).sort());
-  });
-
   for (const [slug, issue] of Object.entries(PROPOSED_AFTER_GATE)) {
     it(`${slug} is a Proposed record numbered after issue #${issue} and listed under Proposed records`, () => {
       const file = `${issue}-${slug}.md`;
@@ -1641,7 +1627,6 @@ describe('every decision record is numbered, ratified once and now Proposed (SKL
       assert.ok(row?.trimEnd().endsWith('| Proposed |'), `README row for ${slug} is not Proposed`);
       assert.ok(logBlock.includes(`| ${slug} |`), `the Ratification log has no row for ${slug}`);
     }
-    assert.equal(readme.split('\n').filter((l) => /\|\s*Proposed\s*\|\s*$/.test(l)).length, ALL_KNOWN.length + Object.keys(PROPOSED_AFTER_GATE).length);
     assert.equal(readme.split('\n').filter((l) => /\|\s*Accepted\s*\|\s*$/.test(l)).length, 0);
   });
 

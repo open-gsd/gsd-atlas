@@ -78,3 +78,11 @@ Hosted Windows freshness figures were the debounce plus a number of sequential g
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: proposed supersession by the module map
+
+Atlas is now described by its product modules (Guide, Rulebook, SDK Catalog, Code Map, Memory, Improver, Coordination) rather than by the runtime composition this record sets out. This record is proposed for supersession by [30-atlas-module-map](30-atlas-module-map.md). Its status stays Proposed while that proposal is reviewed.
+
+What carries over: Source Tree as the git-derived truth (the Code Map uses its snapshot as the freshness truth, [34](34-code-map-routing.md)); the Indexer, Grammar Engine and Fact Store as the alpha graph back-end; the Governor and Host as the solo runtime ([16](16-host-process-model.md)). Query and Policy merge behind the Guide ([31](31-guide-ask-and-tell.md)).
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

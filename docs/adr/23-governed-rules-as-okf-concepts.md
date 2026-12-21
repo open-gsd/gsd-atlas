@@ -29,3 +29,12 @@ From Apple Developer's *Agentic coding practice* Episodes 4 and 5 (the Open GSD 
 
 1. **Performance budgets are OKF concepts.** A budget is a concept with `type: Attested Computation` that names the sanctioned measurement; a governed rule links to it. The builder and the maintainer run the measurement, on real hardware where the platform allows; Atlas records which rules a change was held to and does not judge performance by reading code.
 2. **Knowledge goes in concepts, not skills.** Facts about the project belong in OKF concepts, types and API docs; agent skills carry process only.
+
+## Amendment 2026-12-21: the settled sign-off split and rule families
+
+1. **Decision 3 is proposed to be replaced** by the split the Open GSD team settled on 2026-12-21 ([32](32-rulebook-and-rule-lifecycle.md)): exact facts from the installed SDK and structured web data are enforced as soon as Atlas builds them, with the installed SDK winning where they disagree; rules Atlas interprets from prose need a person's sign-off before enforcement, and a signed rule keeps its signed meaning, flagged, when its source changes; people-written rules follow the configured autonomy levels.
+2. **Rule families.** Exact-fact rules are a handful of OKF concepts over the SDK Catalog's tables, not one OKF file per fact.
+3. **Decisions from memory.** A decision recorded in Memory can be promoted to a `type: Decision` concept once a person approves it ([35](35-memory-beside-mempalace.md)).
+4. **Which source class a rule belongs to** is declared by its source adapter, never by the rule file itself.
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.

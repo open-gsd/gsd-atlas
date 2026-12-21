@@ -132,3 +132,11 @@ Decision 7 says what counts as source: `git ls-files` plus untracked, non-ignore
 ## Amendment 2026-12-19: status is Proposed
 
 Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are not set yet" and that marking them Accepted "is incorrect and overzealous". This record's status is therefore Proposed: it is an open proposal under review, and its earlier ratification is kept here only as history.
+
+## Amendment 2026-12-21: proposed merge into the Code Map
+
+The Open GSD team chose to evaluate the alpha's own indexer against codegraph side by side and keep whichever answers each kind of question better. This record is proposed to merge into [34-code-map-routing](34-code-map-routing.md) as the design of the alpha graph back-end. Its status stays Proposed while that proposal is reviewed.
+
+What carries over while the alpha back-end is in use: languages as data folders, the shared Grammar Engine, the tiers, grammars built from pinned upstream releases, and what counts as source. The `PreciseResolver` model becomes the Code Map's refiner seam, which applies precise Swift and TypeScript edges over any back-end's results. Platform facts move to the SDK Catalog ([33](33-sdk-catalog.md)). If the evaluation retires the alpha back-end, this record is retired with it.
+
+Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
