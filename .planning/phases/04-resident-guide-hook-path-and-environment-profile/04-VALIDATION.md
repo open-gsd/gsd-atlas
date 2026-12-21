@@ -1,0 +1,135 @@
+---
+phase: "4"
+slug: "resident-guide-hook-path-and-environment-profile"
+# status lifecycle: draft (seeded by plan-phase) → validated (set by validate-phase §6)
+# audit-milestone §5.5 distinguishes NOT-VALIDATED (draft) from PARTIAL (validated + nyquist_compliant: false) (#2117)
+status: draft
+nyquist_compliant: false
+wave_0_complete: false
+created: "2026-12-21"
+---
+
+# Phase 4 — Validation Strategy
+
+> Per-phase validation contract for feedback sampling during execution.
+> Seeded from `04-RESEARCH.md` § Validation Architecture. Task IDs filled from plans 04-01 to 04-19 (format `04-<plan>-<task>`); automated commands are copied from each task's `<verify>`.
+
+---
+
+## Test Infrastructure
+
+| Property | Value |
+|----------|-------|
+| **Framework** | `node:test` with `node:assert/strict` (built in); c8 12.0.0 for coverage |
+| **Config file** | none (`package.json` scripts; tests are co-located `*.test.ts`, plus `scripts/**/*.test.ts`) |
+| **Quick run command** | `node --test "src/<module>/**/*.test.ts"` for the module the task touched |
+| **Full suite command** | `npm run lint && npm run typecheck && npm run schema:check && npm test` |
+| **Estimated runtime** | not measured for this phase; record the observed figure after Wave 0 |
+
+Runs need Node >=24.16.0 (repository `engines`) and `npm ci --ignore-scripts`. The research environment had Node 22.24.0 and no install, so nothing was run there; CI (Linux and macOS, Node 24.16.0 and 26) is the reference.
+
+---
+
+## Sampling Rate
+
+- **After every task commit:** run the quick run command for the touched module; add `npm run lint` when a module, adapter or import boundary changes.
+- **After every plan wave:** run the full suite command.
+- **Before `/gsd:verify-work`:** full suite green on the CI matrix, and the manual checks below recorded.
+- **Max feedback latency:** set from the observed Wave 0 runtime (no bound is invented here).
+
+---
+
+## Per-Task Verification Map
+
+| Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
+|---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
+| 04-01-01 | 01 | 1 | FOUND-01 | T-04-02 | No workflow runs a retired gate or fetches a corpus; inverted CI shape tests guard it | unit (YAML shape) | `node --test scripts/ci-config.test.ts && npm test` | ✅ (invert) | ⬜ pending |
+| 04-01-02 | 01 | 1 | FOUND-01 | — | Team chooses delete, archive or keep for the gate scripts and the corpus tooling, the grammar budget, where alpha verdicts are recorded (Open Question 8) and what cold and warm mean (Open Question 10) | checkpoint:decision | — (reply recorded in 04-01-SUMMARY.md) | N/A | ⬜ pending |
+| 04-01-03 | 01 | 1 | FOUND-01 | T-04-01 | Admin removes retired gate checks from required status checks before merge | checkpoint:human-action | — (reply recorded in 04-01-SUMMARY.md) | N/A | ⬜ pending |
+| 04-02-01 | 02 | 1 | GUIDE-16, GUIDE-04 | T-04-03 | Published verdict schema matches its zod source; redirect/escalate rejected without rule, approved way and facts | unit + schema | `node --test src/facts/facts.test.ts src/guide/verdict.test.ts src/lang/schema-parity.test.ts && npm run schema:check && npm run typecheck` | ❌ created in task | ⬜ pending |
+| 04-02-02 | 02 | 1 | GUIDE-01, GUIDE-04 | T-04-04 | Intents and event kinds from one schema; event ids deterministic and include agent id | unit + typecheck | `node --test src/guide/schema.test.ts src/guide/verdict.test.ts src/host-client/host-client.test.ts && npm run schema:check && npm run typecheck` | ❌ created in task | ⬜ pending |
+| 04-02-03 | 02 | 1 | GUIDE-01 | T-04-05 | Lint walls: only the Command Runner starts processes, only named owners open SQLite, adapters import host-client only | unit (lint) | `node --test src/lint/boundaries.test.ts && npm run lint && npm run typecheck && npm test` | ✅ (extend) | ⬜ pending |
+| 04-03-01 | 03 | 2 | PROF-01 | T-04-SC | Person checks yaml and semver on the registry before install | checkpoint:human-verify | — (reply recorded in 04-03-SUMMARY.md) | N/A | ⬜ pending |
+| 04-03-02 | 03 | 2 | PROF-01 | T-04-06 | Repository files read as data, compiler-free; declared vs installed kept apart; evidence per field | unit + lint | `node --test src/rulebook/profile/propose.test.ts src/project-model/project-model.test.ts && npm run typecheck && npm run lint` | ❌ created in task / ✅ partial | ⬜ pending |
+| 04-03-03 | 03 | 2 | PROF-01 | T-04-06, T-04-07 | Aliases, unparseable engines and bad JSON become `unknown`, never a guess or a throw; symlinks outside the root not followed | unit | `node --test src/rulebook/profile/propose.test.ts src/project-model/package-facts.test.ts src/project-model/project-model.test.ts && npm run typecheck && npm run lint && npm test` | ❌ created in task | ⬜ pending |
+| 04-04-01 | 04 | 2 | FOUND-02 | T-04-08 | One host elected; authorised Request answered over the socket | integration | `node --test src/host-transport/server.test.ts src/fact-store/lease.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-04-02 | 04 | 2 | FOUND-02 | T-04-08, T-04-10, T-04-11 | Client token on every request; origin header `cli`, `mcp` or `hook`; hook token refused; host dir 0700, tokens 0600; body cap; short socket path fallback; drain | integration | `node --test src/host-transport/security.test.ts src/host-transport/paths.test.ts src/host-transport/server.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-04-03 | 04 | 2 | FOUND-02 | T-04-09 | Simultaneous starts elect one host; a SIGKILLed host is replaced; stale socket unlinked by the lease holder only | cross-process | `node --test scripts/host-election.test.ts src/host-transport/election.test.ts && npm run typecheck && npm run lint && npm test` | ❌ created in task | ⬜ pending |
+| 04-05-01 | 05 | 2 | GUIDE-04 | T-04-12 | Replayed event id returns the stored verdict, also after reopening the ledger when the team ruled `Q12 = persist` (04-19) | unit | `node --test src/guide/tell.test.ts src/guide/ledger.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-05-02 | 05 | 2 | GUIDE-04, GUIDE-07, PROF-05, GUIDE-14 | T-04-14 | Every event kind gives `proceed` with the reason in `degraded`; profile status on every verdict; context under the cap; outage note through the outage port | unit | `node --test src/guide/tell.test.ts src/guide/context.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-05-03 | 05 | 2 | GUIDE-02, GUIDE-03 | T-04-13 | Repository text stays in the per-response nonce fence; budget and cursor; `ask` makes no durable write | unit | `node --test src/guide/ask.test.ts src/guide/tell.test.ts src/guide/ledger.test.ts src/guide/context.test.ts && npm run typecheck && npm run lint && npm test` | ❌ created in task | ⬜ pending |
+| 04-06-01 | 06 | 2 | GUIDE-15 | T-04-15 | gsd-atlas skill is ask-then-follow and process only | unit | `node --test scripts/skills.test.ts` | ✅ (extend) | ⬜ pending |
+| 04-06-02 | 06 | 2 | GUIDE-15 | T-04-15, T-04-16 | Module-author skill carries process only | unit | `node --test scripts/skills.test.ts && npm test` | ✅ (extend) | ⬜ pending |
+| 04-07-01 | 07 | 3 | FOUND-04, FOUND-02 | T-04-19 | Detached host launched only through the exact-shape built-in (Open Question 5 ruling, 04-19); host outlives the shim; host composed with least power until 04-17 | e2e | `node --test src/command-runner/builtins.test.ts src/command-runner/real.test.ts scripts/host-resident-e2e.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-07-02 | 07 | 3 | FOUND-04 | T-04-20 | stdio client survives a host restart between two calls; version skew handled as ruled on Open Question 11 (04-19) | e2e + unit | `node --test src/host-client/socket.test.ts scripts/host-resident-e2e.test.ts scripts/adr.test.ts && npm run typecheck && npm run lint && npm test` | ❌ created in task | ⬜ pending |
+| 04-08-01 | 08 | 3 | FOUND-03 | T-04-21, T-04-25 | PreToolUse fixture becomes one tell; output accepted by the Claude Code output model; never `allow` | integration | `node --test src/hook-adapters/claude-code.test.ts src/host-transport/hook-route.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-08-02 | 08 | 3 | GUIDE-12, GUIDE-11 | T-04-21, T-04-22, T-04-23, T-04-24 | Token, `Origin`, `Host`, body cap and timeout refusals never reach the Guide; malformed payloads and host errors fail open | integration | `node --test src/host-transport/hook-route.test.ts src/hook-adapters/claude-code.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-08-03 | 08 | 3 | GUIDE-12, GUIDE-14 | T-04-25 | SessionStart and PreCompact outputs, with unreachable variants, under 10,000 characters | unit | `node --test src/hook-adapters/claude-code.test.ts && npm run typecheck && npm run lint && npm test` | ❌ created in task | ⬜ pending |
+| 04-09-01 | 09 | 3 | PROF-03, PROF-04 | T-04-28, T-04-29 | Confirm writes one OKF concept inside the repository root with a current `human:` verification | unit | `node --test src/rulebook/okf/frontmatter.test.ts src/rulebook/profile/confirm.test.ts src/rulebook/profile/propose.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-09-02 | 09 | 3 | PROF-03 | T-04-26 | Agent origins and stale previews refused `not_permitted`; edits validated before any write | unit | `node --test src/rulebook/profile/confirm.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-09-03 | 09 | 3 | PROF-07, PROF-05 | T-04-27 | Changed input shows a difference while the confirmed profile applies; edited concept counts as unconfirmed; unknown keys kept | unit | `node --test src/rulebook/profile/drift.test.ts src/rulebook/profile/confirm.test.ts src/rulebook/okf/frontmatter.test.ts && npm run typecheck && npm run lint && npm test` | ❌ created in task | ⬜ pending |
+| 04-10-01 | 10 | 5 | PROF-05, GUIDE-07 | T-04-30 | tell in the resident host reports the repository's real profile status; ledger where the team ruled (Open Question 12) | integration | `node --test src/host/guide.test.ts src/host/host.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-10-02 | 10 | 5 | GUIDE-02, GUIDE-03, PROF-03 | T-04-30, T-04-31 | ask with real Query back-ends leaves store and ledger untouched; profile confirm refused for `mcp` and `hook` | integration | `node --test src/host/guide.test.ts src/host/profile.test.ts src/host/host.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-10-03 | 10 | 5 | FOUND-03 | T-04-32 | Hook route on the resident host starts no process; port collision keeps the socket serving; one hook port from `hookPortOf` | e2e | `node --test scripts/host-hook-e2e.test.ts src/host/guide.test.ts src/host/config.test.ts && npm run typecheck && npm run lint && npm test` | ❌ created in task | ⬜ pending |
+| 04-11-01 | 11 | 6 | GUIDE-01 | — | atlas_how over MCP and `gsd-atlas ask how` print identical JSON | integration | `node --test src/guide/tools.test.ts scripts/parity.test.ts && npm run typecheck && npm run lint` | ✅ (extend) / ❌ created in task | ⬜ pending |
+| 04-11-02 | 11 | 6 | GUIDE-01, FOUND-04 | T-04-34 | Every intent and atlas_tell on MCP and the CLI; alpha tools as ruled on Open Question 1 (04-19) | integration | `node --test src/mcp-shim/mcp.test.ts src/cli/tools.test.ts scripts/parity.test.ts scripts/mcp-stdio.test.ts && npm run typecheck && npm run lint` | ✅ (extend) | ⬜ pending |
+| 04-11-03 | 11 | 6 | GUIDE-11 | T-04-33 | Same event via hook route, MCP and CLI gives the same verdict; no enforcement mode read anywhere | integration | `node --test scripts/verdict-parity.test.ts && npm test` | ❌ created in task | ⬜ pending |
+| 04-12-01 | 12 | 6 | GUIDE-14, PROF-05 | T-04-51 | SessionStart command hook starts the host, declares origin `hook` and says advising only | e2e | `node --test src/bin/hook-command.test.ts scripts/hook-command-e2e.test.ts && npm run typecheck && npm run lint` | ❌ created in task | ⬜ pending |
+| 04-12-02 | 12 | 6 | GUIDE-12, PROF-05 | T-04-36, T-04-37, T-04-38 | Stopped, hung and garbled host: exit 0, edits not blocked, outage logged and shown next SessionStart through the Guide's outage port and in `status` | integration + e2e | `node --test src/host-transport/outage.test.ts src/bin/hook-command.test.ts src/query/status.test.ts scripts/hook-command-e2e.test.ts && npm run typecheck && npm run lint` | ❌ created in task / ✅ (extend) | ⬜ pending |
+| 04-13-01 | 13 | 6 | INTG-06 | T-04-41 | Skills installed at user scope; repository untouched | unit | `node --test src/cli/init-skills.test.ts src/cli/init.test.ts src/cli/init-files.test.ts && npm run typecheck && npm run lint` | ❌ created in task / ✅ (extend) | ⬜ pending |
+| 04-13-02 | 13 | 6 | INTG-06, GUIDE-12 | T-04-39 | Team chooses hook token delivery, port, timeouts and events | checkpoint:decision | — (reply recorded in 04-13-SUMMARY.md) | N/A | ⬜ pending |
+| 04-13-03 | 13 | 6 | INTG-06, GUIDE-12 | T-04-39, T-04-40, T-04-42 | Hook entries at user scope; no `onFailure`; explicit timeouts; gsd-core entries kept; hook port written once to `host.hookPort` and matched by the URL; unparseable file refused | unit (+ human-check) | `node --test src/cli/init-hooks.test.ts src/cli/init.test.ts src/cli/init-skills.test.ts && npm run typecheck && npm run lint && npm test` | ❌ created in task | ⬜ pending |
+| 04-14-01 | 14 | 7 | INTG-06 | — | Codex skills at its documented user location, or reported unsupported with nothing written | unit | `node --test src/cli/init.test.ts src/cli/init-skills.test.ts src/cli/init-toml.test.ts && npm run typecheck && npm run lint` | ✅ (extend) | ⬜ pending |
+| 04-14-02 | 14 | 7 | INTG-06 | T-04-44 | Person reports the Xcode agent configuration layout from a Mac, or `no-mac` completes the plan with the gap recorded | checkpoint:human-action | — (reply recorded in 04-14-SUMMARY.md) | N/A | ⬜ pending |
+| 04-14-03 | 14 | 7 | INTG-06 | T-04-43 | Xcode targets write only in the reported layout; nothing written without the folder | unit (+ human-check) | `node --test src/cli/init-xcode.test.ts src/cli/init.test.ts src/cli/init-hooks.test.ts && npm run typecheck && npm run lint && npm test` | ❌ created in task | ⬜ pending |
+| 04-15-01 | 15 | 7 | GUIDE-01, FOUND-04 | T-04-45 | Team decides the MCP SDK bump after a registry and install-script check | checkpoint:decision | — (reply recorded in 04-15-SUMMARY.md) | N/A | ⬜ pending |
+| 04-15-02 | 15 | 7 | GUIDE-01, FOUND-04 | T-04-45 | MCP contract unchanged on the chosen SDK version, with the tool set ruled on Open Question 1 | e2e + integration | `node --test scripts/mcp-stdio.test.ts scripts/parity.test.ts scripts/verdict-parity.test.ts scripts/host-resident-e2e.test.ts src/mcp-shim/mcp.test.ts && npm run typecheck && npm run lint && npm test` | ✅ | ⬜ pending |
+| 04-16-01 | 16 | 8 | GUIDE-16 | T-04-46 | Round trip measured and printed with cold and warm as ruled (Open Question 10, 04-01 part E), never asserted against a bound; CI step is `continue-on-error` | unit + script | `node --test scripts/hook-roundtrip.test.ts scripts/ci-config.test.ts && node scripts/hook-roundtrip.ts --samples 5` | ❌ created in task | ⬜ pending |
+| 04-16-02 | 16 | 8 | FOUND-01 | T-04-48 | Gate scripts and corpus tooling handled as the team chose; nothing imports a removed file | unit + typecheck | `npm run typecheck && npm run lint && node --test scripts/ci-config.test.ts && npm test` | ✅ | ⬜ pending |
+| 04-16-03 | 16 | 8 | FOUND-07 | T-04-47 | Verdict record with evidence for every touched alpha part, where the team ruled (Open Question 8, 04-01 part D); no names, nothing called Accepted | file check (+ team review) | `node --test scripts/alpha-verdicts.test.ts scripts/docs-reference.test.ts && npm test` | ❌ created in task | ⬜ pending |
+| 04-17-01 | 17 | 4 | FOUND-02 | T-04-17, T-04-18 | One host, three origins (`cli`, `mcp`, `hook`), three permission lists decided per request; `--allow-build` shim on the socket | integration | `node --test src/host/host.test.ts scripts/mcp-allow-build.test.ts scripts/host-resident-e2e.test.ts && npm run typecheck && npm run lint` | ✅ (extend) | ⬜ pending |
+| 04-17-02 | 17 | 4 | FOUND-04 | — | The CLI routed as the team ruled on Open Question 6 (04-19): through the resident host, `health` in-process when it cannot start | integration | `node --test src/bin/compose.test.ts scripts/cli-e2e.test.ts && npm run typecheck && npm run lint && npm test` | ✅ (extend) | ⬜ pending |
+| 04-18-01 | 18 | 6 | PROF-01, PROF-03, PROF-07 | T-04-35 | `gsd-atlas profile` shows evidence; `profile confirm` needs an interactive terminal and the preview hash; direct-socket route stated as residual risk | unit + CLI (+ human-check) | `node --test src/cli/profile.test.ts src/cli/cli.test.ts && npm run typecheck && npm run lint && npm test` | ❌ created in task | ⬜ pending |
+| 04-19-01 | 19 | 1 | GUIDE-01, PROF-01, PROF-04 | T-04-49 | Team rules on the published surfaces: `code_*` tools (Open Question 1) and the profile concept path, type, human id and floor rule (Open Question 7) | checkpoint:decision | — (reply recorded in 04-19-SUMMARY.md) | N/A | ⬜ pending |
+| 04-19-02 | 19 | 1 | FOUND-02, FOUND-04, GUIDE-04 | T-04-49 | Team rules on the detached launch (5), the CLI route (6), upgrade handoff (11) and ledger persistence (12) | checkpoint:decision | — (reply recorded in 04-19-SUMMARY.md) | N/A | ⬜ pending |
+
+*Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
+
+Threat references are the plans' own threat-register ids (`T-04-NN`, unique across the phase; `T-04-SC` is the reserved install row). The research's draft ids map to them as follows: T-4-01 browser CSRF to the loopback port → T-04-21; T-4-02 DNS rebinding → T-04-22; T-4-03 another local user on the port or socket → T-04-08; T-4-04 hook token leaked through synced settings → T-04-39; T-4-05 agent confirms its own profile → T-04-18, T-04-26, T-04-30, T-04-35 (the direct-socket route is the stated residual risk, backed by pull-request review and Phase 5's CI check); T-4-06 prompt injection through repository text in context → T-04-13; T-4-07 oversized or slow hook bodies → T-04-24; T-4-08 stale or hostile socket file → T-04-09.
+
+---
+
+## Wave 0 Requirements
+
+- [ ] `scripts/ci-config.test.ts` inverted for FOUND-01 (no retired gate, no corpus fetch in any workflow)
+- [ ] `src/host-transport/` test files plus a two-process election harness in `scripts/` (only `src/command-runner` may import `child_process`)
+- [ ] Claude Code hook input fixtures (PreToolUse Write/Edit/MultiEdit, SessionStart, PreCompact) built from the documented shapes, with no text from any private project
+- [ ] Profile fixture repositories: gsd-core-shaped conflict (engines `>=24.0.0`, `.nvmrc` `24`, `@types/node` `^22.19.19`), no `node_modules`, tsconfig `extends`, `.nvmrc` alias, unparseable `engines`
+- [ ] Verdict schema generation added to `scripts/schema-lib.ts` (`schemas/gsd-atlas-verdict.schema.json`)
+- [ ] `scripts/hook-roundtrip.ts` (prints cold and warm round trips; no bound)
+- [ ] New modules added to `MODULES`, and the hook adapter to `ADAPTERS`, in `eslint.config.js`, with boundary cases in `src/lint/boundaries.test.ts`
+
+---
+
+## Manual-Only Verifications
+
+| Behavior | Requirement | Why Manual | Test Instructions |
+|----------|-------------|------------|-------------------|
+| A live Claude Code session receives SessionStart context, PreToolUse context and fails open with the host stopped | GUIDE-12, GUIDE-14, PROF-05, FOUND-03 | Needs a real agent session; automated tests use recorded payloads | Run `gsd-atlas init` in a temporary home, start a Claude Code session on a gsd-core checkout, confirm the "advising only" context, edit a file, stop the host, edit again (edit proceeds), start a new session (outage shown) |
+| Person confirms the profile on gsd-core and the OKF file is reviewable in a pull request | PROF-03, PROF-04 | Needs a person at a terminal | `gsd-atlas profile` then `gsd-atlas profile confirm` in a gsd-core checkout; inspect the written concept and its diff |
+| Required status checks no longer list the retired gates | FOUND-01 | GitHub settings are outside git and were not readable from the research environment | A repository admin updates branch protection or rulesets when the gate jobs are removed |
+| Xcode agent configuration install (if a Mac was available; otherwise the gap recorded in 04-14-SUMMARY.md) | INTG-06 | Needs a Mac with Xcode | Run `gsd-atlas init` on a Mac and check the Xcode agent configuration entry |
+| Alpha verdict records reviewed by the Open GSD team | FOUND-07 | A team decision, not a test | Team reviews each proposed verdict and its evidence |
+
+---
+
+## Validation Sign-Off
+
+- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
+- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
+- [ ] Wave 0 covers all MISSING references
+- [ ] No watch-mode flags
+- [ ] Feedback latency recorded from the Wave 0 runtime
+- [ ] `nyquist_compliant: true` set in frontmatter
+
+**Approval:** pending

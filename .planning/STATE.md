@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 milestone: v0.2
 milestone_name: Guide, Map and Memory
-current_phase: null
-current_phase_name: null
-status: planning
-stopped_at: Milestone v0.2 roadmap created; Phase 4 planned
+current_phase: 04
+current_phase_name: Resident Guide, Hook Path and Environment Profile
+status: planned
+stopped_at: Phase 4 planned (19 plans); plan 04-19 asks the team the open design questions first
 last_updated: "2026-12-21T19:30:00.000Z"
 last_activity: 2026-12-21
 last_activity_desc: Milestone v0.2 started from the rewritten PRD and redesigned ADRs
 progress:
   total_phases: 10
   completed_phases: 0
-  total_plans: 0
+  total_plans: 19
   completed_plans: 0
   percent: 0
 ---
@@ -28,10 +28,10 @@ See: .planning/PROJECT.md (updated 2026-12-21)
 
 ## Current Position
 
-Phase: 4 (Resident Guide, Hook Path and Environment Profile) — not planned yet
-Plan: —
-Status: Planning
-Last activity: 2026-12-21 — Milestone v0.2 started
+Phase: 4 (Resident Guide, Hook Path and Environment Profile) — planned
+Plan: 0 of 19
+Status: Ready to execute (plan 04-19 asks the team its open questions first)
+Last activity: 2026-12-21 — Milestone v0.2 started; Phase 4 researched and planned
 
 ## Performance Metrics
 
