@@ -77,6 +77,16 @@ const RELABEL_AMENDMENT = '## Amendment 2026-12-19: status is Proposed';
 const PROPOSED_AFTER_GATE: Readonly<Record<string, number>> = {
   'guide-role-in-the-software-factory': 22,
   'governed-rules-as-okf-concepts': 23,
+  'atlas-module-map': 30,
+  'guide-ask-and-tell': 31,
+  'rulebook-and-rule-lifecycle': 32,
+  'sdk-catalog': 33,
+  'code-map-routing': 34,
+  'memory-beside-mempalace': 35,
+  'spec-grilling-and-completeness': 36,
+  'self-improvement-and-autonomy': 37,
+  'multi-agent-coordination': 38,
+  'deployments': 39,
 };
 
 const SCHEDULE_PHASE: Readonly<Record<string, string>> = {
