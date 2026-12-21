@@ -22,3 +22,10 @@ The owner's rule (@trek-e, 2026-12-18): "I want to use okf as the documentation 
 
 - Atlas gains an OKF reader in the Policy path; facts and the store are unchanged.
 - The `x-atlas-check` schema, and whether packs also export as NIST OSCAL, are open.
+
+## Amendment 2026-12-21: performance budgets and skills
+
+From Apple Developer's *Agentic coding practice* Episodes 4 and 5 (maintainer's request, @trek-e, 2026-12-21):
+
+1. **Performance budgets are OKF concepts.** A budget is a concept with `type: Attested Computation` that names the sanctioned measurement; a governed rule links to it. The builder and the maintainer run the measurement, on real hardware where the platform allows; Atlas records which rules a change was held to and does not judge performance by reading code.
+2. **Knowledge goes in concepts, not skills.** Facts about the project belong in OKF concepts, types and API docs; agent skills carry process only.

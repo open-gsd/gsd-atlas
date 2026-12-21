@@ -88,6 +88,8 @@ Dated amendment sections appended to Accepted ADRs, one line per amendment. The 
 - Amendment 2026-10-16: command-runner - Source Tree git subcommands
 - Amendment 2026-10-16: sqlite-store - Phase 2 store policy
 - Amendment 2026-10-16: mcp-contract - Phase 2 contract changes
+- Amendment 2026-12-21: guide-role-in-the-software-factory - Apple's agentic coding practice
+- Amendment 2026-12-21: governed-rules-as-okf-concepts - performance budgets and skills
 - Amendment 2026-10-16: value-dashboard - Metrics migrations and retention
 - Amendment 2026-10-17: worktree-lifecycle - Idle full compaction and lease messages (gap closure, plans 02-30 to 02-41)
 - Amendment 2026-10-17: fact-store-interface - Maintenance options and lease holder (gap closure, plans 02-30 to 02-41)
