@@ -9,12 +9,16 @@
  * {@link DEFAULT_RUN_TIMEOUT_MS} to a spec that sets none, `stream()` never does); stdout past its cap
  * ends it too (diagnostic `output_cap_exceeded`, error); stderr past its cap is truncated and the child
  * keeps running (`output_cap_exceeded`, warning).
+ *
+ * One thing starts outside that path: {@link launchDetached}, for the resident host launcher shape and nothing else.
  */
 import { spawn } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import path from 'node:path';
 import type { Writable } from 'node:stream';
 import { diagnostic } from '../facts/index.ts';
 import type { Diagnostic } from '../facts/index.ts';
+import { hostLauncherShape, matchShape } from './builtins.ts';
 import { decide as defaultDecide } from './decide.ts';
 import { minimalEnv, scrubEnv } from './env.ts';
 import { resolveExecutable } from './exec-resolve.ts';
@@ -69,28 +73,6 @@ export const DEFAULT_RUN_TIMEOUT_MS = 60000;
 
 /** After a kill, how long to wait for the child's pipes to close before abandoning them (a grandchild may hold them open). */
 const PIPE_GRACE_MS = 1000;
-
-export interface DetachedChild {
-  readonly pid?: number | undefined;
-  once(event: 'spawn', listener: () => void): unknown;
-  once(event: 'error', listener: (error: Error) => void): unknown;
-  unref(): void;
-}
-
-export type DetachedSpawn = (command: string, args: readonly string[], options: SpawnOptions) => DetachedChild;
-
-export interface LaunchOptions {
-  readonly spawn?: DetachedSpawn;
-  readonly env?: Readonly<Record<string, string | undefined>>;
-}
-
-export interface LaunchResult extends CommandResult {
-  readonly pid?: number;
-}
-
-export function launchDetached(launcher: BuiltinShape, _options: LaunchOptions = {}): Promise<LaunchResult> {
-  return Promise.resolve(deniedResult(diagnostic(COMMAND_CODES.denied, 'error', 'not implemented', launcher.executable)));
-}
 
 /** An async queue of byte chunks that backs `CommandStream.stdout`. */
 class ByteQueue implements AsyncIterable<Uint8Array> {
@@ -355,4 +337,89 @@ export function createRealRunner(opts: RealRunnerOptions = {}): CommandRunner {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** What {@link launchDetached} needs of a child process. */
+export interface DetachedChild {
+  readonly pid?: number | undefined;
+  once(event: 'spawn', listener: () => void): unknown;
+  once(event: 'error', listener: (error: Error) => void): unknown;
+  unref(): void;
+}
+
+/** The part of `spawn` the launcher uses. */
+export type DetachedSpawn = (command: string, args: readonly string[], options: SpawnOptions) => DetachedChild;
+
+export interface LaunchOptions {
+  /** Defaults to `spawn`. Tests record the call; it only ever receives the validated launcher command. */
+  readonly spawn?: DetachedSpawn;
+  /** The parent environment the host inherits from (scrubbed as below). Defaults to `process.env`. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+/** A started launch is `ok` and carries the pid; a refused or failed one is the runner's usual result and has none. */
+export interface LaunchResult extends CommandResult {
+  readonly pid?: number;
+}
+
+/** Variables that make Node or the dynamic loader run other code. The host is shared by every client, so it gets none. */
+const LOADS_CODE = /^(NODE_OPTIONS|NODE_PATH|LD_.*|DYLD_.*)$/i;
+
+/** The one command a launcher value describes: literal arguments and no environment key, otherwise `undefined`. */
+function launcherSpec(launcher: BuiltinShape): CommandSpec | undefined {
+  if (Object.keys(launcher.env).length > 0) return undefined;
+  const args: string[] = [];
+  for (const arg of launcher.args) {
+    if (!('literal' in arg)) return undefined;
+    args.push(arg.literal);
+  }
+  return { executable: launcher.executable, args, builtinId: launcher.id };
+}
+
+/**
+ * Starts the resident host detached: no pipes, its own process group, not holding the caller open. The runner checks
+ * the launcher against its own `hostLauncherShape` for the running Node binary, so the caller chooses the entry file
+ * and nothing else. This is not a general long-lived start.
+ */
+export function launchDetached(launcher: BuiltinShape, options: LaunchOptions = {}): Promise<LaunchResult> {
+  const spec = launcherSpec(launcher);
+  const entryPath = spec?.args[0];
+  if (
+    spec === undefined ||
+    entryPath === undefined ||
+    !path.isAbsolute(entryPath) ||
+    !matchShape(hostLauncherShape({ nodePath: process.execPath, entryPath }), spec)
+  ) {
+    const message = `${launcher.executable} was not started: only the resident host launcher may start a detached process`;
+    return Promise.resolve(deniedResult(diagnostic(COMMAND_CODES.denied, 'error', message, launcher.executable)));
+  }
+
+  const failed = (error: unknown): LaunchResult =>
+    spawnErrorResult(diagnostic(COMMAND_CODES.spawnFailed, 'error', errorText(error), spec.executable));
+  const env = scrubEnv(options.env ?? process.env);
+  for (const name of Object.keys(env)) {
+    if (LOADS_CODE.test(name)) delete env[name];
+  }
+  const spawnHost: DetachedSpawn = options.spawn ?? spawn;
+
+  return new Promise((resolve) => {
+    try {
+      const child = spawnHost(spec.executable, spec.args, {
+        detached: true,
+        stdio: 'ignore',
+        shell: false,
+        windowsHide: true,
+        // Not the caller's directory: a long-lived host must not hold one client's repository open.
+        cwd: path.dirname(entryPath),
+        env,
+      });
+      child.once('error', (error) => resolve(failed(error)));
+      child.once('spawn', () => {
+        child.unref();
+        resolve({ ...emptyResult({ ok: true }), ...(child.pid === undefined ? {} : { pid: child.pid }) });
+      });
+    } catch (error) {
+      resolve(failed(error));
+    }
+  });
 }
