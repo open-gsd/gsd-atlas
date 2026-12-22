@@ -613,3 +613,39 @@ test('compiler detection starts at the first owner config directory', async () =
   assert.equal(rootOnly.compiler.version, '6.0.1', 'with nothing owned, the root is used');
   assert.equal(rootOnly.compiler.source, 'project');
 });
+
+// ---------------------------------------------------------------------------------------------
+// The effective `target` and `lib`, which the environment profile is proposed from.
+
+/** The compiler's own `lib` option for `tsconfig.json` in `tree`, as its library file names. */
+function compilerLib(tree: Readonly<Record<string, string>>): readonly string[] | undefined {
+  return withTree(tree, (root) => {
+    const configPath = path.join(root, 'tsconfig.json');
+    const read = ts.readConfigFile(configPath, ts.sys.readFile);
+    return ts.parseJsonConfigFileContent(read.config, compilerHost, root, undefined, configPath).options.lib;
+  });
+}
+
+test('lib replaces across extends', async () => {
+  const tree = {
+    'src/a.ts': '',
+    'base.json': '{ "compilerOptions": { "target": "ES2022", "lib": ["ES2022", "ES2025.RegExp"] } }',
+    'tsconfig.json': '{ "extends": "./base.json", "compilerOptions": { "lib": ["ES2024"] } }',
+  };
+  const config = (await describeTree(tree)).configs.find((c) => c.path === 'tsconfig.json');
+  assert.deepEqual(config?.lib, ['ES2024'], 'the child list replaced the inherited one');
+  assert.equal(config?.libFrom, 'tsconfig.json');
+  assert.equal(config?.target, 'ES2022');
+  assert.equal(config?.targetFrom, 'base.json');
+  assert.deepEqual(compilerLib(tree), ['lib.es2024.d.ts'], 'the compiler replaces too');
+
+  // An explicit null removes the inherited value; a chain that never sets the options reports neither.
+  const removed = { ...tree, 'tsconfig.json': '{ "extends": "./base.json", "compilerOptions": { "lib": null, "target": null } }' };
+  const unset = { 'src/a.ts': '', 'tsconfig.json': '{ "include": ["src"] }' };
+  for (const other of [removed, unset]) {
+    const info = (await describeTree(other)).configs.find((c) => c.path === 'tsconfig.json');
+    assert.ok(info !== undefined);
+    assert.deepEqual(['target', 'targetFrom', 'lib', 'libFrom'].filter((key) => key in info), []);
+  }
+  assert.equal(compilerLib(removed), undefined);
+});
