@@ -57,7 +57,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 Plans:
 - [ ] 04-01-PLAN.md — Retire the registered evaluation from every workflow and the package scripts; team decides the gate scripts, corpus tooling, grammar budget, where alpha verdicts live and what cold and warm mean; admin updates required checks (wave 1)
 - [ ] 04-02-PLAN.md — Guide contract: verdict and intents/events schemas published and drift-checked, event ids, degraded codes, lint walls for the four new modules (wave 1)
-- [ ] 04-19-PLAN.md — Team rulings before dependent work: published surfaces first (code_* tools, profile concept path, type, id and floor rule), then how the resident host runs (launch, CLI route, upgrade handoff, ledger persistence) (wave 1)
+- [x] 04-19-PLAN.md — Team rulings before dependent work: published surfaces first (code_* tools, profile concept path, type, id and floor rule), then how the resident host runs (launch, CLI route, upgrade handoff, ledger persistence) (wave 1)
 - [ ] 04-23-PLAN.md — project-model reads the profile inputs (engines, declared and installed packages, .nvmrc, tsconfig target and lib) as data with evidence; profile fixture repositories (wave 1)
 - [ ] 04-03-PLAN.md — Profile proposal with evidence per field over project-model's facts, floor rule as ruled; yaml and semver behind the legitimacy check (wave 2)
 - [ ] 04-04-PLAN.md — Resident host transport: lease election, Unix socket, tokens and hook token rotation, origin header, hello and drain, cross-process tests (wave 2)
@@ -213,7 +213,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 4. Resident Guide, Hook Path and Environment Profile | 0/16 | Planned | - |
+| 4. Resident Guide, Hook Path and Environment Profile | 1/23 | In Progress | - |
 | 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 0/TBD | Not started | - |
 | 6. Code Map, codegraph Adapter and Code History | 0/TBD | Not started | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
