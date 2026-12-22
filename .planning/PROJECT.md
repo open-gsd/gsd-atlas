@@ -2,100 +2,108 @@
 
 ## What This Is
 
-gsd-atlas is a local, MIT-licensed map of a codebase and the platform SDKs it targets, built for coding agents. It serves cited, current code facts (definitions, references, imports, inheritance, ADR citations) and installed-SDK facts (APIs with the OS version each was introduced or deprecated) over MCP, a CLI and an Agent Skill. It is a sibling of gsd-graph, not part of it. Package `@opengsd/gsd-atlas`, CLI `gsd-atlas`, MCP shim `gsd-atlas-mcp`.
+gsd-atlas is the code warden and atlas for agentic coding. A project assigns it the SDKs for its environment and the language and business rules for its code. Agents ask Atlas how to do a thing before they do it, and must follow the answer, which arrives through MCP, skills and hooks. Atlas is three things behind one interface: the atlas (SDK and rules manager), the map (a code graph that knows the blast radius of a change before it is written) and the memory (what was done, by whom, when and why). gsd-core is the builder it plugs into first; any agent that speaks MCP or runs skills and hooks can use it standalone. MIT. Package `@opengsd/gsd-atlas`, CLI `gsd-atlas`, MCP shim `gsd-atlas-mcp`.
+
+Source of truth: `docs/PRD.md` (rewritten 2026-12-21) and the ADRs in `docs/adr/` (records 30 to 39 and the amended earlier records). Atlas is alpha: every ADR and the PRD are proposals under the Open GSD team's review, never Accepted until the team says so.
 
 ## Core Value
 
-Agents get correct, cited, current answers about the code and the platform they are building against, instead of guessing from stale training data or sweeping the repo with grep.
+When an agent asks Atlas how to do something in this environment, the answer is the rule it must follow, with the facts and citations behind it, and Atlas holds the agent to it (block and redirect) at the moments agents skip.
 
 ## Business Context
 
-- **Customer**: Developers and coding agents in the open-gsd ecosystem; anyone replacing paid code-memory/code-graph tools (Memtrace and others) with a free, local one.
+- **Customer**: Coding agents and the people who direct them, first in the open-gsd ecosystem (gsd-core as the builder), then anyone running an MCP-capable agent, solo or in an enterprise.
 - **Revenue model**: None. Open source (MIT).
-- **Success metric**: Agents using atlas answer the 50-question-per-corpus eval correctly with a verifiable file:line citation at least 80% of the time and "beat" a grep-only baseline. **"Beat" means consume fewer tokens (not faster wall-clock)**, at accuracy no worse than grep outside run-to-run interval (user clarification, 2026-10-15). *(Superseded as the 1.0 claim on 2026-10-22 by owner decision: the claim is cited exact facts at bounded cost — tokens reported, not a goal; see docs/eval/gate-redefinition-proposal.md §5a and EVL-05. The registered EVL-03 result stands as recorded.)*
-- **Strategy notes**: `docs/PRD.md` §1.1 (why build it), `docs/adr/2-product-boundary.md`.
+- **Success measures** (PRD section 12; never time-bound): code completeness against the request's checklist; vague points that reached code unresolved; rules followed when first written; wrong-platform API use reaching a commit; reverted pull requests Atlas should have caught; dismissed findings; work that does not complete for a reason Atlas should have answered; memory questions answered with a cited source.
+- **Strategy notes**: `docs/PRD.md` sections 1 to 3, `docs/adr/22-guide-role-in-the-software-factory.md`, `docs/adr/30-atlas-module-map.md`.
+
+## Current Milestone: v0.2 Guide, Map and Memory
+
+**Goal:** Rebuild Atlas around the rewritten PRD so an agent working on gsd-core (TypeScript) and on a private Apple app (full SDK set) asks Atlas, gets the environment's rules with facts and citations, and is blocked and redirected when it breaks one, with the code map and memory behind every answer.
+
+**Target features:**
+- Environment profile proposed from project files and the installed toolchain, confirmed by a person, stored as an OKF concept (PRD 4.1)
+- Rulebook: fact, check and guidance rules from canonical sources and OKF, with the lifecycle and sign-off split (PRD 4.2; ADR 32, 23)
+- SDK Catalog built on the developer's machine from their own tools, never shipped: Node/TypeScript and the full Apple SDK set (PRD 5, 8; ADR 33)
+- Guide `ask` and `tell` over MCP, skills and hooks; block and redirect, always (PRD 4.3; ADR 31)
+- Code Map routing questions to codegraph (through Atlas's own adapter) or the alpha pipeline, with the evaluation side by side; precise Swift tier on a Mac (PRD 4.4, 6.3, 14.2; ADR 34)
+- Code history from git (PRD 4.5)
+- Memory beside MemPalace, one palace per repository, with Atlas's links to symbols, rules and decisions (PRD 4.6; ADR 35)
+- Spec grilling and the completeness checklist (PRD 4.9; ADR 36)
+- Improver with autonomy levels, a person approving by default (PRD 4.7; ADR 37)
+- Multi-agent coordination, then review verdicts, then style fingerprint (PRD 4.8; ADR 38)
+- Deployments: solo, Docker Compose and Kubernetes as compositions of the same modules, Mac runner for Apple work (PRD 10; ADR 39)
+- Opt-in usage counts, off by default (ADR 15)
 
 ## Requirements
 
 ### Validated
 
-(None yet — ship to validate)
+- ✓ Command Runner seam (one place a child process starts, approvals) — v0.1 Phase 1
+- ✓ Fact Store over `node:sqlite` with `better-sqlite3` fallback, overlays, writer lease — v0.1 Phases 1 and 2
+- ✓ Source Tree, worktree freshness and git hardening — v0.1 Phases 1 and 2
+- ✓ Grammar-tier indexer and stateless stdio MCP host with seven read-only tools — v0.1 Phase 2
+- ✓ TypeScript precise resolver and `explain` — v0.1 Phase 3
+
+All of the above are alpha code. The PRD's section 11 verdicts (keep, extend, evaluate against codegraph, retire) are checked as each v0.2 phase touches them.
 
 ### Active
 
-Scope is the full PRD 1.0 (milestones M0–M6, 21 acceptance criteria). Source of truth: `docs/PRD.md` §2–§11. Summary:
-
-- [ ] Code support module system: manifest, resolution order, three tiers (grammar, precise, platform), runtime interface (M0)
-- [ ] Fact Store (SQLite via `node:sqlite`, local facts by git blob id, overlays, lifecycle, self-maintenance), Source Tree, CommandRunner, Grammar Engine, Governor seams with test doubles (M0)
-- [ ] Indexer (watcher, coalescing queue, Reconcile, `ensureFresh`), Query with full response envelope, read MCP tools, CLI parity, single-tenant stdio Host, Metrics module (M1)
-- [ ] TypeScript module: TS 6.x and 7.x PreciseResolver adapters, tsconfig-driven emit mapping (`.cts` to `.cjs`), ADR citations, `explain`, skill, ratings, diagnostics, `gsd-atlas bug` (M2, the MVP)
-- [ ] Host hardening: multi-tenant Host, versioned protocol, socket/HTTP transport, supervisor, full Governor, shared SDK stores, diagnostics intake workflow (M2.5)
-- [ ] Swift module: grammar tier with own `refs.scm`, SwiftPM/Xcode project model, availability facts (M3)
-- [ ] Platform SDK facts: Apple and Node providers, SDK packs, `platform_card`, `sdk_lookup`, `sdk_check`, `sdk_diff`, `syntax_check`; Policy module, skill, `atlas-scout`, hooks R0-R4, pre-commit check, value dashboard, `gsd-atlas eval` (M4)
-- [ ] SCIP importer, Swift IndexStoreDB helper, Python example module (bring-your-own proof), authoring guide, `bridge export` to gsd-graph (M5)
-- [ ] 1.0: docs, install/upgrade guide, performance pass, free-alternatives re-check, all criteria green (M6)
-- [ ] Free-alternatives evaluation (LSP-wrapping MCP servers, agent repo-maps, paid tools) recorded before the M2 eval, so it supplies a baseline (PRD §1.1)
-- [ ] ADR ratification in Phase 1: one GitHub issue per ADR, rename `draft-*` to `<issue#>-<slug>.md`, Proposed to Accepted
-- [ ] CI on macOS, Linux and Windows from M0/M1, since no Windows hardware is available locally
-  - *Decision 2026-10-18: Windows postponed past the initial alpha; see Constraints, Platforms. The Windows CI legs still run but are non-blocking.*
+See `.planning/REQUIREMENTS.md` for the v0.2 requirements with IDs.
 
 ### Out of Scope
 
-- Data-flow, taint or type inference beyond compilers and indexers — different engine, not needed for the core value
-- LSP bridge — candidate later tier
-- Fetching documentation from the web — privacy stance, SDK facts come from disk
-- Embedding/vector search — post-1.0, opt-in, local models only (A15)
-- Network sharing — pending privacy review
-- GUI — the dashboard's static HTML report is not a GUI
-- Telemetry of any kind — the only outbound data is a user-approved diagnostics report
-- Open Knowledge Format export — post-1.0, gated on spec license and maturity check
-- Writing into gsd-graph's store — bridge export only; no install-time dependency either way
+- The registered evaluation, its gates and corpora (`docs/eval`, `scripts/*gate*`) — retired by the PRD: "it wasn't testing what I wanted just wasting resources". A new evaluation is designed with the Open GSD team first (PRD 13).
+- Shipping any SDK or rules corpus — "never ship a corpus, built from developers tools only" (PRD 8).
+- Memtrace code — ideas only; it is closed and paid (PRD 6.3).
+- A fork or vendored copy of codegraph — only if its licence changes, then from its last MIT release (PRD 6.3).
+- Pinning Atlas to a version of gsd-core or Warden — they meet at published interfaces only (PRD 3.4).
+- Time-based success measures — success is never time-bound (PRD 3.9, 12).
+- Windows support in the alpha — postponed past the initial alpha (decision 2026-10-18); Windows CI legs stay non-blocking.
 
 ## Context
 
-- **Design is decided in depth.** `docs/PRD.md` (v0.1.0), `docs/DESIGN.md` (decision table A1–A63), 14 ADRs in `docs/adr/` (8 Accepted, 6 Proposed `draft-*.md`), `docs/DESIGN-REVIEW.md` (adversarial review), `docs/DIAGNOSTICS.md`, `docs/SDK-PROVIDERS.md`, `docs/AGENT-INTEGRATION.md`, `docs/DASHBOARD-METRICS.md`, `GLOSSARY.md`. No source code exists yet; the repo is docs-only.
-- **Interop:** sibling of gsd-graph; borrows its provenance shape, CLI contract (JSON stdout, reasons stderr, exits 0/1/2/3) and safety code by copy with attribution.
-- **Validation corpora:** gsd-core (284 `.cts` in `src/`, 274 in tsconfig; compiled to gitignored `.cjs`; TS 6.0.3; Node >= 24), gsd-pi (pnpm monorepo, 12 packages, 14 tsconfigs, ~3,900 `.ts`), gsd-path (553 Python files, 230 distinct contents), gsd-graph, plus one open-source Swift app (to be picked during M3). Only gsd-core is cloned locally (on branch `next`, 14 commits behind origin); the others will be cloned into `~/projects`.
-- **Machine:** macOS, Node v26.11.1, Xcode 27.0 (27A266a), iOS SDK 27.0, Swift 6.4, `gh` authenticated; origin is `open-gsd/gsd-atlas`.
-- **Team:** solo builder plus agents; external PRs for features/enhancements may arrive but the MVP is built solo.
-- **Pending ADR open questions** (~10 minor ones, e.g. `warm(worktree)`, watcher location, ledger eviction visibility) are resolved in each phase's discuss-phase, not up front.
-- **Existing `package.json`** only installs `@opengsd/gsd-core` as GSD tooling; it must not become a runtime dependency (ADR product-boundary item 3).
+- **Alpha code exists.** About 47,000 lines of TypeScript on `main` from v0.1 (see `milestones/v0.1-ROADMAP.md` and `MILESTONES.md`). The team: "I don't want to trash and start over, evaluate as you go."
+- **Design records.** ADR 30 maps seven product modules (Guide, Rulebook, SDK Catalog, Code Map, Memory, Improver, Coordination) and the seams with two real adapters. ADRs 31 to 39 design each. Earlier records carry dated amendments saying whether each is kept, merged, superseded or retired. All Proposed.
+- **Upstreams.** codegraph (MIT, TypeScript, `@colbymchenry/codegraph`) reached through Atlas's own adapter at a version locked between Atlas releases. MemPalace (MIT, Python, ChromaDB) run beside Atlas over MCP. Each upstream release is evaluated against the team's definition of breakage: "this feature went away" or "this feature was completely rewritten"; a security token is not breakage.
+- **First environments.** TypeScript with gsd-core as the first real codebase; Apple with the full SDK set, proven on Coincert, a private, closed-source app whose code and results stay out of this public repository.
+- **Open evaluations** (PRD 14.2): alpha indexer vs codegraph; linked projects; server store for teams. These are research and evaluation items inside the phases, not decisions made up front.
+- **Telemetry.** Opt-in usage counts to the Open GSD team, off by default, totals published only (ADR 15).
 
 ## Constraints
 
-- **Tech stack**: TypeScript, Node >= 24.16, SQLite via `node:sqlite` with `better-sqlite3` kept working as fallback — A13, A3
-- **Repo layout**: Single npm package `@opengsd/gsd-atlas` with bins `gsd-atlas` and `gsd-atlas-mcp`; language modules under `modules/` and publishable later — chosen for MVP simplicity
-- **Platforms**: macOS, Linux and Windows are 1.0 platforms, in every budget's CI run from M1 — GSD users run all three, and gsd-core's Windows CI is a known pain point
-  - **Decision 2026-10-18: Windows postponed past the initial alpha.** Windows is not supported in the alpha; macOS and Linux are. Windows stays a 1.0 platform (the line above is not withdrawn), but its work comes after the alpha. The Windows legs of CI (test, grammar, gates, nightly strict) keep running so their results stay visible, but are non-blocking (`continue-on-error` for the Windows leg only), and the Windows test job is capped at 20 minutes so a hang cannot hold CI for 30. Ubuntu and macOS stay blocking. User's words: "Postpone Windows Support past initial Alpha. We have extensive testing problems on GSD-CORE and it's an established project, do not easily have a windows box to do local testing on." Work list: `.planning/todos/pending/windows-support-post-alpha.md`. Wherever this document, REQUIREMENTS.md, ROADMAP.md or the phase 1 to 3 plans say "all three OSes" as a requirement, read it as the 1.0 target; for the alpha the Windows part is advisory.
-- **Privacy**: No network by default, no telemetry; permissions only from user-level config (`~/.config/gsd-atlas/`); repo text fenced as untrusted — trust-boundaries ADR
-- **Host coupling**: No dependency on gsd-core, gsd-graph or `.planning/`; gsd-core is a validation corpus only — A14
-- **Licensing**: MIT; vet licenses of pinned upstream grammars and any OKF spec before use
-- **Determinism of measurement**: Pin each eval corpus to a commit SHA so accuracy and eval numbers are comparable across runs
-- **Mac-only gates**: Criteria 6 and 15 need Xcode 27; GitHub macOS runners may lack it, so these are local/self-attested gates, with SDK packs (U7) covering Linux CI
-- **Unstable dependencies**: TypeScript 7 `unstable/sync` API and `node:sqlite` are pinned and tested per minor release
-- **Capacity**: Solo builder plus agents; phases kept fine-grained
+- **Tech stack**: TypeScript, Node >= 24.16, SQLite via `node:sqlite` with `better-sqlite3` kept working — ADR 8
+- **Upstream code**: reached only through an Atlas adapter with its own tests; version locked between Atlas releases; updated out of sequence only for a fix Atlas needs — PRD 9, answer 2
+- **Never pinned**: no fixed version dependency on gsd-core or Warden in either direction — PRD 3.4
+- **OKF is the documentation engine**: rules, decisions, the environment profile and business rules are Open Knowledge Format concepts — PRD 3.2, ADR 23
+- **Network**: allowed; canonical sources are fetched on the user's machine — PRD 3.5, ADR 3 amendment
+- **Apple terms**: fetch on the user's machine, store facts, IDs and links, quote briefly, never redistribute — PRD 8
+- **Mac-only work**: the precise Swift tier, local SDK extraction and Xcode MCP need a Mac with Xcode; servers get those facts from a Mac runner — PRD 10, ADR 33, 39
+- **Approval**: a person approves Atlas's own changes by default — PRD 3.7, ADR 37
+- **Enforcement default**: block and redirect, always, the same for solo and enterprise; hooks fail open when Atlas is down, with pre-commit and CI as the backstop — PRD 4.3, ADR 31
+- **Platforms**: macOS and Linux blocking in CI; Windows advisory in the alpha
+- **Privacy of the Apple validation app**: no code or results from it in this repository; only the outcome is reported
 
 ## Key Decisions
 
+Every decision below is a proposal until the Open GSD team accepts it. "Team direction" means the team's own answer in the 2026-12-21 interview, recorded in PRD section 14.1; the ADRs that carry it are still Proposed.
+
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Standalone sibling of gsd-graph, MIT | Extending gsd-graph would override its frozen decisions (K1, K4, K13) | — Pending |
-| Languages are data (manifest + WASM grammar + queries) | Bring-your-own language with no core change or release | — Pending |
-| Two-layer fact model: local facts by blob id, resolved edges by overlay + context | Same file can resolve differently per branch; sharing resolved edges would cite wrong code | — Pending |
-| One host per user and major version, repos as isolated tenants | Expensive runtime state once per machine; one bad repo doesn't take atlas down | — Pending |
-| "Beats grep" = fewer tokens consumed, not speed *(superseded 2026-10-22: the claim is cited exact facts at bounded cost; tokens reported, not a goal — see docs/eval/gate-redefinition-proposal.md §5a)* | User clarified the eval's intent; accuracy is a non-inferiority floor, token cost was the win | — Superseded 2026-10-22 |
-| Roadmap covers full 1.0 (M0-M6) | User chose full PRD scope for v1 | — Pending |
-| Single npm package for the MVP | Simplest; split into workspaces only if needed | — Pending |
-| Free-alternatives evaluation before the M2 eval | Gives the eval a baseline without gating build start | — Pending |
-| Walking skeleton first; ratify each ADR before the first phase that needs it (supersedes "ratify all 14 in Phase 1") | Research: M0 as written has no running slice; amend 5 ADR gaps when ratifying | — Pending |
-| TypeScript: 6.x adapter is the MVP, feature-detect 7.x subpaths at runtime, bundle typescript@6.0.3 fallback | TS 7.0 has no supported API; 7.1 will change it | — Pending |
-| Stateless Host, stdio shim is the default client path | MCP 2026-07-28 spec removed sessions; HTTP re-initialize bugs in Claude Code | — Pending |
-| Keep M0-M6 but split M4 into SDK facts, agent integration, dashboard/eval; default MCP profile about 6 tools | M4 too large for a solo builder; tool-list weight | — Pending |
-| Vertical-slice (MVP) project mode | Each phase delivers a runnable end-to-end capability | — Pending |
-| Swift reference app: pick an open-source app during M3 | PRD leaves it unnamed; defer the choice until needed | — Pending |
-| ADR open questions resolved in phase discuss | None blocks planning | — Pending |
+| Close v0.1 and start v0.2 from the rewritten PRD | The 0.1.0 product (gsd-graph sibling, no network, registered eval) no longer matches the PRD | — Pending (v0.1 archived in `milestones/`) |
+| Seven product modules behind published interfaces (ADR 30) | Each passed the deletion test; seams only where two adapters vary | — Proposed |
+| codegraph through Atlas's own adapter, locked between releases | "atlas should reach through own adapter" (answer 2) | — Team direction |
+| MemPalace beside Atlas over MCP, one palace per repository | "run it beside for now, we'll rebuild if it becomes a problem" (answer 3) | — Team direction |
+| Precise Swift tier on a Mac, parser-based elsewhere | Answer 4 | — Team direction |
+| Business rules in OKF | Answer 5 | — Team direction |
+| Block and redirect, always | Answer 7 | — Team direction |
+| Grilling owned by the planner when one is in use | Answer 9 | — Team direction |
+| Coordination, then review, then style fingerprint | Answer 10 | — Team direction |
+| Never ship a corpus | Answer 11 | — Team direction |
+| Exact SDK facts enforced at once; prose-interpreted rules need sign-off | Sign-off split (ADR 23 amendment, ADR 32) | — Proposed |
+| Continue phase numbering from v0.1 (v0.2 starts at Phase 4) | GSD default; v0.1 phase history stays addressable | — Pending |
 | Node floor 24.16.0 | `node:sqlite` on 24.15.0 truncates TEXT at an embedded NUL (verified) | Decided 2026-10-15 |
-| Windows postponed past the initial alpha (Decision 2, 2026-10-18) | Extensive Windows test problems on the sibling gsd-core and no local Windows box; hosted-runner Windows suite red for 14 files outside any plan | Decided 2026-10-18: Windows CI legs run but are non-blocking; Ubuntu and macOS blocking |
+| Windows postponed past the initial alpha | No local Windows box; known test problems on the sibling gsd-core | Decided 2026-10-18 |
 
 ## Evolution
 
@@ -115,4 +123,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-15 — claim reframe applied (cited exact facts at bounded cost); see docs/eval/atlas-vs-omnigraph.md*
+*Last updated: 2026-12-21 — milestone v0.2 started from the rewritten PRD and redesigned ADRs*

@@ -1,38 +1,37 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 03
-current_phase_name: TypeScript Module and MVP Eval
-status: executing
-stopped_at: Phase 3 context gathered
-last_updated: "2026-10-18T03:39:40.858Z"
-last_activity: 2026-10-17
-last_activity_desc: Phase 03 execution started
-state_head: 7516bdee7aab1302d2d1ccd5a3df778d72f1e999
+milestone: v0.2
+milestone_name: Guide, Map and Memory
+current_phase: 04
+current_phase_name: Resident Guide, Hook Path and Environment Profile
+status: planned
+stopped_at: Phase 4 planned (23 plans); plan 04-19 asks the team the open design questions first
+last_updated: "2026-12-21T19:30:00.000Z"
+last_activity: 2026-12-21
+last_activity_desc: Milestone v0.2 started from the rewritten PRD and redesigned ADRs
 progress:
-  total_phases: 9
-  completed_phases: 2
-  total_plans: 101
-  completed_plans: 66
-  percent: 22
+  total_phases: 10
+  completed_phases: 0
+  total_plans: 23
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-10-15)
+See: .planning/PROJECT.md (updated 2026-12-21)
 
-**Core value:** Agents get correct, cited, current answers about the code and the platform they are building against, instead of guessing from stale training data or sweeping the repo with grep.
-**Current focus:** Phase 03 — TypeScript Module and MVP Eval
+**Core value:** When an agent asks Atlas how to do something in this environment, the answer is the rule it must follow, with the facts and citations behind it, and Atlas holds the agent to it.
+**Current focus:** Milestone v0.2 Guide, Map and Memory
 
 ## Current Position
 
-Phase: 03 (TypeScript Module and MVP Eval) — EXECUTING
-Plan: 1 of 35
-Status: Executing Phase 03
-Last activity: 2026-10-17 — Phase 03 execution started
-
-Progress: [██░░░░░░░░] 22%
+Phase: 4 (Resident Guide, Hook Path and Environment Profile) — planned
+Plan: 0 of 23
+Status: Ready to execute (plan 04-19 asks the team its open questions first)
+Last activity: 2026-12-21 — Milestone v0.2 started; Phase 4 researched and planned
 
 ## Performance Metrics
 
