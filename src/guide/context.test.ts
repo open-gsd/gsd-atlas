@@ -70,6 +70,7 @@ test('a cut never splits a surrogate pair', () => {
   for (const pad of ['', 'a']) {
     const text = renderSessionContext({ ...base, outage: pad + '\u{1F600}'.repeat(10_000) });
     assert.ok(text.length <= CONTEXT_MAX_CHARS);
-    assert.equal(text.isWellFormed(), true);
+    // With the `u` flag a paired surrogate is one code point, so this finds only a half left on its own.
+    assert.doesNotMatch(text, /[\uD800-\uDFFF]/u);
   }
 });

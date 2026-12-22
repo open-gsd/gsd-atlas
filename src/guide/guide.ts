@@ -17,6 +17,10 @@ export interface GuideDeps {
   readonly clock: Clock;
   profileStatus(worktree: string): ProfileStatus;
   readonly backends: Partial<Record<Intent, AskBackend>>;
+  /** Brings the paths up to date as far as it can, then says whether their facts are still behind. */
+  staleness?(paths: readonly string[], worktree: string): Promise<'fresh' | 'stale'>;
+  /** The outage port: a note that Atlas was unreachable. The Guide never reads the outage log itself. */
+  outageNote?(): string | undefined;
 }
 
 export interface Guide {

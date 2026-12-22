@@ -28,3 +28,5 @@ export { createGuide } from './guide.ts';
 export type { AskBackend, Guide, GuideDeps } from './guide.ts';
 export { openLedger } from './ledger.ts';
 export type { Ledger, LedgerOptions } from './ledger.ts';
+export { CONTEXT_MAX_CHARS, renderSessionContext } from './context.ts';
+export type { SessionContext } from './context.ts';
