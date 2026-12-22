@@ -4,6 +4,8 @@
  * through this interface only. The conformance suite (`contract.ts`) is test code and is not exported.
  */
 export { SchemaTooNew, StoreClosed, UnknownWorktree, WriterBusy } from './errors.ts';
+export { createLease } from './lease.ts';
+export type { CreateLeaseOptions, Lease, LeaseInfo } from './lease.ts';
 export { decideStoreLocation, defaultCacheRoot, findExistingStore, isSyncedFolderPath, resolveStoreLocation } from './location.ts';
 export type { CacheReason, ResolveStoreLocationInput, StoreLocation, StoreLocationKind } from './location.ts';
 export { IDLE_MAINTENANCE } from './maintain.ts';
