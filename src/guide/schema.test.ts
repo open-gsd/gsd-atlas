@@ -10,7 +10,7 @@ import Ajv2020Module from 'ajv/dist/2020.js';
 import { runSchemaBuild } from '../../scripts/schema-lib.ts';
 import * as adapterSeam from '../host-client/index.ts';
 import { INTENTS as SEAM_INTENTS, eventId as seamEventId, verdictSchema as seamVerdictSchema } from '../host-client/index.ts';
-import { TOOL_NAMES } from '../query/tools.ts';
+import { TOOL_NAMES } from '../query/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
 import {
   ACTIONS,
