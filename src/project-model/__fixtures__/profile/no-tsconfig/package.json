@@ -1,0 +1,7 @@
+{
+  "name": "profile-no-tsconfig",
+  "private": true,
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

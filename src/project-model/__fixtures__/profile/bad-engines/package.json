@@ -1,0 +1,7 @@
+{
+  "name": "profile-bad-engines",
+  "private": true,
+  "engines": {
+    "node": "banana"
+  }
+}
