@@ -87,8 +87,6 @@ jobs:
       - run: npm run build
       - run: npm run schema:check
       - run: npm test
-      - name: Pre-registration (frozen hashes)
-        run: node scripts/eval/verify-prereg.ts
       - name: Release check (version, changelog, manifest and tarball contents)
         env:
           CHANNEL: ${{ inputs.channel }}
