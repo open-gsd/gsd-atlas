@@ -82,15 +82,19 @@ status: halted
 - The test runs the retired evaluation's probe against the real `skills/gsd-atlas/SKILL.md`.
 - `docs/eval/preregistration.md:217` records the hash of the old skill. The file at the base commit matched it, so this plan's rewrite is the cause.
 - Plan 04-01 removed the pre-registration step from CI. No Phase 4 plan changes or removes `scripts/cleanroom/`.
-- The agent changed neither the test nor the frozen record.
+### First decision, and what happened
 
-Choices for the Open GSD team:
+The Open GSD team chose to adjust the test: give it a temporary copy of the pre-registration without `stageB.skillSha256`, passed through `--prereg`, keeping every assertion and changing nothing else.
 
-1. **Recommended.** The team lets an executor give that test its own copy of the pre-registration without `stageB.skillSha256` (the probe takes `--prereg`). Every assertion in the test stays. Not yet tried.
-2. The team retires `scripts/cleanroom/` with the other evaluation tooling (D-07).
-3. The team lets an executor write the new hash into the frozen record. This rewrites what the evaluation registered and is not recommended.
+The agent made that change and ran `node --test scripts/cleanroom/cleanroom.test.ts scripts/skills.test.ts`: 72 pass, 1 fail. The probe rejects the copy with `stageB.skillSha256: Invalid input: expected string, received undefined`, because the parser requires the hash whenever `stageB` is present (`scripts/eval/prereg.ts:104`). The agent restored the test file. Nothing from this attempt is committed, and `npm test` was not run again because no tracked code changed.
 
-After the change, `npm test` must pass and `status` here becomes `complete`. GUIDE-15 is then ready to mark; REQUIREMENTS.md is unchanged for now.
+### Choices now
+
+1. **Recommended.** The test's temporary copy drops the whole `stageB` block and sets `"stage": "A"`. Still one file, and every assertion stays. A scratch check showed that `readPrereg` accepts such a record; the probe test itself has not been run with it. The probe then skips the hash check.
+2. The test passes its own copy of the pre-registration with `stageB.skillSha256` set to the hash of the current skill file, computed in the test. Still one file; `stage` stays `B`. Untried.
+3. `scripts/cleanroom/` is retired with the other evaluation tooling (D-07).
+
+After one of these, `npm test` must pass and `status` here becomes `complete`. GUIDE-15 is then ready to mark; REQUIREMENTS.md is unchanged for now.
 
 ## Performance
 
