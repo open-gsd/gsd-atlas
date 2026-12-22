@@ -60,9 +60,9 @@ A language module can declare a `precise.command`. It runs only after the user a
 
 ## Decision records
 
-The decision records under [docs/adr](../adr/README.md) are ratified, numbered and Accepted. A record changes only by a dated amendment section appended to it, or by a new record that supersedes it. The section [Ratification status](../adr/README.md#ratification-status) of that folder says when and how.
+The decision records under [docs/adr](../adr/README.md) are numbered and Proposed: each one is an open proposal under the Open GSD team's review. A record changes only by a dated amendment section appended to it, or by a new record that supersedes it. The section [Ratification status](../adr/README.md#ratification-status) of that folder says when and how.
 
-The diagnostics record is accepted, but its submission and automatic-intake parts are not built: [the user-controlled diagnostics record](../adr/15-user-controlled-diagnostics.md) and the design document [docs/DIAGNOSTICS.md](../DIAGNOSTICS.md) describe them, and they do not exist in this release.
+The diagnostics record is one of these proposals, and its submission and automatic-intake parts are not built: [the user-controlled diagnostics record](../adr/15-user-controlled-diagnostics.md) and the design document [docs/DIAGNOSTICS.md](../DIAGNOSTICS.md) describe them, and they do not exist in this release.
 
 ## Evaluation status
 

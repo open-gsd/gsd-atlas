@@ -458,7 +458,7 @@ test('skill catalog matches the skill files', () => {
 // ---------------------------------------------------------------- the alpha statements (plan 03-36)
 //
 // The limitations page and the README make claims to the public about the project's own state: what the alpha does and
-// does not do, which platforms it supports, whether the decision records are ratified, and what the registered evaluation
+// does not do, which platforms it supports, what status the decision records have, and what the registered evaluation
 // found. The cases below check those claims against the files that establish them.
 
 const LIMITATIONS = 'docs/reference/alpha-limitations.md';
@@ -567,7 +567,7 @@ test('no efficacy claim outside the eval status', () => {
   assert.deepEqual(problems, []);
 });
 
-test('decision records are numbered and accepted', () => {
+test('decision records are numbered and proposed', () => {
   const problems: string[] = [];
   // Every record in docs/adr is numbered (the pass at the MVP gate), so no page can call a record a draft.
   for (const name of readdirSync(path.join(root, 'docs', 'adr')).filter((each) => each !== 'README.md')) {
@@ -584,8 +584,11 @@ test('decision records are numbered and accepted', () => {
     }
     const text = read(file);
     const sentences = sentencesOf(withoutFences(text));
-    if (!sentences.some((sentence) => /decision records/i.test(sentence) && /\bratified\b/.test(sentence) && /\bnumbered\b/.test(sentence) && /\bAccepted\b/.test(sentence))) {
-      problems.push(`${file}: no sentence says that the decision records are ratified, numbered and Accepted`);
+    if (!sentences.some((sentence) => /decision records/i.test(sentence) && /\bnumbered\b/.test(sentence) && /\bProposed\b/.test(sentence))) {
+      problems.push(`${file}: no sentence says that the decision records are numbered and Proposed`);
+    }
+    for (const sentence of sentences) {
+      if (/\b(?:decision|diagnostics) records?\b/i.test(sentence) && /\b(?:accepted|ratified)\b/i.test(sentence)) problems.push(`${file}: a sentence calls a decision record accepted or ratified: ${sentence}`);
     }
     if (!text.includes(`](${link}`)) problems.push(`${file}: no link to ${link}`);
     for (const sentence of sentences) {
