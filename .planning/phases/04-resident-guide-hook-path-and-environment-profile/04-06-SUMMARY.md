@@ -15,12 +15,12 @@ provides:
 affects: [04-13, 04-14, 04-21]
 
 actuals:
-  tokens: 6400
+  tokens: 6700
   tasks: 2
-  commits: 4
-commits: 4
+  commits: 7
+commits: 7
 plan_head_before: ff9b2601a18a77ad3c472d81985fafec103d1bc5
-plan_head_after: c1724890fe1ef1e6cdf0b1536f0bbd0458504e7c
+plan_head_after: aa705dad7b9ac30ba779d7c11d990441439eb383
 
 tech-stack:
   added: []
@@ -34,11 +34,13 @@ key-files:
     - skills/gsd-atlas-module-author/SKILL.md
     - scripts/skills.test.ts
     - docs/how-to/install-the-skills.md
+    - scripts/cleanroom/cleanroom.test.ts
 
 key-decisions:
   - "The router skill keeps the guidance on reading code_* answers, which the existing tests require and Q1 = aliases keeps valid"
+  - "The Open GSD team chose to adjust the one retired-evaluation test: it reads a temporary copy of the record with no skill hash; the frozen record is unchanged"
 
-requirements-completed: []
+requirements-completed: [GUIDE-15]
 
 coverage:
   - id: D1
@@ -62,51 +64,32 @@ coverage:
     verification:
       - kind: other
         ref: "npm test"
-        status: fail
-    human_judgment: true
-    rationale: "One retired-evaluation test pins the old skill hash; the Open GSD team has to choose how to change that."
+        status: pass
+    human_judgment: false
 
-duration: 11min
+duration: 25min
 completed: 2026-12-22
-status: halted
+status: complete
 ---
 
 # Phase 4 Plan 06: Ask-then-follow skills Summary
 
-**Both skills now hold process only and the skill tests enforce it. The plan is halted because `npm test` has one failure that needs a team decision.**
-
-## Halted on one decision
-
-`scripts/cleanroom/cleanroom.test.ts:1109` (`probe atlas arm adds the plugin, the settings, the Skill tool and the atlas tools`) fails with `the skill file ... does not match the registered Stage B hash`.
-
-- The test runs the retired evaluation's probe against the real `skills/gsd-atlas/SKILL.md`.
-- `docs/eval/preregistration.md:217` records the hash of the old skill. The file at the base commit matched it, so this plan's rewrite is the cause.
-- Plan 04-01 removed the pre-registration step from CI. No Phase 4 plan changes or removes `scripts/cleanroom/`.
-### First decision, and what happened
-
-The Open GSD team chose to adjust the test: give it a temporary copy of the pre-registration without `stageB.skillSha256`, passed through `--prereg`, keeping every assertion and changing nothing else.
-
-The agent made that change and ran `node --test scripts/cleanroom/cleanroom.test.ts scripts/skills.test.ts`: 72 pass, 1 fail. The probe rejects the copy with `stageB.skillSha256: Invalid input: expected string, received undefined`, because the parser requires the hash whenever `stageB` is present (`scripts/eval/prereg.ts:104`). The agent restored the test file. Nothing from this attempt is committed, and `npm test` was not run again because no tracked code changed.
-
-### Choices now
-
-1. **Recommended.** The test's temporary copy drops the whole `stageB` block and sets `"stage": "A"`. Still one file, and every assertion stays. A scratch check showed that `readPrereg` accepts such a record; the probe test itself has not been run with it. The probe then skips the hash check.
-2. The test passes its own copy of the pre-registration with `stageB.skillSha256` set to the hash of the current skill file, computed in the test. Still one file; `stage` stays `B`. Untried.
-3. `scripts/cleanroom/` is retired with the other evaluation tooling (D-07).
-
-After one of these, `npm test` must pass and `status` here becomes `complete`. GUIDE-15 is then ready to mark; REQUIREMENTS.md is unchanged for now.
+**Both skills now hold process only, the skill tests enforce it, and the full suite is green.**
 
 ## Performance
 
-- **Duration:** about 11 min
+- **Duration:** about 25 min, including two stops for a decision
 - **Completed:** 2026-12-22
-- **Tasks:** 2 implemented
-- **Files modified:** 4
+- **Tasks:** 2
+- **Files modified:** 5
 
 ## Task Commits
 
 1. **Task 1: router skill** - `937443c` (test), `19d4ad2` (docs)
 2. **Task 2: module-author skill** - `c39d089` (test), `c172489` (docs)
+3. **Retired-evaluation test, by team decision** - `aa705da` (test)
+
+The other two commits counted above record this plan's two halted states (`26501b6`, `0cd8305`).
 
 ## TDD evidence
 
@@ -117,11 +100,25 @@ After one of these, `npm test` must pass and `status` here becomes `complete`. G
 
 Tracer gate: `node --test scripts/skills.test.ts` passed again after the Task 1 commit.
 
+## The retired-evaluation test
+
+After Task 2, `npm test` had one failure: `probe atlas arm adds the plugin, the settings, the Skill tool and the atlas tools` in `scripts/cleanroom/cleanroom.test.ts`. The probe refused the skill file because it no longer matched the hash that `docs/eval/preregistration.md` records. The file at the base commit matched it, so this plan's rewrite was the cause. Plan 04-01 had already removed the pre-registration step from CI, and no Phase 4 plan changes `scripts/cleanroom/`.
+
+**Decision (Open GSD team):** change only that test. It reads a temporary copy of the record with no skill hash, keeps every assertion, and the frozen record stays as it is.
+
+- **Attempt 1:** the copy dropped only `stageB.skillSha256`. The probe rejected it with `stageB.skillSha256: Invalid input: expected string, received undefined`, because the parser requires the hash whenever `stageB` is present (`scripts/eval/prereg.ts:104`). 72 pass, 1 fail. The test file was restored and nothing was committed.
+- **Attempt 2:** the copy drops the whole `stageB` block and sets `"stage": "A"`. 73 pass, 0 fail.
+
+With this change the probe test no longer compares the shipped skill with the registered hash. No assertion changed.
+
 ## Verification
 
-- `node --test scripts/skills.test.ts`: 15 pass, 0 fail.
-- `node --test scripts/skills.test.ts scripts/docs-reference.test.ts` (Task 1): 43 pass, 0 fail.
-- `npm test`: exit 1, 5244 tests, 5240 pass, 1 fail (above), 3 skipped.
+- `node --test scripts/cleanroom/cleanroom.test.ts scripts/skills.test.ts`: 73 pass, 0 fail.
+- `npm test`, first run after the test change: exit 1, 5244 tests, 5239 pass, 2 fail, 3 skipped. The static checks ran alongside it.
+  - `scripts/adr-e2e.test.ts`, the citation-handle `explain` case: the CLI and MCP answers differed, one marked `reconciling`.
+  - `scripts/eval/claude-session.test.ts`, the timeout case: the init event was not kept.
+- Each of those two files run once more on its own: 11 pass and 52 pass, 0 fail.
+- `npm test`, second run, alone: exit 0, 5244 tests, 5241 pass, 0 fail, 3 skipped.
 - `npm run lint`, `npm run typecheck`, `npm run schema:check`: exit 0.
 
 ## Deviations from Plan
@@ -132,7 +129,18 @@ Tracer gate: `node --test scripts/skills.test.ts` passed again after the Task 1 
 - **Fix:** Updated that one table row.
 - **Committed in:** `19d4ad2`
 
-**Total deviations:** 1 auto-fixed. **Impact:** one table row.
+**2. [Team decision] One retired-evaluation test adjusted**
+- **Found during:** Task 2
+- **Issue:** The plan rewrites a skill whose hash the retired evaluation pins, and did not list the test that reads it.
+- **Fix:** As described above.
+- **Files modified:** scripts/cleanroom/cleanroom.test.ts
+- **Committed in:** `aa705da`
+
+**Total deviations:** 2 (1 auto-fixed, 1 by team decision). **Impact:** one table row and one test's input.
+
+## Issues Encountered
+
+The two failures in the first run after the test change did not repeat. Both cases depend on timing. An earlier plan in this phase recorded the same timeout case failing once.
 
 ## Notes for later plans
 
@@ -151,4 +159,4 @@ None.
 
 ## Self-Check: PASSED
 
-The four modified files exist, the four task commits are ancestors of HEAD, and the failing suite run is reported above.
+The five modified files exist, the five task and test commits are ancestors of HEAD, and the final suite run passed.
