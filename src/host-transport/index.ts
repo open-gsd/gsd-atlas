@@ -19,5 +19,5 @@ export { hostPaths } from './paths.ts';
 export type { HostPaths, HostPathsInput } from './paths.ts';
 export { serveHostSocket } from './server.ts';
 export type { HostSocketServer, ServeHostSocketOptions, TransportOrigin } from './server.ts';
-export { ensureTokens, readToken, tokensEqual } from './tokens.ts';
+export { ensureTokens, readToken, rotateHookToken, tokensEqual } from './tokens.ts';
 export type { RandomSource } from './tokens.ts';

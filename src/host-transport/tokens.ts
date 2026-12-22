@@ -51,6 +51,12 @@ export function ensureTokens(paths: HostPaths, random: RandomSource = randomByte
   }
 }
 
+/** Replace the hook token and return the new one. The client token is not touched. */
+export function rotateHookToken(paths: HostPaths, random: RandomSource = randomBytes): string {
+  ensurePrivateDir(paths.dir);
+  return writeToken(paths.hookToken, random);
+}
+
 /** The token in `file`, or undefined when the file is missing, unreadable or not a token. */
 export function readToken(file: string): string | undefined {
   try {

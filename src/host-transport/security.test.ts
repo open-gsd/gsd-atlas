@@ -29,6 +29,15 @@ interface Host {
   readonly server: Awaited<ReturnType<typeof serveHostSocket>>;
 }
 
+/** A promise and the function that settles it. */
+function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 async function withPaths(run: (paths: HostPaths) => Promise<void>): Promise<void> {
   const tmp = makeTempDir();
   try {
@@ -266,9 +275,9 @@ describe('host files', { skip }, () => {
 
 describe('host socket: drain', { skip }, () => {
   it('finishes the request in flight, refuses new connections and calls onDrain once', async () => {
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<Envelope>();
-    const drained = Promise.withResolvers<void>();
+    const started = deferred<undefined>();
+    const release = deferred<Envelope>();
+    const drained = deferred<undefined>();
     let drains = 0;
     await withServer(
       async ({ paths, send, server }) => {
@@ -298,21 +307,21 @@ describe('host socket: drain', { skip }, () => {
       },
       {
         handle: async () => {
-          started.resolve();
+          started.resolve(undefined);
           return release.promise;
         },
         onDrain: () => {
           drains += 1;
-          drained.resolve();
+          drained.resolve(undefined);
         },
       },
     );
   });
 
   it('waits for a handler whose client has gone', async () => {
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<Envelope>();
-    const drained = Promise.withResolvers<void>();
+    const started = deferred<undefined>();
+    const release = deferred<Envelope>();
+    const drained = deferred<undefined>();
     let finished = false;
     await withServer(
       async ({ paths, send }) => {
@@ -341,10 +350,10 @@ describe('host socket: drain', { skip }, () => {
       },
       {
         handle: async () => {
-          started.resolve();
+          started.resolve(undefined);
           return release.promise;
         },
-        onDrain: () => drained.resolve(),
+        onDrain: () => drained.resolve(undefined),
       },
     );
   });
