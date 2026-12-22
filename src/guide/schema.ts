@@ -1,0 +1,101 @@
+/**
+ * The Guide's two inputs, defined once: a question (`ask`) and an event (`tell`) (ADR 31 decisions 1, 2, 11 and 13,
+ * Proposed). The MCP tool names and CLI subcommands are generated from these lists, and the published copy is
+ * schemas/gsd-atlas-guide.schema.json, written by `npm run schema:build`.
+ *
+ * Both inputs come from agent hosts and are untrusted, so the objects are strict: an unknown key is refused.
+ * Constraints use built-in Zod checks only, because refinement callbacks do not reach the generated JSON Schema.
+ */
+import { z } from 'zod';
+
+export const INTENTS = ['how', 'impact', 'history', 'check', 'plan', 'review'] as const;
+export type Intent = (typeof INTENTS)[number];
+
+/** One MCP tool per intent; the prefix lets a tool search for "atlas" find them. */
+export const INTENT_TOOL_NAMES = INTENTS.map((intent) => `atlas_${intent}` as const);
+export const TELL_TOOL_NAME = 'atlas_tell';
+
+/** What an agent does before or after which the Guide is told. */
+export const ACTIONS = ['edit', 'write', 'search', 'command', 'commit', 'push', 'pull_request'] as const;
+export type Action = (typeof ACTIONS)[number];
+
+export const EVENT_KINDS = [
+  'session_start',
+  'session_end',
+  'before_compaction',
+  'stop',
+  'before_action',
+  'after_action',
+  'grilling_answer',
+  'decision',
+  'external_event',
+] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
+export const GUIDE_SCHEMA_ID = 'https://open-gsd.dev/gsd-atlas/guide.schema.json';
+export const GUIDE_SCHEMA_VERSION = 1;
+
+const text = z.string().min(1);
+
+/** Who is calling, from where (ADR 31 decision 1). */
+const sessionSchema = z.strictObject({
+  surface: text,
+  session_id: text,
+  agent_id: text.optional(),
+  caller: z.enum(['agent', 'person']),
+  worktree: text,
+});
+
+export const askRequestSchema = z.strictObject({
+  intent: z.enum(INTENTS),
+  question: z.string().optional(),
+  paths: z.array(text).optional(),
+  symbols: z.array(text).optional(),
+  budget_tokens: z.int().positive().optional(),
+  cursor: text.optional(),
+  worktree: text.optional(),
+  /** Names the session that gets the "consulted" mark (ADR 31 decision 2). */
+  session: sessionSchema.optional(),
+});
+
+const eventFields = {
+  /** Events are idempotent by id (ADR 31 decision 13). */
+  id: text,
+  paths: z.array(text).optional(),
+  proposed_content: z.string().optional(),
+  session: sessionSchema,
+  payload: z.record(z.string(), z.unknown()).optional(),
+};
+
+const kind = z.enum(EVENT_KINDS);
+const actionKinds = ['before_action', 'after_action'] as const;
+
+/** Before and after an action, the action is required; for every other kind it is optional. */
+export const tellEventSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ ...eventFields, kind: kind.extract(actionKinds), action: z.enum(ACTIONS) }),
+  z.strictObject({ ...eventFields, kind: kind.exclude(actionKinds), action: z.enum(ACTIONS).optional() }),
+]);
+
+export type Session = z.infer<typeof sessionSchema>;
+export type AskRequest = z.infer<typeof askRequestSchema>;
+export type TellEvent = z.infer<typeof tellEventSchema>;
+
+/**
+ * The published JSON Schema (draft 2020-12): a document is a question or an event, each also reachable under `$defs`.
+ * `scripts/schema-build.ts` serialises this object; never hand-edit the generated file.
+ */
+export function guideJsonSchema(): Record<string, unknown> {
+  const definition = (schema: z.ZodType): Record<string, unknown> => {
+    const generated: Record<string, unknown> = z.toJSONSchema(schema, { target: 'draft-2020-12', io: 'input' });
+    delete generated.$schema;
+    return generated;
+  };
+  return {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    $id: GUIDE_SCHEMA_ID,
+    title: 'Guide questions and events',
+    $comment: `schema version ${String(GUIDE_SCHEMA_VERSION)}`,
+    $defs: { ask_request: definition(askRequestSchema), tell_event: definition(tellEventSchema) },
+    anyOf: [{ $ref: '#/$defs/ask_request' }, { $ref: '#/$defs/tell_event' }],
+  };
+}

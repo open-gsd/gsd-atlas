@@ -40,3 +40,31 @@ export type {
 export { ERROR_SCHEMA, TOOLS, TOOL_NAMES, buildRequest } from '../query/index.ts';
 export type { ToolDefinition, ToolName } from '../query/index.ts';
 export type { ModuleEntry, ModuleSource, Roots, ShadowedCopy, TierStatus } from '../lang/index.ts';
+// The Guide contract. Adapters see the Guide only through this seam, never src/guide directly (ADR 30).
+export {
+  ACTIONS,
+  EVENT_KINDS,
+  GUIDE_SCHEMA_ID,
+  INTENTS,
+  INTENT_TOOL_NAMES,
+  TELL_TOOL_NAME,
+  VERDICT_SCHEMA_ID,
+  askRequestSchema,
+  eventId,
+  tellEventSchema,
+  verdictSchema,
+} from '../guide/index.ts';
+export type {
+  Action,
+  ApprovedWay,
+  AskRequest,
+  CitedFact,
+  EventIdParts,
+  EventKind,
+  Intent,
+  ProfileStatus,
+  RuleRef,
+  Session,
+  TellEvent,
+  Verdict,
+} from '../guide/index.ts';
