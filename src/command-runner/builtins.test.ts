@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { compilerWorkerShape, matchShape } from './builtins.ts';
+import { compilerWorkerShape, HOST_LAUNCHER_ID, hostLauncherShape, matchShape } from './builtins.ts';
 import { createRealRunner, createRecordingRunner, decide } from './index.ts';
 import type { CommandSpec } from './index.ts';
 import type { BuiltinShape } from './spec.ts';
@@ -238,5 +238,53 @@ describe('decide with the compiler worker shape', () => {
     assert.equal(decide(good(), CTX, undefined, [other]).allowed, false);
     assert.equal(decide(good(), CTX, undefined, SHAPES).allowed, true);
     assert.equal(decide(good(), CTX, undefined, undefined).allowed, false);
+  });
+});
+
+const HOST_ENTRY = path.join(import.meta.dirname, 'no-such-host-entry.mjs');
+
+describe('hostLauncherShape (the resident host launcher built-in)', () => {
+  const shape = hostLauncherShape({ nodePath: process.execPath, entryPath: HOST_ENTRY });
+  const exact: CommandSpec = { executable: process.execPath, args: [HOST_ENTRY, 'serve'], builtinId: HOST_LAUNCHER_ID };
+
+  it('has the id gsd-atlas-host, the entry path and serve as literals, and no environment key', () => {
+    assert.equal(HOST_LAUNCHER_ID, 'gsd-atlas-host');
+    assert.deepEqual(shape, {
+      id: 'gsd-atlas-host',
+      executable: process.execPath,
+      args: [{ literal: HOST_ENTRY }, { literal: 'serve' }],
+      env: {},
+    });
+  });
+
+  it('refuses an empty node path, and an entry path that is relative or empty', () => {
+    assert.throws(() => hostLauncherShape({ nodePath: '', entryPath: HOST_ENTRY }), TypeError);
+    for (const entryPath of ['', 'host.mjs', './host.mjs', '../host.mjs']) {
+      assert.throws(() => hostLauncherShape({ nodePath: process.execPath, entryPath }), TypeError, entryPath);
+    }
+  });
+
+  it('host launcher refuses any other shape', () => {
+    assert.equal(matchShape(shape, exact), true);
+    const others: Record<string, Partial<CommandSpec>> = {
+      'an extra argument': { args: [HOST_ENTRY, 'serve', '--inspect'] },
+      'a flag before the entry': { args: ['--inspect', HOST_ENTRY, 'serve'] },
+      'a missing serve': { args: [HOST_ENTRY] },
+      'another verb': { args: [HOST_ENTRY, 'stop'] },
+      'a relative entry path': { args: [path.relative(process.cwd(), HOST_ENTRY), 'serve'] },
+      'another entry path': { args: [`${HOST_ENTRY}x`, 'serve'] },
+      'another node path': { executable: path.join(path.dirname(process.execPath), 'other-node') },
+      'the bare name node': { executable: 'node' },
+      'no builtin id': { builtinId: undefined },
+      'an environment key': { env: { NODE_OPTIONS: '--no-warnings' } },
+    };
+    for (const [name, change] of Object.entries(others)) {
+      assert.equal(matchShape(shape, { ...exact, ...change }), false, name);
+    }
+  });
+
+  it('is not one of the built-ins run() allows unless the composition root injects it', () => {
+    const decision = decide(exact, CTX);
+    assert.equal(decision.allowed, false);
   });
 });

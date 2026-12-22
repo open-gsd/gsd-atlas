@@ -21,14 +21,14 @@ export type {
 } from './spec.ts';
 export { COMMAND_CODES, DEFAULT_MAX_STDERR_BYTES, DEFAULT_MAX_STDOUT_BYTES } from './spec.ts';
 export { allowAll, decide } from './decide.ts';
-export { COMPILER_WORKER_ID, compilerWorkerShape, matchShape } from './builtins.ts';
-export type { CompilerWorkerShapeOptions } from './builtins.ts';
+export { COMPILER_WORKER_ID, compilerWorkerShape, HOST_LAUNCHER_ID, hostLauncherShape, matchShape } from './builtins.ts';
+export type { CompilerWorkerShapeOptions, HostLauncherShapeOptions } from './builtins.ts';
 export { createAsyncQueue } from './async-queue.ts';
 export type { AsyncQueue } from './async-queue.ts';
 export { canonicalCommand, commandHash } from './hash.ts';
 export type { HashableCommand } from './hash.ts';
-export { createRealRunner } from './real.ts';
-export type { RealRunnerOptions } from './real.ts';
+export { createRealRunner, launchDetached } from './real.ts';
+export type { DetachedChild, DetachedSpawn, LaunchOptions, LaunchResult, RealRunnerOptions } from './real.ts';
 export { createRecordingRunner } from './fake.ts';
 export type { RecordedSpec, RecordedStdin, RecordingRunner, RecordingRunnerOptions, ScriptedResult } from './fake.ts';
 export { defaultRunnable, resolveExecutable } from './exec-resolve.ts';
