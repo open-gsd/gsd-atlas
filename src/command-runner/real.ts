@@ -11,7 +11,7 @@
  * keeps running (`output_cap_exceeded`, warning).
  */
 import { spawn } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import { diagnostic } from '../facts/index.ts';
 import type { Diagnostic } from '../facts/index.ts';
@@ -69,6 +69,28 @@ export const DEFAULT_RUN_TIMEOUT_MS = 60000;
 
 /** After a kill, how long to wait for the child's pipes to close before abandoning them (a grandchild may hold them open). */
 const PIPE_GRACE_MS = 1000;
+
+export interface DetachedChild {
+  readonly pid?: number | undefined;
+  once(event: 'spawn', listener: () => void): unknown;
+  once(event: 'error', listener: (error: Error) => void): unknown;
+  unref(): void;
+}
+
+export type DetachedSpawn = (command: string, args: readonly string[], options: SpawnOptions) => DetachedChild;
+
+export interface LaunchOptions {
+  readonly spawn?: DetachedSpawn;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+export interface LaunchResult extends CommandResult {
+  readonly pid?: number;
+}
+
+export function launchDetached(launcher: BuiltinShape, _options: LaunchOptions = {}): Promise<LaunchResult> {
+  return Promise.resolve(deniedResult(diagnostic(COMMAND_CODES.denied, 'error', 'not implemented', launcher.executable)));
+}
 
 /** An async queue of byte chunks that backs `CommandStream.stdout`. */
 class ByteQueue implements AsyncIterable<Uint8Array> {

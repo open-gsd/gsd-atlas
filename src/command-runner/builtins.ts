@@ -78,3 +78,14 @@ export function compilerWorkerShape(options: CompilerWorkerShapeOptions): Builti
     env: { GSD_ATLAS_WORKER: '^1$' },
   };
 }
+
+export const HOST_LAUNCHER_ID = 'gsd-atlas-host';
+
+export interface HostLauncherShapeOptions {
+  readonly nodePath: string;
+  readonly entryPath: string;
+}
+
+export function hostLauncherShape(options: HostLauncherShapeOptions): BuiltinShape {
+  return { id: HOST_LAUNCHER_ID, executable: options.nodePath, args: [], env: {} };
+}

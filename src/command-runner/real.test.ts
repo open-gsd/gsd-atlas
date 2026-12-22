@@ -9,9 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { makeTempDir } from '../test-kit/index.ts';
-import { compilerWorkerShape } from './builtins.ts';
-import { allowAll, createAsyncQueue, createRealRunner } from './index.ts';
-import type { BuiltinShape, CommandSpec } from './index.ts';
+import { compilerWorkerShape, hostLauncherShape } from './builtins.ts';
+import { allowAll, createAsyncQueue, createRealRunner, launchDetached } from './index.ts';
+import type { BuiltinShape, CommandSpec, DetachedSpawn } from './index.ts';
 import { bufferedStdoutBytes, DEFAULT_RUN_TIMEOUT_MS } from './real.ts';
 
 const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
@@ -539,6 +539,195 @@ describe('long-lived behavior of a worker through the runner (plan 03-19, Pitfal
       assert.equal(await goneWithin(pid, 15_000), true, 'the worker exited when its stdin closed');
     } finally {
       if (alive(pid)) process.kill(pid, 'SIGKILL');
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The host launcher built-in (plan 04-22): the one way to start a detached process. The stand-in for the host entry
+// is written at run time. Every process started here is killed in a `finally` and checked to be gone; the stand-in
+// also ends itself after a minute, so a test runner that dies leaves nothing behind for long.
+// ---------------------------------------------------------------------------------------------------------------
+
+interface HostRecord {
+  readonly pid: number;
+  readonly argv: readonly string[];
+  readonly cwd: string;
+}
+
+const STUB_HOST = [
+  "import fs from 'node:fs';",
+  "const out = process.argv[1] + '.record';",
+  "fs.writeFileSync(out + '.tmp', JSON.stringify({ pid: process.pid, argv: process.argv.slice(1), cwd: process.cwd() }));",
+  "fs.renameSync(out + '.tmp', out);",
+  'setTimeout(() => process.exit(1), 60_000);',
+].join('\n');
+
+function writeStubHost(dir: string): string {
+  const entryPath = path.join(dir, 'atlas-test-host-entry.mjs');
+  fs.writeFileSync(entryPath, STUB_HOST);
+  return entryPath;
+}
+
+async function readRecord(entryPath: string, withinMs = 10_000): Promise<HostRecord> {
+  const deadline = Date.now() + withinMs;
+  while (!fs.existsSync(`${entryPath}.record`)) {
+    if (Date.now() > deadline) assert.fail('the detached child never wrote its record');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return JSON.parse(fs.readFileSync(`${entryPath}.record`, 'utf8')) as HostRecord;
+}
+
+/** Kills a process this file started and requires it to be gone. */
+async function end(pid: number | undefined): Promise<void> {
+  if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return;
+  if (alive(pid)) process.kill(pid, 'SIGKILL');
+  assert.equal(await goneWithin(pid, 5000), true, `process ${String(pid)} is left behind`);
+}
+
+/** Ends the pid the launcher reported and the pid the child recorded (the same process, unless the launcher is wrong). */
+async function endHost(entryPath: string, pid: number | undefined): Promise<void> {
+  await end(pid);
+  if (fs.existsSync(`${entryPath}.record`)) await end((JSON.parse(fs.readFileSync(`${entryPath}.record`, 'utf8')) as HostRecord).pid);
+}
+
+/** A spawn stand-in that records what it was asked to start and starts nothing. */
+function recordingSpawn(): { spawn: DetachedSpawn; calls: Array<Parameters<DetachedSpawn>>; unrefs: () => number } {
+  const calls: Array<Parameters<DetachedSpawn>> = [];
+  let unrefs = 0;
+  const spawn: DetachedSpawn = (...call) => {
+    calls.push(call);
+    return {
+      pid: 4242,
+      once(event: 'spawn' | 'error', listener: (error: Error) => void) {
+        if (event === 'spawn') setImmediate(listener as () => void);
+      },
+      unref() {
+        unrefs += 1;
+      },
+    };
+  };
+  return { spawn, calls, unrefs: () => unrefs };
+}
+
+describe('the host launcher built-in (plan 04-22)', () => {
+  it('host launcher starts a detached child', { timeout: 30_000 }, async () => {
+    const tmp = makeTempDir();
+    const entryPath = writeStubHost(tmp.path);
+    let pid: number | undefined;
+    try {
+      const result = await launchDetached(hostLauncherShape({ nodePath: process.execPath, entryPath }));
+      pid = result.pid;
+      assert.equal(result.ok, true, result.diagnostics.map((d) => d.message).join('; '));
+      assert.ok(pid !== undefined && Number.isInteger(pid) && pid > 0, 'a pid is returned');
+      const record = await readRecord(entryPath);
+      assert.equal(record.pid, pid);
+      assert.deepEqual(record.argv, [entryPath, 'serve']);
+      assert.equal(record.cwd, fs.realpathSync(tmp.path), 'the host does not keep the caller directory as its own');
+      assert.equal(alive(pid), true, 'the child stays alive until signalled');
+      // A process group with the child's pid as its id exists only when the child leads it (POSIX).
+      if (process.platform !== 'win32') assert.equal(alive(-pid), true, 'the child leads its own process group');
+    } finally {
+      await endHost(entryPath, pid);
+      tmp.cleanup();
+    }
+  });
+
+  it('the launching process exits on its own and the host outlives it (Assumption A7)', { timeout: 60_000 }, async () => {
+    const tmp = makeTempDir();
+    const entryPath = writeStubHost(tmp.path);
+    let pid: number | undefined;
+    try {
+      const parentScript = [
+        'const [indexUrl, entryPath] = process.argv.slice(1);',
+        'const { hostLauncherShape, launchDetached } = await import(indexUrl);',
+        'const result = await launchDetached(hostLauncherShape({ nodePath: process.execPath, entryPath }));',
+        "process.stdout.write('PID ' + String(result.pid) + '\\n');",
+      ].join('\n');
+      const parent = await runner.run({
+        executable: process.execPath,
+        args: ['--input-type=module', '-e', parentScript, new URL('./index.ts', import.meta.url).href, entryPath],
+        timeoutMs: 20_000,
+      });
+      pid = pidOf(text(parent.stdout));
+      assert.equal(parent.timedOut, false, 'the launching process was not held open by the child');
+      assert.equal(parent.exitCode, 0, text(parent.stderr));
+      assert.ok(Number.isInteger(pid) && pid > 0, `the launcher reported a pid: ${text(parent.stdout)}`);
+      assert.equal((await readRecord(entryPath)).pid, pid);
+      assert.equal(alive(pid), true, 'the host is still running after its launcher exited');
+    } finally {
+      await endHost(entryPath, pid);
+      tmp.cleanup();
+    }
+  });
+
+  it('spawns detached with no pipes and no shell, unrefs, and drops the variables that load other code', async () => {
+    const fake = recordingSpawn();
+    const entryPath = path.join(import.meta.dirname, 'host-entry.mjs');
+    const env = {
+      HOME: '/home/someone',
+      PATH: '/usr/bin',
+      XDG_CACHE_HOME: '/home/someone/.cache',
+      NODE_OPTIONS: '--require /tmp/evil.js',
+      NODE_PATH: '/tmp/evil',
+      LD_PRELOAD: '/tmp/evil.so',
+      DYLD_INSERT_LIBRARIES: '/tmp/evil.dylib',
+      SECRET_TOKEN: 'hunter2',
+    };
+    const result = await launchDetached(hostLauncherShape({ nodePath: process.execPath, entryPath }), { spawn: fake.spawn, env });
+    assert.equal(result.ok, true);
+    assert.equal(result.pid, 4242);
+    assert.equal(fake.unrefs(), 1);
+    assert.equal(fake.calls.length, 1);
+    const [command, args, options] = fake.calls[0]!;
+    assert.equal(command, process.execPath);
+    assert.deepEqual(args, [entryPath, 'serve']);
+    assert.equal(options.detached, true);
+    assert.equal(options.stdio, 'ignore');
+    assert.equal(options.shell, false);
+    assert.equal(options.windowsHide, true);
+    assert.equal(options.cwd, import.meta.dirname);
+    assert.deepEqual(options.env, { HOME: '/home/someone', PATH: '/usr/bin', XDG_CACHE_HOME: '/home/someone/.cache' });
+  });
+
+  it('refuses every other spec as not allowed and starts nothing', async () => {
+    const entryPath = path.join(import.meta.dirname, 'host-entry.mjs');
+    const good = hostLauncherShape({ nodePath: process.execPath, entryPath });
+    const literal = (value: string) => ({ literal: value });
+    const others: Record<string, BuiltinShape> = {
+      'an extra argument': { ...good, args: [...good.args, literal('--inspect')] },
+      'a flag before the entry': { ...good, args: [literal('--inspect'), ...good.args] },
+      'a missing serve': { ...good, args: [literal(entryPath)] },
+      'another verb': { ...good, args: [literal(entryPath), literal('stop')] },
+      'no argument': { ...good, args: [] },
+      'a relative entry path': { ...good, args: [literal('host-entry.mjs'), literal('serve')] },
+      'a pattern for the entry': { ...good, args: [{ pattern: '.*' }, literal('serve')] },
+      'another node path': { ...good, executable: path.join(path.dirname(process.execPath), 'other-node') },
+      'another program': { ...good, executable: '/bin/sh', args: [literal('-c'), literal('id')] },
+      'another id': { ...good, id: 'typescript-resolver' },
+      'an environment key': { ...good, env: { NODE_OPTIONS: '.*' } },
+    };
+    for (const [name, launcher] of Object.entries(others)) {
+      const fake = recordingSpawn();
+      const result = await launchDetached(launcher, { spawn: fake.spawn });
+      assert.equal(result.ok, false, name);
+      assert.equal(result.denied?.code, 'command_denied', name);
+      assert.equal(result.pid, undefined, name);
+      assert.equal(fake.calls.length, 0, name);
+    }
+  });
+
+  it('a launch that cannot start is a spawn_failed result, not a throw', async () => {
+    const tmp = makeTempDir();
+    try {
+      // The directory the host would run in does not exist, so the operating system refuses the start.
+      const entryPath = path.join(tmp.path, 'nope', 'host-entry.mjs');
+      const result = await launchDetached(hostLauncherShape({ nodePath: process.execPath, entryPath }));
+      assert.equal(result.ok, false);
+      assert.equal(result.spawnError?.code, 'spawn_failed');
+      assert.equal(result.pid, undefined);
+    } finally {
+      tmp.cleanup();
     }
   });
 });
