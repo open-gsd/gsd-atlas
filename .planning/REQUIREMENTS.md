@@ -67,7 +67,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **GUIDE-01**: An agent can ask Atlas over MCP through one named tool per Guide intent (`how`, `impact`, `history`, `check`, `plan`, `review`), generated from one published schema, and the CLI returns identical JSON for the same request. [ADR 31 d1, d11; ADR 13 amendment]
 - [ ] **GUIDE-02**: An `ask` answer states the applicable rules as requirements, with the approved way first, the facts and citations, the tier that answered, the watermark and `degraded`, cut to a token budget (default 2,000) with a cursor for the rest, and repository-derived text fenced as untrusted. [PRD 4.3; ADR 31 d10, d12]
 - [ ] **GUIDE-03**: `ask` writes nothing durable (only a disposable consulted mark in the session); memory, decisions, answers and checklists change only through `tell`. [ADR 31 d2]
-- [ ] **GUIDE-04**: `tell` accepts session start and end, stop, before and after an action (edit, write, search, command, commit, push, pull request), a grilling answer, a decision and an external event, is idempotent by event id, and returns `proceed`, `redirect` or `escalate`, typed so that `redirect` and `escalate` cannot be built without the rule, the approved way and the facts. [ADR 31 d1, d3, d13]
+- [x] **GUIDE-04**: `tell` accepts session start and end, stop, before and after an action (edit, write, search, command, commit, push, pull request), a grilling answer, a decision and an external event, is idempotent by event id, and returns `proceed`, `redirect` or `escalate`, typed so that `redirect` and `escalate` cannot be built without the rule, the approved way and the facts. [ADR 31 d1, d3, d13]
 - [ ] **GUIDE-05**: A Claude Code `PreToolUse` hook on file edits (`Write`, `Edit`, `MultiEdit`) and on Xcode MCP write tools turns a `redirect` into a deny whose reason holds the rule, the approved way and the facts, judged against the proposed content; the agent's compliant retry passes. [PRD 4.3; ADR 31 d5; ADR 34 d2]
 - [ ] **GUIDE-06**: Whether a change is blocked depends on the change, not on whether the agent asked first, and reads and searches are never blocked (Atlas's answer is attached as context only). [ADR 31 d5; FEATURES 4.3 anti-features]
 - [ ] **GUIDE-07**: No facts, no block: when facts stay stale or Atlas has no approved way to offer, the verdict is `proceed` with the reason in `degraded`. [ADR 31 d4]
@@ -321,7 +321,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | GUIDE-01 | Phase 4 | Pending |
 | GUIDE-02 | Phase 4 | Pending |
 | GUIDE-03 | Phase 4 | Pending |
-| GUIDE-04 | Phase 4 | Pending |
+| GUIDE-04 | Phase 4 | Complete |
 | GUIDE-05 | Phase 5 | Pending |
 | GUIDE-06 | Phase 5 | Pending |
 | GUIDE-07 | Phase 4 | Pending |
