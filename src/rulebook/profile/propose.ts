@@ -4,9 +4,9 @@
  * and nothing is written.
  */
 import { createHash } from 'node:crypto';
-import { gtr, minVersion, validRange } from 'semver';
-import { createTypeScriptProjectModel, readPackageFacts } from '../../project-model/index.ts';
-import type { ConfigInfo, PackageFacts, ProjectFs, RawField } from '../../project-model/index.ts';
+import { gtr, minVersion, satisfies, valid, validRange } from 'semver';
+import { createTypeScriptProjectModel, PROJECT_MODEL_CODES, readPackageFacts } from '../../project-model/index.ts';
+import type { ConfigInfo, InstalledField, PackageFacts, ProjectFs, RawField } from '../../project-model/index.ts';
 import type { Evidence, ProfileConflict, ProfileField, ProfileProposal } from './types.ts';
 
 /**
@@ -44,9 +44,14 @@ function nodeLine(nvmrc: RawField | undefined): ProfileField {
   return line === undefined ? unread(nvmrc) : known(line, evidenceOf(nvmrc));
 }
 
-function packageField(declared: RawField | undefined): ProfileField {
-  if (declared === undefined) return UNKNOWN;
-  return { value: null, state: 'declared_not_installed', evidence: [evidenceOf(declared)] };
+/**
+ * The installed version, with the declared range beside it. A declared range is never the value. An install that
+ * could not be read also reads as not installed here, and the proposal's notes say which one it was.
+ */
+function packageField(installed: InstalledField | undefined, declared: RawField | undefined): ProfileField {
+  const asked = declared === undefined ? [] : [evidenceOf(declared)];
+  if (installed !== undefined) return known(installed.version, evidenceOf(installed), ...asked);
+  return declared === undefined ? UNKNOWN : { value: null, state: 'declared_not_installed', evidence: asked };
 }
 
 type Option = 'target' | 'lib';
@@ -60,37 +65,72 @@ function compilerOption(config: ConfigInfo | undefined, option: Option, hashes: 
   return known(value, { file, key: `compilerOptions.${option}`, raw: value, fileSha256, chain: config.chain });
 }
 
-/**
- * The root `tsconfig.json` of `dir` as project-model reads it, with the hash of each file it read. The config
- * hashes project-model reports are normalised, so the hash of the text itself is taken as it passes through.
- */
-async function readConfig(fs: ProjectFs, dir: string): Promise<{ config: ConfigInfo | undefined; hashes: ReadonlyMap<string, string> }> {
-  const hashes = new Map<string, string>();
-  const hashing: ProjectFs = {
-    async readText(path) {
-      const read = await fs.readText(path);
-      if (read.kind === 'ok') hashes.set(path, sha256(read.text));
-      return read;
-    },
-    exists: (paths) => fs.exists(paths),
-  };
-  const path = within(dir, 'tsconfig.json');
-  const description = await createTypeScriptProjectModel(hashing).describe({ overlayPaths: [], extraConfigs: [path] });
-  return { config: description.configs.find((c) => c.path === path), hashes };
+/** What project-model reports when a config, or one it extends, was not read. */
+const INCOMPLETE_CHAIN: ReadonlySet<string> = new Set([
+  PROJECT_MODEL_CODES.tsconfigInvalid,
+  PROJECT_MODEL_CODES.extendsOutsideRepo,
+  PROJECT_MODEL_CODES.extendsUnresolved,
+  PROJECT_MODEL_CODES.extendsCycle,
+  PROJECT_MODEL_CODES.extendsTooDeep,
+]);
+
+interface ReadConfig {
+  readonly config: ConfigInfo | undefined;
+  readonly hashes: ReadonlyMap<string, string>;
+  readonly notes: readonly string[];
 }
 
-/** The floor's major line against the lines of `.nvmrc` and `@types/node`. Only a line below it is a conflict. */
-function conflictsWithFloor(facts: PackageFacts, floor: ProfileField, line: ProfileField): ProfileConflict[] {
-  if (typeof floor.value !== 'string') return [];
-  const floorLine = Number(floor.value.split('.')[0]);
+/**
+ * The `tsconfig.json` of `dir` as project-model reads it, with the hash of each file it read. The config hashes
+ * project-model reports are normalised, so the hash of the text itself is taken as it passes through. Only this
+ * config and what it extends are read, so every diagnostic is about its chain.
+ */
+async function readConfig(fs: ProjectFs, dir: string): Promise<ReadConfig> {
+  const path = within(dir, 'tsconfig.json');
+  const hashes = new Map<string, string>();
+  let missing = true;
+  const observed: ProjectFs = {
+    async readText(file) {
+      const read = await fs.readText(file);
+      if (file === path) missing = read.kind === 'missing';
+      if (read.kind === 'ok') hashes.set(file, sha256(read.text));
+      return read;
+    },
+    // Discovery asks for this one config; whether it is there is settled by reading it.
+    exists: () => Promise.resolve(new Set([path])),
+  };
+  const description = await createTypeScriptProjectModel(observed).describe({ overlayPaths: [], extraConfigs: [path] });
+  const config = description.configs.find((c) => c.path === path);
+  if (config === undefined) return { config, hashes, notes: missing ? [] : ['tsconfig_unreadable'] };
+  const incomplete = description.diagnostics.some((d) => INCOMPLETE_CHAIN.has(d.code));
+  return { config, hashes, notes: incomplete ? ['tsconfig_extends_incomplete'] : [] };
+}
+
+/**
+ * Inputs that disagree. The floor's major line is compared with the lines of `@types/node` and `.nvmrc`, where only
+ * a line below it counts; an installed version is compared with the range that asked for it.
+ */
+function conflictsOf(facts: PackageFacts, floor: ProfileField, line: ProfileField): ProfileConflict[] {
   const conflicts: ProfileConflict[] = [];
-  const range = facts.declared.typesNode?.raw;
-  // A range is below the line only when everything it allows is: `>=22` is not.
-  if (range !== undefined && validRange(range) !== null && gtr(`${String(floorLine)}.0.0`, range)) {
-    conflicts.push({ fields: ['types_node', 'node_floor'], reason: 'types_node_line_below_engines_floor' });
+  if (typeof floor.value === 'string') {
+    const floorLine = Number.parseInt(floor.value, 10);
+    const installed = facts.installed.typesNode?.version;
+    const range = facts.declared.typesNode?.raw;
+    // What is installed counts. A declared range is below the line only when all it allows is: `>=22` is not.
+    const typesBelow =
+      installed !== undefined
+        ? Number.parseInt(installed, 10) < floorLine
+        : range !== undefined && validRange(range) !== null && gtr(`${String(floorLine)}.0.0`, range);
+    if (typesBelow) conflicts.push({ fields: ['types_node', 'node_floor'], reason: 'types_node_line_below_engines_floor' });
+    if (typeof line.value === 'string' && Number(line.value) < floorLine) {
+      conflicts.push({ fields: ['node_line', 'node_floor'], reason: 'nvmrc_line_below_engines_floor' });
+    }
   }
-  if (typeof line.value === 'string' && Number(line.value) < floorLine) {
-    conflicts.push({ fields: ['node_line', 'node_floor'], reason: 'nvmrc_line_below_engines_floor' });
+  for (const [name, key] of [['typescript', 'typescript'], ['types_node', 'typesNode']] as const) {
+    const version = facts.installed[key]?.version;
+    const range = facts.declared[key]?.raw;
+    if (version === undefined || range === undefined || valid(version) === null || validRange(range) === null) continue;
+    if (!satisfies(version, range)) conflicts.push({ fields: [name], reason: 'installed_outside_declared_range' });
   }
   return conflicts;
 }
@@ -110,18 +150,25 @@ function inputsHash(fields: ProfileProposal['fields']): string {
 export async function proposeProfile(deps: { readonly fs: ProjectFs; readonly root: string }): Promise<ProfileProposal> {
   const dir = deps.root === '.' ? '' : deps.root.replace(/^\/+|\/+$/g, '');
   const facts = await readPackageFacts(deps.fs, dir);
-  const { config, hashes } = await readConfig(deps.fs, dir);
+  const { config, hashes, notes } = await readConfig(deps.fs, dir);
   const floor = nodeFloor(facts);
   const line = nodeLine(facts.nvmrc);
   const fields: ProfileProposal['fields'] = {
     node_floor: floor,
     node_line: line,
-    typescript: packageField(facts.declared.typescript),
-    types_node: packageField(facts.declared.typesNode),
+    typescript: packageField(facts.installed.typescript, facts.declared.typescript),
+    types_node: packageField(facts.installed.typesNode, facts.declared.typesNode),
     ts_target: compilerOption(config, 'target', hashes),
     ts_lib: compilerOption(config, 'lib', hashes),
     // No rule pack exists yet; a person adds them when confirming.
     rule_packs: known([]),
   };
-  return { kind: 'typescript', platform: 'node', fields, conflicts: conflictsWithFloor(facts, floor, line), inputs_sha256: inputsHash(fields) };
+  return {
+    kind: 'typescript',
+    platform: 'node',
+    fields,
+    conflicts: conflictsOf(facts, floor, line),
+    notes: [...facts.notes, ...notes],
+    inputs_sha256: inputsHash(fields),
+  };
 }

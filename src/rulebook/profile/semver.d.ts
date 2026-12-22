@@ -6,6 +6,7 @@ declare module 'semver' {
   export function validRange(range: string): string | null;
   /** True when `version` is greater than every version the range allows. */
   export function gtr(version: string, range: string): boolean;
-  export function major(version: string): number;
+  /** The version in its normal form, or null when it is not one. */
+  export function valid(version: string): string | null;
   export function satisfies(version: string, range: string): boolean;
 }

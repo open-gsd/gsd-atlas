@@ -23,7 +23,10 @@ export interface ProfileField {
 
 export type ProfileFieldName = 'node_floor' | 'node_line' | 'typescript' | 'types_node' | 'ts_target' | 'ts_lib' | 'rule_packs';
 
-export type ProfileConflictReason = 'types_node_line_below_engines_floor' | 'nvmrc_line_below_engines_floor';
+export type ProfileConflictReason =
+  | 'types_node_line_below_engines_floor'
+  | 'nvmrc_line_below_engines_floor'
+  | 'installed_outside_declared_range';
 
 /** Inputs that disagree. The proposal keeps each value as read; a person decides. */
 export interface ProfileConflict {
@@ -37,6 +40,12 @@ export interface ProfileProposal {
   readonly platform: 'node';
   readonly fields: Readonly<Record<ProfileFieldName, ProfileField>>;
   readonly conflicts: readonly ProfileConflict[];
+  /**
+   * Fixed codes for inputs that exist and could not be read: project-model's (`package_json_unreadable`,
+   * `nvmrc_unreadable`, `typescript_install_unreadable`, `types_node_install_unreadable`), `tsconfig_unreadable`
+   * and `tsconfig_extends_incomplete`. Never repository text.
+   */
+  readonly notes: readonly string[];
   /** sha256 of the sorted evidence list. A confirmed profile records it, so that a changed input shows (PROF-07). */
   readonly inputs_sha256: string;
 }
