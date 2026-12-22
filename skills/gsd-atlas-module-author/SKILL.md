@@ -78,7 +78,7 @@ Resolution order when a name appears more than once: the repository's `.gsd-atla
 
 ## The grammar lock and the parse budget
 
-Grammars are built by gsd-atlas's own pipeline from a pinned upstream release; never use a third-party WASM bundle. `grammar.lock` records the upstream archive and its sha256, any patches applied, the tree-sitter CLI version, the ABI and the sha256 of `grammar.wasm`. Change the grammar by changing the lock and rebuilding, never by editing the `.wasm`.
+Build the grammar with gsd-atlas's own pipeline, from the upstream release that `grammar.lock` names, rather than taking a prebuilt bundle from elsewhere. `grammar.lock` records the upstream archive and its sha256, any patches applied, the tree-sitter CLI version, the ABI and the sha256 of `grammar.wasm`. Change the grammar by changing the lock and rebuilding, never by editing the `.wasm`.
 
 `parseBudget` is checked in CI. In a source checkout, `scripts/grammar-budget.ts <module folder>` parses every fixture and fails when the bytes inside parse errors exceed the budget, strictly. Add fixtures from real code of the language so the number means something. A file that does fail to parse is reported in `atlas_status`, not hidden.
 
