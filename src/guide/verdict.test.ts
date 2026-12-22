@@ -9,6 +9,7 @@ import Ajv2020Module from 'ajv/dist/2020.js';
 import { runSchemaBuild } from '../../scripts/schema-lib.ts';
 import { makeTempDir } from '../test-kit/index.ts';
 import { VERDICT_SCHEMA_ID, VERDICT_SCHEMA_VERSION, verdictJsonSchema, verdictSchema } from './index.ts';
+import type { ApprovedWay, CitedFact, ProfileStatus, RuleRef, Verdict } from './index.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const fileName = 'gsd-atlas-verdict.schema.json';
@@ -111,5 +112,36 @@ describe('published verdict schema', () => {
     } finally {
       tmp.cleanup();
     }
+  });
+});
+
+// Type tests: `npm run typecheck` fails on an unused @ts-expect-error, so each line below must stay a compile error.
+describe('the Verdict type', () => {
+  const rule: RuleRef = block.rule;
+  const approved_way: ApprovedWay = block.approved_way;
+  const facts: CitedFact[] = [{ statement: 's', citation: { source: 'src/a.ts' } }];
+  const profile: ProfileStatus = unconfirmed;
+
+  it('cannot express a block without its rule, approved way and facts', () => {
+    const complete: Verdict[] = [
+      { kind: 'redirect', rule, approved_way, facts, profile },
+      { kind: 'escalate', rule, approved_way, facts, profile },
+    ];
+    // @ts-expect-error a redirect needs a rule
+    const redirectNoRule: Verdict = { kind: 'redirect', approved_way, facts, profile };
+    // @ts-expect-error a redirect needs an approved way
+    const redirectNoWay: Verdict = { kind: 'redirect', rule, facts, profile };
+    // @ts-expect-error a redirect needs facts
+    const redirectNoFacts: Verdict = { kind: 'redirect', rule, approved_way, profile };
+    // @ts-expect-error an escalate needs a rule
+    const escalateNoRule: Verdict = { kind: 'escalate', approved_way, facts, profile };
+    // @ts-expect-error an escalate needs an approved way
+    const escalateNoWay: Verdict = { kind: 'escalate', rule, facts, profile };
+    // @ts-expect-error an escalate needs facts
+    const escalateNoFacts: Verdict = { kind: 'escalate', rule, approved_way, profile };
+
+    const incomplete = [redirectNoRule, redirectNoWay, redirectNoFacts, escalateNoRule, escalateNoWay, escalateNoFacts];
+    for (const value of complete) assert.equal(verdictSchema.safeParse(value).success, true);
+    for (const value of incomplete) assert.equal(verdictSchema.safeParse(value).success, false);
   });
 });
