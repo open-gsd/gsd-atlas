@@ -24,3 +24,7 @@ export {
 export type { Action, AskRequest, EventKind, Intent, Session, TellEvent } from './schema.ts';
 export { eventId } from './event-id.ts';
 export type { EventIdParts } from './event-id.ts';
+export { createGuide } from './guide.ts';
+export type { AskBackend, Guide, GuideDeps } from './guide.ts';
+export { openLedger } from './ledger.ts';
+export type { Ledger, LedgerOptions } from './ledger.ts';

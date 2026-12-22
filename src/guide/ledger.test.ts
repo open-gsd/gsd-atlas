@@ -58,7 +58,7 @@ test('verdicts are numbered in order, across reopening, under schema version 1',
       { id: 'e_1', kind: 'stop', recorded_seq: 1 },
       { id: 'e_2', kind: 'stop', recorded_seq: 2 },
       { id: 'e_3', kind: 'session_end', recorded_seq: 3 },
-    ].map((row) => Object.assign(Object.create(null) as object, row)),
+    ],
   );
 });
 
