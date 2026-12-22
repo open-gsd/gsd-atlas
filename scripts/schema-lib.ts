@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { verdictJsonSchema } from '../src/guide/index.ts';
+import { guideJsonSchema, verdictJsonSchema } from '../src/guide/index.ts';
 import { manifestJsonSchema } from '../src/lang/manifest.ts';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,6 +29,7 @@ const manifest: GeneratedSchema = {
 export const SCHEMAS: readonly GeneratedSchema[] = [
   manifest,
   { file: path.join('schemas', 'gsd-atlas-verdict.schema.json'), generate: verdictJsonSchema, source: 'src/guide/verdict.ts' },
+  { file: path.join('schemas', 'gsd-atlas-guide.schema.json'), generate: guideJsonSchema, source: 'src/guide/schema.ts' },
 ];
 
 export interface SchemaBuildResult {
