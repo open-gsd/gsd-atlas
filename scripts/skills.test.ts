@@ -305,8 +305,9 @@ test('says advising only until a person confirms', () => {
 });
 
 test('process only: no facts or rules in skill text', () => {
-  const router = skillNamed(ROUTER);
-  assert.deepEqual(factFindings(router.text), [], `skills/${router.folder} states a fact or a rule`);
+  for (const skill of allSkills()) {
+    assert.deepEqual(factFindings(skill.text), [], `skills/${skill.folder} states a fact or a rule`);
+  }
   // The check can fail: each kind of fact is found, in prose and in a fence that is not a tool call.
   for (const sample of [
     'Needs 24.16.0 or newer.',
