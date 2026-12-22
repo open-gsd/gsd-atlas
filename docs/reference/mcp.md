@@ -256,6 +256,9 @@ Every answer of a tool, an error answer included, carries `answer_id`: the strin
 | `memory_budget` | The compiler worker was stopped, or not started, because of the memory budget; answers come from the grammar tier. |
 | `compiler_fallback` | A compiler other than the project's own did the resolving, for example the bundled 6.0.3 because the project has none or has 7.x. The answer also carries an `info` diagnostic with the same code that names the case. |
 | `needs_approval` | A tier exists but its command is not approved for this repository. A command that was denied at run time also leaves a `warning` diagnostic with the same code. |
+| `profile_unconfirmed` | No person has confirmed the environment profile, so every finding only advises. No tool in this list reports it yet. |
+| `no_rules` | No rule applies, or none exists yet, so nothing can block. No tool in this list reports it yet. |
+| `not_built` | The request is one the schema names, but the part that answers it is not built yet. No tool in this list reports it yet. |
 
 When the Host cannot answer, the result is the fixed text `gsd-atlas: the Host could not answer this request. Try again; if it keeps failing, run `gsd-atlas health` in the repository.` with `isError: true`.
 

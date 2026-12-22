@@ -394,8 +394,8 @@ describe('validateFileFacts with the Phase 2 optional fields', () => {
 });
 
 describe('DEGRADED_CODES', () => {
-  it('is exactly the fourteen codes of the contract, the earlier eleven first and in order', () => {
-    assert.equal(DEGRADED_CODES.length, 14);
+  it('is exactly the seventeen codes of the contract, the earlier fourteen first and in order', () => {
+    assert.equal(DEGRADED_CODES.length, 17);
     assert.deepEqual(
       [...DEGRADED_CODES],
       [
@@ -413,6 +413,9 @@ describe('DEGRADED_CODES', () => {
         'memory_budget',
         'compiler_fallback',
         'needs_approval',
+        'profile_unconfirmed',
+        'no_rules',
+        'not_built',
       ],
     );
   });
@@ -426,6 +429,7 @@ describe('DEGRADED_CODES', () => {
     assert.equal(isDegradedCode('memory_budget'), true);
     assert.equal(isDegradedCode('compiler_fallback'), true);
     assert.equal(isDegradedCode('needs_approval'), true);
+    assert.equal(isDegradedCode('not_built'), true);
     assert.equal(isDegradedCode('nope'), false);
     assert.equal(isDegradedCode(''), false);
   });
@@ -873,33 +877,7 @@ describe('validateFileFacts: citation gaps (plan 03-28, amendment of 2026-10-18)
   });
 });
 
-describe('degraded codes and the answer tier (ADR 31 decisions 10 and 13)', () => {
-  it('lists seventeen codes, the fourteen earlier ones first and in their order', () => {
-    assert.deepEqual(
-      [...DEGRADED_CODES],
-      [
-        'resolver_failed',
-        'resolver_timeout',
-        'fresh_timeout',
-        'precise_base_commit',
-        'precise_unavailable',
-        'stale',
-        'follower',
-        'cache_unavailable',
-        'reconciling',
-        'rebuilding',
-        'watermark_moved',
-        'memory_budget',
-        'compiler_fallback',
-        'needs_approval',
-        'profile_unconfirmed',
-        'no_rules',
-        'not_built',
-      ],
-    );
-    assert.equal(isDegradedCode('not_built'), true);
-  });
-
+describe('the answer tier (ADR 31 decision 10)', () => {
   it('keeps tier through a JSON round trip and leaves the key out when absent', () => {
     const tiered = okEnvelope('x.v1', 1, [], { tier: 'grammar' });
     assert.equal(tiered.tier, 'grammar');
