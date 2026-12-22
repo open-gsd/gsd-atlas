@@ -9,6 +9,8 @@ Atlas is alpha. `docs/PRD.md` and every ADR are Proposed; nothing here makes any
 <user_constraints>
 ## User Constraints (from CONTEXT.md)
 
+*Update 2026-12-22: 04-CONTEXT.md now exists and its decisions are locked for this phase. The paragraph below describes the state when this research was written.*
+
 No CONTEXT.md exists: discuss-phase has not run for Phase 4, so there are no locked user decisions for this phase beyond the team direction below. Every choice a discuss-phase would normally settle is listed under **Open Questions** as a question for the Open GSD team, with a recommended default. The planner treats those defaults as proposals, not rulings.
 
 ### Team direction that binds this phase (PRD 14.1 and the brief)
@@ -552,7 +554,7 @@ The rewritten `gsd-atlas` skill carries process only (PRD 7; ADR 23 amendment "K
 
 ## Open Questions
 
-These are for the Open GSD team. Each carries a recommended default; none is decided here.
+These were for the Open GSD team, each with a recommended default. The team answered on 2026-12-22: see 04-CONTEXT.md (D-01 to D-15). Only question 9 (Xcode) is still partly open.
 
 1. **Alpha's seven `code_*` MCP tools (SUMMARY open question 8)**
    - What we know: they are a shipped surface; the Guide adds six intent tools; more tools cost discovery and context (Pitfall 11).

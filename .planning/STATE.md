@@ -5,16 +5,16 @@ milestone_name: Guide, Map and Memory
 current_phase: 04
 current_phase_name: Resident Guide, Hook Path and Environment Profile
 status: planned
-stopped_at: Phase 4 planned (23 plans); plan 04-19 asks the team the open design questions first
-last_updated: "2026-12-21T19:30:00.000Z"
-last_activity: 2026-12-21
-last_activity_desc: Milestone v0.2 started from the rewritten PRD and redesigned ADRs
+stopped_at: Phase 4 decisions recorded (04-CONTEXT.md, plan 04-19 done); next is the rest of wave 1
+last_updated: "2026-12-22T22:17:23.000Z"
+last_activity: 2026-12-22
+last_activity_desc: Open GSD team answered the Phase 4 design questions
 progress:
   total_phases: 10
   completed_phases: 0
   total_plans: 23
-  completed_plans: 0
-  percent: 0
+  completed_plans: 1
+  percent: 4
 ---
 
 # Project State
@@ -29,9 +29,9 @@ See: .planning/PROJECT.md (updated 2026-12-21)
 ## Current Position
 
 Phase: 4 (Resident Guide, Hook Path and Environment Profile) — planned
-Plan: 0 of 23
-Status: Ready to execute (plan 04-19 asks the team its open questions first)
-Last activity: 2026-12-21 — Milestone v0.2 started; Phase 4 researched and planned
+Plan: 1 of 23 (04-19, the team's rulings)
+Status: Ready to execute; the design questions are answered in 04-CONTEXT.md
+Last activity: 2026-12-22 — Open GSD team answered the Phase 4 design questions
 
 ## Performance Metrics
 
@@ -170,6 +170,9 @@ None yet.
 
 ### Blockers/Concerns
 
+- [Phase 04]: open, for the team: `gsd-atlas status` shows an outage only once the next session has started and read the log (plan 04-20; last plan-checker warning). See 04-CONTEXT.md, "Still open".
+- [Phase 04]: open: where Claude Agent in Xcode reads an added MCP server; plan 04-14 Task 2 tests it on a Mac. Codex in Xcode is a recorded gap.
+- Standing working rules carried over from the Phase 3 handoff (removed 2026-12-22): on a maintainer's machine, read and touch only this checkout; any other local project directory needs the maintainer's explicit yes first, and copies of other repositories come from GitHub into a temporary folder. Never use an API key or auth variable for agent runs, and never read or print credential files or tokens.
 - Windows and Linux behaviour is unverified (watchers, WAL first-open race, named pipes, Defender); no Windows hardware, so three-OS CI is the only check and must exist from Phase 1.
 - TypeScript 7.0.x has no supported programmatic API and 7.1 will change it; keep the 7.x adapter feature-detected and degradable (Phase 3).
 - Swift grammar misses the 0.5% parse-error budget on current upstream releases; upstream `main` needs a `scanner.c` patch. Measure bytes inside ERROR nodes, not file-level `hasError` (Phase 5).
@@ -196,6 +199,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-10-18T01:23:12.120Z
-Stopped at: Phase 3 context gathered
-Resume file: .planning/phases/03-typescript-module-and-mvp-eval/03-CONTEXT.md
+Last session: 2026-12-22T22:17:23.000Z
+Stopped at: Phase 4 decisions recorded; execute Phase 4 next (wave 1: plans 04-01, 04-02, 04-23)
+Resume file: .planning/phases/04-resident-guide-hook-path-and-environment-profile/04-CONTEXT.md
