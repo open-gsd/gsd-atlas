@@ -4,17 +4,17 @@ milestone: v0.2
 milestone_name: Guide, Map and Memory
 current_phase: 04
 current_phase_name: Resident Guide, Hook Path and Environment Profile
-status: planned
+status: executing
 stopped_at: Phase 4 decisions recorded (04-CONTEXT.md, plan 04-19 done); next is the rest of wave 1
-last_updated: "2026-12-22T22:17:23.000Z"
+last_updated: "2026-12-22T23:06:36.056Z"
 last_activity: 2026-12-22
-last_activity_desc: Open GSD team answered the Phase 4 design questions
+last_activity_desc: Phase 04 execution started
+state_head: 391bbe4b222a56850ffea10d8eb91141b61356cf
 progress:
   total_phases: 10
   completed_phases: 0
   total_plans: 23
   completed_plans: 1
-  percent: 4
 ---
 
 # Project State
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-21)
 
 **Core value:** When an agent asks Atlas how to do something in this environment, the answer is the rule it must follow, with the facts and citations behind it, and Atlas holds the agent to it.
-**Current focus:** Milestone v0.2 Guide, Map and Memory
+**Current focus:** Phase 04 — Resident Guide, Hook Path and Environment Profile
 
 ## Current Position
 
-Phase: 4 (Resident Guide, Hook Path and Environment Profile) — planned
-Plan: 1 of 23 (04-19, the team's rulings)
-Status: Ready to execute; the design questions are answered in 04-CONTEXT.md
-Last activity: 2026-12-22 — Open GSD team answered the Phase 4 design questions
+Phase: 04 (Resident Guide, Hook Path and Environment Profile) — EXECUTING
+Plan: 1 of 23
+Status: Executing Phase 04
+Last activity: 2026-12-22 — Phase 04 execution started
 
 ## Performance Metrics
 
