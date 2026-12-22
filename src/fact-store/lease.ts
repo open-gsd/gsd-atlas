@@ -53,6 +53,8 @@ export interface Lease {
 export interface CreateLeaseOptions {
   /** The store directory; `lease.db` and `lease.json` live in it. */
   readonly dir: string;
+  /** The lock file's name inside `dir`. Default `lease.db`; the resident host elects on `host-lease.db`. */
+  readonly dbName?: string;
   /** Source of `startedAt`. */
   readonly clock: Clock;
   readonly version: string;
@@ -93,7 +95,7 @@ export function createLease(options: CreateLeaseOptions): Lease {
   const openDb = options.openDb ?? ((file: string) => openDatabase(file, { timeoutMs: 0 }));
   const pid = options.pid ?? process.pid;
   const random = options.random ?? Math.random;
-  const dbFile = path.join(dir, LEASE_DB);
+  const dbFile = path.join(dir, options.dbName ?? LEASE_DB);
   const jsonFile = path.join(dir, LEASE_JSON);
 
   /** The connection that holds `BEGIN EXCLUSIVE`; present exactly while the lease is held. */
