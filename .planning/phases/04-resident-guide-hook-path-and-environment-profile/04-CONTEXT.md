@@ -42,7 +42,7 @@ The team was shown all thirteen choices, each with a recommended pick, and the t
 - **D-14:** `yaml` 2.9.1 and `semver` 7.8.6 are approved as runtime dependencies. `approved: yaml semver`. Checked on the npm registry on 2026-12-22 before the team was asked: both ISC, from `github.com/eemeli/yaml` and `github.com/npm/node-semver`, no install scripts. The approval covers these two versions only.
 
 ### Required status checks (plan 04-01 Task 3)
-- **D-15:** No required check has to be removed. `none-required`. The team approved removing any required check named "Gates (...)"; read from GitHub on 2026-12-22, `main` had no ruleset, no classic branch protection and no required check, so nothing was changed.
+- **D-15:** No required check has to be removed. `none-required`. The team approved removing any required check named "Gates (...)"; read from GitHub on 2026-12-22, `main` had no required check, so nothing was removed. Later that day the team turned on a ruleset for `main`: changes go through a pull request, and seven checks are required: "Static checks", the four "Test (...)" jobs and the two "Grammar rebuild (...)" jobs. None is a "Gates (...)" check, so removing those jobs blocks nothing. A plan that renames or drops one of the seven jobs, or changes the Node versions in the test matrix, needs the ruleset changed by the team first.
 
 </decisions>
 
