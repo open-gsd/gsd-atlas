@@ -208,6 +208,26 @@ const CASES: Case[] = [
   { group: 'project-model', what: 'host deep-importing project-model fails and names index.ts', at: 'src/host/x.ts', code: imp('../project-model/tsconfig.ts'), expect: 'fail', rule: 'no-restricted-imports', says: 'index.ts' },
   { group: 'project-model', what: 'facts importing project-model fails (facts stays a leaf)', at: 'src/facts/x.ts', code: imp('../project-model/index.ts'), expect: 'fail', rule: 'no-restricted-imports' },
 
+  // Phase 4 modules (ADR 30, Proposed): guide, host-transport, hook-adapters and rulebook have walls from their first file.
+  { group: 'guide', what: 'importing node:child_process fails (no process)', at: 'src/guide/x.ts', code: imp('node:child_process'), expect: 'fail', rule: 'no-restricted-imports' },
+  { group: 'guide', what: 'importing src/sqlite passes (it owns the session ledger, ADR 31 decision 9)', at: 'src/guide/x.ts', code: imp('../sqlite/index.ts'), expect: 'pass' },
+  { group: 'guide', what: 'importing a SQLite driver directly fails', at: 'src/guide/x.ts', code: imp('node:sqlite'), expect: 'fail', rule: 'no-restricted-imports' },
+  { group: 'guide', what: 'deep import of fact-store fails and names index.ts', at: 'src/guide/x.ts', code: imp('../fact-store/lease.ts'), expect: 'fail', rule: 'no-restricted-imports', says: 'index.ts' },
+  { group: 'host-transport', what: 'importing node:child_process fails (no process)', at: 'src/host-transport/x.ts', code: imp('node:child_process'), expect: 'fail', rule: 'no-restricted-imports' },
+  { group: 'host-transport', what: 'importing src/sqlite fails (not an owner)', at: 'src/host-transport/x.ts', code: imp('../sqlite/index.ts'), expect: 'fail', rule: 'no-restricted-imports' },
+  { group: 'host-transport', what: 'importing fact-store through index.ts and node:http passes (control)', at: 'src/host-transport/x.ts', code: imp('../fact-store/index.ts') + '\n' + imp('node:http', 'y'), expect: 'pass' },
+  { group: 'hook-adapters', what: 'importing guide fails (adapters import only host-client)', at: 'src/hook-adapters/x.ts', code: imp('../guide/index.ts'), expect: 'fail', rule: 'no-restricted-imports', says: 'Adapters' },
+  { group: 'hook-adapters', what: 'importing host fails (adapters import only host-client)', at: 'src/hook-adapters/x.ts', code: imp('../host/index.ts'), expect: 'fail', rule: 'no-restricted-imports', says: 'Adapters' },
+  { group: 'hook-adapters', what: 'importing host-client passes (control)', at: 'src/hook-adapters/x.ts', code: imp('../host-client/index.ts'), expect: 'pass' },
+  { group: 'hook-adapters', what: 'importing node:child_process fails (no process)', at: 'src/hook-adapters/x.ts', code: imp('node:child_process'), expect: 'fail', rule: 'no-restricted-imports' },
+  { group: 'rulebook', what: 'importing typescript in a production file fails', at: 'src/rulebook/x.ts', code: imp('typescript'), expect: 'fail', rule: 'no-restricted-imports', says: 'compiler-free' },
+  { group: 'rulebook', what: 'dynamic import of typescript in a production file fails', at: 'src/rulebook/x.ts', code: `await import('typescript');`, expect: 'fail', rule: 'no-restricted-syntax', says: 'compiler-free' },
+  { group: 'rulebook', what: 'a test file may import typescript (control)', at: 'src/rulebook/x.test.ts', code: imp('typescript'), expect: 'pass' },
+  { group: 'rulebook', what: 'importing project-model through index.ts passes (control)', at: 'src/rulebook/x.ts', code: imp('../project-model/index.ts'), expect: 'pass' },
+  { group: 'rulebook', what: 'importing src/sqlite fails (not an owner)', at: 'src/rulebook/x.ts', code: imp('../sqlite/index.ts'), expect: 'fail', rule: 'no-restricted-imports' },
+  { group: 'rulebook', what: 'importing node:child_process fails (no process)', at: 'src/rulebook/x.ts', code: imp('node:child_process'), expect: 'fail', rule: 'no-restricted-imports' },
+  { group: 'rulebook', what: 'cli importing rulebook fails (adapters import only host-client)', at: 'src/cli/x.ts', code: imp('../rulebook/index.ts'), expect: 'fail', rule: 'no-restricted-imports', says: 'Adapters' },
+
   // No stray console output: stdout carries protocol frames (HST-01, research Pitfall 8). process.stdout.write is the
   // sanctioned path and is not a console call.
   { group: 'console', what: 'console.log in query fails', at: 'src/query/x.ts', code: `console.log('x');`, expect: 'fail', rule: 'no-console' },
@@ -237,8 +257,8 @@ for (const c of CASES) {
 test('config exports the documented tables', async () => {
   const config = (await import(pathToFileURL(path.join(root, 'eslint.config.js')).href)) as ConfigExports;
   assert.equal(new Set(config.MODULES).size, config.MODULES.length, 'MODULES has duplicates');
-  assert.equal(config.MODULES.length, 23);
-  for (const m of ['indexer', 'query', 'tenant', 'host', 'diagnostics', 'project-model']) {
+  assert.equal(config.MODULES.length, 27);
+  for (const m of ['indexer', 'query', 'tenant', 'host', 'diagnostics', 'project-model', 'guide', 'host-transport', 'hook-adapters', 'rulebook']) {
     assert.ok(config.MODULES.includes(m), `MODULES lacks ${m}`);
     assert.deepEqual(config.TEST_CONTEXT_FILES[m], [`src/${m}/**/*.test.ts`, `src/${m}/**/contract.ts`]);
   }
@@ -250,8 +270,8 @@ test('config exports the documented tables', async () => {
   assert.deepEqual(config.CLOSED_IMPORTS['test-kit'], { allow: ['facts'], builtins: true });
   assert.deepEqual(config.CLOSED_IMPORTS.policy, { allow: ['facts'], builtins: false });
   assert.deepEqual(config.TEST_CONTEXT_FILES.lang, ['src/lang/**/*.test.ts', 'src/lang/**/contract.ts']);
-  assert.deepEqual([...config.SQLITE_OWNERS].sort(), ['fact-store', 'metrics', 'sdk', 'sqlite']);
-  assert.deepEqual([...config.ADAPTERS].sort(), ['cli', 'mcp-shim']);
+  assert.deepEqual([...config.SQLITE_OWNERS].sort(), ['fact-store', 'guide', 'metrics', 'sdk', 'sqlite']);
+  assert.deepEqual([...config.ADAPTERS].sort(), ['cli', 'hook-adapters', 'mcp-shim']);
 });
 
 test('real tree: every src/**/*.ts file has zero boundary violations', async () => {
