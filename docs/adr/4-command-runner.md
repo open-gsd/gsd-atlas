@@ -126,3 +126,16 @@ The Rulebook's full lane ([32](32-rulebook-and-rule-lifecycle.md)) runs linters 
 Nothing else in this record changes. It stays one of the kept modules in [30-atlas-module-map](30-atlas-module-map.md).
 
 Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-22: the resident host launcher (Proposed)
+
+Status of this amendment: Proposed, as the whole record is. Sources: research Open Question 5 of Phase 4 and the Open GSD team's answer to it (D-03: one narrow launcher for the host now; the general `start(spec)` waits); [16-host-process-model](16-host-process-model.md) decision 1; plan 04-22.
+
+One host per user serves every client, so it must outlive the client that starts it. `run` and `stream` hold pipes to their child and end with their caller. The Open GSD team chose one exact-shape built-in that launches the resident host (`gsd-atlas-host serve`) detached. The decisions above and the earlier amendments stand unedited.
+
+1. **One exact shape, `gsd-atlas-host`.** The executable is the running Node binary and the arguments are exactly two: the absolute path of the host entry file and `serve`. No flag, no further argument and no environment key. `hostLauncherShape` builds it.
+2. **One function starts it.** `launchDetached` starts the child in its own process group with no stdio pipes, releases it so the caller can exit, and returns its pid. It applies no timeout and captures no output. It checks the value it is given against its own copy of the shape, built for the running Node binary. Anything else is refused with the runner's usual `command_denied` diagnostic (decision 6) and nothing starts. Nothing but this function starts a detached process.
+3. **What the caller still chooses.** The runner requires an absolute entry path but cannot tell the host entry file from another script. The composition root chooses the file, as it chooses the compiler worker's path, and repository data must never reach it.
+4. **Environment and directory.** The host inherits the environment as scrubbed for any child, less `NODE_OPTIONS`, `NODE_PATH`, `LD_*` and `DYLD_*`, because one client's loader settings must not reach a process every client shares. It keeps `PATH` and the XDG directories, so the host and its clients agree on where files are. Its working directory is the entry file's directory, so it holds no client's repository open.
+5. **Not a general long-lived start.** `start(spec)` for upstream children stays with FOUND-05. The launcher is not part of the `CommandRunner` interface, so the recording fake does not record it; its tests pass a stand-in for `spawn` instead.
+6. **Open point.** Decision 3 says a built-in can be turned off. This amendment adds no switch for the launcher.
