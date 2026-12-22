@@ -103,7 +103,6 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
   /** Requests being worked on, including those whose client has gone. */
   const working = new Set<Promise<void>>();
   let closed: Promise<void> | undefined;
-  let drainRequested = false;
 
   /** The token is read for each request, so the file alone decides which token is valid. */
   function authorised(incoming: http.IncomingMessage): boolean {
@@ -220,13 +219,12 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
     return closed;
   }
 
+  /** Reached once: after `close()`, every later request is answered 503. */
   function drain(response: http.ServerResponse): void {
     // Stop listening before the reply is written, so that a client which has the reply cannot connect again.
     const done = close();
     response.setHeader('connection', 'close');
     send(response, 200, { draining: true });
-    if (drainRequested) return;
-    drainRequested = true;
     void done.then(options.onDrain);
   }
 

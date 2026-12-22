@@ -122,7 +122,7 @@ describe('resident host transport', { skip: process.platform === 'win32' }, () =
       const second = await connectOrElect(paths, { version: BUILD });
 
       assert.equal(second.role, 'client');
-      if (second.role === 'client') assert.equal(second.hello?.build, BUILD);
+      if (second.role === 'client') assert.equal(second.hello.build, BUILD);
     });
   });
 });

@@ -42,6 +42,6 @@ if (connection.role === 'host') {
   });
   process.stdout.write('host\n');
 } else {
-  process.stdout.write(connection.role === 'client' ? `client ${String(connection.hello?.pid)}\n` : `unreachable ${connection.reason}\n`);
+  process.stdout.write(connection.role === 'client' ? `client ${String(connection.hello.pid)}\n` : `unreachable ${connection.reason}\n`);
   process.stdin.destroy();
 }

@@ -9,7 +9,7 @@ import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
 import { createLease } from '../fact-store/index.ts';
 import type { Lease } from '../fact-store/index.ts';
-import { HELLO_TIMEOUT_MS } from './defaults.ts';
+import { CONNECT_DELAY_MAX_MS, CONNECT_DELAY_MIN_MS, CONNECT_TRIES, HELLO_TIMEOUT_MS } from './defaults.ts';
 import type { HostPaths } from './paths.ts';
 import { ensurePrivateDir, isOwnDirectory, readToken } from './tokens.ts';
 
@@ -30,9 +30,20 @@ export interface ElectDeps {
 
 export type Election = { readonly role: 'host'; readonly lease: Lease } | { readonly role: 'client' };
 
+export interface ConnectDeps extends ElectDeps {
+  /** Ask the host on the socket who it is. Default `sayHello`. */
+  readonly hello?: (paths: HostPaths) => Promise<Hello | undefined>;
+  /** How many times to ask before giving up. */
+  readonly tries?: number;
+  /** The pause between two asks is `delayMinMs` plus a random share of the range up to `delayMaxMs`. */
+  readonly delayMinMs?: number;
+  readonly delayMaxMs?: number;
+}
+
 export type Connection =
   | { readonly role: 'host'; readonly lease: Lease }
-  | { readonly role: 'client'; readonly hello?: Hello };
+  | { readonly role: 'client'; readonly hello: Hello }
+  | { readonly role: 'unreachable'; readonly reason: string };
 
 /** Try to take the host lease. A `host` keeps the lease for its whole life and serves the socket. */
 export async function electHost(paths: HostPaths, deps: ElectDeps): Promise<Election> {
@@ -90,9 +101,24 @@ export function sayHello(paths: HostPaths, timeoutMs: number = HELLO_TIMEOUT_MS)
   });
 }
 
-/** Join the host that serves, or become it. */
-export async function connectOrElect(paths: HostPaths, deps: ElectDeps): Promise<Connection> {
-  const hello = await sayHello(paths);
-  if (hello !== undefined) return { role: 'client', hello };
-  return electHost(paths, deps);
+/**
+ * Join the host that serves, or become it. While another process holds the lease and does not answer yet (it is still
+ * starting, or draining), pause with jitter and ask again. Each round also tries the lease, so a holder that died is
+ * replaced. A `host` result carries the lease, and the caller serves the socket.
+ */
+export async function connectOrElect(paths: HostPaths, deps: ConnectDeps): Promise<Connection> {
+  const clock = deps.clock ?? systemClock;
+  const random = deps.random ?? Math.random;
+  const hello = deps.hello ?? sayHello;
+  const tries = deps.tries ?? CONNECT_TRIES;
+  const min = deps.delayMinMs ?? CONNECT_DELAY_MIN_MS;
+  const max = deps.delayMaxMs ?? CONNECT_DELAY_MAX_MS;
+  for (let attempt = 1; attempt <= tries; attempt += 1) {
+    if (attempt > 1) await clock.sleep(min + random() * (max - min));
+    const answer = await hello(paths);
+    if (answer !== undefined) return { role: 'client', hello: answer };
+    const election = await electHost(paths, deps);
+    if (election.role === 'host') return election;
+  }
+  return { role: 'unreachable', reason: `another process holds the host lease, and nothing answered on ${paths.socket} in ${String(tries)} tries` };
 }

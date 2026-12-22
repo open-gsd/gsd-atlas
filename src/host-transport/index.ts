@@ -14,7 +14,7 @@ export {
   SOCKET_PATH_LIMITS,
 } from './defaults.ts';
 export { connectOrElect, electHost, sayHello } from './election.ts';
-export type { Connection, ElectDeps, Election, Hello } from './election.ts';
+export type { ConnectDeps, Connection, ElectDeps, Election, Hello } from './election.ts';
 export { hostPaths } from './paths.ts';
 export type { HostPaths, HostPathsInput } from './paths.ts';
 export { serveHostSocket } from './server.ts';
