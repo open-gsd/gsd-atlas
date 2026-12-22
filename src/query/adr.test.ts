@@ -554,9 +554,9 @@ describe('the citation gap diagnostic on kind adr answers', () => {
     assert.ok(!/\d{2,}/.test((note?.message ?? '').replace('200', '')), 'one integer at most: no number from a skipped comment');
   });
 
-  it('DEGRADED_CODES keeps its fourteen codes: the gap is not a fifteenth', async () => {
+  it('DEGRADED_CODES holds its seventeen codes: the gap is not one of them', async () => {
     const { DEGRADED_CODES } = await import('../facts/index.ts');
-    assert.equal(DEGRADED_CODES.length, 14);
+    assert.equal(DEGRADED_CODES.length, 17);
     assert.ok(!(DEGRADED_CODES as readonly string[]).includes(GAP_CODE));
   });
 });
