@@ -82,6 +82,43 @@ export interface ConfigInfo {
   readonly emitEscapes: boolean;
   /** Repo-relative paths of the referenced project configs (this config's own `references`; TypeScript does not inherit them). */
   readonly references: readonly string[];
+  /** Effective `compilerOptions.target` as written. Absent when no config in the chain sets it. */
+  readonly target?: string;
+  /** The config of the chain that set `target`. */
+  readonly targetFrom?: string;
+  /** Effective `compilerOptions.lib` as written: a later list replaces an inherited one. Absent when no config sets it. */
+  readonly lib?: readonly string[];
+  /** The config of the chain that set `lib`. */
+  readonly libFrom?: string;
+}
+
+/** One value read from a repository file, as written, with the evidence for it. Nothing is interpreted. */
+export interface RawField {
+  /** Repo-relative path of the file. */
+  readonly file: string;
+  /** The JSON key path inside the file (`engines.node`); empty when the value is the file's own line (`.nvmrc`). */
+  readonly key: string;
+  readonly raw: string;
+  /** sha256 of the file's bytes (of the UTF-8 encoding of the text read, the same for a UTF-8 file). */
+  readonly fileSha256: string;
+}
+
+/** A package found in `node_modules`, with the version its own `package.json` states. */
+export interface InstalledField extends RawField {
+  readonly version: string;
+}
+
+/** The inputs of a TypeScript environment profile that are not in a tsconfig. An absent field was not found. */
+export interface PackageFacts {
+  readonly engines: { readonly node?: RawField; readonly npm?: RawField };
+  /** The ranges `package.json` asks for; `devDependencies` is read before `dependencies`. */
+  readonly declared: { readonly typescript?: RawField; readonly typesNode?: RawField };
+  /** What `node_modules` holds. Declared and absent here means declared and not installed, unless a note says otherwise. */
+  readonly installed: { readonly typescript?: InstalledField; readonly typesNode?: InstalledField };
+  /** The first line of `.nvmrc` that is not a comment. An alias such as `lts/*` stays as written. */
+  readonly nvmrc?: RawField;
+  /** Fixed codes for inputs that exist and could not be used. Never repository text. */
+  readonly notes: readonly string[];
 }
 
 /** What kind of file a compiler writes for a source. */
