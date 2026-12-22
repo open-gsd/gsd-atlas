@@ -3,6 +3,8 @@
  * The Host supplies the ports; the Guide reads no file but its own ledger.
  */
 import type { Clock, Envelope } from '../facts/index.ts';
+import { ask } from './ask.ts';
+import type { Answer } from './ask.ts';
 import type { Ledger } from './ledger.ts';
 import type { AskRequest, Intent, TellEvent } from './schema.ts';
 import { tell } from './tell.ts';
@@ -24,9 +26,10 @@ export interface GuideDeps {
 }
 
 export interface Guide {
+  ask(request: AskRequest): Promise<Envelope<Answer>>;
   tell(event: TellEvent): Promise<Envelope<Verdict>>;
 }
 
 export function createGuide(deps: GuideDeps): Guide {
-  return { tell: (event) => tell(deps, event) };
+  return { ask: (request) => ask(deps, request), tell: (event) => tell(deps, event) };
 }

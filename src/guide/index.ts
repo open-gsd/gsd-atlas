@@ -30,3 +30,5 @@ export { openLedger } from './ledger.ts';
 export type { Ledger, LedgerOptions } from './ledger.ts';
 export { CONTEXT_MAX_CHARS, renderSessionContext } from './context.ts';
 export type { SessionContext } from './context.ts';
+export { DEFAULT_BUDGET_TOKENS } from './ask.ts';
+export type { Answer } from './ask.ts';
