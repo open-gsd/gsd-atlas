@@ -872,3 +872,39 @@ describe('validateFileFacts: citation gaps (plan 03-28, amendment of 2026-10-18)
     for (const value of [null, 1, 'gap', [], [1]]) assert.notDeepEqual(problems(value), [], JSON.stringify(value));
   });
 });
+
+describe('degraded codes and the answer tier (ADR 31 decisions 10 and 13)', () => {
+  it('lists seventeen codes, the fourteen earlier ones first and in their order', () => {
+    assert.deepEqual(
+      [...DEGRADED_CODES],
+      [
+        'resolver_failed',
+        'resolver_timeout',
+        'fresh_timeout',
+        'precise_base_commit',
+        'precise_unavailable',
+        'stale',
+        'follower',
+        'cache_unavailable',
+        'reconciling',
+        'rebuilding',
+        'watermark_moved',
+        'memory_budget',
+        'compiler_fallback',
+        'needs_approval',
+        'profile_unconfirmed',
+        'no_rules',
+        'not_built',
+      ],
+    );
+    assert.equal(isDegradedCode('not_built'), true);
+  });
+
+  it('keeps tier through a JSON round trip and leaves the key out when absent', () => {
+    const tiered = okEnvelope('x.v1', 1, [], { tier: 'grammar' });
+    assert.equal(tiered.tier, 'grammar');
+    assert.deepEqual(JSON.parse(JSON.stringify(tiered)), tiered);
+    assert.equal('tier' in okEnvelope('x.v1', 1), false);
+    assert.equal('tier' in okEnvelope('x.v1', 1, [], { tier: undefined }), false);
+  });
+});
