@@ -11,6 +11,8 @@ export interface SocketRequest {
   readonly token?: string | undefined;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string;
+  /** Keep the connection for reuse; by default each request has its own. */
+  readonly agent?: http.Agent;
 }
 
 export interface SocketReply {
@@ -24,7 +26,7 @@ export function socketRequest(socketPath: string, request: SocketRequest): Promi
     const headers: Record<string, string> = { ...request.headers };
     if (request.token !== undefined) headers['authorization'] = `Bearer ${request.token}`;
     const outgoing = http.request(
-      { socketPath, method: request.method, path: request.path, headers, agent: false, timeout: 20_000 },
+      { socketPath, method: request.method, path: request.path, headers, agent: request.agent ?? false, timeout: 20_000 },
       (response) => {
         const chunks: Buffer[] = [];
         response.on('data', (chunk: Buffer) => chunks.push(chunk));
