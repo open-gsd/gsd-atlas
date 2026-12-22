@@ -24,3 +24,11 @@ export {
 export type { Action, AskRequest, EventKind, Intent, Session, TellEvent } from './schema.ts';
 export { eventId } from './event-id.ts';
 export type { EventIdParts } from './event-id.ts';
+export { createGuide } from './guide.ts';
+export type { AskBackend, Guide, GuideDeps } from './guide.ts';
+export { openLedger } from './ledger.ts';
+export type { Ledger, LedgerOptions } from './ledger.ts';
+export { CONTEXT_MAX_CHARS, renderSessionContext } from './context.ts';
+export type { SessionContext } from './context.ts';
+export { DEFAULT_BUDGET_TOKENS } from './ask.ts';
+export type { Answer } from './ask.ts';

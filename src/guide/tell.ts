@@ -1,0 +1,79 @@
+/**
+ * `tell`: something happened, so what now? (ADR 31 decisions 1, 3, 4 and 13, Proposed). No rules exist yet, so there is
+ * nothing to block with and every verdict is `proceed`, with the reason in `degraded`.
+ */
+import type { z } from 'zod';
+
+import { diagnostic, failEnvelope, okEnvelope } from '../facts/index.ts';
+import type { DegradedCode, Envelope } from '../facts/index.ts';
+import { renderSessionContext } from './context.ts';
+import type { GuideDeps } from './guide.ts';
+import { INTENT_TOOL_NAMES, tellEventSchema } from './schema.ts';
+import type { EventKind, TellEvent } from './schema.ts';
+import type { Verdict } from './verdict.ts';
+
+const VERDICT_REPLY_SCHEMA = 'gsd-atlas.verdict/1';
+const ERROR_SCHEMA = 'gsd-atlas.error/1';
+
+/** In the schema now, but Memory and grilling, which act on them, are built in later phases. */
+const NOT_BUILT: ReadonlySet<EventKind> = new Set(['grilling_answer', 'decision', 'external_event']);
+/** The events whose verdict carries the session context (GUIDE-14). */
+const WITH_CONTEXT: ReadonlySet<EventKind> = new Set(['session_start', 'before_compaction']);
+
+/** The refusal of a malformed input. It names the field, never what the caller sent. */
+export function badRequest<T>(what: string, error: z.ZodError): Envelope<T> {
+  const where = error.issues[0]?.path.join('.') ?? '';
+  const message = `not a valid ${what}${where === '' ? '' : `: see ${where}`}`;
+  return failEnvelope(ERROR_SCHEMA, [diagnostic('bad_request', 'error', message)]);
+}
+
+function reply(verdict: Verdict): Envelope<Verdict> {
+  const envelope = okEnvelope(VERDICT_REPLY_SCHEMA, verdict);
+  return verdict.kind === 'proceed' && verdict.degraded !== undefined ? { ...envelope, degraded: verdict.degraded } : envelope;
+}
+
+/** Whether the facts about the event's paths are behind. A check that fails cannot say they are current. */
+async function isStale(deps: GuideDeps, event: TellEvent): Promise<boolean> {
+  if (deps.staleness === undefined || event.paths === undefined || event.paths.length === 0) return false;
+  try {
+    return (await deps.staleness(event.paths, event.session.worktree)) === 'stale';
+  } catch {
+    return true;
+  }
+}
+
+function decide(deps: GuideDeps, event: TellEvent, stale: boolean): Verdict {
+  const { status, advising_only } = deps.profileStatus(event.session.worktree);
+  const profile = { status, advising_only };
+  const degraded: DegradedCode[] = ['no_rules'];
+  if (stale) degraded.push('stale');
+  if (NOT_BUILT.has(event.kind)) degraded.push('not_built');
+  if (status === 'unconfirmed') degraded.push('profile_unconfirmed');
+  if (!WITH_CONTEXT.has(event.kind)) return { kind: 'proceed', degraded, profile };
+  // There are no findings or checklists yet.
+  const context = renderSessionContext({
+    profile,
+    openFindings: [],
+    openChecklist: [],
+    intents: INTENT_TOOL_NAMES,
+    outage: deps.outageNote?.(),
+  });
+  return { kind: 'proceed', context, degraded, profile };
+}
+
+export async function tell(deps: GuideDeps, input: TellEvent): Promise<Envelope<Verdict>> {
+  const parsed = tellEventSchema.safeParse(input);
+  if (!parsed.success) return badRequest('event', parsed.error);
+  const event = parsed.data;
+
+  const known = deps.ledger.get(event.id);
+  if (known !== undefined) return reply(known);
+  const stale = await isStale(deps, event);
+  // The same event may have been decided during that wait. Nothing from here to `put` waits, so one event is decided,
+  // and its outage note read, once.
+  const meanwhile = deps.ledger.get(event.id);
+  if (meanwhile !== undefined) return reply(meanwhile);
+  const verdict = decide(deps, event, stale);
+  deps.ledger.put(event.id, event.kind, verdict);
+  return reply(deps.ledger.get(event.id) ?? verdict);
+}
