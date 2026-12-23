@@ -25,6 +25,18 @@ Each step says how to check it first. If the check passes, go to the next step.
      2. Set the permission Read and write (publish and stage), select the `@opengsd` scope under Packages and scopes, check Bypass two-factor authentication, and choose a short expiration.
      3. In the repository, open Settings, then Environments, then `npm-publish`, and add an environment secret named `NPM_TOKEN` with the token.
 
+## Update the packages
+
+Each release uses the newest versions, on that day, of the packages Atlas relies on. Do this in a small pull request of its own.
+
+1. Run `npm outdated`. It lists each package that has a newer version.
+2. Install each newer version exactly: `npm install --ignore-scripts --save-exact <package>@<version>`, with `--save-dev` for a development package.
+   - `web-tree-sitter` and `tree-sitter-cli` always have the same version. Set `cli.version` to it in each `grammar.lock`, then run `npm run grammar:verify`.
+   - `@types/node` stays on the lowest Node version that Atlas supports.
+   - If a newest version needs more than a small change, keep the old one, and say why in the pull request.
+3. Run `npm audit --omit=dev`. It finds nothing in the packages that ship. If it does, update that package first.
+4. Run the checks in [How to contribute a change](contribute-a-change.md), then merge to `main`.
+
 ## Date the changelog entry
 
 In `CHANGELOG.md`, set the date in the heading `## [0.1.0-alpha.0] - YYYY-MM-DD` to the day you publish, and merge that to `main`. `release-check` checks that a date is there, not which one, so a wrong date passes.
@@ -59,9 +71,10 @@ After the package exists, later releases need no stored token.
 
 ## Release a later version
 
-1. Set `version` in `package.json` to the next number of the channel: `0.1.0-alpha.1` for the next alpha, `0.2.0-next.0` or `0.2.0-rc.0` for `next`, `1.0.0` for `latest`.
-2. Add a dated `## [<version>] - YYYY-MM-DD` entry to `CHANGELOG.md`, with the version number exactly as in `package.json`.
-3. Merge to `main`, then run Release with the matching `channel`, first as a dry run and then as a real release.
+1. [Update the packages](#update-the-packages).
+2. Set `version` in `package.json` to the next number of the channel: `0.1.0-alpha.1` for the next alpha, `0.2.0-next.0` or `0.2.0-rc.0` for `next`, `1.0.0` for `latest`.
+3. Add a dated `## [<version>] - YYYY-MM-DD` entry to `CHANGELOG.md`, with the version number exactly as in `package.json`.
+4. Merge to `main`, then run Release with the matching `channel`, first as a dry run and then as a real release.
 
 ## Undo a mistake
 

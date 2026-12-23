@@ -172,7 +172,7 @@ Notice that two things at distance one hop depend on `parseConfig`: the function
 
 ## Step 7: ask why it answered that way
 
-Every answer ends with an `answer_id`. Copy the value from the output of the `impact` command you just ran (ours was `a_df2fd3b59e626fa8`; yours is different) and ask gsd-atlas about that answer:
+Every answer to a question ends with an `answer_id`. Copy the value from the output of the `impact` command you just ran (ours was `a_df2fd3b59e626fa8`; yours is different) and ask gsd-atlas about that answer:
 
 ```sh
 node ../gsd-atlas/dist/bin/gsd-atlas.js explain a_df2fd3b59e626fa8
