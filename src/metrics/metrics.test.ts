@@ -9,7 +9,16 @@ import type { Db, DriverModule, DriverName } from '../sqlite/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import type { TempDir } from '../test-kit/index.ts';
 import { createNoopMetrics, openMetrics } from './index.ts';
-import type { AnswerEvent, Metrics, MetricsEvent, MetricsOptions, MetricsRange, Migration } from './index.ts';
+import type {
+  AnswerEvent,
+  FindingOutcome,
+  Metrics,
+  MetricsEvent,
+  MetricsOptions,
+  MetricsRange,
+  Migration,
+  RuleFamily,
+} from './index.ts';
 import { MIGRATIONS, migrate } from './migrations.ts';
 import {
   COUNTER_METRICS,
@@ -32,6 +41,15 @@ const DRIVERS: readonly DriverName[] = ['node:sqlite', 'better-sqlite3'];
 
 const START = Date.UTC(2026, 9, 16, 10, 30, 0);
 const ALL: MetricsRange = { since: 0, until: Number.MAX_SAFE_INTEGER };
+
+/** The `rules` part of a report over nothing. */
+const NO_RULES = {
+  verdicts: {},
+  findings: {},
+  unchecked: {},
+  shadow: { agreed: 0, disagreed: 0 },
+  grilling: { lookup: 0, question: 0 },
+};
 
 function answer(over: Partial<AnswerEvent> = {}): AnswerEvent {
   return {
@@ -338,6 +356,15 @@ describe('noop metrics', () => {
     await metrics.close();
     await metrics.close();
   });
+
+  it('noop takes rule events and reports zero rule counts in the same shape', async () => {
+    const metrics: Metrics = createNoopMetrics();
+    assert.equal(metrics.record({ kind: 'verdict', moment: 'commit', verdict: 'redirect', unchecked: ['parse_failed'] }), undefined);
+    assert.equal(metrics.record({ kind: 'finding', family: 'authored', outcome: 'reached_commit', count: 1 }), undefined);
+    await metrics.flush();
+    assert.deepStrictEqual((await metrics.report(ALL)).rules, NO_RULES);
+    await metrics.close();
+  });
 });
 
 for (const driver of DRIVERS) {
@@ -458,6 +485,9 @@ for (const driver of DRIVERS) {
       const report = await latest.report(ALL);
       assert.equal(report.answers.total, 1, 'the counters are kept');
       assert.equal(report.indexHealth?.files, 4, 'the gauges are kept');
+      assert.deepStrictEqual(report.rules, NO_RULES, 'an upgraded file has no rule counts yet');
+      latest.record({ kind: 'verdict', moment: 'ci', verdict: 'proceed', unchecked: [] });
+      assert.deepStrictEqual((await latest.report(ALL)).rules.verdicts, { ci: { proceed: 1 } }, 'and takes them');
       await latest.close();
       assert.equal(await peek(file, (db) => db.pragma('user_version')), 3);
       assert.deepStrictEqual(await ratings(), before);
@@ -1061,6 +1091,172 @@ for (const driver of DRIVERS) {
       assert.equal((await metrics.report(ALL)).answers.total, 1, 'recording continues after a reset');
     });
 
+    const ruleRows = (file: string): Promise<string[]> =>
+      peek(file, (db) =>
+        db
+          .prepare('select grain, bucket, metric, a, b, value from rule_counts order by grain, bucket, metric, a, b')
+          .all()
+          .map((r) => `${String(r.grain)}|${String(r.bucket)}|${String(r.metric)}|${String(r.a)}|${String(r.b)}|${String(r.value)}`),
+      );
+
+    const finding = (family: RuleFamily, outcome: FindingOutcome, count: number): MetricsEvent => ({
+      kind: 'finding',
+      family,
+      outcome,
+      count,
+    });
+
+    /** Some of every kind of rule count, and what a report says about them. */
+    function recordRules(metrics: Metrics): void {
+      for (let i = 0; i < 3; i += 1) metrics.record({ kind: 'verdict', moment: 'before_edit', verdict: 'redirect', unchecked: [] });
+      metrics.record({ kind: 'verdict', moment: 'before_edit', verdict: 'escalate', unchecked: ['parse_failed'] });
+      metrics.record({
+        kind: 'verdict',
+        moment: 'commit',
+        verdict: 'proceed',
+        unchecked: ['linter_not_installed', 'linter_not_installed', 'parse_failed'],
+      });
+      metrics.record(finding('api_availability', 'reached_commit', 2));
+      metrics.record(finding('api_availability', 'reached_commit', 1));
+      metrics.record(finding('authored', 'followed_first_time', 5));
+      metrics.record(finding('shared', 'followed_first_time', 0));
+      metrics.record({ kind: 'shadow', agreed: true });
+      metrics.record({ kind: 'shadow', agreed: false });
+      metrics.record({ kind: 'shadow', agreed: false });
+      metrics.record({ kind: 'grilling', answered_by: 'lookup' });
+      metrics.record({ kind: 'grilling', answered_by: 'lookup' });
+      metrics.record({ kind: 'grilling', answered_by: 'question' });
+    }
+
+    const RECORDED_RULES = {
+      verdicts: { before_edit: { redirect: 3, escalate: 1 }, commit: { proceed: 1 } },
+      findings: { api_availability: { reached_commit: 3 }, authored: { followed_first_time: 5 } },
+      unchecked: { parse_failed: 2, linter_not_installed: 2 },
+      shadow: { agreed: 1, disagreed: 2 },
+      grilling: { lookup: 2, question: 1 },
+    };
+
+    it('rule counts are read back by moment and verdict, family and outcome, reason, shadow and grilling', async () => {
+      const { file, open } = fixture();
+      const metrics = await open();
+      recordRules(metrics);
+      await metrics.flush();
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, RECORDED_RULES);
+      assert.equal((await ruleRows(file)).length, 11, 'one row for each count, and none for a count of zero');
+      assert.deepStrictEqual(await counterRows(file), [], 'rule counts are not in the counters table');
+
+      recordRules(metrics);
+      const twice = (await metrics.report(ALL)).rules;
+      assert.deepStrictEqual(twice.verdicts.before_edit, { redirect: 6, escalate: 2 }, 'a later batch adds to the rows');
+    });
+
+    it('rule counts survive the rollup', async () => {
+      const { file, clock, open } = fixture();
+      const metrics = await open();
+      recordRules(metrics);
+      await metrics.flush();
+      await clock.advance(5 * 3_600_000);
+      metrics.record({ kind: 'verdict', moment: 'commit', verdict: 'proceed', unchecked: [] });
+      const before = (await metrics.report(ALL)).rules;
+      assert.deepStrictEqual(before, { ...RECORDED_RULES, verdicts: { ...RECORDED_RULES.verdicts, commit: { proceed: 2 } } });
+
+      await clock.advance(8 * 86_400_000);
+      await metrics.rollup();
+      const rows = await ruleRows(file);
+      assert.ok(rows.includes('day|2026-10-16|verdicts|commit|proceed|2'), 'two hours merged into one day row');
+      assert.equal(rows.filter((r) => r.startsWith('hour|')).length, 0, 'merged hourly rows are deleted');
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, before);
+      assert.equal(
+        await peek(file, (db) => db.prepare(`select value from meta where key = 'last_rollup_at'`).get()?.value),
+        clock.now(),
+        'a rollup of rule counts alone is noted',
+      );
+      await metrics.rollup();
+      assert.deepStrictEqual(await ruleRows(file), rows, 'a second run changes nothing');
+
+      await clock.advance(31 * 86_400_000);
+      await metrics.rollup();
+      assert.deepStrictEqual(await ruleRows(file), [], 'day rows older than 30 days are deleted');
+    });
+
+    it('followed at once and followed after a redirect are read back separately', async () => {
+      const { open } = fixture();
+      const metrics = await open();
+      metrics.record(finding('experimental_api', 'followed_first_time', 3));
+      metrics.record(finding('experimental_api', 'followed_after_redirect', 1));
+      assert.deepStrictEqual((await metrics.report(ALL)).rules.findings, {
+        experimental_api: { followed_first_time: 3, followed_after_redirect: 1 },
+      });
+    });
+
+    it('allowed by a person and committed unchanged are two counts', async () => {
+      const { open } = fixture();
+      const metrics = await open();
+      metrics.record(finding('deprecated_api', 'person_allowed', 1));
+      metrics.record(finding('deprecated_api', 'rule_lowered', 2));
+      metrics.record(finding('deprecated_api', 'advice_committed_unchanged', 4));
+      assert.deepStrictEqual((await metrics.report(ALL)).rules.findings, {
+        deprecated_api: { person_allowed: 1, rule_lowered: 2, advice_committed_unchanged: 4 },
+      });
+    });
+
+    it('a verdict with an empty unchecked list records the verdict and no reason', async () => {
+      const { open } = fixture();
+      const metrics = await open();
+      metrics.record({ kind: 'verdict', moment: 'stop', verdict: 'proceed', unchecked: [] });
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, { ...NO_RULES, verdicts: { stop: { proceed: 1 } } });
+    });
+
+    it('a report over an empty database has no rule counts', async () => {
+      const { open } = fixture();
+      assert.deepStrictEqual((await (await open()).report(ALL)).rules, NO_RULES);
+      assert.deepStrictEqual((await createNoopMetrics().report(ALL)).rules, NO_RULES);
+    });
+
+    it('a report range includes the hour and day rule buckets that overlap it and no others', async () => {
+      const { clock, open } = fixture();
+      const metrics = await open();
+      metrics.record({ kind: 'verdict', moment: 'asked', verdict: 'proceed', unchecked: [] });
+      await clock.advance(3 * 3_600_000);
+      metrics.record({ kind: 'verdict', moment: 'asked', verdict: 'proceed', unchecked: [] });
+      await metrics.flush();
+      const asked = async (since: number, until: number): Promise<number> =>
+        (await metrics.report({ since, until })).rules.verdicts.asked?.proceed ?? 0;
+      assert.equal(await asked(START, START), 1);
+      assert.equal(await asked(START + 3_600_000, START + 2 * 3_600_000), 0);
+      assert.equal(await asked(START, START + 3 * 3_600_000), 2);
+    });
+
+    it('reset clears the rule counts', async () => {
+      const { file, open } = fixture();
+      const metrics = await open();
+      recordRules(metrics);
+      await metrics.flush();
+      assert.ok((await ruleRows(file)).length > 0);
+      recordRules(metrics);
+      await metrics.reset();
+      assert.deepStrictEqual(await ruleRows(file), []);
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, NO_RULES);
+    });
+
+    it('rule counts that cannot be written or read give zeros and never a throw', async () => {
+      const { file, open } = fixture();
+      const control = { fail: false };
+      const metrics = await open({ driver: flaky(await loadDriver(driver), control) });
+      control.fail = true;
+      assert.doesNotThrow(() => recordRules(metrics));
+      await assert.doesNotReject(metrics.rollup());
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, NO_RULES);
+      assert.ok(metrics.status().writeFailures >= 1);
+      assert.equal(metrics.status().recording, true);
+
+      control.fail = false;
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, RECORDED_RULES, 'what waited is written once');
+      await metrics.close();
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, NO_RULES, 'a closed instance reads nothing');
+      assert.ok((await ruleRows(file)).length > 0);
+    });
+
     it('privacy: every string stored is a member of the closed vocabulary, and a path key leaves the dump unchanged', async () => {
       const { file, open } = fixture();
       const metrics = await open();
@@ -1071,10 +1267,29 @@ for (const driver of DRIVERS) {
       for (const lagMs of [...LAG_BUCKETS_MS, 99_999]) metrics.record({ kind: 'freshness', lagMs });
       metrics.record({ kind: 'index_health', files: 3, errorFiles: 1, staleFiles: 1, sizeBytes: 10 });
       metrics.record({ kind: 'nope' } as unknown as MetricsEvent);
+      for (const moment of MOMENTS) {
+        for (const verdict of VERDICTS) metrics.record({ kind: 'verdict', moment, verdict, unchecked: [...UNCHECKED] });
+      }
+      for (const family of FAMILIES) {
+        for (const outcome of OUTCOMES) metrics.record(finding(family, outcome, 1));
+      }
+      metrics.record({ kind: 'shadow', agreed: true });
+      metrics.record({ kind: 'shadow', agreed: false });
+      metrics.record({ kind: 'grilling', answered_by: 'lookup' });
+      metrics.record({ kind: 'grilling', answered_by: 'question' });
       await metrics.flush();
       await metrics.rollup();
 
       const allowed = new Set<string>([
+        ...vocabulary.RULE_METRICS,
+        ...MOMENTS,
+        ...VERDICTS,
+        ...FAMILIES,
+        ...OUTCOMES,
+        ...UNCHECKED,
+        ...vocabulary.GRILLING_ANSWERS,
+        'agreed',
+        'disagreed',
         ...GRAINS,
         ...COUNTER_METRICS,
         ...GAUGE_METRICS,
@@ -1089,7 +1304,7 @@ for (const driver of DRIVERS) {
       const stored = (): Promise<string[]> =>
         peek(file, (db) => {
           const out = new Set<string>();
-          for (const table of ['counters', 'gauges', 'meta']) {
+          for (const table of ['counters', 'gauges', 'meta', 'rule_counts']) {
             for (const row of db.prepare(`select * from ${table}`).all()) {
               for (const value of Object.values(row)) if (typeof value === 'string') out.add(value);
             }
@@ -1106,12 +1321,16 @@ for (const driver of DRIVERS) {
       metrics.record({ ...answer(), path: marker } as unknown as MetricsEvent);
       metrics.record({ ...answer(), symbol: marker } as unknown as MetricsEvent);
       metrics.record({ kind: 'freshness', lagMs: 1, repo: marker } as unknown as MetricsEvent);
+      for (const [, event] of REFUSED_RULE_EVENTS) metrics.record(event as MetricsEvent);
       await metrics.flush();
       assert.deepStrictEqual(await stored(), before);
       for (const suffix of ['', '-wal']) {
         const candidate = `${file}${suffix}`;
         if (fs.existsSync(candidate)) {
-          assert.ok(!fs.readFileSync(candidate).includes(marker), `${candidate} must not contain the marker`);
+          const bytes = fs.readFileSync(candidate);
+          for (const planted of [marker, PLANTED_PATH, PLANTED_RULE]) {
+            assert.ok(!bytes.includes(planted), `${candidate} must not contain ${planted}`);
+          }
         }
       }
     });
