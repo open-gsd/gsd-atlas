@@ -1,0 +1,81 @@
+/**
+ * The frontmatter of an OKF concept (ADR 23, Proposed): read as data, and written back without losing a key Atlas does
+ * not own. The text comes from the repository, so what cannot be read is an answer, never a throw.
+ */
+import { isDeepStrictEqual } from 'node:util';
+import { Document, isMap, parseDocument } from 'yaml';
+
+export type ConceptError = 'no_frontmatter' | 'invalid_yaml' | 'not_a_mapping';
+
+export interface Concept {
+  readonly frontmatter: Record<string, unknown>;
+  /** Everything after the closing `---` line, as written. */
+  readonly body: string;
+  /** The YAML between the two `---` lines, as written. `renderConcept` takes it to keep what did not change. */
+  readonly source: string;
+}
+
+const OPENING = /^﻿?---[ \t]*\r?\n/;
+const CLOSING = /^---[ \t]*(?:\r?\n|$)/m;
+const NO_ALIASES = { aliasDuplicateObjects: false } as const;
+
+export function parseConcept(text: string): Concept | { readonly error: ConceptError } {
+  const opening = OPENING.exec(text);
+  if (opening === null) return { error: 'no_frontmatter' };
+  const rest = text.slice(opening[0].length);
+  const closing = CLOSING.exec(rest);
+  if (closing === null) return { error: 'no_frontmatter' };
+  const source = rest.slice(0, closing.index);
+  let value: unknown;
+  try {
+    const document = parseDocument(source);
+    if (document.errors.length > 0) return { error: 'invalid_yaml' };
+    // Throws when aliases would expand past the library's limit.
+    value = document.toJS();
+  } catch {
+    return { error: 'invalid_yaml' };
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { error: 'not_a_mapping' };
+  return { frontmatter: value as Record<string, unknown>, body: rest.slice(closing.index + closing[0].length), source };
+}
+
+const timeOf = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : Number.NaN);
+const at = (value: unknown): number => timeOf((value as { readonly at?: unknown } | null | undefined)?.at);
+
+/**
+ * Whether a person has verified the concept as it was last generated: a `verified` entry `by` a `human:` actor, at or
+ * after `generated.at`. An earlier verification was of other content (OKF v0.3).
+ */
+export function isCurrentHumanVerification(frontmatter: Readonly<Record<string, unknown>>): boolean {
+  const generated = at(frontmatter['generated']);
+  const verified: unknown = frontmatter['verified'];
+  if (Number.isNaN(generated) || !Array.isArray(verified)) return false;
+  return verified.some((entry: unknown) => {
+    const by = (entry as { readonly by?: unknown } | null | undefined)?.by;
+    return typeof by === 'string' && /^human:./.test(by) && at(entry) >= generated;
+  });
+}
+
+/** `source` with the keys of `frontmatter` that differ replaced, so that the rest keeps its order and its comments. */
+function merged(source: string, frontmatter: Readonly<Record<string, unknown>>): Document {
+  const document = parseDocument(source);
+  const before = document.toJS() as Record<string, unknown>;
+  if (isMap(document.contents)) {
+    for (const key of Object.keys(before)) if (!Object.hasOwn(frontmatter, key)) document.delete(key);
+  }
+  for (const [key, value] of Object.entries(frontmatter)) {
+    if (!isDeepStrictEqual(before[key], value)) document.set(key, document.createNode(value, NO_ALIASES));
+  }
+  return document;
+}
+
+/**
+ * The text of a concept. With the `source` of the concept it replaces, only the keys that changed are rewritten.
+ * Throws when a replaced value held an anchor that a kept one still refers to.
+ */
+export function renderConcept(frontmatter: Readonly<Record<string, unknown>>, body: string, source?: string): string {
+  const document = source === undefined ? new Document(frontmatter, NO_ALIASES) : merged(source, frontmatter);
+  const yaml = document.toString({ lineWidth: 0 });
+  const text = `---\n${yaml}---\n`;
+  return `${source?.includes('\r\n') === true ? text.replace(/\n/g, '\r\n') : text}${body}`;
+}

@@ -25,7 +25,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **PROF-01**: On a TypeScript repository (gsd-core first), a person can ask Atlas through the CLI to propose an environment profile from `package.json` `engines`, `tsconfig` `target` and `lib`, `.nvmrc` and the installed `typescript` and `@types/node`, with the evidence shown for each field. [PRD 4.1; ADR 32 d6]
 - [ ] **PROF-02**: On an Apple project, Atlas proposes a profile per target from Xcode build settings (platforms and deployment targets) and each installed SDK's `SDKSettings.json`, covering macOS, iOS, iPadOS, watchOS, tvOS and visionOS as the project selects. [PRD 4.1, 5]
 - [ ] **PROF-03**: A person confirms the proposed profile (as proposed or edited) through the CLI; a confirmation sent by an agent is refused with `not_permitted`. [ADR 32 d6, ADR 31 d13]
-- [ ] **PROF-04**: The confirmed profile is an OKF concept in the repository naming platforms, deployment targets, language levels and the rule packs that apply (for example HIG per platform, App Store Review Guidelines, the business bundle), reviewable in a pull request. [PRD 4.1, 3.2]
+- [x] **PROF-04**: The confirmed profile is an OKF concept in the repository naming platforms, deployment targets, language levels and the rule packs that apply (for example HIG per platform, App Store Review Guidelines, the business bundle), reviewable in a pull request. [PRD 4.1, 3.2]
 - [ ] **PROF-05**: Until a person confirms the profile, every finding only advises, and every verdict, the SessionStart context and `gsd-atlas status` say that the profile is unconfirmed and Atlas is advising only. [ADR 32 d6; Pitfall 23]
 - [ ] **PROF-06**: Every answer and verdict is scoped by the confirmed profile: an agent working on a target below an API's introduced version is never told to use that API without an availability guard. [PRD 4.1]
 - [ ] **PROF-07**: When a profile input changes (`SDKSettings.json`, the installed `typescript` version, `engines`), Atlas proposes the updated profile and shows the difference for a person to confirm; the confirmed profile keeps applying meanwhile. [FEATURES 4.1]
@@ -288,7 +288,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | PROF-01 | Phase 4 | Pending |
 | PROF-02 | Phase 9 | Pending |
 | PROF-03 | Phase 4 | Pending |
-| PROF-04 | Phase 4 | Pending |
+| PROF-04 | Phase 4 | Complete |
 | PROF-05 | Phase 4 | Pending |
 | PROF-06 | Phase 5 | Pending |
 | PROF-07 | Phase 4 | Pending |
