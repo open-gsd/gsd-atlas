@@ -116,15 +116,26 @@ function refusalLines({ hook_refusals: { token_rejected, token_unreadable, malfo
   ];
 }
 
+const noHostFrom = (since: string | null): string => (since === null ? '' : `, no host from ${since}`);
+
 function outageLine({ outages: { count, last_reason, last_at, since } }: GuideStatus): string {
   if (count === 0) return 'outages: none told to a session by this host';
-  const window = since === null ? '' : `, no host from ${since}`;
-  return `outages told to a session by this host: ${String(count)}, last ${String(last_reason)} at ${String(last_at)}${window}`;
+  return `outages told to a session by this host: ${String(count)}, last ${String(last_reason)} at ${String(last_at)}${noHostFrom(since)}`;
 }
 
-/** The text of `status`'s resident host part: one line each for the profile, the host, any refused hook calls and the outages. */
+/** Nothing while no outage waits in the log. */
+function pendingLines({ outages: { pending } }: GuideStatus): string[] {
+  const { count, last_reason, last_at, since } = pending;
+  if (count === 0) return [];
+  return [`outages no session has been told of yet: ${String(count)}, last ${String(last_reason)} at ${String(last_at)}${noHostFrom(since)}`];
+}
+
+/**
+ * The text of `status`'s resident host part: one line each for the profile, the host, any refused hook calls and the
+ * outages told, and last, while some wait, one for the outages no session has been told of.
+ */
 export function guideLines(guide: GuideStatus): string[] {
-  return [profileLine(guide), hostLine(guide), ...refusalLines(guide), outageLine(guide)];
+  return [profileLine(guide), hostLine(guide), ...refusalLines(guide), outageLine(guide), ...pendingLines(guide)];
 }
 
 const UNAVAILABLE_MESSAGE ='The index status is not available from this host right now.';
