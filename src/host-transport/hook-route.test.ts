@@ -278,6 +278,28 @@ describe('hook route: a call its caller gave up', () => {
     );
   });
 
+  it('a caller that reset its connection the moment before, so that the answer is written to nobody, is reported', async () => {
+    let unanswered = 0;
+    let caller: net.Socket | undefined;
+    // In one turn of the event loop: the route writes before it can have heard that the connection was reset.
+    const handle = async (): Promise<{ status: number; body: string }> => {
+      caller?.resetAndDestroy();
+      return { status: 200, body: '{}' };
+    };
+    await withRoute(
+      handle,
+      async ({ port, token, route }) => {
+        // The body follows the `100 Continue`, so that `caller` is set before the handler can run.
+        caller = await begin(port, token, { sent: '', declared: 2 });
+        caller.write('{}');
+        await until(() => unanswered > 0);
+        await within(3_000, 'close', route.close());
+        assert.equal(unanswered, 1);
+      },
+      { onUnanswered: () => (unanswered += 1) },
+    );
+  });
+
   it('a caller that gives up in the middle of its body is reported once', async () => {
     let unanswered = 0;
     await withRecorder(
