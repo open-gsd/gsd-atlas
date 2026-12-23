@@ -86,6 +86,12 @@ The goal, requirements and success criteria are in ROADMAP.md, Phase 5. Nothing 
 - **D-44 [informational]:** After the automated checks, a person does a short hands-on check with Claude Code and with Codex (part of D-41).
 - **D-45 [informational]:** A person confirms the environment profile of gsd-atlas itself, so that D-42 has something to enforce.
 
+### Decided at plan time, after research
+- **D-46:** An agent hands in a draft rule or draft exception as a file under `okf/atlas/drafts/`. The block message names the path. Atlas accepts the file only as a draft that names the agent as author. There is no `rules propose` command.
+- **D-47:** The typescript-eslint run is on by default at commit and in CI, although it loads the repository's ESLint config, which is code. It never runs in an edit hook. The docs say that repository code runs, a user setting turns it off, and ADR 4 gets a proposed amendment.
+- **D-48:** When an Atlas rule requires a linter rule that the project's config does not enable, Atlas enables that one rule for its own run. The project's config file is not changed.
+- **D-49:** `.tsx` files are reported as `unchecked` with the reason, and the docs name the gap. This phase adds no TSX grammar. It is the one exception to D-06.
+
 ### Left to research and planning
 No choice was handed over as "you decide". These technical points were not discussed and are open: the OKF type names and file paths for rules, exceptions and lowered rules; the exact list of guard forms; how the use of an API is proven from the code in the fast lane; exit code numbers; names of the commands for refreshing facts and for the git hook; the recheck interval; store tables.
 
