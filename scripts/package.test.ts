@@ -141,7 +141,7 @@ test('Phase 3 packages: typescript and jsonc-parser are runtime, typescript-7 is
   const pkg = readPackage();
   assert.equal(pkg.dependencies?.['typescript'], '6.0.3');
   assert.equal(pkg.dependencies?.['jsonc-parser'], '3.3.1');
-  assert.equal(pkg.devDependencies?.['typescript-7'], 'npm:typescript@7.0.2');
+  assert.equal(pkg.devDependencies?.['typescript-7'], 'npm:typescript@7.1.2');
   assert.equal(pkg.devDependencies?.['typescript'], undefined, 'typescript must not also sit in devDependencies');
 });
 

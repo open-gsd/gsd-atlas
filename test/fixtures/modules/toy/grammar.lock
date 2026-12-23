@@ -8,7 +8,7 @@
   "patches": [],
   "license": "MIT",
   "cli": {
-    "version": "0.27.1"
+    "version": "0.27.3"
   },
   "abi": 15,
   "wasm": {
