@@ -1107,7 +1107,12 @@ describe('probe', () => {
   });
 
   test('probe atlas arm adds the plugin, the settings, the Skill tool and the atlas tools', () => {
-    const run = runProbe('atlas', [initEvent('atlas'), rateEvent(), reply('ok')]);
+    // The skill is rewritten in Phase 4 and the retired record pins the old file, so this case reads a temporary copy
+    // of the record as Stage A, which carries no skill hash.
+    const record = path.join(tmpDir('prereg'), 'preregistration.md');
+    const stageA = fs.readFileSync(PREREG_FILE, 'utf8').replace('"stage": "B"', '"stage": "A"').replace(/,\s*"stageB": \{[^}]*\}/, '');
+    fs.writeFileSync(record, stageA);
+    const run = runProbe('atlas', [initEvent('atlas'), rateEvent(), reply('ok')], ['--prereg', record]);
     assert.equal(run.code, 0, run.stderr);
     const report = JSON.parse(run.stdout.trim()) as Json;
     assert.equal(report['probe'], 'atlas');

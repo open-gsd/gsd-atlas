@@ -2,41 +2,41 @@
 gsd_state_version: "1.0"
 milestone: v0.2
 milestone_name: Guide, Map and Memory
-current_phase: 04
-current_phase_name: Resident Guide, Hook Path and Environment Profile
-status: planned
-stopped_at: Phase 4 decisions recorded (04-CONTEXT.md, plan 04-19 done); next is the rest of wave 1
-last_updated: "2026-12-22T22:17:23.000Z"
-last_activity: 2026-12-22
-last_activity_desc: Open GSD team answered the Phase 4 design questions
+current_phase: 5
+current_phase_name: "Rulebook and Node/TypeScript SDK Facts: First Block and Redirect"
+status: planning
+stopped_at: Phase 4 complete, ready to discuss Phase 5
+last_updated: "2026-12-23T16:39:38.128Z"
+last_activity: 2026-12-23
+last_activity_desc: Phase 4 complete, transitioned to Phase 5
+state_head: b0cdb37079ba3d6219b2cdbec086fd090091f0e9
 progress:
   total_phases: 10
-  completed_phases: 0
-  total_plans: 23
-  completed_plans: 1
-  percent: 4
+  completed_phases: 1
+  total_plans: 29
+  completed_plans: 29
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-21)
+See: .planning/PROJECT.md (updated 2026-12-23)
 
 **Core value:** When an agent asks Atlas how to do something in this environment, the answer is the rule it must follow, with the facts and citations behind it, and Atlas holds the agent to it.
-**Current focus:** Milestone v0.2 Guide, Map and Memory
+**Current focus:** Phase 5 — Rulebook and Node/TypeScript SDK Facts: First Block and Redirect
 
 ## Current Position
 
-Phase: 4 (Resident Guide, Hook Path and Environment Profile) — planned
-Plan: 1 of 23 (04-19, the team's rulings)
-Status: Ready to execute; the design questions are answered in 04-CONTEXT.md
-Last activity: 2026-12-22 — Open GSD team answered the Phase 4 design questions
+Phase: 5 — Rulebook and Node/TypeScript SDK Facts: First Block and Redirect
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-23 - Completed quick task 261223-g1j: Correct three outdated texts found in the Phase 4 human checks
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 66
+- Total plans completed: 95
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -46,6 +46,7 @@ Last activity: 2026-12-22 — Open GSD team answered the Phase 4 design question
 |-------|-------|-------|----------|
 | 01 | 20 | - | - |
 | 02 | 46 | - | - |
+| 4 | 29 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -166,12 +167,13 @@ Recent decisions affecting current work:
 
 ### Pending Todos
 
-None yet.
+- [2026-12-23] [host/hooks] Add an allowed range setting for the hook port — [todo file](.planning/todos/pending/2026-12-22-add-an-allowed-range-setting-for-the-hook-port.md)
+- [2026-10-28] [retrieval/research] Offline embedding retrieval spike (EMB-01 input, outside the Phase 3 gate) — [todo file](.planning/todos/pending/embedding-retrieval-spike.md)
+- [2026-10-18] [ci/platform] Windows support after the initial alpha (postponed by Decision 2) — [todo file](.planning/todos/pending/windows-support-post-alpha.md)
 
 ### Blockers/Concerns
 
-- [Phase 04]: open, for the team: `gsd-atlas status` shows an outage only once the next session has started and read the log (plan 04-20; last plan-checker warning). See 04-CONTEXT.md, "Still open".
-- [Phase 04]: open: where Claude Agent in Xcode reads an added MCP server; plan 04-14 Task 2 tests it on a Mac. Codex in Xcode is a recorded gap.
+- [Phase 04]: open: where Claude Agent in Xcode reads skills and hooks, and Codex in Xcode (D-19, later phase). The MCP server was confirmed in a real Xcode on 2026-12-23.
 - Standing working rules carried over from the Phase 3 handoff (removed 2026-12-22): on a maintainer's machine, read and touch only this checkout; any other local project directory needs the maintainer's explicit yes first, and copies of other repositories come from GitHub into a temporary folder. Never use an API key or auth variable for agent runs, and never read or print credential files or tokens.
 - Windows and Linux behaviour is unverified (watchers, WAL first-open race, named pipes, Defender); no Windows hardware, so three-OS CI is the only check and must exist from Phase 1.
 - TypeScript 7.0.x has no supported programmatic API and 7.1 will change it; keep the 7.x adapter feature-detected and degradable (Phase 3).
@@ -188,6 +190,7 @@ None yet.
 |---|-------------|------|--------|-----------|
 | 261017-slg | Diataxis restructure of user documentation for Phase 2 | 2026-10-17 | 9f23c7f | [261017-slg-diataxis-restructure-of-user-documentati](./quick/261017-slg-diataxis-restructure-of-user-documentati/) |
 | 261029-pww | Fold embedding proposal into Phase 6 (EMB-01..04) | 2026-10-29 | e2ee434 | [261029-pww-fold-embedding-proposal-into-phase-6](./quick/261029-pww-fold-embedding-proposal-into-phase-6/) |
+| 261223-g1j | Correct three outdated texts found in the Phase 4 human checks | 2026-12-23 | b0cdb37 | [261223-g1j-correct-three-outdated-texts-from-the-ph](./quick/261223-g1j-correct-three-outdated-texts-from-the-ph/) |
 
 ## Deferred Items
 
@@ -199,6 +202,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-22T22:17:23.000Z
-Stopped at: Phase 4 decisions recorded; execute Phase 4 next (wave 1: plans 04-01, 04-02, 04-23)
-Resume file: .planning/phases/04-resident-guide-hook-path-and-environment-profile/04-CONTEXT.md
+Last session: 2026-12-23T16:32:03.515Z
+Stopped at: Phase 4 complete, ready to discuss Phase 5
+Resume file: None

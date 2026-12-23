@@ -38,13 +38,24 @@ export const MODULES = [
   // confined reader, so its production files may never import the TypeScript package (see patternsFor/syntaxFor). Not a
   // SQLite owner, not an adapter, not a closed module.
   'project-model',
+  // Phase 4 (ADR 30, Proposed): walls before most of the code. Only guide is a SQLite owner and only hook-adapters is an
+  // adapter; none may start a process.
+  // The Guide: ask and tell (GUIDE-01 to GUIDE-04, GUIDE-16; ADR 31).
+  'guide',
+  // The resident host's election and local transport (GUIDE-08 to GUIDE-10).
+  'host-transport',
+  // Agent-host hooks, translated to tell (GUIDE-11 to GUIDE-14). An adapter: it imports only host-client.
+  'hook-adapters',
+  // The Rulebook: the environment profile now, rules later (PROF-01 to PROF-05). Compiler-free, like project-model.
+  'rulebook',
 ];
 
 /** The only modules that may touch src/sqlite (and so a SQLite driver). */
-export const SQLITE_OWNERS = ['fact-store', 'metrics', 'sdk', 'sqlite'];
+// guide holds the session ledger (ADR 31 decision 9).
+export const SQLITE_OWNERS = ['fact-store', 'guide', 'metrics', 'sdk', 'sqlite'];
 
 /** Adapters import only host-client (plus npm packages and node: built-ins). */
-export const ADAPTERS = ['cli', 'mcp-shim'];
+export const ADAPTERS = ['cli', 'mcp-shim', 'hook-adapters'];
 
 /**
  * Closed modules: the only other src modules they may import, and whether node: built-ins are allowed.
@@ -71,7 +82,11 @@ const TEST_CODE = 'is test code and the compiled package must not load it';
 const TS_PACKAGE = '^typescript(?:-\\d+)?(?:/.*)?$';
 // The esquery regex literal in a selector cannot contain a slash, so the same pattern spells it \x2f there.
 const TS_PACKAGE_SELECTOR = '^typescript(?:-\\d+)?(?:\\x2f.*)?$';
-const TS_PACKAGE_MESSAGE = 'project-model is compiler-free (TSM-07): it reads tsconfig and package.json as data and never imports the TypeScript package; only its test files may, for the differential test.';
+/** Modules whose production files may never load a compiler, each with the reason its violation message gives. */
+const COMPILER_FREE = {
+  'project-model': 'project-model is compiler-free (TSM-07): it reads tsconfig and package.json as data and never imports the TypeScript package; only its test files may, for the differential test.',
+  rulebook: 'rulebook is compiler-free, as project-model is: it reads the environment profile and rules as data and never imports the TypeScript package; only its test files may.',
+};
 
 const deepImport = (m) => ({
   regex: `(^|/)${m}/(?!index\\.ts$).+`,
@@ -124,8 +139,8 @@ export function patternsFor(mod, opts = {}) {
       p.push(forbid(m, `Adapters (${ADAPTERS.join(', ')}) import only host-client, not ${m}.`));
     }
   }
-  if (mod === 'project-model' && !testContext) p.push({ regex: TS_PACKAGE, message: TS_PACKAGE_MESSAGE });
-  if (!SQLITE_OWNERS.includes(mod)) p.push(forbid('sqlite', 'src/sqlite is private to fact-store, metrics and sdk.'));
+  if (Object.hasOwn(COMPILER_FREE, mod) && !testContext) p.push({ regex: TS_PACKAGE, message: COMPILER_FREE[mod] });
+  if (!SQLITE_OWNERS.includes(mod)) p.push(forbid('sqlite', 'src/sqlite is private to fact-store, guide, metrics and sdk.'));
   for (const m of MODULES) if (m !== mod) p.push(deepImport(m));
   return p;
 }
@@ -156,7 +171,7 @@ export function syntaxFor(mod, opts = {}) {
     s.push(...dynamicAndRequire('^\\..*test-kit', `src/test-kit is test code: it ${TEST_CODE}.`));
     s.push(...dynamicAndRequire('^\\..*contract(\\.ts)?$', `Contract suites are test code: a contract.ts file ${TEST_CODE}.`));
   }
-  if (mod === 'project-model' && !testContext) s.push(...dynamicAndRequire(TS_PACKAGE_SELECTOR, TS_PACKAGE_MESSAGE));
+  if (Object.hasOwn(COMPILER_FREE, mod) && !testContext) s.push(...dynamicAndRequire(TS_PACKAGE_SELECTOR, COMPILER_FREE[mod]));
   if (mod === 'grammar-engine' && opts.allowParse !== true) s.push(PARSE_SELECTOR);
   return s;
 }

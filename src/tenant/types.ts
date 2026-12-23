@@ -12,7 +12,7 @@ import type { EventSource, Indexer, IndexerConfig, IndexerDeps, IndexerStatus } 
 import type { Roots } from '../lang/index.ts';
 import type { Metrics, MetricsStatus } from '../metrics/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
-import type { TierInfo } from '../query/index.ts';
+import type { StatusPort, TierInfo } from '../query/index.ts';
 import type { SourceTree, SourceTreeIdentity } from '../source-tree/index.ts';
 import type { FlightEvent } from './flight.ts';
 import type { RateInput } from './rate.ts';
@@ -98,6 +98,8 @@ export interface TenantDeps {
    * and `maintain resolve` does not look for one.
    */
   readonly commands?: CommandGate;
+  /** What the resident Host adds to `atlas_status` about itself. */
+  readonly guide?: StatusPort['guide'];
   /** The version of this build, recorded in a new store. */
   readonly version?: string;
   /**
@@ -179,6 +181,11 @@ export interface MaintainOptions {
   readonly worktree: string;
   /** Allow a full compaction of a fragmented file (`compact` only). */
   readonly full?: boolean;
+  /**
+   * The module-command gate of the caller of this request (`resolve` only). One Tenant serves callers with different
+   * powers, so this takes the place of the gate the Tenant was composed with.
+   */
+  readonly commands?: CommandGate;
 }
 
 /** The status snapshot of one tenant (counts and flags; no file paths beyond the store location). */
@@ -228,6 +235,11 @@ export interface Tenant {
   handle(request: Request, worktree: string): Promise<Envelope>;
   /** Index `worktree` and then watch it (D-11). `lease_held` on a follower. */
   build(worktree: string): Promise<Envelope>;
+  /**
+   * Bring `paths` (relative to `worktree`) up to date as a `code_*` request naming them as `fresh` would, and say
+   * whether that finished. A worktree nobody built is never indexed by it, and it never throws.
+   */
+  freshen(worktree: string, paths: readonly string[]): Promise<'fresh' | 'stale'>;
   /** Run a maintenance task (STO-10). `lease_held` on a follower that needs the writer. */
   maintain(task: MaintainTask, options: MaintainOptions): Promise<Envelope>;
   /** The status snapshot. */

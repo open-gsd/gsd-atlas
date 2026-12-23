@@ -7,7 +7,10 @@
  * state, and nothing in this file reads a file or takes input from repository data: the executable and the worker
  * path are chosen by the composition root, and the location of the project's own TypeScript travels in the first
  * stdin message, never in argv.
+ *
+ * The resident host launcher is a second exact shape of the same kind, used by `launchDetached` (`real.ts`).
  */
+import path from 'node:path';
 import type { BuiltinShape, CommandSpec } from './spec.ts';
 
 /** The id a spec must claim to be considered for the compiler worker shape. */
@@ -76,5 +79,30 @@ export function compilerWorkerShape(options: CompilerWorkerShapeOptions): Builti
     executable: options.execPath,
     args: [{ pattern: '--max-old-space-size=[0-9]{1,6}' }, { literal: options.workerPath }],
     env: { GSD_ATLAS_WORKER: '^1$' },
+  };
+}
+
+/** The id of the resident host launcher, the one program the runner starts detached (`launchDetached` in `real.ts`). */
+export const HOST_LAUNCHER_ID = 'gsd-atlas-host';
+
+export interface HostLauncherShapeOptions {
+  /** The running Node binary (`process.execPath`). `launchDetached` refuses any other. */
+  readonly nodePath: string;
+  /** The absolute path of the host entry file, chosen by the composition root. */
+  readonly entryPath: string;
+}
+
+/**
+ * The one shape of the resident host launcher (ADR 4 amendment of 2026-12-22, proposed): Node, the host entry file and
+ * the word `serve`, with no flag, no further argument and no environment key.
+ */
+export function hostLauncherShape(options: HostLauncherShapeOptions): BuiltinShape {
+  if (options.nodePath === '') throw new TypeError('hostLauncherShape: nodePath must not be empty');
+  if (!path.isAbsolute(options.entryPath)) throw new TypeError('hostLauncherShape: entryPath must be absolute');
+  return {
+    id: HOST_LAUNCHER_ID,
+    executable: options.nodePath,
+    args: [{ literal: options.entryPath }, { literal: 'serve' }],
+    env: {},
   };
 }

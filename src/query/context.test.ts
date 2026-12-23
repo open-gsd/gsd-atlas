@@ -383,6 +383,18 @@ describe('code_context relations: supertypes and subtypes', () => {
     assert.ok(!sectionsOf(envelope).includes('supertype') && !sectionsOf(envelope).includes('subtype'), 'relations are not in results');
   });
 
+  it('names the weakest tier of the references and relations it shows', async (t) => {
+    const compiled = await shapesWorld(t);
+    assert.equal((await compiled.query().ask(contextRequest(compiled, { name: 'Base', path: 'base.ts' }))).tier, 'precise');
+    assert.equal((await compiled.query().ask(contextRequest(compiled, { name: 'Boom' }))).tier, 'grammar', 'nothing here needed a compiler');
+
+    // The compiler says what Base implements, and nothing of the two classes that name it.
+    const mixed = await shapesWorld(t, SHAPE_RELATIONS.filter(({ relation }) => relation !== 'extends'));
+    const envelope = await mixed.query().ask(contextRequest(mixed, { name: 'Base', path: 'base.ts' }));
+    assert.deepEqual(shortOf(relationsData(envelope).supertypes), ['implements Shape shape.ts']);
+    assert.equal(envelope.tier, 'grammar');
+  });
+
   it('a subclass lists its base class and the members it overrides', async (t) => {
     const h = await shapesWorld(t);
 

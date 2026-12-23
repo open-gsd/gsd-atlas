@@ -24,7 +24,7 @@ The `typescript` module reads `.ts`, `.cts` and `.mts` files. The `javascript` m
 
 ### Commands and tools
 
-The command line has `find`, `refs`, `context`, `impact`, `explain`, `history`, `health`, `build`, `maintain`, `status`, `rate`, `init`, `allow`, `diagnostics`, `bug`, `lang list` and `lang test` ([the CLI reference](cli.md)). The MCP server offers seven tools over stdio: `code_find`, `code_refs`, `code_context`, `code_impact`, `code_explain`, `atlas_status` and `lang_list` ([the MCP reference](mcp.md)).
+The command line has `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `tell`, `health`, `build`, `maintain`, `status`, `rate`, `init`, `allow`, `diagnostics`, `bug`, `lang list` and `lang test` ([the CLI reference](cli.md)). The MCP server offers fourteen tools over stdio: `atlas_how`, `atlas_impact`, `atlas_history`, `atlas_check`, `atlas_plan`, `atlas_review`, `atlas_tell`, `code_find`, `code_refs`, `code_context`, `code_impact`, `code_explain`, `atlas_status` and `lang_list` ([the MCP reference](mcp.md)).
 
 ### Precise tier
 
@@ -47,8 +47,8 @@ A language module can declare a `precise.command`. It runs only after the user a
 - **An MCP rating tool.** `gsd-atlas rate` is a command that a person runs; the host refuses it from an MCP server.
 - **SDK facts.** No SDK pack exists, and no built-in module has a `platform` tier.
 - **Swift.** No Swift module exists.
-- **A per-user host with hardening.** The command line runs the host inside its own process and starts no background service.
-- **Hooks and enforcement.** Nothing installs a hook or requires an agent to use the atlas tools. `gsd-atlas init` registers the MCP server and copies no skills.
+- **A host that is always running.** One resident host serves each user, but nothing restarts a host that crashes or is stopped while a session is open, a session without the Atlas MCP server does not keep it running, and no service starts it at login. See [the status section of the CLI reference](cli.md#gsd-atlas-status).
+- **Enforcement.** Nothing requires an agent to use the atlas tools. The hooks `gsd-atlas init` installs for Claude Code advise only, and an edit goes ahead when a hook fails or Atlas is not running. `init` installs no hooks for Cursor or Codex, and no skills for Cursor. For Claude Agent in Xcode it registers the MCP server only, on request (`--agent xcode-claude`); the place comes from published documentation, and the registration was tried in Xcode on one Mac only, without comparing Xcode's other agent settings. It installs nothing for Codex in Xcode. Hooks on Windows are not supported yet.
 - **The dashboard.** `gsd-atlas status` prints local metrics as JSON; no dashboard exists.
 - **Resolved references between packages.** References between the packages of a multi-package repository are not claimed.
 

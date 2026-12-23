@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { makeTempDir } from '../src/test-kit/index.ts';
+import { pinTestHookPort } from './test-helpers/hook-port.ts';
 import { McpProcess, stderrOf } from './test-helpers/mcp-process.ts';
+import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(root, 'dist');
@@ -314,6 +316,7 @@ test('pack contents', async () => {
     'package.json',
     'dist/bin/gsd-atlas.js',
     'dist/bin/gsd-atlas-mcp.js',
+    'dist/bin/gsd-atlas-host.js',
     'schemas/atlas-lang.schema.json',
     // SKL-01, OQ6: the routing skill ships in the package; `gsd-atlas init` does not copy it in Phase 3.
     'skills/gsd-atlas/SKILL.md',
@@ -394,8 +397,8 @@ test('installed tarball runs the bins', async () => {
   assert.equal(skillLines[0], '---');
   assert.ok(skillLines.includes('name: gsd-atlas'), 'the installed skill keeps its `name: gsd-atlas` frontmatter line');
 
-  // SKL-03: the diagnostics catalog arrives intact, and the installed bin finds it: with an empty user directory diagnostics
-  // are off, `preview` says so, and nothing is created.
+  // SKL-03: the diagnostics catalog arrives intact, and the installed bin finds it: with a user directory that names
+  // nothing but a hook port, diagnostics are off, `preview` says so, and nothing is created.
   const catalogFile = path.join(installed, 'diagnostics', 'catalog.v1.json');
   assert.ok(existsSync(catalogFile), 'the installed package carries diagnostics/catalog.v1.json');
   assert.equal(
@@ -406,16 +409,32 @@ test('installed tarball runs the bins', async () => {
   const emptyUser = path.join(scratch.path, 'empty user for diagnostics');
   mkdirSync(emptyUser);
   const emptyState = path.join(scratch.path, 'empty state for diagnostics');
-  const diagnosticsRun = await runChild(process.execPath, [bin, 'diagnostics', 'preview'], prefix, {
+  // `diagnostics` is answered by the resident host of the installed package, so it gets a HOME and a cache of its own.
+  const hostHome = path.join(scratch.path, 'home for diagnostics');
+  mkdirSync(hostHome);
+  const hostEnv = {
+    HOME: hostHome,
+    USERPROFILE: hostHome,
+    XDG_CACHE_HOME: path.join(hostHome, '.cache'),
     GSD_ATLAS_USER_DIR: emptyUser,
     GSD_ATLAS_STATE_DIR: emptyState,
-  });
+  };
+  // The host it launches must not take the default hook port.
+  pinTestHookPort(hostEnv);
+  const userFile = readFileSync(path.join(emptyUser, 'config.json'), 'utf8');
+  let diagnosticsRun: Run;
+  try {
+    diagnosticsRun = await runChild(process.execPath, [bin, 'diagnostics', 'preview'], prefix, hostEnv);
+  } finally {
+    await stopResidentHost(hostEnv);
+  }
   assert.equal(diagnosticsRun.exitCode, 0, diagnosticsRun.stderr);
   const preview = JSON.parse(diagnosticsRun.stdout.trim()) as { ok: boolean; data: unknown };
   assert.equal(preview.ok, true);
   assert.deepEqual(preview.data, { enabled: false });
   assert.match(diagnosticsRun.stderr, /Diagnostics are off/);
-  assert.deepEqual(readdirSync(emptyUser), [], 'a preview with diagnostics off creates nothing in the user directory');
+  assert.deepEqual(readdirSync(emptyUser), ['config.json'], 'a preview with diagnostics off creates nothing in the user directory');
+  assert.equal(readFileSync(path.join(emptyUser, 'config.json'), 'utf8'), userFile, 'and changes nothing in it');
   assert.equal(existsSync(emptyState), false, 'and no state directory');
 
   // No installed production file may load test code (T-01-40): scan every dist .js file's specifiers.
@@ -488,7 +507,7 @@ test('installed tarball runs the bins', async () => {
   );
   assert.equal(loaded.exitCode, 0, `@parcel/watcher and @modelcontextprotocol/server must load from the installed tree:\n${loaded.stderr}`);
 
-  // The installed MCP bin serves a real stdio session: initialize, then tools/list with the seven tools, and it
+  // The installed MCP bin serves a real stdio session: initialize, then tools/list with the fourteen tools, and it
   // exits 0 when input ends. It does so with an empty user directory and no repository.
   const server = new McpProcess(mcpBin, prefix, { GSD_ATLAS_USER_DIR: empty('empty user for mcp') });
   try {
@@ -497,10 +516,13 @@ test('installed tarball runs the bins', async () => {
     const tools = await server.listTools();
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
-      ['atlas_status', 'code_context', 'code_explain', 'code_find', 'code_impact', 'code_refs', 'lang_list'],
-      'the installed bin lists exactly seven tools',
+      [
+        ...['atlas_check', 'atlas_history', 'atlas_how', 'atlas_impact', 'atlas_plan', 'atlas_review', 'atlas_status', 'atlas_tell'],
+        ...['code_context', 'code_explain', 'code_find', 'code_impact', 'code_refs', 'lang_list'],
+      ],
+      'the installed bin lists exactly fourteen tools',
     );
-    assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint === true));
+    for (const tool of tools) assert.equal(tool.annotations?.readOnlyHint, tool.name !== 'atlas_tell', `${tool.name}: only tell records anything`);
     const exit = await server.shutdown();
     assert.equal(exit.exitCode, 0, stderrOf(exit));
     for (const line of server.lines) assert.doesNotThrow(() => JSON.parse(line), `stdout carries only JSON: ${line}`);

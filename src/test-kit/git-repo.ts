@@ -6,8 +6,8 @@
  * allowlist anyway; the calling test builds a real runner with the allow-all rule and passes it in,
  * typed here by the structural {@link SetupRunner} so the real `CommandRunner` satisfies it.
  *
- * Isolation: an empty file stands in for the global and system config, HOME and XDG_CONFIG_HOME point at
- * the temp base, and `core.autocrlf` is off in the repo, so results are identical on every OS. The same
+ * Isolation: an empty file stands in for the global and system config, HOME, XDG_CONFIG_HOME and
+ * XDG_CACHE_HOME point into the temp base, and `core.autocrlf` is off in the repo, so results are identical on every OS. The same
  * variables are exposed as `envOverlay` so production code under test runs with the same isolation.
  */
 import fs from 'node:fs';
@@ -89,6 +89,8 @@ export async function createTempGitRepo(options: TempGitRepoOptions): Promise<Te
       HOME: home,
       USERPROFILE: home,
       XDG_CONFIG_HOME: home,
+      // The resident host's directory: a test must never join the host of the person running it.
+      XDG_CACHE_HOME: path.join(home, '.cache'),
       GIT_TERMINAL_PROMPT: '0',
       GIT_AUTHOR_NAME: 'Atlas Test',
       GIT_AUTHOR_EMAIL: 'atlas@example.invalid',

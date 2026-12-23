@@ -1,7 +1,7 @@
 /**
  * The agent hosts `gsd-atlas init` can register the MCP server with: where each host keeps its user
  * scope configuration, how to tell the host is installed, and how to put the `gsd-atlas` entry into
- * the existing file text without disturbing anything else. Pure text in, text out: reading and writing
+ * the existing file text, or take it out, without disturbing anything else. Pure text in, text out: reading and writing
  * files is init-files.ts. Imports node: built-ins only (adapter rule).
  */
 import path from 'node:path';
@@ -9,7 +9,7 @@ import path from 'node:path';
 import { detectHomeFile } from './init-files.ts';
 import type { Eol, UserFile } from './init-files.ts';
 
-export type AgentId = 'claude' | 'cursor' | 'codex';
+export type AgentId = 'claude' | 'cursor' | 'codex' | 'xcode-claude';
 
 /** What the host must run to start the stdio server: absolute paths, supplied by the bin. */
 export interface McpLaunch {
@@ -33,8 +33,14 @@ export interface Target {
   readonly createsFile: boolean;
   /** The new file text for `existing` (null when the file is absent). */
   render(existing: UserFile | null, launch: McpLaunch): RenderResult;
+  /** The file text without our entry; unchanged when it holds none. */
+  remove(existing: UserFile): RenderResult;
   /** The command a user can run to register by hand; only for hosts whose file init does not create. */
   manualCommand?(launch: McpLaunch, platform: NodeJS.Platform): string;
+  /** The host's user skill folder under the injected home; absent for a host whose skills init does not install. */
+  skillsDir?(home: string): string;
+  /** The host's name, for a host init changes only when `--agent` names it; absent for a host of the default set. */
+  readonly onlyWhenNamed?: string;
 }
 
 /** The key of our entry in every host's server table. */
@@ -42,11 +48,11 @@ export const SERVER_NAME = 'gsd-atlas';
 
 const refused = (reason: string): RenderResult => ({ kind: 'refused', reason });
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function jsonEqual(a: unknown, b: unknown): boolean {
+export function jsonEqual(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) || Array.isArray(b)) {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => jsonEqual(item, b[index]));
   }
@@ -63,43 +69,76 @@ function detectIndent(text: string): string {
   return match?.[1] === undefined ? '  ' : match[1];
 }
 
-/**
- * Set `mcpServers["gsd-atlas"]` in a JSON config. The file is parsed first; anything that is not a
- * JSON object, or whose `mcpServers` is not an object, is refused. The entry already present is
- * compared with the wanted one so an identical entry leaves the file untouched.
- */
-function renderJsonServers(existing: UserFile | null, entry: Record<string, unknown>): RenderResult {
-  let root: Record<string, unknown> = {};
-  if (existing !== null) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(existing.text);
-    } catch (error) {
-      return refused(`the file is not valid JSON (${error instanceof Error ? error.message : String(error)})`);
-    }
-    if (!isPlainObject(parsed)) {
-      return refused('the top-level JSON value is not an object');
-    }
-    root = parsed;
+/** The object a JSON config holds, `{}` for an absent file; anything that does not parse to an object is refused. */
+export function parseJsonObject(existing: UserFile | null): { readonly root: Record<string, unknown> } | { readonly refused: string } {
+  if (existing === null) {
+    return { root: {} };
   }
-  const servers = root['mcpServers'];
-  if (servers !== undefined && !isPlainObject(servers)) {
-    return refused('"mcpServers" exists but is not a JSON object');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(existing.text);
+  } catch (error) {
+    return { refused: `the file is not valid JSON (${error instanceof Error ? error.message : String(error)})` };
   }
-  if (existing !== null && servers !== undefined && Object.hasOwn(servers, SERVER_NAME) && jsonEqual(servers[SERVER_NAME], entry)) {
-    return { kind: 'ok', text: existing.text, changed: false };
-  }
-  const table = servers ?? {};
-  table[SERVER_NAME] = entry;
-  root['mcpServers'] = table;
+  return isPlainObject(parsed) ? { root: parsed } : { refused: 'the top-level JSON value is not an object' };
+}
 
+/** `root` as the text of the file it came from: the same indentation, line ending and trailing newline. */
+export function serializeJson(existing: UserFile | null, root: Record<string, unknown>): string {
   const eol: Eol = existing?.eol ?? '\n';
   const trailingNewline = existing === null || /\n$/.test(existing.text);
   let text = JSON.stringify(root, null, existing === null ? 2 : detectIndent(existing.text));
   if (trailingNewline) {
     text += '\n';
   }
-  return { kind: 'ok', text: eol === '\n' ? text : text.replace(/\n/g, eol), changed: true };
+  return eol === '\n' ? text : text.replace(/\n/g, eol);
+}
+
+/** A JSON config with its server table, or why it is refused. */
+function parseServers(existing: UserFile | null): { readonly root: Record<string, unknown>; readonly servers: Record<string, unknown> | undefined } | { readonly refused: string } {
+  const parsed = parseJsonObject(existing);
+  if ('refused' in parsed) {
+    return parsed;
+  }
+  const servers = parsed.root['mcpServers'];
+  if (servers !== undefined && !isPlainObject(servers)) {
+    return { refused: '"mcpServers" exists but is not a JSON object' };
+  }
+  return { root: parsed.root, servers };
+}
+
+/**
+ * Set `mcpServers["gsd-atlas"]` in a JSON config. The file is parsed first; anything that is not a
+ * JSON object, or whose `mcpServers` is not an object, is refused. The entry already present is
+ * compared with the wanted one so an identical entry leaves the file untouched.
+ */
+function renderJsonServers(existing: UserFile | null, entry: Record<string, unknown>): RenderResult {
+  const parsed = parseServers(existing);
+  if ('refused' in parsed) {
+    return refused(parsed.refused);
+  }
+  const { root, servers } = parsed;
+  if (existing !== null && servers !== undefined && Object.hasOwn(servers, SERVER_NAME) && jsonEqual(servers[SERVER_NAME], entry)) {
+    return { kind: 'ok', text: existing.text, changed: false };
+  }
+  const table = servers ?? {};
+  table[SERVER_NAME] = entry;
+  root['mcpServers'] = table;
+  return { kind: 'ok', text: serializeJson(existing, root), changed: true };
+}
+
+/** Take `mcpServers["gsd-atlas"]` out of a JSON config. */
+function removeJsonServer(existing: UserFile): RenderResult {
+  const parsed = parseServers(existing);
+  if ('refused' in parsed) {
+    return refused(parsed.refused);
+  }
+  const { root, servers } = parsed;
+  if (servers === undefined || !Object.hasOwn(servers, SERVER_NAME)) {
+    return { kind: 'ok', text: existing.text, changed: false };
+  }
+  delete servers[SERVER_NAME];
+  return { kind: 'ok', text: serializeJson(existing, root), changed: true };
 }
 
 async function detectBy(file: string, folders: readonly string[]): Promise<Detection> {
@@ -133,10 +172,12 @@ const claude: Target = {
   // Claude Code creates and rewrites ~/.claude.json itself; init only edits a file that is already there.
   createsFile: false,
   render: (existing, launch) => renderJsonServers(existing, { type: 'stdio', command: launch.command, args: [...launch.args] }),
+  remove: removeJsonServer,
   manualCommand: (launch, platform) =>
     ['claude', 'mcp', 'add', '--scope', 'user', SERVER_NAME, '--', launch.command, ...launch.args]
       .map((token) => shellWord(token, platform))
       .join(' '),
+  skillsDir: (home) => path.join(home, '.claude', 'skills'),
 };
 
 // Cursor and Codex file shapes were checked on 2026-10-17 against the primary documentation recorded in
@@ -153,6 +194,7 @@ const cursor: Target = {
   detect: (home) => detectBy(path.join(home, '.cursor', 'mcp.json'), [path.join(home, '.cursor')]),
   createsFile: true,
   render: (existing, launch) => renderJsonServers(existing, { type: 'stdio', command: launch.command, args: [...launch.args] }),
+  remove: removeJsonServer,
 };
 
 const CODEX_HEADER = '[mcp_servers.gsd-atlas]';
@@ -576,14 +618,97 @@ function renderCodex(existing: UserFile | null, launch: McpLaunch): RenderResult
   return next === text ? { kind: 'ok', text, changed: false } : { kind: 'ok', text: next, changed: true };
 }
 
+/**
+ * Take the `[mcp_servers.gsd-atlas]` table and its sub-tables out of a Codex config by text edit. Every other line stays
+ * byte for byte; comment lines that lead the following table stay with it. A form that `renderCodex` cannot edit safely is
+ * refused here too.
+ */
+function removeCodex(existing: UserFile): RenderResult {
+  const text = existing.text;
+  const lines = text.split('\n');
+  const finalNewline = lines.at(-1) === '';
+  if (finalNewline) {
+    lines.pop();
+  }
+  const headers = [...tomlHeaderLines(lines)].sort((a, b) => a - b);
+  const ours: number[] = [];
+  for (const index of headers) {
+    const line = lines[index]!;
+    if (!line.includes(']')) {
+      return refused(`line ${String(index + 1)} starts a table header without a closing bracket`);
+    }
+    const key = tomlHeaderKey(line);
+    if (key === null || !CODEX_TABLE.every((part, at) => key.parts[at] === part)) {
+      continue;
+    }
+    if (key.array && key.parts.length === CODEX_TABLE.length) {
+      return refused(`line ${String(index + 1)} makes ${SERVER_NAME} an array of tables; edit it by hand`);
+    }
+    ours.push(index);
+  }
+  const unsafe = codexUnsafeForm(lines, new Set(headers));
+  if (unsafe !== null) {
+    return refused(unsafe);
+  }
+  if (ours.length === 0) {
+    return { kind: 'ok', text, changed: false };
+  }
+
+  const kept = [...lines];
+  // From the bottom up, so the indexes above stay true.
+  for (const header of [...ours].reverse()) {
+    const next = headers.find((index) => index > header);
+    let end = next ?? lines.length;
+    if (next !== undefined) {
+      let lead = next;
+      while (lead - 1 > header && /^\s*(#.*)?$/.test(lines[lead - 1]!)) lead -= 1;
+      while (lead < next && !lines[lead]!.trim().startsWith('#')) lead += 1;
+      end = lead;
+    }
+    kept.splice(header, end - header);
+  }
+  // The blank line that separated our table from what was before it, when our table ended the file.
+  const atEnd = headers.filter((index) => index > ours[0]!).every((index) => ours.includes(index));
+  if (atEnd && kept.at(-1)?.trim() === '') {
+    kept.pop();
+  }
+  const joined = kept.join('\n');
+  return { kind: 'ok', text: finalNewline && joined !== '' ? `${joined}\n` : joined, changed: true };
+}
+
 const codex: Target = {
   agent: 'codex',
   file: (home) => path.join(home, '.codex', 'config.toml'),
   detect: (home) => detectBy(path.join(home, '.codex', 'config.toml'), [path.join(home, '.codex')]),
   createsFile: true,
   render: renderCodex,
+  remove: removeCodex,
+  // Codex reads a user's own skills from $HOME/.agents/skills, not from ~/.codex (OpenAI, "Build skills",
+  // https://developers.openai.com/codex/skills, read 2026-12-22).
+  skillsDir: (home) => path.join(home, '.agents', 'skills'),
 };
 
-export const TARGETS: readonly Target[] = [claude, cursor, codex];
+// Claude Agent in Xcode keeps a configuration of its own, in the shape of Claude Code's ~/.claude.json. GitHub's guide
+// gives this place for its MCP servers (github/github-mcp-server, docs/installation-guides/install-claude.md, "Xcode
+// (Claude Agent)", read 2026-12-22); Apple names the folder only. Tried in a real Xcode on 2026-12-23, on one Mac, for
+// the MCP server only: Claude Agent listed the Atlas tools after a restart, and `--remove` took the entry out. Init
+// writes here only when `--agent xcode-claude` asks. Xcode runs agents with a short PATH, so the absolute launch paths
+// matter.
+// Where its skills or hooks belong is not confirmed, so neither is installed.
+const xcodeClaudeFolder = (home: string): string => path.join(home, 'Library', 'Developer', 'Xcode', 'CodingAssistant', 'ClaudeAgentConfig');
+const xcodeClaudeFile = (home: string): string => path.join(xcodeClaudeFolder(home), '.claude.json');
+
+const xcodeClaude: Target = {
+  agent: 'xcode-claude',
+  file: xcodeClaudeFile,
+  // Without Xcode's folder there is nothing to register with: init never creates it.
+  detect: (home) => detectBy(xcodeClaudeFile(home), [xcodeClaudeFolder(home)]),
+  createsFile: true,
+  render: claude.render,
+  remove: removeJsonServer,
+  onlyWhenNamed: "Xcode's Claude Agent",
+};
+
+export const TARGETS: readonly Target[] = [claude, cursor, codex, xcodeClaude];
 
 export const AGENT_IDS: readonly AgentId[] = TARGETS.map((target) => target.agent);

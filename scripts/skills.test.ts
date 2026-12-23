@@ -5,13 +5,16 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { DEGRADED_CODES } from '../src/facts/degraded.ts';
+import { INTENT_TOOL_NAMES, TELL_TOOL_NAME } from '../src/host-client/index.ts';
 import { MANIFEST_SCHEMA_VERSION } from '../src/lang/manifest.ts';
 import { TOOL_NAMES } from '../src/query/tools.ts';
 
 // Validity checks for every skill under skills/ (SKL-01, D-23, D-24). The folder list is read from disk, so a skill
-// added later is covered without editing this file. TOOL_NAMES is the single source of truth for the tool names a
-// skill may mention (T-03-113), DEGRADED_CODES for the codes, and the header of src/grammar-engine/extract.ts for the
-// capture vocabulary, so the skills cannot drift from the code or from plan 03-34's reference docs.
+// added later is covered without editing this file. INTENT_TOOL_NAMES, TELL_TOOL_NAME and TOOL_NAMES are the single
+// source of truth for the tool names a skill may mention (T-03-113), DEGRADED_CODES for the codes, and the header of
+// src/grammar-engine/extract.ts for the capture vocabulary, so the skills cannot drift from the code or from plan 03-34's
+// reference docs. A skill carries process only, when to ask and how to record; facts and rules live in OKF concepts
+// (GUIDE-15; ADR 23 amendment of 2026-12-21, Proposed).
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const skillsDir = path.join(root, 'skills');
@@ -36,6 +39,45 @@ const ROUTER_TOPICS = [
   'code_explain',
   'kind: adr',
 ] as const;
+
+/** The ask-then-follow process the router teaches, matched without regard to case. */
+const ASK_THEN_FOLLOW_TOPICS = [
+  'before you edit',
+  'follow the answer',
+  'denied',
+  'approved way',
+  'advising only',
+  'a person confirms',
+  'atlas_tell',
+] as const;
+
+const ROUTER_SECTIONS = [
+  'Ask before you act',
+  'Follow the answer',
+  'When an edit is denied',
+  'Advising only',
+  'Recording a decision',
+  'The tools',
+] as const;
+
+/** Every tool name a skill may mention: the Guide's tools, and the alpha lookups the Open GSD team kept (D-01). */
+const KNOWN_TOOL_NAMES: readonly string[] = [...INTENT_TOOL_NAMES, TELL_TOOL_NAME, ...TOOL_NAMES];
+
+/** What reads as an SDK fact or a rule, one line at a time. The API names are a short sample, not a catalogue. */
+const FACT_PATTERNS: ReadonlyArray<{ readonly what: string; readonly pattern: RegExp }> = [
+  { what: 'a version', pattern: /\b\d+\.\d+\.\d+\b/ },
+  { what: 'a runtime or SDK version', pattern: /\b(?:Node(?:\.js)?|TypeScript|npm|Swift|Xcode|iOS|macOS)\s+v?\d+/ },
+  { what: 'a package engines field', pattern: /\bengines\b/ },
+  { what: 'a language target', pattern: /\bES(?:20\d\d|Next)\b/i },
+  { what: 'a Node module specifier', pattern: /\bnode:[a-z]/ },
+  {
+    what: 'an API name',
+    pattern:
+      /\b(?:readFile(?:Sync)?|writeFile(?:Sync)?|execFile(?:Sync)?|execSync|spawnSync|createRequire|DatabaseSync|structuredClone|AbortController|AbortSignal|Promise\.(?:all|any|allSettled|race|withResolvers)|Object\.(?:groupBy|hasOwn)|Array\.fromAsync|process\.(?:env|exit|cwd)|import\.meta)\b|\b(?:require|fetch)\(/,
+  },
+  // A sentence written as a rule about what to use. Naming an Atlas tool is process, so those are left alone.
+  { what: 'a rule', pattern: /\b(?:must(?:\s+not)?|never)\s+(?:use|import|call|install|depend\s+on)\b(?!\s+`?(?:atlas_|code_|lang_list))/i },
+];
 
 const AUTHOR_TOPICS = [
   'atlas-lang.json',
@@ -122,9 +164,33 @@ function bodyLines(skill: Skill): number {
   return skill.body === '' ? 0 : skill.body.split('\n').length;
 }
 
-/** The tool-name tokens a text mentions: `code_<word>`, `atlas_status` and `lang_list`. */
+/** The tool-name tokens a text mentions: `code_<word>`, `atlas_<word>` and `lang_list`. */
 function toolTokens(text: string): string[] {
-  return [...new Set(text.match(/\b(?:code_[a-z]+|atlas_status|lang_list)\b/g) ?? [])];
+  return [...new Set(text.match(/\b(?:code_[a-z_]+|atlas_[a-z_]+|lang_list)\b/g) ?? [])];
+}
+
+/** Drops fenced blocks that show a call of an Atlas tool: an example of asking is process, whatever its arguments. */
+function withoutToolCallExamples(text: string): string {
+  return text.replace(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/gm, (fence: string, inner: string) =>
+    KNOWN_TOOL_NAMES.some((tool) => new RegExp(`^${tool}\\b`).test(inner.trimStart())) ? '' : fence,
+  );
+}
+
+/** Every line of a text that matches a fact pattern, each with what it reads as. */
+function factFindings(text: string): string[] {
+  return withoutToolCallExamples(text)
+    .split('\n')
+    .flatMap((line) => FACT_PATTERNS.filter(({ pattern }) => pattern.test(line)).map(({ what }) => `${what}: ${line.trim()}`));
+}
+
+/** The body of the `## heading` section of a skill, up to the next `## ` heading. */
+function sectionNamed(skill: Skill, heading: string): string {
+  const lines = skill.body.split('\n');
+  const start = lines.indexOf(`## ${heading}`);
+  assert.ok(start >= 0, `skills/${skill.folder} must have a "## ${heading}" section`);
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => line.startsWith('## '));
+  return (end < 0 ? rest : rest.slice(0, end)).join('\n');
 }
 
 /** Every code-tick token of a text. */
@@ -198,26 +264,66 @@ test('body length', () => {
 });
 
 test('tool names exist', () => {
-  const known = new Set<string>(TOOL_NAMES);
+  const known = new Set<string>(KNOWN_TOOL_NAMES);
   for (const skill of allSkills()) {
     for (const token of toolTokens(skill.text)) {
-      assert.ok(known.has(token), `skills/${skill.folder} names "${token}", which is not in TOOL_NAMES (${TOOL_NAMES.join(', ')})`);
+      assert.ok(known.has(token), `skills/${skill.folder} names "${token}", which is not a tool (${KNOWN_TOOL_NAMES.join(', ')})`);
     }
   }
+  // The check can fail: an invented name of either family is found.
+  assert.deepEqual(toolTokens('`atlas_how`, `atlas_bogus`, `code_nope`').filter((token) => !known.has(token)), ['atlas_bogus', 'code_nope']);
 });
 
-test('routes to every code tool', () => {
+test('routes to every intent tool', () => {
   const router = skillNamed(ROUTER);
-  const mentioned = new Set(toolTokens(router.text));
-  for (const tool of TOOL_NAMES) {
+  const mentioned = new Set(toolTokens(router.body));
+  for (const tool of INTENT_TOOL_NAMES) {
     assert.ok(mentioned.has(tool), `skills/${ROUTER} never mentions the tool ${tool}`);
   }
   // The description is the only part always in context, so it must carry the routing itself.
   const description = router.frontmatter['description'] as string;
-  assert.ok(
-    TOOL_NAMES.filter((tool) => tool.startsWith('code_')).some((tool) => description.includes(tool)),
-    `the ${ROUTER} description must name at least one code tool`,
-  );
+  assert.ok(description.includes('atlas_how'), `the ${ROUTER} description must name atlas_how`);
+  for (const moment of [/before planning/i, /before editing/i, /before using an SDK symbol/i]) {
+    assert.match(description, moment, `the description must say to ask ${String(moment)}`);
+  }
+  // D-01: the alpha lookups stay as aliases, and the skill says so.
+  assert.match(router.body, /code_[a-z]+[^\n]*still work/, 'the body must say the code_* lookups still work');
+});
+
+test('names atlas_tell for decisions', () => {
+  const section = sectionNamed(skillNamed(ROUTER), 'Recording a decision');
+  assert.ok(section.includes(TELL_TOOL_NAME), `decisions are recorded through ${TELL_TOOL_NAME}`);
+  assert.match(section, /`decision`/, 'the section must name the decision event kind');
+});
+
+test('says advising only until a person confirms', () => {
+  const section = sectionNamed(skillNamed(ROUTER), 'Advising only');
+  assert.match(section, /advising only/i);
+  assert.match(section, /a person confirms/i, 'only a person confirms the environment profile');
+  assert.ok(section.includes('gsd-atlas profile confirm'), 'the section must name the command a person runs');
+  assert.match(section, /agent cannot confirm/i, 'the section must say an agent cannot confirm the profile');
+});
+
+test('process only: no facts or rules in skill text', () => {
+  for (const skill of allSkills()) {
+    assert.deepEqual(factFindings(skill.text), [], `skills/${skill.folder} states a fact or a rule`);
+  }
+  // The check can fail: each kind of fact is found, in prose and in a fence that is not a tool call.
+  for (const sample of [
+    'Needs 24.16.0 or newer.',
+    'Needs Node 24 here.',
+    'Read the `engines` field first.',
+    'The target is ES2022.',
+    'Import from `node:fs`.',
+    'Call `readFileSync` once.',
+    'You must use `zod` here.',
+    'Never call the old API.',
+    '```json\n{ "version": "1.2.3" }\n```',
+  ]) {
+    assert.ok(factFindings(sample).length > 0, `the check must find the fact in ${JSON.stringify(sample)}`);
+  }
+  assert.deepEqual(factFindings('Never call `code_impact` twice for one edit.'), [], 'naming an Atlas tool is process');
+  assert.deepEqual(factFindings('```\natlas_how { "question": "move to 1.2.3" }\n```'), [], 'a tool call example is process');
 });
 
 test('gsd-atlas limits and topics', () => {
@@ -231,8 +337,12 @@ test('gsd-atlas limits and topics', () => {
     assert.match(description, situation, `the description must name the situation ${String(situation)}`);
   }
   assert.ok(bodyLines(router) <= (BODY_MAX_LINES[ROUTER] as number), `the body is ${bodyLines(router)} lines`);
-  // All seven tools, and no name outside the table (the generic case checks the names; this one the count).
-  assert.deepEqual([...toolTokens(router.text)].sort(), [...TOOL_NAMES].sort(), 'the skill must name exactly the seven tools');
+  for (const heading of ROUTER_SECTIONS) {
+    assert.ok(sectionNamed(router, heading).trim() !== '', `skills/${ROUTER} section "${heading}" must not be empty`);
+  }
+  for (const topic of ASK_THEN_FOLLOW_TOPICS) {
+    assert.ok(router.body.toLowerCase().includes(topic), `skills/${ROUTER} body must cover "${topic}"`);
+  }
   for (const topic of ROUTER_TOPICS) {
     assert.ok(router.body.includes(topic), `skills/${ROUTER} body must cover "${topic}"`);
   }
@@ -254,7 +364,7 @@ test('degraded codes are real', () => {
   }
   // No other snake-case identifier may pose as a code anywhere in the router (a typo outside the paragraph). The
   // author skill is exempt: it names grammar node types such as import_statement, which are not codes.
-  const known = new Set<string>([...TOOL_NAMES, ...DEGRADED_CODES, ...OTHER_IDENTIFIERS]);
+  const known = new Set<string>([...KNOWN_TOOL_NAMES, ...DEGRADED_CODES, ...OTHER_IDENTIFIERS]);
   for (const token of tickTokens(router.text)) {
     if (!/^[a-z]+(?:_[a-z]+)+$/.test(token)) continue;
     assert.ok(known.has(token), `skills/${ROUTER} puts "${token}" in code ticks; it is not a tool, a degraded code or a listed identifier`);
@@ -329,7 +439,7 @@ test('capture vocabulary covered', () => {
 });
 
 test('read-only routing: no shell fences, no instruction to trust or run repository text', () => {
-  // T-03-111: the skill steers an agent's tool use, so it names read-only atlas tools only.
+  // T-03-111, T-04-16: the skill steers an agent's tool use, so it never sends the agent to a shell or to repository text.
   for (const skill of allSkills()) {
     assert.ok(!/^```(?:bash|sh|shell|zsh|console)\b/m.test(skill.text), `skills/${skill.folder}: no shell code fences`);
     assert.ok(!/\b(?:sudo|curl|wget|rm -rf|eval)\b/.test(skill.text), `skills/${skill.folder}: no command-running instructions`);

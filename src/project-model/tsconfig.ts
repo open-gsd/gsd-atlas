@@ -57,10 +57,11 @@ export interface SpecList {
   readonly dir: string;
 }
 
-/** One compiler option and the directory of the config that set it (path options read relative to it). */
+/** One compiler option, the config that set it and that config's directory (path options read relative to it). */
 interface OptionValue {
   readonly value: unknown;
   readonly dir: string;
+  readonly from: string;
 }
 
 /** A config with its `extends` applied, before any file set is computed. */
@@ -205,7 +206,7 @@ async function loadNode(ctx: ReadContext, p: string, stack: readonly string[], a
   }
 
   const ownOptions = isRecord(own['compilerOptions']) ? own['compilerOptions'] : {};
-  for (const [key, value] of Object.entries(ownOptions)) options.set(key, { value, dir });
+  for (const [key, value] of Object.entries(ownOptions)) options.set(key, { value, dir, from: p });
   // A list the config sets itself replaces the inherited one wholesale; one it leaves out (or sets to null) is inherited.
   const listOf = (key: 'files' | 'include' | 'exclude', inherited: SpecList | undefined): SpecList | undefined => {
     const value = own[key];
@@ -377,6 +378,8 @@ export function effectiveConfig(ctx: ReadContext, node: ConfigNode): EffectiveCo
   const allowJsOption = node.options.get('allowJs')?.value;
   const allowJs = typeof allowJsOption === 'boolean' ? allowJsOption : baseName(node.path) === 'jsconfig.json';
   const jsx = node.options.get('jsx')?.value;
+  const target = node.options.get('target');
+  const lib = node.options.get('lib');
   const flag = (key: string): boolean => node.options.get(key)?.value === true;
   const outFile = [node.options.get('outFile')?.value, node.options.get('out')?.value].some((v) => typeof v === 'string' && v !== '');
   return {
@@ -393,6 +396,9 @@ export function effectiveConfig(ctx: ReadContext, node: ConfigNode): EffectiveCo
       ...(declarationDir === undefined ? {} : { declarationDir }),
       allowJs,
       ...(typeof jsx === 'string' ? { jsx } : {}),
+      // A `null` in a later config removes the inherited value, as in the compiler: it is neither string nor list.
+      ...(typeof target?.value === 'string' ? { target: target.value, targetFrom: target.from } : {}),
+      ...(Array.isArray(lib?.value) ? { lib: stringsOf(lib.value), libFrom: lib.from } : {}),
       noEmit: flag('noEmit'),
       declaration: flag('declaration') || flag('composite'),
       emitDeclarationOnly: flag('emitDeclarationOnly'),

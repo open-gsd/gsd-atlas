@@ -68,6 +68,8 @@ export interface EnvelopeExtras {
    * exists. It holds no content, so a rating or report can name an answer without storing it.
    */
   readonly answer_id?: string;
+  /** The tier that produced the answer (ADR 31 decision 10): `grammar`, `precise`, `profile` or `none`. */
+  readonly tier?: string;
 }
 
 /** The reply to a Request. `data` is null when `ok` is false. */

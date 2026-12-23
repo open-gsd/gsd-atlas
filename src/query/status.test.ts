@@ -6,8 +6,8 @@ import type { Envelope, Request } from '../facts/index.ts';
 import type { GovernorStatus } from '../governor/index.ts';
 import { createHarness } from './harness.test.ts';
 import type { Harness } from './harness.test.ts';
-import type { IndexerStatusLike, StatusPort } from './index.ts';
-import { BUG_HINT } from './status.ts';
+import type { GuideStatus, IndexerStatusLike, StatusPort } from './index.ts';
+import { BUG_HINT, guideLines } from './status.ts';
 
 async function world(t: TestContext): Promise<Harness> {
   const harness = await createHarness();
@@ -344,5 +344,128 @@ describe('atlas_status: how many files the index left out (quick task 261021-re7
     const excluded = snapshotOf(envelope).indexer?.excluded;
     assert.deepEqual(Object.keys(excluded ?? {}).sort(), ['byAtlasignore', 'byDefaults']);
     for (const value of Object.values(excluded ?? {})) assert.equal(Number.isSafeInteger(value), true);
+  });
+});
+
+const GUIDE: GuideStatus = {
+  profile: 'unconfirmed',
+  advising_only: true,
+  difference: [],
+  hook_port: 'listening',
+  hook_refusals: { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
+  host: { transport: 'unix-socket', pid: 42, started_at: '2026-12-22T12:00:00.000Z', previous: null },
+  outages: { count: 0, last_reason: null, last_at: null, since: null, pending: { count: 0, last_reason: null, last_at: null, since: null } },
+};
+
+/** The healthy ports, on a resident host. */
+const resident = (h: Harness, guide: Partial<GuideStatus> = {}): StatusPort => ({
+  ...ports(h),
+  guide: () => Promise.resolve({ ...GUIDE, ...guide }),
+});
+
+const guideOf = async (h: Harness, port: StatusPort): Promise<GuideStatus> => {
+  const envelope = await h.query({ status: port }).ask(statusRequest(h));
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.diagnostics));
+  return (envelope.data as { guide: GuideStatus }).guide;
+};
+
+describe('status: the resident host part', () => {
+  it('status shows unconfirmed, advising only', async (t) => {
+    const h = await world(t);
+    const guide = await guideOf(h, resident(h));
+    assert.equal(guide.profile, 'unconfirmed');
+    assert.equal(guide.advising_only, true);
+    assert.equal(guideLines(guide)[0], 'profile unconfirmed: Atlas is advising only');
+  });
+
+  it('shows a changed profile with the field that differs', async (t) => {
+    const h = await world(t);
+    const difference = [{ field: 'node_floor', confirmed: '>=20', proposed: '>=22' }];
+    const guide = await guideOf(h, resident(h, { profile: 'changed', advising_only: false, difference }));
+    assert.deepEqual(guide.difference, difference);
+    assert.equal(guideLines(guide)[0], 'profile changed since a person confirmed it, and the confirmed one applies: node_floor >=20 -> >=22');
+    assert.equal(guideLines({ ...guide, profile: 'confirmed', difference: [] })[0], 'profile confirmed');
+  });
+
+  it('shows a declared range that is the only difference, with both values', async (t) => {
+    const h = await world(t);
+    const difference = [{ field: 'typescript_declared', confirmed: '^6.0.3', proposed: '^7.0.0' }];
+    const guide = await guideOf(h, resident(h, { profile: 'changed', advising_only: false, difference }));
+    assert.equal(
+      guideLines(guide)[0],
+      'profile changed since a person confirmed it, and the confirmed one applies: typescript_declared ^6.0.3 -> ^7.0.0',
+    );
+  });
+
+  it('says when the hook port is in use', async (t) => {
+    const h = await world(t);
+    const guide = await guideOf(h, resident(h, { hook_port: 'in_use' }));
+    assert.equal(guide.hook_port, 'in_use');
+    assert.match(guideLines(guide)[1] ?? '', /hook port in use, so hooks do not reach this host/);
+  });
+
+  it('says which hook calls the host refused, since when, and what to do about it', async (t) => {
+    const h = await world(t);
+    const last_at = '2026-12-22T12:30:00.000Z';
+    const hook_refusals = { token_rejected: 3, token_unreadable: 1, malformed: 2, last_at };
+    const guide = await guideOf(h, resident(h, { hook_refusals }));
+    assert.deepEqual(guide.hook_refusals, hook_refusals);
+    assert.equal(
+      guideLines(guide)[2],
+      `hook calls this host refused: 3 with a wrong token, 1 while the token file held no token, 2 that it could not read as an edit; last at ${last_at}. Nothing was checked for them. Run gsd-atlas init to give the hooks the current token`,
+    );
+    const one = guideLines({ ...guide, hook_refusals: { token_rejected: 0, token_unreadable: 0, malformed: 1, last_at } });
+    assert.match(one[2] ?? '', /^hook calls this host refused: 1 that it could not read as an edit; last at /);
+    assert.equal(one.length, 4, 'the outages stay last');
+  });
+
+  it('writes one line each for the profile, the host and the outages', async (t) => {
+    const h = await world(t);
+    assert.deepEqual(guideLines(await guideOf(h, resident(h))), [
+      'profile unconfirmed: Atlas is advising only',
+      'host pid 42 (unix-socket) since 2026-12-22T12:00:00.000Z, hook port listening; no host before it is known',
+      'outages: none told to a session by this host',
+    ]);
+    const after = guideLines({
+      ...GUIDE,
+      host: { ...GUIDE.host, previous: { started_at: '2026-12-22T09:00:00.000Z', exit: 'none_recorded' } },
+      outages: { ...GUIDE.outages, count: 2, last_reason: 'host_died', last_at: '2026-12-22T12:00:00.000Z', since: '2026-12-22T09:00:00.000Z' },
+    });
+    assert.match(after[1] ?? '', /the host before it, started 2026-12-22T09:00:00\.000Z, recorded no exit$/);
+    assert.equal(after[2], 'outages told to a session by this host: 2, last host_died at 2026-12-22T12:00:00.000Z, no host from 2026-12-22T09:00:00.000Z');
+    const stopped = { started_at: '2026-12-22T09:00:00.000Z', exit: { at: '2026-12-22T10:00:00.000Z', reason: 'drain' } };
+    assert.match(guideLines({ ...GUIDE, host: { ...GUIDE.host, previous: stopped } })[1] ?? '', /the host before it ended \(drain\) at 2026-12-22T10:00:00\.000Z$/);
+  });
+
+  it('names the outages no session has been told of yet, last, and only while some wait', async (t) => {
+    const h = await world(t);
+    const last_at = '2026-12-22T12:00:00.000Z';
+    const pending = { count: 2, last_reason: 'timeout', last_at, since: null };
+    const lines = guideLines(await guideOf(h, resident(h, { outages: { ...GUIDE.outages, pending } })));
+    assert.deepEqual(lines, [...guideLines(GUIDE), `outages no session has been told of yet: 2, last timeout at ${last_at}`]);
+    const since = '2026-12-22T09:00:00.000Z';
+    assert.equal(
+      guideLines({ ...GUIDE, outages: { ...GUIDE.outages, pending: { ...pending, since } } }).at(-1),
+      `outages no session has been told of yet: 2, last timeout at ${last_at}, no host from ${since}`,
+    );
+  });
+
+  it('names the last outage told when this host has told none', () => {
+    const last_at = '2026-12-22T12:00:00.000Z';
+    const since = '2026-12-22T09:00:00.000Z';
+    const none = 'outages: none told to a session by this host';
+    const outages = { ...GUIDE.outages, last_reason: 'host_died', last_at };
+    assert.equal(guideLines({ ...GUIDE, outages }).at(-1), `${none}; the last one told was host_died at ${last_at}`);
+    assert.equal(guideLines({ ...GUIDE, outages: { ...outages, since } }).at(-1), `${none}; the last one told was host_died at ${last_at}, no host from ${since}`);
+    assert.equal(guideLines(GUIDE).at(-1), none);
+  });
+
+  it('carries no guide part on a host that is not resident, or whose port throws', async (t) => {
+    const h = await world(t);
+    for (const port of [ports(h), { ...ports(h), guide: () => Promise.reject(new Error('unreadable')) }]) {
+      const envelope = await h.query({ status: port }).ask(statusRequest(h));
+      assert.equal(envelope.ok, true, JSON.stringify(envelope.diagnostics));
+      assert.equal('guide' in (envelope.data as object), false);
+    }
   });
 });

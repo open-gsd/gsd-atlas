@@ -15,7 +15,7 @@ The three open evaluations in PRD section 14.2 sit inside the phases that build 
 
 Progress is judged by the PRD section 12 measures (completeness against the request's checklist, vague points that reached code unresolved, rules followed when first written, wrong-platform API use reaching a commit, reverted pull requests, dismissed findings, work that does not complete, memory questions answered with a cited source). Success is never time-bound, the retired registered evaluation is not a gate, and no phase adds a gate until the team agrees what the new evaluation tests (EVAL-04). Atlas, gsd-core and Warden meet at published interfaces only; nothing here pins one to a version of another.
 
-**Granularity note (standard, 4-6 guide):** ten phases. The milestone holds 139 requirements across seven product modules, the integrations, the deployments and three evaluations; folding to six would give phases of 25 to 35 requirements and hide the two HIGH-risk upstream integrations (codegraph, MemPalace) inside larger slices. The research's ten-slice structure (`research/SUMMARY.md`, "Implications for Roadmap") is kept because each slice is usable on its own. Phase 10 is the smallest (four requirements) and is kept apart from Phase 9 because Apple exact facts can enforce at once (team direction), while prose-interpreted guidance and the precise Swift tier are the heaviest Apple pieces and need their own research.
+**Granularity note (standard, 4-6 guide):** ten phases. The milestone holds 140 requirements across seven product modules, the integrations, the deployments and three evaluations; folding to six would give phases of 25 to 35 requirements and hide the two HIGH-risk upstream integrations (codegraph, MemPalace) inside larger slices. The research's ten-slice structure (`research/SUMMARY.md`, "Implications for Roadmap") is kept because each slice is usable on its own. Phase 10 is the smallest (four requirements) and is kept apart from Phase 9 because Apple exact facts can enforce at once (team direction), while prose-interpreted guidance and the precise Swift tier are the heaviest Apple pieces and need their own research.
 
 **Dependency note:** Phase 9 lists Phase 8 so that the TypeScript stack is proven end to end on gsd-core before the Apple set starts ("the Apple is a heavier lift than typescript"); its technical needs are Phases 5 and 6. Phase 11 needs Memory (Phase 7) and Phase 12 needs `touch` (Phase 6) and Memory's event log (Phase 7), so either may run before the Apple phases if the team prefers.
 
@@ -27,7 +27,7 @@ Progress is judged by the PRD section 12 measures (completeness against the requ
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 4: Resident Guide, Hook Path and Environment Profile** - Agents ask one resident Guide over MCP, CLI and a Claude Code hook; a person confirms the TypeScript profile as OKF; advising only until then
+- [x] **Phase 4: Resident Guide, Hook Path and Environment Profile** - Agents ask one resident Guide over MCP, CLI and a Claude Code hook; a person confirms the TypeScript profile as OKF; advising only until then (completed 2026-12-23)
 - [ ] **Phase 5: Rulebook and Node/TypeScript SDK Facts: First Block and Redirect** - A rule-breaking edit on gsd-core is denied with the rule, the approved way and cited facts, with the diff check, pre-commit and CI as the backstop
 - [ ] **Phase 6: Code Map, codegraph Adapter and Code History** - Blast radius, affected tests and "when did this change?" with the tier named, codegraph behind Atlas's own adapter, and the alpha-vs-codegraph evidence gathered
 - [ ] **Phase 7: Memory beside MemPalace** - "When was this decided?" answered with a cited source; one palace per repository; verdicts unaffected when MemPalace is absent; linked-projects evidence gathered
@@ -50,34 +50,67 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. An agent calls one MCP tool per Guide intent (generated from one published schema) and the CLI returns identical JSON for the same request; every `ask` answer carries citations, the tier, the watermark and `degraded`, is cut to the token budget with a cursor, fences repository text as untrusted and writes nothing durable; `tell` returns `proceed`, `redirect` or `escalate`, the same verdict on every surface, and a replayed event id returns the same verdict.
   3. A second start of `gsd-atlas-mcp` joins the running resident host instead of starting another, a stdio client keeps working across a host restart between two tool calls, and a Claude Code `http` hook reaches `tell` without a Node process per call; the cold and warm hook round trip is measured and reported, not used as a gate, and the verdict schema is published in the repository for gsd-core and Warden to read without either pinning a version.
   4. With the host stopped, edits proceed (fail open) and the next SessionStart context and `gsd-atlas status` show the outage; the hook adapter passes its malformed-output, timeout and Atlas-down fixtures; before confirmation every verdict, the SessionStart context and `status` say the profile is unconfirmed and Atlas is advising only, and with no facts every verdict is `proceed` with the reason in `degraded`.
-  5. CI and the required checks no longer run the retired registered evaluation or fetch a corpus; one CLI command installs the MCP server, hooks and the rewritten ask-then-follow skills (process only, no facts or rules in skill text) for each detected agent host at user scope, never into repository configuration; each alpha part this phase touches has its PRD section 11 verdict recorded with evidence.
+  5. CI and the required checks no longer run the retired registered evaluation or fetch a corpus; one CLI command installs Atlas for each detected agent host at user scope, never into repository configuration: the MCP server, hooks and the rewritten ask-then-follow skills (process only, no facts or rules in skill text) for Claude Code, the MCP server and those skills for Codex, and the MCP server for Claude in Xcode when a person asks for it by name; each alpha part this phase touches has its PRD section 11 verdict recorded with evidence.
 **Research needed at plan time:** MEDIUM. Hook adapter behaviour per host (fail-open, malformed output, timeout, parallel Stop hooks); the stdio MCP shim forwarding to the resident host; the hot-path cost on a resident Node process; where Atlas's runtime hook ships (its own plugin or user settings rather than gsd-core's hook projection). Open questions for the team, not decided here: whether the alpha's seven `code_*` MCP tools stay as aliases or map onto intents (SUMMARY open question 8), and whether the retired gate scripts are deleted or archived (open question 2).
-**Plans:** 23 plans in 9 waves
+**Plans:** 29/29 plans complete; 29 plans in 14 waves
 
 Plans:
-- [ ] 04-01-PLAN.md — Retire the registered evaluation from every workflow and the package scripts; team decides the gate scripts, corpus tooling, grammar budget, where alpha verdicts live and what cold and warm mean; admin updates required checks (wave 1)
-- [ ] 04-02-PLAN.md — Guide contract: verdict and intents/events schemas published and drift-checked, event ids, degraded codes, lint walls for the four new modules (wave 1)
+**Wave 1**
+- [x] 04-01-PLAN.md — Retire the registered evaluation from every workflow and the package scripts; team decides the gate scripts, corpus tooling, grammar budget, where alpha verdicts live and what cold and warm mean; admin updates required checks (wave 1)
+- [x] 04-02-PLAN.md — Guide contract: verdict and intents/events schemas published and drift-checked, event ids, degraded codes, lint walls for the four new modules (wave 1)
 - [x] 04-19-PLAN.md — Team rulings before dependent work: published surfaces first (code_* tools, profile concept path, type, id and floor rule), then how the resident host runs (launch, CLI route, upgrade handoff, ledger persistence) (wave 1)
-- [ ] 04-23-PLAN.md — project-model reads the profile inputs (engines, declared and installed packages, .nvmrc, tsconfig target and lib) as data with evidence; profile fixture repositories (wave 1)
-- [ ] 04-03-PLAN.md — Profile proposal with evidence per field over project-model's facts, floor rule as ruled; yaml and semver behind the legitimacy check (wave 2)
-- [ ] 04-04-PLAN.md — Resident host transport: lease election, Unix socket, tokens and hook token rotation, origin header, hello and drain, cross-process tests (wave 2)
-- [ ] 04-05-PLAN.md — Guide ask and tell: typed verdicts, idempotent ledger persisted as ruled, no facts no block, profile status on every verdict, session context with the outage port (wave 2)
-- [ ] 04-06-PLAN.md — Skills rewritten around ask-then-follow, process only, enforced by the skill tests (wave 2)
-- [ ] 04-22-PLAN.md — Exact-shape Command Runner built-in launches the resident host detached, as ruled; ADR 4 amendment proposed (wave 2)
-- [ ] 04-07-PLAN.md — Resident host bin and socket HostClient launching it through the built-in, surviving a restart, version skew handled as ruled (wave 3)
-- [ ] 04-08-PLAN.md — Loopback hook route (token re-read on rotation) and the Claude Code adapter, failing open on every bad input; SessionStart and PreCompact outputs; the command hook timeout bound (wave 3)
-- [ ] 04-09-PLAN.md — Person-only profile confirmation as an OKF concept at the ruled path; drift and tamper status (wave 3)
-- [ ] 04-17-PLAN.md — Origin per request (cli, mcp, hook) in the one resident host; the CLI routed as the team ruled (wave 4)
-- [ ] 04-10-PLAN.md — The resident host serves the Guide, the profile kinds and the hook route on one configured port with no process per hook call (wave 5)
-- [ ] 04-21-PLAN.md — Gate scripts, corpus tooling and grammar budget handled as the team chose; nothing imports a removed file (wave 5)
-- [ ] 04-11-PLAN.md — One MCP tool per intent plus atlas_tell and matching CLI commands, alpha tools as ruled; CLI/MCP and hook/MCP/CLI parity (wave 6)
-- [ ] 04-12-PLAN.md — SessionStart and PreCompact command hooks with origin hook, failing open with the outage shown next session through the Guide's outage port (wave 6)
-- [ ] 04-18-PLAN.md — gsd-atlas profile and profile confirm with the terminal check; direct-socket residual risk stated (wave 6)
-- [ ] 04-13-PLAN.md — init installs skills and Claude Code hooks at user scope with the hook port written once, command hook timeouts above their bound, token rotation honoured by a running host; team decides hook token delivery and hook values (wave 7)
-- [ ] 04-15-PLAN.md — Team decides the MCP SDK bump; contract tests on the chosen version (wave 7)
-- [ ] 04-14-PLAN.md — init for Codex skills and Xcode's agent configuration, layout reported from a Mac first or the gap recorded with the team's word on moving it (wave 8)
-- [ ] 04-20-PLAN.md — Host start and exit record: a host killed or stopped between hook calls is reported at the next start, so the next SessionStart shows the outage; status shows profile, host and outages (wave 8)
-- [ ] 04-16-PLAN.md — Hook round trip measured and reported, not a gate; alpha verdict records where the team chose (wave 9)
+- [x] 04-23-PLAN.md — project-model reads the profile inputs (engines, declared and installed packages, .nvmrc, tsconfig target and lib) as data with evidence; profile fixture repositories (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [x] 04-03-PLAN.md — Profile proposal with evidence per field over project-model's facts, floor rule as ruled; yaml and semver behind the legitimacy check (wave 2)
+- [x] 04-04-PLAN.md — Resident host transport: lease election, Unix socket, tokens and hook token rotation, origin header, hello and drain, cross-process tests (wave 2)
+- [x] 04-05-PLAN.md — Guide ask and tell: typed verdicts, idempotent ledger persisted as ruled, no facts no block, profile status on every verdict, session context with the outage port (wave 2)
+- [x] 04-06-PLAN.md — Skills rewritten around ask-then-follow, process only, enforced by the skill tests (wave 2)
+- [x] 04-22-PLAN.md — Exact-shape Command Runner built-in launches the resident host detached, as ruled; ADR 4 amendment proposed (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [x] 04-07-PLAN.md — Resident host bin and socket HostClient launching it through the built-in, surviving a restart, version skew handled as ruled (wave 3)
+- [x] 04-08-PLAN.md — Loopback hook route (token re-read on rotation) and the Claude Code adapter, failing open on every bad input; SessionStart and PreCompact outputs; the command hook timeout bound (wave 3)
+- [x] 04-09-PLAN.md — Person-only profile confirmation as an OKF concept at the ruled path; drift and tamper status (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [x] 04-17-PLAN.md — Origin per request (cli, mcp, hook) in the one resident host; the CLI routed as the team ruled (wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [x] 04-10-PLAN.md — The resident host serves the Guide, the profile kinds and the hook route on one configured port with no process per hook call (wave 5)
+- [x] 04-21-PLAN.md — Gate scripts, corpus tooling and grammar budget handled as the team chose; nothing imports a removed file (wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [x] 04-11-PLAN.md — One MCP tool per intent plus atlas_tell and matching CLI commands, alpha tools as ruled; CLI/MCP and hook/MCP/CLI parity (wave 6)
+- [x] 04-12-PLAN.md — SessionStart and PreCompact command hooks with origin hook, failing open with the outage shown next session through the Guide's outage port (wave 6)
+- [x] 04-18-PLAN.md — gsd-atlas profile and profile confirm with the terminal check; direct-socket residual risk stated (wave 6)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [x] 04-13-PLAN.md — init installs skills and Claude Code hooks at user scope with the hook port written once, command hook timeouts above their bound, token rotation honoured by a running host; team decides hook token delivery and hook values (wave 7)
+- [x] 04-15-PLAN.md — Team decides the MCP SDK bump; contract tests on the chosen version (wave 7)
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [x] 04-14-PLAN.md — init for Codex skills and Xcode's agent configuration, layout reported from a Mac first or the gap recorded with the team's word on moving it (wave 8)
+- [x] 04-20-PLAN.md — Host start and exit record: a host killed or stopped between hook calls is reported at the next start, so the next SessionStart shows the outage; status shows profile, host and outages (wave 8)
+
+**Wave 9** *(blocked on Wave 8 completion)*
+- [x] 04-16-PLAN.md — Hook round trip measured and reported, not a gate; alpha verdict records where the team chose (wave 9)
+
+**Wave 10** *(blocked on Wave 9 completion)*
+- [x] 04-24-PLAN.md — `status` shows waiting outages and the last one told (wave 10)
+
+**Wave 11** *(blocked on Wave 10 completion)*
+- [x] 04-25-PLAN.md — Edit hooks a hung host never answered are recorded (wave 11)
+
+**Wave 12** *(blocked on Wave 11 completion)*
+- [x] 04-26-PLAN.md — A connected MCP server keeps the resident host running (wave 12)
+
+**Wave 13** *(blocked on Wave 12 completion)*
+- [x] 04-27-PLAN.md — `init` registers a Node path that survives an upgrade (wave 13)
+- [x] 04-29-PLAN.md — A held connection never delays a drain, a signal or an older build; ADR 16 amendment (wave 13)
+
+**Wave 14** *(blocked on Wave 13 completion)*
+- [x] 04-28-PLAN.md — Only a differing profile value makes a confirmed profile changed, then the full local check (wave 14)
 
 ### Phase 5: Rulebook and Node/TypeScript SDK Facts: First Block and Redirect
 
@@ -142,15 +175,16 @@ Plans:
 
 **Goal:** On an Apple project, an agent using an API above a platform's deployment target, a deprecated API with a replacement, or a required-reason API without a privacy reason is redirected with cited facts built on the developer's Mac from their own tools, never from a shipped corpus; Swift and Objective-C code questions are answered by the parser tier, which says so; and a run without Apple facts reports Apple rules as `unchecked` instead of passing quietly.
 **Depends on:** Phase 8
-**Requirements:** PROF-02, SDK-04, SDK-05, SDK-06, SDK-08, SDK-09, MAP-11
+**Requirements:** PROF-02, SDK-04, SDK-05, SDK-06, SDK-08, SDK-09, MAP-11, INTG-07
 **Success Criteria** (what must be TRUE):
   1. On an Apple project Atlas proposes a profile per target from Xcode build settings and each installed SDK's `SDKSettings.json`, covering the platforms the project selects (macOS, iOS, iPadOS, watchOS, tvOS, visionOS), and a person confirms it through the Phase 4 CLI.
   2. On a Mac, Apple facts are built from the installed SDKs (`xcrun`, `SDKSettings.json`, `.swiftinterface`, `swift-symbolgraph-extract`) keyed by USR; documentation JSON is fetched on the user's machine, lazily for symbols in use, refreshed with `ETag`/`Last-Modified`, and stored as facts, ids, links and brief quotes only; the installed SDK wins where the two disagree, a missing field is `unknown`, and whether an API category needs a privacy reason code is an exact fact. On the private Apple validation app the three exact-fact redirects occur, with only the outcome reported here.
   3. Swift and Objective-C questions are answered by codegraph's parser tier where no Mac build is available, and the answer says so; an edit through an Xcode MCP write tool meets the same `PreToolUse` redirect as a file edit.
   4. A missing Xcode, SDK or source lists the dependent rules under `unchecked` with the reason, and a Linux CI run without Apple facts reports the count of unchecked Apple rules instead of passing quietly.
   5. Every Apple fixture in the repository is synthetic or from public sample code and carries a provenance header, and CI fails on one without; no code, results, store, palace or diagnostics data from the private Apple validation app enter the repository.
+  6. On a Mac with Xcode, `gsd-atlas init` finds Xcode and installs, as far as Xcode supports it, Atlas's skills and hooks for Claude in Xcode and its MCP server, skills and hooks for Codex in Xcode; what Xcode does not support is named in the docs.
 **Evaluation item (PRD 14.2 item 1, Swift and Objective-C half):** run the alpha-versus-codegraph comparison for Swift on the private Apple validation app on a Mac, with results kept off this repository, and report the outcome to the Open GSD team.
-**Research needed at plan time:** HIGH. The Apple documentation JSON shape (undocumented); `swift-symbolgraph-extract` flags on a Mac; Xcode target-to-file mapping; Xcode MCP tool names and surfaces.
+**Research needed at plan time:** HIGH. The Apple documentation JSON shape (undocumented); `swift-symbolgraph-extract` flags on a Mac; Xcode target-to-file mapping; Xcode MCP tool names and surfaces; whether Claude and Codex in Xcode read skills and hooks, and from which folders.
 **Plans:** TBD
 
 ### Phase 10: Apple Guidance and the Precise Swift Tier
@@ -213,7 +247,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 4. Resident Guide, Hook Path and Environment Profile | 1/23 | In Progress | - |
+| 4. Resident Guide, Hook Path and Environment Profile | 29/29 | Complete    | 2026-12-23 |
 | 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 0/TBD | Not started | - |
 | 6. Code Map, codegraph Adapter and Code History | 0/TBD | Not started | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |

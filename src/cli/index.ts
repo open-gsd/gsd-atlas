@@ -8,11 +8,12 @@
  * Exit codes (src/cli/exit.ts): 0 ok; 1 usage error, invalid arguments, or a target that is neither a module folder
  * nor a known module id; 2 any other failure; 3 the writer lease is held by another process or the host is busy.
  */
+import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { INDEX_STATE_SCHEMA, PROTOCOL_VERSION } from '../host-client/index.ts';
-import type { Envelope, HostClient, IndexStateData, Request } from '../host-client/index.ts';
+import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION, guideLines } from '../host-client/index.ts';
+import type { Envelope, GuideStatus, GuidedRefusal, HostClient, IndexStateData, Request } from '../host-client/index.ts';
 import { runAllow } from './allow.ts';
 import { runBug } from './bug.ts';
 import { runDiagnostics } from './diagnostics.ts';
@@ -21,9 +22,10 @@ import { INIT_SCHEMA, runInit } from './init.ts';
 import type { IndexState, InitEnvironment } from './init.ts';
 import { AGENT_IDS } from './init-targets.ts';
 import type { AgentId } from './init-targets.ts';
+import { parseProfileEdits, runProfile, runProfileConfirm } from './profile.ts';
 import { oneLine, printEnvelope, ratedLine } from './text.ts';
-import { COMMANDS, FLAGS, inputFromFlags, requestFor, resolveCommand, unusedFlag } from './tool-commands.ts';
-import type { FlagValues } from './tool-commands.ts';
+import { COMMANDS, FLAGS, inputFromFlags, requestFor, resolveCommand, tellInput, unusedFlag } from './tool-commands.ts';
+import type { Command, FlagValues } from './tool-commands.ts';
 
 export { INIT_SCHEMA };
 
@@ -39,10 +41,14 @@ export interface CliIo {
   readonly init?: InitEnvironment;
   /** The working directory relative `--repo` and `--cwd` values are resolved against. Default: this process's. */
   readonly cwd?: string;
-  /** True when standard input and the stream the person reads are a terminal. Only `allow`, `diagnostics` and `bug` use one; absent means none. */
+  /** True when standard input and the stream the person reads are a terminal. Only `allow`, `diagnostics`, `bug` and `profile confirm` use one; absent means none. */
   readonly isTTY?: boolean;
-  /** Asks one question on the terminal and resolves to the line typed. Only `allow`, `diagnostics` and `bug` ask. */
+  /** True when standard output is a terminal. Only `profile confirm` also needs that; absent means it is not. */
+  readonly stdoutIsTTY?: boolean;
+  /** Asks one question on the terminal and resolves to the line typed. Only `allow`, `diagnostics`, `bug` and `profile confirm` ask. */
   readonly prompt?: (question: string) => Promise<string>;
+  /** What `tell --event -` reads. Default: this process's standard input. */
+  readonly stdin?: AsyncIterable<string | Uint8Array>;
 }
 
 const USAGE = [
@@ -53,7 +59,7 @@ const USAGE = [
   'History flags (history): --at <revision> (required)  --path <file> (one file of that commit)  --limit <n>  --budget <tokens>. History reads git objects only: it never writes to the index and never contacts a remote.',
   'Root flags (where modules are searched; each one replaces its default):',
   '       --repo-root <dir>  --user-dir <dir>  --builtin-dir <dir>  --npm-root <dir> (repeatable)',
-  'Output: one JSON envelope on stdout; reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy.',
+  'Output: one JSON envelope on stdout (profile prints a report unless --json is given); reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy.',
   '',
 ].join('\n');
 
@@ -95,9 +101,20 @@ function rootsFrom(flags: RootFlags): Record<string, unknown> | undefined {
   return Object.keys(roots).length === 0 ? undefined : roots;
 }
 
+/** `status` as text: what the resident host's part of the reply says, one line each. A reply without it adds nothing. */
+function guideText(data: unknown): string | null {
+  const guide = (data as { readonly guide?: GuideStatus } | null)?.guide;
+  return guide === undefined
+    ? null
+    : guideLines(guide)
+        .map((line) => `gsd-atlas: ${oneLine(line)}\n`)
+        .join('');
+}
+
 /**
  * Send one request, print the envelope exactly as returned, then one reason line per error or warning. `confirm` makes
- * the one line a reply that succeeded adds on stderr (a rating says what it recorded).
+ * the lines a reply that succeeded adds on stderr (a rating says what it recorded, `status` its resident host). `status`
+ * with no index adds its lines too: its refusal carries the resident host's part.
  */
 async function send(io: CliIo, request: Request, confirm?: (data: unknown) => string | null): Promise<number> {
   let envelope: Envelope;
@@ -111,8 +128,9 @@ async function send(io: CliIo, request: Request, confirm?: (data: unknown) => st
   // A hint rides on the envelope (the fixed `gsd-atlas bug` sentence of `status` and `health`); the person at the terminal is told too.
   for (const hint of envelope.hints ?? []) io.stderr.write(`gsd-atlas: hint: ${oneLine(hint)}\n`);
   const code = exitCodeFor(envelope);
-  if (code === EXIT_OK && confirm !== undefined) {
-    const line = confirm(envelope.data);
+  const { guide } = envelope as GuidedRefusal;
+  if (confirm !== undefined && (code === EXIT_OK || guide !== undefined)) {
+    const line = confirm(guide === undefined ? envelope.data : { guide });
     if (line !== null) io.stderr.write(line);
   }
   return code;
@@ -149,17 +167,82 @@ async function init(io: CliIo, values: FlagValues): Promise<number> {
     }
     wanted.add(agent);
   }
+  const remove = values.remove === true;
+  const rotateHookToken = values['rotate-hook-token'] === true;
+  const given = values['hook-port'];
+  let hookPort: number | undefined;
+  if (typeof given === 'string') {
+    hookPort = /^\d+$/.test(given) ? Number(given) : Number.NaN;
+    // The range the user configuration accepts.
+    if (!(hookPort >= 1024 && hookPort <= 65535)) {
+      return usageError(io, '--hook-port needs a port from 1024 to 65535');
+    }
+  }
+  if (remove && (hookPort !== undefined || rotateHookToken)) {
+    return usageError(io, '--remove takes neither --hook-port nor --rotate-hook-token');
+  }
+  // Both belong to Claude Code's hooks, so a selection without it would drop them without a word.
+  if ((hookPort !== undefined || rotateHookToken) && wanted.size > 0 && !wanted.has('claude')) {
+    return usageError(io, '--hook-port and --rotate-hook-token apply only to --agent claude');
+  }
   if (io.init === undefined) {
     io.stderr.write('gsd-atlas: error init_unavailable: init is not available in this build\n');
     return EXIT_FAILURE;
   }
   const environment: InitEnvironment = { ...io.init, indexState: io.init.indexState ?? ((cwd) => askIndexState(io.client, cwd)) };
-  const result = await runInit({ dryRun: values['dry-run'] === true, agents: wanted.size === 0 ? 'all' : [...wanted] }, environment);
+  const result = await runInit(
+    {
+      dryRun: values['dry-run'] === true,
+      agents: wanted.size === 0 ? 'all' : [...wanted],
+      remove,
+      rotateHookToken,
+      ...(hookPort === undefined ? {} : { hookPort }),
+    },
+    environment,
+  );
   io.stdout.write(`${JSON.stringify(result.envelope)}\n`);
   for (const line of result.stderrLines) {
     io.stderr.write(`${line}\n`);
   }
   return result.exitCode;
+}
+
+/**
+ * The text of `tell`'s event: standard input for `-`, else the file, a relative one read from the working directory. No
+ * more is read than the host accepts in one request.
+ */
+async function readEvent(io: CliIo, source: string): Promise<{ readonly text: string } | { readonly refused: string }> {
+  const stream: AsyncIterable<string | Uint8Array> =
+    source === '-' ? (io.stdin ?? process.stdin) : createReadStream(path.resolve(io.cwd ?? '.', source));
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of stream) {
+      const bytes = Buffer.from(chunk);
+      size += bytes.length;
+      if (size > MAX_BODY_BYTES) return { refused: `the event is larger than ${String(MAX_BODY_BYTES)} bytes` };
+      chunks.push(bytes);
+    }
+  } catch (error) {
+    return { refused: `the event could not be read: ${reasonOf(error)}` };
+  }
+  return { text: Buffer.concat(chunks).toString('utf8') };
+}
+
+/** `gsd-atlas tell --event <file | ->`: read one event, check it and send it. No reason repeats the text it read. */
+async function tell(io: CliIo, command: Command, values: FlagValues): Promise<number> {
+  const source = values.event;
+  if (typeof source !== 'string' || source === '') return usageError(io, 'tell needs --event <file>, or --event - for standard input');
+  const read = await readEvent(io, source);
+  if ('refused' in read) return usageError(io, read.refused);
+  let event: unknown;
+  try {
+    event = JSON.parse(read.text);
+  } catch {
+    return usageError(io, 'the event is not JSON');
+  }
+  const input = tellInput(event);
+  return input.ok ? send(io, requestFor(command, input.input)) : usageError(io, input.message);
 }
 
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
@@ -206,7 +289,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   switch (command.kind) {
     case 'init':
       if (rest.length > 0) {
-        return usageError(io, 'init takes no arguments, only --agent and --dry-run');
+        return usageError(io, 'init takes no arguments, only --agent, --dry-run, --remove, --hook-port and --rotate-hook-token');
       }
       return init(io, values);
     case 'allow': {
@@ -235,6 +318,21 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         module: moduleName,
         argv: moduleName === undefined ? toApprove : undefined,
       });
+    }
+    case 'profile': {
+      if (rest.length > 0) {
+        return usageError(io, `${command.name} takes no arguments, only flags`);
+      }
+      const base = io.cwd ?? path.resolve('.');
+      const selection = {
+        repo: typeof values.repo === 'string' ? path.resolve(base, values.repo) : undefined,
+        cwd: typeof values.cwd === 'string' ? path.resolve(base, values.cwd) : undefined,
+      };
+      if (command.name === 'profile') {
+        return runProfile(io, { ...selection, json: values.json === true });
+      }
+      const parsed = parseProfileEdits(Array.isArray(values.set) ? values.set : []);
+      return parsed.ok ? runProfileConfirm(io, { ...selection, edits: parsed.edits }) : usageError(io, parsed.message);
     }
     case 'bug': {
       if (rest.length > 0) {
@@ -279,6 +377,13 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         (message) => usageError(io, message),
       );
     }
+    case 'guide': {
+      if (command.name === 'tell') {
+        return rest.length > 0 ? usageError(io, 'tell takes no arguments, only --event') : tell(io, command, values);
+      }
+      const input = inputFromFlags(command, values, rest, { cwd: io.cwd ?? path.resolve('.') });
+      return input.ok ? send(io, requestFor(command, input.input)) : usageError(io, input.message);
+    }
     case 'lang': {
       const roots = rootsFrom(values as RootFlags);
       if (command.name === 'lang list') {
@@ -301,7 +406,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       if (!input.ok) {
         return usageError(io, input.message);
       }
-      return send(io, requestFor(command, input.input), command.request === 'rate' ? ratedLine : undefined);
+      const text = command.request === 'status' && values.json !== true ? guideText : undefined;
+      return send(io, requestFor(command, input.input), command.request === 'rate' ? ratedLine : text);
     }
   }
 }

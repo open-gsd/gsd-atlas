@@ -394,8 +394,8 @@ describe('validateFileFacts with the Phase 2 optional fields', () => {
 });
 
 describe('DEGRADED_CODES', () => {
-  it('is exactly the fourteen codes of the contract, the earlier eleven first and in order', () => {
-    assert.equal(DEGRADED_CODES.length, 14);
+  it('is exactly the seventeen codes of the contract, the earlier fourteen first and in order', () => {
+    assert.equal(DEGRADED_CODES.length, 17);
     assert.deepEqual(
       [...DEGRADED_CODES],
       [
@@ -413,6 +413,9 @@ describe('DEGRADED_CODES', () => {
         'memory_budget',
         'compiler_fallback',
         'needs_approval',
+        'profile_unconfirmed',
+        'no_rules',
+        'not_built',
       ],
     );
   });
@@ -426,6 +429,7 @@ describe('DEGRADED_CODES', () => {
     assert.equal(isDegradedCode('memory_budget'), true);
     assert.equal(isDegradedCode('compiler_fallback'), true);
     assert.equal(isDegradedCode('needs_approval'), true);
+    assert.equal(isDegradedCode('not_built'), true);
     assert.equal(isDegradedCode('nope'), false);
     assert.equal(isDegradedCode(''), false);
   });
@@ -870,5 +874,15 @@ describe('validateFileFacts: citation gaps (plan 03-28, amendment of 2026-10-18)
     assert.notDeepEqual(problems({ skippedComments: 1, capped: false, path: 'src/a.ts' }), []);
     assert.notDeepEqual(problems({ skippedComments: 1, capped: false, numbers: [5] }), []);
     for (const value of [null, 1, 'gap', [], [1]]) assert.notDeepEqual(problems(value), [], JSON.stringify(value));
+  });
+});
+
+describe('the answer tier (ADR 31 decision 10)', () => {
+  it('keeps tier through a JSON round trip and leaves the key out when absent', () => {
+    const tiered = okEnvelope('x.v1', 1, [], { tier: 'grammar' });
+    assert.equal(tiered.tier, 'grammar');
+    assert.deepEqual(JSON.parse(JSON.stringify(tiered)), tiered);
+    assert.equal('tier' in okEnvelope('x.v1', 1), false);
+    assert.equal('tier' in okEnvelope('x.v1', 1, [], { tier: undefined }), false);
   });
 });

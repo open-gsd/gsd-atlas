@@ -15,7 +15,7 @@ import type { TestContext } from 'node:test';
 
 import { composeHost } from '../src/bin/compose.ts';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
-import { PROTOCOL_VERSION, TOOL_NAMES } from '../src/host-client/index.ts';
+import { INTENT_TOOL_NAMES, PROTOCOL_VERSION, TELL_TOOL_NAME, TOOL_NAMES } from '../src/host-client/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import type { TempDir, TempGitRepo } from '../src/test-kit/index.ts';
 import { within } from './test-helpers/child-lines.ts';
@@ -23,9 +23,13 @@ import { startMcp } from './test-helpers/mcp-client.ts';
 import type { McpClient } from './test-helpers/mcp-client.ts';
 import { EXIT_CEILING_MS, stderrOf } from './test-helpers/mcp-process.ts';
 import type { Envelope, RpcMessage } from './test-helpers/mcp-process.ts';
+import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const BIN = path.resolve(import.meta.dirname, '..', 'src', 'bin', 'gsd-atlas-mcp.ts');
 const runner = createRealRunner({ decide: allowAll });
+
+/** Every registered name: the alpha's seven, one per intent, and tell. */
+const ALL_NAMES: readonly string[] = [...TOOL_NAMES, ...INTENT_TOOL_NAMES, TELL_TOOL_NAME];
 
 const FILES: Readonly<Record<string, string>> = {
   'a.ts': 'export function load(): number {\n  return 1;\n}\n',
@@ -68,6 +72,7 @@ export async function makeFixture(t: TestContext, options: FixtureOptions = {}):
       each.kill();
       await each.exit();
     }
+    await stopResidentHost(env);
     tmp.cleanup();
     repo.cleanup();
   });
@@ -103,14 +108,20 @@ interface FindRow {
 export const findRows = (envelope: Envelope): FindRow[] => (envelope.data as { results: FindRow[] }).results;
 
 describe('gsd-atlas-mcp over stdio: the default profile and a first tool call', () => {
-  it('tools/list over a real stdio session returns exactly the seven tools, each read-only', async (t) => {
+  it('tools/list over a real stdio session returns exactly the fourteen tools, each but atlas_tell read-only', async (t) => {
     const fixture = await makeFixture(t);
     const server = fixture.start();
     const init = await server.handshake();
     assert.equal((init.result as { serverInfo: { name: string } }).serverInfo.name, 'gsd-atlas');
     const tools = await server.listTools();
-    assert.deepEqual(tools.map((tool) => tool.name).sort(), [...TOOL_NAMES].sort());
-    assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint === true));
+    assert.deepEqual(tools.map((tool) => tool.name).sort(), [...ALL_NAMES].sort());
+    for (const tool of tools) {
+      assert.equal(tool.annotations?.readOnlyHint, tool.name !== TELL_TOOL_NAME, tool.name);
+      const { inputSchema = {} } = tool as { readonly inputSchema?: Readonly<Record<string, unknown>> };
+      assert.equal(inputSchema.type, 'object', tool.name);
+      assert.equal(typeof inputSchema.properties, 'object', tool.name);
+      for (const union of ['oneOf', 'anyOf', 'allOf']) assert.ok(!(union in inputSchema), `${tool.name} has no top-level ${union}`);
+    }
     const exit = await server.shutdown();
     assert.equal(exit.exitCode, 0, stderrOf(exit));
   });
@@ -238,7 +249,7 @@ describe('startup does no heavy work and side effects', () => {
     const init = await server.handshake();
     assert.equal((init.result as { serverInfo: { name: string } }).serverInfo.name, 'gsd-atlas');
     const tools = await server.listTools();
-    assert.equal(tools.length, 7);
+    assert.equal(tools.length, ALL_NAMES.length);
     const exit = await server.shutdown();
     assert.equal(exit.exitCode, 0, stderrOf(exit));
     assert.deepEqual(watched.map(listing), before, 'initialize and tools/list created nothing');
@@ -264,7 +275,7 @@ describe('errors stay inside the protocol', () => {
     assert.equal(call.result.isError, true);
     assert.equal(call.envelope.ok, false);
     assert.equal(call.envelope.diagnostics[0]?.code, 'not_a_repo');
-    assert.equal((await server.listTools()).length, 7, 'the server keeps running');
+    assert.equal((await server.listTools()).length, ALL_NAMES.length, 'the server keeps running');
     const exit = await server.shutdown();
     assert.equal(exit.exitCode, 0, stderrOf(exit));
   });

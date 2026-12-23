@@ -164,6 +164,10 @@ export interface WriteOptions {
   readonly afterTemp?: (file: string) => void | Promise<void>;
   /** TEST ONLY: replaces the final rename so a test can script the error the operating system gives. Production passes nothing and gets `fs.promises.rename`. */
   readonly renameFile?: (from: string, to: string) => Promise<void>;
+  /** The text holds a token: the file keeps no permission for the group or for others. */
+  readonly ownerOnly?: boolean;
+  /** False keeps no copy of the old file, because the old file holds a token init wrote. */
+  readonly backup?: boolean;
 }
 
 export interface WriteOutcome {
@@ -202,7 +206,10 @@ export async function writeUserFile(p: string, nextText: string, options: WriteO
 
   let backupCreated = false;
   const backup = `${target}${BACKUP_SUFFIX}`;
-  if (exists) {
+  if (options.ownerOnly === true) {
+    mode &= 0o700;
+  }
+  if (exists && options.backup !== false) {
     try {
       await copyFile(target, backup, constants.COPYFILE_EXCL);
       backupCreated = true;

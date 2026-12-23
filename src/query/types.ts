@@ -96,6 +96,63 @@ export interface TierActive {
 export type PolicyMode = 'off';
 
 /**
+ * What the resident host says about itself, for `status` (GUIDE-12; ADR 31 decision 8, Proposed): an agent's `http`
+ * hook fails open without a word while no host runs, so this is where a person sees that there was none.
+ */
+export interface GuideStatus {
+  /** Where the environment profile stands (PROF-05). Until a person confirms it, Atlas advises only. */
+  readonly profile: 'unconfirmed' | 'confirmed' | 'changed';
+  readonly advising_only: boolean;
+  /** When `changed`, the fields a new confirmation would change, the two declared ranges among them. */
+  readonly difference: readonly {
+    readonly field: string;
+    readonly confirmed: string | readonly string[] | null;
+    readonly proposed: string | readonly string[] | null;
+  }[];
+  readonly hook_port: 'listening' | 'in_use' | 'off';
+  /**
+   * The hook calls this host refused since it started: a token that is not the current one, a token file it could not
+   * read, a payload it could not read as an edit. The agent hears nothing of them and its edits go on unchecked. Counts
+   * and the time of the last one, never what a call sent.
+   */
+  readonly hook_refusals: {
+    readonly token_rejected: number;
+    readonly token_unreadable: number;
+    readonly malformed: number;
+    readonly last_at: string | null;
+  };
+  readonly host: {
+    readonly transport: string;
+    readonly pid: number;
+    readonly started_at: string;
+    /** The host before this one, or null when none is known. `none_recorded`: it ended without saying so. */
+    readonly previous: {
+      readonly started_at: string;
+      readonly exit: { readonly at: string; readonly reason: string } | 'none_recorded';
+    } | null;
+  };
+  /**
+   * The outages. `count` is how many this host told a session about, and the other three describe the last outage told,
+   * by this host or one before it; `pending` is what no session has been told of yet.
+   */
+  readonly outages: GuideOutages & { readonly pending: GuideOutages };
+}
+
+/** A number of outages and the last of them. `since` starts the latest window in which no host ran. */
+export interface GuideOutages {
+  readonly count: number;
+  readonly last_reason: string | null;
+  readonly last_at: string | null;
+  readonly since: string | null;
+}
+
+/**
+ * What `status` and `atlas_status` answer for a repository with no index: the `not_indexed` error, with `data` null as in
+ * every error, and the resident host's part beside it. With an index that part is `data.guide`.
+ */
+export type GuidedRefusal = Envelope & { readonly guide?: GuideStatus };
+
+/**
  * The state `atlas_status` reports, read through ports the Host injects. Query reads no repository content to
  * answer it, and the answer carries counts and flags only.
  */
@@ -112,6 +169,8 @@ export interface StatusPort {
    * only: `atlas_status` turns it into the fixed `gsd-atlas bug` hint. Absent means the host keeps no recorder.
    */
   recentInternalError?(): boolean;
+  /** The resident host's part of the answer, for the worktree asked about. Absent, or undefined: no resident host. */
+  guide?(worktree: string | undefined): Promise<GuideStatus | undefined>;
 }
 
 /** The state of the precise tier as `code_explain` reports it (plan 03-26). All are fixed words. */

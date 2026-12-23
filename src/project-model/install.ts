@@ -10,7 +10,7 @@ export const BUNDLED_VERSION = '6.0.3';
 /** At most this many `exports` keys are kept; the layout decision needs two. */
 const MAX_EXPORT_KEYS = 200;
 /** A plain semantic version. Anything else in `version` is not trusted: it ends up in a cache key. */
-const SEMVER = /^(\d{1,6})\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,64})?(?:\+[0-9A-Za-z.-]{1,64})?$/;
+export const SEMVER = /^(\d{1,6})\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,64})?(?:\+[0-9A-Za-z.-]{1,64})?$/;
 
 const FALLBACK_REASONS: Readonly<Record<Exclude<TypeScriptInstallCase, 'project-6'>, string>> = {
   none: 'no project compiler',

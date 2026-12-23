@@ -8,7 +8,7 @@ import type { DegradedCode, Envelope } from '../facts/index.ts';
 import { okEnvelope } from '../facts/index.ts';
 import { cleanField } from './cite.ts';
 import { ATLAS_STATUS_SCHEMA, errorEnvelope, withDegraded } from './envelope.ts';
-import type { IndexerStatusLike, PolicyMode, StatusPort } from './types.ts';
+import type { GuideStatus, IndexerStatusLike, PolicyMode, StatusPort } from './types.ts';
 
 /**
  * The policy mode until the Policy module lands in Phase 7 (the module does not exist yet). The Host's status port
@@ -76,9 +76,73 @@ export interface StatusSnapshot {
   readonly policy: PolicyMode;
   readonly health: 'ok' | 'degraded';
   readonly reasons: readonly HealthReason[];
+  /** Present when the resident host answers. It adds no health reason: `health` is about the index. */
+  readonly guide?: GuideStatus;
 }
 
-const UNAVAILABLE_MESSAGE = 'The index status is not available from this host right now.';
+type Difference = GuideStatus['difference'][number];
+
+const fieldValue = (value: Difference['confirmed']): string => (value === null ? 'none' : typeof value === 'string' ? value : value.join(', '));
+
+function profileLine({ profile, difference }: GuideStatus): string {
+  if (profile === 'unconfirmed') return 'profile unconfirmed: Atlas is advising only';
+  if (profile === 'confirmed') return 'profile confirmed';
+  const fields = difference.map((each) => `${each.field} ${fieldValue(each.confirmed)} -> ${fieldValue(each.proposed)}`).join('; ');
+  return `profile changed since a person confirmed it, and the confirmed one applies: ${fields}`;
+}
+
+function hostLine({ host, hook_port }: GuideStatus): string {
+  const port = { listening: 'hook port listening', in_use: 'hook port in use, so hooks do not reach this host', off: 'hook port off' }[hook_port];
+  const { previous } = host;
+  const before =
+    previous === null
+      ? 'no host before it is known'
+      : previous.exit === 'none_recorded'
+        ? `the host before it, started ${previous.started_at}, recorded no exit`
+        : `the host before it ended (${previous.exit.reason}) at ${previous.exit.at}`;
+  return `host pid ${String(host.pid)} (${host.transport}) since ${host.started_at}, ${port}; ${before}`;
+}
+
+/** Nothing while no call was refused. */
+function refusalLines({ hook_refusals: { token_rejected, token_unreadable, malformed, last_at } }: GuideStatus): string[] {
+  const parts = [
+    ...(token_rejected === 0 ? [] : [`${String(token_rejected)} with a wrong token`]),
+    ...(token_unreadable === 0 ? [] : [`${String(token_unreadable)} while the token file held no token`]),
+    ...(malformed === 0 ? [] : [`${String(malformed)} that it could not read as an edit`]),
+  ];
+  if (parts.length === 0) return [];
+  return [
+    `hook calls this host refused: ${parts.join(', ')}; last at ${String(last_at)}. Nothing was checked for them. Run gsd-atlas init to give the hooks the current token`,
+  ];
+}
+
+const noHostFrom = (since: string | null): string => (since === null ? '' : `, no host from ${since}`);
+
+function outageLine({ outages: { count, last_reason, last_at, since } }: GuideStatus): string {
+  if (count === 0) {
+    const none = 'outages: none told to a session by this host';
+    // A host before this one told the last outage, and this one has told none.
+    return last_reason === null ? none : `${none}; the last one told was ${last_reason} at ${String(last_at)}${noHostFrom(since)}`;
+  }
+  return `outages told to a session by this host: ${String(count)}, last ${String(last_reason)} at ${String(last_at)}${noHostFrom(since)}`;
+}
+
+/** Nothing while no outage waits in the log. */
+function pendingLines({ outages: { pending } }: GuideStatus): string[] {
+  const { count, last_reason, last_at, since } = pending;
+  if (count === 0) return [];
+  return [`outages no session has been told of yet: ${String(count)}, last ${String(last_reason)} at ${String(last_at)}${noHostFrom(since)}`];
+}
+
+/**
+ * The text of `status`'s resident host part: one line each for the profile, the host, any refused hook calls and the
+ * outages told, and last, while some wait, one for the outages no session has been told of.
+ */
+export function guideLines(guide: GuideStatus): string[] {
+  return [profileLine(guide), hostLine(guide), ...refusalLines(guide), outageLine(guide), ...pendingLines(guide)];
+}
+
+const UNAVAILABLE_MESSAGE ='The index status is not available from this host right now.';
 
 const unavailable = (message: string): Envelope => errorEnvelope('unavailable', message);
 
@@ -102,6 +166,7 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
     add('stale_files', worktrees.some((entry) => entry.staleCount > 0));
     add('watch_fallback', indexer !== null && indexer.watchMode === 'reconcile-only');
     add('indexer_failures', indexer !== null && indexer.failed.length > 0);
+    const guide = await guideOf(ports, repo);
 
     snapshot = {
       repo: repo === undefined || repo === '' ? null : cleanField(repo),
@@ -136,6 +201,7 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
       policy: ports.policy(),
       health: reasons.length === 0 ? 'ok' : 'degraded',
       reasons,
+      ...(guide === undefined ? {} : { guide }),
     };
     hinted = store.rebuiltAfterCorruption !== undefined || recentInternalError(ports);
   } catch {
@@ -155,6 +221,15 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
 function excludedOf(last: IndexerStatusLike['lastReconcile']): { readonly byDefaults: number; readonly byAtlasignore: number } | null {
   const counts = last?.excluded;
   return counts === undefined ? null : { byDefaults: counts.byDefaults, byAtlasignore: counts.byAtlasignore };
+}
+
+/** The resident host's part, or nothing: a port that throws does not make the index status unavailable. */
+async function guideOf(ports: StatusPort, repo: string | undefined): Promise<GuideStatus | undefined> {
+  try {
+    return await ports.guide?.(repo === '' ? undefined : repo);
+  } catch {
+    return undefined;
+  }
 }
 
 /** True when the recorder port says a recent answer was an internal error. A port that throws, or none, says no. */

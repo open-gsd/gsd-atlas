@@ -9,11 +9,11 @@ The package has two bins, declared in `package.json`. In a built clone they are:
 | `gsd-atlas` | `dist/bin/gsd-atlas.js` | The command line described on this page. |
 | `gsd-atlas-mcp` | `dist/bin/gsd-atlas-mcp.js` | The stdio MCP server, described in the MCP reference (`docs/reference/mcp.md`). |
 
-The command runs the Host inside its own process. It starts no background service of its own: when the command ends, it closes its Host and releases whatever it held.
+A command is answered by the resident host: one background process for each user, which also serves the Atlas MCP servers and Claude Code's hooks. A command starts it when none runs, and it goes on running after the command has ended; see [how long a host runs](#gsd-atlas-status). It is no system service, and nothing starts it at login. The exceptions are `init`, `allow`, `lang list` and `lang test`, which do their work in the command's own process and start no host. So does `health` when no host can be reached; its answer then carries the `host_unreachable` warning.
 
 ## Output contract
 
-- stdout carries exactly one JSON envelope, printed as the Host returned it, followed by a newline. `--version` and `--help` print text instead. `allow`, `bug` and `diagnostics` print nothing on stdout when they stop before they ask the Host, or when the person declines a question.
+- stdout carries exactly one JSON envelope, printed as the Host returned it, followed by a newline. `--version` and `--help` print text instead. `allow`, `bug`, `diagnostics` and `profile confirm` print nothing on stdout when they stop before they ask the Host, or when the person declines a question. `profile` prints a report instead of an envelope unless `--json` is given; with `--json` it prints two envelopes, one per line (see [gsd-atlas profile](#gsd-atlas-profile)).
 - stderr carries one line per diagnostic whose severity is `error` or `warning`, in the form `gsd-atlas: <severity> <code>: <message>`. A `busy` answer appends ` (retry after <n> ms)`. Each entry of the envelope's `hints` is written as `gsd-atlas: hint: <sentence>`. An `info` diagnostic gets no stderr line, except the `diagnostics_*` notes of `diagnostics`.
 - A usage error prints `gsd-atlas: <reason>` and the usage text to stderr and nothing to stdout.
 - `init` prints its own envelope, with schema `gsd-atlas.init/1`. Its `data` is always present, even when a host is refused.
@@ -27,7 +27,7 @@ The command runs the Host inside its own process. It starts no background servic
 | --- | --- | --- |
 | 0 | The envelope is `ok`. | none |
 | 1 | Usage error, invalid arguments, or a `lang test` target that is neither a module folder nor a known module id. | the CLI's own usage errors; `invalid_args`; `module_not_found` |
-| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, and an envelope with `ok: false` and no code above. `allow`, `bug` and `diagnostics` add exit statuses of their own (see their sections). |
+| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, and an envelope with `ok: false` and no code above. `allow`, `bug`, `diagnostics` and `profile confirm` add exit statuses of their own (see their sections). |
 | 3 | Another process holds the writer lease, or the host is busy. | `lease_held`, `busy`; for `allow` only, `config_invalid` |
 
 Precedence when an envelope carries several codes: usage (1), then lease held or busy (3, even when other errors ride along), then any other failure (2), then ok (0). A not-ok envelope without a diagnostic list exits 2.
@@ -42,7 +42,7 @@ Options are parsed strictly: an option that is not in the table for the command 
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug` | The repository or worktree to use. |
+| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm` | The repository or worktree to use. |
 | `--cwd` | directory | the same commands | A directory inside the worktree. Used when `--repo` is not given. On the code tools, results nearer to it rank first. `health` accepts `--cwd` and ignores it. |
 
 A relative `--repo` or `--cwd` resolves against the process working directory. When neither is given, the process working directory is used. The directory must exist and be inside a git repository whose `git worktree list` has an entry that contains it (checked after resolving links); otherwise the answer is `not_a_repo`.
@@ -51,10 +51,11 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 
 | Option | Value | Commands | Default and limits |
 | --- | --- | --- | --- |
-| `--budget` | whole number of estimated tokens | `find`, `refs`, `context`, `impact`, `history` | Positive. Default 2000. No response exceeds 8000 whatever is asked. |
+| `--budget` | whole number of estimated tokens | `find`, `refs`, `context`, `impact`, `history`, `ask` | Positive. Default 2000. No response exceeds 8000 whatever is asked. |
 | `--limit` | whole number | `find`, `refs`, `context`, `impact`, `history` | Positive. Default 50. A larger value is clamped to 200. |
 | `--more` | cursor text | `find`, `refs`, `context`, `impact` | The `more` value of an earlier answer, sent with the same query. At most 1024 characters. |
 | `--fresh` | repo-relative path | `find`, `refs`, `context`, `impact` | Repeatable. The paths are indexed before the answer is read; the wait is bounded by 2000 ms. |
+| `--cursor` | cursor text | `ask` | The `more` value of an earlier answer about one symbol, sent with the same question. |
 
 ### Query
 
@@ -62,7 +63,9 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | --- | --- | --- | --- |
 | `--kind` | text | `find`, `refs`, `history` | `find`: only symbols of this kind, for example `function` or `class`. `refs`: only definitions of this kind are followed. For both, the kind `adr` asks about an ADR number instead of a symbol. |
 | `--mode` | `exact`, `prefix`, `fuzzy` or `auto` | `find`, `history` | How names match. Default `auto`. `exact` reads the exact tier, `prefix` the exact and prefix tiers, `fuzzy` and `auto` all three when the name has at least 3 characters. `bug` also takes `--mode`, with other values (see [Reports and approvals](#reports-and-approvals)). |
-| `--path` | repo-relative file | `refs`, `context`, `impact`, `history` | `refs`, `context`, `impact`: the defining file, to tell same-named symbols apart. `history`: read only this file of the commit. |
+| `--path` | repo-relative file | `refs`, `context`, `impact`, `history` | `refs`, `context`, `impact`: the defining file, to tell same-named symbols apart. `history`: read only this file of the commit. `ask`: repeatable, the paths the question is about. |
+| `--question` | text | `ask` | The question in words. No back-end reads it yet. |
+| `--symbol` | symbol name | `ask` | Repeatable. The symbols asked about; at most 5 are answered. |
 | `--depth` | whole number, 0 or more | `impact`, `history` | Hops to follow outward from the symbol. Default 2, at most 5 (a larger value is reduced, with a hint). 0 follows none. |
 
 ### History
@@ -77,8 +80,11 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | --- | --- | --- | --- |
 | `--full` | none | `maintain` | A full compaction. Applies only to the tasks `compact` and `all`. |
 | `--since` | count and unit | `status` | Pattern `[1-9][0-9]{0,3}` followed by `m`, `h` or `d` (for example `30m`, `12h`, `7d`). Default `7d`. |
-| `--agent` | `claude`, `cursor` or `codex` | `init` | Repeatable. Default: all three. |
+| `--agent` | `claude`, `cursor`, `codex` or `xcode-claude` | `init` | Repeatable. Default: `claude`, `cursor` and `codex`; `xcode-claude` only when named. |
 | `--dry-run` | none | `init` | Report what would happen and write nothing. |
+| `--remove` | none | `init` | Take out what `init` put there, and nothing else. |
+| `--hook-port` | port from 1024 to 65535 | `init` | Save this port for Claude Code's hooks. Default: the saved `host.hookPort`, else a free port chosen at random. |
+| `--rotate-hook-token` | none | `init` | Replace the token Claude Code's hooks send. |
 
 ### Reports and approvals
 
@@ -100,6 +106,13 @@ Accepted by `rate`, `allow`, `diagnostics` and `bug`. The rating names and value
 | `--mode` | `hashed`, `redacted` or `raw` | `bug` | How names and paths appear. Default `hashed`. |
 | `--confirm-raw` | none | `bug` | Confirms `--mode raw` without a terminal. |
 | `--clear` | none | `bug` | Empty the repository's flight recorder. Takes no other option than `--repo` and `--cwd`. |
+
+### Environment profile
+
+| Option | Value | Commands | Meaning |
+| --- | --- | --- | --- |
+| `--json` | none | `profile`, `status` | `profile`: print the two envelopes of the Host instead of the report. `status`: leave out the text lines about the resident host. |
+| `--set` | `<field>=<value>` | `profile confirm` | Repeatable. Confirm this value instead of the proposed one (see [gsd-atlas profile confirm](#gsd-atlas-profile-confirm)). |
 
 ### Module roots
 
@@ -178,6 +191,30 @@ gsd-atlas explain <handle | answer id> [--repo <dir>] [--cwd <dir>]
 - It reads what is already stored: it runs no resolver, starts no compiler and writes nothing but the record of its own answer.
 - Errors: `invalid_handle`, `stale_handle`, `answer_not_found`, `invalid_args`, `not_indexed`, `not_a_repo`.
 
+### gsd-atlas ask
+
+```
+gsd-atlas ask <how|impact|history|check|plan|review> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--repo <dir>] [--cwd <dir>]
+```
+
+- Asks the Guide with one intent and prints the envelope of the `atlas_<intent>` MCP tool.
+- Options: `--repo`, `--cwd`, `--question`, `--symbol`, `--path`, `--budget`, `--cursor`. `--repo` names the worktree asked about, and `--cwd` does when `--repo` is not given.
+- Takes exactly one intent. An unknown intent, none or two is a usage error (exit 1).
+- Result schema: `gsd-atlas.answer/1`. The arguments and the fields of `data` are in [the MCP reference](mcp.md#the-intent-tools).
+- Errors: `not_indexed`, `not_a_repo`, `unknown_worktree`, `bad_cursor`, `ledger_unavailable`, `host_unreachable`.
+
+### gsd-atlas tell
+
+```
+gsd-atlas tell --event <file | ->
+```
+
+- Tells the Guide one event and prints the envelope of the `atlas_tell` MCP tool.
+- Options: `--event`, required: a file that holds the event as JSON, or `-` to read it from standard input. A relative path is read from the working directory.
+- The event's fields are in [the MCP reference](mcp.md#atlas_tell). No more than 1 MiB is read. An unreadable file, text that is not JSON or a value that is not an event is a usage error (exit 1).
+- Result schema: `gsd-atlas.verdict/1`.
+- Errors: `unknown_worktree`, `ledger_unavailable`, `host_unreachable`.
+
 ### gsd-atlas history
 
 ```
@@ -201,6 +238,7 @@ gsd-atlas health [--repo <dir>] [--cwd <dir>]   (index status, the atlas_status 
 - Options: `--repo`, `--cwd` (ignored).
 - Result schema: `gsd-atlas.atlas-status/1`. The `data` fields are listed in the MCP reference (`docs/reference/mcp.md`), under `atlas_status`.
 - `data.health` is `ok` or `degraded`; `data.reasons` lists why (see [Health reasons](#health-reasons)).
+- A repository with no index answers `not_indexed` with the resident host's part in the envelope's `guide` field, as [`gsd-atlas status`](#gsd-atlas-status) does. `health` prints no text lines for it.
 
 ### gsd-atlas build
 
@@ -232,14 +270,28 @@ gsd-atlas maintain [reconcile|resolve|refresh|collect|compact|check|all] [--full
 ### gsd-atlas status
 
 ```
-gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>]   (local metrics panels; token figures are estimates)
+gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   (local metrics panels; token figures are estimates)
 ```
 
-- Options: `--repo`, `--cwd`, `--since`.
+- Options: `--repo`, `--cwd`, `--since`, `--json`.
 - Result schema: `gsd-atlas.status/1`.
 - `data.range`: `since` and `until` in milliseconds since the epoch.
 - `data.report`: `answers` (`total`, `ok`, `byTool`, `truncated`, `latency`), `degraded` (code to count), `freshness`, `indexHealth` (`files`, `errorFiles`, `staleFiles`, `sizeBytes`, `at`), `tokens` (`estimatedTotal`, `byTool`, `label`). Hour and day buckets that overlap the window are included whole. Histograms give `count`, `p50UpperBoundMs`, `p95UpperBoundMs`, `overflow` and per-bucket counts; the percentiles are bucket upper bounds. Token figures are estimates (characters divided by four) and are labelled `estimate`.
 - `data.tenant`: `storeId`, `location` (`dir`, `kind`), `leader`, `store`, `indexer`, `governor`, `metrics`, `startup`, `idle`.
+- `data.guide`: what the resident host says about the profile and about itself. It is absent where no resident host answers, as on Windows, which is not supported yet.
+  - `profile` (`unconfirmed`, `confirmed` or `changed`), `advising_only` (true until a person confirms the profile) and `difference` (when `changed`, one `{ field, confirmed, proposed }` per field a new confirmation would change). The profile is `changed` only when a value of the profile differs: an edit to a file it is read from that changes no value, such as a new `description` in `package.json`, leaves it `confirmed`. `field` can also be `typescript_declared` or `types_node_declared`, the ranges `package.json` declares for `typescript` and `@types/node`.
+  - `host`: `transport`, `pid`, `started_at` and `previous`: `null` when no host before it is known, else its `started_at` and `exit`, which is `{ at, reason }` (`idle`, `signal` or `drain`) or `none_recorded` when it ended without saying so.
+  - `hook_port`: `listening`, `in_use` or `off`.
+  - `hook_refusals`: the calls to the hook port that this host refused since it started: `token_rejected` (no token, or not the current one), `token_unreadable` (the token file held no token), `malformed` (the call was not an edit it could read) and `last_at`, the time of the last one or `null`. Claude Code goes on with an edit whose hook call was refused, so that edit was not checked. A call refused for its token is answered with a status that is not 2xx, which Claude Code counts as a failed hook and reports to the person with a `hook failed` notice ([hooks](https://code.claude.com/docs/en/hooks)). A `malformed` call is answered with an empty success, so no notice is shown. The session context does not name refused calls; these counts do. Only counts are kept, never what a call sent.
+  - `outages`: `count`, `last_reason`, `last_at` and `since`, the start of the latest window with no host. `count` is the number this host has told a session about, and starts again at 0 with each host. An outage counts as told once the answer that names it has been sent to the client. When the client has gone before that, for example a `SessionStart` hook whose 3 seconds were over, the outage goes on waiting and the next session start is told. The other three describe the last outage told, which is kept in `last-outage.json` in the host directory and so outlives a restart. `pending` holds the same four keys for the outages no session has been told of yet: they wait in the outage log, and `status` reads them there without taking them. A host that ends between sending an answer and noting it leaves its outages waiting, so a session can be told of them again.
+- Without `--json`, stderr also carries one line each for the profile, the host and the outages, one for refused hook calls when there were any, and, last, `outages no session has been told of yet: ...` when some wait. The outages line of a host that has told none names the last one an earlier host told. stdout is the same envelope either way.
+- When hook calls were refused, run [`gsd-atlas init`](#gsd-atlas-init). It writes the current token into Claude Code's settings, which hold an old one after the cache folder was cleared or a damaged token file was replaced. The counts stay until the host ends, so compare `last_at` with the time you ran it.
+- A repository with no index answers `not_indexed` and exits 2. It is an error answer, so `data` is `null`, and the object described under `data.guide` is in the envelope's optional `guide` field instead. The same text lines follow the reason on stderr, and a `hook_port_in_use` warning is added when another program holds the hook port. Asking creates no index and writes nothing to the repository.
+- Claude Code's `PreToolUse` hook is an `http` hook: while no host runs, it fails open and Atlas logs nothing. Claude Code counts a failed connection, like any answer that is not 2xx, as a failed hook: it goes on with the edit and shows a `hook failed` notice in the terminal ([hooks](https://code.claude.com/docs/en/hooks); seen on 2026-12-23 with Claude Code 2.1.357 and a stopped host). The notice is for the person: in that check the agent did not mention it when asked to edit. Atlas tells the agent at the next session start or compaction. For that, the next host reads the record its predecessor left and adds an outage: `host_died` when no exit was recorded, `host_stopped` when the predecessor stopped by itself (idle, or a signal) after answering a session. A drain (an upgrade, or `init` after a port change) adds none. The hooks send nothing when a session ends, so an idle stop is reported even if the session was already closed.
+  - A host that hangs is another case: the `PreToolUse` call reaches it, Claude Code gives the call up after its time bound, and the edit goes ahead. When that host runs again, it sees that the connection was closed before its answer was sent and adds one `timeout` outage for each such call. If the hung host is killed instead, the next host reports `host_died`.
+  - Not every unanswered call is recorded as such. Atlas shows no outage until a host runs, and while a host still hangs, `status` itself answers `host_unreachable`. A host that writes its answer before it notices that the caller has gone records nothing, and neither does a host that is shutting down at that moment. Nor does a host that gets stuck for more than 5 seconds after it has accepted a connection and before it has read the call on it. An edit that the person cancels during the call can be recorded as a timeout. The time recorded is when the host noticed, not when the call was given up.
+- The next host starts with the next command or `SessionStart` hook. `status` shows a waiting outage as soon as a host answers, and it starts that host itself. Asking takes nothing: the next session context still says so. Until a session has been told, the outage is counted in `outages.pending` and not in `outages.count`, and `status` shows `previous.exit` as `none_recorded` for a host that died. After a restart, `status` still shows the last outage told, with `count` 0.
+- How long a host runs: it ends after 30 minutes with no request and no connected Atlas MCP server. Each running `gsd-atlas-mcp` keeps it, including one on which no tool has been called, and stops keeping it when it ends, however it ends. An MCP server starts no host for this: it joins the one that serves, within 30 seconds of that host starting.
 
 ### gsd-atlas rate
 
@@ -264,13 +316,13 @@ gsd-atlas rate up|meh|down [--session | --feature <name> | --last] [--repo <dir>
 ### gsd-atlas init
 
 ```
-gsd-atlas init [--agent claude|cursor|codex] [--dry-run]
+gsd-atlas init [--agent claude|cursor|codex|xcode-claude] [--dry-run] [--remove] [--hook-port <n>] [--rotate-hook-token]
 ```
 
-- Options: `--agent`, `--dry-run`. Takes no arguments.
-- Result schema: `gsd-atlas.init/1`. `data`: `dryRun` and `hosts[]`, one per selected agent, each with `agent`, `file`, `action` and, when there is one, `reason`.
-- Per-host actions: `created`, `updated`, `unchanged`, `skipped`, `refused`.
-- It edits user-scope files under the home directory and starts no program. The command it registers is the absolute path of the Node executable with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. `init` writes the three host files in the table below and nothing else; it copies no skills.
+- Options: `--agent`, `--dry-run`, `--remove`, `--hook-port`, `--rotate-hook-token`. Takes no arguments. `--remove` takes neither `--hook-port` nor `--rotate-hook-token`.
+- Result schema: `gsd-atlas.init/1`. `data`: `dryRun`, `hosts[]` and `files[]`. `hosts[]` has one entry per selected agent for its MCP entry, each with `agent`, `file`, `action` and, when there is one, `reason`. `files[]` has one entry for each other file that `init` handles (Claude Code's hooks, hook port and skills, and Codex's skills), with `agent`, `file`, `action`, `change` (what the action does) and, when there is one, `reason`.
+- Actions: `created`, `updated`, `unchanged`, `removed`, `skipped`, `refused`.
+- It edits user-scope files under the home directory and starts no program. The command it registers is an absolute path of the Node executable that runs `init`, with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. [Which Node path](#the-registered-node-path) is registered is described below. The host files in the table below hold the MCP entry. Claude Code also gets [hooks](#hooks-for-claude-code), and Claude Code and Codex get [skills](#skills-for-claude-code-and-codex).
 - The first time it changes an existing file it saves the original beside it as `<file>.gsd-atlas-backup`. A write replaces the file atomically and keeps its byte-order mark, line endings and permission bits.
 
 | Agent | File | Detected when | `init` creates the file | Entry |
@@ -278,8 +330,9 @@ gsd-atlas init [--agent claude|cursor|codex] [--dry-run]
 | `claude` | `~/.claude.json` | the file or the `~/.claude` folder exists | no | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
 | `cursor` | `~/.cursor/mcp.json` | the file or the `~/.cursor` folder exists | yes | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
 | `codex` | `~/.codex/config.toml` | the file or the `~/.codex` folder exists | yes | table `[mcp_servers.gsd-atlas]` with `command` and `args` |
+| `xcode-claude` | `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig/.claude.json` | the `ClaudeAgentConfig` folder exists | yes | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
 
-Skipped reasons: `not_detected` (neither the file nor the folder exists); `config_not_found` (only the folder exists and the host creates its own file; a manual command is printed on stderr).
+Skipped reasons: `not_detected` (neither the file nor the folder exists); `config_not_found` (only the folder exists and the host creates its own file; a manual command is printed on stderr); `not_registered` (with `--remove`, there is no file to take the entry out of).
 
 Refusal reasons (action `refused`, diagnostic `config_refused`, exit 2, file left untouched):
 
@@ -293,7 +346,79 @@ Refusal reasons (action `refused`, diagnostic `config_refused`, exit 2, file lef
 
 `launch_command_invalid` (exit 2, no hosts listed) is reported when the Node executable or the server entry is not an absolute path.
 
+#### The registered Node path
+
+Some installations keep each Node version in a folder named after it, so the path of the running Node stops working at the next upgrade. When that is so, `init` looks through `PATH`, in order, for a folder whose `node` is the same file as the running Node and whose path does not name the version, such as Homebrew's `bin` folder. It registers the first one. The command hooks run the same path.
+
+It passes over a relative or empty `PATH` entry, a folder that `fnm` made for one shell, and anything that lies in, or leads through, a temporary folder, a `node_modules` folder or a git repository, in whatever letter case `PATH` spells it. A repository here is any folder that holds `.git`, wherever `init` runs, and everything below that folder. The one exception is `/opt/homebrew` on macOS, Homebrew's own folder, which is a repository itself. Homebrew in a folder you chose, a version manager that is installed as a clone, and everything below a home folder that you keep in git are therefore passed over. What is registered runs with your rights at every session start, so it also passes over anything that lies in, or leads through, a folder that belongs to another account (root's are fine) or that everybody can write to, and it checks every folder above that one too. A folder its group can write to is taken, because Homebrew's `bin` is one. When no entry is left, it registers the path of the running Node as Node reports it. Windows is not supported yet, and `init` there registers that path without looking at `PATH`.
+
+An entry holds two paths, the Node path and the path of the `gsd-atlas-mcp` file (in the command hooks, of `gsd-atlas`), and both have to outlast an upgrade. The second is where the gsd-atlas package is installed. It does not last with a version manager that keeps global packages in a folder for each Node version, for a package that `npx` ran from its cache, or for a clone that was moved. There, run `init` again after the upgrade or the move; with such a version manager, install gsd-atlas for the new Node first. To have an entry from an earlier `init` use the new path, run `init` again, and `init --agent xcode-claude` for Xcode.
+
+#### Claude Agent in Xcode
+
+`xcode-claude` registers the MCP server with Claude Agent in Xcode, which keeps a configuration of its own, separate from Claude Code's. The place comes from published documentation: GitHub's [installation guide](https://github.com/github/github-mcp-server/blob/main/docs/installation-guides/install-claude.md#xcode-claude-agent) gives the file and the `mcpServers` key; Apple's page [Extending and customizing agents](https://developer.apple.com/documentation/xcode/extending-and-customizing-agents) names the folder only (both read 2026-12-22). The MCP registration was tried in a real Xcode on 2026-12-23, on one Mac: Claude Agent listed the Atlas tools after a restart, and `--remove` took the entry out. Whether Xcode's other agent settings stayed the same was not compared.
+
+- It is not part of the default set. `init` and `init --remove` without `--agent` write nothing under `~/Library/Developer/Xcode`. Ask for it with `init --agent xcode-claude`, and take it out with `init --agent xcode-claude --remove`.
+- A run without `--agent` reads the file where the folder exists, and says on stderr how to ask for Xcode, that the entry there is out of date, or, with `--remove`, that the entry is still there.
+- Without the `ClaudeAgentConfig` folder it reports `not_detected` and writes nothing.
+- Restart Xcode after a change. Xcode runs agents with a short `PATH`; the entry holds the absolute paths of Node and of the `gsd-atlas-mcp` file.
+- Only the MCP server is registered. No skills and no hooks are installed for Xcode, and Codex in Xcode is not supported: where those belong is not confirmed.
+
+#### Hooks for Claude Code
+
+Where the `~/.claude` folder exists and `claude` is selected, `init` adds three entries to `~/.claude/settings.json` and keeps every other entry, including other tools' hooks:
+
+| Event | Matcher | Type | What it calls | Timeout |
+| --- | --- | --- | --- | --- |
+| `PreToolUse` | `Write\|Edit\|MultiEdit` | `http` | `http://127.0.0.1:<port>/hooks/claude-code/pre-tool-use` on the resident host | 2 s |
+| `SessionStart` | none | `command` | `gsd-atlas hook session-start`, by absolute path | 5 s |
+| `PreCompact` | none | `command` | `gsd-atlas hook pre-compact`, by absolute path | 5 s |
+
+No entry sets `onFailure`, so a hook that fails or gets no answer does not stop an edit. A second run changes nothing. Run `init` again when gsd-atlas has moved, or when the [registered Node path](#the-registered-node-path) no longer leads to a supported Node.
+
+A session that has Atlas's hooks and no Atlas MCP server does not keep the resident host running. After 30 minutes without a request, and with no other Atlas MCP server connected, the host ends, and that session's edits are not checked until something starts a host again: the next session start or compaction, a `gsd-atlas` command, or a tool call of an Atlas MCP server. `status` and the next session then report `host_stopped`.
+
+- **Token.** The `PreToolUse` entry holds a token that reaches only the hook route: it gives no access to the index or to commands. Because the token is written into `settings.json`, `init` takes the group's and other users' permissions off that file and keeps no backup of a copy that holds Atlas's hooks. Do not publish or sync the file without removing the token. `--rotate-hook-token` replaces it; a running host accepts the new one and refuses the old one at once.
+- **Port.** Each user gets a port of their own, saved as `host.hookPort` in the [configuration file](#environment-and-user-configuration). A new port is chosen at random from 20000 to 32767. A random port is harder to guess, not secret: while the host runs, another account on the same computer can find the port, and once the host stops it can listen there, receive the token and the proposed edits, and answer as Atlas. Such an answer can deny an edit, give the agent text to read, and may approve an edit without the usual prompt. This risk is accepted for the alpha; take it into account on a computer you share.
+- **A changed port.** The host reads the port when it starts, so `init` asks a running host to stop after it changes the port. `init` starts no host for this. Until a session starts, a compaction or a `gsd-atlas` command starts one again, edits are not checked.
+- **Same environment.** The terminal that runs `init` and Claude Code must agree on `GSD_ATLAS_USER_DIR` and `XDG_CACHE_HOME`, or the hooks find another configuration or another token.
+- **Windows is not supported.** The resident host has no transport on Windows yet, so `init` there installs the skills and no hooks, and reports `settings.json` as `skipped` with `unsupported_platform`.
+
+`init` checks these files before it writes anything of Claude Code. When one is refused, nothing of Claude Code is changed, its host entry reports `skipped` with `another_claude_file_refused`, and the run exits 2:
+
+- `settings.json` that is not valid JSON, or whose `hooks` or one of its three events has another shape;
+- `settings_in_repository`: a symbolic link leads `settings.json` into a git repository, where the token could be committed;
+- a `config.json` that Atlas cannot read, or a `GSD_ATLAS_USER_DIR` that is not an absolute path;
+- `no_free_hook_port`: no free port was found; give one with `--hook-port`;
+- `hook.token` in the host folder that does not hold a token.
+
+#### Skills for Claude Code and Codex
+
+`init` copies the package's two skills, `gsd-atlas` and `gsd-atlas-module-author`, into each host's user skill folder. It replaces only those two folders, and leaves one that is a symbolic link as it is.
+
+| Agent | Skill folder | Copied when |
+| --- | --- | --- |
+| `claude` | `~/.claude/skills/` | `claude` is selected and the `~/.claude` folder exists |
+| `codex` | `~/.agents/skills/` | `codex` is selected and Codex is detected |
+
+`~/.agents/skills` is the user skill folder that OpenAI's [Codex documentation](https://developers.openai.com/codex/skills) names (read 2026-12-22). Other agents that read that folder see the two skills too. A refusal of a host's own file stops that host's skills (and Claude Code's hooks) too. No hooks are installed for Codex.
+
+#### Removing
+
+`init --remove` takes the `gsd-atlas` entry out of each selected host's file (in a Codex file, the table and its sub-tables), takes Atlas's three hook entries out of `~/.claude/settings.json`, deletes the two skill folders of each selected host and takes `host.hookPort` out of the configuration file, so a later install chooses a new port. A running host is asked to stop. Every other entry stays. It can be combined with `--agent` and `--dry-run`.
+
 After a registration that is not a dry run and has no refusal, `init` prints `gsd-atlas: to index <repo>, run `gsd-atlas build` inside it` on stderr when a git repository is found above the working directory and has no index.
+
+### gsd-atlas hook
+
+The command an agent's hook runs, not one to type. `hook session-start` answers Claude Code's SessionStart hook and `hook pre-compact` its PreCompact hook. Neither takes an option. [`init`](#hooks-for-claude-code) registers them.
+
+- It reads the hook payload as JSON on standard input, starts the resident host when none serves, and waits at most 3 seconds.
+- `session-start` prints one JSON object whose `hookSpecificOutput.additionalContext` holds the profile status, the open findings and checklist items and the intent tool names. `pre-compact` prints the same context as plain text.
+- When the host can not be reached, does not answer in time or answers with something unreadable, the text says that Atlas is unreachable, that nothing is checked and that edits are not blocked. The outage is recorded in `outage.log` in the host directory, and the next session context says that Atlas was unreachable.
+- A host that died or stopped between hook calls is recorded by the next host instead. A `PreToolUse` call that a hung host did not answer in time is recorded once that host runs again, or shows as `host_died` in the next host's report if the hung host was killed. Some such calls are not recorded (see [gsd-atlas status](#gsd-atlas-status)).
+- It always exits 0. A payload it can not read, or a directory that is not in a git repository, prints nothing on standard output.
+- Its requests carry origin `hook`, which can not confirm a profile or approve a command.
 
 ### gsd-atlas allow
 
@@ -305,7 +430,7 @@ gsd-atlas allow [--repo <dir>] [--cwd <dir>] [--workdir <dir>] [--module <name>]
 - Options: `--repo`, `--cwd`, `--workdir`, `--module`. The approval is for the main worktree of the repository.
 - It needs a terminal: standard input and the stream the person reads must both be a terminal. Without one it sends no request, writes nothing, prints `gsd-atlas: error allow_needs_terminal: allow needs a terminal` on stderr and exits 2. Nothing in an MCP server can start it: there is no MCP tool for it, and a Host started for an MCP server refuses the request.
 - Sequence: a preview request (nothing is written), the review on stderr, one question, and, only after `y` or `yes` in any letter case, a second request that carries the hash of what was shown. The Host recomputes the hash from that request and writes only when the two are equal (`confirm_mismatch` otherwise).
-- The review lists the repository, the executable, the arguments, the working directory relative to the repository and the approval hash (SHA-256 of the canonical form of the command: the executable, the arguments and the working directory). A command proposed by a module manifest is marked as such. Values are printed quoted, with control characters escaped. The question is `Allow this exact command to run for this repository? [y/N] `.
+- The review lists the repository, the executable, the arguments, the working directory relative to the repository and the approval hash (SHA-256 of the canonical form of the command: the executable, the arguments and the working directory). A command proposed by a module manifest is marked as such. Values are printed quoted, with control characters and characters a terminal does not show escaped. The question is `Allow this exact command to run for this repository? [y/N] `.
 - Any other answer prints `gsd-atlas: nothing was approved and nothing was written` and exits 1.
 - Result schema: `gsd-atlas.allow/1`, printed on stdout after the write. `data`: `written`, `sha256`, `executable`, `args`, and `already_allowed` (`true`) when an identical entry was already there. The preview reply holds `repo`, `executable`, `args`, `cwd`, `sha256` and, for a module's command, `fromModule`; it is not printed on stdout.
 - stderr after the write: `gsd-atlas: approved command: "<executable>" ["<argument>", ...]`, then either `gsd-atlas: approved. A running MCP server must be restarted to see this approval, and it runs an approved command only when it was started with --allow-build.` or, for a repeat, `gsd-atlas: this exact command was already approved; nothing was changed`.
@@ -401,6 +526,35 @@ Source text is never in a bundle.
 {"schema":"gsd-atlas.bug/1","ok":true,"data":{"written":true,"path":"/path/to/cache/gsd-atlas/bug-reports/20261019T004956Z-85a302c4","files":["bundle.json","preview.txt"],"included":[],"digest":"85a302c4636d0ff9fb9cc25b939b94287c49b6846ab350ec7494da67b2c8632c","bytes":237,"preview":"gsd-atlas bug bundle: format gsd-atlas-bug-v1, mode hashed, 237 bytes, sha256 85a302c4636d\nContains: report header, your own text\nNothing is uploaded. The bytes below are exactly what is written to bundle.json on this machine.\n----- bundle.json -----\n{\n  \"format\": \"gsd-atlas-bug-v1\",\n  \"header\": {\n    \"atlas_version\": \"0.0.0\",\n    \"catalog_version\": 1\n  },\n  \"problem\": {\n    \"what_happened\": \"the symbol lookup was wrong\",\n    \"expected\": \"a definition\",\n    \"steps\": \"ran find\"\n  }\n}\n"},"diagnostics":[]}
 ```
 
+### gsd-atlas profile
+
+```
+gsd-atlas profile [--json] [--repo <dir>] [--cwd <dir>]
+```
+
+- Shows the environment profile Atlas proposes for a TypeScript repository, read from `package.json`, the `tsconfig` files, `.nvmrc` and the installed packages. It writes nothing.
+- Options: `--repo`, `--cwd`, `--json`.
+- The report on stdout lists each field (`node_floor`, `node_line`, `typescript`, `types_node`, `ts_target`, `ts_lib`, `rule_packs`) with its value and the file, key and written value it came from, then the inputs that disagree, then what confirming now would change in a confirmed profile, then the status. Values read from the repository are printed quoted. Control characters, and characters that a terminal does not show or that change the order text is read in, are escaped as in JSON (`\u202e`). `--json` prints them as the Host returned them.
+- The status is one of `Status: unconfirmed - Atlas is advising only` (with a reason line when a profile file exists), `Status: confirmed`, or `Status: changed` (a value of the profile differs from what a person confirmed; the confirmed profile applies until a person confirms again). Only a value of the profile counts: an edit to a file it is read from that changes no value does not. The difference can also name the declared ranges `typescript_declared` and `types_node_declared`, which `--set` does not take.
+- With `--json`, stdout holds two envelopes as the Host returned them, one per line: first the status (`gsd-atlas.profile-status/1`), then the preview (`gsd-atlas.profile-preview/1`), whose `data` holds `proposal`, `difference_from_confirmed`, `concept_text` and `sha256`.
+- Exit codes: 0 shown; 1 usage error; 2 `not_a_repo`, or the existing profile file cannot be read as a concept (`bad_request`); 3 `busy`.
+
+### gsd-atlas profile confirm
+
+```
+gsd-atlas profile confirm [--set <field>=<value> ...] [--repo <dir>] [--cwd <dir>]
+```
+
+- Confirms the profile and writes it to `okf/atlas/environment-profile.md` in the repository. Only a person confirms a profile: an agent cannot confirm it, and there is no MCP tool for it.
+- It needs a terminal on standard input, standard output and standard error. Without one it sends no request, writes nothing, prints `gsd-atlas: error profile_needs_terminal: confirmation needs a person at a terminal (standard input, output and error)` on stderr and exits 1.
+- Sequence: a preview request (nothing is written), the review on stderr, one question for your reviewer id, and then a second request that carries the id and the hash of the preview. The Host writes only when the files still give that preview.
+- The review holds the proposal with its evidence, the text that will be written, and each value that would change in a confirmed profile. An earlier `--set` value is not carried forward: give it again.
+- You type the id: 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `@` and `-`. It is never read from git configuration or the machine. An empty line cancels.
+- `--set` takes these fields. `node_floor`: a version of three numbers. `ts_target`: a `target` value of `tsconfig` from `es6` and `es2015` upward, or `esnext` (`es3` and `es5` cannot be set). `ts_lib` and `rule_packs`: a comma-separated list; an empty value gives an empty list. Any other field name is a usage error.
+- The terminal check is made by this command. It keeps out the ordinary shell of an agent and does not prove that a person typed, so review the written file in a pull request.
+- On success stdout holds the envelope `gsd-atlas.profile-confirm/1`, whose `data` holds `path`, and stderr names the written path.
+- Exit codes: 0 written; 1 usage error, no terminal or an empty id; 2 `not_a_repo`, `bad_request` (a value or an id that is not accepted, an existing file that cannot be read, or a write that failed) or `not_permitted` (the files changed after the preview); 3 `busy`.
+
 ### gsd-atlas lang list
 
 ```
@@ -438,6 +592,7 @@ gsd-atlas lang test <module-folder>|<module-id> [root flags]
 | `hints` | array of strings | Fixed sentences about the answer. |
 | `retry_after` | number | Milliseconds to wait; present only on a `busy` error. |
 | `degraded` | array | Why the answer is weaker than a full, fresh one (see [Degraded codes](#degraded-codes)). Absent when empty. |
+| `tier` | string | On `context`, `impact` and `ask` answers: the weakest tier behind the references, relations and hops shown. `precise`: the compiler resolved all of them. `grammar`: at least one was matched by name or joined through the import graph, or there is none. `none`: no code tool answered. |
 | `answer_id` | string | `a_` and 16 hexadecimal digits, new for every answer. Present on the answers and error answers of the code tools and `explain`, `health` and `lang list`; absent on `build`, `maintain`, `status`, `history`, `rate`, `allow`, `bug`, `diagnostics` and `init`. `explain` accepts it, and `bug --answer` names it. The flight recorder keeps only the newest answers of a repository, on this machine. |
 
 `confidence` is `EXTRACTED` or `INFERRED`. Optional fields are left out of the JSON when they have no value.
@@ -469,6 +624,7 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `unknown_worktree` | error | The directory is not a worktree of the repository. | 2 |
 | `tenant_closed` | error | The repository was closed while the request ran. | 2 |
 | `unavailable` | error | The index status is not available from this host right now. | 2 |
+| `host_unreachable` | error | The resident host gave no answer: it could not be started, the connection to it broke, it said nothing for 60 seconds, or a host of another version is still finishing its requests. The text says which. On `health`, which then answers in its own process, it is a warning. | 2; 0 on `health` |
 | `internal_error` | error | A bug inside the host; the subject names the error type. | 2 |
 | `module_not_found` | error | `lang test` target is neither a module folder nor a known module id. | 1 |
 | `invalid_handle` | error | `explain` was given a handle that is malformed, too long or not a fact of this index. | 2 |
@@ -476,6 +632,9 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `answer_not_found` | error | The flight recorder holds no answer with the `answer_id` given to `explain`. | 2 |
 | `no_recent_answer` | error | `rate` found no recorded answer to rate. | 2 |
 | `allow_needs_terminal` | error | `allow` was run without a terminal. | 2 |
+| `profile_needs_terminal` | error | `profile confirm` was run without a terminal. | 1 |
+| `bad_request` | error | `profile` or `profile confirm` could not accept a value, an id or the existing profile file, or could not write. | 2 |
+| `not_permitted` | error | `profile confirm` was refused, for example because the files changed after the preview. | 2 |
 | `diagnostics_needs_terminal` | error | `diagnostics enable` or `diagnostics types` was run without a terminal. | 2 |
 | `bug_needs_text` | error | `bug` without a terminal was given none of `--what`, `--expected` and `--steps`. | 2 |
 | `raw_not_confirmed` | error | `bug --mode raw` without a terminal and without `--confirm-raw`. | 2 |
@@ -488,6 +647,8 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `index_excluded_by_atlasignore` | info | A build left files out of the index because of `.atlasignore`; the text gives the count. | 0 |
 | `atlasignore_unusable` | warning | A `.atlasignore` was not used: it is over 64 KiB in total, is not valid text, or is not a regular file. | 0 |
 | `user_config_ignored` | warning | The user configuration file, or `GSD_ATLAS_STORE_DIR`, was ignored. | 0 |
+
+When the connection to the resident host breaks while a request is under way, a question, `tell`, `status`, `health`, `history` and reading a profile are sent once more. `build`, `maintain`, `rate`, `profile confirm`, `diagnostics` and `bug` are not, because they change something: the text of `host_unreachable` then says that it is not known whether the command was carried out. A host that falls silent is sent nothing again, and no second host is started beside it.
 
 ## Degraded codes
 
@@ -508,6 +669,7 @@ A degraded answer still carries its data. The `degraded` codes, their order and 
 | Maximum limit | 200 | A larger `--limit` is clamped to this. |
 | Cursor length | 1024 | The longest `more` cursor accepted, in characters. |
 | Fresh wait | 2000 | Milliseconds an answer waits for `--fresh` paths. |
+| Host silence | 60 | Seconds a command waits for a word from the resident host before it answers `host_unreachable`. A host that is working says so every 5 seconds, so a long `build` is not cut off. |
 | Resolve timeout | 1500 | Milliseconds the reference resolver may take before the answer degrades. |
 | Impact depth | 2 | Hops `impact` follows when `--depth` is not given. |
 | Impact maximum depth | 5 | A larger `--depth` is reduced to this. |
@@ -535,6 +697,7 @@ The configuration file is `<user-dir>/config.json`, read only from there and nev
 | `indexer.maxWaitMs` | positive whole number | Longest a changed path waits before indexing; not below `debounceMs`. Default 500. |
 | `gc.graceMs` | whole number, 0 or more | How long a retired file version is kept when git does not have its blob. Default 24 hours. |
 | `permissions.allow` | array of `{ repo, executable, argsPrefix?, sha256? }` | Commands the command runner may start beyond its built-in read-only git rule. `repo` is an absolute path. `sha256` binds the entry to one exact command (executable, arguments and working directory); `gsd-atlas allow` writes entries of the form `{ repo, executable, sha256 }`. |
+| `host.hookPort` | whole number from 1024 to 65535 | The port the resident host serves agent hooks on, read when it starts. `gsd-atlas init` writes it; without it the host listens on 46375. |
 | `providers.disabled` | array of strings | Ids of built-in providers to turn off. `typescript` turns off the compiler (precise) tier. An id nobody knows is accepted and has no effect. |
 
 A file that is larger than the cap, cannot be read, is not valid JSON or has a wrong key or value is ignored whole. Stderr then carries `gsd-atlas: warning user_config_ignored: The user configuration file was ignored: <reason>. Defaults are in effect.`

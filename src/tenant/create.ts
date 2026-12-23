@@ -19,7 +19,7 @@ import { readGrammarVersion, resolveModules } from '../lang/index.ts';
 import { createNoopMetrics, openMetrics } from '../metrics/index.ts';
 import type { Metrics } from '../metrics/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
-import { BUG_HINT, createQuery, errorEnvelope } from '../query/index.ts';
+import { BUG_HINT, DEFAULT_QUERY_CONFIG, createQuery, errorEnvelope } from '../query/index.ts';
 import type { ExplainPort, FreshPort, TierInfo } from '../query/index.ts';
 import { chooseAdrDirs, createAdrDirectory } from './adr.ts';
 import { DEFAULT_TENANT_TUNING } from './defaults.ts';
@@ -494,6 +494,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         ...(deps.knownAdapters === undefined ? {} : { knownAdapters: deps.knownAdapters }),
         ...(deps.providers?.disabled === undefined ? {} : { disabledAdapters: deps.providers.disabled }),
         ...(flight === null ? {} : { recentInternalError }),
+        ...(deps.guide === undefined ? {} : { guide: deps.guide }),
       }),
       clock,
     });
@@ -833,7 +834,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         return { complete: true, spentMs: outcome.durationMs, processed: outcome.changed };
       }
       case 'resolve': {
-        const declared = deps.commands === undefined ? [] : declaredPreciseCommands(roots);
+        const gate = options.commands ?? deps.commands;
+        const declared = gate === undefined ? [] : declaredPreciseCommands(roots);
         if (!hasResolver() && declared.length === 0) return { complete: true, spentMs: 0, processed: 0, note: 'no precise tier is active' };
         let report: TaskReport = { complete: true, spentMs: 0, processed: 0 };
         if (hasResolver()) {
@@ -848,7 +850,6 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
             precise: { asked: pass.asked, answered: pass.answered, complete: pass.complete },
           };
         }
-        const gate = deps.commands;
         if (gate === undefined || declared.length === 0) return report;
         // A module's own command (plan 03-29, SEC-02): only for the exact command a person approved, through the runner, with
         // the approved limit, and only how it ended is reported.
@@ -970,7 +971,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       try {
         // Only `resolve` while nothing can answer it (no precise tier is active) needs neither the writer nor an overlay.
         const resolving = hasResolver();
-        const commanding = deps.commands !== undefined && declaredPreciseCommands(roots).length > 0;
+        const commanding = (options.commands ?? deps.commands) !== undefined && declaredPreciseCommands(roots).length > 0;
         if (tasks.some((each) => each !== 'resolve' || resolving || commanding) && !(await isLeader())) return await leaseHeld();
         if (tasks.some((each) => WORKTREE_TASKS.has(each) || (each === 'resolve' && resolving)) && !(await isIndexed(options.worktree))) {
           return await notIndexed();
@@ -982,6 +983,18 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         return sink.degraded.length === 0 ? reply : { ...reply, degraded: sink.degraded };
       } catch (error) {
         return failure(error);
+      } finally {
+        idle.touch();
+      }
+    },
+
+    async freshen(worktree: string, paths: readonly string[]): Promise<'fresh' | 'stale'> {
+      idle.touch();
+      try {
+        const report = await fresh.ensureFresh(worktree, paths, DEFAULT_QUERY_CONFIG.ensureFreshWaitMs);
+        return report.complete ? 'fresh' : 'stale';
+      } catch {
+        return 'stale';
       } finally {
         idle.touch();
       }

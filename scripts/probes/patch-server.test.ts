@@ -6,16 +6,16 @@ import { describe, it } from 'node:test';
 
 import { makePatchedCopy, patchServerSource } from './patch-server.ts';
 
-const SOURCE = `import { TOOLS, buildRequest } from "../host-client/index.js";
+const SOURCE = `import { GUIDE_TOOLS, TOOLS } from "../host-client/index.js";
 export function buildMcpServer(client, options) {
     const server = new McpServer({ name: 'gsd-atlas', version: options.version }, { capabilities: { tools: {} }, instructions: options.instructions ?? SERVER_INSTRUCTIONS });
-    for (const tool of TOOLS) {
+    for (const tool of REGISTERED) {
         server.registerTool(tool.name, {
             title: tool.title,
             description: tool.description,
             inputSchema: tool.inputSchema,
         }, async (args) => {
-            const envelope = await client.handle(buildRequest(tool.name, asRecord(args)));
+            const envelope = await client.handle(tool.request(asRecord(args)));
         });
     }
 }`;
@@ -29,7 +29,7 @@ describe('patchServerSource', () => {
   it('registers only the named tools', () => {
     const out = patchServerSource(SOURCE, { tools: ['code_find', 'code_refs'] });
     assert.match(out, /new Set\(\["code_find","code_refs"\]\)/);
-    assert.match(out, /for \(const tool of TOOLS\.filter\(/);
+    assert.match(out, /for \(const tool of REGISTERED\.filter\(/);
   });
   it('injects a default budget for code tools only, and never over an explicit argument', () => {
     const out = patchServerSource(SOURCE, { budgetTokens: 900 });
@@ -55,7 +55,7 @@ describe('makePatchedCopy', () => {
   it('writes a patched copy of the build that still has the real bin next to it', { skip: !fs.existsSync(dist) }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'patched-copy-'));
     try {
-      const bin = makePatchedCopy(dir, { instructions: false, tools: ['code_find'] });
+      const bin = makePatchedCopy(dir, { instructions: false, tools: ['code_find'], budgetTokens: 900, shortDescriptions: true });
       assert.ok(fs.existsSync(bin));
       assert.ok(bin.endsWith('gsd-atlas-mcp.js'));
       const server = fs.readFileSync(path.join(dir, 'dist', 'mcp-shim', 'server.js'), 'utf8');

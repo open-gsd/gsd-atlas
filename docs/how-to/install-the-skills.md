@@ -1,12 +1,12 @@
 # How to install the gsd-atlas skills
 
-This guide gives your agent the Agent Skills that ship with gsd-atlas. It assumes a clone of gsd-atlas or an installed package, and Claude Code. `gsd-atlas init` registers the MCP server and copies no skills, so installing a skill is a step of its own.
+This guide gives your agent the Agent Skills that ship with gsd-atlas. It assumes a clone of gsd-atlas or an installed package, and Claude Code. `gsd-atlas init` copies both skills for Claude Code where the `~/.claude` folder exists, and into `~/.agents/skills` where Codex is detected, so the steps below are for installing one by hand, for example into one project.
 
 The skills in the package:
 
 | Skill | What it is for |
 | --- | --- |
-| `gsd-atlas` | Use gsd-atlas before searching a repository for code by name, before editing a function, class or type, and when asked who calls, implements, extends or depends on something. |
+| `gsd-atlas` | Use gsd-atlas to ask Atlas before planning a change, before editing a file and before using an SDK symbol, then follow the answer. |
 | `gsd-atlas-module-author` | Walks a contributor through writing a gsd-atlas language module: the atlas-lang.json manifest, the three query files (tags.scm, refs.scm, imports.scm), fixtures with golden files, the grammar lock and the parse-error budget, using the built-in TypeScript module as the worked example. |
 
 `gsd-atlas-module-author` is marked `disable-model-invocation: true` in its front matter. Each skill is one folder with a `SKILL.md`.
@@ -52,7 +52,7 @@ The skill is listed under the plugin's name, here as `gsd-atlas-local:gsd-atlas`
 
 ## If the agent is not Claude Code
 
-This guide gives no folder for other agents. The skill is a `SKILL.md` file with a name and a description in its front matter; see your agent's own documentation for where it reads skills from.
+For Codex, `gsd-atlas init` uses `~/.agents/skills/<skill name>/SKILL.md`, the user skill folder that OpenAI's [Codex documentation](https://developers.openai.com/codex/skills) names (read 2026-12-22); copy the folder there to install one by hand. This guide gives no folder for other agents. The skill is a `SKILL.md` file with a name and a description in its front matter; see your agent's own documentation for where it reads skills from.
 
 ## If you want the server too
 

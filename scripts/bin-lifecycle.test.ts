@@ -1,8 +1,9 @@
 /**
  * The bins as real processes under signals and under lazy composition (plan 02-36, IN-07 and IN-09).
  *
- * - `gsd-atlas-mcp` terminated by SIGTERM leaves a clean store: exit code 143, `lease.json` gone, no `dirty` sentinel,
- *   and `PRAGMA quick_check` answering `ok`; ending stdin still exits 0.
+ * - `gsd-atlas-mcp` terminated by SIGTERM exits 143, and ending stdin exits 0. The resident host it launched holds the
+ *   store and outlives it; ended by the same signal, or drained, it leaves a clean store: `lease.json` gone, no `dirty`
+ *   sentinel, and `PRAGMA quick_check` answering `ok`.
  * - `gsd-atlas` composes the Host on the first request only: `--help`, `--version`, a usage error and `init` never
  *   read the user configuration (an invalid `config.json` prints no warning), while a repository command does.
  * - `gsd-atlas` terminated by SIGTERM in the middle of a command exits 143 and leaves no `dirty` sentinel.
@@ -22,6 +23,8 @@ import type { TestContext } from 'node:test';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import { pollUntil, within } from './test-helpers/child-lines.ts';
+import { pinTestHookPort } from './test-helpers/hook-port.ts';
+import { signalResidentHost, stopResidentHost } from './test-helpers/resident-host.ts';
 
 const CLI_BIN = path.resolve(import.meta.dirname, '..', 'src', 'bin', 'gsd-atlas.ts');
 const MCP_BIN = path.resolve(import.meta.dirname, '..', 'src', 'bin', 'gsd-atlas-mcp.ts');
@@ -126,7 +129,9 @@ function filesNamed(dir: string, name: string): string[] {
 async function setup(t: TestContext, files: Readonly<Record<string, string>>): Promise<World> {
   const tmp = makeTempDir();
   const repo = await createTempGitRepo({ runner: setupRunner, world: { committed: files } });
-  t.after(() => {
+  let env: Record<string, string> | undefined;
+  t.after(async () => {
+    if (env !== undefined) await stopResidentHost(env);
     tmp.cleanup();
     repo.cleanup();
   });
@@ -135,7 +140,8 @@ async function setup(t: TestContext, files: Readonly<Record<string, string>>): P
   const outside = path.join(tmp.path, 'outside');
   fs.mkdirSync(storeRoot);
   fs.mkdirSync(outside);
-  const env = { ...repo.envOverlay, GSD_ATLAS_USER_DIR: userDir, GSD_ATLAS_STORE_DIR: storeRoot };
+  env = { ...repo.envOverlay, GSD_ATLAS_USER_DIR: userDir, GSD_ATLAS_STORE_DIR: storeRoot };
+  pinTestHookPort(env);
   return { repo: repo.dir, userDir, storeRoot, env, outside };
 }
 
@@ -198,6 +204,7 @@ describe('gsd-atlas-mcp under signals', () => {
     const done = await server.finish();
     assert.equal(done.signal, null, `the server handled the signal instead of dying by it: ${done.stderr}`);
     assert.equal(done.code, 143, done.stderr);
+    await signalResidentHost(world.env, 'SIGTERM');
     assertCleanStore(world.storeRoot);
   });
 
@@ -212,6 +219,7 @@ describe('gsd-atlas-mcp under signals', () => {
     server.signal('SIGINT');
     const done = await server.finish();
     assert.equal(done.code, 130, done.stderr);
+    await signalResidentHost(world.env, 'SIGINT');
     assertCleanStore(world.storeRoot);
   });
 
@@ -226,6 +234,7 @@ describe('gsd-atlas-mcp under signals', () => {
     server.end();
     const done = await server.finish();
     assert.equal(done.code, 0, done.stderr);
+    await stopResidentHost(world.env);
     assertCleanStore(world.storeRoot);
   });
 });
@@ -261,6 +270,10 @@ describe('gsd-atlas composes the Host lazily', () => {
 
   it('a repository command composes the Host: the configuration warning appears and a non-repository answers not_a_repo', async (t) => {
     const world = await setup(t, SMALL);
+    // A host that already serves has read the valid file, so the broken one can not send a new host to the default hook port.
+    const first = new Bin(CLI_BIN, ['find', 'x'], world.outside, world.env);
+    first.end();
+    assert.equal((await first.finish()).code, 2);
     brokenConfig(world);
     const bin = new Bin(CLI_BIN, ['find', 'x'], world.outside, world.env);
     bin.end();
@@ -283,7 +296,7 @@ describe('gsd-atlas under signals', () => {
     return files;
   }
 
-  it('SIGTERM to the CLI exits 143 after disposing, with no dirty sentinel left', { skip: SIGNAL_SKIP }, async (t) => {
+  it('SIGTERM to the CLI exits 143, and the host that runs its build leaves no lease or dirty sentinel', { skip: SIGNAL_SKIP }, async (t) => {
     const world = await setup(t, manyFiles(600));
     const bin = new Bin(CLI_BIN, ['build', '--repo', world.repo], world.outside, world.env);
     t.after(() => {
@@ -295,6 +308,8 @@ describe('gsd-atlas under signals', () => {
     const done = await bin.finish();
     assert.equal(done.signal, null, `the CLI handled the signal instead of dying by it: ${done.stderr}`);
     assert.equal(done.code, 143, `the build must still be running when the signal arrives: ${done.stderr}`);
+    // The build runs in the resident host, which finishes it before it ends.
+    await signalResidentHost(world.env, 'SIGTERM');
     assert.deepEqual(filesNamed(world.storeRoot, 'lease.json'), [], 'the writer lease is released');
     assert.deepEqual(filesNamed(world.storeRoot, 'dirty'), [], 'no dirty sentinel is left');
   });

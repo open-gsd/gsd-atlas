@@ -2,16 +2,21 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import type { Envelope } from '../facts/index.ts';
-import { systemClock } from '../facts/index.ts';
+import { commandHash, createRealRunner } from '../command-runner/index.ts';
+import type { UserPermissions } from '../command-runner/index.ts';
+import type { Envelope, Request } from '../facts/index.ts';
+import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import { createGovernor } from '../governor/index.ts';
 import type { Governor, Job } from '../governor/index.ts';
 import { createIndexer, createManualEventSource } from '../indexer/index.ts';
 import type { Indexer, IndexerDeps } from '../indexer/index.ts';
+import { createSocketHostClient, hostPaths } from '../host-client/index.ts';
+import { serveHostSocket } from '../host-transport/index.ts';
 import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
 import { makeWorld, setupRunner, storeIdOf, toyModules, writeFiles } from './harness.test.ts';
 import type { World } from './harness.test.ts';
-import { loadUserConfig } from './index.ts';
+import { addAllowEntry, loadUserConfig, permissionsFor } from './index.ts';
+import type { Host, HostOptions, HostOrigin } from './index.ts';
 
 const codes = (reply: Envelope): string[] => reply.diagnostics.map((d) => d.code);
 
@@ -604,5 +609,151 @@ describe('Host: configuration reaches the tenant (T-02-67)', () => {
     });
     await built(world);
     assert.deepEqual(seen, { debounceMs: 40, maxWaitMs: 300 });
+  });
+});
+
+/** A command a repository's module declares; a person approves it, and `maintain resolve` runs it. */
+const PRECISE_SCRIPT = 'tools/index.mjs';
+
+interface Commanding {
+  readonly world: World;
+  /** A Host whose user configuration approves the module's command. */
+  readonly host: Host;
+  /** `maintain resolve` under `context`; true when the command ran, false when it needs approval. */
+  resolve(host: Host, context?: { readonly origin: HostOrigin; readonly allowBuild: boolean }): Promise<boolean>;
+}
+
+const request = (kind: string, args: Record<string, unknown>): Request => ({ protocol: PROTOCOL_VERSION, kind, args });
+
+/** A built repository with a module that declares a command, and a Host that was given the approval of it. */
+async function commanding(t: Parameters<typeof makeWorld>[0], overrides: Partial<HostOptions> = {}): Promise<Commanding> {
+  const world = await makeWorld(t, {
+    files: { 'a.idx': 'fn main {\n}\n', [PRECISE_SCRIPT]: 'process.exit(0);\n' },
+  });
+  const dir = world.repo.dir;
+  const moduleDir = path.join(dir, '.gsd-atlas', 'languages', 'idx');
+  fs.cpSync(path.join(toyModules, 'toy'), moduleDir, { recursive: true, filter: (from) => !path.basename(from).startsWith('fixtures') });
+  const manifest = JSON.parse(fs.readFileSync(path.join(moduleDir, 'atlas-lang.json'), 'utf8')) as Record<string, unknown>;
+  fs.writeFileSync(
+    path.join(moduleDir, 'atlas-lang.json'),
+    JSON.stringify({ ...manifest, name: 'idx', extensions: ['.idx'], tiers: ['grammar', 'precise'], precise: { command: [process.execPath, PRECISE_SCRIPT] } }),
+  );
+  const userDir = world.options.userDir as string;
+  const sha256 = commandHash({ executable: process.execPath, args: [PRECISE_SCRIPT], cwd: '.' }, dir);
+  assert.ok(sha256 !== null);
+  assert.equal(addAllowEntry(userDir, { repo: dir, executable: process.execPath, sha256 }).ok, true);
+  const config = loadUserConfig(userDir, {}).config;
+  const host = world.anotherHost({
+    config,
+    userRunner: (user: UserPermissions) => createRealRunner({ user }),
+    ...overrides,
+  } as Partial<HostOptions>);
+  const built = await host.handle(request('build', { repo: dir }));
+  assert.equal(built.ok, true, JSON.stringify(built.diagnostics));
+  return {
+    world,
+    host,
+    async resolve(served, context) {
+      const reply = await served.handle(request('maintain', { repo: dir, task: 'resolve' }), context);
+      assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+      const ran = (reply.data as { tasks: { resolve: { precise?: { command?: { ran: boolean } } } } }).tasks.resolve.precise?.command?.ran;
+      assert.deepEqual(reply.degraded ?? [], ran === true ? [] : ['needs_approval'], JSON.stringify(reply));
+      return ran === true;
+    },
+  };
+}
+
+describe('Host: every request carries its own origin', () => {
+  it('one host, three origins, three permission lists', async (t) => {
+    const made = await commanding(t);
+    const dir = made.world.repo.dir;
+    const tmp = makeTempDir();
+    const paths = hostPaths({ cacheRoot: tmp.path, majorVersion: 0, platform: process.platform, tmpDir: '/tmp' });
+    const server = await serveHostSocket({
+      paths,
+      build: 'test',
+      protocol: PROTOCOL_VERSION,
+      handle: (given: Request, origin: HostOrigin, allowBuild?: boolean) => made.host.handle(given, { origin, allowBuild: allowBuild === true }),
+      onDrain: () => {},
+    });
+    t.after(async () => {
+      await server.close();
+      if (path.dirname(paths.socket) !== paths.dir) fs.rmSync(path.dirname(paths.socket), { recursive: true, force: true });
+      tmp.cleanup();
+    });
+    const as = (origin: HostOrigin, allowBuild = false): Host =>
+      ({
+        handle: createSocketHostClient({
+          paths,
+          origin,
+          allowBuild,
+          build: 'test',
+          cwd: dir,
+          launch: () => Promise.reject(new Error('the host is already serving')),
+        }).handle,
+      }) as unknown as Host;
+
+    const personOnly: ReadonlyArray<readonly [string, Record<string, unknown>, string]> = [
+      ['allow', { repo: dir, argv: [process.execPath, PRECISE_SCRIPT] }, 'allow_forbidden'],
+      ['diagnostics', { action: 'status' }, 'diagnostics_forbidden'],
+      ['bug', { action: 'clear', repo: dir }, 'bug_forbidden'],
+      ['rate', { repo: dir, scope: 'session', value: 'up' }, 'rate_forbidden'],
+    ];
+    for (const [kind, args, refusal] of personOnly) {
+      for (const origin of ['mcp', 'hook'] as const) {
+        const refused = await as(origin, true).handle(request(kind, args));
+        assert.deepEqual(codes(refused), [refusal], `${kind} from ${origin}`);
+      }
+      const served = await as('cli').handle(request(kind, args));
+      assert.ok(!codes(served).includes(refusal) && !codes(served).includes('invalid_args'), `${kind} from cli: ${JSON.stringify(served.diagnostics)}`);
+    }
+
+    assert.equal(await made.resolve(as('mcp')), false, 'an agent has no approvals');
+    assert.equal(await made.resolve(as('mcp', true)), true, 'an agent whose server was started with --allow-build');
+    assert.equal(await made.resolve(as('cli')), true, 'a person');
+    assert.equal(await made.resolve(as('hook', true)), false, 'a hook, whatever header it sends');
+    assert.equal(await made.resolve(as('mcp')), false, 'a later agent request on the same tenant has none again');
+  });
+
+  it('hook origin never gets the permission list', async (t) => {
+    const list: UserPermissions = { allow: [{ repo: '/r', executable: 'x', sha256: '0'.repeat(64) }] };
+    assert.equal(permissionsFor('hook', true, list), undefined);
+    assert.equal(permissionsFor('hook', false, list), undefined);
+    assert.equal(permissionsFor('mcp', true, list), list);
+    assert.equal(permissionsFor('mcp', false, list), undefined);
+    assert.equal(permissionsFor('cli', false, list), list);
+
+    const made = await commanding(t);
+    assert.equal(await made.resolve(made.host, { origin: 'hook', allowBuild: true }), false);
+    assert.equal(await made.resolve(made.host, { origin: 'cli', allowBuild: false }), true);
+  });
+
+  it('a request without a context has the powers the Host was composed with', async (t) => {
+    const made = await commanding(t, { origin: 'mcp' });
+    assert.equal(await made.resolve(made.host), false);
+    assert.equal(await made.resolve(made.host, { origin: 'cli', allowBuild: false }), true);
+    const refused = await made.host.handle(request('rate', { repo: made.world.repo.dir, scope: 'session', value: 'up' }));
+    assert.deepEqual(codes(refused), ['rate_forbidden']);
+  });
+
+  it('an approval recorded while the Host runs is seen by its next request', async (t) => {
+    const made = await commanding(t);
+    let list: UserPermissions | undefined;
+    const late = made.world.anotherHost({
+      userRunner: (user: UserPermissions) => createRealRunner({ user }),
+      userPermissions: () => list,
+    } as Partial<HostOptions>);
+    await made.host.close();
+    assert.equal(await made.resolve(late), false);
+    list = loadUserConfig(made.world.options.userDir as string, {}).config.permissions;
+    assert.equal(await made.resolve(late), true);
+  });
+
+  it('the resident host reports the transport it was composed with', async (t) => {
+    const world = await makeWorld(t, { host: { origin: 'mcp', transport: 'unix-socket' } as Partial<HostOptions> });
+    const reply = await world.host.handle(request('diagnostics', { action: 'types' }), { origin: 'cli', allowBuild: false });
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    const types = (reply.data as { types: Array<{ id: string; fields: Array<{ name: string; value: unknown }> }> }).types;
+    assert.equal(types.find((type) => type.id === 'agent_setup')?.fields.find((field) => field.name === 'transport')?.value, 'unix-socket');
   });
 });

@@ -68,6 +68,16 @@ async function pollFor<T>(ceilingMs: number, what: string, ask: () => Promise<T>
   }
 }
 
+/**
+ * The CLI's host opened the store as a follower while the other host led it. It takes the writer lease over on its
+ * jittered retry (10 to 30 seconds), and until then `build` still answers `lease_held`.
+ */
+const TAKEOVER_CEILING_MS = 90_000;
+
+async function buildAfterTakeover(fixture: FixtureRepo): Promise<void> {
+  await pollFor(TAKEOVER_CEILING_MS, "the CLI's host to take the writer lease over", () => fixture.cli(['build', '--repo', fixture.dir]), (run) => run.code === 0);
+}
+
 const find = async (server: McpClient, args: Record<string, unknown>): Promise<Envelope> => (await server.callTool('code_find', args)).envelope;
 
 /** The state of the first worktree in `atlas_status`: its watermark sequence number. */
@@ -98,10 +108,13 @@ function withoutDegraded(text: string): string {
 }
 
 describe('two sessions on one repository (STO-08, HST-01)', () => {
-  it('follower: while the server leads, a CLI find answers degraded follower with otherwise equal data; build and maintain exit 3; after the server ends, build succeeds', async () => {
+  // The CLI and an agent share one resident host, so these two cases give the server a host of its own (`fixture.apart`).
+  it('follower: while the server of another host leads, a CLI find answers degraded follower with otherwise equal data; build and maintain exit 3; after the server ends, build succeeds', async () => {
     await withFixture('ts-three-files', async (fixture) => {
       await build(fixture);
-      const server = fixture.mcp();
+      // The CLI's host did the build and holds the store until it ends.
+      await fixture.stopHost();
+      const server = fixture.mcp({ env: fixture.apart });
       await server.initialize();
       // The first call opens the tenant: the server takes the writer lease and starts its watcher.
       const lead = await server.callTool('code_find', { name: 'parse', repo: fixture.dir });
@@ -129,28 +142,32 @@ describe('two sessions on one repository (STO-08, HST-01)', () => {
 
       const exit = await server.close();
       assert.equal(exit.exitCode, 0, server.stderrText());
-      // The operating system released the lease with the process: a new build is the leader.
-      const rebuilt = await fixture.cli(['build', '--repo', fixture.dir]);
-      assert.equal(rebuilt.code, 0, rebuilt.stderr);
+      // The resident host holds the store and outlives the server, so it ends too.
+      await fixture.stopHost(fixture.apart);
+      // The operating system released the lease with the process: the next holder builds.
+      await buildAfterTakeover(fixture);
     });
   });
 
   it('exit 3 and SIGKILL takeover: when the leading server is killed, the lease is released by the operating system, build succeeds, and a later server leads again', async () => {
     await withFixture('ts-three-files', async (fixture) => {
       await build(fixture);
-      const first = fixture.mcp();
+      await fixture.stopHost();
+      const first = fixture.mcp({ env: fixture.apart });
       await first.initialize();
       assert.equal((await find(first, { name: 'parse', repo: fixture.dir })).ok, true);
       const blocked = await fixture.cli(['build', '--repo', fixture.dir]);
       assert.equal(blocked.code, 3, 'the live leader holds the lease');
 
+      // The leader is the resident host the server's call launched.
+      await fixture.killHost(fixture.apart);
       first.kill();
       await first.exit();
 
-      const rebuilt = await fixture.cli(['build', '--repo', fixture.dir]);
-      assert.equal(rebuilt.code, 0, rebuilt.stderr);
+      await buildAfterTakeover(fixture);
 
-      const second = fixture.mcp();
+      await fixture.stopHost();
+      const second = fixture.mcp({ env: fixture.apart });
       await second.initialize();
       const answer = await find(second, { name: 'parse', repo: fixture.dir });
       assert.equal(answer.ok, true);

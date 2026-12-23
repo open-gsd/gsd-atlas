@@ -9,9 +9,9 @@ import { describe, it } from 'node:test';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import type { JSONRPCMessage } from '@modelcontextprotocol/server';
 
-import { TOOLS, TOOL_NAMES, buildRequest } from '../host-client/index.ts';
+import { GUIDE_TOOLS, INTENT_TOOL_NAMES, TELL_TOOL_NAME, TOOLS, TOOL_NAMES, buildGuideRequest, buildRequest } from '../host-client/index.ts';
 import type { Envelope, HostClient, Request } from '../host-client/index.ts';
-import { buildMcpServer } from './server.ts';
+import { SERVER_INSTRUCTIONS, buildMcpServer } from './server.ts';
 
 const CANNED: Envelope = {
   schema: 'gsd-atlas.code-find/1',
@@ -77,8 +77,17 @@ interface ListedTool {
   readonly name: string;
   readonly description?: string;
   readonly annotations?: { readonly readOnlyHint?: boolean };
-  readonly inputSchema?: { readonly additionalProperties?: unknown };
+  readonly inputSchema?: ObjectSchema;
 }
+
+interface ObjectSchema {
+  readonly type?: unknown;
+  readonly additionalProperties?: unknown;
+  readonly properties?: Readonly<Record<string, { readonly description?: string }>>;
+}
+
+/** Every registered name: the alpha's seven, one per intent, and tell. */
+const ALL_NAMES: readonly string[] = [...TOOL_NAMES, ...INTENT_TOOL_NAMES, TELL_TOOL_NAME];
 
 interface CallResult {
   readonly content: ReadonlyArray<{ readonly type: string; readonly text: string }>;
@@ -86,20 +95,27 @@ interface CallResult {
 }
 
 describe('buildMcpServer: the default profile (D-07, QRY-06)', () => {
-  it('registers exactly the seven shared tools, each read-only with a strict schema, and nothing else', async () => {
+  it('fourteen tools, six intents plus tell plus the seven alpha tools', async () => {
     const mcp = await connect(recordingClient(CANNED));
     try {
       const listed = await mcp.request('tools/list');
       const tools = (listed.result as { tools: ListedTool[] }).tools;
-      assert.deepEqual(tools.map((tool) => tool.name).sort(), [...TOOL_NAMES].sort());
-      assert.equal(tools.length, 7);
-      assert.ok(tools.some((tool) => tool.name === 'code_explain'), 'code_explain is the seventh tool (QRY-07)');
+      assert.deepEqual(tools.map((tool) => tool.name).sort(), [...ALL_NAMES].sort());
+      assert.equal(tools.length, 14);
+      assert.equal(new Set(tools.map((tool) => tool.name)).size, 14, 'no name twice');
+      assert.ok(tools.some((tool) => tool.name === 'code_explain'), 'code_explain stays (QRY-07)');
       for (const tool of tools) {
-        assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} is read-only`);
-        assert.equal(tool.inputSchema?.additionalProperties, false, `${tool.name} refuses unknown arguments`);
-        const shared = TOOLS.find((definition) => definition.name === tool.name);
+        assert.equal(tool.annotations?.readOnlyHint, tool.name !== TELL_TOOL_NAME, `${tool.name}: only tell records anything`);
+        assert.equal(tool.inputSchema?.type, 'object', `${tool.name} takes an object`);
+        assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} refuses unknown arguments`);
+        assert.ok(tool.inputSchema.properties !== undefined, `${tool.name} lists its arguments`);
+        // Model providers refuse a tool whose input schema is a union at the top, and with it the whole request.
+        for (const union of ['oneOf', 'anyOf', 'allOf']) assert.ok(!(union in tool.inputSchema), `${tool.name} has no top-level ${union}`);
+        const shared = [...TOOLS, ...GUIDE_TOOLS].find((definition) => definition.name === tool.name);
         assert.equal(tool.description, shared?.description, `${tool.name} carries the shared description`);
       }
+      const tell = tools.find((tool) => tool.name === TELL_TOOL_NAME);
+      assert.match(tell?.inputSchema?.properties?.action?.description ?? '', /before_action and after_action/, 'the schema cannot say when an action is required');
     } finally {
       await mcp.close();
     }
@@ -139,6 +155,44 @@ describe('buildMcpServer: the default profile (D-07, QRY-06)', () => {
       assert.match(result.instructions ?? '', /data/);
     } finally {
       await mcp.close();
+    }
+  });
+});
+
+describe('buildMcpServer: the Guide tools', () => {
+  it('each sends exactly the request buildGuideRequest builds', async () => {
+    const client = recordingClient(CANNED);
+    const mcp = await connect(client);
+    try {
+      const event = { id: 'e1', kind: 'decision', session: { surface: 'mcp', session_id: 's1', caller: 'agent', worktree: '/r' } };
+      const inputs = GUIDE_TOOLS.map((tool) => [tool.name, tool.intent === 'tell' ? event : { symbols: ['x'], worktree: '/r' }] as const);
+      for (const [name, input] of inputs) await mcp.call(name, input);
+      assert.deepEqual(
+        client.requests,
+        inputs.map(([name, input]) => buildGuideRequest(name, input)),
+      );
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it('the server instructions name every intent tool and atlas_tell, and say to ask before editing', async () => {
+    for (const name of [...INTENT_TOOL_NAMES, TELL_TOOL_NAME]) assert.match(SERVER_INSTRUCTIONS, new RegExp(`\\b${name}\\b`), name);
+    assert.match(SERVER_INSTRUCTIONS, /\bbefore\b/);
+    assert.doesNotMatch(SERVER_INSTRUCTIONS, /Every tool is read-only/);
+  });
+
+  it('each code_ description ends by pointing to the intent tool that asks the same thing', () => {
+    const pointers: Readonly<Record<string, string>> = {
+      code_find: 'atlas_how',
+      code_refs: 'atlas_how',
+      code_context: 'atlas_how',
+      code_explain: 'atlas_how',
+      code_impact: 'atlas_impact',
+    };
+    for (const tool of TOOLS.filter((each) => each.name.startsWith('code_'))) {
+      const last = tool.description.split(/(?<=\.)\s+/).at(-1) ?? '';
+      assert.match(last, new RegExp(`\\b${pointers[tool.name] ?? 'no pointer listed'}\\b`), `${tool.name}: ${last}`);
     }
   });
 });
@@ -243,7 +297,7 @@ describe('buildMcpServer: tool calls', () => {
       assert.doesNotMatch(failed.content[0]?.text ?? '', /secret detail|private/, 'the thrown text never reaches the agent');
       assert.equal(reported.length, 1, 'the cause goes to the operator through onError');
       const again = await send(3, 'tools/list', {});
-      assert.equal((again.result as { tools: unknown[] }).tools.length, 7);
+      assert.equal((again.result as { tools: unknown[] }).tools.length, ALL_NAMES.length);
     } finally {
       await clientSide.close();
       await server.close();

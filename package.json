@@ -52,20 +52,16 @@
     "grammar:build": "node scripts/grammar-build.ts",
     "grammar:verify": "node scripts/grammar-verify.ts",
     "grammar:budget": "node scripts/grammar-budget.ts",
-    "recall": "node scripts/recall.ts",
-    "recall:corpus": "node scripts/recall.ts --corpus gsd-core",
-    "size-gate": "node scripts/size-gate.ts",
-    "gates:corpus": "node scripts/corpus-gates.ts",
-    "gates:freshness": "node scripts/freshness-gate.ts",
-    "gates:precise": "node scripts/precise-gate.ts --strict --corpus gsd-core",
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "2.3.1",
+    "@modelcontextprotocol/server": "2.6.0",
     "@parcel/watcher": "2.6.0",
     "jsonc-parser": "3.3.1",
+    "semver": "7.8.6",
     "typescript": "6.0.3",
     "web-tree-sitter": "0.27.1",
+    "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {

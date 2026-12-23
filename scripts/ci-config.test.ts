@@ -17,6 +17,19 @@ const TIMEOUT_LINE = /^ {4}timeout-minutes:\s*\d+\s*$/;
 // Ubuntu and macOS only. windows-latest is re-added when .planning/todos/pending/windows-support-post-alpha.md is done.
 const MATRIX_OS = /os:\s*\[\s*ubuntu-latest\s*,\s*macos-latest\s*\]/;
 
+// The registered evaluation is retired (FOUND-01). No workflow runs one of these scripts, or an npm script that did, and no
+// replacement gate is added until the team agrees what it tests.
+const RETIRED_GATE_SCRIPTS = [
+  'scripts/eval/verify-prereg.ts',
+  'scripts/recall.ts',
+  'scripts/corpus-gates.ts',
+  'scripts/size-gate.ts',
+  'scripts/freshness-gate.ts',
+  'scripts/precise-gate.ts',
+  'scripts/corpus-fetch.ts',
+];
+const RETIRED_NPM_SCRIPT = /\bnpm\s+run(?:-script)?\s+(?:--?[\w-]+\s+)*(?:recall(?::corpus)?|size-gate|gates:[\w:-]+)(?![\w:-])/;
+
 const indentOf = (line: string): number => line.length - line.trimStart().length;
 const isBlank = (line: string): boolean => line.trim() === '' || line.trim().startsWith('#');
 
@@ -163,8 +176,28 @@ for (const file of files) {
   });
 }
 
-test('ci.yml: jobs are static, test, grammar and gates', () => {
-  assert.deepEqual([...jobs(readLines('ci.yml')).keys()].sort(), ['gates', 'grammar', 'static', 'test']);
+test('no workflow runs a retired gate', () => {
+  let checked = 0;
+  for (const file of files) {
+    for (const { text, i } of runBlocks(readLines(file))) {
+      checked++;
+      for (const script of RETIRED_GATE_SCRIPTS) assert.ok(!text.includes(script), `${file} line ${i + 1} runs the retired ${script}`);
+      assert.doesNotMatch(text, RETIRED_NPM_SCRIPT, `${file} line ${i + 1} runs a retired npm script`);
+    }
+  }
+  assert.ok(checked > 0, 'no run: line was found in any workflow');
+});
+
+test('no workflow fetches a corpus', () => {
+  for (const file of files) {
+    for (const { text, i } of codeLines(readLines(file))) {
+      assert.doesNotMatch(text, /--corpus\b|corpus-fetch/, `${file} line ${i + 1} fetches an evaluation corpus: ${text.trim()}`);
+    }
+  }
+});
+
+test('ci.yml jobs are exactly grammar, static, test', () => {
+  assert.deepEqual([...jobs(readLines('ci.yml')).keys()].sort(), ['grammar', 'static', 'test']);
 });
 
 test('ci.yml: triggers are pull_request, push on main and ci/**, and workflow_dispatch', () => {
@@ -197,17 +230,16 @@ test('ci.yml: static job runs lint, typecheck and schema:check once; test job ru
   for (const cmd of ['npm run lint', 'npm run typecheck', 'npm run schema:check']) assert.ok(!testJob.includes(cmd), cmd + ' must run only in static');
 });
 
-test('ci.yml: the static job checks the frozen pre-registration hashes after npm ci (03-16)', () => {
-  const j = jobs(readLines('ci.yml'));
-  const staticLines = j.get('static') ?? [];
-  const stepIndex = staticLines.findIndex((l) => /^\s+-\s+name:\s*Pre-registration \(frozen hashes\)\s*$/.test(l));
-  assert.ok(stepIndex >= 0, 'step "Pre-registration (frozen hashes)" missing from the static job');
-  const install = staticLines.findIndex((l) => /^\s+-\s+run:\s*npm ci --ignore-scripts\s*$/.test(l));
-  assert.ok(install >= 0 && install < stepIndex, 'the step must come after npm ci --ignore-scripts');
-  assert.match(staticLines[stepIndex + 1] ?? '', /^\s+run:\s*node scripts\/eval\/verify-prereg\.ts\s*$/);
-  for (const name of ['test', 'grammar', 'gates']) {
-    assert.ok(!(j.get(name) ?? []).join('\n').includes('verify-prereg'), `verify-prereg must run only in the static job, not ${name}`);
-  }
+test('ci.yml: the static job runs its checks in order, then the release dry run', () => {
+  const commands = runBlocks(jobs(readLines('ci.yml')).get('static') ?? []).map(({ text }) => text);
+  assert.deepEqual(commands.slice(0, -1), ['npm ci --ignore-scripts', 'npm run lint', 'npm run typecheck', 'npm run schema:check', 'npm run build']);
+  assert.match(commands.at(-1) ?? '', /npm publish --dry-run/, 'the release dry run is the last step');
+});
+
+// D-08: the team kept both grammar checks, which are not part of the retired evaluation.
+test('grammar budget step as the team chose', () => {
+  const commands = runBlocks(jobs(readLines('ci.yml')).get('test') ?? []).map(({ text }) => text);
+  assert.ok(commands.includes('npm run grammar:budget'), 'the test job no longer runs the grammar budget');
 });
 
 test('ci.yml: only the grammar job caches the tree-sitter toolchain and fetches wasi-sdk (D-07)', () => {
@@ -226,56 +258,39 @@ test('ci.yml: only the grammar job caches the tree-sitter toolchain and fetches 
   }
 });
 
+// GUIDE-16: the hook round trip is measured and reported, not used as a gate (PRD 13: no new gate until the team agrees
+// what it tests). The step may fail without failing the job, and it takes no argument that could judge a number.
+const ROUND_TRIP = 'scripts/hook-roundtrip.ts';
+
+test('the hook round trip step is a report, never a gate', () => {
+  const test_ = jobs(readLines('ci.yml')).get('test') ?? [];
+  const runs = runBlocks(test_).filter(({ text }) => text.includes(ROUND_TRIP));
+  assert.equal(runs.length, 1, 'the test job runs the round trip report once');
+  const [report] = runs as [{ text: string; i: number }];
+  assert.match(report.text, /^node scripts\/hook-roundtrip\.ts(?: --samples \d+)?$/, 'no argument but a sample count');
+  const step = textOf(stepAround(test_, report.i));
+  assert.match(step, /^\s*continue-on-error:\s*true\s*$/m, 'the step may fail without failing the job');
+  assert.ok(
+    runBlocks(test_).some(({ text, i }) => text === 'npm test' && i < report.i),
+    'it runs after npm test',
+  );
+  // Nowhere else: not in another job or workflow, where nothing would make it optional.
+  for (const file of files) {
+    const mentions = codeLines(readLines(file)).filter(({ text }) => text.includes('hook-roundtrip'));
+    assert.equal(mentions.length, file === 'ci.yml' ? 1 : 0, `${file} mentions the round trip`);
+  }
+  // And it is the only step any workflow makes optional.
+  const optional = files.flatMap((file) => codeLines(readLines(file)).filter(({ text }) => /continue-on-error:/.test(text)));
+  assert.equal(optional.length, 1, 'one optional step');
+});
+
 test('ci.yml: uses no secrets', () => {
   assert.doesNotMatch(readLines('ci.yml').join('\n'), /secrets\./);
 });
 
-// The measured gates of plan 02-26. The bounds are the approved constants of 02-CONSTANTS.md: a pull request gets the
-// looser hosted-runner ceiling (gate.freshnessPrCeilingMs), the nightly run and local runs get the ROADMAP's one second
-// (gate.freshnessNightlyP99Ms). A larger number in either workflow is a loosened gate and fails here.
-const FRESHNESS_PR_CEILING_MS = 3000;
-const FRESHNESS_NIGHTLY_P99_MS = 1000;
-
-const maxMsOf = (text: string): number[] => [...text.matchAll(/scripts\/freshness-gate\.ts[^\n]*--max-ms\s+(\d+)/g)].map((match) => Number(match[1]));
-
-test('ci.yml: the gates job runs on Ubuntu and macOS at the Node floor and runs the four gates in order', () => {
-  const lines = readLines('ci.yml');
-  const gates = (jobs(lines).get('gates') ?? []).join('\n');
-  assert.match(gates, MATRIX_OS);
-  assert.match(gates, /node-version:\s*"24\.16\.0"/);
-  assert.match(gates, /runs-on:\s*\$\{\{\s*matrix\.os\s*\}\}/);
-  const order = ['npm ci --ignore-scripts', 'npm run build', 'scripts/recall.ts --corpus gsd-core', 'scripts/corpus-gates.ts', 'scripts/size-gate.ts', 'scripts/freshness-gate.ts'];
-  let from = 0;
-  for (const needle of order) {
-    const at = gates.indexOf(needle, from);
-    assert.ok(at >= from, `${needle} is missing from the gates job or out of order`);
-    from = at + needle.length;
-  }
-  assert.ok(!/--edits\b/.test(gates), 'the size gate must run at its full 20,000 edits, not a reduced count');
-  // The freshness gate runs once in this job, at the approved ceiling. The nightly one-second bound lives in nightly.yml.
-  assert.deepEqual(maxMsOf(gates), [FRESHNESS_PR_CEILING_MS]);
-  assert.ok(maxMsOf(gates).every((value) => value <= FRESHNESS_PR_CEILING_MS), 'no freshness bound above the approved ceiling');
-});
-
-test('ci.yml: the gates job does not install, cache a toolchain or use secrets', () => {
-  const gates = (jobs(readLines('ci.yml')).get('gates') ?? []).join('\n');
-  assert.doesNotMatch(gates, /\bnpm\s+(?:install|i|add)\b/);
-  assert.ok(!gates.includes('actions/cache@') && !gates.includes('wasi') && !gates.includes('ensure-tree-sitter'));
-});
-
-test('nightly.yml: triggers on one schedule entry and workflow_dispatch, and runs the strict freshness gate and the corpus gates', () => {
-  assert.ok(files.includes('nightly.yml'), 'nightly.yml is missing');
-  const lines = readLines('nightly.yml');
-  const text = lines.join('\n');
-  assert.match(text, /^on:\s*$/m);
-  assert.match(text, /^ {2}schedule:\s*$/m);
-  assert.match(text, /^ {2}workflow_dispatch:/m);
-  assert.equal([...text.matchAll(/^\s*-\s+cron:\s*"[^"]+"\s*$/gm)].length, 1, 'exactly one cron entry');
-  assert.doesNotMatch(text, /^ {2}(?:pull_request|push):/m, 'nightly runs on a schedule and by hand only');
-  assert.match(text, MATRIX_OS);
-  assert.match(text, /node-version:\s*"24\.16\.0"/);
-  assert.ok(text.includes('scripts/corpus-gates.ts'));
-  assert.deepEqual(maxMsOf(text), [FRESHNESS_NIGHTLY_P99_MS]);
+// Its only job was the strict gates.
+test('nightly.yml is gone', () => {
+  assert.ok(!files.includes('nightly.yml'), 'nightly.yml is back');
 });
 
 test('ci.yml: the grammar job prints each module rebuild hash before it judges them, so a new platform entry comes from evidence', () => {
@@ -308,16 +323,8 @@ function traceSteps(lines: string[]): string[][] {
   return steps;
 }
 
-test('workflows: no workflow loads the spawn-trace preload, and the normal freshness gate step is plain', () => {
-  for (const file of files) {
-    const lines = readLines(file);
-    assert.deepEqual(traceSteps(lines), [], `${file} must not mention the trace`);
-    if (file !== 'ci.yml') continue;
-    const normal = lines.findIndex((l) => l.includes('run: node scripts/freshness-gate.ts --saves 30 --max-ms 3000'));
-    assert.ok(normal >= 0, 'the normal freshness gate is present');
-    const normalStep = textOf(stepAround(lines, normal));
-    assert.doesNotMatch(normalStep, /\bif:|continue-on-error|env:|--import|trace/, 'the normal freshness step is unchanged');
-  }
+test('workflows: no workflow loads the spawn-trace preload', () => {
+  for (const file of files) assert.deepEqual(traceSteps(readLines(file)), [], `${file} must not mention the trace`);
 });
 
 test('workflows: no step is Windows-only, and every matrix job names the Windows decision in a comment', () => {
@@ -334,80 +341,12 @@ test('workflows: no step is Windows-only, and every matrix job names the Windows
   }
 });
 
-// The precise tier gate (plan 03-30, D-10, TSM-06). The pull request job runs the loose approved ceilings on every OS; the
-// nightly job runs the roadmap figures and the gsd-pi no-break trace. The ceilings live in scripts/precise-gate.ts (and are
-// compared with 03-CONSTANTS.md by its own test); a workflow can only choose the tier, never a number.
-
-/** The text of the step named `name` in a job's lines, comment lines left out; undefined when there is none. */
-function namedStep(body: string[], name: string): string | undefined {
-  const at = body.findIndex((l) => new RegExp(`^\\s+-\\s+name:\\s*${name.replace(/[()]/g, '\\$&')}\\s*$`).test(l));
-  return at < 0 ? undefined : textOf(stepAround(body, at));
-}
-
-test('ci.yml: precise gate step in the gates job', () => {
-  const body = jobs(readLines('ci.yml')).get('gates') ?? [];
-  const step = namedStep(body, 'Precise tier gate (pull request ceilings)');
-  assert.ok(step !== undefined, 'the step "Precise tier gate (pull request ceilings)" is missing from the gates job');
-  assert.match(step, /^\s+run:\s*node scripts\/precise-gate\.ts --pr --corpus gsd-core\s*$/m);
-  // It judges: it cannot be made optional, conditional or tolerant of failure.
-  assert.doesNotMatch(step, /continue-on-error|\bif:/);
-  // After the install, the build and every other normal gate.
-  const text = body.join('\n');
-  const at = text.indexOf('scripts/precise-gate.ts --pr');
-  for (const needle of ['npm ci --ignore-scripts', 'npm run build', 'scripts/recall.ts', 'scripts/corpus-gates.ts', 'scripts/size-gate.ts', 'run: node scripts/freshness-gate.ts --saves 30 --max-ms 3000']) {
-    assert.ok(text.indexOf(needle) >= 0 && text.indexOf(needle) < at, `${needle} runs before the precise gate`);
-  }
-  // The pull request job takes no strict figure and does not clone gsd-pi; no dependency is installed for the gate.
-  assert.doesNotMatch(readLines('ci.yml').join('\n'), /precise-gate\.ts[^\n]*--(?:strict|nobreak)|gsd-pi/);
-  assert.doesNotMatch(text, /--prepared|--dir\b/, 'the gate uses the bundled compiler: no install, no prepared checkout');
-  for (const { text: line, i } of codeLines(body)) {
-    if (/\bnpm\s+ci\b/.test(line)) assert.match(line, /--ignore-scripts/, `line ${i + 1}: npm ci without --ignore-scripts`);
-  }
-});
-
-test('ci.yml: Ubuntu and macOS both run the precise gate (Windows is postponed, see the Windows decision)', () => {
-  const body = (jobs(readLines('ci.yml')).get('gates') ?? []).join('\n');
-  assert.match(body, MATRIX_OS);
-  assert.match(body, /runs-on:\s*\$\{\{\s*matrix\.os\s*\}\}/);
-  assert.match(body, /fail-fast:\s*false/);
-  // Every precise-gate command of any workflow is one of three exact lines: a tier, a corpus and nothing that moves a bound.
-  const allowed = [
-    /^node scripts\/precise-gate\.ts --pr --corpus gsd-core$/,
-    /^node scripts\/precise-gate\.ts --strict --corpus gsd-core$/,
-    /^node scripts\/precise-gate\.ts --nobreak --corpus gsd-pi$/,
-  ];
-  for (const file of files) {
-    for (const { text: line, i } of codeLines(readLines(file))) {
-      const command = /run:\s*(node scripts\/precise-gate\.ts.*)$/.exec(line)?.[1]?.trim();
-      if (command !== undefined) assert.ok(allowed.some((pattern) => pattern.test(command)), `${file} line ${i + 1}: unexpected precise gate command: ${command}`);
-    }
-  }
-});
-
-test('nightly.yml: strict and no-break steps in nightly', () => {
-  const lines = readLines('nightly.yml');
-  const strictJob = jobs(lines).get('strict') ?? [];
-  const strict = namedStep(strictJob, 'Precise tier gate (strict)');
-  assert.ok(strict !== undefined, 'the step "Precise tier gate (strict)" is missing from the strict job');
-  assert.match(strict, /^\s+run:\s*node scripts\/precise-gate\.ts --strict --corpus gsd-core\s*$/m);
-  const noBreak = namedStep(strictJob, 'gsd-pi no-break trace');
-  assert.ok(noBreak !== undefined, 'the step "gsd-pi no-break trace" is missing from the strict job');
-  assert.match(noBreak, /^\s+run:\s*node scripts\/precise-gate\.ts --nobreak --corpus gsd-pi\s*$/m);
-  for (const step of [strict, noBreak]) assert.doesNotMatch(step, /continue-on-error|\bif:/);
-  const text = strictJob.join('\n');
-  for (const needle of ['npm ci --ignore-scripts', 'npm run build']) assert.ok(text.indexOf(needle) < text.indexOf('precise-gate.ts'), `${needle} runs first`);
-  assert.match(text, MATRIX_OS);
-  assert.doesNotMatch(text, /--prepared/);
-});
-
 // Decision 2026-10-18 (Decision 2: Windows postponed past the initial alpha). No workflow runs a Windows leg, so every
 // matrix job runs on Ubuntu and macOS, both blocking: there is no job-level `continue-on-error` at all.
 const jobLevelContinueOnError = (body: string[]): string[] => body.filter((l) => /^ {4}continue-on-error:/.test(l));
 const MATRIX_JOBS: [string, string][] = [
   ['ci.yml', 'test'],
   ['ci.yml', 'grammar'],
-  ['ci.yml', 'gates'],
-  ['nightly.yml', 'strict'],
 ];
 
 for (const [file, name] of MATRIX_JOBS) {
@@ -535,7 +474,7 @@ test('release.yml: Node is pinned to 24.16.0 like ci.yml, with no package cache 
   }
 });
 
-test('release.yml: the verify job runs the whole gate, in order, and uploads the tarball it checked', () => {
+test('release.yml verify job order without pre-registration', () => {
   const verify = releaseJob('verify');
   const order = [
     'npm ci --ignore-scripts',
@@ -545,7 +484,6 @@ test('release.yml: the verify job runs the whole gate, in order, and uploads the
     'npm run build',
     'npm run schema:check',
     'npm test',
-    'node scripts/eval/verify-prereg.ts',
     'node scripts/release-check.ts --channel "$CHANNEL"',
     'npm pack --ignore-scripts',
     'actions/upload-artifact@',
@@ -557,6 +495,7 @@ test('release.yml: the verify job runs the whole gate, in order, and uploads the
     from = at + needle.length;
   }
   assert.doesNotMatch(verify, /\bnpm\s+publish\b/, 'the verify job never publishes');
+  assert.doesNotMatch(verify, /Pre-registration|verify-prereg/, 'the retired pre-registration step is back');
 });
 
 test('release.yml: a real release is refused unless the ref is main and the repository is public, in both jobs and before anything else', () => {

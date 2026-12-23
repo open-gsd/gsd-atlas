@@ -16,8 +16,10 @@ import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { createTempGitRepo, makeTempDir, realPath } from '../src/test-kit/index.ts';
 import type { TempDir, TempGitRepo } from '../src/test-kit/index.ts';
 import { CLI_BIN, maskNonce } from './test-helpers/fixture-repo.ts';
+import { pinTestHookPort } from './test-helpers/hook-port.ts';
 import { startMcp } from './test-helpers/mcp-client.ts';
 import type { McpClient } from './test-helpers/mcp-client.ts';
+import { signalResidentHost, stopResidentHost } from './test-helpers/resident-host.ts';
 
 const decoder = new TextDecoder();
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -77,6 +79,10 @@ interface Fixture {
   readonly repo: TempGitRepo;
   cli(args: readonly string[]): Promise<Run>;
   mcp(): McpClient;
+  /** Drain the resident host the servers launched, so no process holds the store. */
+  stopHost(): Promise<void>;
+  /** SIGKILL the resident host, the process that runs the compiler worker and holds the store. */
+  killHost(): Promise<void>;
   cleanup(): Promise<void>;
 }
 
@@ -100,6 +106,7 @@ async function makeFixture(files: Readonly<Record<string, string>> = FILES, extr
   const outside = path.join(realPath(tmp.path), 'outside');
   fs.mkdirSync(outside);
   const env: Record<string, string> = { ...repo.envOverlay, GSD_ATLAS_USER_DIR: path.join(tmp.path, 'user') };
+  pinTestHookPort(env);
   const runner = createRealRunner({ decide: allowAll });
   return {
     dir: repo.dir,
@@ -122,9 +129,12 @@ async function makeFixture(files: Readonly<Record<string, string>> = FILES, extr
       started.push(server);
       return server;
     },
+    stopHost: () => stopResidentHost(env),
+    killHost: () => signalResidentHost(env, 'SIGKILL'),
     async cleanup() {
       for (const server of started) await server.killAndStderr();
       started.length = 0;
+      await stopResidentHost(env);
       tmp.cleanup();
       repo.cleanup();
     },
@@ -284,6 +294,7 @@ describe('precise refs over the real stdio server (D-07)', () => {
       await warm.initialize();
       await refsOverMcp(warm, fixture);
       assert.equal((await warm.close()).exitCode, 0, warm.stderrText());
+      await fixture.stopHost();
       // Two fresh processes of the same role now answer the same question from the same store.
       const cli = await fixture.cli(['refs', 'compute', '--repo', fixture.dir, '--path', 'src/lib.cts']);
       assert.equal(cli.code, 0, cli.stderr);
@@ -333,6 +344,8 @@ describe('precise refs over the real stdio server (D-07)', () => {
         // Plan 03-29: the build's own worker loaded the project compiler and wrote its pid; it is gone with the build. The
         // server's worker starts only for a question the cache cannot answer, so a new file (a new snapshot) makes one.
         assert.equal(fs.existsSync(marker), true, 'the build ran the eager compiler pass');
+        // The build ran in the resident host, which keeps its worker: it ends, so that the server's read starts one.
+        await f.stopHost();
         fs.rmSync(marker);
         f.repo.write('src/extra.cts', 'export const extra = 1;\n');
         const server = f.mcp();
@@ -345,6 +358,7 @@ describe('precise refs over the real stdio server (D-07)', () => {
         const pid = Number(fs.readFileSync(marker, 'utf8'));
         assert.ok(Number.isInteger(pid) && pid > 0);
         assert.equal(alive(pid), true, 'the worker runs while its host runs');
+        await f.killHost();
         server.kill();
         await server.exit();
         // The grace period is 2 s; the worker leaves on its own as soon as its stdin closes.

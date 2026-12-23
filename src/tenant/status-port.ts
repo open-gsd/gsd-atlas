@@ -23,6 +23,8 @@ export interface StatusPortParts {
   readonly disabledAdapters?: readonly string[];
   /** True when one of the flight recorder's newest answers was an internal error (plan 03-32). Absent: no recorder. */
   readonly recentInternalError?: () => boolean;
+  /** The resident host's part of the answer. Absent: the Host is not a resident one. */
+  readonly guide?: StatusPort['guide'];
 }
 
 export function createStatusPort(parts: StatusPortParts): StatusPort {
@@ -40,5 +42,6 @@ export function createStatusPort(parts: StatusPortParts): StatusPort {
       })),
     policy: () => POLICY_OFF,
     ...(parts.recentInternalError === undefined ? {} : { recentInternalError: parts.recentInternalError }),
+    ...(parts.guide === undefined ? {} : { guide: parts.guide }),
   };
 }

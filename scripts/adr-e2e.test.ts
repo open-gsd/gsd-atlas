@@ -14,8 +14,10 @@ import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { createTempGitRepo, makeTempDir, realPath } from '../src/test-kit/index.ts';
 import type { TempDir, TempGitRepo } from '../src/test-kit/index.ts';
 import { CLI_BIN, maskNonce } from './test-helpers/fixture-repo.ts';
+import { pinTestHookPort } from './test-helpers/hook-port.ts';
 import { startMcp } from './test-helpers/mcp-client.ts';
 import type { McpClient } from './test-helpers/mcp-client.ts';
+import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const decoder = new TextDecoder();
 
@@ -42,6 +44,8 @@ export interface AdrFixture {
   readonly repo: TempGitRepo;
   cli(args: readonly string[]): Promise<Run>;
   mcp(): McpClient;
+  /** Drain the resident host, so no process watches or holds the store. */
+  stopHost(): Promise<void>;
   cleanup(): Promise<void>;
 }
 
@@ -53,6 +57,7 @@ export async function makeAdrFixture(files: Readonly<Record<string, string>>): P
   const outside = path.join(realPath(tmp.path), 'outside');
   fs.mkdirSync(outside);
   const env: Record<string, string> = { ...repo.envOverlay, GSD_ATLAS_USER_DIR: path.join(tmp.path, 'user') };
+  pinTestHookPort(env);
   const runner = createRealRunner({ decide: allowAll });
   return {
     dir: repo.dir,
@@ -75,9 +80,11 @@ export async function makeAdrFixture(files: Readonly<Record<string, string>>): P
       started.push(server);
       return server;
     },
+    stopHost: () => stopResidentHost(env),
     async cleanup() {
       for (const server of started) await server.killAndStderr();
       started.length = 0;
+      await stopResidentHost(env);
       tmp.cleanup();
       repo.cleanup();
     },
@@ -243,6 +250,8 @@ describe('the citation gap is visible on ADR answers and in atlas_status, and su
       assert.equal((second.envelope.data as { parsed: number }).parsed, 0, 'the second build parsed nothing');
       await check('after a build that changes nothing');
 
+      // The resident host watches the worktree and would index the new file itself, so it ends first.
+      await fixture.stopHost();
       fixture.repo.write('src/extra.cts', 'export function extra(): number {\n  return 3;\n}\n');
       const third = await fixture.cli(['build', '--repo', fixture.dir]);
       assert.equal((third.envelope.data as { parsed: number }).parsed, 1);

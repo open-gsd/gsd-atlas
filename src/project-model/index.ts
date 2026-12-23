@@ -11,6 +11,7 @@ export type { TypeScriptProjectModelOptions } from './typescript.ts';
 export { buildEmitMap } from './emit.ts';
 export { buildContext } from './context.ts';
 export { normalizedHash } from './jsonc.ts';
+export { readPackageFacts } from './package-facts.ts';
 export { BUNDLED_VERSION, compilerFallbackDiagnostic, detectTypeScriptInstall, selectCompiler } from './install.ts';
 export { PROJECT_MODEL_CODES } from './types.ts';
 export type {
@@ -20,9 +21,12 @@ export type {
   EmitKind,
   EmitMap,
   EmitOutput,
+  InstalledField,
+  PackageFacts,
   ProjectDescription,
   ProjectFs,
   ProjectModel,
+  RawField,
   TypeScriptInstall,
   TypeScriptInstallCase,
 } from './types.ts';

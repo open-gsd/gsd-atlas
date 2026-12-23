@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { allowAll, createRealRunner } from '../../src/command-runner/index.ts';
 import type { CommandResult, CommandStream } from '../../src/command-runner/index.ts';
 import { lineReader, within } from './child-lines.ts';
+import { pinTestHookPort } from './hook-port.ts';
 
 const runner = createRealRunner({ decide: allowAll });
 
@@ -101,6 +102,8 @@ export class McpProcess {
 
   /** Starts `node <bin>` in `cwd` with `env` laid over the (scrubbed) environment of this process. */
   constructor(bin: string, cwd: string, env: Readonly<Record<string, string>>) {
+    // The server may launch the resident host, which must not take the default hook port.
+    pinTestHookPort(env);
     this.stream = runner.stream({ executable: process.execPath, args: [bin], cwd, env, stdin: this.stdin });
     const reader = lineReader(this.stream.stdout);
     this.pumped = (async () => {

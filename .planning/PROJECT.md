@@ -44,6 +44,11 @@ When an agent asks Atlas how to do something in this environment, the answer is 
 - ✓ Source Tree, worktree freshness and git hardening — v0.1 Phases 1 and 2
 - ✓ Grammar-tier indexer and stateless stdio MCP host with seven read-only tools — v0.1 Phase 2
 - ✓ TypeScript precise resolver and `explain` — v0.1 Phase 3
+- ✓ Resident host per user, serving MCP, the CLI and Claude Code hooks; edits go ahead and the outage is shown when Atlas is down — v0.2 Phase 4
+- ✓ Guide `ask` and `tell` with one verdict on every surface, advising only, no rules yet — v0.2 Phase 4
+- ✓ TypeScript environment profile, proposed from project files and confirmed by a person as an OKF concept — v0.2 Phase 4
+- ✓ `gsd-atlas init` for Claude Code, Cursor and Codex at user scope, and Claude Agent in Xcode on request — v0.2 Phase 4
+- ✓ Registered evaluation removed from CI — v0.2 Phase 4
 
 All of the above are alpha code. The PRD's section 11 verdicts (keep, extend, evaluate against codegraph, retire) are checked as each v0.2 phase touches them.
 
@@ -104,6 +109,9 @@ Every decision below is a proposal until the Open GSD team accepts it. "Team dir
 | Continue phase numbering from v0.1 (v0.2 starts at Phase 4) | GSD default; v0.1 phase history stays addressable | — Pending |
 | Node floor 24.16.0 | `node:sqlite` on 24.15.0 truncates TEXT at an embedded NUL (verified) | Decided 2026-10-15 |
 | Windows postponed past the initial alpha | No local Windows box; known test problems on the sibling gsd-core | Decided 2026-10-18 |
+| The CLI uses the same resident host as MCP and hooks; no in-process fallback for store commands | One answer on every surface | Team decision, Phase 4 (04-CONTEXT.md) |
+| Hook port picked at random per user; an allowed range comes after the MVP | Avoids a fixed, guessable port | Team decision, Phase 4 (D-16) |
+| `init` registers no Node link in a git repository; `/opt/homebrew` and the running Node's own path are accepted exceptions for the alpha | A repository must not redirect what an agent starts | Team decision, Phase 4 (D-29, D-30) |
 
 ## Evolution
 
@@ -123,4 +131,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-21 — milestone v0.2 started from the rewritten PRD and redesigned ADRs*
+*Last updated: 2026-12-23 after Phase 4*

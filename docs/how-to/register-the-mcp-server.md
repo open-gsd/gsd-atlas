@@ -16,7 +16,7 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
    node dist/bin/gsd-atlas.js init
    ```
 
-   To register with one agent only, name it; `--agent` is repeatable and takes `claude`, `cursor` or `codex`:
+   To register with one agent only, name it; `--agent` is repeatable and takes `claude`, `cursor`, `codex` or `xcode-claude` ([Claude Agent in Xcode](#claude-agent-in-xcode), which a run without `--agent` leaves alone):
 
    ```sh
    node dist/bin/gsd-atlas.js init --agent cursor
@@ -30,7 +30,7 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
    | `cursor` | `~/.cursor/mcp.json` | `mcpServers["gsd-atlas"]`, creating the file if the `~/.cursor` folder exists |
    | `codex` | `~/.codex/config.toml` | the table `[mcp_servers.gsd-atlas]`, creating the file if the `~/.codex` folder exists |
 
-   The entry runs the Node executable that ran `init`, with the absolute path of `dist/bin/gsd-atlas-mcp.js` in your clone as its argument. When `init` changes an existing file for the first time, it keeps the original beside it as `<file>.gsd-atlas-backup`.
+   The entry runs the Node executable that ran `init`, with the absolute path of `dist/bin/gsd-atlas-mcp.js` in your clone as its argument. Where the path of that Node names its version, `init` registers a link from your `PATH` that leads to the same Node and does not name the version, such as Homebrew's `bin/node`, when there is one. It takes none that lies in or leads through a git repository, Homebrew's `/opt/homebrew` excepted. When `init` changes an existing file for the first time, it keeps the original beside it as `<file>.gsd-atlas-backup`.
 
 3. Build the repository you want to ask about, before the agent starts. After a registration that is not a dry run, `init` prints a hint like this on stderr when it finds a git repository above the working directory that has no index:
 
@@ -44,9 +44,27 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
    node /path/to/gsd-atlas/dist/bin/gsd-atlas.js build
    ```
 
-   Only `build` creates an index, and it cannot run while an agent's server is already holding the writer lease for the repository; see [why](../explanation/how-freshness-and-the-writer-lease-work.md).
+   Only `build` creates an index. It also works while an agent session is open, because the same resident host serves both; see [why](../explanation/how-freshness-and-the-writer-lease-work.md).
 
 4. Check that the registration took. Run `init` again: every host you registered with now reports `unchanged`.
+
+## Claude Agent in Xcode
+
+The place this writes to comes from published documentation. It was tried in a real Xcode on 2026-12-23, on one Mac: Claude Agent listed the Atlas tools after a restart, and `--remove` took the entry out. Whether Xcode's other agent settings stayed the same was not compared. Only the MCP server is registered, with no skills or hooks, and Codex in Xcode is not supported.
+
+Claude Agent in Xcode keeps its own configuration, so register with it by name:
+
+```sh
+node dist/bin/gsd-atlas.js init --agent xcode-claude
+```
+
+`init` writes `mcpServers["gsd-atlas"]` to `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig/.claude.json`, only if the `ClaudeAgentConfig` folder exists. Restart Xcode, open a project and ask Claude Agent which tools it has. To take the entry out again:
+
+```sh
+node dist/bin/gsd-atlas.js init --agent xcode-claude --remove
+```
+
+`init` and `init --remove` without `--agent` write nothing under `~/Library/Developer/Xcode`. See [the CLI reference](../reference/cli.md#claude-agent-in-xcode).
 
 ## If a host is skipped
 
@@ -68,11 +86,16 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
 
 ## If the clone moved or Node changed
 
-The entry holds absolute paths. Run `init` again from the new location, or with the new Node: it reports `updated` and rewrites the entry.
+The entry holds two absolute paths, the Node path (`command`) and the path of `gsd-atlas-mcp` (in `args`), and the Claude Code session hooks hold the Node path and the path of `gsd-atlas`. Both have to outlast a change.
 
-## If you also want the agent to have the skills
+- The Node path survives an upgrade when it does not name a version. To see whether it does, read `command` in the host's file from the table above: a folder such as `26.1.0` or `v24.16.0` in it means the next upgrade can remove it. `init` registers such a path when your `PATH` offers no other link to the running Node that it accepts, for example because your home folder is a git repository; see [which path it registers](../reference/cli.md#the-registered-node-path).
+- The path of gsd-atlas is where the package is installed. It does not last with a version manager that keeps global packages in a folder for each Node version, for a package that `npx` ran from its cache, or for a clone that you moved.
 
-`init` copies no skills. See [How to install the gsd-atlas skills](install-the-skills.md).
+When either path no longer works, run `init` again, from the new location or with the new Node: it reports `updated` and rewrites the entry. With a version manager of that kind, install gsd-atlas for the new Node first. For Xcode, run `init --agent xcode-claude` too. An entry written by an earlier `init` gets the current choice of Node path the same way.
+
+## What else `init` does
+
+Where the `~/.claude` folder exists, `init` also installs the two skills and three hooks for Claude Code at user scope. Where Codex is detected, it installs the two skills in `~/.agents/skills`. See [`gsd-atlas init`](../reference/cli.md#gsd-atlas-init). `init --remove` takes all of it out again.
 
 ## If you have approved a command with `gsd-atlas allow`
 
@@ -80,6 +103,6 @@ The entry holds absolute paths. Run `init` again from the new location, or with 
 
 ## If you want to know what the agent can now call
 
-The server offers seven tools, all read-only: `code_find`, `code_refs`, `code_context`, `code_impact`, `atlas_status`, `lang_list` and `code_explain`. See [the MCP reference](../reference/mcp.md).
+The server offers fourteen tools: `atlas_how`, `atlas_impact`, `atlas_history`, `atlas_check`, `atlas_plan`, `atlas_review`, `atlas_tell`, `code_find`, `code_refs`, `code_context`, `code_impact`, `atlas_status`, `lang_list` and `code_explain`. All are read-only except `atlas_tell`, which records the event it is told. See [the MCP reference](../reference/mcp.md).
 
 For every option and the `init` envelope, see [the CLI reference](../reference/cli.md).

@@ -1,0 +1,283 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-gsd.dev/gsd-atlas/guide.schema.json",
+  "title": "Guide questions and events",
+  "$comment": "schema version 1",
+  "$defs": {
+    "ask_request": {
+      "type": "object",
+      "properties": {
+        "intent": {
+          "type": "string",
+          "enum": [
+            "how",
+            "impact",
+            "history",
+            "check",
+            "plan",
+            "review"
+          ]
+        },
+        "question": {
+          "type": "string"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "budget_tokens": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "worktree": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session": {
+          "type": "object",
+          "properties": {
+            "surface": {
+              "type": "string",
+              "minLength": 1
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "agent_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "caller": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "person"
+              ]
+            },
+            "worktree": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "surface",
+            "session_id",
+            "caller",
+            "worktree"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "intent"
+      ],
+      "additionalProperties": false
+    },
+    "tell_event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "proposed_content": {
+              "type": "string"
+            },
+            "session": {
+              "type": "object",
+              "properties": {
+                "surface": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "session_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "agent_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "caller": {
+                  "type": "string",
+                  "enum": [
+                    "agent",
+                    "person"
+                  ]
+                },
+                "worktree": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "surface",
+                "session_id",
+                "caller",
+                "worktree"
+              ],
+              "additionalProperties": false
+            },
+            "payload": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "before_action",
+                "after_action"
+              ]
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "edit",
+                "write",
+                "search",
+                "command",
+                "commit",
+                "push",
+                "pull_request"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "session",
+            "kind",
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "proposed_content": {
+              "type": "string"
+            },
+            "session": {
+              "type": "object",
+              "properties": {
+                "surface": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "session_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "agent_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "caller": {
+                  "type": "string",
+                  "enum": [
+                    "agent",
+                    "person"
+                  ]
+                },
+                "worktree": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "surface",
+                "session_id",
+                "caller",
+                "worktree"
+              ],
+              "additionalProperties": false
+            },
+            "payload": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "session_start",
+                "session_end",
+                "before_compaction",
+                "stop",
+                "grilling_answer",
+                "decision",
+                "external_event"
+              ]
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "edit",
+                "write",
+                "search",
+                "command",
+                "commit",
+                "push",
+                "pull_request"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "session",
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/ask_request"
+    },
+    {
+      "$ref": "#/$defs/tell_event"
+    }
+  ]
+}

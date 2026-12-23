@@ -1,0 +1,8 @@
+{
+  "name": "profile-installed",
+  "private": true,
+  "devDependencies": {
+    "@types/node": "^22.19.19",
+    "typescript": "^6.0.3"
+  }
+}

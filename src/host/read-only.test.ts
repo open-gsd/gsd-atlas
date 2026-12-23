@@ -94,6 +94,53 @@ describe('Host: read tools never create a store (WR-01)', () => {
     assert.equal(world.manual.subscriptions(), 0, 'nothing is watched');
   });
 
+  it('a resident host adds its guide part to status on an unbuilt repository, and writes nothing', async (t) => {
+    const world = await makeWorld(t);
+    const before = snapshot(world);
+    const resident = world.anotherHost({
+      hostStart: { record: { pid: 7, build: '1.0.0', started_at: '2026-12-22T10:00:00.000Z' }, previous: undefined },
+      hookPort: () => 'in_use',
+      transport: 'unix-socket',
+    });
+    t.after(() => resident.close());
+    const ask = (kind: string, args: Record<string, unknown>): Promise<Envelope & { readonly guide?: unknown }> =>
+      resident.handle({ protocol: PROTOCOL_VERSION, kind, args });
+    const guide = {
+      profile: 'unconfirmed',
+      advising_only: true,
+      difference: [],
+      hook_port: 'in_use',
+      hook_refusals: { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
+      host: { transport: 'unix-socket', pid: 7, started_at: '2026-12-22T10:00:00.000Z', previous: null },
+      outages: { count: 0, last_reason: null, last_at: null, since: null, pending: { count: 0, last_reason: null, last_at: null, since: null } },
+    };
+
+    for (const [kind, expected] of [
+      ['atlas_status', ['not_indexed']],
+      // `status` also warns that hooks can not reach this host, as it does on an indexed repository.
+      ['status', ['not_indexed', 'hook_port_in_use']],
+    ] as const) {
+      const reply = await ask(kind, { repo: world.repo.dir });
+      assert.equal(reply.ok, false, kind);
+      assert.equal(reply.data, null, kind);
+      assert.deepEqual(codes(reply), expected, kind);
+      assert.equal(reply.diagnostics[0]?.message, notIndexedNoStore().diagnostics[0]?.message, kind);
+      assert.deepEqual(reply.guide, guide, kind);
+    }
+
+    // Every other kind, and a directory that is not a repository, answers as before.
+    const find = await ask('code_find', { name: 'helper', repo: world.repo.dir });
+    assert.deepEqual([codes(find), find.guide], [['not_indexed'], undefined]);
+    for (const kind of ['atlas_status', 'status']) {
+      const outside = await ask(kind, { repo: world.tmp.path });
+      assert.deepEqual([codes(outside), outside.guide], [['not_a_repo'], undefined], kind);
+    }
+
+    assert.deepEqual(snapshot(world), before, 'the repository, its .git, the cache and the user directory are byte-for-byte unchanged');
+    assert.equal(fs.existsSync(gitStoreDir(world)), false, 'no gsd-atlas entry in the git common directory');
+    assert.equal(world.manual.subscriptions(), 0, 'nothing is watched');
+  });
+
   it('build creates the store', async (t) => {
     const world = await makeWorld(t);
     const outsideStore = (relative: string): boolean => relative === '.git/gsd-atlas' || relative.startsWith('.git/gsd-atlas/');
