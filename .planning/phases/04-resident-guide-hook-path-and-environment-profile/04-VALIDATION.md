@@ -12,7 +12,7 @@ created: "2026-12-21"
 # Phase 4 — Validation Strategy
 
 > Per-phase validation contract for feedback sampling during execution.
-> Seeded from `04-RESEARCH.md` § Validation Architecture. Task IDs filled from plans 04-01 to 04-23 (format `04-<plan>-<task>`); automated commands are copied from each task's `<verify>`.
+> Seeded from `04-RESEARCH.md` § Validation Architecture. Task IDs filled from plans 04-01 to 04-29 (format `04-<plan>-<task>`); automated commands are copied from each task's `<verify>`.
 
 ---
 
@@ -102,6 +102,21 @@ Runs need Node >=24.16.0 (repository `engines`) and `npm ci --ignore-scripts`. T
 | 04-20-02 (audit) | 20 | 8 | GUIDE-12 | T-04-53 | A host that answered a session and gets SIGHUP records `signal`, and the next session is told `host_stopped` | e2e | `node --test scripts/host-sighup-e2e.test.ts` | ✅ added by the audit | ✅ green |
 | 04-15-02 (audit) | 15 | 7 | GUIDE-01 | T-04-45 | One tool call through the MCP server starts no OpenTelemetry span | unit | `node --test src/mcp-shim/telemetry.test.ts` | ✅ added by the audit | ✅ green |
 | 04-20-02 (follow-up) | 20 | 8 | PROF-05, GUIDE-12 | T-04-53 | `status`, `health` and `atlas_status` on a repository with no index stay `not_indexed`, show the profile, host and outages, and create no store | e2e + integration | `node --test scripts/host-outage-e2e.test.ts src/host/read-only.test.ts` | ✅ (extend) | ✅ green |
+| 04-24-01 | 24 | 10 | GUIDE-12 | T-04-63, T-04-64, T-04-65 | A waiting outage shows in `status`, which takes nothing, and the next session is still told | e2e + unit | `node --test src/host-transport/outage.test.ts src/host-client/socket.test.ts src/host/guide.test.ts src/host/status-guide.test.ts src/guide/tools.test.ts src/host/read-only.test.ts src/query/status.test.ts scripts/hook-command-e2e.test.ts scripts/host-outage-e2e.test.ts && npm run typecheck` | ✅ | ✅ green |
+| 04-24-02 | 24 | 10 | GUIDE-12 | T-04-63, T-04-64 | The text of `status` names the waiting outage; docs match | unit + docs | `node --test src/query/status.test.ts scripts/host-outage-e2e.test.ts scripts/docs-reference.test.ts scripts/alpha-verdicts.test.ts && npm run typecheck` | ✅ | ✅ green |
+| 04-24-03 | 24 | 10 | GUIDE-12 | T-04-64, T-04-65 | The last outage told outlives a host restart | unit + e2e | `node --test src/host-transport/outage.test.ts src/host-transport/host-record.test.ts src/host-client/socket.test.ts src/host/guide.test.ts src/host/status-guide.test.ts src/guide/tools.test.ts src/host/read-only.test.ts src/query/status.test.ts scripts/hook-command-e2e.test.ts scripts/host-outage-e2e.test.ts scripts/docs-reference.test.ts && npm run typecheck` | ✅ | ✅ green |
+| 04-25-01 | 25 | 11 | GUIDE-12 | T-04-66, T-04-67 | A hook call a hung host never answered is recorded as `timeout` and told | e2e + unit | `node --test src/host-transport/hook-route.test.ts scripts/host-outage-e2e.test.ts scripts/host-hook-e2e.test.ts scripts/host-drain.test.ts scripts/docs-reference.test.ts && npm run typecheck` | ✅ | ✅ green |
+| 04-26-01 | 26 | 12 | FOUND-02, FOUND-03, FOUND-04, GUIDE-12 | T-04-68, T-04-69, T-04-70, T-04-71 | A real MCP server keeps an idle host, which stops after that server ends | e2e + unit | `node --test scripts/host-hold-e2e.test.ts src/bin/host-lifetime.test.ts src/host-transport/server.test.ts src/host-transport/security.test.ts src/host-client/socket.test.ts src/host/host.test.ts src/host/guide.test.ts src/bin/compose.test.ts scripts/host-election.test.ts scripts/host-drain.test.ts scripts/host-resident-e2e.test.ts scripts/mcp-stdio.test.ts scripts/parity.test.ts && npm run typecheck` | ✅ | ✅ green |
+| 04-26-02 | 26 | 12 | FOUND-02, FOUND-03, FOUND-04, GUIDE-12 | T-04-72 | The docs say how long a host runs and which sessions keep it | docs | `node --test scripts/docs-reference.test.ts` | ✅ | ✅ green |
+| 04-27-01 | 27 | 13 | INTG-06 | T-04-74, T-04-75, T-04-76 | `init` registers a Node path that lasts, and none that a repository, a temporary folder or another account controls | unit + e2e | `node --test src/bin/node-path.test.ts src/cli/init.test.ts src/cli/init-hooks.test.ts src/cli/init-xcode.test.ts scripts/cli-bin.test.ts scripts/init-rotate-e2e.test.ts scripts/docs-reference.test.ts && npm run typecheck` | ✅ | ✅ green |
+| 04-28-01 | 28 | 14 | PROF-07 | T-04-77, T-04-78 | Only a differing profile value makes a confirmed profile changed | unit + e2e | `node --test src/rulebook/profile/drift.test.ts src/rulebook/profile/confirm.test.ts src/rulebook/profile/propose.test.ts src/host/profile.test.ts src/host/status-guide.test.ts scripts/profile-cli-e2e.test.ts && npm run typecheck` | ✅ | ✅ green |
+| 04-28-02 | 28 | 14 | PROF-07 | T-04-77 | `status`, `profile` and the docs say what counts as changed | unit + docs | `node --test src/host/status-guide.test.ts src/query/status.test.ts src/cli/profile.test.ts scripts/profile-cli-e2e.test.ts scripts/docs-reference.test.ts && npm run typecheck` | ✅ | ✅ green |
+| 04-28-03 | 28 | 14 | PROF-07 | — | Static checks and the full suite over the gap set | full suite | `npm run lint && npm run typecheck && npm run schema:check && npm test` | ✅ | ✅ green |
+| 04-29-01 | 29 | 13 | FOUND-02, FOUND-04 | T-04-69, T-04-70, T-04-79 | Upgrades, signals, older builds and lost hosts while a connection is held | unit + e2e | `node --test src/host-client/hold.test.ts src/bin/host-lifetime.test.ts src/host-transport/server.test.ts src/host-transport/security.test.ts src/host-client/socket.test.ts src/host/host.test.ts src/host/guide.test.ts src/bin/compose.test.ts scripts/host-hold-e2e.test.ts scripts/host-election.test.ts scripts/host-drain.test.ts scripts/mcp-stdio.test.ts scripts/parity.test.ts && npm run typecheck` | ✅ | ✅ green |
+| 04-29-02 | 29 | 13 | FOUND-02, FOUND-04 | — | The ADR 16 amendment is headed Proposed and says what counts as active | file check | `node --test scripts/adr.test.ts` | ✅ | ✅ green |
+| gap review (WR-05) | — | after 14 | GUIDE-12 | T-04-65 | An outage counts as told only after its reply was sent; otherwise it goes on waiting | unit + e2e | `node --test src/host/outage-told.test.ts src/host-transport/server.test.ts src/host-transport/outage.test.ts scripts/host-outage-e2e.test.ts` | ✅ | ✅ green |
+| gap review (WR-06, WR-07) | — | after 14 | INTG-06 | T-04-74 | No Node path through a folder another account can change, and no refusal passed by letter case | unit + e2e | `node --test src/bin/node-path.test.ts` | ✅ | ✅ green |
+| gap review (audit) | — | after 14 | PROF-01, PROF-07, FOUND-02 | T-04-78, T-04-79 | Hidden characters are escaped in the terminal; `ts_lib`, installed `types_node` and the pause between holds are tested | unit + e2e | `node --test src/cli/profile.test.ts src/rulebook/profile/drift.test.ts src/host-client/hold.test.ts` | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -145,6 +160,7 @@ Threat references are the plans' own threat-register ids (`T-04-NN`, unique acro
 **Audit notes**
 
 - Green means the task's tests passed in the full suite at `e8f100d` on macOS (5502 tests: 5500 passed, 0 failed, 2 skipped), with build, lint, typecheck and schema check at exit 0. For a decision task it means the reply is recorded in the plan's SUMMARY.
+- The rows for plans 04-24 to 04-29 and the fixes after their review are green in the full suite at `0fde545` on macOS (5641 tests: 5638 passed, 0 failed, 3 skipped), with build, lint, typecheck and schema check at exit 0. No gap was left without a test.
 - Not run: CI on Linux and the Node version matrix, because the branch has not been pushed.
 - 04-01-03 stays pending: the required status checks are read again before the pull request.
 - The manual-only checks above are still to be done.

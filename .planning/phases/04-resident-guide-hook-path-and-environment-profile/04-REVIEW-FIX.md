@@ -1,9 +1,9 @@
 ---
 phase: 04-resident-guide-hook-path-and-environment-profile
-fixed_at: 2026-12-23T05:28:34Z
+fixed_at: 2026-12-23T14:44:48Z
 review_path: .planning/phases/04-resident-guide-hook-path-and-environment-profile/04-REVIEW.md
-findings_in_scope: 10
-fixed: 10
+findings_in_scope: 13
+fixed: 13
 skipped: 0
 status: all_fixed
 ---
@@ -86,6 +86,38 @@ Each finding was checked against the code first, and all ten were real. Each has
 - **Commits:** d674eeb (tests), 91ef45f (fix)
 - **What was done:** the socket is bound under a name of its own and then renamed to the path clients use. On closing, a host removes that path only while the file there is its own.
 - **Proof:** `src/host-transport/security.test.ts` "host socket: the socket file"
+
+## Fixed Issues: review of the gap plans
+
+The review of plans 04-24 to 04-29 (04-REVIEW.md) had three findings. The Open GSD team asked for all three, for the hidden characters the security audit named (U5) and for the two missing tests. Merged as 0fde545.
+
+### WR-05: An outage note is taken for a reply that nobody receives
+
+- **Files changed:** `src/host/guide.ts`, `src/host/host.ts`, `src/host/types.ts`, `src/host-transport/outage.ts`, `src/host-transport/server.ts`, `src/bin/gsd-atlas-host.ts`, `src/guide/guide.ts` (comment), `docs/reference/cli.md`
+- **Commits:** 5c46ec4 (tests), ac7d2ec (fix), da07702 (a test comment)
+- **What was done:** the host reads the log without taking it. The socket server says whether the reply was sent, and only then are the lines it named dropped, counted and kept as last told. Replies that overlap name different outages. A host that ends in between leaves its lines waiting, so a session can be told twice and never not at all. A line appended while the log is rewritten is carried over, which now holds for the cut at 100 lines too.
+- **Limit:** sent means written to a connection that was still open. A client that dies with the reply unread still counts as told.
+- **Proof:** `src/host/outage-told.test.ts` (new), `src/host-transport/server.test.ts`, `src/host-transport/outage.test.ts`, `scripts/host-outage-e2e.test.ts`
+
+### WR-06: A link that another user can replace is registered to run at every session start
+
+- **Files changed:** `src/bin/node-path.ts`, `docs/reference/cli.md`
+- **Commits:** 838d7ac (tests), 2fa88a4 (fix)
+- **What was done:** each folder a link lies in or leads through, and each one above, must belong to this user or root and must not be writable for everybody. Group write is allowed, because Homebrew's `bin` has it. Without such an entry the path of the running Node is registered, as before.
+- **Limit:** only owner and mode are read, not access control lists.
+- **Proof:** `src/bin/node-path.test.ts`
+
+### WR-07: The repository and temporary-folder refusals are bypassed by letter case
+
+- **Files changed:** `src/bin/node-path.ts`, `docs/reference/cli.md`
+- **Commits:** f6f5d28 (tests), 24368a7 (fix)
+- **What was done:** refused folders are compared by device and inode and no longer by their text. `node_modules` and `fnm_multishells` are refused in any letter case.
+- **Proof:** `src/bin/node-path.test.ts`, skipped on a volume that tells letter case apart
+
+### From the security audit
+
+- **Hidden characters (U5):** text from a repository that the CLI prints for a person shows format characters escaped, such as those that change the reading order. JSON on stdout is unchanged. Commits 5702676 (tests), a555f29 (fix); `src/query/fence.ts`, `src/cli/text.ts`, `src/cli/profile.ts`, `src/cli/diagnostics.ts`; proof in `src/cli/profile.test.ts`.
+- **Missing tests (T-04-78, T-04-79):** commit 04136df adds a case each for `ts_lib` and the installed `types_node` in `src/rulebook/profile/drift.test.ts`, and for the pause between holds in `src/host-client/hold.test.ts`. Each failed with its protection taken out by hand.
 
 ## Skipped Issues
 

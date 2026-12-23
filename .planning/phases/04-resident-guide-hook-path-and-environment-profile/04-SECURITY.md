@@ -95,8 +95,8 @@ created: "2026-12-22"
 | T-04-61 | Information Disclosure | `@opentelemetry/api` installed with the MCP SDK | low | mitigate | Tracing is off unless turned on, and src/mcp-shim/telemetry.test.ts fails if it is | closed |
 | T-04-62 | Information Disclosure | backup file in Xcode's folder holds what the person's file held | low | mitigate | Written only with `--agent xcode-claude`; described in docs/reference/cli.md. It stays after `--remove`, and its file mode is not tested | closed |
 | T-04-63 | Repudiation | an outage that waits in the log unseen | medium | mitigate | `status` names what waits and takes nothing (src/host/guide.ts, src/query/status.ts; scripts/host-outage-e2e.test.ts). (04-24) | closed |
-| T-04-64 | Tampering | forged or garbled outage files | low | mitigate | Closed reasons, ISO times and size limits, no links (src/host-transport/outage.ts; outage.test.ts). The read cap and the owner check have no test there. (04-24) | closed |
-| T-04-65 | Repudiation | an outage counted twice or lost | low | mitigate | One rename separates waiting from told (outage.ts; scripts/hook-command-e2e.test.ts). See WR-05 in 04-REVIEW.md for a client that left. (04-24) | closed |
+| T-04-64 | Tampering | forged or garbled outage files | low | mitigate | Closed reasons, ISO times and size limits, no links (src/host-transport/outage.ts; outage.test.ts). The read cap and the owner check had no test there at the audit. (04-24) | closed |
+| T-04-65 | Repudiation | an outage counted twice or lost | low | mitigate | A line leaves the log only once the reply that names it was sent (src/host/guide.ts, outage.ts; src/host/outage-told.test.ts, scripts/host-outage-e2e.test.ts). A host that ends in between tells it again. (04-24, WR-05) | closed |
 | T-04-66 | Repudiation | hook calls a hung host never answered | medium | mitigate | `onUnanswered` records a `timeout` (src/host-transport/hook-route.ts; hook-route.test.ts, host-outage-e2e). docs/reference/cli.md names the cases not recorded. (04-25) | closed |
 | T-04-67 | Denial of Service | dropped calls that fill the log | low | mitigate | Only calls with the hook token count; 100 lines at most (hook-route.test.ts, outage.test.ts). (04-25) | closed |
 | T-04-68 | Denial of Service | a dead holder that keeps a host running | medium | mitigate | The hold is an open connection that ends with its process (src/host-transport/server.ts, src/bin/host-lifetime.ts; host-hold-e2e with SIGKILL). (04-26) | closed |
@@ -105,7 +105,7 @@ created: "2026-12-22"
 | T-04-71 | Elevation of Privilege | a hold without the token | low | mitigate | The route comes after the token check, 401 otherwise (server.ts; server.test.ts). (04-26) | closed |
 | T-04-72 | Repudiation | a session with hooks and no MCP server, whose host stops when idle | medium | accept | Reported as `host_stopped` afterwards; named in docs/reference/cli.md and alpha-limitations.md. See R-04-05. (04-26) | closed |
 | T-04-73 | Denial of Service | very many held connections | low | accept | No limit in the code. See R-04-06. (04-26) | closed |
-| T-04-74 | Elevation of Privilege | a `PATH` entry a repository controls, registered by `init` | high | mitigate | Relative entries, `node_modules` and the repository around the working directory are refused (src/bin/node-path.ts; node-path.test.ts). See WR-06 and WR-07 in 04-REVIEW.md. (04-27) | closed |
+| T-04-74 | Elevation of Privilege | a `PATH` entry a repository controls, registered by `init` | high | mitigate | Relative entries, `node_modules`, the repository around the working directory and folders another account owns or everybody can write to are refused, in any letter case (src/bin/node-path.ts; node-path.test.ts). (04-27, WR-06, WR-07) | closed |
 | T-04-75 | Denial of Service | a Node path of one shell or a temporary folder | medium | mitigate | Refused; without a good entry the running path is registered (node-path.ts; node-path.test.ts). (04-27) | closed |
 | T-04-76 | Tampering | a stable link later pointed at another Node | low | accept | That is what makes it survive an upgrade. See R-04-07. (04-27) | closed |
 | T-04-77 | Repudiation | false `changed` notes | medium | mitigate | Values are compared (src/rulebook/profile/status.ts; drift.test.ts). (04-28) | closed |
@@ -152,6 +152,7 @@ created: "2026-12-22"
 | 2026-12-22 | 63 | 62 | 1 (T-04-57) | gsd-security-auditor, reading code and tests at e8f100d |
 | 2026-12-22 | 63 | 63 | 0 | after R-04-04 was accepted |
 | 2026-12-23 | 80 | 80 | 0 | gsd-security-auditor, gap plans 04-24 to 04-29 at c466f14, after R-04-05 to R-04-07 were accepted |
+| 2026-12-23 | 80 | 80 | 0 | not a new audit: T-04-65 and T-04-74 updated for the fixes merged as 0fde545, read by the orchestrator |
 
 ---
 
