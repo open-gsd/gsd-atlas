@@ -12,6 +12,8 @@ gsd‑atlas only helps if agents use it. Left alone, an agent will often decide 
 
 ## 1. Failure modes this targets
 
+This section is the October design; some of its tools, skill texts and measurements do not exist. The [MCP reference](reference/mcp.md) says what exists.
+
 | # | "I can just do it" behaviour | Cost | Layer that catches it |
 |---|------------------------------|------|-----------------------|
 | F1 | Grep/find/read sweeps to locate code | Tokens, missed definitions, wrong overloads | Skill routing; hook answers the search from atlas |
@@ -25,6 +27,8 @@ gsd‑atlas only helps if agents use it. Left alone, an agent will often decide 
 ---
 
 ## 2. MCP surface
+
+This section is the October design; some of its tools, skill texts and measurements do not exist. The [MCP reference](reference/mcp.md) says what exists.
 
 ### Tools
 | Tool | Purpose | Replaces |
@@ -66,6 +70,8 @@ gsd‑atlas only helps if agents use it. Left alone, an agent will often decide 
 ---
 
 ## 3. Skill
+
+This section is the October design; some of its tools, skill texts and measurements do not exist. The [MCP reference](reference/mcp.md) says what exists.
 
 ### `gsd-atlas` (auto‑invoked router)
 - **Description** written for auto‑invocation: "Use before searching for code, before editing a function or type, and before writing code that calls platform or library APIs. Finds definitions, callers, impact, governing ADRs and the installed SDK."
@@ -125,6 +131,9 @@ A design idea, not built: `atlas_status` and `gsd-atlas status` would count, per
 ---
 
 ## 5. Evaluation
+
+This section is the October design; some of its tools, skill texts and measurements do not exist. The [MCP reference](reference/mcp.md) says what exists.
+
 Run the same task set with hooks off and with hooks on, on gsd‑core and a Swift app, single agent and a 50‑agent swarm:
 - tokens and tool calls to the first correct edit;
 - broken‑caller rate after edits;

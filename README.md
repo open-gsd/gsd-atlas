@@ -20,6 +20,8 @@ Not built yet: no rules and no SDK facts exist, and `atlas_history`, `atlas_chec
 - Do:
   - [Register the MCP server with Claude Code, Cursor and Codex](docs/how-to/register-the-mcp-server.md)
   - [Install the gsd-atlas skills](docs/how-to/install-the-skills.md)
+  - [Confirm the environment profile](docs/how-to/confirm-the-environment-profile.md)
+  - [Ask the Guide before a change](docs/how-to/ask-the-guide-before-a-change.md)
   - [Answer a question about an older commit](docs/how-to/answer-a-question-about-an-older-commit.md)
   - [See why atlas gave an answer](docs/how-to/see-why-atlas-gave-an-answer.md)
   - [Find the code that cites an ADR](docs/how-to/find-the-code-that-cites-an-adr.md)
@@ -29,7 +31,7 @@ Not built yet: no rules and no SDK facts exist, and `atlas_history`, `atlas_chec
   - [Contribute a change](docs/how-to/contribute-a-change.md)
   - [Release an alpha to npm](docs/how-to/release-an-alpha.md) (for maintainers)
 - Look up: [the command-line reference](docs/reference/cli.md), [the MCP reference](docs/reference/mcp.md), [TypeScript support](docs/reference/typescript-support.md), [ADR citations](docs/reference/adr-citations.md), [the index exclusions](docs/reference/index-exclusions.md), [the release channels](docs/reference/release-channels.md) and [the alpha limitations](docs/reference/alpha-limitations.md).
-- Understand: [freshness and the writer lease](docs/explanation/how-freshness-and-the-writer-lease-work.md), [the precise TypeScript tier](docs/explanation/how-the-precise-tier-works.md) and [what atlas trusts and never sends](docs/explanation/how-atlas-decides-what-to-trust.md).
+- Understand: [the Guide, the hooks and the resident host](docs/explanation/how-the-guide-hooks-and-resident-host-work-together.md), [freshness and the writer lease](docs/explanation/how-freshness-and-the-writer-lease-work.md), [the precise TypeScript tier](docs/explanation/how-the-precise-tier-works.md) and [what atlas trusts and never sends](docs/explanation/how-atlas-decides-what-to-trust.md).
 - Give feedback: [rate an answer](docs/how-to/rate-an-answer.md), [report a bug](docs/how-to/report-a-bug.md) and [turn diagnostics on and off](docs/how-to/turn-diagnostics-on-and-off.md). All three stay on your machine.
 
 ## Developer quickstart
