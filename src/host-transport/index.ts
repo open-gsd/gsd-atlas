@@ -27,3 +27,5 @@ export { ensureTokens, isOwnDirectory, readToken, rotateHookToken, tokensEqual }
 export type { RandomSource } from './tokens.ts';
 export { serveHookRoute } from './hook-route.ts';
 export type { HookReply, HookRoute, ServeHookRouteOptions } from './hook-route.ts';
+export { OUTAGE_REASONS, appendOutage, takeOutages } from './outage.ts';
+export type { Outage, OutageLog, OutageReason } from './outage.ts';

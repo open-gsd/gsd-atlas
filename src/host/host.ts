@@ -689,6 +689,7 @@ export function createHost(options: HostOptions): Host {
     query: dispatch,
     resolveRepo: (directory) => resolveRepository({ repo: directory }, hostCwd, makeTree),
     freshness,
+    outageLog: options.outageLog,
   });
 
   /** The profile kinds: the repository is resolved as for every other kind; no tenant and no store is needed. */

@@ -9,6 +9,8 @@
 import type { CliIo } from '../cli/index.ts';
 import type { HostClient } from '../host-client/index.ts';
 import type { ComposedSocketClient } from './compose.ts';
+import { runHookCommand } from './hook-command.ts';
+import type { HookCommandDeps } from './hook-command.ts';
 
 export interface CliMainDeps {
   readonly argv: readonly string[];
@@ -20,6 +22,8 @@ export interface CliMainDeps {
   readonly stderr: { write(text: string): unknown };
   readonly cwd: string;
   readonly init: NonNullable<CliIo['init']>;
+  /** Standard input. Only the command hooks read it. */
+  readonly stdin?: HookCommandDeps['stdin'];
   /** True when standard input and the stream the person reads are a terminal; `allow` refuses to run without one. */
   readonly isTTY?: boolean;
   /** True when standard output is a terminal; `profile confirm` refuses to run without one. */
@@ -36,6 +40,18 @@ function reasonOf(error: unknown): string {
 
 /** Run the command; resolves to the process exit code (0/1/2/3 as the CLI decides, 2 for a failure outside it). */
 export async function runCliMain(deps: CliMainDeps): Promise<number> {
+  // The command hooks are answered before the CLI adapter: they use the hook adapter, which the CLI may not import.
+  if (deps.argv[0] === 'hook') {
+    return runHookCommand({
+      event: deps.argv.slice(1).join(' '),
+      stdin: deps.stdin ?? [],
+      stdout: deps.stdout,
+      stderr: deps.stderr,
+      env: deps.init.env,
+      home: deps.init.home,
+      cwd: deps.cwd,
+    });
+  }
   let composed: ComposedSocketClient | undefined;
   const client: HostClient = {
     handle(request) {
