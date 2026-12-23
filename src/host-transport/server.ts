@@ -26,6 +26,11 @@ export interface ServeHostSocketOptions {
   readonly onDraining?: () => void;
   /** Called once, after a drain request has been served and the requests in flight have finished. */
   readonly onDrain: () => void;
+  /**
+   * Called when a client starts to hold the host with `GET /v1/hold`; what it returns is called once, when that hold
+   * ends. Without it the route does not exist.
+   */
+  readonly onHold?: () => () => void;
   /** How long a client may take to send its headers and its request. Default 5 and 30 seconds. */
   readonly timeouts?: { readonly headersMs: number; readonly requestMs: number };
   /** How often a client is told that its request is still being worked on. Default 5 seconds. */
@@ -111,6 +116,8 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
   const connections = new Map<Socket, number>();
   /** Requests being worked on, including those whose client has gone. */
   const working = new Set<Promise<void>>();
+  /** Responses left open for as long as their client wants the host; none of them is work that `close()` waits for. */
+  const held = new Set<http.ServerResponse>();
   let closed: Promise<void> | undefined;
   /** Which file at the socket's path is this host's. */
   let own: number | undefined;
@@ -155,11 +162,28 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
       drain(response);
       return;
     }
+    if (incoming.method === 'GET' && incoming.url === '/v1/hold' && options.onHold !== undefined) {
+      incoming.resume();
+      hold(response, options.onHold);
+      return;
+    }
     if (incoming.method === 'POST' && incoming.url === '/v1/handle') {
       await answer(incoming, response);
       return;
     }
     await refuse(incoming, response, 404, 'not_found', 'no such route');
+  }
+
+  /** The headers say that the hold has begun. The response then stays open until one side drops the connection. */
+  function hold(response: http.ServerResponse, onHold: () => () => void): void {
+    const release = onHold();
+    held.add(response);
+    response.once('close', () => {
+      held.delete(response);
+      release();
+    });
+    response.writeHead(200);
+    response.flushHeaders();
   }
 
   async function answer(incoming: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
@@ -233,8 +257,9 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
     const stopped = new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
-    // A connection with nothing in flight would otherwise hold the server open.
+    // A connection with nothing in flight would otherwise hold the server open, and so would a held one.
     for (const [socket, count] of connections) if (count === 0) socket.destroy();
+    for (const response of held) response.destroy();
     closed = stopped.then(async () => {
       await Promise.allSettled(working);
     });

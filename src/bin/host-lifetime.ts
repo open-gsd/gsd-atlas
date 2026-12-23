@@ -1,6 +1,6 @@
 /**
- * When the resident host ends on its own (ADR 16 decision 1, Proposed): after the idle time with no request in flight,
- * or as soon as a file that makes it reachable is gone or replaced. A host whose socket or lease file was deleted can
+ * When the resident host ends on its own (ADR 16 decision 1, Proposed): after the idle time with no request in flight
+ * and no client holding it, or as soon as a file that makes it reachable is gone or replaced. A host whose socket or lease file was deleted can
  * never be joined again, and a new host would be elected beside it.
  */
 import fs from 'node:fs';
@@ -8,7 +8,7 @@ import type { Clock } from '../facts/index.ts';
 
 export interface HostLifetimeOptions {
   readonly clock: Clock;
-  /** How long with no request, and none in flight, before the host ends. */
+  /** How long with no request, none in flight and no holder, before the host ends. */
   readonly idleMs: number;
   /** How often the files and the idle time are looked at. */
   readonly checkMs: number;
@@ -23,6 +23,11 @@ export interface HostLifetimeOptions {
 export interface HostLifetime {
   /** Run a request; the host does not count as idle while it is in flight. */
   track<T>(work: () => Promise<T>): Promise<T>;
+  /**
+   * The host does not count as idle until the returned function is called, however long no request comes; the idle
+   * time then starts anew. Calling it again does nothing.
+   */
+  hold(): () => void;
   /** Stop looking. Safe to call twice. */
   stop(): void;
 }
@@ -39,6 +44,7 @@ export function watchHostLifetime(options: HostLifetimeOptions): HostLifetime {
   const { clock, idleMs, checkMs, files, expire } = options;
   const born = files.map(inodeOf);
   let inFlight = 0;
+  let holders = 0;
   let idleSince = clock.now();
   let stopped = false;
   let cancel: () => void = () => {};
@@ -46,7 +52,8 @@ export function watchHostLifetime(options: HostLifetimeOptions): HostLifetime {
   const unreachable = (): boolean => files.some((file, index) => inodeOf(file) !== born[index]);
 
   function check(): void {
-    if (unreachable() || (inFlight === 0 && clock.now() - idleSince >= idleMs)) {
+    // Lost files come first: a holder does not keep a host that nobody can join.
+    if (unreachable() || (inFlight === 0 && holders === 0 && clock.now() - idleSince >= idleMs)) {
       stopped = true;
       expire();
       return;
@@ -70,6 +77,16 @@ export function watchHostLifetime(options: HostLifetimeOptions): HostLifetime {
         inFlight -= 1;
         idleSince = clock.now();
       }
+    },
+    hold(): () => void {
+      holders += 1;
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        holders -= 1;
+        idleSince = clock.now();
+      };
     },
     stop(): void {
       stopped = true;
