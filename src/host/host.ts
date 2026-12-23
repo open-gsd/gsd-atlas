@@ -36,6 +36,7 @@ import type { BugDeps, BugRepoData, BugWant } from './bug.ts';
 import { HOST_DEFAULTS } from './defaults.ts';
 import { DIAGNOSTICS_KIND, factsFromStatus, handleDiagnostics, platformFactsOf } from './diagnostics.ts';
 import type { DiagnosticsDeps, RepoFacts } from './diagnostics.ts';
+import { ASK_KIND, TELL_KIND, composeGuide } from './guide.ts';
 import { HISTORY_KIND, runHistory } from './history.ts';
 import { createTier } from './tiers.ts';
 import type { HistoryDeps } from './history.ts';
@@ -642,6 +643,38 @@ export function createHost(options: HostOptions): Host {
     return handleBug(request, deps);
   }
 
+  /**
+   * The Guide's staleness port: the Tenant brings `paths` up to date and says whether it managed to. It follows
+   * `repoRequest`: a store is never created (a repository nobody indexed has no facts to be behind).
+   */
+  async function freshness(resolved: Resolved, paths: readonly string[]): Promise<'fresh' | 'stale'> {
+    const key = resolved.identity.storeId;
+    tenantIdle.begin(key);
+    try {
+      await closing.get(key);
+      if (!(await hasIndex(resolved))) return 'fresh';
+      const tenant = await tenantFor(resolved);
+      let state: 'fresh' | 'stale' = 'stale';
+      await held(tenant.storeId, classFor('code_find'), async () => {
+        state = await tenant.freshen(resolved.worktree, paths);
+        return okEnvelope(INDEX_STATE_SCHEMA, null);
+      });
+      return state;
+    } finally {
+      tenantIdle.end(key);
+      if (!tenants.has(key)) tenantIdle.forget(key);
+    }
+  }
+
+  // `ask` and `tell` (ADR 31): one Guide for every surface. Its ledger is opened by the first of them.
+  const guide = composeGuide({
+    stateDir: options.stateDir,
+    clock,
+    cwd: hostCwd,
+    resolveRepo: (directory) => resolveRepository({ repo: directory }, hostCwd, makeTree),
+    freshness,
+  });
+
   async function dispatch(request: Request, context: RequestContext): Promise<Envelope> {
     if (request.protocol !== PROTOCOL_VERSION) {
       return errorEnvelope(
@@ -679,6 +712,9 @@ export function createHost(options: HostOptions): Host {
       });
     }
     if (request.kind === HISTORY_KIND) return historyRequest(request);
+    // Both are open to every origin: `ask` writes nothing durable and a verdict grants no power.
+    if (request.kind === TELL_KIND) return guide.tell(request);
+    if (request.kind === ASK_KIND) return guide.ask(request);
     // D-15: an agent never records an approval, whatever the request carries. Checked before the arguments are read.
     if (request.kind === ALLOW_KIND) return person ? allowRequest(request) : errorEnvelope('allow_forbidden', ALLOW_FORBIDDEN);
     // SKL-03: diagnostics are the user's. An agent is refused the whole kind, whatever the arguments, before reading them.
@@ -736,6 +772,7 @@ export function createHost(options: HostOptions): Host {
       const modules = [...historyModules.values()];
       historyModules.clear();
       await Promise.all(modules.map((each) => each.dispose().catch(ignore)));
+      await guide.close().catch(ignore);
     },
   };
 }

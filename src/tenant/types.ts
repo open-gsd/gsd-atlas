@@ -233,6 +233,11 @@ export interface Tenant {
   handle(request: Request, worktree: string): Promise<Envelope>;
   /** Index `worktree` and then watch it (D-11). `lease_held` on a follower. */
   build(worktree: string): Promise<Envelope>;
+  /**
+   * Bring `paths` (relative to `worktree`) up to date as a `code_*` request naming them as `fresh` would, and say
+   * whether that finished. A worktree nobody built is never indexed by it, and it never throws.
+   */
+  freshen(worktree: string, paths: readonly string[]): Promise<'fresh' | 'stale'>;
   /** Run a maintenance task (STO-10). `lease_held` on a follower that needs the writer. */
   maintain(task: MaintainTask, options: MaintainOptions): Promise<Envelope>;
   /** The status snapshot. */

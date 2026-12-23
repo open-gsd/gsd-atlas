@@ -8,6 +8,7 @@ export type { AddResult, AllowDeps, AllowEntry, AllowInput, AllowPreview, AllowR
 export { BUG_KIND, BUG_REPORTS_PATH, BUG_SCHEMA, BUNDLE_FILE, PREVIEW_FILE } from './bug.ts';
 export { loadUserConfig } from './config.ts';
 export { HOST_DEFAULTS } from './defaults.ts';
+export { ASK_KIND, TELL_KIND } from './guide.ts';
 export { DIAGNOSTICS_KIND, DIAGNOSTICS_SCHEMA } from './diagnostics.ts';
 export { defaultStateDir, platformFactsOf } from './diagnostics.ts';
 export type { DisableData, HistoryData, PreviewData, StatusData, TypeStatus, TypeView, TypesData } from './diagnostics.ts';
