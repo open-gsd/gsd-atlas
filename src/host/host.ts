@@ -71,6 +71,13 @@ const NO_REPOSITORY = '.diagnostics-no-repository';
 const DIAGNOSTICS_FORBIDDEN =
   'Diagnostics are controlled only by a person at a terminal with "gsd-atlas diagnostics"; this server cannot change or build them.';
 
+/** `status` says so when hooks can not reach this host; the socket, and every other surface, is unaffected. */
+const HOOK_PORT_IN_USE = diagnostic(
+  'hook_port_in_use',
+  'warning',
+  'Another program holds the hook port, so agent hooks do not reach this host. Free the port, or set host.hookPort in the user configuration, and start the host again.',
+);
+
 const BUG_FORBIDDEN = 'Bug bundles are made only by a person at a terminal with "gsd-atlas bug"; this server cannot make or write one.';
 
 /** Envelope schema of an `index_state` reply (internal, plan 02-44). */
@@ -354,7 +361,7 @@ export function createHost(options: HostOptions): Host {
         case 'maintain':
           return tenant.maintain(parsed.task, { worktree: resolved.worktree, full: parsed.full, commands: commandGate(context, resolved.repoDir) });
         case 'status':
-          return tenant.statusEnvelope(parsed.sinceMs);
+          return statusWithHooks(tenant, parsed.sinceMs);
         case 'rate':
           // The arguments were checked with the rest; a missing `rate` here would be a bug in `parseRepoArgs`.
           return parsed.rate === undefined ? Promise.resolve(errorEnvelope('invalid_args', 'rate: scope and value are required.')) : tenant.rate(parsed.rate);
@@ -368,6 +375,11 @@ export function createHost(options: HostOptions): Host {
     // until every request still running on this tenant, this one included, has ended.
     if (reply.diagnostics.some((entry) => entry.code === 'store_unavailable')) tenantIdle.evict(resolved.identity.storeId);
     return reply;
+  }
+
+  async function statusWithHooks(tenant: Tenant, sinceMs: number): Promise<Envelope> {
+    const reply = await tenant.statusEnvelope(sinceMs);
+    return options.hookPort?.() === 'in_use' ? { ...reply, diagnostics: [...reply.diagnostics, HOOK_PORT_IN_USE] } : reply;
   }
 
   /**

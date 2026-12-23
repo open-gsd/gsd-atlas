@@ -18,7 +18,7 @@ import { createPooledGrammarEngine } from '../grammar-engine/index.ts';
 import { createInProcessHostClient, createSocketHostClient, hostPaths } from '../host-client/index.ts';
 import type { HostClient, HostPaths, Roots } from '../host-client/index.ts';
 import { createHost, createTierMemory, defaultStateDir, loadUserConfig, permissionsFor } from '../host/index.ts';
-import type { Host, HostOptions, HostOrigin } from '../host/index.ts';
+import type { Host, HostOptions, HostOrigin, UserConfig } from '../host/index.ts';
 import { createParcelEventSource } from '../indexer/index.ts';
 import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier, TypeScriptTierTuning } from '../precise-resolver/index.ts';
@@ -54,6 +54,10 @@ export interface ComposeOptions {
   readonly origin?: HostOrigin;
   /** `gsd-atlas-mcp --allow-build`: the user's permission list applies to an `mcp` origin too. Default false. */
   readonly allowBuild?: boolean;
+  /** Where this process's hook route stands, for `status`. Only the resident host serves one. */
+  readonly hookPort?: HostOptions['hookPort'];
+  /** TEST HOOK. Takes every runner this composition builds and returns the one the Host is to use. Production omits it. */
+  readonly wrapRunner?: (built: CommandRunner) => CommandRunner;
   /** TEST HOOK. Called with each precise tier the Host builds (the trace script reads its statistics). Production omits it. */
   readonly tierHook?: (tier: PreciseTier) => void;
   /**
@@ -79,6 +83,8 @@ export interface ComposeOptions {
 
 export interface Composed {
   readonly host: Host;
+  /** The user configuration this composition read. Set by `composeHost`. */
+  readonly config?: UserConfig;
   readonly client: HostClient;
   /** The runner the Host uses, with the permissions this origin may use. Set by `composeHost`; a test reads it. */
   readonly runner?: CommandRunner;
@@ -117,15 +123,17 @@ export function composeHost(options: ComposeOptions): Composed {
   // Plan 03-27 (D-21): ONE memory budget and worker pool for the whole Host, from the machine's RAM and the approved
   // constants. Every tenant's tier draws on it, so the compiler's memory is bounded machine-wide, not per repository.
   const memory = createTierMemory({ totalMemBytes: options.totalMemBytes ?? os.totalmem() });
-  const runner = makeRunner({ env: options.env, permissions: config.permissions, origin, allowBuild });
+  const wrap = options.wrapRunner ?? ((built: CommandRunner): CommandRunner => built);
+  const runner = wrap(makeRunner({ env: options.env, permissions: config.permissions, origin, allowBuild }));
   /** What the resident host adds: approvals recorded after it started, and a runner that holds them. */
   const resident: Partial<HostOptions> = {
     transport: 'unix-socket',
     userPermissions: () => loadUserConfig(roots.userDir, options.env).config.permissions,
-    userRunner: (user) => makeRunner({ env: options.env, permissions: user, origin: 'cli' }),
+    userRunner: (user) => wrap(makeRunner({ env: options.env, permissions: user, origin: 'cli' })),
   };
   const host = createHost({
     ...(options.resident === true ? resident : {}),
+    ...(options.hookPort === undefined ? {} : { hookPort: options.hookPort }),
     roots,
     engine,
     runner,
@@ -152,6 +160,7 @@ export function composeHost(options: ComposeOptions): Composed {
   let disposing: Promise<void> | undefined;
   return {
     host,
+    config,
     client,
     runner,
     dispose(): Promise<void> {

@@ -16,6 +16,7 @@ import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { createTempGitRepo, makeTempDir, realPath } from '../src/test-kit/index.ts';
 import type { TempDir, TempGitRepo } from '../src/test-kit/index.ts';
 import { CLI_BIN, maskNonce } from './test-helpers/fixture-repo.ts';
+import { pinTestHookPort } from './test-helpers/hook-port.ts';
 import { startMcp } from './test-helpers/mcp-client.ts';
 import type { McpClient } from './test-helpers/mcp-client.ts';
 import { signalResidentHost, stopResidentHost } from './test-helpers/resident-host.ts';
@@ -105,6 +106,7 @@ async function makeFixture(files: Readonly<Record<string, string>> = FILES, extr
   const outside = path.join(realPath(tmp.path), 'outside');
   fs.mkdirSync(outside);
   const env: Record<string, string> = { ...repo.envOverlay, GSD_ATLAS_USER_DIR: path.join(tmp.path, 'user') };
+  pinTestHookPort(env);
   const runner = createRealRunner({ decide: allowAll });
   return {
     dir: repo.dir,

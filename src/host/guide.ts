@@ -193,6 +193,41 @@ function codeBackend(tool: CodeTool, query: Query): AskBackend {
   };
 }
 
+// ---------------------------------------------------------------------------------------------
+// The repository of a request. Resolving one asks git, and a hook asks before every edit, so an answer is kept for as
+// long as the directory belongs to the same `.git` entry, which is read without starting a process.
+
+/** The nearest directory at or above `directory` that holds `.git`, and which entry that is. Undefined: there is none. */
+function gitEntryOf(directory: string): string | undefined {
+  try {
+    let current = fs.realpathSync.native(directory);
+    for (;;) {
+      const entry = fs.lstatSync(path.join(current, '.git'), { throwIfNoEntry: false });
+      if (entry !== undefined) return `${current}\0${String(entry.dev)}:${String(entry.ino)}`;
+      const parent = path.dirname(current);
+      if (parent === current) return undefined;
+      current = parent;
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+function keptResolver(resolveRepo: ComposeGuideOptions['resolveRepo']): ComposeGuideOptions['resolveRepo'] {
+  const kept = new Map<string, { readonly entry: string; readonly repo: Resolved }>();
+  return async (directory) => {
+    if (!path.isAbsolute(directory)) return null;
+    const entry = gitEntryOf(directory);
+    const known = kept.get(directory);
+    if (known !== undefined && known.entry === entry) return known.repo;
+    const repo = await resolveRepo(directory);
+    // A repository with no commit yet has no identity of its own, so it is asked about again.
+    if (entry !== undefined && repo !== null && repo.identity.rootCommit !== null) kept.set(directory, { entry, repo });
+    else kept.delete(directory);
+    return repo;
+  };
+}
+
 export function composeGuide(options: ComposeGuideOptions): HostGuide {
   const { stateDir, clock } = options;
   let opening: Promise<Ledger> | undefined;
@@ -224,8 +259,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     });
   }
 
-  const resolve = (directory: string): Promise<Resolved | null> =>
-    path.isAbsolute(directory) ? options.resolveRepo(directory) : Promise.resolve(null);
+  const resolve = keptResolver(options.resolveRepo);
 
   return {
     async tell(request) {

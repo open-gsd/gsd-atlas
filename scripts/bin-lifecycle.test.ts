@@ -23,6 +23,7 @@ import type { TestContext } from 'node:test';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import { pollUntil, within } from './test-helpers/child-lines.ts';
+import { pinTestHookPort } from './test-helpers/hook-port.ts';
 import { signalResidentHost, stopResidentHost } from './test-helpers/resident-host.ts';
 
 const CLI_BIN = path.resolve(import.meta.dirname, '..', 'src', 'bin', 'gsd-atlas.ts');
@@ -140,6 +141,7 @@ async function setup(t: TestContext, files: Readonly<Record<string, string>>): P
   fs.mkdirSync(storeRoot);
   fs.mkdirSync(outside);
   env = { ...repo.envOverlay, GSD_ATLAS_USER_DIR: userDir, GSD_ATLAS_STORE_DIR: storeRoot };
+  pinTestHookPort(env);
   return { repo: repo.dir, userDir, storeRoot, env, outside };
 }
 
@@ -268,6 +270,10 @@ describe('gsd-atlas composes the Host lazily', () => {
 
   it('a repository command composes the Host: the configuration warning appears and a non-repository answers not_a_repo', async (t) => {
     const world = await setup(t, SMALL);
+    // A host that already serves has read the valid file, so the broken one can not send a new host to the default hook port.
+    const first = new Bin(CLI_BIN, ['find', 'x'], world.outside, world.env);
+    first.end();
+    assert.equal((await first.finish()).code, 2);
     brokenConfig(world);
     const bin = new Bin(CLI_BIN, ['find', 'x'], world.outside, world.env);
     bin.end();
