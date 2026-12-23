@@ -8,10 +8,11 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 
 import { createGrammarEngine } from '../grammar-engine/index.ts';
-import { authoredFindings } from './authored.ts';
+import { applicableRules, authoredFindings, shownId } from './authored.ts';
 import type { ActiveRule } from './authored.ts';
 import { readRuleConcept } from './bundle/concepts.ts';
 import type { FactsPort } from './families/index.ts';
+import * as index from './index.ts';
 import { judge } from './judge.ts';
 import type { FileChange, Finding, JudgeInput, Judgement } from './judge.ts';
 import { emptyRuleSet } from './precedence.ts';
@@ -328,4 +329,59 @@ test('a file that cannot be read leaves a hand-written rule unchecked', async ()
   assert.deepEqual(placed(result.advice), ['src/x.ts repo/logger example-logger']);
   assert.deepEqual(own(result, 'unchecked'), ['repo/logger parse_failed']);
   assert.deepEqual(own(result, 'checked'), []);
+});
+
+/** What a judgement says of the sources that could not be read. */
+const sources = async (parts: Partial<RuleSet>, changes: readonly FileChange[] = [added('export const n = 1;\n')]) => {
+  const result = await judged({ ...emptyRuleSet(), ...parts }, changes);
+  return { breaks: result.breaks.length, unchecked: result.unchecked.map((each) => `${each.rule_id} ${each.reason}`) };
+};
+
+test('a shared folder that could not be read is one unchecked entry', async () => {
+  assert.deepEqual(await sources({ shared: 'unreadable' }), { breaks: 0, unchecked: ['shared shared_rules_unreadable'] });
+  assert.deepEqual(await sources({ shared: 'unreadable', configIgnored: true }), { breaks: 0, unchecked: ['shared user_config_ignored'] });
+  assert.deepEqual(await sources({ configIgnored: true }), { breaks: 0, unchecked: ['shared user_config_ignored'] });
+  for (const shared of ['none', 'ready'] as const) assert.deepEqual(await sources({ shared }), { breaks: 0, unchecked: [] });
+});
+
+test('unreadable rule files are one unchecked entry and never a break', async () => {
+  assert.deepEqual(await sources({ unreadable: 3 }), { breaks: 0, unchecked: ['repo rule_unreadable'] });
+});
+
+test('a change without a code file says nothing of the rule sources', async () => {
+  const missing = { shared: 'unreadable', unreadable: 2 } as const;
+  for (const changes of [[added('Text.\n', 'README.md')], [held('src/x.ts', 'export const n = 1;\n', null)], []]) {
+    assert.deepEqual(await sources(missing, changes), { breaks: 0, unchecked: [] });
+  }
+});
+
+test('the rules and guidance that apply to a path', () => {
+  const set = setOf(
+    rule('web', bannedImport('example-logger', '[src/web]')),
+    rule('logger', bannedImport('example-logger'), { scope: 'shared' }),
+    rule('lint', '{kind: required_lint_rule, linter_rule: "@example/no-frob"}'),
+    rule('style', null),
+    rule('new', bannedSymbol('widgets#spin'), { approved: false }),
+    rule('vague', bannedSymbol('widgets#stop'), { way: false }),
+    rule('phone', null, { more: 'x-atlas-platforms: [ios]\n' }),
+    rule('server', bannedSymbol('widgets#turn'), { more: 'x-atlas-platforms: [node, ios]\n' }),
+  );
+  const applying = (asked: Parameters<typeof applicableRules>[1]) => {
+    const { rules, guidance } = applicableRules(set, asked);
+    return { rules: rules.map(shownId), guidance: guidance.map(shownId) };
+  };
+  const guidance = ['repo/new', 'repo/style', 'repo/vague'];
+  assert.deepEqual(applying({ path: 'src/web/x.ts', platform: 'node' }), { rules: ['repo/lint', 'repo/server', 'repo/web', 'shared/logger'], guidance });
+  assert.deepEqual(applying({ path: 'src/webby/x.ts', platform: 'node' }), { rules: ['repo/lint', 'repo/server', 'shared/logger'], guidance });
+  // The folder itself is where its rules are about.
+  assert.deepEqual(applying({ path: 'src/web', platform: 'node' }).rules, ['repo/lint', 'repo/server', 'repo/web', 'shared/logger']);
+  // Without a path, a rule of any folder is named.
+  assert.deepEqual(applying({ platform: 'node' }).rules, ['repo/lint', 'repo/server', 'repo/web', 'shared/logger']);
+  assert.deepEqual(applying({ platform: 'ios' }).guidance, ['repo/new', 'repo/phone', 'repo/style', 'repo/vague']);
+});
+
+test('the Rulebook gives what a host needs to load and apply rules', () => {
+  for (const name of ['loadBundle', 'inForce', 'createFolderReader', 'createTextsReader', 'readRuleConcept', 'emptyRuleSet', 'applicableRules'] as const) {
+    assert.equal(typeof index[name], 'function', name);
+  }
 });

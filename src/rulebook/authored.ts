@@ -153,3 +153,10 @@ export function authoredFindings(uses: readonly ApiUse[], path: string, rules: r
       return { id: shownId(rule), mayBlock: rule.enforced && rule.concept.approved_way !== null, byKey };
     });
 }
+
+export function applicableRules(
+  _set: { readonly rules: readonly ActiveRule[] },
+  _asked: { readonly path?: string; readonly platform: string },
+): { readonly rules: readonly ActiveRule[]; readonly guidance: readonly ActiveRule[] } {
+  return { rules: [], guidance: [] };
+}
