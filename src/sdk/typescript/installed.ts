@@ -23,6 +23,7 @@ export interface InstalledPackages {
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
 const PACKAGE_NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~_-][a-z0-9._~-]*$/i;
+const SCOPE_NAME = /^@[a-z0-9~-][a-z0-9._~-]*$/i;
 /** A plain semantic version. It ends up in an SDK id, so nothing else is taken. */
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,64})?(?:\+[0-9A-Za-z.-]{1,64})?$/;
 
@@ -80,7 +81,19 @@ export function createInstalledPackages(projectRoot: string): InstalledPackages 
       return null;
     },
 
-    list: () => [],
+    list(dir) {
+      // Only a scope folder such as `@types` is listed.
+      if (!SCOPE_NAME.test(dir)) return [];
+      try {
+        return fs
+          .readdirSync(path.join(top, dir), { withFileTypes: true })
+          .filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && PACKAGE_NAME.test(entry.name))
+          .map((entry) => entry.name)
+          .sort();
+      } catch {
+        return [];
+      }
+    },
 
     readText,
   };

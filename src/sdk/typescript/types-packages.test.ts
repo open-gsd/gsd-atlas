@@ -240,6 +240,25 @@ test('packages and rows are ordered by name, whatever the folder order is', asyn
   }
 });
 
+test('a package whose exports multiply costs only its own facts', async (t) => {
+  // Each file hands out the next one twice, so 22 files would hand out millions of names.
+  const chain = Object.fromEntries(
+    Array.from({ length: 22 }, (_, index) => [
+      index === 0 ? 'index.d.ts' : `f${index}.d.ts`,
+      index === 21 ? SPIN : `export * from './f${index + 1}';\nexport * from './f${index + 1}';\n`,
+    ]),
+  );
+  const circle = { 'index.d.ts': "export * from './other';\n", 'other.d.ts': `export * from './index';\n${SPIN}` };
+  const facts = await readIn(project(t, pkg('chain', chain), pkg('circle', circle)));
+  assert.deepEqual(
+    facts.map((entry) => [entry.sdk.platform, entry.unread, entry.symbols.length]),
+    [
+      ['types/chain', 1, 0],
+      ['types/circle', 0, 3],
+    ],
+  );
+});
+
 test('at most 200 packages are read', async () => {
   const names = Array.from({ length: 205 }, (_, index) => `p${String(index).padStart(3, '0')}`);
   const installed: InstalledPackages = {

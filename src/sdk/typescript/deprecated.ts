@@ -47,7 +47,33 @@ export interface ReferenceDeclared {
   readonly path: string | null;
 }
 
-export type Declared = ApiDeclared | ReferenceDeclared;
+/** `export = a.b`. */
+export interface AssignDeclared {
+  readonly what: 'assign';
+  readonly scope: string | null;
+  readonly target: readonly string[];
+}
+
+/** `export ... from`, `export { a as b }` or `export default a`. Null `names` is `export *`. */
+export interface ExportDeclared {
+  readonly what: 'export';
+  readonly scope: string | null;
+  readonly from: string | null;
+  readonly names: readonly { readonly local: string; readonly exported: string }[] | null;
+  /** The name in `export * as name`. */
+  readonly namespace: string | null;
+}
+
+/** An import that an export may hand on. Null `name` is the whole module. */
+export interface ImportDeclared {
+  readonly what: 'import';
+  readonly scope: string | null;
+  readonly local: string;
+  readonly from: string;
+  readonly name: string | null;
+}
+
+export type Declared = ApiDeclared | ReferenceDeclared | AssignDeclared | ExportDeclared | ImportDeclared;
 
 /** One declaration with the path it is reached by and the file it stands in. */
 export interface Placed {
@@ -65,6 +91,10 @@ export interface Scope {
 const MAX_DEPTH = 8;
 const MAX_LINE = 300;
 const MAX_NOTE = 200;
+/** How much of a tag's text is looked at: a note is shown on one line, and the patterns over it must stay quick. */
+const MAX_TAG = 2000;
+/** The most declarations that the types of variables may add up to. */
+const MAX_ITEMS = 200_000;
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 type Compiler = typeof ts;
@@ -95,7 +125,7 @@ export function declarationsIn(text: string, fileName: string): readonly Declare
       path,
       kind,
       declaration: shown.getText(source).split('\n', 1)[0]!.trim().slice(0, MAX_LINE),
-      deprecated: tag === undefined ? null : { note: api.getTextOfJSDocComment(tag.comment)?.trim() || null },
+      deprecated: tag === undefined ? null : { note: api.getTextOfJSDocComment(tag.comment)?.trim().slice(0, MAX_TAG) || null },
       typeName,
     });
   };
@@ -113,8 +143,55 @@ export function declarationsIn(text: string, fileName: string): readonly Declare
     }
   };
 
+  /** The name a declaration is exported under: `default` for `export default`, else its own. */
+  const declaredName = (node: ts.FunctionDeclaration | ts.ClassDeclaration | ts.InterfaceDeclaration): string | null =>
+    has(node, api.ModifierFlags.Default) ? 'default' : nameOf(node.name);
+
+  const namesOf = (node: ts.EntityName | ts.Expression): readonly string[] | null => {
+    const parts = node.getText(source).split('.');
+    return parts.every((part) => IDENTIFIER.test(part)) ? parts : null;
+  };
+
+  /** The imports and exports of one scope, which say what else the module hands out. */
+  const link = (statement: ts.Statement, scope: string | null): void => {
+    if (api.isImportDeclaration(statement) && api.isStringLiteral(statement.moduleSpecifier)) {
+      const from = statement.moduleSpecifier.text;
+      const clause = statement.importClause;
+      const take = (local: string, name: string | null): void => void out.push({ what: 'import', scope, local, from, name });
+      if (clause?.name !== undefined) take(clause.name.text, 'default');
+      const bindings = clause?.namedBindings;
+      if (bindings === undefined) return;
+      if (api.isNamespaceImport(bindings)) take(bindings.name.text, null);
+      else for (const element of bindings.elements) take(element.name.text, (element.propertyName ?? element.name).text);
+    } else if (api.isImportEqualsDeclaration(statement)) {
+      const reference = statement.moduleReference;
+      const local = statement.name.text;
+      if (api.isExternalModuleReference(reference) && api.isStringLiteral(reference.expression)) {
+        out.push({ what: 'import', scope, local, from: reference.expression.text, name: null });
+        if (has(statement, api.ModifierFlags.Export)) out.push({ what: 'export', scope, from: null, names: [{ local, exported: local }], namespace: null });
+      }
+    } else if (api.isExportAssignment(statement)) {
+      const target = namesOf(statement.expression);
+      if (target === null) return;
+      if (statement.isExportEquals === true) out.push({ what: 'assign', scope, target });
+      else out.push({ what: 'export', scope, from: null, names: [{ local: target.join('.'), exported: 'default' }], namespace: null });
+    } else if (api.isExportDeclaration(statement)) {
+      const specifier = statement.moduleSpecifier;
+      const from = specifier !== undefined && api.isStringLiteral(specifier) ? specifier.text : null;
+      const clause = statement.exportClause;
+      if (clause === undefined) out.push({ what: 'export', scope, from, names: null, namespace: null });
+      else if (api.isNamespaceExport(clause)) out.push({ what: 'export', scope, from, names: null, namespace: clause.name.text });
+      else {
+        const names = clause.elements.map((element) => ({ local: (element.propertyName ?? element.name).text, exported: element.name.text }));
+        out.push({ what: 'export', scope, from, names, namespace: null });
+      }
+    }
+  };
+
   const walk = (statements: ts.NodeArray<ts.Statement>, scope: string | null, prefix: readonly string[], depth: number): void => {
     for (const statement of statements) {
+      // Inside a namespace an import or export is local shorthand, not something the module hands out.
+      if (prefix.length === 0) link(statement, scope);
       if (api.isVariableStatement(statement)) {
         for (const declaration of statement.declarationList.declarations) {
           const name = nameOf(declaration.name);
@@ -125,10 +202,10 @@ export function declarationsIn(text: string, fileName: string): readonly Declare
           if (type !== undefined && api.isTypeLiteralNode(type)) members(type.members, scope, [...prefix, name], false);
         }
       } else if (api.isFunctionDeclaration(statement)) {
-        const name = nameOf(statement.name);
+        const name = declaredName(statement);
         if (name !== null) add(statement, scope, [...prefix, name], 'function');
       } else if (api.isClassDeclaration(statement) || api.isInterfaceDeclaration(statement)) {
-        const name = nameOf(statement.name);
+        const name = declaredName(statement);
         if (name === null) continue;
         add(statement, scope, [...prefix, name], api.isClassDeclaration(statement) ? 'class' : 'interface');
         members(statement.members, scope, [...prefix, name], true);
@@ -214,6 +291,7 @@ export function withStatics(items: readonly Placed[], indexes: readonly Readonly
     const names = [[...item.path.slice(0, -1), typeName].join('.'), typeName];
     const found = indexes.flatMap((index) => names.map((name) => index.get(name))).find((list) => list !== undefined);
     for (const member of found ?? []) {
+      if (out.length >= MAX_ITEMS) return out;
       const kind = member.api.kind === 'instance_method' ? 'method' : 'property';
       out.push({ path: [...item.path, member.path.at(-1)!], api: { ...member.api, kind, typeName: null }, sourceUrl: member.sourceUrl });
     }

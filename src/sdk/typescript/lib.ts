@@ -103,7 +103,7 @@ export async function readTypescriptLib(input: TypescriptLibInput): Promise<Type
       if (entry.what === 'api') {
         // A library file is a global script: what it declares in a module of its own is no `lib#` name.
         if (entry.scope === null) items.push({ path: entry.path, api: entry, sourceUrl: `${source}/lib/${file}` });
-      } else if (entry.lib !== null && LIB_NAME.test(entry.lib) && !seen.has(fileOf(entry.lib))) {
+      } else if (entry.what === 'reference' && entry.lib !== null && LIB_NAME.test(entry.lib) && !seen.has(fileOf(entry.lib))) {
         seen.add(fileOf(entry.lib));
         queue.push(fileOf(entry.lib));
       }
