@@ -95,7 +95,9 @@ describe('gsd-atlas bin: init and the working directory', () => {
     assert.equal(out.exitCode, 0, out.stderr);
     const written = JSON.parse(fs.readFileSync(claudeFile, 'utf8')) as { mcpServers: Record<string, { command: string; args: string[] }> };
     const entry = written.mcpServers['gsd-atlas'];
-    assert.equal(entry?.command, process.execPath);
+    // The command is this Node, perhaps under a path that survives an upgrade (D-26).
+    assert.ok(path.isAbsolute(entry?.command as string));
+    assert.equal(fs.realpathSync(entry?.command as string), fs.realpathSync(process.execPath));
     assert.deepEqual(entry?.args, [MCP_BIN]);
     assert.ok(path.isAbsolute(entry?.args[0] as string));
   });
