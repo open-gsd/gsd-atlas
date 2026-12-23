@@ -114,6 +114,19 @@ function harness(options: Options): Harness {
   };
 }
 
+/** What a terminal does not show as a character: controls, line separators, and format characters such as the bidirectional ones. */
+const HIDDEN = /(?!\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+/** A range that reads `>=24.0.0 <25` on screen, a zero-width space, and a tag character, which takes two code units. */
+const REORDERED = '>=24.0.0 \u202e52<\u202c\u2066\u2069';
+const REORDERED_SHOWN = '>=24.0.0 \\u202e52<\\u202c\\u2066\\u2069';
+const HOSTILE = {
+  ...PROPOSAL,
+  fields: { node_floor: { value: 'a\u200bb', state: 'known', evidence: [evidence('package.json', 'engines\u200f.node', REORDERED, ['\u{e0041}.json'])] } },
+  conflicts: [{ fields: ['node\u2060_floor'], reason: 'odd\ufeff' }],
+  notes: ['tsconfig\u202e.json'],
+};
+const HOSTILE_DIFFERENCE = [{ field: 'node_floor\u200e', confirmed: '24', proposed: ['\u00ad'] }];
+
 const kinds = (requests: readonly Request[]): string[] => requests.map((request) => request.kind);
 const linesOf = (chunks: readonly string[]): string[] => chunks.join('').split('\n');
 
@@ -179,6 +192,22 @@ describe('gsd-atlas profile', () => {
     const text = h.stdout.join('');
     assert.ok(!/[\u001b\u009b]/.test(text), 'no raw escape reaches the terminal');
     assert.ok(!linesOf(h.stdout).includes('Status: confirmed'), 'a file name cannot forge a line');
+  });
+
+  it('escapes hidden and reordering characters from the repository', async () => {
+    const h = harness({ replies: [UNCONFIRMED, previewReply(HOSTILE_DIFFERENCE, HOSTILE)] });
+    assert.equal(await h.run(['profile']), EXIT_OK);
+    const text = h.stdout.join('');
+    assert.doesNotMatch(text, HIDDEN);
+    for (const part of ['node_floor: "a\\u200bb"', `"${REORDERED_SHOWN}"`, '"\\udb40\\udc41.json"', 'proposed ["\\u00ad"]']) assert.ok(text.includes(part), `${part}\n${text}`);
+  });
+
+  it('--json keeps such characters as the host returned them, in JSON that reads back the same', async () => {
+    const reply = previewReply(HOSTILE_DIFFERENCE, HOSTILE);
+    const h = harness({ replies: [UNCONFIRMED, reply] });
+    assert.equal(await h.run(['profile', '--json']), EXIT_OK);
+    assert.equal(h.stdout.join(''), `${JSON.stringify(UNCONFIRMED)}\n${JSON.stringify(reply)}\n`);
+    assert.deepEqual(JSON.parse(linesOf(h.stdout)[1] ?? ''), reply);
   });
 
   it('a refused request prints its envelope and exits with the usual code', async () => {
@@ -287,6 +316,17 @@ describe('gsd-atlas profile confirm', () => {
     const shown = h.asked[0]?.stderrBefore ?? '';
     assert.ok(!/[\u001b\r]/.test(shown), 'no raw control character reaches the terminal');
     assert.ok(shown.includes('a\\u001b[2J\nb\\u000dc'), shown);
+  });
+
+  it('shows what a person is asked to confirm with hidden and reordering characters escaped', async () => {
+    const reply = previewReply(HOSTILE_DIFFERENCE, HOSTILE);
+    const hostile = { ...reply, data: { ...(reply.data as object), concept_text: `raw: "${REORDERED}"\n\tnext\n` } };
+    const h = harness({ replies: [hostile, writtenReply], answers: ['fixture-reviewer'] });
+    assert.equal(await h.run(['profile', 'confirm']), EXIT_OK);
+    const shown = h.asked[0]?.stderrBefore ?? '';
+    assert.doesNotMatch(shown.replaceAll('\t', ''), HIDDEN);
+    assert.ok(shown.includes(`: "${REORDERED_SHOWN}"`), shown);
+    assert.ok(shown.includes(`raw: "${REORDERED_SHOWN}"\n\tnext\n`), shown);
   });
 });
 
