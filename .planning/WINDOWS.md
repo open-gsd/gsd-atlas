@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 2
+open_count: 0
 waived_count: 0
-fixed_count: 1
+fixed_count: 3
 total_count: 3
-last_updated: 2026-12-23T13:40:54.275Z
+last_updated: 2026-12-23T16:34:54.938Z
 ---
 
 # Broken Windows Ledger
@@ -15,8 +15,8 @@ last_updated: 2026-12-23T13:40:54.275Z
 
 | id | phase | kind | file | line | description | status | reason | recorded_at | resolved_at |
 |----|-------|------|------|------|-------------|--------|--------|-------------|-------------|
-| 1 | 02 | stub | src/fact-store/store.ts |  | collect, compact, check and maintain return an empty successful result until plan 02-18 | open |  | 2026-10-16T19:14:47.479Z |  |
-| 2 | 04 | unrun-verify | src/cli/init-targets.ts |  | plan 04-14 human check not run: gsd-atlas init --agent xcode-claude has not been tried with a real Xcode | open |  | 2026-12-23T02:54:54.301Z |  |
+| 1 | 02 | stub | src/fact-store/store.ts |  | collect, compact, check and maintain return an empty successful result until plan 02-18 | fixed |  | 2026-10-16T19:14:47.479Z | 2026-12-23T16:34:54.868Z |
+| 2 | 04 | unrun-verify | src/cli/init-targets.ts |  | plan 04-14 human check not run: gsd-atlas init --agent xcode-claude has not been tried with a real Xcode | fixed |  | 2026-12-23T02:54:54.301Z | 2026-12-23T16:34:54.938Z |
 | 3 | 04 | unmet-truth | src/host-transport/hook-route.ts |  | plan 04-25: a host stuck in its own work for more than 5 seconds records nothing for a hook call sent on a kept-alive connection, because Node closes the connection as idle before reading the call; named as a limit in docs/reference/cli.md | fixed |  | 2026-12-23T13:37:04.730Z | 2026-12-23T13:40:54.275Z |
 
 ````json
@@ -28,10 +28,10 @@ last_updated: 2026-12-23T13:40:54.275Z
     "file": "src/fact-store/store.ts",
     "line": null,
     "description": "collect, compact, check and maintain return an empty successful result until plan 02-18",
-    "status": "open",
+    "status": "fixed",
     "reason": "",
     "recorded_at": "2026-10-16T19:14:47.479Z",
-    "resolved_at": null,
+    "resolved_at": "2026-12-23T16:34:54.868Z",
     "milestone": null
   },
   {
@@ -41,10 +41,10 @@ last_updated: 2026-12-23T13:40:54.275Z
     "file": "src/cli/init-targets.ts",
     "line": null,
     "description": "plan 04-14 human check not run: gsd-atlas init --agent xcode-claude has not been tried with a real Xcode",
-    "status": "open",
+    "status": "fixed",
     "reason": "",
     "recorded_at": "2026-12-23T02:54:54.301Z",
-    "resolved_at": null,
+    "resolved_at": "2026-12-23T16:34:54.938Z",
     "milestone": "v0.2"
   },
   {
