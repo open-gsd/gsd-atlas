@@ -1,0 +1,138 @@
+/**
+ * The socket client: it sends each request to the resident host over its Unix socket, and has a host started when
+ * none answers (ADR 16, Proposed). It starts no process itself: `launch` is the composition root's, built on the
+ * Command Runner's host launcher.
+ */
+import http from 'node:http';
+import path from 'node:path';
+import { systemClock } from '../facts/index.ts';
+import type { Clock, Envelope, Request } from '../facts/index.ts';
+import { connectOrElect, isOwnDirectory, readToken, sayHello } from '../host-transport/index.ts';
+import type { HostPaths } from '../host-transport/index.ts';
+import { errorEnvelope } from '../query/index.ts';
+import type { HostClient } from './index.ts';
+
+export interface SocketHostClientOptions {
+  readonly paths: HostPaths;
+  /** Who the requests come from. The host decides powers from it. */
+  readonly origin: 'cli' | 'mcp';
+  /** The client was started with `--allow-build`. Default false. */
+  readonly allowBuild?: boolean;
+  /** This client's build version. */
+  readonly build: string;
+  /** The directory a request that names no repository is about. */
+  readonly cwd: string;
+  /** Start a resident host, detached. */
+  readonly launch: () => Promise<void>;
+  readonly clock?: Clock;
+  /** Jitter source in [0, 1). Default `Math.random`. */
+  readonly random?: () => number;
+}
+
+/** How often the client asks while a host that holds the lease has yet to answer, and while a launched one starts. */
+const ELECT_TRIES = 600;
+const LAUNCH_TRIES = 600;
+const LAUNCH_DELAY_MIN_MS = 25;
+const LAUNCH_DELAY_MAX_MS = 75;
+
+/** An error reply of the host, as `{ error: { code, message } }`. */
+interface ErrorBody {
+  readonly error?: { readonly code?: unknown; readonly message?: unknown };
+}
+
+interface Reply {
+  readonly status: number;
+  readonly text: string;
+}
+
+const coded = (code: string, message: string): Error => Object.assign(new Error(message), { code });
+
+/** POST to the host socket with the client token. The token goes only to a socket in a directory this user owns. */
+function post(paths: HostPaths, route: string, headers: Readonly<Record<string, string>>, body: string): Promise<Reply> {
+  const token = readToken(paths.clientToken);
+  if (token === undefined || !isOwnDirectory(path.dirname(paths.socket))) {
+    return Promise.reject(coded('ENOENT', 'no resident host has started here'));
+  }
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      {
+        socketPath: paths.socket,
+        method: 'POST',
+        path: route,
+        headers: { ...headers, authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
+        agent: false,
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('error', reject);
+        response.on('end', () => resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
+      },
+    );
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
+/**
+ * The request with the client's directory in it when it names no repository, so the host never answers about its own
+ * working directory. The language kinds find modules through the Host's roots, which are replaced by the client's.
+ */
+function forClient(request: Request, cwd: string): Request {
+  const given = request.args ?? {};
+  if (typeof given !== 'object' || Array.isArray(given)) return request;
+  const args: Record<string, unknown> = { ...given };
+  const named = args['repo'] !== undefined || args['cwd'] !== undefined;
+  if (!named) args['cwd'] = cwd;
+  if (request.kind === 'lang_list' || request.kind === 'lang_test') {
+    args['roots'] ??= { ...(args['repo'] === undefined ? { repoRoot: cwd } : {}), npmRoots: [cwd] };
+  }
+  return { ...request, args };
+}
+
+function envelopeOf(reply: Reply): Envelope {
+  const parsed = JSON.parse(reply.text) as unknown;
+  if (reply.status === 200) return parsed as Envelope;
+  const { error } = (parsed ?? {}) as ErrorBody;
+  const code = typeof error?.code === 'string' ? error.code : 'host_error';
+  const message = typeof error?.message === 'string' ? error.message : `the host answered with status ${String(reply.status)}`;
+  return errorEnvelope(code, message);
+}
+
+export function createSocketHostClient(options: SocketHostClientOptions): HostClient {
+  const { paths, build, cwd } = options;
+  const clock = options.clock ?? systemClock;
+  const random = options.random ?? Math.random;
+  const headers = {
+    'x-atlas-origin': options.origin,
+    'x-atlas-allow-build': options.allowBuild === true ? '1' : '0',
+  };
+
+  /** Join the host that serves; when nobody does, launch one and wait until it answers. */
+  async function startHost(): Promise<void> {
+    const connection = await connectOrElect(paths, { version: build, clock, random, tries: ELECT_TRIES });
+    if (connection.role === 'client') return;
+    if (connection.role === 'unreachable') throw new Error(connection.reason);
+    // This process never serves: a host inside an agent's process would end with that agent's session.
+    await connection.lease.release();
+    await options.launch();
+    for (let attempt = 1; attempt <= LAUNCH_TRIES; attempt += 1) {
+      if ((await sayHello(paths)) !== undefined) return;
+      await clock.sleep(LAUNCH_DELAY_MIN_MS + random() * (LAUNCH_DELAY_MAX_MS - LAUNCH_DELAY_MIN_MS));
+    }
+    throw new Error('the resident host was launched and did not answer');
+  }
+
+  return {
+    async handle(request: Request): Promise<Envelope> {
+      const body = JSON.stringify(forClient(request, cwd));
+      try {
+        if ((await sayHello(paths)) === undefined) await startHost();
+        return envelopeOf(await post(paths, '/v1/handle', headers, body));
+      } catch (error) {
+        const cause = error instanceof Error ? error.message : String(error);
+        return errorEnvelope('host_unreachable', `The resident gsd-atlas host could not be reached: ${cause}`);
+      }
+    },
+  };
+}

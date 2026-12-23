@@ -19,6 +19,7 @@ import type { TempDir, TempGitRepo } from '../src/test-kit/index.ts';
 import { CLI_BIN, maskNonce } from './test-helpers/fixture-repo.ts';
 import { startMcp } from './test-helpers/mcp-client.ts';
 import type { McpClient } from './test-helpers/mcp-client.ts';
+import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const BUILTIN_TYPESCRIPT = path.resolve(import.meta.dirname, '..', 'modules', 'typescript');
 const decoder = new TextDecoder();
@@ -117,6 +118,7 @@ export async function makeEmitFixture(files: Readonly<Record<string, string>>, o
     async cleanup() {
       for (const server of started) await server.killAndStderr();
       started.length = 0;
+      await stopResidentHost(env);
       tmp.cleanup();
       repo.cleanup();
     },

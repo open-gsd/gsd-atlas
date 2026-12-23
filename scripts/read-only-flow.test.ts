@@ -106,6 +106,7 @@ describe('read-only flow with the real binaries', () => {
       assert.equal((await build(fixture)).code, 0);
       assert.equal((await find(first, fixture)).ok, true);
       await first.close();
+      await fixture.stopHost();
 
       // An index written by an older gsd-atlas: nothing in it can be read, and opening it as the leader would
       // delete and recreate it while holding the lease.

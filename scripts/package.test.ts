@@ -314,6 +314,7 @@ test('pack contents', async () => {
     'package.json',
     'dist/bin/gsd-atlas.js',
     'dist/bin/gsd-atlas-mcp.js',
+    'dist/bin/gsd-atlas-host.js',
     'schemas/atlas-lang.schema.json',
     // SKL-01, OQ6: the routing skill ships in the package; `gsd-atlas init` does not copy it in Phase 3.
     'skills/gsd-atlas/SKILL.md',

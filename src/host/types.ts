@@ -60,6 +60,11 @@ export interface HostOptions {
   readonly clock?: Clock;
   /** The directory a repo-scoped request without `repo` or `cwd` is about. Default: `roots.repoRoot`. */
   readonly cwd?: string;
+  /**
+   * A tenant looks for npm-installed language modules in its own repository instead of `roots.npmRoots`. Set by the
+   * resident host, whose own working directory is nobody's project. Default false.
+   */
+  readonly npmRootsPerRepo?: boolean;
   /** The user-level configuration folder; the cache fallback lives under it when `cacheRoot` is not given. */
   readonly userDir?: string;
   readonly config?: UserConfig;

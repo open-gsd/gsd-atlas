@@ -23,6 +23,7 @@ import { startMcp } from './test-helpers/mcp-client.ts';
 import type { McpClient } from './test-helpers/mcp-client.ts';
 import { EXIT_CEILING_MS, stderrOf } from './test-helpers/mcp-process.ts';
 import type { Envelope, RpcMessage } from './test-helpers/mcp-process.ts';
+import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const BIN = path.resolve(import.meta.dirname, '..', 'src', 'bin', 'gsd-atlas-mcp.ts');
 const runner = createRealRunner({ decide: allowAll });
@@ -68,6 +69,7 @@ export async function makeFixture(t: TestContext, options: FixtureOptions = {}):
       each.kill();
       await each.exit();
     }
+    await stopResidentHost(env);
     tmp.cleanup();
     repo.cleanup();
   });

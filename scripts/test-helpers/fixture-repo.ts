@@ -18,6 +18,7 @@ import { createTempGitRepo, makeTempDir, realPath } from '../../src/test-kit/ind
 import type { TempDir, TempGitRepo } from '../../src/test-kit/index.ts';
 import { startMcp } from './mcp-client.ts';
 import type { McpClient } from './mcp-client.ts';
+import { signalResidentHost, stopResidentHost } from './resident-host.ts';
 
 export type FixtureKind = 'ts-three-files' | 'injection' | 'worktrees' | 'two-repos';
 
@@ -98,6 +99,10 @@ export interface FixtureRepo {
   readonly featureDir?: string;
   /** Run `gsd-atlas <args>` to completion. */
   cli(args: readonly string[], options?: CliOptions): Promise<CliRun>;
+  /** Drain the resident host the servers launched, so no process holds the store. */
+  stopHost(): Promise<void>;
+  /** SIGKILL the resident host, the process that holds the store while it runs. */
+  killHost(): Promise<void>;
   /** Start a `gsd-atlas-mcp` server; `cleanup()` kills it if the test did not. */
   mcp(options?: { readonly cwd?: string; readonly env?: Readonly<Record<string, string>> }): McpClient;
   /** Run git in `cwd` (the repository by default) with the isolated configuration; returns stdout. */
@@ -154,11 +159,13 @@ export async function makeFixtureRepo(kind: FixtureKind): Promise<FixtureRepo> {
   const started: McpClient[] = [];
   const cliErrors: string[] = [];
   const repos: TempGitRepo[] = [];
+  let hostEnv: Readonly<Record<string, string>> | undefined;
   const cleanup = async (): Promise<void> => {
     for (const server of started) {
       await server.killAndStderr();
     }
     started.length = 0;
+    if (hostEnv !== undefined) await stopResidentHost(hostEnv);
     tmp.cleanup();
     for (const each of repos) each.cleanup();
   };
@@ -168,6 +175,7 @@ export async function makeFixtureRepo(kind: FixtureKind): Promise<FixtureRepo> {
     repos.push(repo);
     const userDir = path.join(tmp.path, 'user');
     const env: Record<string, string> = { ...repo.envOverlay, GSD_ATLAS_USER_DIR: userDir };
+    hostEnv = env;
     const outside = path.join(realPath(tmp.path), 'outside');
     fs.mkdirSync(outside);
 
@@ -225,6 +233,8 @@ export async function makeFixtureRepo(kind: FixtureKind): Promise<FixtureRepo> {
         for (const [index, server] of started.entries()) lines.push(`gsd-atlas-mcp #${String(index + 1)}: ${(await server.killAndStderr()).trim()}`);
         return lines.join('\n');
       },
+      stopHost: () => stopResidentHost(env),
+      killHost: () => signalResidentHost(env, 'SIGKILL'),
       cleanup,
     };
   } catch (error) {
