@@ -132,8 +132,8 @@ export interface GuideStatus {
     } | null;
   };
   /**
-   * The outages. `count` is how many this host told a session about, and the other three describe the last outage told;
-   * `pending` is what no session has been told of yet.
+   * The outages. `count` is how many this host told a session about, and the other three describe the last outage told,
+   * by this host or one before it; `pending` is what no session has been told of yet.
    */
   readonly outages: GuideOutages & { readonly pending: GuideOutages };
 }

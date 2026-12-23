@@ -12,7 +12,7 @@ import { DEGRADED_CODES, okEnvelope } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
 import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
 import type { AskBackend, AskRequest, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
-import { pendingOutages, takeOutages } from '../host-transport/index.ts';
+import { keepLastTold, lastToldOutage, pendingOutages, takeOutages } from '../host-transport/index.ts';
 import type { HostStart, Outage, OutageLog, OutageReason } from '../host-transport/index.ts';
 import { buildRequest, cleanField, errorEnvelope, weakestTier } from '../query/index.ts';
 import type { GuideStatus } from '../query/index.ts';
@@ -63,7 +63,10 @@ export interface OutageSummary {
   readonly since: string | null;
 }
 
-/** The outages for `status`: the ones this Host has taken in its life, and `pending`, the ones that wait in the log. */
+/**
+ * The outages for `status`: `count` of those this Host has taken in its life, the last one told, by this Host or one
+ * before it, and `pending`, the ones that wait in the log.
+ */
 export interface OutageCounts extends OutageSummary {
   readonly pending: OutageSummary;
 }
@@ -323,7 +326,9 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
   const { stateDir, clock, outageLog: log } = options;
   let opening: Promise<Ledger> | undefined;
   let closed = false;
-  let told = NO_OUTAGES;
+  // The last outage a host before this one told a session about is still the last one told; `count` is this Host's own.
+  const kept = log === undefined ? undefined : lastToldOutage(log);
+  let told: OutageSummary = { ...addUp(NO_OUTAGES, kept === undefined ? [] : [kept]).sum, count: 0 };
 
   /** The Guide's outage port: takes the log, so each outage is told once. It never throws, as `takeOutages` does not. */
   function outageNote(log: OutageLog): string | undefined {
@@ -332,6 +337,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     if (last === undefined) return undefined;
     const { sum, down } = addUp(told, taken);
     told = sum;
+    keepLastTold(log, { at: last.at, surface: last.surface, reason: last.reason, ...(sum.since === null ? {} : { since: sum.since }) });
     const times = `${String(taken.length)} ${taken.length === 1 ? 'time' : 'times'}`;
     const note = `Atlas was unreachable ${times} (last: ${last.reason}, ${last.at})`;
     return down === undefined ? note : `${note}; it was not running from ${String(down.since)} to ${down.at}, and edits then were not checked`;

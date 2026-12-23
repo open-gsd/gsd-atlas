@@ -119,7 +119,11 @@ function refusalLines({ hook_refusals: { token_rejected, token_unreadable, malfo
 const noHostFrom = (since: string | null): string => (since === null ? '' : `, no host from ${since}`);
 
 function outageLine({ outages: { count, last_reason, last_at, since } }: GuideStatus): string {
-  if (count === 0) return 'outages: none told to a session by this host';
+  if (count === 0) {
+    const none = 'outages: none told to a session by this host';
+    // A host before this one told the last outage, and this one has told none.
+    return last_reason === null ? none : `${none}; the last one told was ${last_reason} at ${String(last_at)}${noHostFrom(since)}`;
+  }
   return `outages told to a session by this host: ${String(count)}, last ${String(last_reason)} at ${String(last_at)}${noHostFrom(since)}`;
 }
 
