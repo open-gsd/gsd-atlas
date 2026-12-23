@@ -77,7 +77,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **GUIDE-11**: The same event gets the same verdict on every surface and in every deployment; there are no enforcement modes, and the surface changes only who receives grilling questions. [ADR 31 d7, answer 7]
 - [ ] **GUIDE-12**: When a hook cannot reach Atlas it fails open, and the outage shows in the next SessionStart context and in `status`; each host adapter sets an explicit short timeout, emits valid JSON or nothing, and is tested with malformed-output, timeout and Atlas-down fixtures. [ADR 31 d8; Pitfalls 2, 4]
 - [ ] **GUIDE-13**: A git pre-commit hook and a CI check run `tell(before commit)` on the `full` lane with the same verdict schema, exit non-zero with the redirect text on a block, and report how many rules came back `unchecked`. [ADR 31 d8; Pitfall 4]
-- [ ] **GUIDE-14**: At SessionStart and before compaction the agent receives a short context with the profile status, open findings and open checklist items. [PRD 4.3 layer 3]
+- [x] **GUIDE-14**: At SessionStart and before compaction the agent receives a short context with the profile status, open findings and open checklist items. [PRD 4.3 layer 3]
 - [x] **GUIDE-15**: Atlas's skills (`gsd-atlas`, `gsd-atlas-module-author`) are rewritten around ask-then-follow and carry process only (when to ask, how to record a decision); no facts or rules live in skill text. [PRD 7, 11; ADR 23 amendment]
 - [ ] **GUIDE-16**: The verdict schema is published in the repository as an interface gsd-core and Warden can read without either side pinning a version of the other; the cold and warm hook round trip on each host is measured and reported, not used as a gate. [PRD 3.4, 4.3; ADR 31; PRD 13]
 
@@ -331,7 +331,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | GUIDE-11 | Phase 4 | Pending |
 | GUIDE-12 | Phase 4 | Pending |
 | GUIDE-13 | Phase 5 | Pending |
-| GUIDE-14 | Phase 4 | Pending |
+| GUIDE-14 | Phase 4 | Complete |
 | GUIDE-15 | Phase 4 | Complete |
 | GUIDE-16 | Phase 4 | Pending |
 | INTG-01 | Phase 5 | Pending |
