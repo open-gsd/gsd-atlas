@@ -105,7 +105,7 @@ created: "2026-12-22"
 | T-04-71 | Elevation of Privilege | a hold without the token | low | mitigate | The route comes after the token check, 401 otherwise (server.ts; server.test.ts). (04-26) | closed |
 | T-04-72 | Repudiation | a session with hooks and no MCP server, whose host stops when idle | medium | accept | Reported as `host_stopped` afterwards; named in docs/reference/cli.md and alpha-limitations.md. See R-04-05. (04-26) | closed |
 | T-04-73 | Denial of Service | very many held connections | low | accept | No limit in the code. See R-04-06. (04-26) | closed |
-| T-04-74 | Elevation of Privilege | a `PATH` entry a repository controls, registered by `init` | high | mitigate | Relative entries, `node_modules`, the repository around the working directory and folders another account owns or everybody can write to are refused, in any letter case (src/bin/node-path.ts; node-path.test.ts). (04-27, WR-06, WR-07) | closed |
+| T-04-74 | Elevation of Privilege | a `PATH` entry a repository controls, registered by `init` | high | mitigate | Relative entries, `node_modules`, every git repository but Homebrew at `/opt/homebrew`, and folders another account owns or everybody can write to are refused, in any letter case (src/bin/node-path.ts; node-path.test.ts). (04-27, WR-06, WR-07) | closed |
 | T-04-75 | Denial of Service | a Node path of one shell or a temporary folder | medium | mitigate | Refused; without a good entry the running path is registered (node-path.ts; node-path.test.ts). (04-27) | closed |
 | T-04-76 | Tampering | a stable link later pointed at another Node | low | accept | That is what makes it survive an upgrade. See R-04-07. (04-27) | closed |
 | T-04-77 | Repudiation | false `changed` notes | medium | mitigate | Values are compared (src/rulebook/profile/status.ts; drift.test.ts). (04-28) | closed |
@@ -141,7 +141,7 @@ created: "2026-12-22"
 - T-04-12: a repeated session event is decided again by design, so that it does not return a stale outage note.
 - T-04-43: Xcode's file is written only on request, to a documented path that no real Xcode has confirmed.
 - T-04-44, T-04-47, T-04-48 and T-04-49 are process controls with no automated test.
-- Noted by the audit of the gap plans, all low: 100 dropped hook calls with a valid hook token push older lines out of the outage log; `init` refuses only the innermost repository around the working directory; without a qualifying `PATH` entry it registers the path of the running Node unchecked, as before; the version ranges `package.json` declares now reach `atlas_status` without the fence for untrusted text, cut to 200 characters and stripped of control characters.
+- Noted by the audit of the gap plans, all low: 100 dropped hook calls with a valid hook token push older lines out of the outage log; without a qualifying `PATH` entry it registers the path of the running Node unchecked, as before; the version ranges `package.json` declares now reach `atlas_status` without the fence for untrusted text, cut to 200 characters and stripped of control characters.
 
 ---
 
@@ -153,6 +153,7 @@ created: "2026-12-22"
 | 2026-12-22 | 63 | 63 | 0 | after R-04-04 was accepted |
 | 2026-12-23 | 80 | 80 | 0 | gsd-security-auditor, gap plans 04-24 to 04-29 at c466f14, after R-04-05 to R-04-07 were accepted |
 | 2026-12-23 | 80 | 80 | 0 | not a new audit: T-04-65 and T-04-74 updated for the fixes merged as 0fde545, read by the orchestrator |
+| 2026-12-23 | 80 | 80 | 0 | not a new audit: T-04-74 updated, `init` refuses a link in any repository since 7c0ecef, read by the orchestrator |
 
 ---
 
