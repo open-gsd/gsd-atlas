@@ -9,14 +9,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { compilerWorkerShape, createRealRunner } from '../command-runner/index.ts';
+import { compilerWorkerShape, createRealRunner, hostLauncherShape, launchDetached } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
 import { defaultCacheRoot } from '../fact-store/index.ts';
 import { systemClock } from '../facts/index.ts';
 import { createGovernor } from '../governor/index.ts';
 import { createPooledGrammarEngine } from '../grammar-engine/index.ts';
-import { createInProcessHostClient } from '../host-client/index.ts';
-import type { HostClient, Roots } from '../host-client/index.ts';
+import { createInProcessHostClient, createSocketHostClient, hostPaths } from '../host-client/index.ts';
+import type { HostClient, HostPaths, Roots } from '../host-client/index.ts';
 import { createHost, createTierMemory, defaultStateDir, loadUserConfig, permissionsFor } from '../host/index.ts';
 import type { Host, HostOptions, HostOrigin } from '../host/index.ts';
 import { createParcelEventSource } from '../indexer/index.ts';
@@ -68,6 +68,8 @@ export interface ComposeOptions {
    * measurement script `precise-gate.ts --lazy` uses to look at the reads' own memory behavior). Production omits it.
    */
   readonly tuning?: HostOptions['tuning'];
+  /** Tenants look for npm language modules in their own repository. The resident host sets it. Default false. */
+  readonly npmRootsPerRepo?: boolean;
 }
 
 export interface Composed {
@@ -131,6 +133,7 @@ export function composeHost(options: ComposeOptions): Composed {
     precise: { ...options.precise, memory },
     ...(options.tierHook === undefined ? {} : { tierHook: options.tierHook }),
     ...(options.tuning === undefined ? {} : { tuning: options.tuning }),
+    ...(options.npmRootsPerRepo === undefined ? {} : { npmRootsPerRepo: options.npmRootsPerRepo }),
   });
   const client = createInProcessHostClient({ roots, engine, host });
 
@@ -148,6 +151,62 @@ export function composeHost(options: ComposeOptions): Composed {
       return disposing;
     },
   };
+}
+
+/** Where the files of this user's resident host are. Every client and the host must compute them the same way. */
+export function residentHostPaths(env: Readonly<Record<string, string | undefined>>, home: string): HostPaths {
+  return hostPaths({
+    cacheRoot: defaultCacheRoot(env, home),
+    majorVersion: Number(readVersion().split('.')[0]),
+    platform: process.platform,
+    // Fixed, not TMPDIR: it differs between a terminal and a sandboxed agent, and they must find the same socket.
+    tmpDir: process.platform === 'win32' ? os.tmpdir() : '/tmp',
+  });
+}
+
+/** The absolute path of the host entry file beside this one: `src/bin` in a checkout, `dist/bin` when published. */
+export function resolveHostEntry(): string {
+  const self = fileURLToPath(import.meta.url);
+  return path.join(path.dirname(self), `gsd-atlas-host${path.extname(self)}`);
+}
+
+export interface SocketClientOptions {
+  /** The working directory: the repository a request without `repo` or `cwd` is about. */
+  readonly cwd: string;
+  /** The user's environment: it says where the host is, and a host launched from here inherits it. */
+  readonly env: Readonly<Record<string, string | undefined>>;
+  /** The home directory. Default: the operating system's. */
+  readonly home?: string;
+  /** Who the requests come from. */
+  readonly origin: HostOrigin;
+  /** `gsd-atlas-mcp --allow-build`. Default false. */
+  readonly allowBuild?: boolean;
+}
+
+export type ComposedSocketClient = Pick<Composed, 'client' | 'dispose'>;
+
+/** The client of the resident host. It composes no Host: it launches one through the Command Runner when none serves. */
+export function composeSocketClient(options: SocketClientOptions): ComposedSocketClient {
+  // The host runs in another directory, so a relative user directory is resolved against this one first.
+  const userDir = options.env['GSD_ATLAS_USER_DIR'];
+  const env =
+    userDir === undefined || userDir === '' ? options.env : { ...options.env, GSD_ATLAS_USER_DIR: path.resolve(options.cwd, userDir) };
+  const client = createSocketHostClient({
+    paths: residentHostPaths(env, options.home ?? os.homedir()),
+    origin: options.origin,
+    allowBuild: options.allowBuild === true,
+    build: readVersion(),
+    cwd: options.cwd,
+    async launch() {
+      const launcher = hostLauncherShape({ nodePath: process.execPath, entryPath: resolveHostEntry() });
+      const result = await launchDetached(launcher, { env });
+      if (!result.ok) {
+        throw new Error(`the resident host was not started: ${result.diagnostics.map((each) => each.message).join('; ')}`);
+      }
+    },
+  });
+  // Each request has its own connection, so there is nothing to close; the host stays for other clients.
+  return { client, dispose: () => Promise.resolve() };
 }
 
 /** What decides the runner a Host gets: the environment its children inherit, the user's list, and who started the Host. */

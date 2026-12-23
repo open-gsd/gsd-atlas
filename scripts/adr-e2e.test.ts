@@ -16,6 +16,7 @@ import type { TempDir, TempGitRepo } from '../src/test-kit/index.ts';
 import { CLI_BIN, maskNonce } from './test-helpers/fixture-repo.ts';
 import { startMcp } from './test-helpers/mcp-client.ts';
 import type { McpClient } from './test-helpers/mcp-client.ts';
+import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const decoder = new TextDecoder();
 
@@ -78,6 +79,7 @@ export async function makeAdrFixture(files: Readonly<Record<string, string>>): P
     async cleanup() {
       for (const server of started) await server.killAndStderr();
       started.length = 0;
+      await stopResidentHost(env);
       tmp.cleanup();
       repo.cleanup();
     },

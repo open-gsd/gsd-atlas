@@ -20,6 +20,7 @@ import type { TempDir, TempGitRepo } from '../src/test-kit/index.ts';
 import { CLI_BIN, maskNonce } from './test-helpers/fixture-repo.ts';
 import { startMcp } from './test-helpers/mcp-client.ts';
 import type { McpClient } from './test-helpers/mcp-client.ts';
+import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const decoder = new TextDecoder();
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -93,6 +94,7 @@ export async function makeFixture(files: Readonly<Record<string, string>> = FILE
     async cleanup() {
       for (const server of started) await server.killAndStderr();
       started.length = 0;
+      await stopResidentHost(env);
       tmp.cleanup();
       repo.cleanup();
     },
@@ -359,6 +361,7 @@ describe('explain over the real bins (QRY-07): answer ids, injection, read-only 
       assert.equal(exit.exitCode, 0, server.stderrText());
     } finally {
       await server.killAndStderr();
+      await stopResidentHost(env);
       tmp.cleanup();
       repo.cleanup();
       tmpPid.cleanup();

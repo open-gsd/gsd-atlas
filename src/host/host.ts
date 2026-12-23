@@ -162,6 +162,10 @@ export function createHost(options: HostOptions): Host {
     return tier;
   }
 
+  /** The module roots of one repository's work: the composition's, or with the repository as the npm root. */
+  const rootsOf = (repoDir: string): HostOptions['roots'] =>
+    options.npmRootsPerRepo === true ? { ...options.roots, npmRoots: [repoDir] } : options.roots;
+
   function tenantFor(resolved: Resolved): Promise<Tenant> {
     const key = resolved.identity.storeId;
     const known = tenants.get(key);
@@ -171,7 +175,7 @@ export function createHost(options: HostOptions): Host {
       tree: resolved.tree,
       identity: resolved.identity,
       repoDir: resolved.repoDir,
-      roots: options.roots,
+      roots: rootsOf(resolved.repoDir),
       engine: options.engine,
       governor: getGovernor(),
       clock,
@@ -360,7 +364,7 @@ export function createHost(options: HostOptions): Host {
     if (found === undefined) {
       found =
         options.moduleHostFactory?.(repoDir) ??
-        createModuleHost({ engine: options.engine, roots: { ...options.roots, repoRoot: repoDir } });
+        createModuleHost({ engine: options.engine, roots: { ...rootsOf(repoDir), repoRoot: repoDir } });
       historyModules.set(repoDir, found);
     }
     return found;

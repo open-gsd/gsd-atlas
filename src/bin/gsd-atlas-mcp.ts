@@ -1,22 +1,27 @@
 #!/usr/bin/env node
 /**
  * The `gsd-atlas-mcp` command: a stateless MCP server on stdio (HST-01). The first import is the MCP shim, whose own
- * first import is the stdout guard, so the guard runs before any other module code (research Pitfall 8). The Host is
- * composed on the first tool call, not at start, so `initialize` and `tools/list` are answered before any tenant,
- * store, watcher or grammar exists; it is closed, with its workers, when input ends or on the first SIGTERM or SIGINT
- * (exit 143 or 130; a second signal exits at once), so a client that terminates the server by signal leaves no dirty
- * sentinel, no held lease and no uncheckpointed WAL behind (IN-07).
+ * first import is the stdout guard, so the guard runs before any other module code (research Pitfall 8). Nothing is
+ * composed before the first tool call, so `initialize` and `tools/list` are answered before any host, tenant, store,
+ * watcher or grammar exists.
  *
- * The one flag is `--allow-build` (D-15, SEC-02). This is the MCP origin: its Host never records an approval and, unless
- * the person who started the server passed the flag, never runs a command from the user's permission list.
+ * Tool calls go to the resident host over its socket (FOUND-04), which is launched detached when none serves and
+ * stays for other clients when this server ends. A server started with `--allow-build`, and one on Windows, where the
+ * host has no socket yet, composes its own Host in process; that Host is closed, with its workers, when input ends or
+ * on the first SIGTERM or SIGINT (exit 143 or 130; a second signal exits at once), so a client that terminates the
+ * server by signal leaves no dirty sentinel, no held lease and no uncheckpointed WAL behind (IN-07).
+ *
+ * The one flag is `--allow-build` (D-15, SEC-02). This is the MCP origin: the Host that serves it never records an
+ * approval and, unless the person who started the server passed the flag, never runs a command from the user's
+ * permission list.
  */
 import { protocolStdout, runMcpShim } from '../mcp-shim/index.ts';
 
 import process from 'node:process';
 
 import type { HostClient } from '../host-client/index.ts';
-import { MCP_USAGE, composeHost, parseMcpFlags, readVersion } from './compose.ts';
-import type { Composed } from './compose.ts';
+import { MCP_USAGE, composeHost, composeSocketClient, parseMcpFlags, readVersion } from './compose.ts';
+import type { ComposedSocketClient } from './compose.ts';
 import { installShutdownHandlers } from './shutdown.ts';
 
 const flags = parseMcpFlags(process.argv.slice(2));
@@ -30,12 +35,17 @@ if (!flags.ok) {
 } else {
   const cwd = process.cwd();
   const { allowBuild } = flags;
-  let composed: Composed | undefined;
+  // The resident Host runs no command for an agent. `--allow-build` keeps its own Host until each request carries its
+  // origin to the resident one. Windows has no host socket yet.
+  const inProcess = allowBuild || process.platform === 'win32';
+  let composed: ComposedSocketClient | undefined;
 
-  /** Composes the Host on the first call; a failure to compose is retried on the next call and reported to this one. */
+  /** Composes on the first call; a failure to compose is retried on the next call and reported to this one. */
   const client: HostClient = {
     async handle(request) {
-      composed ??= composeHost({ cwd, env: process.env, stderr: process.stderr, origin: 'mcp', allowBuild });
+      composed ??= inProcess
+        ? composeHost({ cwd, env: process.env, stderr: process.stderr, origin: 'mcp', allowBuild })
+        : composeSocketClient({ cwd, env: process.env, origin: 'mcp' });
       return composed.client.handle(request);
     },
   };

@@ -18,6 +18,7 @@ import type { TempDir, TempGitRepo } from '../src/test-kit/index.ts';
 import { CLI_BIN, maskNonce } from './test-helpers/fixture-repo.ts';
 import { startMcp } from './test-helpers/mcp-client.ts';
 import type { McpClient } from './test-helpers/mcp-client.ts';
+import { signalResidentHost, stopResidentHost } from './test-helpers/resident-host.ts';
 
 const decoder = new TextDecoder();
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -77,6 +78,10 @@ interface Fixture {
   readonly repo: TempGitRepo;
   cli(args: readonly string[]): Promise<Run>;
   mcp(): McpClient;
+  /** Drain the resident host the servers launched, so no process holds the store. */
+  stopHost(): Promise<void>;
+  /** SIGKILL the resident host, the process that runs the compiler worker and holds the store. */
+  killHost(): Promise<void>;
   cleanup(): Promise<void>;
 }
 
@@ -122,9 +127,12 @@ async function makeFixture(files: Readonly<Record<string, string>> = FILES, extr
       started.push(server);
       return server;
     },
+    stopHost: () => stopResidentHost(env),
+    killHost: () => signalResidentHost(env, 'SIGKILL'),
     async cleanup() {
       for (const server of started) await server.killAndStderr();
       started.length = 0;
+      await stopResidentHost(env);
       tmp.cleanup();
       repo.cleanup();
     },
@@ -284,6 +292,7 @@ describe('precise refs over the real stdio server (D-07)', () => {
       await warm.initialize();
       await refsOverMcp(warm, fixture);
       assert.equal((await warm.close()).exitCode, 0, warm.stderrText());
+      await fixture.stopHost();
       // Two fresh processes of the same role now answer the same question from the same store.
       const cli = await fixture.cli(['refs', 'compute', '--repo', fixture.dir, '--path', 'src/lib.cts']);
       assert.equal(cli.code, 0, cli.stderr);
@@ -345,6 +354,7 @@ describe('precise refs over the real stdio server (D-07)', () => {
         const pid = Number(fs.readFileSync(marker, 'utf8'));
         assert.ok(Number.isInteger(pid) && pid > 0);
         assert.equal(alive(pid), true, 'the worker runs while its host runs');
+        await f.killHost();
         server.kill();
         await server.exit();
         // The grace period is 2 s; the worker leaves on its own as soon as its stdin closes.

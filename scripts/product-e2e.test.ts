@@ -129,6 +129,8 @@ describe('two sessions on one repository (STO-08, HST-01)', () => {
 
       const exit = await server.close();
       assert.equal(exit.exitCode, 0, server.stderrText());
+      // The resident host holds the store and outlives the server, so it ends too.
+      await fixture.stopHost();
       // The operating system released the lease with the process: a new build is the leader.
       const rebuilt = await fixture.cli(['build', '--repo', fixture.dir]);
       assert.equal(rebuilt.code, 0, rebuilt.stderr);
@@ -144,6 +146,8 @@ describe('two sessions on one repository (STO-08, HST-01)', () => {
       const blocked = await fixture.cli(['build', '--repo', fixture.dir]);
       assert.equal(blocked.code, 3, 'the live leader holds the lease');
 
+      // The leader is the resident host the server's call launched.
+      await fixture.killHost();
       first.kill();
       await first.exit();
 
