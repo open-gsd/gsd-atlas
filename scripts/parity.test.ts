@@ -18,7 +18,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { FORGED_FENCE, INJECTION_SENTENCE, maskNonce, withFixture } from './test-helpers/fixture-repo.ts';
+import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
+import { CLI_BIN, FORGED_FENCE, INJECTION_SENTENCE, maskNonce, withFixture } from './test-helpers/fixture-repo.ts';
 import type { CliRun, FixtureRepo } from './test-helpers/fixture-repo.ts';
 import type { Envelope } from './test-helpers/mcp-client.ts';
 import { untilSettled } from './test-helpers/settle.ts';
@@ -373,6 +374,60 @@ describe('CLI and MCP parity on the Guide', () => {
       const data = pair.envelope.data as { profile: { status: string }; result: { results: Row[] } };
       assert.equal(data.profile.status, 'unconfirmed');
       assert.ok(data.result.results.some((row) => row.name === 'parse' && row.path === 'a.ts'), 'the definition of parse is in the answer');
+      await server.close();
+    });
+  });
+
+  it('atlas_impact, atlas_history, atlas_check, atlas_plan and atlas_review print the same JSON as gsd-atlas ask', async () => {
+    await withFixture('ts-three-files', async (fixture) => {
+      await build(fixture);
+      const server = fixture.mcp();
+      await server.initialize();
+      const impact = await askGuide(fixture, server, {
+        cli: ['ask', 'impact', '--symbol', 'parse', '--repo', fixture.dir],
+        tool: 'atlas_impact',
+        args: { symbols: ['parse'], worktree: fixture.dir },
+      });
+      assert.equal(impact.code, 0);
+      const reached = (impact.envelope.data as { result: { results: Row[] } }).result.results.map((row) => row.name);
+      assert.ok(reached.includes('load'), `the walk reaches the caller, got ${reached.join(', ')}`);
+      for (const intent of ['history', 'check', 'plan', 'review']) {
+        const pair = await askGuide(fixture, server, {
+          cli: ['ask', intent, '--question', 'why', '--repo', fixture.dir],
+          tool: `atlas_${intent}`,
+          args: { question: 'why', worktree: fixture.dir },
+        });
+        assert.equal(pair.code, 0);
+        assert.deepEqual(pair.envelope.degraded, ['not_built'], intent);
+      }
+      await server.close();
+    });
+  });
+
+  it('atlas_tell and gsd-atlas tell --event - give the same verdict for a decision', async () => {
+    await withFixture('ts-three-files', async (fixture) => {
+      await build(fixture);
+      const server = fixture.mcp();
+      await server.initialize();
+      const event = {
+        id: 'parity-decision',
+        kind: 'decision',
+        session: { surface: 'mcp', session_id: 'parity', caller: 'agent', worktree: fixture.dir },
+        payload: { chose: 'a' },
+      };
+      const call = await server.callTool('atlas_tell', event);
+      const ran = await createRealRunner({ decide: allowAll }).run({
+        executable: process.execPath,
+        args: [CLI_BIN, 'tell', '--event', '-'],
+        cwd: fixture.outside,
+        env: fixture.env,
+        stdin: JSON.stringify(event),
+      });
+      const line = cliLine({ code: ran.exitCode, stdout: Buffer.from(ran.stdout).toString('utf8'), stderr: Buffer.from(ran.stderr).toString('utf8') });
+      assert.equal(ran.exitCode, 0);
+      assert.equal(line, call.result.content[0]?.text);
+      assert.equal(call.envelope.schema, 'gsd-atlas.verdict/1');
+      assert.deepEqual(call.envelope.degraded, ['no_rules', 'not_built', 'profile_unconfirmed']);
       await server.close();
     });
   });

@@ -9,9 +9,9 @@ import { describe, it } from 'node:test';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import type { JSONRPCMessage } from '@modelcontextprotocol/server';
 
-import { GUIDE_TOOLS, INTENT_TOOL_NAMES, TELL_TOOL_NAME, TOOLS, TOOL_NAMES, buildRequest } from '../host-client/index.ts';
+import { GUIDE_TOOLS, INTENT_TOOL_NAMES, TELL_TOOL_NAME, TOOLS, TOOL_NAMES, buildGuideRequest, buildRequest } from '../host-client/index.ts';
 import type { Envelope, HostClient, Request } from '../host-client/index.ts';
-import { buildMcpServer } from './server.ts';
+import { SERVER_INSTRUCTIONS, buildMcpServer } from './server.ts';
 
 const CANNED: Envelope = {
   schema: 'gsd-atlas.code-find/1',
@@ -155,6 +155,44 @@ describe('buildMcpServer: the default profile (D-07, QRY-06)', () => {
       assert.match(result.instructions ?? '', /data/);
     } finally {
       await mcp.close();
+    }
+  });
+});
+
+describe('buildMcpServer: the Guide tools', () => {
+  it('each sends exactly the request buildGuideRequest builds', async () => {
+    const client = recordingClient(CANNED);
+    const mcp = await connect(client);
+    try {
+      const event = { id: 'e1', kind: 'decision', session: { surface: 'mcp', session_id: 's1', caller: 'agent', worktree: '/r' } };
+      const inputs = GUIDE_TOOLS.map((tool) => [tool.name, tool.intent === 'tell' ? event : { symbols: ['x'], worktree: '/r' }] as const);
+      for (const [name, input] of inputs) await mcp.call(name, input);
+      assert.deepEqual(
+        client.requests,
+        inputs.map(([name, input]) => buildGuideRequest(name, input)),
+      );
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it('the server instructions name every intent tool and atlas_tell, and say to ask before editing', async () => {
+    for (const name of [...INTENT_TOOL_NAMES, TELL_TOOL_NAME]) assert.match(SERVER_INSTRUCTIONS, new RegExp(`\\b${name}\\b`), name);
+    assert.match(SERVER_INSTRUCTIONS, /\bbefore\b/);
+    assert.doesNotMatch(SERVER_INSTRUCTIONS, /Every tool is read-only/);
+  });
+
+  it('each code_ description ends by pointing to the intent tool that asks the same thing', () => {
+    const pointers: Readonly<Record<string, string>> = {
+      code_find: 'atlas_how',
+      code_refs: 'atlas_how',
+      code_context: 'atlas_how',
+      code_explain: 'atlas_how',
+      code_impact: 'atlas_impact',
+    };
+    for (const tool of TOOLS.filter((each) => each.name.startsWith('code_'))) {
+      const last = tool.description.split(/(?<=\.)\s+/).at(-1) ?? '';
+      assert.match(last, new RegExp(`\\b${pointers[tool.name] ?? 'no pointer listed'}\\b`), `${tool.name}: ${last}`);
     }
   });
 });
