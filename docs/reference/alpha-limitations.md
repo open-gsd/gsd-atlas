@@ -12,7 +12,7 @@ What this alpha of gsd-atlas does and does not do, and the status of its decisio
 
 ### Platforms
 
-Windows is not supported in the alpha. gsd-atlas is built and tested on macOS and Linux. The Windows CI jobs run but are allowed to fail, and known Windows failures are listed in the project's planning notes. Windows support is planned after the alpha.
+Windows is not supported in the alpha. gsd-atlas is built and tested on macOS and Linux. Continuous integration runs no Windows job, because Windows is postponed past the alpha. Windows support is planned after the alpha.
 
 ### Node and git
 
@@ -24,7 +24,7 @@ The `typescript` module reads `.ts`, `.cts` and `.mts` files. The `javascript` m
 
 ### Commands and tools
 
-The command line has `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `tell`, `health`, `build`, `maintain`, `status`, `rate`, `init`, `allow`, `diagnostics`, `bug`, `lang list` and `lang test` ([the CLI reference](cli.md)). The MCP server offers fourteen tools over stdio: `atlas_how`, `atlas_impact`, `atlas_history`, `atlas_check`, `atlas_plan`, `atlas_review`, `atlas_tell`, `code_find`, `code_refs`, `code_context`, `code_impact`, `code_explain`, `atlas_status` and `lang_list` ([the MCP reference](mcp.md)).
+The command line has `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `tell`, `health`, `build`, `maintain`, `status`, `rate`, `init`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm`, `lang list` and `lang test` ([the CLI reference](cli.md)). The MCP server offers fourteen tools over stdio: `atlas_how`, `atlas_impact`, `atlas_history`, `atlas_check`, `atlas_plan`, `atlas_review`, `atlas_tell`, `code_find`, `code_refs`, `code_context`, `code_impact`, `code_explain`, `atlas_status` and `lang_list` ([the MCP reference](mcp.md)).
 
 ### Precise tier
 
@@ -41,6 +41,8 @@ A language module can declare a `precise.command`. It runs only after the user a
 ## Not available
 
 - **Windows.** Windows is not supported in the alpha; see [Platforms](#platforms).
+- **Rules.** No rule pack exists, so every answer of the Guide has an empty `rules`, every verdict is `proceed`, and nothing blocks an edit, also after a person has confirmed the profile.
+- **Four of the Guide's questions.** `atlas_history`, `atlas_check`, `atlas_plan` and `atlas_review`, and the same words of `gsd-atlas ask`, answer `not_built`. A decision told with `atlas_tell` is not added to a memory.
 - **A TypeScript 7.x resolver.** A 7.x project is answered by the shipped 6.0.3 compiler.
 - **An importer for a module's `precise.command`.** The command is gated by approval and only its exit status, signal, time-out flag and duration are reported.
 - **Submission or automatic intake of diagnostics.** A diagnostics report and a bug bundle are files on this machine. Nothing is submitted.
@@ -48,13 +50,13 @@ A language module can declare a `precise.command`. It runs only after the user a
 - **SDK facts.** No SDK pack exists, and no built-in module has a `platform` tier.
 - **Swift.** No Swift module exists.
 - **A host that is always running.** One resident host serves each user, but nothing restarts a host that crashes or is stopped while a session is open, a session without the Atlas MCP server does not keep it running, and no service starts it at login. See [the status section of the CLI reference](cli.md#gsd-atlas-status).
-- **Enforcement.** Nothing requires an agent to use the atlas tools. The hooks `gsd-atlas init` installs for Claude Code advise only, and an edit goes ahead when a hook fails or Atlas is not running. `init` installs no hooks for Cursor or Codex, and no skills for Cursor. For Claude Agent in Xcode it registers the MCP server only, on request (`--agent xcode-claude`); the place comes from published documentation, and the registration was tried in Xcode on one Mac only, without comparing Xcode's other agent settings. It installs nothing for Codex in Xcode. Hooks on Windows are not supported yet.
+- **Enforcement.** Nothing requires an agent to use the atlas tools. An edit goes ahead when a hook that `gsd-atlas init` installs for Claude Code fails or Atlas is not running. `init` installs no hooks for Cursor or Codex, and no skills for Cursor. For Claude Agent in Xcode it registers the MCP server only, on request (`--agent xcode-claude`); the place comes from published documentation, and the registration was tried in Xcode on one Mac only, without comparing Xcode's other agent settings. It installs nothing for Codex in Xcode. Hooks on Windows are not supported yet.
 - **The dashboard.** `gsd-atlas status` prints local metrics as JSON; no dashboard exists.
 - **Resolved references between packages.** References between the packages of a multi-package repository are not claimed.
 
 ## Privacy
 
-- gsd-atlas opens no network connection when it indexes a repository or answers a question, and it sends no telemetry.
+- gsd-atlas opens no network connection when it indexes a repository or answers a question, and it sends no telemetry. The resident host listens on 127.0.0.1 for the Claude Code hook.
 - Diagnostics are off by default, each data type is approved separately, and a report is a local file. `gsd-atlas bug` writes a bundle on this machine and uploads nothing.
 - Permissions come only from the user's own configuration folder, never from a repository. The reasons are in [about how atlas decides what to trust](../explanation/how-atlas-decides-what-to-trust.md).
 
@@ -66,17 +68,17 @@ The diagnostics record is one of these proposals, and its submission and automat
 
 ## Evaluation status
 
-The registered evaluation is complete. Its registered verdict is quoted from [the analysis](../eval/analysis.md):
+The Open GSD team has retired this evaluation, as the product requirements ([../PRD.md](../PRD.md)) record. It gates nothing, and no workflow or release check runs it. The evaluation was completed before that, and its registered verdict is quoted from [the analysis](../eval/analysis.md):
 
 ```text
 OVERALL: MVP not met
 ```
 
-The accuracy criterion was met. The token criterion was not met. The citation criterion was not met. Further development that the project gates on this evaluation is blocked until a new registered run meets the gate.
+The accuracy criterion was met. The token criterion was not met. The citation criterion was not met.
 
-The atlas arm had the gsd-atlas tools and the gsd-atlas skill, which the model could see and load, and the grep arm had neither. The design is in [the pre-registration](../eval/preregistration.md).
+The atlas arm had the gsd-atlas tools and the gsd-atlas skill, which the model could see and load, and the grep arm had neither. The design was registered in [the pre-registration](../eval/preregistration.md).
 
-The figures are copied from the analysis, which holds the rules and the other figures:
+The figures were copied from the analysis, which also holds the rules and the other figures:
 
 | Criterion | Atlas arm | Grep arm | Result |
 | --- | --- | --- | --- |
@@ -84,4 +86,4 @@ The figures are copied from the analysis, which holds the rules and the other fi
 | Mean billable tokens per session | 47375.1 | 29393.1 | not met |
 | Non-abstain sessions with verifiable citations | 72.7% | 73.7% | not met (threshold 80.0%) |
 
-[The diagnosis](../eval/diagnosis.md) is a separate, descriptive document and does not change the verdict.
+[The diagnosis](../eval/diagnosis.md) was a separate, descriptive document and did not change the verdict.

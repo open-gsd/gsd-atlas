@@ -6,23 +6,35 @@ The workflow publishes from GitHub Actions only, with npm provenance. It never c
 
 ## Before the first release
 
-Do these once.
+Each step says how to check it first. If the check passes, go to the next step.
 
-1. Merge the release workflow to `main`. GitHub shows the Run workflow button only for a workflow file that is on the default branch.
-2. Make the repository public: Settings, then General, then the Danger Zone, then Change visibility. Provenance is not generated for a private repository, and the release workflow refuses a real release from one. Making it public also makes the Actions history and logs of the repository visible to everyone.
-3. Create the environment: Settings, then Environments, then New environment, named `npm-publish`. Add Required reviewers (up to 6; one approval is enough). Leave Prevent self-review off when you are the only maintainer. Optionally restrict the environment to the `main` branch. A repository on a GitHub Free plan can configure environments only while it is public.
+1. Merge everything the release is to hold to `main`, with the current `release.yml`, because the workflow packs the branch it runs from.
+   - Check: with the commit you want to release checked out, run `git fetch origin`, then `git diff --stat origin/main`. It prints nothing.
+   - If it prints files, the commit and `main` differ: merge your work to `main`, or check out `main`. GitHub shows the Run workflow button only for a workflow file that is on the default branch.
+2. Have a public repository. Provenance is not generated for a private one, and the release workflow refuses a real release from one.
+   - Check: `gh repo view open-gsd/gsd-atlas --json visibility --jq .visibility` prints `PUBLIC`.
+   - If not: Settings, then General, then the Danger Zone, then Change visibility. Making the repository public also makes its Actions history and logs visible to everyone.
+3. Have the environment `npm-publish`, with a required reviewer. Do this before the first run, a dry run included: GitHub [creates an environment that a workflow names and that does not exist](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments), and nobody has set a reviewer on that one.
+   - Check: `gh api repos/open-gsd/gsd-atlas/environments --jq '.environments[].name'` lists `npm-publish`. Under Settings, then Environments, then `npm-publish`, Required reviewers names someone.
+   - If it is missing: Settings, then Environments, then New environment, named `npm-publish`. Add Required reviewers (up to 6; one approval is enough). Leave Prevent self-review off when you are the only maintainer. Optionally restrict the environment to the `main` branch. A repository on a GitHub Free plan can configure environments only while it is public.
 4. Make sure you can publish under the `@opengsd` scope on npm: you need an npm account, and `@opengsd` must be an organisation or user that you can publish for.
-5. Create an npm granular access token for the first publish, because a package that has never been published cannot yet have a trusted publisher:
-   1. On npmjs.com, open your profile picture, then Access Tokens, then Generate New Token.
-   2. Set the permission Read and write (publish and stage), select the `@opengsd` scope under Packages and scopes, check Bypass two-factor authentication, and choose a short expiration.
-   3. In the repository, open Settings, then Environments, then `npm-publish`, and add an environment secret named `NPM_TOKEN` with the token.
+5. Have a token for the first publish. It is needed only while `npm view @opengsd/gsd-atlas version` answers with error E404, because a package that has never been published cannot yet have a trusted publisher.
+   - Check: under Settings, then Environments, then `npm-publish`, an environment secret named `NPM_TOKEN` is listed and its token has not expired on npmjs.com.
+   - If it is missing:
+     1. On npmjs.com, open your profile picture, then Access Tokens, then Generate New Token.
+     2. Set the permission Read and write (publish and stage), select the `@opengsd` scope under Packages and scopes, check Bypass two-factor authentication, and choose a short expiration.
+     3. In the repository, open Settings, then Environments, then `npm-publish`, and add an environment secret named `NPM_TOKEN` with the token.
+
+## Date the changelog entry
+
+In `CHANGELOG.md`, set the date in the heading `## [0.1.0-alpha.0] - YYYY-MM-DD` to the day you publish, and merge that to `main`. `release-check` checks that a date is there, not which one, so a wrong date passes.
 
 ## Run a dry run
 
 1. Open the Actions tab, choose Release in the left sidebar, and click Run workflow.
-2. Choose the branch `main`, set `channel` to `alpha`, leave `dry_run` ticked, and set `auth` to `token`.
+2. Choose the branch `main`, set `channel` to `alpha`, leave `dry_run` ticked (the box "Dry run: run every step but publish nothing"), and set `auth` to `token`.
 3. Approve the run in the `npm-publish` environment when GitHub asks.
-4. Read the log. In the `verify` job, `release-check` prints `release-check: ok (channel alpha, version 0.1.0-alpha.0, tag alpha)`. In the `publish` job, the publish step prints the file list of the tarball and names `@opengsd/gsd-atlas@0.1.0-alpha.0`; nothing is sent to the registry.
+4. Read the log. In the job Verify and pack (`verify`), `release-check` prints `release-check: ok (channel alpha, version 0.1.0-alpha.0, tag alpha)`. In the job Publish to npm (`publish`), the publish step prints the file list of the tarball and names `@opengsd/gsd-atlas@0.1.0-alpha.0`; nothing is sent to the registry.
 5. If a step fails, fix the cause on a branch, merge it to `main` and start again. The message of a failed `release-check` names each broken rule.
 
 ## Publish

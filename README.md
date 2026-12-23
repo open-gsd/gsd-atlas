@@ -1,6 +1,6 @@
 # gsd-atlas
 
-gsd-atlas builds a local index of a code repository and answers cited, fresh, worktree-correct questions about it for coding agents: where a symbol is defined, who refers to it, what surrounds it and what depends on it. It answers through the `gsd-atlas` command and a stdio MCP server.
+gsd-atlas builds a local index of a code repository and answers cited, fresh, worktree-correct questions about it for coding agents: where a symbol is defined, who refers to it, what surrounds it and what depends on it. It answers through the `gsd-atlas` command and a stdio MCP server. Its Guide, which an agent asks before a change, answers from the same index.
 
 ## Status
 
@@ -9,6 +9,10 @@ This is an alpha. It indexes TypeScript and JavaScript repositories on macOS and
 The decision records under [docs/adr](docs/adr/README.md) are numbered and Proposed: each one is an open proposal under the Open GSD team's review. A record changes only by a dated amendment or by a new record that supersedes it. [The alpha limitations](docs/reference/alpha-limitations.md) say what is and is not done yet and hold the [evaluation status](docs/reference/alpha-limitations.md#evaluation-status).
 
 To install the alpha from npm, run `npm install -g @opengsd/gsd-atlas@alpha`, then `gsd-atlas --version`. No date for a stable release is promised. [The release channels reference](docs/reference/release-channels.md) lists the channels. To build from a clone instead, use `npm ci --ignore-scripts` and `npm run build`; the tutorial below walks through it.
+
+Beyond lookups, `gsd-atlas ask` and the `atlas_*` tools let an agent ask the Guide before a change; today `how` and `impact` answer with facts from the index. One resident host for each user serves the commands, the MCP servers and the Claude Code hooks. `gsd-atlas init` registers the server and installs the hooks and skills. `gsd-atlas profile` proposes the environment profile of a TypeScript repository, which only a person confirms.
+
+Not built yet: no rules and no SDK facts exist, and `atlas_history`, `atlas_check`, `atlas_plan` and `atlas_review` answer `not_built`. So Atlas advises, and it blocks no edit.
 
 ## Where to go
 
@@ -22,7 +26,6 @@ To install the alpha from npm, run `npm install -g @opengsd/gsd-atlas@alpha`, th
   - [Exclude files from the index](docs/how-to/exclude-files-from-the-index.md)
   - [Approve a precise command for one repository](docs/how-to/approve-a-precise-command.md)
   - [Keep the store healthy](docs/how-to/keep-the-store-healthy.md)
-  - [Run the measured gates locally](docs/how-to/run-the-measured-gates-locally.md)
   - [Contribute a change](docs/how-to/contribute-a-change.md)
   - [Release an alpha to npm](docs/how-to/release-an-alpha.md) (for maintainers)
 - Look up: [the command-line reference](docs/reference/cli.md), [the MCP reference](docs/reference/mcp.md), [TypeScript support](docs/reference/typescript-support.md), [ADR citations](docs/reference/adr-citations.md), [the index exclusions](docs/reference/index-exclusions.md), [the release channels](docs/reference/release-channels.md) and [the alpha limitations](docs/reference/alpha-limitations.md).
