@@ -15,7 +15,7 @@
 
 An `initialize` request with protocol version `2025-06-18` is answered with the same version.
 
-The Host (the part that opens repositories) is composed on the first tool call. `initialize` and `tools/list` are answered before any store, watcher or grammar exists.
+The server opens no repository itself. It sends each tool call to the resident host, a background process that all of a user's Atlas MCP servers and commands share, and starts that host when none runs. `initialize` and `tools/list` are answered by the server alone. The host goes on running when the server ends; see [how long a host runs](cli.md#gsd-atlas-status).
 
 Standard output carries protocol frames only. A direct write to the process's standard output by any library is redirected to standard error. Standard error carries these lines:
 
@@ -26,7 +26,7 @@ Standard output carries protocol frames only. A direct write to the process's st
 | `gsd-atlas-mcp: error internal_error: <message>` | The server failed to start or stopped on an unexpected error. |
 | `gsd-atlas: warning user_config_ignored: <message>` | The user configuration file was ignored (see [the CLI reference](cli.md#environment-and-user-configuration)). |
 
-Exit codes: 0 when input ends; 1 for an argument it does not know; 2 on a start-up failure; 143 after SIGTERM and 130 after SIGINT, once the Host is closed and the writer lease released. A second signal while shutting down exits at once.
+Exit codes: 0 when input ends; 1 for an argument it does not know; 2 on a start-up failure; 143 after SIGTERM and 130 after SIGINT. The resident host and the writer lease it holds are not affected. A second signal while shutting down exits at once.
 
 ### Start-up flags
 
@@ -377,7 +377,7 @@ These are diagnostics, not degraded codes: they do not appear in `degraded`, and
 
 ## Writer lease
 
-One process at a time holds the writer lease of a repository's store. The holder is the process that opened the store first; a process opens it when a tool call arrives for a repository whose store holds an index.
+One process at a time holds the writer lease of a repository's store. That is normally the resident host, which serves every agent session and command of the user; it opens the store when a request arrives for a repository whose store holds an index. Another process can hold the lease instead: the server of an earlier gsd-atlas version that ran its own host, or a resident host of another major version or with another cache folder. Then the process that opened the store first is the holder.
 
 | Aspect | Behaviour |
 | --- | --- |
@@ -385,8 +385,8 @@ One process at a time holds the writer lease of a repository's store. The holder
 | Other processes | Read-only. Their answers carry `degraded: follower`; `atlas_status` shows `store.writerLeaseHeld: false`, `indexer: null` and the reason `follower`. For `fresh` paths a follower parses them into an in-memory overlay for that one request. |
 | Taking over | A follower retries the lease at a jittered interval between 10000 and 30000 ms. The operating system releases the lock when the holder ends, including when it is killed. |
 | Release | When the process exits, or when its tenant has had no request and none in flight for 1800000 ms (30 minutes); the next request opens it again. |
-| `build` and `maintain` from a non-holder | `lease_held`; the command line exits 3. `maintain resolve` does not need the lease while no precise tier is active. |
-| Hand-off | A build cannot be handed to the process that holds the lease. |
+| `build` and `maintain` | The resident host runs them, also while agent sessions are open. When another process holds the lease: `lease_held`; the command line exits 3. `maintain resolve` does not need the lease while no precise tier is active. |
+| Hand-off | A resident host that does not hold the lease cannot hand a build to the process that does. |
 
 The `lease_held` text is `gsd-atlas process <pid> (version <version>) holds the writer for this repository, so this process cannot index or run maintenance. Handing a build to the process that holds the writer is not available yet: end that process (the agent session that started it), run the command again in a terminal, then start the agent again.` When the holder is not known it reads `another gsd-atlas process`.
 
