@@ -5,63 +5,63 @@ titles: json
 findings:
   - id: CR-01
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "A verdict is reused across repositories, sessions and event kinds that share an id"
   - id: CR-02
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "`atlas_tell` publishes a top-level `oneOf` input schema"
   - id: WR-01
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "Hook calls the host refuses leave no trace, and edits go unchecked"
   - id: WR-02
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "Draining a host with a request in flight records the exit as `idle`"
   - id: WR-03
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "`ask how` and `ask impact` always report `tier: \"grammar\"`"
   - id: WR-04
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "A request to the host has no time limit"
   - id: IN-01
     severity: info
-    disposition: open
+    disposition: fixed
     title: "Every kind of request is sent again after a lost connection"
   - id: IN-02
     severity: info
-    disposition: open
+    disposition: fixed
     title: "A newer client gives up while an older host finishes a long drain"
   - id: IN-03
     severity: info
-    disposition: open
+    disposition: fixed
     title: "A damaged token file is never repaired"
   - id: IN-04
     severity: info
-    disposition: open
+    disposition: fixed
     title: "An old host that lost its files can remove its successor's socket"
-open: 10
+open: 0
 total: 10
-recorded: 2026-12-23T04:23:23.309Z
+recorded: 2026-12-23T05:29:52.669Z
 ---
 
 # Phase 04: Code Review Disposition
 
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
-| CR-01 | critical | open | - |
-| CR-02 | critical | open | - |
-| WR-01 | warning | open | - |
-| WR-02 | warning | open | - |
-| WR-03 | warning | open | - |
-| WR-04 | warning | open | - |
-| IN-01 | info | open | - |
-| IN-02 | info | open | - |
-| IN-03 | info | open | - |
-| IN-04 | info | open | - |
+| CR-01 | critical | fixed | 04-REVIEW-FIX.md |
+| CR-02 | critical | fixed | 04-REVIEW-FIX.md |
+| WR-01 | warning | fixed | 04-REVIEW-FIX.md |
+| WR-02 | warning | fixed | 04-REVIEW-FIX.md |
+| WR-03 | warning | fixed | 04-REVIEW-FIX.md |
+| WR-04 | warning | fixed | 04-REVIEW-FIX.md |
+| IN-01 | info | fixed | 04-REVIEW-FIX.md |
+| IN-02 | info | fixed | 04-REVIEW-FIX.md |
+| IN-03 | info | fixed | 04-REVIEW-FIX.md |
+| IN-04 | info | fixed | 04-REVIEW-FIX.md |
 
 Dispositions: `open` (recorded, not yet triaged), `fixed`, `skipped`, `deferred`.
 Set `deferred` by hand and put the reason in the Source cell; both are preserved. A `|` in the reason is kept as prose and escaped on the next run.
