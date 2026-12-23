@@ -221,6 +221,15 @@ export function composeSocketClient(options: SocketClientOptions): ComposedSocke
   return { client, dispose: () => Promise.resolve() };
 }
 
+export interface CliClientOptions extends ComposeOptions {
+  /** TEST HOOK. Start a resident host. Default: the detached launcher. */
+  readonly launch?: () => Promise<void>;
+}
+
+export function composeCliClient(options: CliClientOptions): ComposedSocketClient {
+  return composeHost({ ...options, origin: 'cli' });
+}
+
 /** What decides the runner a Host gets: the environment its children inherit, the user's list, and who started the Host. */
 export interface RunnerOptions {
   readonly env: Readonly<Record<string, string | undefined>>;

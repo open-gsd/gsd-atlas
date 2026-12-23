@@ -2,15 +2,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import type { TestContext } from 'node:test';
 import { runCli } from '../cli/index.ts';
 import { allowAll, commandHash, createRealRunner } from '../command-runner/index.ts';
 import type { CommandRunner, CommandSpec, UserPermissions } from '../command-runner/index.ts';
 import { PROTOCOL_VERSION } from '../facts/index.ts';
+import { serveHostSocket } from '../host-transport/index.ts';
+import type { HostSocketServer } from '../host-transport/index.ts';
 import { loadUserConfig, needsApprovalFrom } from '../host/index.ts';
 import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
 import { createTempGitRepo, makeTempDir, realPath } from '../test-kit/index.ts';
-import { KNOWN_ADAPTERS, composeHost, makeRunner, parseMcpFlags } from './compose.ts';
+import { runCliMain } from './cli-main.ts';
+import { KNOWN_ADAPTERS, composeCliClient, composeHost, makeRunner, parseMcpFlags, readVersion, residentHostPaths } from './compose.ts';
 import type { Composed } from './compose.ts';
 
 const toyModule = path.resolve(import.meta.dirname, '..', '..', 'test', 'fixtures', 'modules', 'toy');
@@ -470,5 +474,114 @@ describe('composeHost: the built-in TypeScript tier (SEC-02)', () => {
     assert.ok(last !== undefined);
     assert.notEqual(last.memory, one.memory);
     assert.equal(last.memory.budget.derived.budgetMb, 1024);
+  });
+});
+
+interface CliWorld {
+  readonly repo: string;
+  /** The kind, origin and directory of each request the stand-in host was sent. */
+  readonly served: Array<{ kind: string; origin: string; cwd: unknown }>;
+  launches(): number;
+  /** Make every later attempt to start a host fail, as in a sandbox that forbids it. */
+  forbidHost(): void;
+  run(argv: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+}
+
+/** `gsd-atlas` as `runCliMain` runs it, over a real repository, with a stand-in host behind the injected launcher. */
+async function cliWorld(t: TestContext): Promise<CliWorld> {
+  const tmp = makeTempDir();
+  const repo = await createTempGitRepo({ runner: setupRunner, world: { committed: { 'a.ts': 'export const a = 1;\n' } } });
+  const home = path.join(tmp.path, 'home');
+  const env = { ...process.env, ...repo.envOverlay, XDG_CACHE_HOME: path.join(tmp.path, 'cache'), GSD_ATLAS_USER_DIR: path.join(tmp.path, 'user') };
+  const paths = residentHostPaths(env, home);
+  const served: CliWorld['served'] = [];
+  let launches = 0;
+  let forbidden = false;
+  let server: HostSocketServer | undefined;
+
+  const launch = async (): Promise<void> => {
+    launches += 1;
+    if (forbidden) throw new Error('no process may be started here');
+    server = await serveHostSocket({
+      paths,
+      build: readVersion(),
+      protocol: PROTOCOL_VERSION,
+      handle: async (request, origin) => {
+        served.push({ kind: request.kind, origin, cwd: (request.args as { cwd?: unknown } | undefined)?.cwd });
+        return { schema: 'test.host/1', ok: true, data: {}, diagnostics: [] } as never;
+      },
+      onDrain: () => {},
+    });
+  };
+  t.after(async () => {
+    await server?.close();
+    if (path.dirname(paths.socket) !== paths.dir) fs.rmSync(path.dirname(paths.socket), { recursive: true, force: true });
+    tmp.cleanup();
+    repo.cleanup();
+  });
+
+  return {
+    repo: repo.dir,
+    served,
+    launches: () => launches,
+    forbidHost: () => {
+      forbidden = true;
+    },
+    async run(argv) {
+      const stdout = sink();
+      const stderr = sink();
+      const code = await runCliMain({
+        argv,
+        compose: () => composeCliClient({ cwd: repo.dir, env, home, stderr, launch }),
+        runCli,
+        version: readVersion,
+        stdout,
+        stderr,
+        cwd: repo.dir,
+        init: { home, cwd: repo.dir, platform: process.platform, env, mcp: { command: process.execPath, args: [] } },
+      });
+      return { code, stdout: stdout.written.join(''), stderr: stderr.written.join('') };
+    },
+  };
+}
+
+const codesOf = (stdout: string): string[] => (JSON.parse(stdout) as { diagnostics: Array<{ code: string }> }).diagnostics.map((each) => each.code);
+
+describe('gsd-atlas and the resident host (Q6 = through-host)', { skip: process.platform === 'win32' }, () => {
+  it('the CLI goes through the resident host', async (t) => {
+    const world = await cliWorld(t);
+    const done = await world.run(['status']);
+    assert.equal(done.code, 0, done.stderr);
+    assert.equal(world.launches(), 1, 'one launch');
+    assert.deepEqual(world.served, [{ kind: 'status', origin: 'cli', cwd: world.repo }], 'one socket request, from the cli, about its directory');
+  });
+
+  it('what writes no store and needs this terminal is answered by the command itself', async (t) => {
+    const world = await cliWorld(t);
+    for (const argv of [['lang', 'list'], ['init', '--dry-run', '--agent', 'claude']]) {
+      const done = await world.run(argv);
+      assert.equal(done.code, 0, `${argv.join(' ')}: ${done.stderr}`);
+    }
+    assert.equal(world.launches(), 0);
+    assert.deepEqual(world.served, []);
+  });
+
+  it('health answers in this process when no host can be reached, and says so', async (t) => {
+    const world = await cliWorld(t);
+    world.forbidHost();
+    const done = await world.run(['health']);
+    assert.equal(world.launches(), 1, 'a host was tried first');
+    assert.equal(done.code, 0, done.stdout);
+    assert.ok(codesOf(done.stdout).includes('host_unreachable'), done.stdout);
+    assert.equal((JSON.parse(done.stdout) as { ok: boolean }).ok, true);
+  });
+
+  it('every other command reports the host it could not reach and writes no store', async (t) => {
+    const world = await cliWorld(t);
+    world.forbidHost();
+    const done = await world.run(['build']);
+    assert.equal(done.code, 2, done.stdout);
+    assert.deepEqual(codesOf(done.stdout), ['host_unreachable']);
+    assert.equal(fs.existsSync(path.join(world.repo, '.git', 'gsd-atlas')), false);
   });
 });
