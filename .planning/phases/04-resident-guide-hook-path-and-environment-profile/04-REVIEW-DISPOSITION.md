@@ -5,15 +5,15 @@ titles: json
 findings:
   - id: WR-05
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "An outage note is taken for a reply that nobody receives"
   - id: WR-06
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "A link that another user can replace is registered to run at every session start"
   - id: WR-07
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "The repository and temporary-folder refusals are bypassed by letter case"
   - id: CR-01
     severity: critical
@@ -55,18 +55,18 @@ findings:
     severity: info
     disposition: fixed
     title: "An old host that lost its files can remove its successor's socket"
-open: 3
+open: 0
 total: 13
-recorded: 2026-12-23T14:18:50.045Z
+recorded: 2026-12-23T14:47:04.537Z
 ---
 
 # Phase 04: Code Review Disposition
 
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
-| WR-05 | warning | open | - |
-| WR-06 | warning | open | - |
-| WR-07 | warning | open | - |
+| WR-05 | warning | fixed | 04-REVIEW-FIX.md |
+| WR-06 | warning | fixed | 04-REVIEW-FIX.md |
+| WR-07 | warning | fixed | 04-REVIEW-FIX.md |
 | CR-01 | critical | fixed | 04-REVIEW-FIX.md (not in the current review) |
 | CR-02 | critical | fixed | 04-REVIEW-FIX.md (not in the current review) |
 | WR-01 | warning | fixed | 04-REVIEW-FIX.md (not in the current review) |
