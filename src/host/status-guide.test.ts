@@ -62,16 +62,24 @@ test('a confirmed profile is confirmed, and a changed input shows the field diff
   const settled = await statusGuide(at.repo, FACTS);
   assert.deepEqual([settled.profile, settled.advising_only, settled.difference], ['confirmed', false, []]);
 
-  const file = path.join(at.root, 'package.json');
-  const manifest = JSON.parse(fs.readFileSync(file, 'utf8')) as { engines: { node: string } };
-  manifest.engines.node = '>=99.0.0\u202e';
-  fs.writeFileSync(file, JSON.stringify(manifest));
+  const change = (name: string, edit: (parsed: Record<string, Record<string, unknown>>) => void): void => {
+    const file = path.join(at.root, name);
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, Record<string, unknown>>;
+    edit(parsed);
+    fs.writeFileSync(file, JSON.stringify(parsed));
+  };
+  change('package.json', (manifest) => {
+    manifest['engines'] = { node: '>=99.0.0' };
+  });
+  change('tsconfig.build.json', (config) => {
+    config['compilerOptions'] = { ...config['compilerOptions'], lib: ['ES2022', 'DOM\u202e'] };
+  });
 
   const changed = await statusGuide(at.repo, FACTS);
   assert.deepEqual([changed.profile, changed.advising_only], ['changed', false]);
-  assert.ok(changed.difference.length > 0, 'a field differs');
-  const shown = JSON.stringify(changed.difference);
-  assert.match(shown, /99/);
+  assert.match(JSON.stringify(changed.difference.find((each) => each.field === 'node_floor')), /"proposed":"99\.0\.0"/);
+  const lib = changed.difference.find((each) => each.field === 'ts_lib');
+  assert.match(JSON.stringify(lib?.proposed), /dom/i);
   // Text from the repository is cleaned before it reaches a person or an agent.
-  assert.equal(shown.includes('\u202e'), false);
+  assert.equal(JSON.stringify(changed.difference).includes('\u202e'), false);
 });

@@ -111,7 +111,7 @@ Accepted by `rate`, `allow`, `diagnostics` and `bug`. The rating names and value
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--json` | none | `profile` | Print the two envelopes of the Host instead of the report. |
+| `--json` | none | `profile`, `status` | `profile`: print the two envelopes of the Host instead of the report. `status`: leave out the text lines about the resident host. |
 | `--set` | `<field>=<value>` | `profile confirm` | Repeatable. Confirm this value instead of the proposed one (see [gsd-atlas profile confirm](#gsd-atlas-profile-confirm)). |
 
 ### Module roots
@@ -269,14 +269,23 @@ gsd-atlas maintain [reconcile|resolve|refresh|collect|compact|check|all] [--full
 ### gsd-atlas status
 
 ```
-gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>]   (local metrics panels; token figures are estimates)
+gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   (local metrics panels; token figures are estimates)
 ```
 
-- Options: `--repo`, `--cwd`, `--since`.
+- Options: `--repo`, `--cwd`, `--since`, `--json`.
 - Result schema: `gsd-atlas.status/1`.
 - `data.range`: `since` and `until` in milliseconds since the epoch.
 - `data.report`: `answers` (`total`, `ok`, `byTool`, `truncated`, `latency`), `degraded` (code to count), `freshness`, `indexHealth` (`files`, `errorFiles`, `staleFiles`, `sizeBytes`, `at`), `tokens` (`estimatedTotal`, `byTool`, `label`). Hour and day buckets that overlap the window are included whole. Histograms give `count`, `p50UpperBoundMs`, `p95UpperBoundMs`, `overflow` and per-bucket counts; the percentiles are bucket upper bounds. Token figures are estimates (characters divided by four) and are labelled `estimate`.
 - `data.tenant`: `storeId`, `location` (`dir`, `kind`), `leader`, `store`, `indexer`, `governor`, `metrics`, `startup`, `idle`.
+- `data.guide`: what the resident host says about the profile and about itself. It is absent where no resident host answers, as on Windows, which is not supported yet.
+  - `profile` (`unconfirmed`, `confirmed` or `changed`), `advising_only` (true until a person confirms the profile) and `difference` (when `changed`, one `{ field, confirmed, proposed }` per field a new confirmation would change).
+  - `host`: `transport`, `pid`, `started_at` and `previous`: `null` when no host before it is known, else its `started_at` and `exit`, which is `{ at, reason }` (`idle`, `signal` or `drain`) or `none_recorded` when it ended without saying so.
+  - `hook_port`: `listening`, `in_use` or `off`.
+  - `outages`: `count`, `last_reason`, `last_at` and `since`, the start of the latest window with no host. These are the outages this host has told a session about.
+- Without `--json`, stderr also carries one line each for the profile, the host and the outages. stdout is the same envelope either way.
+- A repository with no index answers `not_indexed`, with no `data.guide`.
+- Claude Code's `PreToolUse` hook is an `http` hook: while no host runs, it fails open and nothing is logged. The next host therefore reads the record its predecessor left and adds an outage: `host_died` when no exit was recorded, `host_stopped` when the predecessor stopped by itself (idle, or a signal) after answering a session. A drain (an upgrade, or `init` after a port change) adds none. The hooks send nothing when a session ends, so an idle stop is reported even if the session was already closed.
+- The next host starts with the next command or `SessionStart` hook. Until then nothing shows the outage. After that, the next session context says so; `status` run before any session shows `previous.exit` as `none_recorded` for a host that died, and `outages.count` stays 0 until a session has been told.
 
 ### gsd-atlas rate
 
@@ -373,6 +382,7 @@ The command an agent's hook runs, not one to type. `hook session-start` answers 
 - It reads the hook payload as JSON on standard input, starts the resident host when none serves, and waits at most 3 seconds.
 - `session-start` prints one JSON object whose `hookSpecificOutput.additionalContext` holds the profile status, the open findings and checklist items and the intent tool names. `pre-compact` prints the same context as plain text.
 - When the host can not be reached, does not answer in time or answers with something unreadable, the text says that Atlas is unreachable, that nothing is checked and that edits are not blocked. The outage is recorded in `outage.log` in the host directory, and the next session context says that Atlas was unreachable.
+- A host that died or stopped between hook calls is recorded by the next host instead (see [gsd-atlas status](#gsd-atlas-status)).
 - It always exits 0. A payload it can not read, or a directory that is not in a git repository, prints nothing on standard output.
 - Its requests carry origin `hook`, which can not confirm a profile or approve a command.
 

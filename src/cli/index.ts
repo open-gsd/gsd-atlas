@@ -12,8 +12,8 @@ import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION } from '../host-client/index.ts';
-import type { Envelope, HostClient, IndexStateData, Request } from '../host-client/index.ts';
+import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION, guideLines } from '../host-client/index.ts';
+import type { Envelope, GuideStatus, HostClient, IndexStateData, Request } from '../host-client/index.ts';
 import { runAllow } from './allow.ts';
 import { runBug } from './bug.ts';
 import { runDiagnostics } from './diagnostics.ts';
@@ -101,9 +101,19 @@ function rootsFrom(flags: RootFlags): Record<string, unknown> | undefined {
   return Object.keys(roots).length === 0 ? undefined : roots;
 }
 
+/** `status` as text: what the resident host's part of the reply says, one line each. A reply without it adds nothing. */
+function guideText(data: unknown): string | null {
+  const guide = (data as { readonly guide?: GuideStatus } | null)?.guide;
+  return guide === undefined
+    ? null
+    : guideLines(guide)
+        .map((line) => `gsd-atlas: ${oneLine(line)}\n`)
+        .join('');
+}
+
 /**
  * Send one request, print the envelope exactly as returned, then one reason line per error or warning. `confirm` makes
- * the one line a reply that succeeded adds on stderr (a rating says what it recorded).
+ * the lines a reply that succeeded adds on stderr (a rating says what it recorded, `status` its resident host).
  */
 async function send(io: CliIo, request: Request, confirm?: (data: unknown) => string | null): Promise<number> {
   let envelope: Envelope;
@@ -394,7 +404,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       if (!input.ok) {
         return usageError(io, input.message);
       }
-      return send(io, requestFor(command, input.input), command.request === 'rate' ? ratedLine : undefined);
+      const text = command.request === 'status' && values.json !== true ? guideText : undefined;
+      return send(io, requestFor(command, input.input), command.request === 'rate' ? ratedLine : text);
     }
   }
 }

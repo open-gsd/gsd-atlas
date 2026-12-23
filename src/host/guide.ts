@@ -14,7 +14,7 @@ import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellE
 import type { AskBackend, AskRequest, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
 import { takeOutages } from '../host-transport/index.ts';
 import type { HostStart, OutageLog, OutageReason } from '../host-transport/index.ts';
-import { buildRequest, errorEnvelope } from '../query/index.ts';
+import { buildRequest, cleanField, errorEnvelope } from '../query/index.ts';
 import type { GuideStatus } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
 import { projectFs } from './profile.ts';
@@ -80,13 +80,11 @@ export interface StatusGuideFacts {
 
 /** What `status` shows of the resident host for one worktree: its profile, this process, the one before it and the outages taken. */
 export async function statusGuide(
-  _repo: Pick<Resolved, 'tree' | 'worktree'>,
+  repo: Pick<Resolved, 'tree' | 'worktree'>,
   { start: { record, previous }, transport, hookPort, outages }: StatusGuideFacts,
 ): Promise<GuideStatus> {
   return {
-    profile: 'unconfirmed',
-    advising_only: true,
-    difference: [],
+    ...(await profilePart(repo)),
     hook_port: hookPort,
     host: {
       transport,
@@ -132,6 +130,24 @@ async function profileOf(repo: Resolved): Promise<ProfileStatus> {
     return { status, advising_only };
   } catch {
     return UNCONFIRMED;
+  }
+}
+
+/** A difference's value, made safe to show: it was read from the repository's files. */
+const cleanValue = (value: string | readonly string[] | null): string | readonly string[] | null =>
+  value === null ? null : typeof value === 'string' ? cleanField(value) : value.map(cleanField);
+
+/** The profile as `status` shows it: where it stands and, when an input changed, which fields differ. */
+async function profilePart(repo: Pick<Resolved, 'tree' | 'worktree'>): Promise<Pick<GuideStatus, 'profile' | 'advising_only' | 'difference'>> {
+  try {
+    const reading = await readProfileStatus({ fs: projectFs(repo), root: '' });
+    const difference =
+      reading.status === 'changed'
+        ? reading.difference.map(({ field, confirmed, proposed }) => ({ field, confirmed: cleanValue(confirmed), proposed: cleanValue(proposed) }))
+        : [];
+    return { profile: reading.status, advising_only: reading.advising_only, difference };
+  } catch {
+    return { profile: UNCONFIRMED.status, advising_only: UNCONFIRMED.advising_only, difference: [] };
   }
 }
 

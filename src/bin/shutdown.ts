@@ -11,8 +11,8 @@
  * the bins only wire it. Node delivers only SIGINT on Windows; registering SIGTERM there is harmless.
  */
 
-/** The signals handled, with their numbers (identical on every platform Node supports). */
-const SIGNAL_NUMBERS = { SIGINT: 2, SIGTERM: 15 } as const;
+/** The signals a bin may handle, with their numbers (identical on every platform Node supports). */
+const SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
 
 export type ShutdownSignal = keyof typeof SIGNAL_NUMBERS;
 

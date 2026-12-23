@@ -80,9 +80,38 @@ export interface StatusSnapshot {
   readonly guide?: GuideStatus;
 }
 
-/** Stub for the failing tests. */
-export function guideLines(_guide: GuideStatus): string[] {
-  return [];
+type Difference = GuideStatus['difference'][number];
+
+const fieldValue = (value: Difference['confirmed']): string => (value === null ? 'none' : typeof value === 'string' ? value : value.join(', '));
+
+function profileLine({ profile, difference }: GuideStatus): string {
+  if (profile === 'unconfirmed') return 'profile unconfirmed: Atlas is advising only';
+  if (profile === 'confirmed') return 'profile confirmed';
+  const fields = difference.map((each) => `${each.field} ${fieldValue(each.confirmed)} -> ${fieldValue(each.proposed)}`).join('; ');
+  return `profile changed since a person confirmed it, and the confirmed one applies: ${fields === '' ? 'an input file changed and no field did' : fields}`;
+}
+
+function hostLine({ host, hook_port }: GuideStatus): string {
+  const port = { listening: 'hook port listening', in_use: 'hook port in use, so hooks do not reach this host', off: 'hook port off' }[hook_port];
+  const { previous } = host;
+  const before =
+    previous === null
+      ? 'no host before it is known'
+      : previous.exit === 'none_recorded'
+        ? `the host before it, started ${previous.started_at}, recorded no exit`
+        : `the host before it ended (${previous.exit.reason}) at ${previous.exit.at}`;
+  return `host pid ${String(host.pid)} (${host.transport}) since ${host.started_at}, ${port}; ${before}`;
+}
+
+function outageLine({ outages: { count, last_reason, last_at, since } }: GuideStatus): string {
+  if (count === 0) return 'outages: none told to a session by this host';
+  const window = since === null ? '' : `, no host from ${since}`;
+  return `outages told to a session by this host: ${String(count)}, last ${String(last_reason)} at ${String(last_at)}${window}`;
+}
+
+/** The text of `status`'s resident host part: one line each for the profile, the host and the outages. */
+export function guideLines(guide: GuideStatus): string[] {
+  return [profileLine(guide), hostLine(guide), outageLine(guide)];
 }
 
 const UNAVAILABLE_MESSAGE ='The index status is not available from this host right now.';

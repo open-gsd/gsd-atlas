@@ -107,12 +107,16 @@ function write(paths: HostRecordPaths, record: HostRecord): void {
 
 /**
  * What a host that starts at `now` says about the one before it. A record with no exit is a host that died: the http
- * hooks then failed open and no client wrote anything down.
+ * hooks then failed open and no client wrote anything down. A host that stopped by itself (idle, or a signal) after
+ * answering a session is reported too, because the hooks send nothing when a session ends, so it can not tell an idle
+ * open session from a closed one.
  */
 export function predecessorOutage(previous: HostRecord | undefined, now: string): PredecessorOutage | undefined {
   if (previous === undefined) return undefined;
-  if (previous.exit === undefined) return { reason: 'host_died', since: previous.started_at, at: now };
-  return undefined;
+  const { exit } = previous;
+  if (exit === undefined) return { reason: 'host_died', since: previous.started_at, at: now };
+  if (exit.reason === 'drain' || exit.tells_served === 0) return undefined;
+  return { reason: 'host_stopped', since: exit.at, at: now };
 }
 
 export interface HostStart {
@@ -123,11 +127,18 @@ export interface HostStart {
   readonly outage: PredecessorOutage | undefined;
 }
 
-/** Stub for the failing tests. */
+/**
+ * Say how this host ended, on its own record. Nothing is written when the record is gone or is another host's: a host
+ * whose files were deleted must not put them back, or overwrite its successor's.
+ */
 export function recordHostExit(
-  _paths: HostRecordPaths,
-  _exit: { readonly pid: number; readonly reason: HostExitReason; readonly now: string; readonly tellsServed: number },
-): void {}
+  paths: HostRecordPaths,
+  { pid, reason, now, tellsServed }: { readonly pid: number; readonly reason: HostExitReason; readonly now: string; readonly tellsServed: number },
+): void {
+  const current = readHostRecord(paths);
+  if (current?.pid !== pid) return;
+  write(paths, { ...current, exit: { at: now, reason, tells_served: tellsServed } });
+}
 
 /** Read the predecessor's record and put this host's in its place. `now` is an ISO time. */
 export function recordHostStart(paths: HostRecordPaths, { pid, build, now }: { readonly pid: number; readonly build: string; readonly now: string }): HostStart {

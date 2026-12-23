@@ -234,6 +234,38 @@ test('a drained host is not an outage', { skip: SKIP }, async (t) => {
   assert.equal(guide.outages.count, 0);
 });
 
+test('status run before any session after a kill shows no recorded exit, and the next session is still told', { skip: SKIP }, async (t) => {
+  const world = await makeWorld(t);
+  await world.sessionStart();
+  await world.build();
+  await end(world, 'SIGKILL');
+
+  // This `status` is what launches the next host, so no session has been told of the outage yet.
+  const first = await world.run(['status']);
+  assert.equal(first.code, 0, first.stderr);
+  assert.match(first.stderr, /^gsd-atlas: host pid .*; the host before it, started .*, recorded no exit$/m);
+  assert.match(first.stderr, /^gsd-atlas: outages: none told to a session by this host$/m);
+
+  assert.match(await world.sessionStart(), /host_died/);
+  assert.equal((await world.guide()).outages.count, 1);
+});
+
+test('status on a repository with no index shows no host part, and takes nothing from the next session', { skip: SKIP }, async (t) => {
+  const world = await makeWorld(t);
+  await world.sessionStart();
+  const pid = await world.host();
+  assert.ok(pid !== undefined, 'the host this test launched is serving');
+  process.kill(pid, 'SIGKILL');
+  await pollUntil(CEILING_MS, `the host ${String(pid)} to exit after SIGKILL`, () => !alive(pid));
+
+  const ran = await world.run(['status']);
+  assert.notEqual(ran.code, 0);
+  assert.match(ran.stderr, /not_indexed/);
+  assert.doesNotMatch(ran.stderr, /profile|outages:/);
+  assert.equal((JSON.parse(ran.stdout) as { data: unknown }).data, null);
+  assert.match(await world.sessionStart(), /host_died/);
+});
+
 test('status says in text that the profile is unconfirmed, and --json prints the envelope alone', { skip: SKIP }, async (t) => {
   const world = await makeWorld(t);
   await world.build();

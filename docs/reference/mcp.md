@@ -216,6 +216,7 @@ Result `data`:
 | `policy` | `off`. |
 | `health` | `ok` or `degraded`. |
 | `reasons[]` | Why the index is degraded, in this order: `follower`, `rebuilding`, `reconciling`, `stale_files`, `watch_fallback`, `indexer_failures`. |
+| `guide` | Present when the resident host answers: the profile status, the host, the hook port and the outages, as in [`data.guide` of `gsd-atlas status`](cli.md#gsd-atlas-status). It adds no health reason and no degraded code. |
 
 The answer carries `degraded` codes for the reasons `follower`, `rebuilding`, `reconciling` (as `reconciling`) and `stale_files` (as `stale`).
 
