@@ -154,9 +154,31 @@ export function authoredFindings(uses: readonly ApiUse[], path: string, rules: r
     });
 }
 
+export interface ApplicableRules {
+  /** Rules that can block: they have a check, an approval and an approved way. */
+  readonly rules: readonly ActiveRule[];
+  /** Everything else that applies: rules without a check, and rules that can only advise. */
+  readonly guidance: readonly ActiveRule[];
+}
+
+/** Whether a folder rule is about `path`, which may name a file or a folder. */
+function applies({ concept: { check, platforms } }: ActiveRule, path: string | undefined, platform: string): boolean {
+  if (platforms.length > 0 && !platforms.includes(platform)) return false;
+  if (path === undefined || check?.kind !== 'banned_import' || check.folders === null) return true;
+  return check.folders.some((folder) => path === folder || below(path, folder));
+}
+
+/**
+ * The rules and guidance of the repository and the shared folder for one platform, and for `path` when one is asked
+ * about, each sorted by the id they are shown with.
+ */
 export function applicableRules(
-  _set: { readonly rules: readonly ActiveRule[] },
-  _asked: { readonly path?: string; readonly platform: string },
-): { readonly rules: readonly ActiveRule[]; readonly guidance: readonly ActiveRule[] } {
-  return { rules: [], guidance: [] };
+  set: { readonly rules: readonly ActiveRule[] },
+  { path, platform }: { readonly path?: string; readonly platform: string },
+): ApplicableRules {
+  const applying = set.rules
+    .filter((rule) => applies(rule, path, platform))
+    .sort((a, b) => (shownId(a) < shownId(b) ? -1 : shownId(a) > shownId(b) ? 1 : 0));
+  const blocks = ({ concept, enforced }: ActiveRule): boolean => concept.check !== null && concept.approved_way !== null && enforced;
+  return { rules: applying.filter(blocks), guidance: applying.filter((rule) => !blocks(rule)) };
 }

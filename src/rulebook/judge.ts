@@ -275,6 +275,11 @@ async function judgeWith(input: JudgeInput, analyser: JudgeDeps['analyser'], fac
   const changed = input.changes.filter((change) => change.after !== null && isCodeFile(change.path));
   if (changed.length === 0) return judgement();
 
+  // Every kind of check reads code, so a source that is missing matters to every change of a code file (D-23).
+  if (rules.configIgnored === true) skip([{ id: 'shared' }], 'user_config_ignored');
+  else if (rules.shared === 'unreadable') skip([{ id: 'shared' }], 'shared_rules_unreadable');
+  if (rules.unreadable > 0) skip([{ id: 'repo' }], 'rule_unreadable');
+
   const concerned = rules.rules.filter((rule) => changed.some(({ path }) => concerns(rule, path)));
   // The edit hook starts no linter.
   const linted = concerned.filter((rule) => rule.concept.check?.kind === 'required_lint_rule');

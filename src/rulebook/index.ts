@@ -1,9 +1,51 @@
-/** The Rulebook (ADR 30 and ADR 32, both Proposed): the environment profile, the built-in rules and the judge. */
+/** The Rulebook (ADR 30 and ADR 32, both Proposed): the environment profile, the rules and the judge. */
 export { exceptionFileName, isCodeFile, judge, RULE_IDS } from './judge.ts';
 export type { FileChange, Finding, JudgeDeps, JudgeInput, Judgement, RuleId, Unchecked, UncheckedReason } from './judge.ts';
 export type { ApiFacts, Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
 export { BUILTIN_FAMILIES } from './families/wording.ts';
 export type { BuiltinFamily } from './families/wording.ts';
+export { applicableRules, authoredFindings } from './authored.ts';
+export type { ActiveRule, ApplicableRules } from './authored.ts';
+export { applyPrecedence, emptyRuleSet, factHash } from './precedence.ts';
+export type { ActiveException, ActiveLowering, Precedence, RuleSet } from './precedence.ts';
+export {
+  approvalOf,
+  CONCEPT_MAX_BYTES,
+  CONCEPT_TYPES,
+  conceptHash,
+  readChecklistConcept,
+  readExceptionConcept,
+  readLoweringConcept,
+  readRuleConcept,
+} from './bundle/concepts.ts';
+export type {
+  Approval,
+  ApprovedWay,
+  ConceptBase,
+  ConceptProblem,
+  ConceptResult,
+  ConceptStatus,
+  ExceptionConcept,
+  LoweringConcept,
+  RuleCheck,
+  RuleConcept,
+} from './bundle/concepts.ts';
+export { inForce } from './bundle/in-force.ts';
+export type { InForce } from './bundle/in-force.ts';
+export { loadBundle } from './bundle/load.ts';
+export type {
+  Bundle,
+  BundleAdapter,
+  BundleProblem,
+  LoadedChecklist,
+  LoadedDraft,
+  LoadedException,
+  LoadedLowering,
+  LoadedRule,
+  UnreadableFile,
+} from './bundle/load.ts';
+export { BUNDLE_MAX_ENTRIES, BUNDLE_MAX_LEVELS, createFolderReader, createTextsReader } from './bundle/reader.ts';
+export type { BundleReader } from './bundle/reader.ts';
 export { createUseAnalyser } from './uses/analyse.ts';
 export type { AnalyseInput, Analysis, ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
 export { availabilityOver, effectiveRange, linesIn } from './node-range.ts';
