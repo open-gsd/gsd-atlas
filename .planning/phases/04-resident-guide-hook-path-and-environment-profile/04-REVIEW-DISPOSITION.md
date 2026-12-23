@@ -3,6 +3,18 @@ phase: 04
 review: 04-REVIEW.md
 titles: json
 findings:
+  - id: WR-05
+    severity: warning
+    disposition: open
+    title: "An outage note is taken for a reply that nobody receives"
+  - id: WR-06
+    severity: warning
+    disposition: open
+    title: "A link that another user can replace is registered to run at every session start"
+  - id: WR-07
+    severity: warning
+    disposition: open
+    title: "The repository and temporary-folder refusals are bypassed by letter case"
   - id: CR-01
     severity: critical
     disposition: fixed
@@ -43,25 +55,28 @@ findings:
     severity: info
     disposition: fixed
     title: "An old host that lost its files can remove its successor's socket"
-open: 0
-total: 10
-recorded: 2026-12-23T05:29:52.669Z
+open: 3
+total: 13
+recorded: 2026-12-23T14:18:50.045Z
 ---
 
 # Phase 04: Code Review Disposition
 
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
-| CR-01 | critical | fixed | 04-REVIEW-FIX.md |
-| CR-02 | critical | fixed | 04-REVIEW-FIX.md |
-| WR-01 | warning | fixed | 04-REVIEW-FIX.md |
-| WR-02 | warning | fixed | 04-REVIEW-FIX.md |
-| WR-03 | warning | fixed | 04-REVIEW-FIX.md |
-| WR-04 | warning | fixed | 04-REVIEW-FIX.md |
-| IN-01 | info | fixed | 04-REVIEW-FIX.md |
-| IN-02 | info | fixed | 04-REVIEW-FIX.md |
-| IN-03 | info | fixed | 04-REVIEW-FIX.md |
-| IN-04 | info | fixed | 04-REVIEW-FIX.md |
+| WR-05 | warning | open | - |
+| WR-06 | warning | open | - |
+| WR-07 | warning | open | - |
+| CR-01 | critical | fixed | 04-REVIEW-FIX.md (not in the current review) |
+| CR-02 | critical | fixed | 04-REVIEW-FIX.md (not in the current review) |
+| WR-01 | warning | fixed | 04-REVIEW-FIX.md (not in the current review) |
+| WR-02 | warning | fixed | 04-REVIEW-FIX.md (not in the current review) |
+| WR-03 | warning | fixed | 04-REVIEW-FIX.md (not in the current review) |
+| WR-04 | warning | fixed | 04-REVIEW-FIX.md (not in the current review) |
+| IN-01 | info | fixed | 04-REVIEW-FIX.md (not in the current review) |
+| IN-02 | info | fixed | 04-REVIEW-FIX.md (not in the current review) |
+| IN-03 | info | fixed | 04-REVIEW-FIX.md (not in the current review) |
+| IN-04 | info | fixed | 04-REVIEW-FIX.md (not in the current review) |
 
 Dispositions: `open` (recorded, not yet triaged), `fixed`, `skipped`, `deferred`.
 Set `deferred` by hand and put the reason in the Source cell; both are preserved. A `|` in the reason is kept as prose and escaped on the next run.
