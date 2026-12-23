@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import type { Envelope, HostClient, ProfileStatus, Request, Verdict } from '../host-client/index.ts';
-import { claudeHookOutputSchema, createClaudeCodeHookHandler } from './index.ts';
+import { claudeHookOutputSchema, createClaudeCodeHookHandler, preCompactOutput, sessionStartOutput, toPreToolUseResponse, toTellEvent } from './index.ts';
 
 const fixture = (name: string): string => fs.readFileSync(new URL(`./__fixtures__/claude-code/${name}`, import.meta.url), 'utf8');
 
@@ -34,6 +34,7 @@ const preToolUse = (client: HostClient, body: string): Promise<{ status: number;
 
 /** The parsed body, after the output model has accepted it. */
 function accepted(body: string): Record<string, string> {
+  assert.notEqual(body, '', 'a body with something to say');
   return claudeHookOutputSchema.parse(JSON.parse(body)).hookSpecificOutput as Record<string, string>;
 }
 
@@ -200,6 +201,88 @@ describe('the Claude Code adapter: PreToolUse', () => {
         bodies += 1;
       }
     }
+    for (const input of [...VERDICTS, { unreachable: 'connect_failed' }]) {
+      const body = sessionStartOutput(input);
+      if (body === '') continue;
+      accepted(body);
+      bodies += 1;
+    }
     assert.ok(bodies > 0);
+  });
+});
+
+/** A session context in the shape the Guide renders it. */
+const CONTEXT = [
+  'Atlas session context',
+  'Profile: unconfirmed - Atlas is advising only',
+  'Atlas tools: atlas_how, atlas_impact',
+  'Open findings: none',
+  'Open checklist items:',
+  '- write the migration note',
+].join('\n');
+
+const sessionVerdict = (context: string): Verdict => ({ kind: 'proceed', context, degraded: ['no_rules'], profile: UNCONFIRMED });
+
+describe('the Claude Code adapter: SessionStart and PreCompact', () => {
+  it('session and compaction payloads become session_start and before_compaction events', () => {
+    const startup = toTellEvent('SessionStart', JSON.parse(fixture('session-start-startup.json')));
+    const compact = toTellEvent('SessionStart', JSON.parse(fixture('session-start-compact.json')));
+    const before = toTellEvent('PreCompact', JSON.parse(fixture('pre-compact-auto.json')));
+
+    assert.equal(startup?.kind, 'session_start');
+    assert.equal(compact?.kind, 'session_start');
+    assert.equal(before?.kind, 'before_compaction');
+    assert.equal(new Set([startup.id, compact.id, before.id]).size, 3);
+    assert.equal(toTellEvent('SessionStart', JSON.parse(fixture('session-start-startup.json')))?.id, startup.id);
+    assert.deepEqual(startup, {
+      id: startup.id,
+      kind: 'session_start',
+      session: { surface: 'claude-code', session_id: 'session-demo-1', caller: 'agent', worktree: '/work/demo' },
+    });
+    assert.equal(toTellEvent('PreCompact', JSON.parse(fixture('session-start-startup.json'))), undefined);
+  });
+
+  it('session start output carries the verdict context', () => {
+    const output = accepted(sessionStartOutput(sessionVerdict(CONTEXT)));
+    assert.deepEqual(output, { hookEventName: 'SessionStart', additionalContext: CONTEXT });
+  });
+
+  it('unreachable session start says edits are not blocked', () => {
+    const output = accepted(sessionStartOutput({ unreachable: 'connect_failed' }));
+    assert.equal(output['hookEventName'], 'SessionStart');
+    for (const part of [/unreachable/, /nothing is checked/, /edits are not blocked/, /`gsd-atlas status`/, /connect_failed/]) {
+      assert.match(String(output['additionalContext']), part);
+    }
+  });
+
+  it('the compaction output is plain text with the profile and the open work', () => {
+    const text = preCompactOutput(sessionVerdict(CONTEXT));
+    assert.equal(text, CONTEXT);
+    assert.throws(() => JSON.parse(text) as unknown);
+    assert.match(preCompactOutput({ kind: 'proceed', profile: UNCONFIRMED }), /unconfirmed.*advising only/);
+  });
+
+  it('unreachable compaction output says Atlas was unreachable', () => {
+    const text = preCompactOutput({ unreachable: 'timeout' });
+    for (const part of [/Atlas was unreachable/, /nothing is checked/, /edits are not blocked/, /timeout/]) assert.match(text, part);
+    assert.throws(() => JSON.parse(text) as unknown);
+  });
+
+  it('every session output stays under 10,000 characters and marks the cut', () => {
+    // Line breaks lengthen when escaped, and the pair must not be split.
+    const long = 'line \u{1F600}\n'.repeat(2_500).padEnd(20_000, 'x');
+    const outputs = [
+      sessionStartOutput(sessionVerdict(long)),
+      sessionStartOutput({ unreachable: long }),
+      preCompactOutput(sessionVerdict(long)),
+      preCompactOutput({ unreachable: long }),
+      toPreToolUseResponse(sessionVerdict(long)),
+    ];
+    for (const output of outputs) {
+      assert.ok(output.length > 9_000 && output.length < 10_000, String(output.length));
+      assert.match(output, /\[cut\]/);
+      assert.ok(output.isWellFormed());
+    }
+    assert.match(String(accepted(outputs[1] ?? '')['additionalContext']), /edits are not blocked/);
   });
 });
