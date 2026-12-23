@@ -15,6 +15,7 @@ import { defaultCacheRoot } from '../fact-store/index.ts';
 import { diagnostic, systemClock } from '../facts/index.ts';
 import { createGovernor } from '../governor/index.ts';
 import { createPooledGrammarEngine } from '../grammar-engine/index.ts';
+import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { createInProcessHostClient, createSocketHostClient, hostPaths } from '../host-client/index.ts';
 import type { HostClient, HostPaths, Roots } from '../host-client/index.ts';
 import { createHost, createTierMemory, defaultStateDir, loadUserConfig, permissionsFor } from '../host/index.ts';
@@ -62,6 +63,8 @@ export interface ComposeOptions {
   readonly hostStart?: HostOptions['hostStart'];
   /** TEST HOOK. Takes every runner this composition builds and returns the one the Host is to use. Production omits it. */
   readonly wrapRunner?: (built: CommandRunner) => CommandRunner;
+  /** TEST HOOK. Takes the pooled Grammar Engine and returns the one the Host is to use. Production omits it. */
+  readonly wrapEngine?: (built: GrammarEngine) => GrammarEngine;
   /** TEST HOOK. Called with each precise tier the Host builds (the trace script reads its statistics). Production omits it. */
   readonly tierHook?: (tier: PreciseTier) => void;
   /**
@@ -131,7 +134,8 @@ export function composeHost(options: ComposeOptions): Composed {
 
   // The pooled engine with the approved defaults: its pool size, recycle interval and parse deadline are the
   // constants of 02-CONSTANTS.md, carried by the pool itself.
-  const engine = createPooledGrammarEngine();
+  const pooled = createPooledGrammarEngine();
+  const engine = options.wrapEngine === undefined ? pooled : options.wrapEngine(pooled);
   // Plan 03-27 (D-21): ONE memory budget and worker pool for the whole Host, from the machine's RAM and the approved
   // constants. Every tenant's tier draws on it, so the compiler's memory is bounded machine-wide, not per repository.
   const memory = createTierMemory({ totalMemBytes: options.totalMemBytes ?? os.totalmem() });

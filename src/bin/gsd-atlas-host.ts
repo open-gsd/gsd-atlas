@@ -21,6 +21,7 @@ import path from 'node:path';
 import process from 'node:process';
 
 import type { CommandRunner } from '../command-runner/index.ts';
+import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope, Request } from '../facts/index.ts';
 import { createClaudeCodeHookHandler } from '../hook-adapters/index.ts';
@@ -48,6 +49,8 @@ export interface ResidentHostOptions {
   readonly stderr: { write(text: string): unknown };
   /** TEST HOOK. See `composeHost`. */
   readonly wrapRunner?: (built: CommandRunner) => CommandRunner;
+  /** TEST HOOK. See `composeHost`. */
+  readonly wrapEngine?: (built: GrammarEngine) => GrammarEngine;
   /** Called once a host that ended itself (a drain request, idleness, a deleted file) has stopped. */
   readonly onStopped: () => void;
   /** TEST HOOK. What says when the host is idle or unreachable. Default `watchHostLifetime`. */
@@ -93,6 +96,7 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     hookRefusals: () => hookRefusals,
     hostStart: started,
     ...(options.wrapRunner === undefined ? {} : { wrapRunner: options.wrapRunner }),
+    ...(options.wrapEngine === undefined ? {} : { wrapEngine: options.wrapEngine }),
   });
 
   /** How many `tell` requests were answered: a host that stops after one may leave a session behind. */
