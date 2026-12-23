@@ -105,6 +105,23 @@ export function appendOutage(paths: OutageLog, outage: Omit<Outage, 'at'> & { re
   }
 }
 
+/** What `file` holds that can be told: the outages among its last lines, oldest first. It throws when it can not be read. */
+function outagesIn(file: string): Outage[] {
+  return tailLines(file)
+    .slice(-MAX_LINES)
+    .flatMap((line) => parseLine(line) ?? []);
+}
+
+/** The outages no session has been told of yet, oldest first. The log is read where it is, so asking takes nothing. */
+export function pendingOutages(paths: OutageLog): Outage[] {
+  if (!isOwnDirectory(paths.dir)) return [];
+  try {
+    return outagesIn(paths.outageLog);
+  } catch {
+    return [];
+  }
+}
+
 /** Read and clear the log, oldest first. Only the host takes it. */
 export function takeOutages(paths: OutageLog): Outage[] {
   if (!isOwnDirectory(paths.dir)) return [];
@@ -112,9 +129,7 @@ export function takeOutages(paths: OutageLog): Outage[] {
   try {
     // Renamed first: an outage appended from here on starts a new log.
     fs.renameSync(paths.outageLog, taken);
-    return tailLines(taken)
-      .slice(-MAX_LINES)
-      .flatMap((line) => parseLine(line) ?? []);
+    return outagesIn(taken);
   } catch {
     return [];
   } finally {
