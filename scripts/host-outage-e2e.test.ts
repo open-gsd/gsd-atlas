@@ -302,7 +302,8 @@ test('status on a repository with no index says not_indexed and still shows the 
   const told = refused(json.stdout);
   assert.deepEqual([told.outages.count, told.outages.last_reason], [1, 'host_died']);
 
-  // `health` and the MCP tool give the same bytes.
+  // `health` and the MCP tool give the same bytes, but for the id each answer gets, masked by name.
+  const masked = (line: string): string => line.replace(/"answer_id":"a_[0-9a-f]{16}"/, '"answer_id":"<id>"');
   const health = await world.run(['health']);
   assert.equal(health.code, 2, health.stderr);
   assert.equal(refused(health.stdout).host.pid, first.host.pid);
@@ -311,7 +312,7 @@ test('status on a repository with no index says not_indexed and still shows the 
   await mcp.initialize();
   const call = await mcp.callTool('atlas_status', { repo: world.dir });
   assert.equal(call.result.isError, true);
-  assert.equal(`${call.result.content[0]?.text ?? ''}\n`, (await world.run(['health', '--repo', world.dir])).stdout);
+  assert.equal(masked(`${call.result.content[0]?.text ?? ''}\n`), masked((await world.run(['health', '--repo', world.dir])).stdout));
   await mcp.close();
 
   assert.equal(fs.existsSync(path.join(world.dir, '.git', 'gsd-atlas')), false, 'status created no store');

@@ -25,7 +25,7 @@ import { resolveModules } from '../lang/index.ts';
 import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
 import { ERROR_SCHEMA, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
-import type { GuideStatus } from '../query/index.ts';
+import type { GuideStatus, GuidedRefusal } from '../query/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { DEFAULT_TENANT_TUNING, FLIGHT_FILE, FLIGHT_PREVIOUS_FILE, createFlightRecorder, createTenant, noRecentEnvelope, notIndexedNoStore } from '../tenant/index.ts';
@@ -343,7 +343,7 @@ export function createHost(options: HostOptions): Host {
           if (kind === 'rate' && parsed.rate !== undefined && parsed.rate.scope !== 'feature' && parsed.rate.answerId === undefined) {
             return noRecentEnvelope(parsed.rate.scope);
           }
-          return notIndexedNoStore();
+          return kind === 'status' || kind === 'atlas_status' ? unindexedStatus(kind, resolved) : notIndexedNoStore();
         }
       } catch (error) {
         return tenantFailure(error);
@@ -393,12 +393,25 @@ export function createHost(options: HostOptions): Host {
     });
   }
 
+  const withHookPortWarning = (reply: Envelope): Envelope =>
+    options.hookPort?.() === 'in_use' ? { ...reply, diagnostics: [...reply.diagnostics, HOOK_PORT_IN_USE] } : reply;
+
   async function statusWithHooks(tenant: Tenant, resolved: Resolved, sinceMs: number): Promise<Envelope> {
     const answered = await tenant.statusEnvelope(sinceMs);
     const shown = await guideStatus(resolved);
     const reply =
       shown === undefined || answered.data === null ? answered : { ...answered, data: { ...(answered.data as object), guide: shown } };
-    return options.hookPort?.() === 'in_use' ? { ...reply, diagnostics: [...reply.diagnostics, HOOK_PORT_IN_USE] } : reply;
+    return withHookPortWarning(reply);
+  }
+
+  /**
+   * `status` and `atlas_status` with no index: the same refusal, with the resident host's part beside it, which needs no
+   * index to know (PROF-05). Like the refusal itself it opens no tenant and writes nothing.
+   */
+  async function unindexedStatus(kind: 'status' | 'atlas_status', resolved: Resolved): Promise<GuidedRefusal> {
+    const shown = await guideStatus(resolved).catch(() => undefined);
+    const reply: GuidedRefusal = shown === undefined ? notIndexedNoStore() : { ...notIndexedNoStore(), guide: shown };
+    return kind === 'status' ? withHookPortWarning(reply) : reply;
   }
 
   /**

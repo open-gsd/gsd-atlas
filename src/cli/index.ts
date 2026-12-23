@@ -13,7 +13,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION, guideLines } from '../host-client/index.ts';
-import type { Envelope, GuideStatus, HostClient, IndexStateData, Request } from '../host-client/index.ts';
+import type { Envelope, GuideStatus, GuidedRefusal, HostClient, IndexStateData, Request } from '../host-client/index.ts';
 import { runAllow } from './allow.ts';
 import { runBug } from './bug.ts';
 import { runDiagnostics } from './diagnostics.ts';
@@ -113,7 +113,8 @@ function guideText(data: unknown): string | null {
 
 /**
  * Send one request, print the envelope exactly as returned, then one reason line per error or warning. `confirm` makes
- * the lines a reply that succeeded adds on stderr (a rating says what it recorded, `status` its resident host).
+ * the lines a reply that succeeded adds on stderr (a rating says what it recorded, `status` its resident host). `status`
+ * with no index adds its lines too: its refusal carries the resident host's part.
  */
 async function send(io: CliIo, request: Request, confirm?: (data: unknown) => string | null): Promise<number> {
   let envelope: Envelope;
@@ -127,8 +128,9 @@ async function send(io: CliIo, request: Request, confirm?: (data: unknown) => st
   // A hint rides on the envelope (the fixed `gsd-atlas bug` sentence of `status` and `health`); the person at the terminal is told too.
   for (const hint of envelope.hints ?? []) io.stderr.write(`gsd-atlas: hint: ${oneLine(hint)}\n`);
   const code = exitCodeFor(envelope);
-  if (code === EXIT_OK && confirm !== undefined) {
-    const line = confirm(envelope.data);
+  const { guide } = envelope as GuidedRefusal;
+  if (confirm !== undefined && (code === EXIT_OK || guide !== undefined)) {
+    const line = confirm(guide === undefined ? envelope.data : { guide });
     if (line !== null) io.stderr.write(line);
   }
   return code;

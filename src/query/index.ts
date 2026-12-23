@@ -20,6 +20,7 @@ export type {
   FreshPort,
   FreshReport,
   GuideStatus,
+  GuidedRefusal,
   IndexerStatusLike,
   PolicyMode,
   PreciseState,

@@ -238,6 +238,7 @@ gsd-atlas health [--repo <dir>] [--cwd <dir>]   (index status, the atlas_status 
 - Options: `--repo`, `--cwd` (ignored).
 - Result schema: `gsd-atlas.atlas-status/1`. The `data` fields are listed in the MCP reference (`docs/reference/mcp.md`), under `atlas_status`.
 - `data.health` is `ok` or `degraded`; `data.reasons` lists why (see [Health reasons](#health-reasons)).
+- A repository with no index answers `not_indexed` with the resident host's part in the envelope's `guide` field, as [`gsd-atlas status`](#gsd-atlas-status) does. `health` prints no text lines for it.
 
 ### gsd-atlas build
 
@@ -283,7 +284,7 @@ gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   
   - `hook_port`: `listening`, `in_use` or `off`.
   - `outages`: `count`, `last_reason`, `last_at` and `since`, the start of the latest window with no host. These are the outages this host has told a session about.
 - Without `--json`, stderr also carries one line each for the profile, the host and the outages. stdout is the same envelope either way.
-- A repository with no index answers `not_indexed`, with no `data.guide`.
+- A repository with no index answers `not_indexed` and exits 2. It is an error answer, so `data` is `null`, and the object described under `data.guide` is in the envelope's optional `guide` field instead. The same text lines follow the reason on stderr, and a `hook_port_in_use` warning is added when another program holds the hook port. Asking creates no index and writes nothing to the repository.
 - Claude Code's `PreToolUse` hook is an `http` hook: while no host runs, it fails open and nothing is logged. The next host therefore reads the record its predecessor left and adds an outage: `host_died` when no exit was recorded, `host_stopped` when the predecessor stopped by itself (idle, or a signal) after answering a session. A drain (an upgrade, or `init` after a port change) adds none. The hooks send nothing when a session ends, so an idle stop is reported even if the session was already closed.
 - The next host starts with the next command or `SessionStart` hook. Until then nothing shows the outage. After that, the next session context says so; `status` run before any session shows `previous.exit` as `none_recorded` for a host that died, and `outages.count` stays 0 until a session has been told.
 

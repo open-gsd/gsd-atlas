@@ -130,6 +130,12 @@ export interface GuideStatus {
 }
 
 /**
+ * What `status` and `atlas_status` answer for a repository with no index: the `not_indexed` error, with `data` null as in
+ * every error, and the resident host's part beside it. With an index that part is `data.guide`.
+ */
+export type GuidedRefusal = Envelope & { readonly guide?: GuideStatus };
+
+/**
  * The state `atlas_status` reports, read through ports the Host injects. Query reads no repository content to
  * answer it, and the answer carries counts and flags only.
  */
