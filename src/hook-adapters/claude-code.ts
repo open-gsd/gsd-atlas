@@ -11,6 +11,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { PROTOCOL_VERSION, eventId, verdictSchema } from '../host-client/index.ts';
 import type { FileChangeInput, HostClient, ProfileStatus, Session, TellEvent, Verdict } from '../host-client/index.ts';
+import { cut, renderBlock } from './block-text.ts';
 import type { ClaudeHookOutput } from './claude-code-output.ts';
 
 export const CLAUDE_CODE_SURFACE = 'claude-code';
@@ -170,25 +171,32 @@ export function toTellEvent(eventName: ClaudeCodeEventName, payload: unknown): T
 
 /** Claude Code takes at most 10,000 characters of hook output as context, so every output stays under that. */
 const OUTPUT_LIMIT = 10_000;
-const CUT = ' [cut]';
+/** The most characters of a block's text, which leaves room for what escaping adds. */
+const CLAUDE_BLOCK_MAX_CHARS = 9000;
 
-/** At most `max` characters, ending with the marker when cut, and never between the halves of a surrogate pair. */
-function cut(value: string, max: number): string {
-  if (value.length <= max) return value;
-  let end = max - CUT.length;
-  const last = value.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return value.slice(0, end) + CUT;
-}
+/** A text made to fit the room it is given. */
+type Render = (room: number) => string;
 
-/** The JSON output around `value`, with `value` cut until the whole is under the limit: escaping lengthens it. */
-function output(value: string, around: (value: string) => ClaudeHookOutput['hookSpecificOutput']): string {
+const cutTo =
+  (value: string): Render =>
+  (room) =>
+    cut(value, room);
+
+const blockOf =
+  (verdict: Exclude<Verdict, { kind: 'proceed' }>): Render =>
+  (room) =>
+    renderBlock(verdict, { maxChars: Math.min(room, CLAUDE_BLOCK_MAX_CHARS) });
+
+/** The JSON output around a text, which is given less room until the whole is under the limit: escaping lengthens it. */
+function output(render: Render, around: (value: string) => ClaudeHookOutput['hookSpecificOutput']): string {
   let room = OUTPUT_LIMIT - 1;
-  let body = JSON.stringify({ hookSpecificOutput: around(cut(value, room)) });
+  let value = render(room);
+  let body = JSON.stringify({ hookSpecificOutput: around(value) });
   while (body.length >= OUTPUT_LIMIT) {
-    // One character is at most six once escaped, so this never cuts more than it has to.
-    room -= Math.ceil((body.length - OUTPUT_LIMIT + 1) / 6);
-    body = JSON.stringify({ hookSpecificOutput: around(cut(value, room)) });
+    // One character is at most six once escaped, so this never takes more than it has to.
+    room = Math.min(room, value.length) - Math.ceil((body.length - OUTPUT_LIMIT + 1) / 6);
+    value = render(room);
+    body = JSON.stringify({ hookSpecificOutput: around(value) });
   }
   return body;
 }
@@ -197,34 +205,22 @@ function profileLine({ status, advising_only }: ProfileStatus): string {
   return `Atlas: the environment profile is ${status}${advising_only ? ', so Atlas is advising only' : ''}.`;
 }
 
-/** The rule, the approved way, then the facts with their sources. */
-function blockText({ kind, rule, approved_way, facts }: Exclude<Verdict, { kind: 'proceed' }>): string {
-  return [
-    kind === 'redirect' ? 'Atlas blocked this change.' : 'Atlas blocked this change until a person decides.',
-    `Rule: ${rule.title} (${rule.id}, ${rule.source})`,
-    `Approved way: ${approved_way.text}`,
-    ...(approved_way.example === undefined ? [] : [`Example: ${approved_way.example}`]),
-    'Facts:',
-    ...facts.map((fact) => `- ${fact.statement} (source: ${fact.citation.source})`),
-  ].join('\n');
-}
-
 /** The body for a PreToolUse verdict. It never allows: an explicit allow would bypass the user's own permission flow. */
 export function toPreToolUseResponse(verdict: Verdict): string {
   if (verdict.kind !== 'proceed') {
-    return output(blockText(verdict), (reason) => ({ hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }));
+    return output(blockOf(verdict), (reason) => ({ hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }));
   }
   const context = [verdict.profile.advising_only ? profileLine(verdict.profile) : '', verdict.context ?? ''].filter((line) => line !== '').join('\n');
-  return context === '' ? '' : output(context, (additionalContext) => ({ hookEventName: 'PreToolUse', additionalContext }));
+  return context === '' ? '' : output(cutTo(context), (additionalContext) => ({ hookEventName: 'PreToolUse', additionalContext }));
 }
 
 /** A verdict on a session event, or why the host could not give one. */
 export type SessionOutputInput = Verdict | { readonly unreachable: string };
 
-/** The verdict's context, which the Guide renders, or at least where the profile stands. */
-function sessionText(verdict: Verdict): string {
-  if (verdict.kind !== 'proceed') return blockText(verdict);
-  return verdict.context ?? profileLine(verdict.profile);
+/** A block's text, or the verdict's context, which the Guide renders, or at least where the profile stands. */
+function sessionText(verdict: Verdict): Render {
+  if (verdict.kind !== 'proceed') return blockOf(verdict);
+  return cutTo(verdict.context ?? profileLine(verdict.profile));
 }
 
 /** The reason comes last, so that a cut never takes what the agent needs to know. */
@@ -234,14 +230,14 @@ function unreachableText(lead: string, reason: string): string {
 
 /** What the SessionStart command hook prints. */
 export function sessionStartOutput(input: SessionOutputInput): string {
-  const value = 'unreachable' in input ? unreachableText('Atlas is unreachable', input.unreachable) : sessionText(input);
-  return output(value, (additionalContext) => ({ hookEventName: 'SessionStart', additionalContext }));
+  const render = 'unreachable' in input ? cutTo(unreachableText('Atlas is unreachable', input.unreachable)) : sessionText(input);
+  return output(render, (additionalContext) => ({ hookEventName: 'SessionStart', additionalContext }));
 }
 
 /** What the PreCompact command hook prints: plain text, which Claude Code adds to the compaction instructions. */
 export function preCompactOutput(input: SessionOutputInput): string {
-  const value = 'unreachable' in input ? unreachableText('Atlas was unreachable before this compaction', input.unreachable) : sessionText(input);
-  return cut(value, OUTPUT_LIMIT - 1);
+  const render = 'unreachable' in input ? cutTo(unreachableText('Atlas was unreachable before this compaction', input.unreachable)) : sessionText(input);
+  return render(OUTPUT_LIMIT - 1);
 }
 
 interface HookReply {
