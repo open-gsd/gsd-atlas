@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 
@@ -12,7 +13,7 @@ import { openCatalog } from '../fact-store/index.ts';
 import type { Catalog } from '../fact-store/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import type { TempDir } from '../test-kit/index.ts';
-import { buildNodeFacts } from './index.ts';
+import { buildNodeFacts, buildTypescriptFacts, typescriptInstall } from './index.ts';
 import type { BuildNodeFactsOptions, BuildReport } from './index.ts';
 import { method, nodeDocument, page } from './node/__fixtures__/widgets.ts';
 
@@ -289,4 +290,118 @@ test('a build that waited for one that was aborted runs itself', async () => {
   stop.abort();
   assert.deepEqual((await first).built, []);
   assert.deepEqual((await second).built, ['node:24.1.0']);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The facts of what a project installed (SDK-02; plan 05-23). Every declaration is invented and written here.
+
+const LIBRARY = `/** @deprecated Use frobOther */
+declare function frobText(text: string): string;
+declare function frobOther(text: string): string;
+`;
+const WIDGETS = `/** @deprecated Use spinFast */
+export function spin(): void;
+export function spinFast(): void;
+`;
+
+interface Installed {
+  readonly compiler?: string | null;
+  readonly widgets?: string;
+  readonly declarations?: string;
+}
+
+/** A project under the test's folder with an invented compiler and one type package. */
+function project(name = 'project', { compiler = '6.0.9', widgets = '1.2.3', declarations = WIDGETS }: Installed = {}): string {
+  const root = path.join(tmp.path, name);
+  const write = (file: string, text: string): void => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  };
+  if (compiler !== null) {
+    write('node_modules/typescript/package.json', JSON.stringify({ name: 'typescript', version: compiler }));
+    write('node_modules/typescript/lib/lib.es5.d.ts', LIBRARY);
+  }
+  write('node_modules/@types/widgets/package.json', JSON.stringify({ name: '@types/widgets', version: widgets }));
+  write('node_modules/@types/widgets/index.d.ts', declarations);
+  return root;
+}
+
+const typed = (projectRoot: string, now = NOW) => buildTypescriptFacts({ catalog, projectRoot, lib: ['ES5'], target: null, clock: new FakeClock(now) });
+const LIBRARY_ID = /^typescript:6\.0\.9~lib-[0-9a-f]{8}\.[0-9a-f]{16}$/;
+const WIDGETS_ID = /^types\/widgets:1\.2\.3~[0-9a-f]{16}$/;
+
+test('the installed compiler and type package give two SDKs with their versions', async () => {
+  const report = await typed(project());
+  assert.deepEqual(report.failed, []);
+  assert.equal(report.sdks.length, 2);
+  assert.match(report.sdks[0] ?? '', LIBRARY_ID);
+  assert.match(report.sdks[1] ?? '', WIDGETS_ID);
+  assert.deepEqual(report.built, report.sdks);
+  const [library] = catalog.sdks('typescript');
+  const [widgets] = catalog.sdks('types/widgets');
+  assert.deepEqual([library?.version, library?.readAt, widgets?.version], ['6.0.9', '2026-01-02T03:04:05.000Z', '1.2.3']);
+  assert.equal(catalog.symbol(library?.id ?? '', 'lib#frobText')?.stability, '0');
+  assert.equal(catalog.symbol(widgets?.id ?? '', 'widgets#spin')?.replacement, 'widgets#spinFast');
+});
+
+test('an unchanged install writes nothing', async () => {
+  const root = project();
+  const first = await typed(root);
+  const again = await typed(root, NOW + 86_400_000);
+  assert.equal(first.built.length, 2);
+  assert.deepEqual([again.built, again.kept, again.sdks], [[], first.sdks, first.sdks]);
+  assert.deepEqual(catalog.sdks('typescript').map((sdk) => sdk.readAt), ['2026-01-02T03:04:05.000Z']);
+});
+
+test('another version on disk gives another SDK id', async () => {
+  const first = await typed(project());
+  const upgraded = await typed(project('project', { widgets: '1.3.0' }));
+  assert.match(upgraded.sdks[1] ?? '', /^types\/widgets:1\.3\.0~/);
+  assert.equal(upgraded.sdks.includes(first.sdks[1] ?? ''), false);
+  assert.equal(upgraded.sdks[0], first.sdks[0]);
+});
+
+test('a package that cannot be read is listed by name and does not stop the rest', async () => {
+  const root = project();
+  for (const [name, manifest] of [['broken', '{'], ['hollow', '{"version":"1.0.0"}']] as const) {
+    fs.mkdirSync(path.join(root, 'node_modules', '@types', name), { recursive: true });
+    fs.writeFileSync(path.join(root, 'node_modules', '@types', name, 'package.json'), manifest);
+  }
+  const report = await typed(root);
+  assert.equal(report.sdks.length, 2);
+  assert.deepEqual(report.failed, [
+    { source: 'npm:@types/hollow@1.0.0', reason: 'not_readable' },
+    { source: 'npm:@types/broken', reason: 'not_readable' },
+  ]);
+  assert.deepEqual(catalog.sdks('types/hollow'), []);
+});
+
+test('without a compiler the type packages are still read and the library is listed as missing', async () => {
+  const report = await typed(project('project', { compiler: null }));
+  assert.deepEqual(report.failed, [{ source: 'npm:typescript', reason: 'typescript_facts_missing' }]);
+  assert.equal(report.sdks.length, 1);
+  assert.match(report.sdks[0] ?? '', WIDGETS_ID);
+});
+
+test('two projects with the same versions share the rows', async () => {
+  const first = await typed(project('one'));
+  const second = await typed(project('two'));
+  assert.deepEqual([second.built, second.kept], [[], first.sdks]);
+  assert.equal(catalog.sdks('types/widgets').length, 1);
+});
+
+test('a package that another project changed under the same version has rows of its own', async () => {
+  const honest = await typed(project('one'));
+  const changed = await typed(project('two', { declarations: 'export function spin(): void;\n' }));
+  assert.notEqual(changed.sdks[1], honest.sdks[1]);
+  assert.equal(catalog.symbol(honest.sdks[1] ?? '', 'widgets#spin')?.stability, '0');
+});
+
+test('the install is told apart by the package files alone', async () => {
+  const root = project();
+  const before = typescriptInstall(root);
+  fs.writeFileSync(path.join(root, 'node_modules/@types/widgets/index.d.ts'), 'export {};\n');
+  assert.equal(typescriptInstall(root), before);
+  assert.notEqual(typescriptInstall(project('project', { widgets: '1.3.0' })), before);
+  assert.notEqual(typescriptInstall(project('project', { compiler: '6.1.0' })), before);
 });

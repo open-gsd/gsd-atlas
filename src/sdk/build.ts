@@ -207,3 +207,20 @@ export async function buildNodeFacts(options: BuildNodeFactsOptions): Promise<Bu
   running.set(catalog, mine);
   return (await mine).report;
 }
+
+export interface BuildTypescriptFactsOptions {
+  readonly catalog: Catalog;
+  readonly projectRoot: string;
+  /** `compilerOptions.lib` and `target` of the confirmed profile. */
+  readonly lib: readonly string[] | null | undefined;
+  readonly target: string | null | undefined;
+  readonly clock: Clock;
+}
+
+export async function buildTypescriptFacts(_options: BuildTypescriptFactsOptions): Promise<BuildReport & { readonly sdks: readonly string[] }> {
+  return { built: [], kept: [], failed: [], sdks: [] };
+}
+
+export function typescriptInstall(_projectRoot: string): string {
+  return '';
+}

@@ -20,6 +20,7 @@ import { effectiveRange, linesIn } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
 import { buildNodeFacts } from '../sdk/index.ts';
 import type { BuildReport } from '../sdk/index.ts';
+import type { Resolved } from './route.ts';
 
 /** How often a resident host rechecks. */
 export const FACTS_RECHECK_MS = 86_400_000;
@@ -57,6 +58,10 @@ export interface FactsKeeper {
   state(range: string): FactsState;
   /** What the last build said, when there was one. */
   lastReport(): BuildReport | undefined;
+  /** The TypeScript facts of what `repo` installed are wanted. It never waits. */
+  wantTypes(repo: Pick<Resolved, 'worktree'>, profile: ProfileReading): void;
+  /** The SDK ids of the installed versions, or null while there are none yet. */
+  typesOf(repo: Pick<Resolved, 'worktree'>): readonly string[] | null;
   /** Read what the catalog holds and, in the background, start the recheck. One time for every caller. */
   warm(): Promise<void>;
   /** Abort a running build, which leaves whole lines, and start no other. */
@@ -262,6 +267,10 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
     },
 
     lastReport: () => report,
+
+    wantTypes() {},
+
+    typesOf: () => null,
 
     warm() {
       if (warmed === undefined) {
