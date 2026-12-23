@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
+import { ESCALATION_INSTRUCTION } from './blocks.ts';
 import { createGuide } from './guide.ts';
-import type { Guide, GuideDeps } from './guide.ts';
+import type { Guide, GuideDeps, Judged, JudgedBreak } from './guide.ts';
 import { eventKey, openLedger } from './ledger.ts';
 import { ACTIONS, EVENT_KINDS, INTENT_TOOL_NAMES } from './schema.ts';
 import type { EventKind, TellEvent } from './schema.ts';
@@ -297,4 +298,142 @@ test('the same event told twice at once is decided once', async (t) => {
   assert.deepEqual(second, first);
   assert.equal(notes, 1);
   assert.ok(first.data?.kind === 'proceed' && first.data.context?.includes(NOTE));
+});
+
+// ---------------------------------------------------------------------------------------------
+// Verdicts with breaks: the judge port gives what the test says, and the ledger is a real file.
+
+const RULE = 'atlas/experimental-api';
+
+/** An invented break of one file. */
+function broken(target = 'src/a.ts', name = 'frobnicate'): JudgedBreak {
+  return {
+    rule: { id: RULE, title: 'No experimental Node API', source: 'a built-in rule of gsd-atlas' },
+    approved_way: { text: 'Use a stable API.' },
+    facts: [{ statement: `node:widgets#${name} is experimental.`, citation: { source: 'https://docs.example.invalid/widgets' } }],
+    target,
+    key: `node:widgets#${name}`,
+    allow: `gsd-atlas rules allow ${RULE} 'node:widgets#${name}'`,
+    draft: `okf/atlas/drafts/exceptions/${name}.md`,
+  };
+}
+
+/** A confirmed Guide whose judge says `judgement.current`, one break of src/a.ts until a test changes it. */
+async function judging(t: TestContext, over: Partial<Judged> = {}, deps: Partial<GuideDeps> = {}) {
+  const judgement: { current: Judged } = { current: { breaks: [broken()], advice: [], unchecked: [], checked: [RULE], ...over } };
+  const made = await setup(t, { judge: () => Promise.resolve(judgement.current), ...deps });
+  made.profile.current = CONFIRMED;
+  return { ...made, judgement };
+}
+
+/** The verdict for one more attempt; `id` tells the attempts apart. */
+async function attempt(guide: Guide, id: string, over: Partial<TellEvent> = {}) {
+  const reply = await guide.tell({ ...edit, id, ...over });
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  assert.equal(verdictSchema.safeParse(reply.data).success, true);
+  assert.ok(reply.data !== null);
+  return reply.data;
+}
+
+const kinds = async (guide: Guide, ids: readonly string[]) => {
+  const found: string[] = [];
+  for (const id of ids) found.push((await attempt(guide, id)).kind);
+  return found;
+};
+
+test('the third attempt escalates', async (t) => {
+  const { guide } = await judging(t);
+  assert.deepEqual(await kinds(guide, ['e_1', 'e_2']), ['redirect', 'redirect']);
+  const third = await attempt(guide, 'e_3');
+  assert.ok(third.kind === 'escalate');
+  assert.deepEqual(third.escalation, {
+    because: 'repeated',
+    instruction: ESCALATION_INSTRUCTION,
+    allow_command: `gsd-atlas rules allow ${RULE} 'node:widgets#frobnicate'`,
+    tried: 2,
+  });
+  assert.equal(third.draft_path, 'okf/atlas/drafts/exceptions/frobnicate.md');
+  assert.equal(third.path, 'src/a.ts');
+  assert.deepEqual(await kinds(guide, ['e_4', 'e_5', 'e_6']), ['escalate', 'escalate', 'escalate']);
+});
+
+test('a restart does not reset the count', async (t) => {
+  const { guide, ledger, deps, open } = await judging(t);
+  assert.deepEqual(await kinds(guide, ['e_1', 'e_2']), ['redirect', 'redirect']);
+  ledger.close();
+  const reopened = createGuide({ ...deps, ledger: await open() });
+  const third = await attempt(reopened, 'e_3');
+  assert.ok(third.kind === 'escalate');
+  assert.equal(third.escalation?.tried, 2);
+});
+
+test('a subagent does not reset the count', async (t) => {
+  const { guide } = await judging(t);
+  assert.equal((await attempt(guide, 'e_1', { session: { ...session, agent_id: 'a1' } })).kind, 'redirect');
+  assert.equal((await attempt(guide, 'e_2')).kind, 'redirect');
+  assert.equal((await attempt(guide, 'e_3', { session: { ...session, agent_id: 'a2' } })).kind, 'escalate');
+});
+
+test('another file and another session are counted apart', async (t) => {
+  const { guide, judgement } = await judging(t);
+  await kinds(guide, ['e_1', 'e_2']);
+  assert.equal((await attempt(guide, 'e_3', { session: { ...session, session_id: 's2' } })).kind, 'redirect');
+  judgement.current = { ...judgement.current, breaks: [broken('src/b.ts')] };
+  assert.equal((await attempt(guide, 'e_4', { paths: ['src/b.ts'] })).kind, 'redirect');
+});
+
+test('a replayed event is not another attempt', async (t) => {
+  const { guide } = await judging(t);
+  assert.deepEqual(await kinds(guide, ['e_1', 'e_1', 'e_1', 'e_2']), ['redirect', 'redirect', 'redirect', 'redirect']);
+  assert.equal((await attempt(guide, 'e_3')).kind, 'escalate');
+});
+
+test('a first-time break beside a repeated one escalates, and the repeated one comes first', async (t) => {
+  const { guide, judgement } = await judging(t);
+  await kinds(guide, ['e_1', 'e_2']);
+  judgement.current = { ...judgement.current, breaks: [broken('src/b.ts', 'polish'), broken()] };
+  const third = await attempt(guide, 'e_3');
+  assert.equal(third.kind, 'escalate');
+  assert.ok(third.kind !== 'proceed');
+  assert.equal(third.path, 'src/a.ts');
+  assert.deepEqual(
+    third.more_breaks?.map((each) => each.path),
+    ['src/b.ts'],
+  );
+});
+
+test('every break of a change is counted, also those past the fiftieth', async (t) => {
+  const many = Array.from({ length: 60 }, (_, index) => broken(`src/w${String(index)}.ts`));
+  const { guide, ledger } = await judging(t, { breaks: many });
+  await attempt(guide, 'e_1');
+  assert.equal(ledger.repeats('/repo', 's1', RULE, 'src/w59.ts').target, 1);
+});
+
+test('a break that names no file is counted on the files of its event', async (t) => {
+  const { target: _target, ...bare } = broken();
+  const { guide } = await judging(t, { breaks: [bare] });
+  assert.deepEqual(await kinds(guide, ['e_1', 'e_2']), ['redirect', 'redirect']);
+  assert.equal((await attempt(guide, 'e_3', { paths: ['src/other.ts'] })).kind, 'redirect');
+  assert.equal((await attempt(guide, 'e_4')).kind, 'escalate');
+});
+
+test('a verdict says how many rules were decided', async (t) => {
+  const three = ['atlas/experimental-api', 'atlas/deprecated-api', 'atlas/api-availability'];
+  const { guide, judgement } = await judging(t, { checked: three });
+  const redirect = await attempt(guide, 'e_1');
+  await attempt(guide, 'e_2');
+  const escalate = await attempt(guide, 'e_3');
+  judgement.current = { breaks: [], advice: [], unchecked: [], checked: three };
+  const proceeded = await attempt(guide, 'e_4');
+  judgement.current = { breaks: [], advice: [], unchecked: [], checked: [] };
+  const none = await attempt(guide, 'e_5');
+  assert.deepEqual(
+    [redirect, escalate, proceeded, none].map((each) => [each.kind, each.checked]),
+    [
+      ['redirect', 3],
+      ['escalate', 3],
+      ['proceed', 3],
+      ['proceed', 0],
+    ],
+  );
 });
