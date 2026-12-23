@@ -12,7 +12,7 @@ import path from 'node:path';
 import { DEGRADED_CODES, okEnvelope } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
 import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
-import type { AskBackend, AskRequest, BuiltIntent, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
+import type { AskBackend, AskRequest, BuiltIntent, EventKind, GuideDeps, Ledger, TellEvent, Verdict } from '../guide/index.ts';
 import { dropOutages, keepLastTold, lastToldOutage, outagesWithout, pendingOutages } from '../host-transport/index.ts';
 import type { HostStart, Outage, OutageLog, OutageReason } from '../host-transport/index.ts';
 import { buildRequest, cleanField, errorEnvelope, weakestTier } from '../query/index.ts';
@@ -394,8 +394,31 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
   ) {
     const profile = statusOf(reading);
     const { rulebook } = options;
+    // A judgement that failed let the action through for no reason worth keeping: that verdict is not stored, so the
+    // same event is judged anew.
+    let failed = false;
+    const keeps = (verdict: Verdict): boolean => !failed || verdict.kind !== 'proceed';
+    const stored: Ledger = {
+      ...ledger,
+      put: (key, verdict) => {
+        if (keeps(verdict)) ledger.put(key, verdict);
+      },
+      settle: (key, verdict, redirected) => {
+        if (keeps(verdict)) ledger.settle(key, verdict, redirected);
+      },
+    };
+    const judgeFor = async (at: Resolved, under: ProfileReading, event: TellEvent) => {
+      try {
+        const judged = await rulebook?.judgeEvent(at, event, under);
+        failed = judged?.failed === true;
+        return judged;
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    };
     return createGuide({
-      ledger,
+      ledger: stored,
       clock,
       profileStatus: () => profile,
       backends,
@@ -407,7 +430,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
           }),
       ...(rulebook === undefined || repo === undefined || reading === undefined
         ? {}
-        : { judge: (event: TellEvent) => rulebook.judgeEvent(repo, event, reading) }),
+        : { judge: (event: TellEvent) => judgeFor(repo, reading, event) }),
       ...(outageNote === undefined ? {} : { outageNote }),
     });
   }

@@ -715,7 +715,7 @@ export function createHost(options: HostOptions): Host {
   }
 
   // The rules an edit or a write is judged by. The SDK catalog is opened by the first one.
-  const rulebook = composeRulebook({ engine: options.engine, roots: options.roots, catalogFile: catalogFile(cacheRoot) });
+  const rulebook = composeRulebook({ engine: options.engine, roots: options.roots, catalogFile: catalogFile(cacheRoot), clock });
 
   // `ask` and `tell` (ADR 31): one Guide for every surface. Its ledger is opened by the first of them.
   const guide = composeGuide({
