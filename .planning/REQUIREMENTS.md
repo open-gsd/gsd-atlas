@@ -22,13 +22,13 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 
 ### Environment Profile (PROF)
 
-- [ ] **PROF-01**: On a TypeScript repository (gsd-core first), a person can ask Atlas through the CLI to propose an environment profile from `package.json` `engines`, `tsconfig` `target` and `lib`, `.nvmrc` and the installed `typescript` and `@types/node`, with the evidence shown for each field. [PRD 4.1; ADR 32 d6]
+- [x] **PROF-01**: On a TypeScript repository (gsd-core first), a person can ask Atlas through the CLI to propose an environment profile from `package.json` `engines`, `tsconfig` `target` and `lib`, `.nvmrc` and the installed `typescript` and `@types/node`, with the evidence shown for each field. [PRD 4.1; ADR 32 d6]
 - [ ] **PROF-02**: On an Apple project, Atlas proposes a profile per target from Xcode build settings (platforms and deployment targets) and each installed SDK's `SDKSettings.json`, covering macOS, iOS, iPadOS, watchOS, tvOS and visionOS as the project selects. [PRD 4.1, 5]
-- [ ] **PROF-03**: A person confirms the proposed profile (as proposed or edited) through the CLI; a confirmation sent by an agent is refused with `not_permitted`. [ADR 32 d6, ADR 31 d13]
+- [x] **PROF-03**: A person confirms the proposed profile (as proposed or edited) through the CLI; a confirmation sent by an agent is refused with `not_permitted`. [ADR 32 d6, ADR 31 d13]
 - [x] **PROF-04**: The confirmed profile is an OKF concept in the repository naming platforms, deployment targets, language levels and the rule packs that apply (for example HIG per platform, App Store Review Guidelines, the business bundle), reviewable in a pull request. [PRD 4.1, 3.2]
 - [ ] **PROF-05**: Until a person confirms the profile, every finding only advises, and every verdict, the SessionStart context and `gsd-atlas status` say that the profile is unconfirmed and Atlas is advising only. [ADR 32 d6; Pitfall 23]
 - [ ] **PROF-06**: Every answer and verdict is scoped by the confirmed profile: an agent working on a target below an API's introduced version is never told to use that API without an availability guard. [PRD 4.1]
-- [ ] **PROF-07**: When a profile input changes (`SDKSettings.json`, the installed `typescript` version, `engines`), Atlas proposes the updated profile and shows the difference for a person to confirm; the confirmed profile keeps applying meanwhile. [FEATURES 4.1]
+- [x] **PROF-07**: When a profile input changes (`SDKSettings.json`, the installed `typescript` version, `engines`), Atlas proposes the updated profile and shows the difference for a person to confirm; the confirmed profile keeps applying meanwhile. [FEATURES 4.1]
 
 ### SDK Catalog (SDK)
 
@@ -74,7 +74,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **GUIDE-08**: When the same session, rule and target have been redirected twice, the next verdict is `escalate` (still a block, handed to the planner or a person); repeats are also counted per session and rule; the session ledger is persisted and survives a host restart. [ADR 31 d6; Pitfall 3]
 - [ ] **GUIDE-09**: Writes made another way (shell commands, MCP write tools, subagents) are judged by a diff check against the Source Tree snapshot after shell tool calls and at Stop, and writing a redirected target another way escalates. [ADR 31 d5; Pitfall 1]
 - [ ] **GUIDE-10**: Atlas merges its findings (diff check, checklist, coordination) into at most one Stop redirect per stop attempt and escalates on the second consecutive one, verified with MemPalace's own Stop and PreCompact hooks enabled. [Pitfall 3]
-- [ ] **GUIDE-11**: The same event gets the same verdict on every surface and in every deployment; there are no enforcement modes, and the surface changes only who receives grilling questions. [ADR 31 d7, answer 7]
+- [x] **GUIDE-11**: The same event gets the same verdict on every surface and in every deployment; there are no enforcement modes, and the surface changes only who receives grilling questions. [ADR 31 d7, answer 7]
 - [ ] **GUIDE-12**: When a hook cannot reach Atlas it fails open, and the outage shows in the next SessionStart context and in `status`; each host adapter sets an explicit short timeout, emits valid JSON or nothing, and is tested with malformed-output, timeout and Atlas-down fixtures. [ADR 31 d8; Pitfalls 2, 4]
 - [ ] **GUIDE-13**: A git pre-commit hook and a CI check run `tell(before commit)` on the `full` lane with the same verdict schema, exit non-zero with the redirect text on a block, and report how many rules came back `unchecked`. [ADR 31 d8; Pitfall 4]
 - [x] **GUIDE-14**: At SessionStart and before compaction the agent receives a short context with the profile status, open findings and open checklist items. [PRD 4.3 layer 3]
@@ -285,13 +285,13 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | FOUND-05 | Phase 6 | Pending |
 | FOUND-06 | Phase 5 | Pending |
 | FOUND-07 | Phase 4 | Pending |
-| PROF-01 | Phase 4 | Pending |
+| PROF-01 | Phase 4 | Complete |
 | PROF-02 | Phase 9 | Pending |
-| PROF-03 | Phase 4 | Pending |
+| PROF-03 | Phase 4 | Complete |
 | PROF-04 | Phase 4 | Complete |
 | PROF-05 | Phase 4 | Pending |
 | PROF-06 | Phase 5 | Pending |
-| PROF-07 | Phase 4 | Pending |
+| PROF-07 | Phase 4 | Complete |
 | SDK-01 | Phase 5 | Pending |
 | SDK-02 | Phase 5 | Pending |
 | SDK-03 | Phase 5 | Pending |
@@ -328,7 +328,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | GUIDE-08 | Phase 5 | Pending |
 | GUIDE-09 | Phase 5 | Pending |
 | GUIDE-10 | Phase 7 | Pending |
-| GUIDE-11 | Phase 4 | Pending |
+| GUIDE-11 | Phase 4 | Complete |
 | GUIDE-12 | Phase 4 | Pending |
 | GUIDE-13 | Phase 5 | Pending |
 | GUIDE-14 | Phase 4 | Complete |
