@@ -83,16 +83,11 @@ interface ListedTool {
 interface ObjectSchema {
   readonly type?: unknown;
   readonly additionalProperties?: unknown;
-  readonly oneOf?: readonly ObjectSchema[];
-  readonly anyOf?: readonly ObjectSchema[];
+  readonly properties?: Readonly<Record<string, { readonly description?: string }>>;
 }
 
 /** Every registered name: the alpha's seven, one per intent, and tell. */
 const ALL_NAMES: readonly string[] = [...TOOL_NAMES, ...INTENT_TOOL_NAMES, TELL_TOOL_NAME];
-
-/** An object schema, or a union of them (atlas_tell's event), in which no branch takes an unknown key. */
-const isStrict = (schema: ObjectSchema | undefined): boolean =>
-  schema !== undefined && (schema.additionalProperties === false || ((schema.oneOf ?? schema.anyOf)?.every(isStrict) ?? false));
 
 interface CallResult {
   readonly content: ReadonlyArray<{ readonly type: string; readonly text: string }>;
@@ -112,10 +107,15 @@ describe('buildMcpServer: the default profile (D-07, QRY-06)', () => {
       for (const tool of tools) {
         assert.equal(tool.annotations?.readOnlyHint, tool.name !== TELL_TOOL_NAME, `${tool.name}: only tell records anything`);
         assert.equal(tool.inputSchema?.type, 'object', `${tool.name} takes an object`);
-        assert.ok(isStrict(tool.inputSchema), `${tool.name} refuses unknown arguments`);
+        assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} refuses unknown arguments`);
+        assert.ok(tool.inputSchema.properties !== undefined, `${tool.name} lists its arguments`);
+        // Model providers refuse a tool whose input schema is a union at the top, and with it the whole request.
+        for (const union of ['oneOf', 'anyOf', 'allOf']) assert.ok(!(union in tool.inputSchema), `${tool.name} has no top-level ${union}`);
         const shared = [...TOOLS, ...GUIDE_TOOLS].find((definition) => definition.name === tool.name);
         assert.equal(tool.description, shared?.description, `${tool.name} carries the shared description`);
       }
+      const tell = tools.find((tool) => tool.name === TELL_TOOL_NAME);
+      assert.match(tell?.inputSchema?.properties?.action?.description ?? '', /before_action and after_action/, 'the schema cannot say when an action is required');
     } finally {
       await mcp.close();
     }

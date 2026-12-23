@@ -108,6 +108,14 @@ const invalid: ReadonlyArray<readonly [string, unknown]> = [
   ['not an object', 'stop'],
 ];
 
+test('an event without the action its kind needs is refused with a message that says so', async (t) => {
+  const { guide } = await setup(t);
+  for (const kind of ['before_action', 'after_action'] as const) {
+    const reply = await guide.tell({ id: 'e_1', kind, session } as unknown as TellEvent);
+    assert.equal(reply.diagnostics[0]?.message, 'not a valid event: see action (before_action and after_action need one)');
+  }
+});
+
 for (const [name, event] of invalid) {
   test(`an invalid event is refused and nothing is stored: ${name}`, async (t) => {
     const { guide, ledger } = await setup(t);

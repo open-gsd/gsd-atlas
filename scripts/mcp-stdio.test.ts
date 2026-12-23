@@ -115,7 +115,13 @@ describe('gsd-atlas-mcp over stdio: the default profile and a first tool call', 
     assert.equal((init.result as { serverInfo: { name: string } }).serverInfo.name, 'gsd-atlas');
     const tools = await server.listTools();
     assert.deepEqual(tools.map((tool) => tool.name).sort(), [...ALL_NAMES].sort());
-    for (const tool of tools) assert.equal(tool.annotations?.readOnlyHint, tool.name !== TELL_TOOL_NAME, tool.name);
+    for (const tool of tools) {
+      assert.equal(tool.annotations?.readOnlyHint, tool.name !== TELL_TOOL_NAME, tool.name);
+      const { inputSchema = {} } = tool as { readonly inputSchema?: Readonly<Record<string, unknown>> };
+      assert.equal(inputSchema.type, 'object', tool.name);
+      assert.equal(typeof inputSchema.properties, 'object', tool.name);
+      for (const union of ['oneOf', 'anyOf', 'allOf']) assert.ok(!(union in inputSchema), `${tool.name} has no top-level ${union}`);
+    }
     const exit = await server.shutdown();
     assert.equal(exit.exitCode, 0, stderrOf(exit));
   });
