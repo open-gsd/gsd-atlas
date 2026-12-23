@@ -88,73 +88,51 @@ gsd‑atlas only helps if agents use it. Left alone, an agent will often decide 
 
 ## 4. Enforcement hooks
 
-### Principles
-- **Answer, don't just refuse.** When the agent greps for something atlas knows, the hook hands it the atlas answer. A refusal costs a round trip; an answer saves one.
-- **Gates only demand cheap things.** A gate asks for one atlas call, never something the agent can't do. If atlas can't answer (unsupported language, stale index, daemon down), the gate opens.
-- **Never block on stale facts.** Before any gate decides, the hook adapter's Query call passes the touched files as `fresh` (short timeout). Still stale → advise instead of deny.
-- **Escalation, not walls.** Modes per repo: `off`, `advise` (default), `enforce`, `strict` (swarms). Each rule can be set on its own.
-- **Declared crash policy.** Every hook declares fail‑open or fail‑closed, as gsd‑core's `hook-exit.js` requires. All atlas hooks fail **open**: atlas being down must never stop work.
-- **Agents can't override themselves.** Overrides come from the user (`/atlas allow <rule> once`) or the policy file.
+This section follows [ADR 31](adr/31-guide-ask-and-tell.md) (Proposed). It replaces an earlier design in which each repository chose how hard the hooks pushed.
 
-### Where the pieces live
-Answering and enforcing are separate modules (query‑and‑policy ADR):
-1. The **hook adapter** turns a host event into (a) a Query request for the one cheap answer the rule needs and (b) a Policy event.
-2. **Query** returns the same envelope MCP and the CLI return, including `watermark` and `degraded`.
-3. **Policy** runs the pure `decide(event, ledgerEntry, answer) → allow | deny | attach(text)`. It owns the session ledger, the modes and the loop guards, and it never calls Query.
-4. The adapter translates the decision into the host's hook response, or fails open if either call errors or times out.
+### One behavior on every surface
+- A hook turns what the agent is about to do into a `tell` call to the Guide and translates the verdict: `proceed`, `redirect` or `escalate`. The same event gets the same verdict from a hook, MCP, the CLI and CI, in every deployment (ADR 31 decision 7). The surface changes only who receives grilling questions.
+- **Answer, don't just refuse.** A block carries the rule, the approved way and the facts with their sources, so the agent's next try can pass.
+- **No facts, no block.** When the facts stay stale, or Atlas has no approved way to offer, the verdict is `proceed` with the context and the reason in `degraded` (decision 4).
+- Whether a change is blocked depends on the change, not on whether the agent asked first (decision 5). A second redirect for the same session, rule and target becomes `escalate` (decision 6).
+- An agent can't approve its own exception: an approval comes from a person.
 
-Rules R1–R4 below are rows in Policy's table; the "attach" text in each is built from the Query answer. R0 (brief) is a Query request kind (`platform_card` + status + routing); Policy only decides whether to inject it.
+### Advising only until a person confirms the profile
+Until a person confirms the environment profile with `gsd-atlas profile confirm`, Atlas advises and blocks nothing. No rules are built yet, so no verdict blocks today.
 
-### Event map
-Built on the portable event floor gsd‑core already uses across runtimes (SessionStart, PreToolUse, PostToolUse, Stop, SessionEnd), plus SubagentStart/SubagentStop where the host has them.
+### Atlas unreachable: fail open
+A hook that cannot reach the Guide allows the action: Atlas being down must never stop work (decision 8). The git pre-commit hook and CI run `tell(before commit)` as the backstop. That backstop is planned for Phase 5 and is not built, so today an edit made while Atlas is unreachable is not checked later. The next session is told about the outage.
 
-| Event | Rule | advise | enforce / strict |
-|-------|------|--------|------------------|
-| **SessionStart**, **SubagentStart** | R0 Brief | Inject `platform_card`, atlas status (including whether atlas is down or degraded) and the routing table as context (≈1–2K characters; Claude Code caps hook context at 10,000). No repo prose goes into hook context unfenced. | Same |
-| **PreToolUse** on Grep, Glob, `Bash(grep *)`, `Bash(rg *)`, `Bash(find *)` | R1 Search assist | If the pattern looks like a symbol or path lookup and atlas has it, attach the `code_find`/`code_refs` answer as context; allow | Same; **strict** denies only when atlas has an exact, complete answer for the query (an indexed symbol's definition or references), with the answer in the reason. Searches for text, strings, log messages, config keys or anything atlas doesn't index always pass. |
-| **PreToolUse** on Edit, Write, MultiEdit | R2 Edit gate | If the edit changes a symbol's signature or removes it (definitions compared before and after), the symbol has external callers above a threshold (default 3), and this agent hasn't called `code_context` or `code_impact` for it, attach the context (callers, ADRs); allow. Whole‑file writes are judged the same way, so untouched symbols don't trigger it | Deny with the reason *and* the context: "parseDecisions has 14 callers in 6 files and cites ADR‑1372. Context attached; retry the edit." The retry passes. |
-| **PostToolUse** on Edit, Write, MultiEdit | R3 Check after edit | Index the file (`fresh`), run `sdk_check` and `syntax_check` on changed lines, and report findings as context | Same; findings are recorded against the session for R4 |
-| **Stop**, **SubagentStop** | R4 Done gate | Summarise open findings as context | Block stopping while this session's changes have open `sdk_check`/`syntax_check` findings or references broken by the edits (a removed or renamed symbol still referenced) |
-| **SessionEnd** | R5 Close | Drop the session ledger | Same |
+### What `gsd-atlas init` installs for Claude Code
 
-**Loop guards:** R2 allows the retry once context has been delivered, so an agent can never be denied twice for the same symbol. R4 blocks at most 3 times per session, then degrades to advise. This guard is atlas's own (a counter in the Policy ledger), so it doesn't depend on any host's loop‑guard field.
+| Event | Kind of hook | What it does |
+|-------|--------------|--------------|
+| SessionStart | command: `gsd-atlas hook session-start` | Starts or joins the resident host and adds the Guide's context, including where the profile stands |
+| PreToolUse on Write, Edit, MultiEdit | `http`, to the host on loopback | Sends the proposed change to the Guide and returns the verdict. It never grants permission, so the person's own permission settings still apply |
+| PreCompact | command: `gsd-atlas hook pre-compact` | Adds the Guide's context to the compaction instructions |
 
-### Hook transport and cost
-At hundreds of agents, a hook that starts a Node process per tool call (about 40 ms and 44 MB each) becomes the bottleneck. So:
-- **HTTP hooks** (Claude Code `type: "http"`) POST straight to the host (`/hooks/<event>`) at its fixed per‑user address, with the token read from an allowed environment variable: no process per call.
-- Runtimes without HTTP hooks use a tiny command hook that forwards stdin to the daemon (`curl`, or a small native binary), not Node.
-- Budget: hook p99 ≤ 20 ms; timeout 2 s; failure is non‑blocking.
+The `http` hook starts no process for each call. It sends a token that works only for hooks, to a port chosen for each user. CI measures and reports the round trip of the PreToolUse and SessionStart hooks; the numbers gate nothing.
+
+### Other agent hosts
+No hooks are installed for other agent hosts yet, and none on Windows. There the skill and the MCP tools advise, and the pre-commit and CI backstop is the planned check.
 
 ### Session ledger
-- Owned by the Policy module; Query never reads it.
-- Per (session, agent): symbols consulted, files edited, open findings, gate counters.
-- Small, in memory, and expiring: dropped at SessionEnd or after 1 hour idle, evicted under memory pressure.
-- Never needed for correctness: if an entry is gone, gates fall back to advise. This is the one piece of per‑agent state, and it is bounded and disposable, so A23 still holds.
-- Entries point at stable symbol identities (A45), so an edit to a file doesn't make the agent's earlier `code_context` call look stale.
-- **Hosts without session and agent ids:** gates run in advise mode only; R0, R1 (advise), R3 and the pre‑commit backstop still apply.
-
-### Runtime coverage
-| Host capability | Example hosts | What atlas installs |
-|-----------------|---------------|---------------------|
-| Full hooks with deny reasons, context, Stop gate, HTTP hooks | Claude Code | All rules over HTTP hooks; skill; `atlas-scout` |
-| Hooks on the portable floor, command only | Codex, Gemini CLI, Cursor, Windsurf, Kimi, Qwen (per gsd‑core's runtime surfaces) | R0–R4 through a thin forwarder, mapped per host the way gsd‑core maps tool names |
-| No hook bus | Cline rules and similar | Rule text (AGENTS.md section) plus the skill or rules equivalent |
-| Any agent, and humans | git | `pre-commit` hook running `gsd-atlas check --staged` (sdk, syntax, broken references) as the backstop; same check in CI |
+The Guide owns it, and no surface reads it directly (decision 9). It trims facts a session was already given and counts repeated redirects. It never decides on its own whether a change is allowed.
 
 ### Local metrics (no telemetry)
-`atlas_status` and `gsd-atlas status` show, per session and in total: searches answered by atlas versus raw greps, gates fired, retries after gates, Stop blocks, and overrides. They are kept in the store and never sent anywhere, and are used to tune policy and the skill.
+A design idea, not built: `atlas_status` and `gsd-atlas status` would count, per session and in total, the verdicts of each kind and the searches Atlas answered. The counts would stay on the machine and never be sent anywhere.
 
 ---
 
 ## 5. Evaluation
-Run the same task set three ways (hooks off, advise, enforce) on gsd‑core and a Swift app, single agent and a 50‑agent swarm:
+Run the same task set with hooks off and with hooks on, on gsd‑core and a Swift app, single agent and a 50‑agent swarm:
 - tokens and tool calls to the first correct edit;
 - broken‑caller rate after edits;
 - stale or invented API uses that reach a commit;
 - syntax‑level violations that reach a commit;
 - time and tokens spent on gates (overhead).
 
-`enforce` becomes the recommended default only if it improves correctness without costing more tokens than it saves.
+Hooks earn their place only if they improve correctness without costing more tokens than they save.
 
 ---
 
