@@ -52,7 +52,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. With the host stopped, edits proceed (fail open) and the next SessionStart context and `gsd-atlas status` show the outage; the hook adapter passes its malformed-output, timeout and Atlas-down fixtures; before confirmation every verdict, the SessionStart context and `status` say the profile is unconfirmed and Atlas is advising only, and with no facts every verdict is `proceed` with the reason in `degraded`.
   5. CI and the required checks no longer run the retired registered evaluation or fetch a corpus; one CLI command installs the MCP server, hooks and the rewritten ask-then-follow skills (process only, no facts or rules in skill text) for each detected agent host at user scope, never into repository configuration; each alpha part this phase touches has its PRD section 11 verdict recorded with evidence.
 **Research needed at plan time:** MEDIUM. Hook adapter behaviour per host (fail-open, malformed output, timeout, parallel Stop hooks); the stdio MCP shim forwarding to the resident host; the hot-path cost on a resident Node process; where Atlas's runtime hook ships (its own plugin or user settings rather than gsd-core's hook projection). Open questions for the team, not decided here: whether the alpha's seven `code_*` MCP tools stay as aliases or map onto intents (SUMMARY open question 8), and whether the retired gate scripts are deleted or archived (open question 2).
-**Plans:** 15/23 plans executed in 9 waves
+**Plans:** 18/23 plans executed in 9 waves
 
 Plans:
 - [x] 04-01-PLAN.md — Retire the registered evaluation from every workflow and the package scripts; team decides the gate scripts, corpus tooling, grammar budget, where alpha verdicts live and what cold and warm mean; admin updates required checks (wave 1)
@@ -70,9 +70,9 @@ Plans:
 - [x] 04-17-PLAN.md — Origin per request (cli, mcp, hook) in the one resident host; the CLI routed as the team ruled (wave 4)
 - [x] 04-10-PLAN.md — The resident host serves the Guide, the profile kinds and the hook route on one configured port with no process per hook call (wave 5)
 - [x] 04-21-PLAN.md — Gate scripts, corpus tooling and grammar budget handled as the team chose; nothing imports a removed file (wave 5)
-- [ ] 04-11-PLAN.md — One MCP tool per intent plus atlas_tell and matching CLI commands, alpha tools as ruled; CLI/MCP and hook/MCP/CLI parity (wave 6)
-- [ ] 04-12-PLAN.md — SessionStart and PreCompact command hooks with origin hook, failing open with the outage shown next session through the Guide's outage port (wave 6)
-- [ ] 04-18-PLAN.md — gsd-atlas profile and profile confirm with the terminal check; direct-socket residual risk stated (wave 6)
+- [x] 04-11-PLAN.md — One MCP tool per intent plus atlas_tell and matching CLI commands, alpha tools as ruled; CLI/MCP and hook/MCP/CLI parity (wave 6)
+- [x] 04-12-PLAN.md — SessionStart and PreCompact command hooks with origin hook, failing open with the outage shown next session through the Guide's outage port (wave 6)
+- [x] 04-18-PLAN.md — gsd-atlas profile and profile confirm with the terminal check; direct-socket residual risk stated (wave 6)
 - [ ] 04-13-PLAN.md — init installs skills and Claude Code hooks at user scope with the hook port written once, command hook timeouts above their bound, token rotation honoured by a running host; team decides hook token delivery and hook values (wave 7)
 - [ ] 04-15-PLAN.md — Team decides the MCP SDK bump; contract tests on the chosen version (wave 7)
 - [ ] 04-14-PLAN.md — init for Codex skills and Xcode's agent configuration, layout reported from a Mac first or the gap recorded with the team's word on moving it (wave 8)
@@ -213,7 +213,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 4. Resident Guide, Hook Path and Environment Profile | 15/23 | In Progress | - |
+| 4. Resident Guide, Hook Path and Environment Profile | 18/23 | In Progress | - |
 | 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 0/TBD | Not started | - |
 | 6. Code Map, codegraph Adapter and Code History | 0/TBD | Not started | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
