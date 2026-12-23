@@ -35,10 +35,10 @@ function fakeFs(tree: Readonly<Record<string, string>>): { readonly fs: ProjectF
 
 const ROOT_PACKAGE = 'node_modules/typescript/package.json';
 
-const SYNC_LAYOUT = JSON.stringify({
+const UNSTABLE_LAYOUT = JSON.stringify({
   name: 'typescript',
-  version: '7.1.0-dev.20261017.1',
-  exports: { '.': './lib/version.cjs', './package.json': './package.json', './sync': './dist/api/sync/api.js', './async': './dist/api/async/api.js', './ast': './dist/ast/index.js' },
+  version: '7.0.2',
+  exports: { '.': './lib/version.cjs', './package.json': './package.json', './unstable/sync': './dist/api/sync/api.js', './unstable/async': './dist/api/async/api.js' },
 });
 const BARE_LAYOUT = JSON.stringify({ name: 'typescript', version: '7.2.0', exports: { '.': './lib/version.cjs', './package.json': './package.json' } });
 const SIX = JSON.stringify({ name: 'typescript', version: '6.0.2', main: './lib/typescript.js' });
@@ -56,10 +56,8 @@ test('project-6: the repository own 6.0.3 package.json is used as is', async () 
   assert.equal(compilerFallbackDiagnostic(choice), undefined, 'a project compiler is no fallback');
 });
 
-test('project-7-unstable with the real alias: the typescript-7 package.json copied into node_modules', async () => {
-  const text = readPackageJson('typescript-7');
-  assert.match(text, /"\.\/unstable\/sync"/, 'the alias must expose the unstable subpath');
-  const { fs: reader } = fakeFs({ [ROOT_PACKAGE]: text });
+test('project-7-unstable fixture: the 7.0 layout', async () => {
+  const { fs: reader } = fakeFs({ [ROOT_PACKAGE]: UNSTABLE_LAYOUT });
   const install = await detectTypeScriptInstall(reader, '');
   assert.equal(install.case, 'project-7-unstable');
   assert.equal(install.version, '7.0.2');
@@ -73,9 +71,12 @@ test('project-7-unstable with the real alias: the typescript-7 package.json copi
   assert.equal(note?.subject, undefined);
 });
 
-test('project-7-sync fixture: a 7.1-style ./sync layout', async () => {
-  const install = await detectTypeScriptInstall(fakeFs({ [ROOT_PACKAGE]: SYNC_LAYOUT }).fs, '');
+test('project-7-sync with the real alias: the typescript-7 package.json copied into node_modules', async () => {
+  const text = readPackageJson('typescript-7');
+  assert.match(text, /"\.\/sync"/, 'the alias must expose the sync subpath');
+  const install = await detectTypeScriptInstall(fakeFs({ [ROOT_PACKAGE]: text }).fs, '');
   assert.equal(install.case, 'project-7-sync');
+  assert.equal(install.version, '7.1.2');
   assert.deepEqual(selectCompiler(install), { source: 'bundled', version: '6.0.3', reason: 'project compiler is 7.x with the sync layout', case: 'project-7-sync' });
 });
 
