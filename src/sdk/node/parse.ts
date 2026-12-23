@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 
 import type { SdkRecord, SdkSymbolRow } from '../../fact-store/index.ts';
 import { ownerOf, pageOf } from './owners.ts';
+import { stabilityMajor } from './stability.ts';
 
 export interface ParseNodeApiOptions {
   /** The Node version the document is of, with or without a leading `v`. */
@@ -37,6 +38,7 @@ const MEMBER_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const EVENT_NAME = /^[A-Za-z0-9_$.:-]+$/;
 /** A heading that names an API starts with it, after at most one of these labels. */
 const HEADING = /^(?:Class: |Static method: |Event: )?`([^`]+)`/;
+const SUB_LEVEL = /^\.(\d+)\b/;
 const SOURCE = /^doc\/api\/([A-Za-z0-9_.-]+)\.md$/;
 const MAX_NAME_LENGTH = 200;
 /** Real documents nest about five levels. */
@@ -57,10 +59,12 @@ const textOf = (entry: Entry, name: string): string | null => {
 };
 const stemOf = (entry: Entry): string | undefined => SOURCE.exec(textOf(entry, 'source') ?? '')?.[1];
 
-/** Stability levels run from 0 to 3, with sub-levels such as 1.1. */
+/** Stability levels run from 0 to 3. A sub-level such as 1.1 is in the number, or starts the marker's text. */
 function stabilityOf(entry: Entry): string | null {
   const value = own(entry, 'stability');
-  return typeof value === 'number' && value >= 0 && value <= 3 ? String(value) : null;
+  if (typeof value !== 'number' || stabilityMajor(String(value)) === null) return null;
+  const sub = Number.isInteger(value) ? SUB_LEVEL.exec(textOf(entry, 'stabilityText') ?? '')?.[1] : undefined;
+  return sub === undefined ? String(value) : `${String(value)}.${sub}`;
 }
 
 /** `meta.added`, which is one version or a list of them. */
@@ -92,8 +96,9 @@ interface Context {
   readonly stem: string;
   /** What the unimportable keys of this page start with. */
   readonly pageKey: string;
+  /** The page's level, or null under a section whose own level differs from it. */
   readonly pageStability: string | null;
-  readonly inClass?: { readonly name: string; readonly key: string };
+  readonly inClass?: { readonly name: string; readonly key: string; readonly stability: string | null };
   /** The object a section of the global page is named after: its bare members are members of that object. */
   readonly object?: string;
   readonly depth: number;
@@ -133,14 +138,22 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }),
   );
 
-  function add(key: string, kind: string, entry: Entry, stability: { readonly inherited: string | null }): void {
+  function add(key: string, kind: string, entry: Entry, context: Pick<Context, 'pageStability' | 'inClass'>): void {
     const mine = stabilityOf(entry);
+    const ofClass = context.inClass?.stability ?? null;
+    // The entry's own level, else its class's, else its page's.
+    const [stability, stabilityFrom]: readonly [string | null, SdkSymbolRow['stabilityFrom']] =
+      mine !== null
+        ? [mine, 'own']
+        : ofClass !== null
+          ? [ofClass, 'class']
+          : [context.pageStability, context.pageStability === null ? null : 'page'];
     const row: SdkSymbolRow = {
       key,
       kind,
       declaration: textOf(entry, 'textRaw'),
-      stability: mine ?? stability.inherited,
-      stabilityFrom: mine !== null ? 'own' : stability.inherited === null ? null : 'page',
+      stability,
+      stabilityFrom,
       note: textOf(entry, 'stabilityText'),
       replacement: null,
       added: addedOf(entry),
@@ -178,7 +191,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
     if (entry !== undefined && list === 'events') {
       const name = eventName(entry);
       if (name !== undefined) {
-        add(`${inClass?.key ?? context.pageKey}#event#${name}`, 'event', entry, { inherited: context.pageStability });
+        add(`${inClass?.key ?? context.pageKey}#event#${name}`, 'event', entry, context);
         return;
       }
     }
@@ -202,7 +215,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
         kind = `instance-${kind}`;
       }
     }
-    add(key, kind, entry, { inherited: context.pageStability });
+    add(key, kind, entry, context);
   }
 
   function classEntry(value: unknown, context: Context): void {
@@ -213,8 +226,9 @@ function walk(document: Entry, sourceUrl: string): Walked {
       return;
     }
     const key = outside(parts, context, true);
-    add(key, 'class', entry, { inherited: context.pageStability });
-    children(entry, { ...context, inClass: { name: parts.at(-1) as string, key }, depth: context.depth + 1 });
+    add(key, 'class', entry, { pageStability: context.pageStability });
+    const inClass = { name: parts.at(-1) as string, key, stability: stabilityOf(entry) };
+    children(entry, { ...context, inClass, depth: context.depth + 1 });
   }
 
   function children(container: Entry, context: Context): void {
@@ -228,7 +242,14 @@ function walk(document: Entry, sourceUrl: string): Walked {
         const nested = entryOf(value);
         if (nested === undefined) continue;
         const object = 'global' in pageOf(context.stem) ? /^`([A-Za-z_$][A-Za-z0-9_$]*)`$/.exec(textOf(nested, 'textRaw') ?? '')?.[1] : undefined;
-        children(nested, { ...context, ...(object === undefined ? {} : { object }), depth: context.depth + 1 });
+        const level = stabilityOf(nested);
+        const differs = level !== null && stabilityMajor(level) !== stabilityMajor(context.pageStability);
+        children(nested, {
+          ...context,
+          ...(object === undefined ? {} : { object }),
+          pageStability: differs ? null : context.pageStability,
+          depth: context.depth + 1,
+        });
       }
     }
     for (const value of listOf(container, 'classes')) classEntry(value, context);
@@ -249,7 +270,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
     const about = pageOf(stem);
     const type = own(entry, 'type');
     if ('specifier' in about && !about.secondary && (type === 'module' || type === 'global')) {
-      add(`node:${about.specifier}`, 'module', entry, { inherited: null });
+      add(`node:${about.specifier}`, 'module', entry, { pageStability: null });
     } else skipped += 1;
     children(entry, { stem, pageKey: pageKeyOf(stem), pageStability: stabilityOf(entry), depth: 0 });
   }
@@ -274,14 +295,23 @@ function walk(document: Entry, sourceUrl: string): Walked {
   }
 
   for (const [specifier, pageStability] of derived) {
-    if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { inherited: pageStability });
+    if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability });
   }
   return { rows, skipped };
 }
 
-/** One row of the entries that name one API: the entry that says when it was added decides which page it is of. */
+/** Whether an entry itself marks its API as something other than stable. */
+const isMarked = (row: SdkSymbolRow): boolean => row.stabilityFrom === 'own' && stabilityMajor(row.stability) !== 2;
+
+/**
+ * One row of the entries that name one API. The entry that says when it was added decides which page it is of. Entries
+ * that remain are overloads or two pages' words, and a marker that not all of them carry does not speak for the API.
+ */
 function merged(candidates: readonly SdkSymbolRow[]): SdkSymbolRow {
-  return candidates.find((row) => row.added.length > 0) ?? (candidates[0] as SdkSymbolRow);
+  const dated = candidates.filter((row) => row.added.length > 0);
+  const pool = dated.length > 0 ? dated : candidates;
+  const unmarked = pool.filter((row) => !isMarked(row));
+  return unmarked.find((row) => stabilityMajor(row.stability) === 2) ?? unmarked[0] ?? (pool[0] as SdkSymbolRow);
 }
 
 export function parseNodeApi(json: unknown, { version: given, sourceUrl, readAt }: ParseNodeApiOptions): ParsedNodeApi {
