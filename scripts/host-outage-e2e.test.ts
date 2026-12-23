@@ -75,6 +75,8 @@ interface World {
   run(args: readonly string[], input?: string): Promise<Ran>;
   /** `gsd-atlas hook session-start` with the startup fixture; its context. */
   sessionStart(): Promise<string>;
+  /** `gsd-atlas build`, so that `status` has an index to answer about. */
+  build(): Promise<void>;
   /** `gsd-atlas status --json`: the reply's guide part. */
   guide(): Promise<Guide>;
   /** What Claude Code's `http` PreToolUse hook sends, to the hook port with the hook token. */
@@ -139,6 +141,10 @@ async function makeWorld(t: TestContext): Promise<World> {
       await host();
       return context;
     },
+    async build() {
+      const ran = await run(['build']);
+      assert.equal(ran.code, 0, `${ran.stdout}${ran.stderr}`);
+    },
     async guide() {
       const ran = await run(['status', '--json']);
       const guide = (JSON.parse(ran.stdout || '{}') as { data?: { guide?: Guide } | null }).data?.guide;
@@ -173,6 +179,8 @@ test('host killed: the http hook fails open silently and the next SessionStart s
   const world = await makeWorld(t);
   assert.doesNotMatch(await world.sessionStart(), /Atlas was unreachable/);
   assert.equal(await world.editHook(), 200);
+  // `status` answers for a repository that has an index, as it did before this plan.
+  await world.build();
   const first = await end(world, 'SIGKILL');
 
   // What Claude Code drops without a word: nothing answers, and nothing is written down.

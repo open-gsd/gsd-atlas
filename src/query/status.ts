@@ -8,7 +8,7 @@ import type { DegradedCode, Envelope } from '../facts/index.ts';
 import { okEnvelope } from '../facts/index.ts';
 import { cleanField } from './cite.ts';
 import { ATLAS_STATUS_SCHEMA, errorEnvelope, withDegraded } from './envelope.ts';
-import type { IndexerStatusLike, PolicyMode, StatusPort } from './types.ts';
+import type { GuideStatus, IndexerStatusLike, PolicyMode, StatusPort } from './types.ts';
 
 /**
  * The policy mode until the Policy module lands in Phase 7 (the module does not exist yet). The Host's status port
@@ -76,6 +76,8 @@ export interface StatusSnapshot {
   readonly policy: PolicyMode;
   readonly health: 'ok' | 'degraded';
   readonly reasons: readonly HealthReason[];
+  /** Present when the resident host answers. It adds no health reason: `health` is about the index. */
+  readonly guide?: GuideStatus;
 }
 
 const UNAVAILABLE_MESSAGE = 'The index status is not available from this host right now.';
@@ -102,6 +104,7 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
     add('stale_files', worktrees.some((entry) => entry.staleCount > 0));
     add('watch_fallback', indexer !== null && indexer.watchMode === 'reconcile-only');
     add('indexer_failures', indexer !== null && indexer.failed.length > 0);
+    const guide = await guideOf(ports, repo);
 
     snapshot = {
       repo: repo === undefined || repo === '' ? null : cleanField(repo),
@@ -136,6 +139,7 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
       policy: ports.policy(),
       health: reasons.length === 0 ? 'ok' : 'degraded',
       reasons,
+      ...(guide === undefined ? {} : { guide }),
     };
     hinted = store.rebuiltAfterCorruption !== undefined || recentInternalError(ports);
   } catch {
@@ -155,6 +159,15 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
 function excludedOf(last: IndexerStatusLike['lastReconcile']): { readonly byDefaults: number; readonly byAtlasignore: number } | null {
   const counts = last?.excluded;
   return counts === undefined ? null : { byDefaults: counts.byDefaults, byAtlasignore: counts.byAtlasignore };
+}
+
+/** The resident host's part, or nothing: a port that throws does not make the index status unavailable. */
+async function guideOf(ports: StatusPort, repo: string | undefined): Promise<GuideStatus | undefined> {
+  try {
+    return await ports.guide?.(repo === '' ? undefined : repo);
+  } catch {
+    return undefined;
+  }
 }
 
 /** True when the recorder port says a recent answer was an internal error. A port that throws, or none, says no. */

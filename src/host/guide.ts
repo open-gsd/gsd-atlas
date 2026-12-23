@@ -13,8 +13,9 @@ import type { Clock, Envelope, Request } from '../facts/index.ts';
 import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
 import type { AskBackend, AskRequest, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
 import { takeOutages } from '../host-transport/index.ts';
-import type { OutageLog, OutageReason } from '../host-transport/index.ts';
+import type { HostStart, OutageLog, OutageReason } from '../host-transport/index.ts';
 import { buildRequest, errorEnvelope } from '../query/index.ts';
+import type { GuideStatus } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
@@ -67,6 +68,25 @@ export interface HostGuide {
   tell(request: Request): Promise<Envelope>;
   outageCounts(): OutageCounts;
   close(): Promise<void>;
+}
+
+/** What `status` shows of the resident host: this process, the one before it and the outages taken. */
+export function statusGuide({ record, previous }: Pick<HostStart, 'record' | 'previous'>, transport: string, outages: OutageCounts): GuideStatus {
+  return {
+    host: {
+      transport,
+      pid: record.pid,
+      started_at: record.started_at,
+      previous:
+        previous === undefined
+          ? null
+          : {
+              started_at: previous.started_at,
+              exit: previous.exit === undefined ? 'none_recorded' : { at: previous.exit.at, reason: previous.exit.reason },
+            },
+    },
+    outages,
+  };
 }
 
 /**

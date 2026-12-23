@@ -25,6 +25,7 @@ import { resolveModules } from '../lang/index.ts';
 import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
 import { ERROR_SCHEMA, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
+import type { GuideStatus } from '../query/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { DEFAULT_TENANT_TUNING, FLIGHT_FILE, FLIGHT_PREVIOUS_FILE, createFlightRecorder, createTenant, noRecentEnvelope, notIndexedNoStore } from '../tenant/index.ts';
@@ -36,7 +37,7 @@ import type { BugDeps, BugRepoData, BugWant } from './bug.ts';
 import { HOST_DEFAULTS } from './defaults.ts';
 import { DIAGNOSTICS_KIND, factsFromStatus, handleDiagnostics, platformFactsOf } from './diagnostics.ts';
 import type { DiagnosticsDeps, RepoFacts } from './diagnostics.ts';
-import { ASK_KIND, TELL_KIND, composeGuide } from './guide.ts';
+import { ASK_KIND, TELL_KIND, composeGuide, statusGuide } from './guide.ts';
 import { HISTORY_KIND, runHistory } from './history.ts';
 import { createTier } from './tiers.ts';
 import type { HistoryDeps } from './history.ts';
@@ -221,6 +222,7 @@ export function createHost(options: HostOptions): Host {
       knownAdapters,
       commands: commandGate(composedContext, resolved.repoDir),
       ...(options.resolverFactory === undefined ? {} : { resolverFactory: options.resolverFactory }),
+      ...(options.hostStart === undefined ? {} : { guide: () => Promise.resolve(guideStatus()) }),
       ...(options.version === undefined ? {} : { version: options.version }),
       ...(options.metrics === undefined ? {} : { metrics: options.metrics }),
       ...(options.eventSource === undefined ? {} : { eventSource: options.eventSource }),
@@ -377,8 +379,17 @@ export function createHost(options: HostOptions): Host {
     return reply;
   }
 
+  /** The resident host's part of a status answer. Only that host records a start to report. */
+  function guideStatus(): GuideStatus | undefined {
+    const started = options.hostStart;
+    return started === undefined ? undefined : statusGuide(started, options.transport ?? 'unix-socket', guide.outageCounts());
+  }
+
   async function statusWithHooks(tenant: Tenant, sinceMs: number): Promise<Envelope> {
-    const reply = await tenant.statusEnvelope(sinceMs);
+    const answered = await tenant.statusEnvelope(sinceMs);
+    const shown = guideStatus();
+    const reply =
+      shown === undefined || answered.data === null ? answered : { ...answered, data: { ...(answered.data as object), guide: shown } };
     return options.hookPort?.() === 'in_use' ? { ...reply, diagnostics: [...reply.diagnostics, HOOK_PORT_IN_USE] } : reply;
   }
 

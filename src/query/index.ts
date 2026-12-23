@@ -18,6 +18,7 @@ export type {
   ExplainPort,
   FreshPort,
   FreshReport,
+  GuideStatus,
   IndexerStatusLike,
   PolicyMode,
   PreciseState,

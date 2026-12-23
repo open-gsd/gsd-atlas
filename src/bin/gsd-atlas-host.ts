@@ -22,7 +22,7 @@ import type { CommandRunner } from '../command-runner/index.ts';
 import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import { createClaudeCodeHookHandler } from '../hook-adapters/index.ts';
 import type { HostClient } from '../host-client/index.ts';
-import { connectOrElect, serveHookRoute, serveHostSocket } from '../host-transport/index.ts';
+import { appendOutage, connectOrElect, recordHostStart, serveHookRoute, serveHostSocket } from '../host-transport/index.ts';
 import { HOST_DEFAULTS, hookPortOf } from '../host/index.ts';
 import type { HookPortState } from '../host/index.ts';
 import { composeHost, readVersion, residentHostPaths } from './compose.ts';
@@ -61,6 +61,10 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
   if (connection.role === 'client') return { role: 'joined' };
   if (connection.role === 'unreachable') return { role: 'unreachable', reason: connection.reason };
   const { lease } = connection;
+  // An agent's `http` hook fails open without a word while no host runs, so this host says what happened to the one
+  // before it. Before the socket serves, so that the session start that launched this host finds the line.
+  const started = recordHostStart(paths, { pid: process.pid, build: version, now: new Date(systemClock.now()).toISOString() });
+  if (started.outage !== undefined) appendOutage(paths, { surface: 'host', ...started.outage });
   /** For `status`; the route is started once the socket serves. */
   let hookPortState: HookPortState = 'off';
 
@@ -74,6 +78,7 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     npmRootsPerRepo: true,
     resident: true,
     hookPort: () => hookPortState,
+    hostStart: started,
     ...(options.wrapRunner === undefined ? {} : { wrapRunner: options.wrapRunner }),
   });
 

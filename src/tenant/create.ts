@@ -494,6 +494,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         ...(deps.knownAdapters === undefined ? {} : { knownAdapters: deps.knownAdapters }),
         ...(deps.providers?.disabled === undefined ? {} : { disabledAdapters: deps.providers.disabled }),
         ...(flight === null ? {} : { recentInternalError }),
+        ...(deps.guide === undefined ? {} : { guide: deps.guide }),
       }),
       clock,
     });
