@@ -88,7 +88,7 @@ function profileLine({ profile, difference }: GuideStatus): string {
   if (profile === 'unconfirmed') return 'profile unconfirmed: Atlas is advising only';
   if (profile === 'confirmed') return 'profile confirmed';
   const fields = difference.map((each) => `${each.field} ${fieldValue(each.confirmed)} -> ${fieldValue(each.proposed)}`).join('; ');
-  return `profile changed since a person confirmed it, and the confirmed one applies: ${fields === '' ? 'an input file changed and no field did' : fields}`;
+  return `profile changed since a person confirmed it, and the confirmed one applies: ${fields}`;
 }
 
 function hostLine({ host, hook_port }: GuideStatus): string {

@@ -103,7 +103,7 @@ export interface GuideStatus {
   /** Where the environment profile stands (PROF-05). Until a person confirms it, Atlas advises only. */
   readonly profile: 'unconfirmed' | 'confirmed' | 'changed';
   readonly advising_only: boolean;
-  /** When `changed`, the fields a new confirmation would change. Empty when an input changed and no field did. */
+  /** When `changed`, the fields a new confirmation would change, the two declared ranges among them. */
   readonly difference: readonly {
     readonly field: string;
     readonly confirmed: string | readonly string[] | null;

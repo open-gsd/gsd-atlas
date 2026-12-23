@@ -384,7 +384,6 @@ describe('status: the resident host part', () => {
     const guide = await guideOf(h, resident(h, { profile: 'changed', advising_only: false, difference }));
     assert.deepEqual(guide.difference, difference);
     assert.equal(guideLines(guide)[0], 'profile changed since a person confirmed it, and the confirmed one applies: node_floor >=20 -> >=22');
-    assert.match(guideLines({ ...guide, difference: [] })[0] ?? '', /an input file changed and no field did$/);
     assert.equal(guideLines({ ...guide, profile: 'confirmed', difference: [] })[0], 'profile confirmed');
   });
 
