@@ -141,6 +141,24 @@ async function realiseStaged(repo: Awaited<ReturnType<typeof createTempGitRepo>>
   }
 }
 
+/** Realises `SourceTreeWorld.branches` with plumbing: blobs, one flat tree per commit, the commit, then the branch. */
+async function realiseBranches(repo: Awaited<ReturnType<typeof createTempGitRepo>>, world: SourceTreeWorld): Promise<void> {
+  const last = (world.commits?.length ?? 1) - 1;
+  for (const [name, branch] of Object.entries(world.branches ?? {})) {
+    let parent = branch.from === null ? null : (await repo.git(['rev-parse', `HEAD~${String(last - branch.from)}`])).trim();
+    for (const [i, files] of branch.commits.entries()) {
+      let listing = '';
+      for (const [rel, content] of Object.entries(files)) {
+        listing += `100644 blob ${(await repo.git(['hash-object', '-w', '--stdin'], content)).trim()}\t${rel}\n`;
+      }
+      const tree = (await repo.git(['mktree'], listing)).trim();
+      const parents = parent === null ? [] : ['-p', parent];
+      parent = (await repo.git(['commit-tree', tree, ...parents, '-m', `${name} ${String(i)}`])).trim();
+    }
+    await repo.git(['branch', name, parent ?? 'HEAD']);
+  }
+}
+
 defineSourceTreeContract('real', async (world) => {
   const history = world.commits !== undefined;
   const repo = await createTempGitRepo({
@@ -149,6 +167,7 @@ defineSourceTreeContract('real', async (world) => {
   });
   if (history) await realiseHistory(repo, world);
   if (world.staged !== undefined) await realiseStaged(repo, world.staged);
+  if (world.branches !== undefined) await realiseBranches(repo, world);
   if (world.attributes !== undefined) writeAttributes(repo.dir, world.attributes);
   const tree = createSourceTree({ runner: createRealRunner(), repoDir: repo.dir, envOverlay: repo.envOverlay });
   return { tree, worktree: repo.dir, cleanup: () => repo.cleanup() };

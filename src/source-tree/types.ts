@@ -377,4 +377,10 @@ export interface SourceTreeWorld {
    * nothing about the working tree; it is read by `listStaged` and `readBlobs` only.
    */
   readonly staged?: Readonly<Record<string, string | null>>;
+  /**
+   * Side branches by name. `from` is the index in the history that the branch starts at, or null for a history of its
+   * own; `commits` are the complete file maps of the branch's commits, oldest first, with flat file names. The real
+   * harness realises them with plumbing alone, so no working tree or index is touched.
+   */
+  readonly branches?: Readonly<Record<string, { readonly from: number | null; readonly commits: readonly Readonly<Record<string, string>>[] }>>;
 }

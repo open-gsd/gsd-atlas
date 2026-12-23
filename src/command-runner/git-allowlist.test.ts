@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import { createSourceTree, defaultPatterns } from '../source-tree/index.ts';
 import { createTempGitRepo } from '../test-kit/index.ts';
 import type { TempGitRepo } from '../test-kit/index.ts';
-import { allowAll, createRealRunner, gitSpec } from './index.ts';
+import { allowAll, createRealRunner, decide, gitSpec } from './index.ts';
 import type { CommandResult, CommandRunner, CommandSpec } from './index.ts';
 
 const decoder = new TextDecoder();
@@ -172,5 +172,37 @@ describe('production git rule: the ls-files shapes of Source Tree against the in
       [`ls-files -z --cached --others ${flag} ${excludes('all')}`, 0],
       [`ls-files -z --others ${flag} ${excludes('all')}`, 0],
     ]);
+  });
+});
+
+describe('production git rule: merge-base is one exact shape (05-03, T-05-08)', () => {
+  const a = 'a'.repeat(40);
+  const b = 'b'.repeat(40);
+  const long = 'c'.repeat(64);
+  const allowed = (sub: readonly string[]): boolean => decide(gitSpec(sub, { worktree: '/work/repo' }), {}).allowed;
+
+  it('merge-base takes two full commit ids and nothing else', () => {
+    assert.equal(allowed(['merge-base', a, b]), true);
+    assert.equal(allowed(['merge-base', long, long]), true);
+    const denied: ReadonlyArray<readonly string[]> = [
+      ['merge-base'],
+      ['merge-base', a],
+      ['merge-base', a, b, a],
+      ['merge-base', '--all', a, b],
+      ['merge-base', a, b, '--all'],
+      ['merge-base', '--is-ancestor', a, b],
+      ['merge-base', '--fork-point', a],
+      ['merge-base', '--octopus', a],
+      ['merge-base', '--independent', a],
+      ['merge-base', '--', a],
+      ['merge-base', 'main', b],
+      ['merge-base', a, 'HEAD'],
+      ['merge-base', a.slice(0, 12), b],
+      ['merge-base', a.toUpperCase(), b],
+      ['merge-base', `${a}^`, b],
+      ['merge-base', `${a}\n`, b],
+      ['merge-base', `${a}0`, b],
+    ];
+    for (const sub of denied) assert.equal(allowed(sub), false, JSON.stringify(sub));
   });
 });

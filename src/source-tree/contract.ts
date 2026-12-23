@@ -184,6 +184,27 @@ const STAGED_PATHS = ['changed.ts', 'dir/new-name.ts', 'kept.ts', 'sp ace "quote
 /** The content the index of {@link STAGED_WORLD} holds for `rel`. */
 const stagedContent = (rel: string): string => STAGED_WORLD.staged?.[rel] ?? STAGED_WORLD.committed[rel] ?? '';
 
+/** A history where `main` and `topic` both got commits after they split, and a branch that shares no commit with them. */
+export const BRANCH_WORLD: SourceTreeWorld = {
+  committed: { 'a.ts': 'main 2\n' },
+  working: {},
+  ignored: [],
+  commits: [{ 'a.ts': 'root\n' }, { 'a.ts': 'main 1\n' }, { 'a.ts': 'main 2\n' }],
+  branches: {
+    topic: { from: 1, commits: [{ 'a.ts': 'topic 1\n' }, { 'a.ts': 'topic 2\n' }] },
+    unrelated: { from: null, commits: [{ 'b.ts': 'unrelated\n' }] },
+  },
+};
+
+/** The full ids of the named revisions, each of which must exist. */
+async function idsOfRevisions(tree: SourceTree, revisions: readonly string[]): Promise<string[]> {
+  const ids = await Promise.all(revisions.map((rev) => tree.resolveCommit(rev)));
+  return ids.map((id, i) => {
+    assert.ok(id !== null, revisions[i]);
+    return id;
+  });
+}
+
 /** What a snapshot of {@link CONTRACT_WORLD} must be, derived from the world alone. */
 function expectedFiles(world: SourceTreeWorld): Array<[string, string]> {
   const isIgnored = (rel: string): boolean => world.ignored.some((e) => (e.endsWith('/') ? rel.startsWith(e) : rel === e));
@@ -1299,6 +1320,49 @@ export function defineSourceTreeContract(label: string, make: MakeSourceTree): v
           const first = await tree.identity();
           assert.ok(first.commonDir.length > 0);
           assert.equal((await tree.identity()).commonDir, first.commonDir);
+        }),
+      );
+    });
+
+    describe('mergeBase', () => {
+      it(
+        'on branches that both moved after they split, returns the commit they split from',
+        withTree(BRANCH_WORLD, async ({ tree }) => {
+          const [main = '', topic = '', split = ''] = await idsOfRevisions(tree, ['HEAD', 'topic', 'HEAD~1']);
+          assert.equal(await tree.mergeBase(main, topic), split);
+          assert.equal(await tree.mergeBase(topic, main), split);
+          const { blobs } = await tree.readMany(topic, ['a.ts']);
+          assert.equal(Buffer.from(blobs.get('a.ts') ?? new Uint8Array()).toString('utf8'), 'topic 2\n');
+        }),
+      );
+
+      it(
+        'of a commit and its ancestor is the ancestor, and of a commit and itself the commit',
+        withTree(BRANCH_WORLD, async ({ tree }) => {
+          const [head = '', root = '', topic = '', split = ''] = await idsOfRevisions(tree, ['HEAD', 'HEAD~2', 'topic', 'HEAD~1']);
+          assert.equal(await tree.mergeBase(head, root), root);
+          assert.equal(await tree.mergeBase(split, topic), split);
+          assert.equal(await tree.mergeBase(head, head), head);
+        }),
+      );
+
+      it(
+        'of two unrelated histories is null',
+        withTree(BRANCH_WORLD, async ({ tree }) => {
+          const [head = '', unrelated = ''] = await idsOfRevisions(tree, ['HEAD', 'unrelated']);
+          assert.equal(await tree.mergeBase(head, unrelated), null);
+        }),
+      );
+
+      it(
+        'takes two full commit ids: a name, an option or a short id is refused, and an unknown commit is git_failed',
+        withTree(BRANCH_WORLD, async ({ tree }) => {
+          const [head = ''] = await idsOfRevisions(tree, ['HEAD']);
+          for (const bad of ['', 'HEAD', 'topic', '--all', head.slice(0, 12), `${head}^`]) {
+            await assert.rejects(() => tree.mergeBase(bad, head), { code: 'invalid_argument' }, JSON.stringify(bad));
+            await assert.rejects(() => tree.mergeBase(head, bad), { code: 'invalid_argument' }, JSON.stringify(bad));
+          }
+          await assert.rejects(() => tree.mergeBase(head, '1'.repeat(40)), { code: 'git_failed' });
         }),
       );
     });
