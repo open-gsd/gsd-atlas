@@ -217,6 +217,17 @@ export function catalogContract(open: OpenTestCatalog): void {
       });
     });
 
+    it('counts the symbols of one SDK', async () => {
+      await withCatalog(({ catalog }) => {
+        assert.equal(catalog.symbolCount('widgetos:9.1.0'), 0);
+        catalog.replaceSdk(sdkRecord(), [symbolRow(), symbolRow({ key: 'node:widgets' }), symbolRow()]);
+        catalog.replaceSdk(sdkRecord({ id: 'widgetos:8.0.0', version: '8.0.0' }), [symbolRow()]);
+        assert.equal(catalog.symbolCount('widgetos:9.1.0'), 2);
+        catalog.removeSdk('widgetos:9.1.0');
+        assert.equal(catalog.symbolCount('widgetos:9.1.0'), 0);
+      });
+    });
+
     it('removes one SDK and leaves the others', async () => {
       await withCatalog(({ catalog }) => {
         const beta = sdkRecord({ id: 'widgetos:9.1.0~beta', variant: 'beta' });

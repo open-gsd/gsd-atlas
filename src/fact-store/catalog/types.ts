@@ -112,6 +112,8 @@ export interface Catalog {
   removeSdk(sdkId: string): void;
   sdks(platform: string): readonly SdkRecord[];
   symbol(sdkId: string, key: string): SdkSymbolRow | undefined;
+  /** How many symbols the SDK has: 0 for one the catalog does not have. */
+  symbolCount(sdkId: string): number;
   /** One row per SDK of `platform`, all read at one moment. */
   symbolAcross(platform: string, key: string): readonly SdkSymbolInSdk[];
   /** The names of the modules any SDK of `platform` has, without a `node:` prefix. */

@@ -1,0 +1,209 @@
+/**
+ * The build of the Node facts a repository's range needs (SDK-01, D-04, RULE-16; ADR 33 decisions 1, 2 and 6,
+ * Proposed): the newest release of every asked line, downloaded from nodejs.org to this machine. When it runs is the
+ * caller's decision.
+ *
+ * A recheck is one conditional request for the release index. The releases it named are kept in the catalog, so that an
+ * unchanged index still says what a missing line should hold. A document is parsed completely before the catalog is
+ * touched and written in one transaction, and the older release of its line goes only after that. A source that fails is
+ * listed with its reason and keeps the facts it gave before. A release the catalog already holds is not read again.
+ */
+import { setImmediate as nextTurn } from 'node:timers/promises';
+
+import type { Catalog, SdkSymbolRow } from '../fact-store/index.ts';
+import type { Clock } from '../facts/index.ts';
+import { API_MAX_BYTES, API_TIMEOUT_MS, fetchNodeJson, INDEX_MAX_BYTES, INDEX_TIMEOUT_MS, NODE_HOST } from './node/fetch.ts';
+import { parseNodeApi } from './node/parse.ts';
+import { apiPath, NODE_INDEX_PATH, releasesByLine } from './node/releases.ts';
+
+export interface BuildNodeFactsOptions {
+  readonly catalog: Catalog;
+  /** The Node lines that are needed, given the newest released major. Profiles and ranges are the caller's. */
+  readonly linesFor: (newestMajor: number) => readonly number[];
+  readonly fetch?: typeof fetch | undefined;
+  readonly clock: Clock;
+  /** Aborting leaves complete lines only. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface BuildReport {
+  /** The ids of the SDKs that were downloaded and written. */
+  readonly built: readonly string[];
+  /** The ids of the SDKs that were already the newest release of their line. */
+  readonly kept: readonly string[];
+  /** One entry per source that gave nothing: its URL and why. */
+  readonly failed: readonly { readonly source: string; readonly reason: string }[];
+}
+
+const INDEX_URL = `${NODE_HOST}${NODE_INDEX_PATH}`;
+/** The catalog's platform of the release list itself: one row per line, with its newest release in `added`. */
+const RELEASES = 'node-releases';
+
+interface Releases {
+  readonly newest: number;
+  of(line: number): string | undefined;
+}
+
+interface Found {
+  readonly built: string[];
+  readonly kept: string[];
+  readonly failed: { source: string; reason: string }[];
+}
+
+/** One build, and whether it also answers a caller that arrived while it ran. */
+interface Run {
+  readonly report: BuildReport;
+  answers(linesFor: BuildNodeFactsOptions['linesFor']): boolean;
+}
+
+const lineOf = (version: string): number => Number(version.split('.', 1)[0]);
+const timeNow = (clock: Clock): string => new Date(clock.now()).toISOString();
+
+const releaseRow = (line: number, release: string): SdkSymbolRow => ({
+  key: String(line),
+  kind: 'release_line',
+  declaration: null,
+  stability: null,
+  stabilityFrom: null,
+  note: null,
+  replacement: null,
+  added: [release],
+  deprecated: [],
+  removed: [],
+  sourceUrl: INDEX_URL,
+  privacyReason: null,
+});
+
+/** The releases of the last index that was read, with that index's validator. */
+function storedReleases(catalog: Catalog): (Releases & { readonly etag: string | null }) | undefined {
+  const [record] = catalog.sdks(RELEASES);
+  if (record === undefined) return undefined;
+  return { newest: lineOf(record.version), etag: record.etag, of: (line) => catalog.symbol(record.id, String(line))?.added[0] };
+}
+
+/** List a source that failed, and store the reason with what is known of it. */
+function noteFailure(catalog: Catalog, found: Found, url: string, reason: string): void {
+  const known = catalog.source(url);
+  catalog.putSource({ url, etag: known?.etag ?? null, readAt: known?.readAt ?? null, sha256: known?.sha256 ?? null, lastFailure: reason });
+  found.failed.push({ source: url, reason });
+}
+
+/** The releases as the index has them now, or undefined when it gave none, which is listed unless the caller aborted. */
+async function readReleases(options: BuildNodeFactsOptions, found: Found): Promise<Releases | undefined> {
+  const { catalog, clock, signal } = options;
+  const stored = storedReleases(catalog);
+  const got = await fetchNodeJson({
+    path: NODE_INDEX_PATH,
+    etag: stored?.etag,
+    fetch: options.fetch,
+    maxBytes: INDEX_MAX_BYTES,
+    timeoutMs: INDEX_TIMEOUT_MS,
+    signal,
+  });
+  if (signal?.aborted === true) return undefined;
+  if (got.kind === 'failed') {
+    noteFailure(catalog, found, INDEX_URL, got.reason);
+    return undefined;
+  }
+  const readAt = timeNow(clock);
+  if (got.kind === 'not_modified') {
+    // Only a stored validator is sent, so there is a stored list.
+    const sha256 = catalog.source(INDEX_URL)?.sha256 ?? null;
+    catalog.putSource({ url: INDEX_URL, etag: stored?.etag ?? null, readAt, sha256, lastFailure: null });
+    return stored;
+  }
+
+  const releases = releasesByLine(got.json);
+  const newest = Math.max(...releases.keys());
+  const version = releases.get(newest);
+  if (version === undefined) {
+    noteFailure(catalog, found, INDEX_URL, 'no_releases');
+    return undefined;
+  }
+  const record = { id: `${RELEASES}:index`, platform: RELEASES, version, build: null, variant: null };
+  const rows = [...releases].map(([line, release]) => releaseRow(line, release));
+  catalog.replaceSdk({ ...record, sourceUrl: INDEX_URL, readAt, etag: got.etag, contentSha256: got.sha256 }, rows);
+  catalog.putSource({ url: INDEX_URL, etag: got.etag, readAt, sha256: got.sha256, lastFailure: null });
+  return { newest, of: (line) => releases.get(line) };
+}
+
+/** Put one line at `release`, downloading it when the catalog does not hold that release. */
+async function buildLine(options: BuildNodeFactsOptions, found: Found, line: number, release: string): Promise<void> {
+  const { catalog, clock, signal } = options;
+  const id = `node:${release}`;
+  const held = catalog.sdks('node').filter((sdk) => lineOf(sdk.version) === line);
+  const older = held.filter((sdk) => sdk.id !== id);
+  const dropOlder = (): void => {
+    for (const sdk of older) catalog.removeSdk(sdk.id);
+  };
+  if (older.length < held.length) {
+    // An earlier build may have been interrupted between writing this release and removing the one before.
+    dropOlder();
+    found.kept.push(id);
+    return;
+  }
+
+  const path = apiPath(release);
+  const url = `${NODE_HOST}${path}`;
+  const got = await fetchNodeJson({ path, fetch: options.fetch, maxBytes: API_MAX_BYTES, timeoutMs: API_TIMEOUT_MS, signal });
+  if (signal?.aborted === true) return;
+  // No validator was sent, so no answer can say that nothing changed.
+  if (got.kind !== 'ok') return noteFailure(catalog, found, url, got.kind === 'failed' ? got.reason : 'status');
+
+  const readAt = timeNow(clock);
+  const parsed = parseNodeApi(got.json, { version: release, sourceUrl: url, readAt });
+  const before = Math.max(0, ...older.map((sdk) => catalog.symbolCount(sdk.id)));
+  if ('error' in parsed || parsed.symbols.length * 2 < before) return noteFailure(catalog, found, url, 'not_an_api_document');
+
+  catalog.replaceSdk({ ...parsed.sdk, etag: got.etag, contentSha256: got.sha256 }, parsed.symbols);
+  dropOlder();
+  catalog.putSource({ url, etag: got.etag, readAt, sha256: got.sha256, lastFailure: null });
+  found.built.push(id);
+}
+
+async function run(options: BuildNodeFactsOptions): Promise<Run> {
+  const { signal } = options;
+  const aborted = (): boolean => signal?.aborted === true;
+  const found: Found = { built: [], kept: [], failed: [] };
+  const releases = aborted() ? undefined : await readReleases(options, found);
+  const lines = new Set<number>();
+
+  if (releases !== undefined) {
+    for (const line of [...options.linesFor(releases.newest)].sort((a, b) => a - b)) lines.add(line);
+    let released = 0;
+    for (const line of lines) {
+      const release = releases.of(line);
+      if (release === undefined) continue;
+      released += 1;
+      // A turn between lines, so that a long build does not hold up the process it runs in.
+      await nextTurn();
+      if (aborted()) break;
+      await buildLine(options, found, line, release);
+    }
+    if (released === 0) found.failed.push({ source: INDEX_URL, reason: 'no_released_line' });
+  }
+
+  return {
+    report: found,
+    answers: (linesFor) => !aborted() && (releases === undefined || linesFor(releases.newest).every((line) => lines.has(line))),
+  };
+}
+
+/** The build that is running on each catalog of this process. */
+const running = new WeakMap<Catalog, Promise<Run>>();
+
+/**
+ * Build what is missing of the lines `linesFor` asks for. A call made while a build runs on the same catalog takes that
+ * build's report when it covers the lines this call needs, so that two starts make one set of requests; otherwise the
+ * call runs after it.
+ */
+export async function buildNodeFacts(options: BuildNodeFactsOptions): Promise<BuildReport> {
+  const { catalog } = options;
+  for (let other = running.get(catalog); other !== undefined; other = running.get(catalog)) {
+    const done = await other;
+    if (done.answers(options.linesFor)) return done.report;
+  }
+  const mine = run(options).finally(() => running.delete(catalog));
+  running.set(catalog, mine);
+  return (await mine).report;
+}
