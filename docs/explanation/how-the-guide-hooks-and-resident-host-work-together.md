@@ -6,7 +6,7 @@ The design behind them is still a set of proposals: [the host process model](../
 
 ## Why is there one host for each user?
 
-An agent session, a terminal and a hook could each open the index for itself. The record proposes one host for each user instead. The commands, all the MCP servers and the Claude Code hooks then reach the same Guide and the same writer. They get the same rules and the same profile, whichever way they ask. An event that is sent again with the same id in one session gets its first verdict again. A `build` in a terminal also works while agents are open, because it goes through the process that already writes the index.
+An agent session, a terminal and a hook could each open the index for itself. The record proposes one host for each user instead. The commands, all the MCP servers and the Claude Code hooks then reach the same Guide and the same writer. They get the same rules and the same profile, whichever way they ask. Apart from session start and compaction, an event that is sent again with the same id in one session gets its first verdict again. A `build` in a terminal also works while agents are open, because it goes through the process that already writes the index.
 
 The host is not a system service, and nothing starts it at login. A client that needs it starts it. A command does, and so does a tool call of an MCP server. Of the three hooks that `gsd-atlas init` installs for Claude Code, two can start it: the one at session start and the one before compaction. The hook before an edit is a request to a port, so it only reaches a host that already runs.
 
