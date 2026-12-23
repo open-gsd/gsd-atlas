@@ -921,7 +921,7 @@ describe('gsd-atlas init command line', () => {
   it('lists init in the usage text', async () => {
     const rig = makeRig();
     const out = await rig.run(['--help']);
-    assert.match(out.stdout.join(''), /gsd-atlas init \[--agent claude\|cursor\|codex\] \[--dry-run\]/);
+    assert.match(out.stdout.join(''), /gsd-atlas init \[--agent claude\|cursor\|codex\|xcode-claude\] \[--dry-run\]/);
   });
 
   it('refuses a launch command that is not an absolute path, so a PATH lookup is never registered', async () => {
