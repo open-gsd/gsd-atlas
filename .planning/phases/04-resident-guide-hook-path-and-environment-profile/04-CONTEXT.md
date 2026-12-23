@@ -44,6 +44,19 @@ The team was shown all thirteen choices, each with a recommended pick, and the t
 ### Required status checks (plan 04-01 Task 3)
 - **D-15:** No required check has to be removed. `none-required`. The team approved removing any required check named "Gates (...)"; read from GitHub on 2026-12-22, `main` had no required check, so nothing was removed. Later that day the team turned on a ruleset for `main`: changes go through a pull request, and seven checks are required: "Static checks", the four "Test (...)" jobs and the two "Grammar rebuild (...)" jobs. None is a "Gates (...)" check, so removing those jobs blocks nothing. A plan that renames or drops one of the seven jobs, or changes the Node versions in the test matrix, needs the ruleset changed by the team first.
 
+### Decided while the plans were executed (2026-12-22)
+- **D-16:** The hook port is random per user, from 20000 to 32767, saved as `host.hookPort`. This replaces the port 46375 in D-12. A setting for an allowed range comes after the MVP (pending to-do).
+- **D-17:** Xcode's Claude Agent gets the MCP server only on request, with `init --agent xcode-claude`.
+- **D-18:** Threat T-04-57 (another local account listening on the hook port while no host runs) is accepted for the alpha. See R-04-04 in 04-SECURITY.md.
+
+### Decided on the verification gaps (2026-12-23, after 04-VERIFICATION.md)
+- **D-19:** The missing Xcode parts (default detection, skills, hooks, and Codex inside Xcode) move to a later phase, after someone has tried the MCP setup in a real Xcode. For Phase 4, the on-request MCP setup of D-17 is enough. The gap plan changes the wording of INTG-06 and of ROADMAP success criterion 5 to match and gives the moved parts a phase. The team did not name one; Phase 9 (Apple) is a suggestion.
+- **D-20:** The outage gap (GUIDE-12, success criterion 4) is fixed in the gap plan: `status` shows outages that wait in the log, and the last one stays visible after a host restart.
+- **D-21:** The idle stop is fixed in the gap plan too. Today the host ends after its idle time, the `http` edit hook cannot start it, and later edits go unanswered with nothing shown. One possible fix is to keep the host running while an agent session is connected to it.
+- **D-22:** For Phase 4 it is accepted that an agent which simulates a terminal can confirm a profile (PROF-03), and that the CLI refuses with `profile_needs_terminal` where MCP and hooks give `not_permitted`. Pull-request review of the concept and Phase 5's CI check (RULE-14) are the backstop.
+- **D-23:** Accepted for GUIDE-04: `session_start` and `before_compaction` are decided again on a repeated event id, so that they do not repeat an old outage note.
+- **D-24:** Accepted for GUIDE-15: the module-author skill stays as it is. It is process only and holds no facts or rules.
+
 </decisions>
 
 <specifics>
@@ -67,9 +80,10 @@ Apple's page "Extending and customizing agents" (read 2026-12-22) says extra MCP
 
 None of these is answered. Do not treat a default as the team's word.
 
-1. **Where Xcode's Claude Agent reads added MCP servers, and whether it reads skills or hooks from that folder.** Plan 04-14 Task 2 asks for one test on a Mac before anything is written there. It is the only checkpoint left in the phase, and it is in wave 8.
-2. **Codex inside Xcode.** No layout is on record, because the folder does not exist on the Mac that was checked. It stays a recorded gap.
-3. **When `status` shows an outage.** The plan checker's last warning: after the host dies, `gsd-atlas status` shows the outage only once the next session has started and read the log (plan 04-20). Whether that is good enough for ROADMAP success criterion 4 is for the team; the phase verifier reports it.
+1. **Where Xcode's Claude Agent reads added MCP servers, and whether it reads skills or hooks from that folder.** Still untested in a real Xcode. The MCP part is a pending human check of Phase 4; the rest moved to a later phase (D-19).
+2. **Codex inside Xcode.** No layout is on record, because the folder does not exist on the Mac that was checked. Moved to a later phase (D-19).
+3. **When `status` shows an outage.** Answered by D-20.
+4. **Answers that leave fields out (GUIDE-02).** `degraded` is omitted when it is empty, and `not_built` answers carry no citations or watermark. The verifier raised this; the team has not been asked.
 
 </open_items>
 
