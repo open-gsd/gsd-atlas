@@ -22,6 +22,8 @@ export interface CliMainDeps {
   readonly init: NonNullable<CliIo['init']>;
   /** True when standard input and the stream the person reads are a terminal; `allow` refuses to run without one. */
   readonly isTTY?: boolean;
+  /** True when standard output is a terminal; `profile confirm` refuses to run without one. */
+  readonly stdoutIsTTY?: boolean;
   /** Asks one question on the terminal and resolves to the line typed; only `allow` asks. */
   readonly prompt?: (question: string) => Promise<string>;
   /** Told how to dispose whatever has been composed so far (signal handlers use it). Called once, before the command runs. */
@@ -52,6 +54,7 @@ export async function runCliMain(deps: CliMainDeps): Promise<number> {
       cwd: deps.cwd,
       init: deps.init,
       ...(deps.isTTY === undefined ? {} : { isTTY: deps.isTTY }),
+      ...(deps.stdoutIsTTY === undefined ? {} : { stdoutIsTTY: deps.stdoutIsTTY }),
       ...(deps.prompt === undefined ? {} : { prompt: deps.prompt }),
     });
   } catch (error) {

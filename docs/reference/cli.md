@@ -13,7 +13,7 @@ The command runs the Host inside its own process. It starts no background servic
 
 ## Output contract
 
-- stdout carries exactly one JSON envelope, printed as the Host returned it, followed by a newline. `--version` and `--help` print text instead. `allow`, `bug` and `diagnostics` print nothing on stdout when they stop before they ask the Host, or when the person declines a question.
+- stdout carries exactly one JSON envelope, printed as the Host returned it, followed by a newline. `--version` and `--help` print text instead. `allow`, `bug`, `diagnostics` and `profile confirm` print nothing on stdout when they stop before they ask the Host, or when the person declines a question. `profile` prints a report instead of an envelope unless `--json` is given; with `--json` it prints two envelopes, one per line (see [gsd-atlas profile](#gsd-atlas-profile)).
 - stderr carries one line per diagnostic whose severity is `error` or `warning`, in the form `gsd-atlas: <severity> <code>: <message>`. A `busy` answer appends ` (retry after <n> ms)`. Each entry of the envelope's `hints` is written as `gsd-atlas: hint: <sentence>`. An `info` diagnostic gets no stderr line, except the `diagnostics_*` notes of `diagnostics`.
 - A usage error prints `gsd-atlas: <reason>` and the usage text to stderr and nothing to stdout.
 - `init` prints its own envelope, with schema `gsd-atlas.init/1`. Its `data` is always present, even when a host is refused.
@@ -27,7 +27,7 @@ The command runs the Host inside its own process. It starts no background servic
 | --- | --- | --- |
 | 0 | The envelope is `ok`. | none |
 | 1 | Usage error, invalid arguments, or a `lang test` target that is neither a module folder nor a known module id. | the CLI's own usage errors; `invalid_args`; `module_not_found` |
-| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, and an envelope with `ok: false` and no code above. `allow`, `bug` and `diagnostics` add exit statuses of their own (see their sections). |
+| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, and an envelope with `ok: false` and no code above. `allow`, `bug`, `diagnostics` and `profile confirm` add exit statuses of their own (see their sections). |
 | 3 | Another process holds the writer lease, or the host is busy. | `lease_held`, `busy`; for `allow` only, `config_invalid` |
 
 Precedence when an envelope carries several codes: usage (1), then lease held or busy (3, even when other errors ride along), then any other failure (2), then ok (0). A not-ok envelope without a diagnostic list exits 2.
@@ -42,7 +42,7 @@ Options are parsed strictly: an option that is not in the table for the command 
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug` | The repository or worktree to use. |
+| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm` | The repository or worktree to use. |
 | `--cwd` | directory | the same commands | A directory inside the worktree. Used when `--repo` is not given. On the code tools, results nearer to it rank first. `health` accepts `--cwd` and ignores it. |
 
 A relative `--repo` or `--cwd` resolves against the process working directory. When neither is given, the process working directory is used. The directory must exist and be inside a git repository whose `git worktree list` has an entry that contains it (checked after resolving links); otherwise the answer is `not_a_repo`.
@@ -103,6 +103,13 @@ Accepted by `rate`, `allow`, `diagnostics` and `bug`. The rating names and value
 | `--mode` | `hashed`, `redacted` or `raw` | `bug` | How names and paths appear. Default `hashed`. |
 | `--confirm-raw` | none | `bug` | Confirms `--mode raw` without a terminal. |
 | `--clear` | none | `bug` | Empty the repository's flight recorder. Takes no other option than `--repo` and `--cwd`. |
+
+### Environment profile
+
+| Option | Value | Commands | Meaning |
+| --- | --- | --- | --- |
+| `--json` | none | `profile` | Print the two envelopes of the Host instead of the report. |
+| `--set` | `<field>=<value>` | `profile confirm` | Repeatable. Confirm this value instead of the proposed one (see [gsd-atlas profile confirm](#gsd-atlas-profile-confirm)). |
 
 ### Module roots
 
@@ -428,6 +435,35 @@ Source text is never in a bundle.
 {"schema":"gsd-atlas.bug/1","ok":true,"data":{"written":true,"path":"/path/to/cache/gsd-atlas/bug-reports/20261019T004956Z-85a302c4","files":["bundle.json","preview.txt"],"included":[],"digest":"85a302c4636d0ff9fb9cc25b939b94287c49b6846ab350ec7494da67b2c8632c","bytes":237,"preview":"gsd-atlas bug bundle: format gsd-atlas-bug-v1, mode hashed, 237 bytes, sha256 85a302c4636d\nContains: report header, your own text\nNothing is uploaded. The bytes below are exactly what is written to bundle.json on this machine.\n----- bundle.json -----\n{\n  \"format\": \"gsd-atlas-bug-v1\",\n  \"header\": {\n    \"atlas_version\": \"0.0.0\",\n    \"catalog_version\": 1\n  },\n  \"problem\": {\n    \"what_happened\": \"the symbol lookup was wrong\",\n    \"expected\": \"a definition\",\n    \"steps\": \"ran find\"\n  }\n}\n"},"diagnostics":[]}
 ```
 
+### gsd-atlas profile
+
+```
+gsd-atlas profile [--json] [--repo <dir>] [--cwd <dir>]
+```
+
+- Shows the environment profile Atlas proposes for a TypeScript repository, read from `package.json`, the `tsconfig` files, `.nvmrc` and the installed packages. It writes nothing.
+- Options: `--repo`, `--cwd`, `--json`.
+- The report on stdout lists each field (`node_floor`, `node_line`, `typescript`, `types_node`, `ts_target`, `ts_lib`, `rule_packs`) with its value and the file, key and written value it came from, then the inputs that disagree, then what confirming now would change in a confirmed profile, then the status. Values read from the repository are printed quoted, with control characters escaped.
+- The status is one of `Status: unconfirmed - Atlas is advising only` (with a reason line when a profile file exists), `Status: confirmed`, or `Status: changed` (a file the confirmed profile was read from has changed; the confirmed profile applies until a person confirms again).
+- With `--json`, stdout holds two envelopes as the Host returned them, one per line: first the status (`gsd-atlas.profile-status/1`), then the preview (`gsd-atlas.profile-preview/1`), whose `data` holds `proposal`, `difference_from_confirmed`, `concept_text` and `sha256`.
+- Exit codes: 0 shown; 1 usage error; 2 `not_a_repo`, or the existing profile file cannot be read as a concept (`bad_request`); 3 `busy`.
+
+### gsd-atlas profile confirm
+
+```
+gsd-atlas profile confirm [--set <field>=<value> ...] [--repo <dir>] [--cwd <dir>]
+```
+
+- Confirms the profile and writes it to `okf/atlas/environment-profile.md` in the repository. Only a person confirms a profile: an agent cannot confirm it, and there is no MCP tool for it.
+- It needs a terminal on standard input, standard output and standard error. Without one it sends no request, writes nothing, prints `gsd-atlas: error profile_needs_terminal: confirmation needs a person at a terminal (standard input, output and error)` on stderr and exits 1.
+- Sequence: a preview request (nothing is written), the review on stderr, one question for your reviewer id, and then a second request that carries the id and the hash of the preview. The Host writes only when the files still give that preview.
+- The review holds the proposal with its evidence, the text that will be written, and each value that would change in a confirmed profile. An earlier `--set` value is not carried forward: give it again.
+- You type the id: 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `@` and `-`. It is never read from git configuration or the machine. An empty line cancels.
+- `--set` takes these fields. `node_floor`: a version of three numbers. `ts_target`: a `target` value of `tsconfig` from `es6` and `es2015` upward, or `esnext` (`es3` and `es5` cannot be set). `ts_lib` and `rule_packs`: a comma-separated list; an empty value gives an empty list. Any other field name is a usage error.
+- The terminal check is made by this command. It keeps out the ordinary shell of an agent and does not prove that a person typed, so review the written file in a pull request.
+- On success stdout holds the envelope `gsd-atlas.profile-confirm/1`, whose `data` holds `path`, and stderr names the written path.
+- Exit codes: 0 written; 1 usage error, no terminal or an empty id; 2 `not_a_repo`, `bad_request` (a value or an id that is not accepted, an existing file that cannot be read, or a write that failed) or `not_permitted` (the files changed after the preview); 3 `busy`.
+
 ### gsd-atlas lang list
 
 ```
@@ -503,6 +539,9 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `answer_not_found` | error | The flight recorder holds no answer with the `answer_id` given to `explain`. | 2 |
 | `no_recent_answer` | error | `rate` found no recorded answer to rate. | 2 |
 | `allow_needs_terminal` | error | `allow` was run without a terminal. | 2 |
+| `profile_needs_terminal` | error | `profile confirm` was run without a terminal. | 1 |
+| `bad_request` | error | `profile` or `profile confirm` could not accept a value, an id or the existing profile file, or could not write. | 2 |
+| `not_permitted` | error | `profile confirm` was refused, for example because the files changed after the preview. | 2 |
 | `diagnostics_needs_terminal` | error | `diagnostics enable` or `diagnostics types` was run without a terminal. | 2 |
 | `bug_needs_text` | error | `bug` without a terminal was given none of `--what`, `--expected` and `--steps`. | 2 |
 | `raw_not_confirmed` | error | `bug --mode raw` without a terminal and without `--confirm-raw`. | 2 |
