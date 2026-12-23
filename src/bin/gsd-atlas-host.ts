@@ -2,8 +2,10 @@
 /**
  * The resident host: one per user and major version (ADR 16, Proposed), launched detached by a client as
  * `gsd-atlas-host serve`. It takes the host lease, composes one Host and serves it on the socket. It ends on a drain
- * request, on SIGTERM or SIGINT, after the Host's idle eviction time with no request, or when its socket or lease file
- * is deleted; each way it finishes the requests in flight, closes every tenant and releases the lease.
+ * request, on SIGTERM, SIGINT or SIGHUP, after the Host's idle eviction time with no request, or when its socket or
+ * lease file is deleted; each way it finishes the requests in flight, records how it ended, closes every tenant and
+ * releases the lease. A host that starts reads that record and reports a predecessor that died, or stopped after
+ * answering a session, through the outage log.
  *
  * Beside the socket it serves the agent hook route on 127.0.0.1, on the port `hookPortOf` gives for the user's
  * configuration. A port another program holds is recorded for `status`; the socket serves all the same.
@@ -20,12 +22,15 @@ import process from 'node:process';
 
 import type { CommandRunner } from '../command-runner/index.ts';
 import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
+import type { Envelope, Request } from '../facts/index.ts';
 import { createClaudeCodeHookHandler } from '../hook-adapters/index.ts';
 import type { HostClient } from '../host-client/index.ts';
-import { connectOrElect, serveHookRoute, serveHostSocket } from '../host-transport/index.ts';
-import { HOST_DEFAULTS, hookPortOf } from '../host/index.ts';
-import type { HookPortState } from '../host/index.ts';
+import { appendOutage, connectOrElect, recordHostStart, serveHookRoute, serveHostSocket } from '../host-transport/index.ts';
+import type { HostExitReason } from '../host-transport/index.ts';
+import { HOST_DEFAULTS, TELL_KIND, hookPortOf } from '../host/index.ts';
+import type { HookPortState, RequestContext } from '../host/index.ts';
 import { composeHost, readVersion, residentHostPaths } from './compose.ts';
+import { createHostExit } from './host-exit.ts';
 import { watchHostLifetime } from './host-lifetime.ts';
 import { installShutdownHandlers } from './shutdown.ts';
 
@@ -61,6 +66,10 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
   if (connection.role === 'client') return { role: 'joined' };
   if (connection.role === 'unreachable') return { role: 'unreachable', reason: connection.reason };
   const { lease } = connection;
+  // An agent's `http` hook fails open without a word while no host runs, so this host says what happened to the one
+  // before it. Before the socket serves, so that the session start that launched this host finds the line.
+  const started = recordHostStart(paths, { pid: process.pid, build: version, now: new Date(systemClock.now()).toISOString() });
+  if (started.outage !== undefined) appendOutage(paths, { surface: 'host', ...started.outage });
   /** For `status`; the route is started once the socket serves. */
   let hookPortState: HookPortState = 'off';
 
@@ -74,18 +83,34 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     npmRootsPerRepo: true,
     resident: true,
     hookPort: () => hookPortState,
+    hostStart: started,
     ...(options.wrapRunner === undefined ? {} : { wrapRunner: options.wrapRunner }),
   });
 
-  let stopping: Promise<void> | undefined;
-  /** Finish the requests in flight, close the Host, then give up the lease. Safe to call again. */
-  const stop = (): Promise<void> => {
-    stopping ??= (async () => {
+  /** How many `tell` requests were answered: a host that stops after one may leave a session behind. */
+  let tells = 0;
+  const answer = async (request: Request, context: RequestContext): Promise<Envelope> => {
+    const reply = await composed.host.handle(request, context);
+    if (request.kind === TELL_KIND && reply.ok) tells += 1;
+    return reply;
+  };
+
+  let lifetime: ReturnType<typeof watchHostLifetime> | undefined;
+  let hookRoute: ReturnType<typeof serveHookRoute> | undefined;
+  /** Finish the requests in flight, record why, close the Host, then give up the lease. Safe to call again. */
+  const exitHost = createHostExit({
+    paths,
+    pid: process.pid,
+    clock: systemClock,
+    quiesce: async () => {
       lifetime?.stop();
       // A route that failed to start is `off` already; its failure was reported when it happened.
       const route = await hookRoute?.catch(() => undefined);
       if (route?.listening === true) await route.close();
       await server.close();
+    },
+    tellsServed: () => tells,
+    close: async () => {
       await composed.dispose();
       // A long cache path puts the socket in its own directory. It is removed while the lease still keeps others out.
       if (path.dirname(paths.socket) !== paths.dir) {
@@ -95,38 +120,35 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
           // Not empty or already gone.
         }
       }
-      await lease.release();
-    })();
-    return stopping;
-  };
-  const end = (): void => {
-    void stop().finally(options.onStopped);
+    },
+    lease,
+  });
+  const end = (reason: HostExitReason): void => {
+    void exitHost(reason).finally(options.onStopped);
   };
 
-  let lifetime: ReturnType<typeof watchHostLifetime> | undefined;
-  let hookRoute: ReturnType<typeof serveHookRoute> | undefined;
   /** A request in flight keeps the host from counting as idle. */
   const tracked = <T>(work: () => Promise<T>): Promise<T> => (lifetime === undefined ? work() : lifetime.track(work));
   const server = await serveHostSocket({
     paths,
     build: version,
     protocol: PROTOCOL_VERSION,
-    handle: (request, origin, allowBuild) =>
-      tracked(() => composed.host.handle(request, { origin, allowBuild: origin === 'mcp' && allowBuild })),
-    onDrain: end,
+    handle: (request, origin, allowBuild) => tracked(() => answer(request, { origin, allowBuild: origin === 'mcp' && allowBuild })),
+    onDrain: () => end('drain'),
   });
   lifetime = watchHostLifetime({
     clock: systemClock,
     idleMs: HOST_DEFAULTS.idleEvictMs,
     checkMs: LIFETIME_CHECK_MS,
     files: [paths.lease, paths.socket],
-    expire: end,
+    // Deleted files end it the way idleness does: nothing handed over, and no person asked it to drain.
+    expire: () => end('idle'),
   });
 
   // Claude Code's `http` hooks reach the same Host on a loopback port, so no process starts per call (ADR 31 decision 8,
   // Proposed). Their requests carry origin `hook`, which never has a person's powers.
   const hooks: HostClient = {
-    handle: (request) => composed.host.handle(request, { origin: 'hook', allowBuild: false }),
+    handle: (request) => answer(request, { origin: 'hook', allowBuild: false }),
   };
   const handler = createClaudeCodeHookHandler(hooks);
   hookRoute = serveHookRoute({
@@ -140,7 +162,8 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     // The socket serves every other surface; a port that can not be opened costs the hooks alone.
     options.stderr.write(`gsd-atlas-host: warning hook_route_failed: ${error instanceof Error ? error.message : String(error)}\n`);
   }
-  return { role: 'serving', stop };
+  // `stop` is what a signal does.
+  return { role: 'serving', stop: () => exitHost('signal') };
 }
 
 async function serve(): Promise<void> {
@@ -155,7 +178,8 @@ async function serve(): Promise<void> {
     process.stderr.write(`gsd-atlas-host: error host_unreachable: ${host.reason}\n`);
     process.exitCode = 1;
   } else if (host.role === 'serving') {
-    installShutdownHandlers({ process, dispose: host.stop, exit: (code) => process.exit(code) });
+    // SIGHUP too: a signal the host does not handle would end it with nothing recorded.
+    installShutdownHandlers({ process, dispose: host.stop, exit: (code) => process.exit(code), signals: ['SIGINT', 'SIGTERM', 'SIGHUP'] });
   }
 }
 

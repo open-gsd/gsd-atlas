@@ -221,8 +221,8 @@ export const COMMANDS: readonly Command[] = [
     kind: 'index',
     request: 'status',
     positional: 'none',
-    flags: [...SELECTION, 'since'],
-    usage: 'gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>]   (local metrics panels; token figures are estimates)',
+    flags: [...SELECTION, 'since', 'json'],
+    usage: 'gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   (local metrics panels; token figures are estimates)',
   },
   {
     name: 'rate',

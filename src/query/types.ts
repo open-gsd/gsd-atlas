@@ -96,6 +96,40 @@ export interface TierActive {
 export type PolicyMode = 'off';
 
 /**
+ * What the resident host says about itself, for `status` (GUIDE-12; ADR 31 decision 8, Proposed): an agent's `http`
+ * hook fails open without a word while no host runs, so this is where a person sees that there was none.
+ */
+export interface GuideStatus {
+  /** Where the environment profile stands (PROF-05). Until a person confirms it, Atlas advises only. */
+  readonly profile: 'unconfirmed' | 'confirmed' | 'changed';
+  readonly advising_only: boolean;
+  /** When `changed`, the fields a new confirmation would change. Empty when an input changed and no field did. */
+  readonly difference: readonly {
+    readonly field: string;
+    readonly confirmed: string | readonly string[] | null;
+    readonly proposed: string | readonly string[] | null;
+  }[];
+  readonly hook_port: 'listening' | 'in_use' | 'off';
+  readonly host: {
+    readonly transport: string;
+    readonly pid: number;
+    readonly started_at: string;
+    /** The host before this one, or null when none is known. `none_recorded`: it ended without saying so. */
+    readonly previous: {
+      readonly started_at: string;
+      readonly exit: { readonly at: string; readonly reason: string } | 'none_recorded';
+    } | null;
+  };
+  /** The outages this host has told a session about. `since` starts the latest window in which no host ran. */
+  readonly outages: {
+    readonly count: number;
+    readonly last_reason: string | null;
+    readonly last_at: string | null;
+    readonly since: string | null;
+  };
+}
+
+/**
  * The state `atlas_status` reports, read through ports the Host injects. Query reads no repository content to
  * answer it, and the answer carries counts and flags only.
  */
@@ -112,6 +146,8 @@ export interface StatusPort {
    * only: `atlas_status` turns it into the fixed `gsd-atlas bug` hint. Absent means the host keeps no recorder.
    */
   recentInternalError?(): boolean;
+  /** The resident host's part of the answer, for the worktree asked about. Absent, or undefined: no resident host. */
+  guide?(worktree: string | undefined): Promise<GuideStatus | undefined>;
 }
 
 /** The state of the precise tier as `code_explain` reports it (plan 03-26). All are fixed words. */

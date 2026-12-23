@@ -13,12 +13,13 @@ import type { Clock, Envelope, Request } from '../facts/index.ts';
 import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
 import type { AskBackend, AskRequest, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
 import { takeOutages } from '../host-transport/index.ts';
-import type { OutageLog, OutageReason } from '../host-transport/index.ts';
-import { buildRequest, errorEnvelope } from '../query/index.ts';
+import type { HostStart, OutageLog, OutageReason } from '../host-transport/index.ts';
+import { buildRequest, cleanField, errorEnvelope } from '../query/index.ts';
+import type { GuideStatus } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
-import type { RequestContext } from './types.ts';
+import type { HookPortState, RequestContext } from './types.ts';
 
 export const ASK_KIND = 'ask';
 export const TELL_KIND = 'tell';
@@ -69,6 +70,38 @@ export interface HostGuide {
   close(): Promise<void>;
 }
 
+export interface StatusGuideFacts {
+  /** This process's start and the host before it. */
+  readonly start: Pick<HostStart, 'record' | 'previous'>;
+  readonly transport: string;
+  readonly hookPort: HookPortState;
+  readonly outages: OutageCounts;
+}
+
+/** What `status` shows of the resident host for one worktree: its profile, this process, the one before it and the outages taken. */
+export async function statusGuide(
+  repo: Pick<Resolved, 'tree' | 'worktree'>,
+  { start: { record, previous }, transport, hookPort, outages }: StatusGuideFacts,
+): Promise<GuideStatus> {
+  return {
+    ...(await profilePart(repo)),
+    hook_port: hookPort,
+    host: {
+      transport,
+      pid: record.pid,
+      started_at: record.started_at,
+      previous:
+        previous === undefined
+          ? null
+          : {
+              started_at: previous.started_at,
+              exit: previous.exit === undefined ? 'none_recorded' : { at: previous.exit.at, reason: previous.exit.reason },
+            },
+    },
+    outages,
+  };
+}
+
 /**
  * The arguments without `repo` and `cwd`, and the directory they named. The socket client adds `cwd` to a request that
  * names no repository; the Guide's inputs are strict and name their worktree themselves.
@@ -97,6 +130,24 @@ async function profileOf(repo: Resolved): Promise<ProfileStatus> {
     return { status, advising_only };
   } catch {
     return UNCONFIRMED;
+  }
+}
+
+/** A difference's value, made safe to show: it was read from the repository's files. */
+const cleanValue = (value: string | readonly string[] | null): string | readonly string[] | null =>
+  value === null ? null : typeof value === 'string' ? cleanField(value) : value.map(cleanField);
+
+/** The profile as `status` shows it: where it stands and, when an input changed, which fields differ. */
+async function profilePart(repo: Pick<Resolved, 'tree' | 'worktree'>): Promise<Pick<GuideStatus, 'profile' | 'advising_only' | 'difference'>> {
+  try {
+    const reading = await readProfileStatus({ fs: projectFs(repo), root: '' });
+    const difference =
+      reading.status === 'changed'
+        ? reading.difference.map(({ field, confirmed, proposed }) => ({ field, confirmed: cleanValue(confirmed), proposed: cleanValue(proposed) }))
+        : [];
+    return { profile: reading.status, advising_only: reading.advising_only, difference };
+  } catch {
+    return { profile: UNCONFIRMED.status, advising_only: UNCONFIRMED.advising_only, difference: [] };
   }
 }
 

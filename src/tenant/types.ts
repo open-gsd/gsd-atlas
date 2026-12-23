@@ -12,7 +12,7 @@ import type { EventSource, Indexer, IndexerConfig, IndexerDeps, IndexerStatus } 
 import type { Roots } from '../lang/index.ts';
 import type { Metrics, MetricsStatus } from '../metrics/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
-import type { TierInfo } from '../query/index.ts';
+import type { StatusPort, TierInfo } from '../query/index.ts';
 import type { SourceTree, SourceTreeIdentity } from '../source-tree/index.ts';
 import type { FlightEvent } from './flight.ts';
 import type { RateInput } from './rate.ts';
@@ -98,6 +98,8 @@ export interface TenantDeps {
    * and `maintain resolve` does not look for one.
    */
   readonly commands?: CommandGate;
+  /** What the resident Host adds to `atlas_status` about itself. */
+  readonly guide?: StatusPort['guide'];
   /** The version of this build, recorded in a new store. */
   readonly version?: string;
   /**
