@@ -97,8 +97,11 @@ const refuse = (problem: ConceptProblem, field?: string): ConceptRefusal =>
 const SLASHED_ID = /^[a-z0-9.-]+(?:\/[a-z0-9.-]+)*$/;
 const isId = (id: string): boolean => id.length <= 512 && SLASHED_ID.test(id) && id.split('/').every((part) => part !== '.' && part !== '..');
 
-/** A symbol key: `<module>` or `<module>#<Member.path>`, where `<module>` is `node:<name>`, `global`, `lib` or a specifier. */
-const SYMBOL_KEY = /^(?!node:(?:#|$))#?[^\s#()'"`\\\p{Cc}]+(?:#[^\s#.()'"`\\\p{Cc}]+(?:\.[^\s#.()'"`\\\p{Cc}]+)*)?$/u;
+/**
+ * A symbol key: `<module>` or `<module>#<Member.path>`, where `<module>` is `node:<name>`, `global`, `lib` or a specifier.
+ * The key of an instance member or an event holds a second `#`.
+ */
+const SYMBOL_KEY = /^(?!node:(?:#|$))#?[^\s#()'"`\\\p{Cc}]+(?:#[^\s#.()'"`\\\p{Cc}]+(?:\.[^\s#.()'"`\\\p{Cc}]+)*){0,2}$/u;
 /** An import specifier. A trailing `/*` stands for every path below it, and `*` means nothing anywhere else. */
 const SPECIFIER = /^#?[^\s#*\\\p{Cc}]+(?:\/\*)?$/u;
 const LINTER_RULE = /^(?:@[\w.-]+\/)?[\w.-]+(?:\/[\w.-]+)*$/;

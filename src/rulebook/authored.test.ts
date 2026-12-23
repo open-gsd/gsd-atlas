@@ -177,7 +177,8 @@ test('a banned symbol matches its key, and a class key also its static members',
   const member = setOf(rule('make', bannedSymbol('widgets#Gear.make')));
   assert.deepEqual(await broken(member, `${NS}new widgets.Gear();\n`), []);
   const whole = setOf(rule('widgets', bannedSymbol('widgets')));
-  assert.deepEqual(await broken(whole, `${NS}widgets.spin();\n`), ['widgets#spin']);
+  // The module as a whole is what the namespace import uses.
+  assert.deepEqual(await broken(whole, `${NS}widgets.spin();\n`), ['widgets', 'widgets#spin']);
 });
 
 test('a banned global is seen even where the facts do not know it', async () => {

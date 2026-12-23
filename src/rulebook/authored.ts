@@ -1,21 +1,155 @@
-import type { RuleConcept } from './bundle/concepts.ts';
-import type { Finding } from './judge.ts';
-import type { ApiUse } from './uses/analyse.ts';
+/**
+ * What hand-written rules say of the uses in a file (RULE-02, RULE-05; D-23; ADR 32 decision 4, Proposed). A rule checks a
+ * banned import, a banned symbol or a required linter rule; this decides the first two. A rule blocks only when a person's
+ * approval of it stands and it names the approved way. Its words come from its own file. Nothing here reads or writes.
+ */
+import { isBuiltin } from 'node:module';
 
+import { approvalOf } from './bundle/concepts.ts';
+import type { RuleConcept } from './bundle/concepts.ts';
+import type { Fact } from './families/index.ts';
+import type { Finding } from './judge.ts';
+import type { ApiUse, UseForm } from './uses/analyse.ts';
+
+/** A rule of the repository or the shared folder, as the caller hands it in. */
 export interface ActiveRule {
+  /** The concept's id. It is shown as `repo/<id>` or `shared/<id>`. */
   readonly id: string;
   readonly scope: 'repository' | 'shared';
+  /** The version in force. `path` is the file it was read from. */
   readonly concept: RuleConcept & { readonly path?: string };
+  /** A person's approval of this version stands, so it may block. */
   readonly enforced: boolean;
+  /** What a shared rule's bundle is called. */
   readonly bundle?: string;
 }
 
+/** What one rule says of one file, by key. `blocking` counts the uses that stand in code that parses. */
 export interface AuthoredDecision {
   readonly id: string;
+  /** False: every finding of the rule is advice. */
   readonly mayBlock: boolean;
   readonly byKey: Map<string, { finding: Finding; blocking: number }>;
 }
 
-export function authoredFindings(_uses: readonly ApiUse[], _path: string, _rules: readonly ActiveRule[]): AuthoredDecision[] {
-  return [];
+export const shownId = ({ scope, id }: { readonly scope: 'repository' | 'shared'; readonly id: string }): string =>
+  `${scope === 'shared' ? 'shared' : 'repo'}/${id}`;
+
+/** `text` as one word of a shell command. */
+const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+
+/** The command a person would run to allow `key` under the rule `id`. */
+export const allowCommand = (id: string, key: string): string => `gsd-atlas rules allow ${id} ${quoted(key)}`;
+
+/** The module of a key. A `#` at its start belongs to the specifier (`#internal/gear`). */
+export function moduleOfKey(key: string): string {
+  const hash = key.indexOf('#', 1);
+  return hash === -1 ? key : key.slice(0, hash);
+}
+
+/** `key` with the module of a Node module under its `node:` name, so that both ways of writing it are one. */
+export function plainKey(key: string): string {
+  const module = moduleOfKey(key);
+  return isBuiltin(module) && !module.startsWith('node:') ? `node:${key}` : key;
+}
+
+/** Whether the key `named` stands for `key`: it is `key`, or a module or class that `key` is a member of. */
+export function covers(named: string, key: string): boolean {
+  if (key === named || key.startsWith(`${named}.`)) return true;
+  return moduleOfKey(named) === named && key.startsWith(`${named}#`);
+}
+
+/** Whether `path` is a file below the folder. A folder's name is no prefix of another's. */
+export const below = (path: string, folder: string): boolean => path.startsWith(`${folder}/`);
+
+/** Whether the rule has a check that is about a changed code file at `path`. */
+export function concerns({ concept }: ActiveRule, path: string): boolean {
+  const { check } = concept;
+  if (check === null) return false;
+  if (check.kind !== 'banned_import' || check.folders === null) return true;
+  return check.folders.some((folder) => below(path, folder));
+}
+
+/** The forms that load a module. A member of a name that was already bound, and a global, load nothing. */
+const IMPORTS: ReadonlySet<UseForm> = new Set(['named_import', 'reexport', 'module_import', 'require', 'dynamic_import']);
+
+/** The key of the finding that `use` is for the rule, or null when the rule says nothing of it. */
+function matched({ concept }: ActiveRule, use: ApiUse): string | null {
+  const { check } = concept;
+  if (check?.kind === 'banned_symbol') {
+    const key = plainKey(use.key);
+    return covers(plainKey(check.symbol), key) ? key : null;
+  }
+  if (check?.kind !== 'banned_import' || !IMPORTS.has(use.form)) return null;
+  const module = plainKey(moduleOfKey(use.key));
+  const { specifier } = check;
+  const found = specifier.endsWith('/*') ? module.startsWith(`${plainKey(specifier.slice(0, -2))}/`) : module === plainKey(specifier);
+  return found ? module : null;
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}/;
+const WEB = /^https?:\/\//;
+
+/** Where an OKF `sources` entry points, as text, or undefined when it names no place. */
+function placeOf(source: string | Readonly<Record<string, unknown>>): string | undefined {
+  const named = typeof source === 'string' ? [source] : ['url', 'resource', 'path', 'title'].map((key) => source[key]);
+  return named.find((each): each is string => typeof each === 'string' && each.trim() !== '');
+}
+
+function cited(place: string): Fact {
+  return { statement: `The rule cites ${place}.`, citation: { source: place, ...(WEB.test(place) ? { url: place } : {}) } };
+}
+
+/** The finding of one rule and key: the rule's own words, the use itself and what the rule cites. */
+function findingOf(rule: ActiveRule, key: string, path: string): Finding {
+  const { concept } = rule;
+  const { check, approved_way: way } = concept;
+  const id = shownId(rule);
+  const file = concept.path ?? id;
+  const bundle = rule.scope === 'shared' ? (rule.bundle ?? 'shared') : undefined;
+  const approval = approvalOf(concept);
+  const day = approval.state === 'approved' ? DAY.exec(approval.at)?.[0] : undefined;
+  const signed = approval.state === 'approved' ? { verified_by: approval.by } : {};
+  const text = way?.text ?? `${concept.title}. This rule names no approved way, so it only advises.`;
+  const statement = `${key} is ${check?.kind === 'banned_import' ? 'imported' : 'used'} here.`;
+  return {
+    rule: {
+      id,
+      title: concept.title,
+      source: file,
+      status: concept.status,
+      enforced_as: 'authored',
+      applies_to: [...concept.platforms],
+      ...signed,
+      ...(bundle === undefined ? {} : { bundle }),
+    },
+    key,
+    path,
+    approved_way: {
+      text: bundle === undefined ? text : `${text} This rule comes from the shared bundle ${bundle}, so an exception for it belongs there.`,
+      ...(way?.example === undefined ? {} : { example: way.example }),
+    },
+    facts: [
+      { statement, citation: { source: file, ...signed, ...(day === undefined ? {} : { read_at: day }) } },
+      ...concept.sources.map(placeOf).filter((place) => place !== undefined).map(cited),
+    ],
+    ...(bundle === undefined ? { allow: allowCommand(id, key) } : {}),
+  };
+}
+
+/** One answer for each rule with a banned import or symbol that concerns `path`, whether or not it found a use. */
+export function authoredFindings(uses: readonly ApiUse[], path: string, rules: readonly ActiveRule[]): AuthoredDecision[] {
+  return rules
+    .filter((rule) => rule.concept.check?.kind !== 'required_lint_rule' && concerns(rule, path))
+    .map((rule) => {
+      const byKey: AuthoredDecision['byKey'] = new Map();
+      for (const use of uses) {
+        const key = matched(rule, use);
+        if (key === null) continue;
+        const known = byKey.get(key) ?? { finding: findingOf(rule, key, path), blocking: 0 };
+        if (!use.in_error) known.blocking += 1;
+        byKey.set(key, known);
+      }
+      return { id: shownId(rule), mayBlock: rule.enforced && rule.concept.approved_way !== null, byKey };
+    });
 }

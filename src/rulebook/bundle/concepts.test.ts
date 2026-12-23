@@ -165,10 +165,12 @@ test('an api that is not a symbol key and an id outside the alphabet are refused
     '@acme/gears/lib#gear',
     './local/gear.ts#spin',
     '#internal/gear#spin',
+    'node:widgets#Gear#turn',
+    'node:widgets#Gear.Cog#turned',
   ]) {
     assert.equal(value(api(key)).api, key);
   }
-  for (const key of ['node:', 'node:#spin', 'node:widgets#', '#', 'a#b#c', 'node:widgets#frob()', 'node widgets', 'lib#a..b', 'lib#.a', 'a\tb', 'x'.repeat(600)]) {
+  for (const key of ['node:', 'node:#spin', 'node:widgets#', '#', 'a#b#c#d', 'a##b', 'node:widgets#frob()', 'node widgets', 'lib#a..b', 'lib#.a', 'a\tb', 'x'.repeat(600)]) {
     refused(api(key), 'invalid_value', 'api', JSON.stringify(key));
   }
 

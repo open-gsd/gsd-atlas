@@ -1,17 +1,22 @@
 /**
  * The judge (RULE-01, GUIDE-05; ADR 32, Proposed): file changes in; what they break, what is only advice, what could not
- * be checked and which rules were decided, out. It asks the facts it is given and parses the text it is given. It reads
- * and writes nothing, starts nothing and uses no network.
+ * be checked and which rules were decided, out. The built-in families and the hand-written rules it is given are judged
+ * alike. It asks the facts it is given and parses the text it is given. It reads and writes nothing, starts nothing and
+ * uses no network.
  *
  * A change breaks a rule only where it adds a use (D-02): each `(rule, key)` is counted over every file of the call, before
  * and after, so that moving a file or a use adds none. Where the count grew, the files that gained a use have a break.
  * What was there before is advice. What cannot be read is never a break.
  */
 import { createHash } from 'node:crypto';
+import { isBuiltin } from 'node:module';
 
+import { allowCommand, authoredFindings, concerns, shownId } from './authored.ts';
+import type { ActiveRule, AuthoredDecision } from './authored.ts';
 import { FAMILIES } from './families/index.ts';
 import type { Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
 import { BUILTIN_FAMILIES } from './families/wording.ts';
+import { emptyRuleSet } from './precedence.ts';
 import type { RuleSet } from './precedence.ts';
 import type { ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
 
@@ -134,23 +139,20 @@ export function exceptionFileName(rule: string, key: string): string {
 const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const findingOrder = (a: Finding, b: Finding): number => order(a.path, b.path) || order(a.rule.id, b.rule.id) || order(a.key, b.key);
 
-/** `text` as one word of a shell command. */
-const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
-
 type Found = Exclude<Decision, 'pass'>;
 
-/** What one family says of one file, by key, with how many uses would block. A use that would block stands for its key. */
-type InFile = Map<string, { found: Found; blocking: number }>;
+/** What one rule says of one file, by key, with how many uses would block. A use that would block stands for its key. */
+type InFile = AuthoredDecision['byKey'];
 
-function inFile(family: Family, uses: readonly ApiUse[], facts: FactsPort, context: Context): InFile {
+function inFile(family: Family, uses: readonly ApiUse[], path: string, facts: FactsPort, context: Context): InFile {
   const byKey: InFile = new Map();
   for (const use of uses) {
     const found = family.decide(use, facts, context);
     if (found === 'pass') continue;
-    const known = byKey.get(found.key) ?? { found, blocking: 0 };
+    const known = byKey.get(found.key) ?? { finding: findingOf(family, found, path), blocking: 0 };
     // A use in text that did not parse can only advise.
     if (found.found === 'break' && !use.in_error) {
-      if (known.blocking === 0) known.found = found;
+      if (known.blocking === 0) known.finding = findingOf(family, found, path);
       known.blocking += 1;
     }
     byKey.set(found.key, known);
@@ -166,22 +168,39 @@ interface Read {
 
 const NO_TEXT: Read = { uses: [], unread: null };
 
-async function readText(path: string, content: string | null, facts: FactsPort, analyser: JudgeDeps['analyser']): Promise<Read> {
+/** How the analyser is told what the environment has. */
+type Environment = Parameters<UseAnalyser['analyse']>[0];
+
+/**
+ * The facts' modules and globals, and without facts enough for the hand-written rules: the modules this Node has and the
+ * globals the rules name.
+ */
+function environmentOf(facts: FactsPort | undefined, rules: readonly ActiveRule[]): Pick<Environment, 'isNodeModule' | 'isGlobal'> {
+  const named = new Set(
+    rules.flatMap(({ concept: { check } }) =>
+      check?.kind === 'banned_symbol' && check.symbol.startsWith('global#') ? [check.symbol.slice('global#'.length).split(/[.#]/, 1)[0]] : [],
+    ),
+  );
+  return {
+    isNodeModule: (specifier) => facts?.isNodeModule(specifier) === true || isBuiltin(specifier),
+    isGlobal: (name) => facts?.isGlobal(name) === true || named.has(name),
+  };
+}
+
+async function readText(
+  path: string,
+  content: string | null,
+  environment: ReturnType<typeof environmentOf>,
+  analyser: JudgeDeps['analyser'],
+): Promise<Read> {
   if (content === null) return NO_TEXT;
-  const analysis = await analyser.analyse({
-    path,
-    content,
-    isNodeModule: (specifier) => facts.isNodeModule(specifier),
-    isGlobal: (name) => facts.isGlobal(name),
-  });
+  const analysis = await analyser.analyse({ path, content, ...environment });
   return 'unchecked' in analysis ? { uses: analysis.uses ?? [], unread: analysis.unchecked } : { uses: analysis.uses, unread: null };
 }
 
-/** A family's findings in one file of the call. `proven`: both texts were read in full, so its uses are counted. */
-interface Counted {
-  readonly family: Family;
+/** A rule's findings in one file of the call. `proven`: both texts were read in full, so its uses are counted. */
+interface Counted extends AuthoredDecision {
   readonly path: string;
-  readonly after: InFile;
   readonly before: InFile;
   readonly proven: boolean;
 }
@@ -202,47 +221,50 @@ function findingOf(family: Family, { key, approved_way, facts }: Found, path: st
     path,
     approved_way,
     facts,
-    allow: `gsd-atlas rules allow ${family.id} ${quoted(key)}`,
+    allow: allowCommand(family.id, key),
   };
 }
 
-const counter = (family: Family, key: string): string => `${family.id}\n${key}`;
+const counter = (rule: string, key: string): string => `${rule}\n${key}`;
 
 /** The findings of the whole call: what grew is a break in the files that gained it, and everything else is advice. */
 function findingsOf(files: readonly Counted[], enforcing: boolean): Pick<Judgement, 'breaks' | 'advice'> {
   const was = new Map<string, number>();
   const is = new Map<string, number>();
-  const add = (totals: Map<string, number>, family: Family, byKey: InFile): void => {
-    for (const [key, { blocking }] of byKey) totals.set(counter(family, key), (totals.get(counter(family, key)) ?? 0) + blocking);
+  const add = (totals: Map<string, number>, rule: string, byKey: InFile): void => {
+    for (const [key, { blocking }] of byKey) totals.set(counter(rule, key), (totals.get(counter(rule, key)) ?? 0) + blocking);
   };
-  for (const { family, after, before, proven } of files) {
+  for (const { id, byKey, before, proven } of files) {
     if (!proven) continue;
-    add(was, family, before);
-    add(is, family, after);
+    add(was, id, before);
+    add(is, id, byKey);
   }
 
   const breaks: Finding[] = [];
   const advice: Finding[] = [];
-  for (const { family, path, after, before, proven } of files) {
-    for (const [key, { found, blocking }] of after) {
-      const finding = findingOf(family, found, path);
+  for (const { id, mayBlock, byKey, before, proven } of files) {
+    for (const [key, { finding, blocking }] of byKey) {
       if (!proven || blocking === 0) {
         advice.push(finding);
         continue;
       }
-      const grew = (is.get(counter(family, key)) ?? 0) > (was.get(counter(family, key)) ?? 0);
+      const grew = (is.get(counter(id, key)) ?? 0) > (was.get(counter(id, key)) ?? 0);
       if (!grew || blocking <= (before.get(key)?.blocking ?? 0)) advice.push({ ...finding, already_there: true });
-      else if (!enforcing) advice.push(finding);
-      else breaks.push({ ...finding, draft: `${DRAFTS}/${exceptionFileName(family.id, key)}.md` });
+      else if (!enforcing || !mayBlock) advice.push(finding);
+      // A draft in this repository could not open a shared rule.
+      else if (finding.rule.bundle !== undefined) breaks.push(finding);
+      else breaks.push({ ...finding, draft: `${DRAFTS}/${exceptionFileName(id, key)}.md` });
     }
   }
   return { breaks: breaks.sort(findingOrder), advice: advice.sort(findingOrder) };
 }
 
-export async function judge(input: JudgeInput, deps: JudgeDeps): Promise<Judgement> {
+/** One attempt at a judgement, with these facts. It throws only when the facts do. */
+async function judgeWith(input: JudgeInput, analyser: JudgeDeps['analyser'], facts: FactsPort | undefined): Promise<Judgement> {
+  const rules = input.rules ?? emptyRuleSet();
   const unchecked = new Map<string, Unchecked>();
-  const skip = (families: readonly Family[], reason: UncheckedReason): void => {
-    for (const { id } of families) unchecked.set(`${id}\n${reason}`, { rule_id: id, reason });
+  const skip = (ids: readonly { readonly id: string }[], reason: UncheckedReason): void => {
+    for (const { id } of ids) unchecked.set(`${id}\n${reason}`, { rule_id: id, reason });
   };
   const checked = new Set<string>();
   const judgement = (found: Pick<Judgement, 'breaks' | 'advice'> = { breaks: [], advice: [] }): Judgement => ({
@@ -255,55 +277,70 @@ export async function judge(input: JudgeInput, deps: JudgeDeps): Promise<Judgeme
   const changed = input.changes.filter((change) => change.after !== null && isCodeFile(change.path));
   if (changed.length === 0) return judgement();
 
-  try {
-    const { facts } = deps;
-    if (facts === undefined || facts.ready.length === 0) {
-      skip(NODE_FAMILIES, facts === undefined ? 'catalog_unavailable' : 'sdk_facts_missing');
-      return judgement();
-    }
-    const context: Context = { engines: input.engines };
-    const active = NODE_FAMILIES.filter((family) => {
+  const concerned = rules.rules.filter((rule) => changed.some(({ path }) => concerns(rule, path)));
+  // The edit hook starts no linter.
+  const linted = concerned.filter((rule) => rule.concept.check?.kind === 'required_lint_rule');
+  skip(linted.map((rule) => ({ id: shownId(rule) })), 'full_lane_only');
+  const authored = concerned.filter((rule) => !linted.includes(rule));
+
+  const context: Context = { engines: input.engines };
+  let active: readonly Family[] = [];
+  if (facts === undefined || facts.ready.length === 0) {
+    skip(NODE_FAMILIES, facts === undefined ? 'catalog_unavailable' : 'sdk_facts_missing');
+  } else {
+    active = NODE_FAMILIES.filter((family) => {
       const reason = family.unchecked(facts, context);
       if (reason !== null) skip([family], reason);
       return reason === null;
     });
+  }
+  // Without a rule to decide, no file is parsed.
+  if (active.length === 0 && authored.length === 0) return judgement();
 
-    const read = await Promise.all(
-      changed.map(async ({ path, after }) => {
-        const now = await readText(path, after, facts, deps.analyser);
-        return { path, now, found: active.map((family) => ({ family, byKey: inFile(family, now.uses, facts, context) })) };
-      }),
-    );
-    // Only a call that has such a use now can have gained one, so the texts before are read only then.
-    const counting = read.some(({ found }) => found.some(({ byKey }) => byKey.size > 0));
-    const stood = new Map<string, Read>();
-    for (const { path, before } of counting ? input.changes : []) {
-      if (isCodeFile(path)) stood.set(path, await readText(path, before, facts, deps.analyser));
-    }
+  const decide = (uses: readonly ApiUse[], path: string): AuthoredDecision[] => [
+    ...(facts === undefined ? [] : active.map((family) => ({ id: family.id, mayBlock: true, byKey: inFile(family, uses, path, facts, context) }))),
+    ...authoredFindings(uses, path, authored),
+  ];
 
-    const files: Counted[] = [];
-    for (const { path, now, found } of read) {
-      const before = stood.get(path) ?? NO_TEXT;
-      const unread = now.unread ?? before.unread;
-      if (unread !== null) skip(active, unread);
-      for (const { family, byKey } of found) {
-        if (unread === null) checked.add(family.id);
-        files.push({ family, path, after: byKey, before: inFile(family, before.uses, facts, context), proven: unread === null });
-      }
+  const environment = environmentOf(facts, authored);
+  const read = await Promise.all(
+    changed.map(async ({ path, after }) => {
+      const now = await readText(path, after, environment, analyser);
+      return { path, now, found: decide(now.uses, path) };
+    }),
+  );
+  // Only a call that has such a use now can have gained one, so the texts before are read only then.
+  const counting = read.some(({ found }) => found.some(({ byKey }) => byKey.size > 0));
+  const stood = new Map<string, Read>();
+  for (const { path, before } of counting ? input.changes : []) {
+    if (isCodeFile(path)) stood.set(path, await readText(path, before, environment, analyser));
+  }
+
+  const files: Counted[] = [];
+  for (const { path, now, found } of read) {
+    const before = stood.get(path) ?? NO_TEXT;
+    const unread = now.unread ?? before.unread;
+    const earlier = new Map(decide(before.uses, path).map(({ id, byKey }) => [id, byKey]));
+    for (const each of found) {
+      if (unread === null) checked.add(each.id);
+      else skip([each], unread);
+      files.push({ ...each, path, before: earlier.get(each.id) ?? new Map(), proven: unread === null });
     }
-    // What a deleted file held counts as there before, so that moving it adds nothing.
-    for (const { path, after } of input.changes) {
-      const before = stood.get(path);
-      if (after !== null || before === undefined || before.unread !== null) continue;
-      for (const family of active) {
-        files.push({ family, path, after: new Map(), before: inFile(family, before.uses, facts, context), proven: true });
-      }
-    }
-    return judgement(findingsOf(files, input.enforcing));
+  }
+  // What a deleted file held counts as there before, so that moving it adds nothing.
+  for (const { path, after } of input.changes) {
+    const before = stood.get(path);
+    if (after !== null || before === undefined || before.unread !== null) continue;
+    for (const each of decide(before.uses, path)) files.push({ ...each, path, byKey: new Map(), before: each.byKey, proven: true });
+  }
+  return judgement(findingsOf(files, input.enforcing));
+}
+
+export async function judge(input: JudgeInput, deps: JudgeDeps): Promise<Judgement> {
+  try {
+    return await judgeWith(input, deps.analyser, deps.facts);
   } catch {
-    // The analyser does not reject, so a throw is the facts' catalog.
-    checked.clear();
-    skip(NODE_FAMILIES, 'catalog_unavailable');
-    return judgement();
+    // The analyser does not reject, so a throw is the facts' catalog. The hand-written rules need none.
+    return judgeWith(input, deps.analyser, undefined);
   }
 }
