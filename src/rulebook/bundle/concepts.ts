@@ -286,6 +286,11 @@ export function readLoweringConcept(id: string, source: string): ConceptResult<L
   return { ok: true, value: { ...opened.value, rule: keys.value.rule, reason } };
 }
 
+/** A checklist has no keys of its own yet: it is read far enough to have an id, a status and an approval. */
+export function readChecklistConcept(id: string, source: string): ConceptResult<ConceptBase> {
+  return open(id, source, CONCEPT_TYPES.checklist, []);
+}
+
 /** `by` and `at` are those of the latest current verification by a person. */
 export type Approval = { readonly state: 'approved'; readonly by: string; readonly at: string } | { readonly state: 'none' } | { readonly state: 'outdated' };
 
