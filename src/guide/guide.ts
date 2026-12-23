@@ -8,10 +8,28 @@ import type { Answer } from './ask.ts';
 import type { Ledger } from './ledger.ts';
 import type { AskRequest, Intent, TellEvent } from './schema.ts';
 import { tell } from './tell.ts';
-import type { ProfileStatus, Verdict } from './verdict.ts';
+import type { ApprovedWay, CitedFact, ProfileStatus, RuleRef, Verdict } from './verdict.ts';
 
 /** Answers one intent. The reply's envelope fields (citations, watermark, fenced text, cursor) pass through `ask`. */
 export type AskBackend = (request: AskRequest) => Promise<Envelope<unknown>>;
+
+/** A rule an action breaks, as the Guide tells it: the rule, the approved way and the facts with their sources. */
+export interface JudgedBreak {
+  readonly rule: RuleRef;
+  readonly approved_way: ApprovedWay;
+  readonly facts: readonly CitedFact[];
+}
+
+/** What the rules say about one action, in the Guide's own words for it: the Guide knows no rule. */
+export interface Judged {
+  readonly breaks: readonly JudgedBreak[];
+  /** Found, but nothing blocks for it. */
+  readonly advice: readonly JudgedBreak[];
+  /** The rules that could not be checked, and why. */
+  readonly unchecked: readonly { readonly rule_id: string; readonly reason: string }[];
+  /** The ids of the rules that were decided. */
+  readonly checked: readonly string[];
+}
 
 export interface GuideDeps {
   readonly ledger: Ledger;
@@ -28,6 +46,8 @@ export interface GuideDeps {
    * log itself, and does not say whether the verdict arrived: the Host knows that.
    */
   outageNote?(): string | undefined;
+  /** What the rules say about an edit or a write. Absent, or undefined: nothing was judged, and nothing blocks. */
+  judge?(event: TellEvent): Promise<Judged | undefined>;
 }
 
 export interface Guide {

@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { compilerWorkerShape, createRealRunner, decide } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
-import { SchemaTooNew, findExistingStore, probeStore } from '../fact-store/index.ts';
+import { SchemaTooNew, catalogFile, findExistingStore, probeStore } from '../fact-store/index.ts';
 import type { ResolveStoreLocationInput } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, createAnswerId, diagnostic, failEnvelope, okEnvelope, systemClock } from '../facts/index.ts';
 import type { Envelope, Request } from '../facts/index.ts';
@@ -47,6 +47,7 @@ import { handleProfile, isProfileKind } from './profile.ts';
 import type { ProfileKind } from './profile.ts';
 import { classFor, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
 import type { RepoArgs, RepoKind, Resolved, Selection } from './route.ts';
+import { composeRulebook } from './rulebook.ts';
 import type { Host, HostOptions, RequestContext } from './types.ts';
 
 const ignore = (): void => {};
@@ -713,8 +714,12 @@ export function createHost(options: HostOptions): Host {
     }
   }
 
+  // The rules an edit or a write is judged by. The SDK catalog is opened by the first one.
+  const rulebook = composeRulebook({ engine: options.engine, roots: options.roots, catalogFile: catalogFile(cacheRoot) });
+
   // `ask` and `tell` (ADR 31): one Guide for every surface. Its ledger is opened by the first of them.
   const guide = composeGuide({
+    rulebook,
     stateDir: options.stateDir,
     clock,
     cwd: hostCwd,
@@ -835,6 +840,7 @@ export function createHost(options: HostOptions): Host {
       historyModules.clear();
       await Promise.all(modules.map((each) => each.dispose().catch(ignore)));
       await guide.close().catch(ignore);
+      await rulebook.close().catch(ignore);
     },
   };
 }

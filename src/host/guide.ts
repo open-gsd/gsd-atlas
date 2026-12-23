@@ -1,7 +1,8 @@
 /**
  * The resident host's Guide (ADR 31 decisions 1, 7 and 13, Proposed): the ports the Guide module asks for, filled by
  * the Host with the Rulebook's environment profile, the Tenant's freshness and a session ledger under the state
- * directory. One composition serves every surface, so one event gets one verdict wherever it arrives.
+ * directory. One composition serves every surface, so one event gets one verdict wherever it arrives. The Rulebook
+ * also judges the edits and writes the Guide is told of.
  *
  * The Guide's profile port answers at once and the Rulebook reads files, so each request reads the profile first and
  * hands the Guide what it read. The ledger is shared by every request.
@@ -17,8 +18,10 @@ import type { HostStart, Outage, OutageLog, OutageReason } from '../host-transpo
 import { buildRequest, cleanField, errorEnvelope, weakestTier } from '../query/index.ts';
 import type { GuideStatus } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
+import type { ProfileReading } from '../rulebook/index.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
+import type { HostRulebook } from './rulebook.ts';
 import type { HookPortState, HookRefusals, RequestContext } from './types.ts';
 
 export const ASK_KIND = 'ask';
@@ -52,6 +55,8 @@ export interface ComposeGuideOptions {
   freshness(repo: Resolved, paths: readonly string[]): Promise<'fresh' | 'stale'>;
   /** The outage log this Host tells the next session about. Only the resident host has one. */
   readonly outageLog?: OutageLog | undefined;
+  /** Judges the edits and writes the Guide is told of. Absent: nothing is judged. */
+  readonly rulebook?: Pick<HostRulebook, 'judgeEvent'> | undefined;
 }
 
 /** A number of outages and the last of them. */
@@ -148,15 +153,18 @@ const unknownWorktree = (): Envelope => errorEnvelope('unknown_worktree', 'The w
 
 const noLedger = (): Envelope => errorEnvelope('ledger_unavailable', 'This host could not open its session ledger.');
 
-/** Where the repository's profile concept stands. A concept that can not be read was not confirmed. */
-async function profileOf(repo: Resolved): Promise<ProfileStatus> {
+/** The repository's profile concept as it was read. Undefined: it can not be read, so it was not confirmed. */
+async function readingOf(repo: Resolved): Promise<ProfileReading | undefined> {
   try {
-    const { status, advising_only } = await readProfileStatus({ fs: projectFs(repo), root: '' });
-    return { status, advising_only };
+    return await readProfileStatus({ fs: projectFs(repo), root: '' });
   } catch {
-    return UNCONFIRMED;
+    return undefined;
   }
 }
+
+/** Where the profile stands, as the Guide is told it. */
+const statusOf = (reading: ProfileReading | undefined): ProfileStatus =>
+  reading === undefined ? UNCONFIRMED : { status: reading.status, advising_only: reading.advising_only };
 
 /** A difference's value, made safe to show: it was read from the repository's files. */
 const cleanValue = (value: string | readonly string[] | null): string | readonly string[] | null =>
@@ -177,7 +185,7 @@ async function profilePart(repo: Pick<Resolved, 'tree' | 'worktree'>): Promise<P
 }
 
 /** Event paths are relative to the session's directory, which may be below the worktree root; the facts are keyed by the root. */
-function fromRoot(repo: Resolved, directory: string, paths: readonly string[]): string[] {
+export function fromRoot(repo: Resolved, directory: string, paths: readonly string[]): string[] {
   let real = directory;
   try {
     real = fs.realpathSync.native(directory);
@@ -377,13 +385,15 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     }
   }
 
-  /** A Guide for one request: `profile` was read from its repository, and `backends` ask with its caller's powers. */
+  /** A Guide for one request: `reading` was read from its repository, and `backends` ask with its caller's powers. */
   function guideFor(
     ledger: Ledger,
     repo: Resolved | undefined,
-    profile: ProfileStatus,
+    reading: ProfileReading | undefined,
     { backends = {}, outageNote }: { readonly backends?: GuideDeps['backends']; readonly outageNote?: GuideDeps['outageNote'] } = {},
   ) {
+    const profile = statusOf(reading);
+    const { rulebook } = options;
     return createGuide({
       ledger,
       clock,
@@ -395,6 +405,9 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
             repositoryOf: () => repo.worktree,
             staleness: (paths: readonly string[], directory: string) => options.freshness(repo, fromRoot(repo, directory, paths)),
           }),
+      ...(rulebook === undefined || repo === undefined || reading === undefined
+        ? {}
+        : { judge: (event: TellEvent) => rulebook.judgeEvent(repo, event, reading) }),
       ...(outageNote === undefined ? {} : { outageNote }),
     });
   }
@@ -408,16 +421,16 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const { given } = splitSelection(request.args);
       const parsed = tellEventSchema.safeParse(given);
       // An event that is not one is refused by the Guide, before it reads any port.
-      if (!parsed.success) return guideFor(ledger, undefined, UNCONFIRMED).tell(given as TellEvent);
+      if (!parsed.success) return guideFor(ledger, undefined, undefined).tell(given as TellEvent);
       const repo = await resolve(parsed.data.session.worktree);
       if (repo === null) return unknownWorktree();
       const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...ledger, get: () => undefined } : ledger;
-      const profile = await profileOf(repo);
-      if (log === undefined) return guideFor(kept, repo, profile).tell(parsed.data);
+      const reading = await readingOf(repo);
+      if (log === undefined) return guideFor(kept, repo, reading).tell(parsed.data);
       const outages = outagePort(log);
       let answered = false;
       try {
-        const reply = await guideFor(kept, repo, profile, { outageNote: outages.note }).tell(parsed.data);
+        const reply = await guideFor(kept, repo, reading, { outageNote: outages.note }).tell(parsed.data);
         answered = reply.ok;
         return reply;
       } finally {
@@ -432,12 +445,12 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       if (ledger === undefined) return noLedger();
       const { given, named } = splitSelection(withBudget(request));
       const parsed = askRequestSchema.safeParse(given);
-      if (!parsed.success) return guideFor(ledger, undefined, UNCONFIRMED).ask(given as AskRequest);
+      if (!parsed.success) return guideFor(ledger, undefined, undefined).ask(given as AskRequest);
       const repo = await resolve(parsed.data.worktree ?? parsed.data.session?.worktree ?? named ?? options.cwd);
       if (repo === null) return unknownWorktree();
       const query: Query = (asked) => options.query(asked, context);
       const backends: Record<BuiltIntent, AskBackend> = { how: codeBackend('code_context', query), impact: codeBackend('code_impact', query) };
-      return guideFor(ledger, repo, await profileOf(repo), { backends }).ask({ ...parsed.data, worktree: repo.worktree });
+      return guideFor(ledger, repo, await readingOf(repo), { backends }).ask({ ...parsed.data, worktree: repo.worktree });
     },
 
     // The log is read each time, so what waits in it is what no session has been told of at this moment.

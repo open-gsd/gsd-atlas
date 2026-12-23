@@ -149,10 +149,14 @@ interface Output {
   readonly permissionDecisionReason?: string;
 }
 
+let calls = 0;
+
 /** Post the Write fixture, with `content` for `file`, to the hook route. Every answer is checked never to allow. */
 async function write(made: World, content: string, file = 'src/farewell.ts'): Promise<Output> {
   const body = payload(made, 'pre-tool-use-write.json');
   body['tool_input'] = { file_path: path.join(made.repo, file), content };
+  // Each tool call has its own id; with a repeated one the stored verdict would answer.
+  body['tool_use_id'] = `toolu_demo_write_${String((calls += 1))}`;
   const reply = await fetch(`http://127.0.0.1:${String(made.port)}/hooks/claude-code/pre-tool-use`, {
     method: 'POST',
     headers: { authorization: `Bearer ${readToken(made.paths.hookToken) ?? ''}`, 'content-type': 'application/json' },
