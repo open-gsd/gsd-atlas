@@ -33,7 +33,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 ### SDK Catalog (SDK)
 
 - [ ] **SDK-01**: The Node provider builds API facts (stability, added and deprecated per version) from nodejs.org `api/all.json` for the profile's Node version, on the developer's machine. [PRD 8; ADR 33 d3]
-- [ ] **SDK-02**: The TypeScript provider builds lib facts from the project's own installed compiler (`lib.*.d.ts` in both the TypeScript 6 layout and the 7.x platform-package layout) and from installed `@types` packages. [ADR 33 d3; STACK]
+- [x] **SDK-02**: The TypeScript provider builds lib facts from the project's own installed compiler (`lib.*.d.ts` in both the TypeScript 6 layout and the 7.x platform-package layout) and from installed `@types` packages. [ADR 33 d3; STACK]
 - [x] **SDK-03**: `lookup(symbol, sdkId)` returns the declaration, availability per platform (introduced, deprecated, obsoleted, renamed, with the replacement), privacy reason category, source and date read; SDK ids carry platform, version, build and variant so betas and variants never collide. [ADR 33 d1, d5]
 - [ ] **SDK-04**: On a Mac, the Apple provider builds facts from the installed SDKs (`xcrun --show-sdk-path`, `SDKSettings.json`, `.swiftinterface`, `swift-symbolgraph-extract`), keyed by USR. [PRD 8; ADR 33 d3]
 - [ ] **SDK-05**: Apple documentation JSON is fetched on the user's machine, lazily for symbols in use, and refreshed with `ETag`/`Last-Modified`; Atlas stores facts, ids, links and brief quotes only; the installed SDK wins where the two disagree; a missing field is `unknown`, never a fact. [PRD 8; ADR 33 d2, d4, d6; Pitfall 9]
@@ -45,7 +45,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 
 ### Rulebook (RULE)
 
-- [ ] **RULE-01**: Exact-fact rules come as a handful of OKF rule-family concepts over the SDK Catalog's tables (availability must cover the deployment target; deprecated API with its replacement; required-reason API without a reason; Node API experimental or above the `engines` floor), not one file per fact. [ADR 32 d7; ADR 23 amendment]
+- [x] **RULE-01**: Exact-fact rules come as a handful of OKF rule-family concepts over the SDK Catalog's tables (availability must cover the deployment target; deprecated API with its replacement; required-reason API without a reason; Node API experimental or above the `engines` floor), not one file per fact. [ADR 32 d7; ADR 23 amendment]
 - [ ] **RULE-02**: Atlas reads authored rules from the repository's OKF bundle and from a business's shared OKF bundle, and enforces them under the lifecycle; business rules are authored in OKF. [PRD 3.2, 4.2, answer 5]
 - [x] **RULE-03**: Every rule carries its source, the version or date read, the platforms and environments it applies to, a status (draft, stable, deprecated, superseded), who verified it and how it is enforced, and these appear in verdict citations. [PRD 4.2]
 - [ ] **RULE-04**: A rule's derivation class (exact fact, prose interpreted, authored) is set by its source adapter; a rule file cannot move itself to a looser class, and only user-level configuration can register an exact-fact source (repository configuration that tries is refused). [ADR 32 d3; ADR 3 amendment]
@@ -294,7 +294,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | PROF-06 | Phase 5 | Pending |
 | PROF-07 | Phase 4 | Complete |
 | SDK-01 | Phase 5 | Pending |
-| SDK-02 | Phase 5 | Pending |
+| SDK-02 | Phase 5 | Complete |
 | SDK-03 | Phase 5 | Complete |
 | SDK-04 | Phase 9 | Pending |
 | SDK-05 | Phase 9 | Pending |
@@ -303,7 +303,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | SDK-08 | Phase 9 | Pending |
 | SDK-09 | Phase 9 | Pending |
 | SDK-10 | Phase 10 | Pending |
-| RULE-01 | Phase 5 | Pending |
+| RULE-01 | Phase 5 | Complete |
 | RULE-02 | Phase 5 | Pending |
 | RULE-03 | Phase 5 | Complete |
 | RULE-04 | Phase 5 | Pending |
