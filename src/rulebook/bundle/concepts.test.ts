@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { CONCEPT_MAX_BYTES, CONCEPT_TYPES, readExceptionConcept, readLoweringConcept, readRuleConcept } from './concepts.ts';
+import { parseConcept } from '../okf/frontmatter.ts';
+import { approvalOf, CONCEPT_MAX_BYTES, CONCEPT_TYPES, conceptHash, readExceptionConcept, readLoweringConcept, readRuleConcept } from './concepts.ts';
 import type { ConceptResult } from './concepts.ts';
 
 const file = (frontmatter: string, body = ''): string => `---\n${frontmatter}---\n${body}`;
@@ -276,4 +278,133 @@ test('a problem never repeats the text of the file', () => {
     assert.equal(result.ok, false);
     assert.doesNotMatch(JSON.stringify(result), /s3cret/);
   }
+});
+
+const SIGNED_AT = '2026-12-23T10:00:00.000Z';
+const HEAD = `type: Governed Rule
+title: Use the project logger
+status: stable
+`;
+const CHECK = 'x-atlas-check: {kind: banned_import, specifier: example-logger}\n';
+const GENERATED = `generated: {by: "human:owner-id", at: "${SIGNED_AT}"}\n`;
+const PERSON = `verified: [{by: "human:owner-id", at: "${SIGNED_AT}"}]\n`;
+const CONTENT = `${HEAD}${CHECK}${GENERATED}`;
+const BODY = 'Every module logs through one place.\n';
+
+function parsed(frontmatter: string, body = BODY, lead = ''): { frontmatter: Record<string, unknown>; body: string } {
+  const concept = parseConcept(`${lead}${file(frontmatter, body)}`);
+  assert.ok(!('error' in concept), 'the concept parses');
+  return concept;
+}
+
+const hashOf = (frontmatter: string, body = BODY, lead = ''): string => {
+  const concept = parsed(frontmatter, body, lead);
+  return conceptHash(concept.frontmatter, concept.body);
+};
+
+/** The approval a command would record for this content. */
+const recorded = (frontmatter = CONTENT, body = BODY): string => `x-atlas-approval: {content-sha256: ${hashOf(frontmatter, body)}, atlas: 0.0.0}\n`;
+const approval = (frontmatter: string, body = BODY, lead = '') => approvalOf(parsed(frontmatter, body, lead));
+const APPROVED = { state: 'approved', by: 'human:owner-id', at: SIGNED_AT } as const;
+const OUTDATED = { state: 'outdated' } as const;
+const NONE = { state: 'none' } as const;
+
+test('the hash covers the content keys and the body in one form', () => {
+  const expected = createHash('sha256').update('[{"a":["x",true,null],"b":{"c":1,"d":"y"}},"text\\r\\n"]', 'utf8').digest('hex');
+  const content = { b: { d: 'y', c: 1 }, a: ['x', true, null] };
+  assert.equal(conceptHash(content, 'text\r\n'), expected);
+  const owned = { verified: [1], 'x-atlas-approval': { atlas: '1' }, 'x-atlas-lifecycle': 1, 'x-atlas-lifecycle-review': 'due' };
+  assert.equal(conceptHash({ ...content, ...owned }, 'text\r\n'), expected);
+});
+
+test('a lifecycle key keeps the approval', () => {
+  const signed = `${CONTENT}${PERSON}${recorded()}`;
+  assert.deepEqual(approval(signed), APPROVED);
+  const reordered = `${GENERATED}${recorded()}${PERSON}status: stable\n${CHECK}title: Use the project logger\ntype: Governed Rule\n`;
+  assert.deepEqual(approval(reordered), APPROVED);
+  assert.deepEqual(approval(`${signed}x-atlas-lifecycle-review: due\nx-atlas-lifecycle: {source-changed: true}\n`), APPROVED);
+  const later = '2026-12-24T10:00:00Z';
+  const again = `${CONTENT}verified:\n  - {by: "human:owner-id", at: "${SIGNED_AT}"}\n  - {by: "human:other-id", at: "${later}"}\n${recorded()}`;
+  assert.deepEqual(approval(again), { state: 'approved', by: 'human:other-id', at: later });
+  const agentAfter = `${CONTENT}verified:\n  - {by: "human:owner-id", at: "${SIGNED_AT}"}\n  - {by: "agent:claude-code", at: "${later}"}\n${recorded()}`;
+  assert.deepEqual(approval(agentAfter), APPROVED);
+  assert.deepEqual(approval(`${CONTENT}verified: {by: "human:owner-id", at: "${SIGNED_AT}"}\n${recorded()}`), APPROVED);
+});
+
+test('a changed text outdates the approval', () => {
+  const signature = `${PERSON}${recorded()}`;
+  const signed = `${CONTENT}${signature}`;
+  const changes: readonly (readonly [string, string, string?])[] = [
+    ['the title', signed.replace('project logger', 'team logger')],
+    ['the check', signed.replace('specifier: example-logger', 'specifier: example-logger, folders: [src]')],
+    ['the status', signed.replace('status: stable', 'status: deprecated')],
+    ['a status made a draft', signed.replace('status: stable', 'status: draft')],
+    ['the generation', signed.replace(`at: "${SIGNED_AT}"}\n`, 'at: "2026-12-23T09:00:00Z"}\n')],
+    ['another OKF key', `${signed}description: A note\n`],
+    ['a claim to a class', `${signed}x-atlas-derivation: exact_fact\n`],
+    ['a removed key', signed.replace(CHECK, '')],
+    ['the body', signed, `${BODY}Except tests.\n`],
+    ['a space in the body', signed, BODY.replace('one place', 'one  place')],
+  ];
+  for (const [name, frontmatter, body] of changes) {
+    assert.notEqual(hashOf(frontmatter, body), hashOf(CONTENT), name);
+    assert.deepEqual(approval(frontmatter, body), OUTDATED, name);
+  }
+  // Generated again since the person looked: their entry is of other content, and the hash says so.
+  assert.deepEqual(approval(signed.replace(`at: "${SIGNED_AT}"}\n`, 'at: "2026-12-24T00:00:00Z"}\n')), OUTDATED);
+  for (const claim of ['yes', '{}', '{content-sha256: abc}', '']) {
+    assert.deepEqual(approval(`${CONTENT}${PERSON}x-atlas-approval: ${claim}\n`), OUTDATED, claim);
+  }
+});
+
+test('a byte order mark is not content and the line endings of the body are', () => {
+  assert.equal(hashOf(CONTENT, BODY, '\uFEFF'), hashOf(CONTENT));
+  assert.equal(hashOf(CONTENT.replaceAll('\n', '\r\n')), hashOf(CONTENT));
+  const signed = `${CONTENT}${PERSON}${recorded()}`;
+  assert.deepEqual(approval(signed, BODY, '\uFEFF'), APPROVED);
+  const crlf = BODY.replaceAll('\n', '\r\n');
+  assert.notEqual(hashOf(CONTENT, crlf), hashOf(CONTENT));
+  assert.deepEqual(approval(signed, crlf), OUTDATED);
+  assert.deepEqual(approval(`${CONTENT}${PERSON}${recorded(CONTENT, crlf)}`, BODY), OUTDATED);
+});
+
+test('an approval written by hand needs no recorded hash', () => {
+  assert.deepEqual(approval(`${CONTENT}${PERSON}`), APPROVED);
+  assert.deepEqual(approval(`${CONTENT.replace('status: stable\n', '')}${PERSON}`), APPROVED);
+  assert.deepEqual(approval(`${HEAD}${CHECK}${PERSON}`), NONE);
+  assert.deepEqual(approval(`${HEAD}${CHECK}generated: {by: "human:owner-id", at: soon}\n${PERSON}`), NONE);
+  assert.deepEqual(approval(`${CONTENT}verified: [{by: "human:owner-id", at: "2026-12-23T09:59:59.999Z"}]\n`), NONE);
+});
+
+test('only a person approves, and only what is stable', () => {
+  assert.deepEqual(approval(CONTENT), NONE);
+  for (const by of ['agent:claude-code', 'human:', 'team:a', 'owner-id']) {
+    const entry = `verified: [{by: "${by}", at: "${SIGNED_AT}"}]\n`;
+    assert.deepEqual(approval(`${CONTENT}${entry}`), NONE, by);
+    assert.deepEqual(approval(`${CONTENT}${entry}${recorded()}`), NONE, by);
+  }
+  for (const status of ['draft', 'deprecated', 'final']) {
+    const content = CONTENT.replace('status: stable', `status: ${status}`);
+    assert.deepEqual(approval(`${content}${PERSON}`), NONE, status);
+    assert.deepEqual(approval(`${content}${PERSON}${recorded(content)}`), NONE, status);
+  }
+  assert.deepEqual(approval(`${CONTENT}verified: [[{by: "human:owner-id", at: "${SIGNED_AT}"}]]\n`), NONE);
+});
+
+test('the approval of each concept type reads from what its reader returns', () => {
+  for (const [read, frontmatter] of [
+    [readRuleConcept, RULE],
+    [readExceptionConcept, EXCEPTION],
+    [readLoweringConcept, LOWERING],
+  ] as const) {
+    const signed = `${frontmatter}${GENERATED}${PERSON}`;
+    const hash = hashOf(signed, REASON);
+    const concept = value<Parameters<typeof approvalOf>[0]>(read('x', file(`${signed}x-atlas-approval: {content-sha256: ${hash}, atlas: 0.0.0}\n`, REASON)));
+    assert.deepEqual(approvalOf(concept), APPROVED);
+  }
+});
+
+test('a concept that cannot be hashed has no approval', () => {
+  const signed = `${CONTENT}${PERSON}x-team-note: &a [*a]\nx-atlas-approval: {content-sha256: ${HASH}}\n`;
+  assert.deepEqual(approval(signed), NONE);
 });

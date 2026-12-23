@@ -283,3 +283,9 @@ export function readLoweringConcept(id: string, source: string): ConceptResult<L
   if (reason === '') return refuse('missing_field', 'reason');
   return { ok: true, value: { ...opened.value, rule: keys.value.rule, reason } };
 }
+
+export type Approval = { readonly state: 'approved'; readonly by: string; readonly at: string } | { readonly state: 'none' } | { readonly state: 'outdated' };
+
+export const conceptHash = (_frontmatter: Readonly<Record<string, unknown>>, _body: string): string => '';
+
+export const approvalOf = (_concept: { readonly frontmatter: Readonly<Record<string, unknown>>; readonly body: string }): Approval => ({ state: 'none' });
