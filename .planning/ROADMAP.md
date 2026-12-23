@@ -124,7 +124,80 @@ Plans:
   4. Rules are OKF concepts: a handful of exact-fact rule families over the SDK tables, the repository's bundle and a business's shared bundle; the stricter rule wins and a repository rule cannot weaken a business rule; repository configuration that registers an exact-fact source is refused; unreadable OKF files are reported by name and count; an agent's edit to a rule, profile or checklist file is redirected to `apply` as a draft; `apply` refuses approvals sent by an agent, runs one change at a time, lists each source failure separately and marks a vanished source's rules stale; lifecycle writes never reset a signed rule's verification.
   5. No fetched or built SDK content is in the repository or the npm package (a CI check fails if it is); the Fact Store's new typed tables pass conformance on `node:sqlite` and `better-sqlite3`; local Metrics records verdicts, findings followed and overruled and `unchecked` counts with no source text, paths, symbols or prompts, so rules followed when first written and wrong-platform API use reaching a commit can be counted.
 **Research needed at plan time:** MEDIUM-LOW. A short check of the OKF v0.3 concept shapes for rule families and the profile; Node `all.json`, the TypeScript 6 and 7.x lib layouts and typescript-eslint metadata were read during milestone research. The Xcode MCP write-tool matcher in GUIDE-05 is tested here against synthetic payloads and exercised on a Mac in Phase 9.
-**Plans:** TBD
+**Plans:** 46 plans in 13 waves
+
+Plans:
+**Wave 1**
+- [ ] 05-01-PLAN.md — Tracer: a Claude Code `Write` that adds an experimental Node API is denied with the rule, the approved way and a cited fact; the compliant retry passes (wave 1)
+- [ ] 05-02-PLAN.md — A check that fails when SDK content is in the repository or the package (wave 1)
+- [ ] 05-03-PLAN.md — Git reads for staged files, diffs and the hooks folder in the Source Tree (wave 1)
+- [ ] 05-04-PLAN.md — Verdict and event schemas extended once, additively (wave 1)
+- [ ] 05-05-PLAN.md — Session ledger remembers repeats, snapshots and open breaks across a restart (wave 1)
+- [ ] 05-06-PLAN.md — Closed metrics vocabulary and storage for rule outcomes (wave 1)
+- [ ] 05-07-PLAN.md — Which Node versions of an `engines` range lack an API (wave 1)
+- [ ] 05-08-PLAN.md — OKF shapes for rules, exceptions and lowered rules, and when an approval is current (wave 1)
+- [ ] 05-09-PLAN.md — The project's own typescript-eslint through the Command Runner (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 05-10-PLAN.md — Parser for Node's API documents (wave 2)
+- [ ] 05-11-PLAN.md — Catalog tables on both SQLite drivers, and one typed lookup (wave 2)
+- [ ] 05-12-PLAN.md — Uses of an API that the code itself proves (wave 2)
+- [ ] 05-13-PLAN.md — Facts from the TypeScript library and installed type packages (wave 2)
+- [ ] 05-14-PLAN.md — The Guide decides: all breaks at once, two redirects, then an escalation (wave 2)
+- [ ] 05-15-PLAN.md — Edits and patches applied to get the resulting file (wave 2)
+- [ ] 05-16-PLAN.md — Rule bundle loader that names what it could not read (wave 2)
+- [ ] 05-45-PLAN.md — What is not proven never blocks: no profile, no facts, a broken catalog, unparsed code (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 05-17-PLAN.md — Availability guards that Atlas can prove (wave 3)
+- [ ] 05-18-PLAN.md — Node data downloaded safely and built into the catalog (wave 3)
+- [ ] 05-19-PLAN.md — Claude Code edits judged on the whole resulting file; block text as decided (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 05-20-PLAN.md — All built-in rule families in the judge (wave 4)
+- [ ] 05-21-PLAN.md — When Node's data is downloaded, rechecked and left alone (wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 05-22-PLAN.md — Hand-written rules, exceptions and precedence in the judge (wave 5)
+- [ ] 05-23-PLAN.md — TypeScript library and `@types` marks in the judge (wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 05-24-PLAN.md — One person-only writer for exceptions, lowered rules and approvals; drafts (wave 6)
+- [ ] 05-25-PLAN.md — Repository and shared rule sets loaded in the host (wave 6)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 05-26-PLAN.md — `gsd-atlas rules`, `allow`, `lower`, `approve` and `refresh` (wave 7)
+- [ ] 05-27-PLAN.md — Diff check core: shell writes and subagents held, changes by others named (wave 7)
+- [ ] 05-28-PLAN.md — The project's linter joins the full lane (wave 7)
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [ ] 05-29-PLAN.md — Rule, profile and checklist files protected from agents (wave 8)
+- [ ] 05-30-PLAN.md — Diff check through Claude Code's hooks (wave 8)
+- [ ] 05-31-PLAN.md — One judgement of a whole diff in the full lane; an ask runs the linter only with the committed ESLint config (wave 8)
+
+**Wave 9** *(blocked on Wave 8 completion)*
+- [ ] 05-32-PLAN.md — `gsd-atlas check` for commits and CI, with exit codes (wave 9)
+- [ ] 05-33-PLAN.md — CI asks for a person's approval when rules or the profile change (wave 9)
+- [ ] 05-34-PLAN.md — Codex adapter: the same block, diff check and Stop (wave 9)
+- [ ] 05-35-PLAN.md — `ask how` names the rules, and `ask check` gives the verdict of commit and CI (wave 9)
+
+**Wave 10** *(blocked on Wave 9 completion)*
+- [ ] 05-36-PLAN.md — `gsd-atlas git-hook install` (wave 10)
+- [ ] 05-46-PLAN.md — Rules, facts and agent hosts in `status`, rules at session start and a one-time notice (wave 10)
+
+**Wave 11** *(blocked on Wave 10 completion)*
+- [ ] 05-37-PLAN.md — Codex hooks installed for a person, with the trust step and the reference page (wave 11)
+- [ ] 05-38-PLAN.md — Rule outcomes counted from every surface (wave 11)
+- [ ] 05-39-PLAN.md — Dated ADR amendments, as proposals (wave 11)
+- [ ] 05-40-PLAN.md — gsd-atlas checks its own pull requests in a job that is not required (wave 11)
+- [ ] 05-41-PLAN.md — Reference pages: what Atlas checks, and rule files (wave 11)
+
+**Wave 12** *(blocked on Wave 11 completion)*
+- [ ] 05-42-PLAN.md — One verdict on every surface; a stubborn agent is handed to a person (wave 12)
+- [ ] 05-43-PLAN.md — How-to guides and explanations (wave 12)
+
+**Wave 13** *(blocked on Wave 12 completion)*
+- [ ] 05-44-PLAN.md — The whole flow on a fresh clone of gsd-core, the full suite once, and the two steps for a person (wave 13)
 
 ### Phase 6: Code Map, codegraph Adapter and Code History
 
