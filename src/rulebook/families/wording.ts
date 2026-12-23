@@ -1,0 +1,69 @@
+/**
+ * Atlas's own words for the built-in rule families (D-36). They ship in the package, so they hold no version, no API name
+ * and nothing quoted from a vendor: what a finding says of an API is put into a `{slot}` when it is made, from the facts
+ * built on the developer's machine.
+ */
+
+/** A rule family as the package ships it. `approved_way` is the general one; a finding may name a better one. */
+export interface BuiltinFamily {
+  readonly id: `atlas/${string}`;
+  readonly title: string;
+  readonly platforms: readonly string[];
+  readonly approved_way: { readonly text: string; readonly example?: string } | null;
+  readonly class: 'exact_fact';
+}
+
+export const WORDING = {
+  availability: 'Use an API that every Node version in the `engines` range has, or keep this use behind a published availability test.',
+  importThenTest: 'Import the module as a whole and test for the member before you use it.',
+  importThenTestExample: "import * as api from '{module}';\nif (typeof api.{member} !== 'undefined') api.{member};",
+  loadThenTest:
+    'Use an API that every Node version in the `engines` range has, or load this module with `await import()` behind a version test.',
+  anyWay: 'Use a stable API, or ask a person to allow this one by name.',
+  replacement: 'Use {replacement} instead.',
+  notDeprecated: 'Use an API that Node does not mark as deprecated.',
+  legacy: 'Prefer a newer API for new code. This one keeps working.',
+  comesFrom: '{api} comes from {module}, which',
+  missingFact: '{api} is not in every Node version that `engines` allows. It is missing in {lacking}.',
+  heldFact: '{api} is held by something that is missing in {lacking}, so it is missing there too.',
+  experimentalFact: '{subject} has stability {stability} (experimental) in Node {version}.',
+  deprecatedFact: '{subject} is deprecated in Node {version}.',
+  legacyFact: '{subject} is marked Legacy in Node {version}.',
+  noteFact: 'The note on it reads: {note}',
+} as const;
+
+/** `template` with each `{name}` it holds replaced once. A value is never read for slots of its own. */
+export const fill = (template: string, slots: Readonly<Record<string, string>>): string =>
+  template.replace(/\{(\w+)\}/g, (slot, name: string) => (Object.hasOwn(slots, name) ? (slots[name] as string) : slot));
+
+export const BUILTIN_FAMILIES: readonly BuiltinFamily[] = [
+  {
+    id: 'atlas/api-availability',
+    title: 'Every Node API is in the whole engines range',
+    platforms: ['node'],
+    approved_way: { text: WORDING.availability },
+    class: 'exact_fact',
+  },
+  {
+    id: 'atlas/experimental-api',
+    title: 'No experimental Node API',
+    platforms: ['node'],
+    approved_way: { text: WORDING.anyWay },
+    class: 'exact_fact',
+  },
+  {
+    id: 'atlas/deprecated-api',
+    title: 'No deprecated Node API that has a replacement',
+    platforms: ['node'],
+    approved_way: { text: WORDING.replacement },
+    class: 'exact_fact',
+  },
+  {
+    // Listed for Apple platforms. No Apple facts are built yet, so nothing decides it.
+    id: 'atlas/required-reason-api',
+    title: 'A required-reason API has a declared reason',
+    platforms: ['ios', 'ipados', 'macos', 'tvos', 'watchos', 'visionos'],
+    approved_way: { text: 'Declare an approved reason in the privacy manifest, or use an API that needs none.' },
+    class: 'exact_fact',
+  },
+];

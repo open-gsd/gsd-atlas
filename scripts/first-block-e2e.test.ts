@@ -31,7 +31,7 @@ import type { HostPaths } from '../src/host-transport/index.ts';
 import { defaultStateDir } from '../src/host/index.ts';
 import { projectFs } from '../src/host/profile.ts';
 import { resolveRepository } from '../src/host/route.ts';
-import { composeRulebook } from '../src/host/rulebook.ts';
+import { composeRulebook, keptFacts } from '../src/host/rulebook.ts';
 import { readProfileStatus } from '../src/rulebook/index.ts';
 import { parseNodeApi } from '../src/sdk/index.ts';
 import { createSourceTree } from '../src/source-tree/index.ts';
@@ -52,12 +52,49 @@ const DOCUMENT = {
       name: 'widgets',
       textRaw: 'Widgets',
       methods: [
-        { type: 'method', name: 'frobnicate', textRaw: '`widgets.frobnicate()`', stability: 1.1, meta: { added: ['v24.3.0'] } },
+        { type: 'method', name: 'frobnicate', textRaw: '`widgets.frobnicate()`', stability: 1.1, meta: { added: ['v24.0.0'] } },
         { type: 'method', name: 'polish', textRaw: '`widgets.polish()`', stability: 2 },
       ],
     },
   ],
 };
+
+/** One line's document of the same invented module, with the given functions. */
+const lineDocument = (methods: readonly object[]) => ({
+  type: 'module',
+  source: 'doc/api/widgets.md',
+  modules: [{ type: 'module', name: 'widgets', textRaw: 'Widgets', methods }],
+});
+const fn = (name: string, added: readonly string[], stability = 2, stabilityText?: string) => ({
+  type: 'method',
+  name,
+  textRaw: `\`widgets.${name}()\``,
+  stability,
+  ...(stabilityText === undefined ? {} : { stabilityText }),
+  meta: { added },
+});
+
+/** Three invented Node lines. `rotate` reaches lines 22 and 23 late, and `oil` was back-ported to all of line 22. */
+const THREE_LINES = [
+  { version: '22.99.0', rotate: ['v22.12.0'], oil: ['v22.0.0'] },
+  { version: '23.99.0', rotate: ['v23.4.0', 'v22.12.0'], oil: ['v23.0.0', 'v22.0.0'] },
+  { version: '24.99.0', rotate: ['v24.0.0', 'v23.4.0', 'v22.12.0'], oil: ['v23.0.0', 'v22.0.0'] },
+].map(({ version, rotate, oil }) => ({
+  version,
+  document: lineDocument([
+    fn('rotate', rotate),
+    fn('oil', oil),
+    fn('spinOld', ['v22.0.0'], 0, 'Deprecated: Use `widgets.spinNew()` instead.'),
+    fn('spinNew', ['v22.0.0']),
+    fn('rust', ['v22.0.0'], 0, 'Deprecated.'),
+    // Line 23 names only an older line, so it had `wax` from its start. For `tar` it names no version at all.
+    fn('wax', version.startsWith('24.') ? ['v24.0.0', 'v22.0.0'] : ['v22.0.0']),
+    fn('tar', version.startsWith('23.') ? [] : ['v24.0.0']),
+  ]),
+}));
+/** A project that promises every one of those lines. */
+const WIDE = { engines: '>=22.0.0', lines: THREE_LINES };
+const NS = "import * as widgets from 'node:widgets';\n";
 
 const PLAIN = "export const farewell = 'bye';\n";
 const WITH_IMPORT = "import { frobnicate } from 'node:widgets';\nexport const farewell = frobnicate();\n";
@@ -120,17 +157,24 @@ interface WorldOptions {
   readonly confirm?: boolean;
   /** False: the catalog holds no Node data. */
   readonly facts?: boolean;
+  /** The project's `engines.node` range. */
+  readonly engines?: string;
+  /** The Node floor a person writes into the profile when confirming it. */
+  readonly floor?: string;
+  /** The Node documents in the catalog. */
+  readonly lines?: readonly { readonly version: string; readonly document: object }[];
 }
 
 const ask = (client: HostClient, kind: string, args: unknown): Promise<Envelope> => client.handle({ protocol: PROTOCOL_VERSION, kind, args });
 
 /** A repository with a confirmed profile, the synthetic Node API data in the catalog, and a resident host serving them. */
-async function world(t: TestContext, { confirm = true, facts = true }: WorldOptions = {}): Promise<World> {
+async function world(t: TestContext, options: WorldOptions = {}): Promise<World> {
+  const { confirm = true, facts = true, engines = '>=24.0.0', floor, lines = [{ version: NODE_VERSION, document: DOCUMENT }] } = options;
   const repo = await createTempGitRepo({
     runner: createRealRunner({ decide: allowAll }),
     world: {
       committed: {
-        'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=24.0.0' } })}\n`,
+        'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: engines } })}\n`,
         'src/greet.ts': "export const greeting = 'hi';\n",
       },
     },
@@ -180,19 +224,22 @@ async function world(t: TestContext, { confirm = true, facts = true }: WorldOpti
   });
 
   if (confirm) {
-    const preview = await ask(client, 'profile_preview', { repo: repo.dir });
+    const chosen = floor === undefined ? { repo: repo.dir } : { repo: repo.dir, edits: { node_floor: floor } };
+    const preview = await ask(client, 'profile_preview', chosen);
     assert.equal(preview.ok, true, JSON.stringify(preview.diagnostics));
     const { sha256 } = preview.data as { readonly sha256: string };
-    const confirmed = await ask(client, 'profile_confirm', { repo: repo.dir, sha256, human_id: 'reviewer' });
+    const confirmed = await ask(client, 'profile_confirm', { ...chosen, sha256, human_id: 'reviewer' });
     assert.equal(confirmed.ok, true, JSON.stringify(confirmed.diagnostics));
   }
 
   const file = catalogFile(defaultCacheRoot(env, home));
   if (facts) {
-    const parsed = parseNodeApi(DOCUMENT, { version: NODE_VERSION, sourceUrl: SOURCE_URL, readAt: '2026-12-23T00:00:00.000Z' });
-    assert.ok(!('error' in parsed), JSON.stringify(parsed));
     const catalog = await openCatalog({ file });
-    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+    for (const { version, document } of lines) {
+      const parsed = parseNodeApi(document, { version, sourceUrl: SOURCE_URL, readAt: '2026-12-23T00:00:00.000Z' });
+      assert.ok(!('error' in parsed), JSON.stringify(parsed));
+      catalog.replaceSdk(parsed.sdk, parsed.symbols);
+    }
     catalog.close();
   }
 
@@ -308,7 +355,9 @@ async function judgedBy(made: World, content: string, file = 'src/farewell.ts') 
   }
 }
 
-const notChecked = (reason: string) => [{ rule_id: 'atlas/experimental-api', reason }];
+/** Every Node family left unchecked for one reason, by rule id. */
+const notChecked = (reason: string) =>
+  ['atlas/api-availability', 'atlas/deprecated-api', 'atlas/experimental-api'].map((rule_id) => ({ rule_id, reason }));
 
 /** How many verdicts the session ledger holds for the tool call `id`. */
 async function verdictsOf(made: World, id: string): Promise<number> {
@@ -543,6 +592,38 @@ test('an Edit is judged on the whole file', async (t) => {
   assert.deepEqual(made.recorder.starts, []);
 });
 
+test('a move that also adds a use is denied', async (t) => {
+  const made = await world(t);
+  put(made, 'src/held.ts', HELD);
+
+  const moving = async (added: string) => {
+    const runner = createRealRunner({ decide: allowAll });
+    const repo = await resolveRepository({ repo: made.repo }, made.repo, (repoDir) =>
+      createSourceTree({ runner, repoDir, envOverlay: made.envOverlay }),
+    );
+    assert.ok(repo !== null);
+    const engine = createGrammarEngine();
+    const roots = { repoRoot: made.repo, userDir: made.userDir, builtinDir: path.join(PACKAGE_ROOT, 'modules'), npmRoots: [] };
+    const rulebook = composeRulebook({ engine, roots, catalogFile: made.catalog });
+    try {
+      const event = toTellEvent('PreToolUse', writeBody(made, PLAIN, nextId(), 'src/held.ts'));
+      assert.ok(event !== undefined);
+      const changes = [
+        { path: path.join(made.repo, 'src/held.ts'), operation: 'move' as const, to: path.join(made.repo, 'src/moved.ts') },
+        { path: path.join(made.repo, 'src/moved.ts'), operation: 'edit' as const, edits: [{ old_text: 'export const more = 1;', new_text: added }] },
+      ];
+      const judged = await rulebook.judgeEvent(repo, { ...event, changes }, await readProfileStatus({ fs: projectFs(repo), root: '' }));
+      assert.ok(judged !== undefined);
+      return judged.breaks.map((each) => each.target);
+    } finally {
+      await rulebook.close();
+      await engine.dispose();
+    }
+  };
+  assert.deepEqual(await moving('export const more = 2;'), []);
+  assert.deepEqual(await moving("import { frobnicate as again } from 'node:widgets';\nexport const more = again();"), ['src/moved.ts']);
+});
+
 test('an Edit that does not fit the file is not judged', async (t) => {
   const made = await world(t);
   put(made, 'src/held.ts', HELD);
@@ -640,4 +721,92 @@ test('the third attempt escalates after a restart', async (t) => {
   assert.ok(reason.startsWith('Stop this change.'), reason);
   assert.ok(reason.endsWith(`\ngsd-atlas rules allow atlas/experimental-api '${KEY}'`), reason);
   assert.deepEqual(made.recorder.starts, []);
+});
+
+test('an API above the floor names the versions that lack it', async (t) => {
+  const made = await world(t, WIDE);
+  const output = await write(made, `${NS}widgets.rotate();\n`);
+  assert.equal(output.permissionDecision, 'deny');
+  const reason = output.permissionDecisionReason ?? '';
+  for (const part of ['atlas/api-availability', 'node:widgets#rotate', '>=22.0.0 <22.12.0, >=23.0.0 <23.4.0']) {
+    assert.ok(reason.includes(part), `${part} is in: ${reason}`);
+  }
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('a guarded use passes', async (t) => {
+  const made = await world(t, WIDE);
+  const guarded = [
+    "if (typeof widgets.rotate === 'function') widgets.rotate();\n",
+    "import semver from 'semver';\nif (semver.gte(process.versions.node, '24.0.0')) widgets.rotate();\n",
+  ];
+  for (const code of guarded) assert.equal((await write(made, `${NS}${code}`)).permissionDecision, undefined, code);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('a floor a person raised narrows the range that must have an API', async (t) => {
+  const made = await world(t, { ...WIDE, floor: '24.0.0' });
+  assert.equal((await write(made, `${NS}widgets.rotate();\n`)).permissionDecision, undefined);
+});
+
+test('a back-ported API that every line of the range has passes', async (t) => {
+  const made = await world(t, WIDE);
+  const code = `${NS}widgets.oil();\n`;
+  assert.equal((await write(made, code)).permissionDecision, undefined);
+  const judged = await judgedBy(made, code);
+  assert.deepEqual([judged.breaks, judged.advice, judged.unchecked], [[], [], []]);
+  assert.deepEqual(judged.checked, ['atlas/api-availability', 'atlas/deprecated-api', 'atlas/experimental-api']);
+});
+
+test('a deprecated API with a replacement is denied, and the retry with the replacement passes', async (t) => {
+  const made = await world(t, WIDE);
+  const denied = await write(made, `${NS}widgets.spinOld();\n`);
+  assert.equal(denied.permissionDecision, 'deny');
+  assert.ok(denied.permissionDecisionReason?.includes('Use node:widgets#spinNew instead.'), denied.permissionDecisionReason);
+  assert.equal((await write(made, `${NS}widgets.spinNew();\n`)).permissionDecision, undefined);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('a deprecated API without a replacement is context only', async (t) => {
+  const made = await world(t, WIDE);
+  const output = await write(made, `${NS}widgets.rust();\n`);
+  assert.equal(output.permissionDecision, undefined);
+  assert.ok(output.additionalContext?.includes('node:widgets#rust'), output.additionalContext);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('facts are read from the catalog once per range, and again after it changed', async (t) => {
+  const made = await world(t, WIDE);
+  const catalog = await openCatalog({ file: made.catalog });
+  t.after(() => catalog.close());
+  let reads = 0;
+  const read: Pick<typeof catalog, 'sdks' | 'modules' | 'symbolAcross'> = {
+    sdks: (platform) => catalog.sdks(platform),
+    modules: (platform) => catalog.modules(platform),
+    symbolAcross: (platform, key) => {
+      reads += 1;
+      return catalog.symbolAcross(platform, key);
+    },
+  };
+  const facts = keptFacts();
+  const asked = (engines: string): number => {
+    const before = reads;
+    assert.ok(facts(read, engines).api(KEY.replace('frobnicate', 'rotate')) !== null);
+    return reads - before;
+  };
+  assert.ok(asked('>=22.0.0') > 0);
+  assert.equal(asked('>=22.0.0'), 0);
+  assert.ok(asked('>=24.0.0') > 0);
+  assert.equal(asked('>=22.0.0'), 0);
+  // The catalog is written again with another line: what was kept is read again.
+  const newer = parseNodeApi(THREE_LINES[2]?.document ?? {}, { version: '25.0.0', sourceUrl: SOURCE_URL, readAt: '2026-12-23T00:00:00.000Z' });
+  assert.ok(!('error' in newer), JSON.stringify(newer));
+  catalog.replaceSdk(newer.sdk, newer.symbols);
+  assert.ok(asked('>=22.0.0') > 0);
+});
+
+test('a line that names an older version, or none, is not reported as lacking the API', async (t) => {
+  const made = await world(t, WIDE);
+  const judged = await judgedBy(made, `${NS}widgets.wax();\nwidgets.tar();\n`);
+  assert.deepEqual([judged.breaks, judged.advice, judged.unchecked], [[], [], []]);
 });

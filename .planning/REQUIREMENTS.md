@@ -47,7 +47,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 
 - [ ] **RULE-01**: Exact-fact rules come as a handful of OKF rule-family concepts over the SDK Catalog's tables (availability must cover the deployment target; deprecated API with its replacement; required-reason API without a reason; Node API experimental or above the `engines` floor), not one file per fact. [ADR 32 d7; ADR 23 amendment]
 - [ ] **RULE-02**: Atlas reads authored rules from the repository's OKF bundle and from a business's shared OKF bundle, and enforces them under the lifecycle; business rules are authored in OKF. [PRD 3.2, 4.2, answer 5]
-- [ ] **RULE-03**: Every rule carries its source, the version or date read, the platforms and environments it applies to, a status (draft, stable, deprecated, superseded), who verified it and how it is enforced, and these appear in verdict citations. [PRD 4.2]
+- [x] **RULE-03**: Every rule carries its source, the version or date read, the platforms and environments it applies to, a status (draft, stable, deprecated, superseded), who verified it and how it is enforced, and these appear in verdict citations. [PRD 4.2]
 - [ ] **RULE-04**: A rule's derivation class (exact fact, prose interpreted, authored) is set by its source adapter; a rule file cannot move itself to a looser class, and only user-level configuration can register an exact-fact source (repository configuration that tries is refused). [ADR 32 d3; ADR 3 amendment]
 - [ ] **RULE-05**: A finding blocks only when the break is proven, the profile is confirmed, the rule may be enforced under its class and the rule names the approved way; otherwise it is served as advice, and guidance rules never block. [ADR 32 d4; ADR 31 d4]
 - [ ] **RULE-06**: Unknown is never a break: a missing source, stale map or missing Xcode lists the rule under `unchecked` with the reason, not under findings. [ADR 32 d5]
@@ -305,7 +305,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | SDK-10 | Phase 10 | Pending |
 | RULE-01 | Phase 5 | Pending |
 | RULE-02 | Phase 5 | Pending |
-| RULE-03 | Phase 5 | Pending |
+| RULE-03 | Phase 5 | Complete |
 | RULE-04 | Phase 5 | Pending |
 | RULE-05 | Phase 5 | Pending |
 | RULE-06 | Phase 5 | Pending |
