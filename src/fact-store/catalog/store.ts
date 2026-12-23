@@ -145,6 +145,19 @@ function catalogOver(db: Db): Catalog {
 
     modules: (platform) => moduleKeys.all(platform).map((row) => String(row.key).replace(/^node:/, '')),
 
+    // Not yet written: the RED state of plan 05-11.
+    removeSdk() {},
+    symbolAcross: () => [],
+    replaceRules() {},
+    rules: () => [],
+    markStale() {},
+    putFamilies() {},
+    families: () => [],
+    putMemoryLinks() {},
+    memoryLinks: () => [],
+    source: () => undefined,
+    putSource() {},
+
     close() {
       db.close();
     },
