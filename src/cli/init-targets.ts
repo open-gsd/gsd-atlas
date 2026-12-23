@@ -9,7 +9,7 @@ import path from 'node:path';
 import { detectHomeFile } from './init-files.ts';
 import type { Eol, UserFile } from './init-files.ts';
 
-export type AgentId = 'claude' | 'cursor' | 'codex';
+export type AgentId = 'claude' | 'cursor' | 'codex' | 'xcode-claude';
 
 /** What the host must run to start the stdio server: absolute paths, supplied by the bin. */
 export interface McpLaunch {
@@ -39,6 +39,8 @@ export interface Target {
   manualCommand?(launch: McpLaunch, platform: NodeJS.Platform): string;
   /** The host's user skill folder under the injected home; absent for a host whose skills init does not install. */
   skillsDir?(home: string): string;
+  /** The host's name, for a host init changes only when `--agent` names it; absent for a host of the default set. */
+  readonly onlyWhenNamed?: string;
 }
 
 /** The key of our entry in every host's server table. */
@@ -686,6 +688,25 @@ const codex: Target = {
   skillsDir: (home) => path.join(home, '.agents', 'skills'),
 };
 
-export const TARGETS: readonly Target[] = [claude, cursor, codex];
+// Claude Agent in Xcode keeps a configuration of its own, in the shape of Claude Code's ~/.claude.json. GitHub's guide
+// gives this place for its MCP servers (github/github-mcp-server, docs/installation-guides/install-claude.md, "Xcode
+// (Claude Agent)", read 2026-12-22); Apple names the folder only. It has not been tested in Xcode, so init writes here
+// only when `--agent xcode-claude` asks. Xcode runs agents with a short PATH, so the absolute launch paths matter.
+// Where its skills or hooks belong is not confirmed, so neither is installed.
+const xcodeClaudeFolder = (home: string): string => path.join(home, 'Library', 'Developer', 'Xcode', 'CodingAssistant', 'ClaudeAgentConfig');
+const xcodeClaudeFile = (home: string): string => path.join(xcodeClaudeFolder(home), '.claude.json');
+
+const xcodeClaude: Target = {
+  agent: 'xcode-claude',
+  file: xcodeClaudeFile,
+  // Without Xcode's folder there is nothing to register with: init never creates it.
+  detect: (home) => detectBy(xcodeClaudeFile(home), [xcodeClaudeFolder(home)]),
+  createsFile: true,
+  render: claude.render,
+  remove: removeJsonServer,
+  onlyWhenNamed: "Xcode's Claude Agent",
+};
+
+export const TARGETS: readonly Target[] = [claude, cursor, codex, xcodeClaude];
 
 export const AGENT_IDS: readonly AgentId[] = TARGETS.map((target) => target.agent);

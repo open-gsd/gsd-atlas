@@ -16,7 +16,7 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
    node dist/bin/gsd-atlas.js init
    ```
 
-   To register with one agent only, name it; `--agent` is repeatable and takes `claude`, `cursor` or `codex`:
+   To register with one agent only, name it; `--agent` is repeatable and takes `claude`, `cursor`, `codex` or `xcode-claude` ([Claude Agent in Xcode](#claude-agent-in-xcode), which a run without `--agent` leaves alone):
 
    ```sh
    node dist/bin/gsd-atlas.js init --agent cursor
@@ -48,6 +48,22 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
 
 4. Check that the registration took. Run `init` again: every host you registered with now reports `unchanged`.
 
+## Claude Agent in Xcode
+
+This is based on published documentation and has not been tested in Xcode. Claude Agent in Xcode keeps its own configuration, so register with it by name:
+
+```sh
+node dist/bin/gsd-atlas.js init --agent xcode-claude
+```
+
+`init` writes `mcpServers["gsd-atlas"]` to `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig/.claude.json`, only if the `ClaudeAgentConfig` folder exists. Restart Xcode, open a project and ask Claude Agent which tools it has. To take the entry out again:
+
+```sh
+node dist/bin/gsd-atlas.js init --agent xcode-claude --remove
+```
+
+`init` and `init --remove` without `--agent` write nothing under `~/Library/Developer/Xcode`. See [the CLI reference](../reference/cli.md#claude-agent-in-xcode).
+
 ## If a host is skipped
 
 - `not_detected`: neither the config file nor the agent's folder (`~/.claude`, `~/.cursor` or `~/.codex`) exists under your home directory. Nothing was changed; `init` registers only with agents it finds. When no host is found at all, stderr says `gsd-atlas: init: no agent host was found under <home>`.
@@ -68,7 +84,7 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
 
 ## If the clone moved or Node changed
 
-The entry holds absolute paths. Run `init` again from the new location, or with the new Node: it reports `updated` and rewrites the entry.
+The entry holds absolute paths. Run `init` again from the new location, or with the new Node: it reports `updated` and rewrites the entry. For Xcode, run `init --agent xcode-claude` too.
 
 ## What else `init` does
 

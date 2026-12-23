@@ -1,7 +1,8 @@
 /**
  * `gsd-atlas init`: register the stdio MCP server at user scope for each detected agent host, install Atlas's skills
  * for the hosts whose user skill folder is known, and its hooks for Claude Code. `--remove` takes out what init put
- * there, and nothing else.
+ * there, and nothing else. A host whose target is `onlyWhenNamed` is changed only when `--agent` names it; a run
+ * without `--agent` reads its file, to say how to ask for it or that the entry is still there, and writes nothing.
  *
  * Safety rules (HST-04, trust-boundaries ADR): every path comes from the injected home and user directories,
  * never from the working directory, so no repository configuration is written; a config file that
@@ -28,7 +29,7 @@ import { HOOK_TIMEOUTS_S, HOOK_TOKEN_ENV, holdsAtlasHooks, renderClaudeHooks } f
 import type { TokenDelivery } from './init-hooks.ts';
 import { HOOK_PORT_RANGE, pickHookPort } from './init-port.ts';
 import { installSkills, removeSkills } from './init-skills.ts';
-import { TARGETS } from './init-targets.ts';
+import { SERVER_NAME, TARGETS } from './init-targets.ts';
 import type { AgentId, McpLaunch, RenderResult, Target } from './init-targets.ts';
 
 export const INIT_SCHEMA = 'gsd-atlas.init/1';
@@ -659,6 +660,46 @@ async function changeClaude(
   return { files, stderr: [...refused.stderr, ...stderr], diagnostics: refused.diagnostics };
 }
 
+/** What a person should know after init worked on a host it changes only when named. */
+function namedHostNotes(target: Target, options: InitOptions, action: InitAction): string[] {
+  if (action === 'skipped' || action === 'refused') return [];
+  const say = (text: string): string => `gsd-atlas: init ${target.agent}: ${text}`;
+  const lines = options.remove === true ? [] : [say('this follows published documentation and has not been tested in Xcode')];
+  if (!options.dryRun && action !== 'unchanged') lines.push(say('restart Xcode to load the change'));
+  return lines;
+}
+
+/**
+ * What a run without `--agent` says about a host it leaves alone: how to ask for it, or with `--remove` that the entry
+ * is still there. Null when there is nothing to say. Reads the host's file and writes nothing.
+ */
+async function leftAloneNote(target: Target, name: string, options: InitOptions, env: InitEnvironment): Promise<string | null> {
+  const file = target.file(env.home);
+  const removing = options.remove === true;
+  const say = (text: string): string => `gsd-atlas: init: ${text}`;
+  const command = `gsd-atlas init --agent ${target.agent}`;
+  const offer = removing ? null : say(`${name} was left alone; to register Atlas with it, run \`${command}\``);
+  const unchecked = removing ? say(`could not check ${file} for a ${SERVER_NAME} entry; --remove without --agent leaves ${name} alone`) : offer;
+  try {
+    const detection = await target.detect(env.home);
+    if (detection === 'none') return null;
+    if (detection === 'folder') return offer;
+    const read = await readUserFile(file);
+    if (!read.ok) return unchecked;
+    const removal = target.remove(read.file);
+    if (removal.kind === 'refused') return unchecked;
+    if (!removal.changed) return offer;
+    if (removing) {
+      return say(`${file} still holds the ${SERVER_NAME} entry, because --remove without --agent leaves ${name} alone; to take it out, run \`${command} --remove\``);
+    }
+    const rendered = target.render(read.file, env.mcp);
+    if (rendered.kind === 'ok' && !rendered.changed) return null;
+    return say(`${file} holds a ${SERVER_NAME} entry that a run without --agent does not update; run \`${command}\``);
+  } catch {
+    return unchecked;
+  }
+}
+
 export async function runInit(options: InitOptions, env: InitEnvironment): Promise<InitResult> {
   const problem = launchProblem(env);
   if (problem !== null) {
@@ -674,7 +715,7 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
     };
   }
 
-  const selected = TARGETS.filter((target) => options.agents === 'all' || options.agents.includes(target.agent));
+  const selected = TARGETS.filter((target) => (options.agents === 'all' ? target.onlyWhenNamed === undefined : options.agents.includes(target.agent)));
   const hosts: InitHostResult[] = [];
   const files: InitFileResult[] = [];
   const stderrLines: string[] = [];
@@ -694,6 +735,7 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
     const outcome = await registerWith(target, options, env);
     hosts.push(outcome.result);
     stderrLines.push(...outcome.stderr);
+    if (target.onlyWhenNamed !== undefined) stderrLines.push(...namedHostNotes(target, options, outcome.result.action));
     if (outcome.result.action === 'refused') {
       diagnostics.push({
         code: 'config_refused',
@@ -721,6 +763,13 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
   const refused = [...hosts, ...files].some((each) => each.action === 'refused');
   if (hosts.length > 0 && hosts.every((host) => host.reason === 'not_detected')) {
     stderrLines.push(`gsd-atlas: init: no agent host was found under ${env.home}`);
+  }
+  if (options.agents === 'all') {
+    for (const target of TARGETS) {
+      if (target.onlyWhenNamed === undefined) continue;
+      const note = await leftAloneNote(target, target.onlyWhenNamed, options, env);
+      if (note !== null) stderrLines.push(note);
+    }
   }
   const registered = hosts.some((host) => host.action === 'created' || host.action === 'updated' || host.action === 'unchanged');
   if (registered && !refused && !options.dryRun && options.remove !== true) {
