@@ -12,13 +12,13 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 
 ### Foundation (FOUND)
 
-- [ ] **FOUND-01**: CI and the repository's required checks no longer run the retired registered evaluation: `scripts/eval/verify-prereg.ts`, the `gates` job (corpus build, size, freshness and precise-tier gates) and the strict gates in `nightly.yml` are gone from every workflow, and no workflow fetches an evaluation corpus. Whether the gate scripts are deleted or archived is the team's choice. [PRD 11, 13; Pitfall 19]
+- [x] **FOUND-01**: CI and the repository's required checks no longer run the retired registered evaluation: `scripts/eval/verify-prereg.ts`, the `gates` job (corpus build, size, freshness and precise-tier gates) and the strict gates in `nightly.yml` are gone from every workflow, and no workflow fetches an evaluation corpus. Whether the gate scripts are deleted or archived is the team's choice. [PRD 11, 13; Pitfall 19]
 - [x] **FOUND-02**: On a developer's machine one resident Atlas host per user serves every repository over a local socket, with a token file and lock election, so a second start joins the running host instead of starting another. [ADR 16 amendment; ADR 31]
 - [x] **FOUND-03**: The resident host exposes an HTTP route for hooks, so a Claude Code `http` hook reaches the Guide without starting a Node process per call. [ADR 31 d12; Pitfall 24]
 - [x] **FOUND-04**: `gsd-atlas-mcp` over stdio forwards to the resident host (starting it when absent) and keeps working across a host restart between two tool calls. [ADR 16, 39 d2]
 - [ ] **FOUND-05**: The Command Runner offers a long-lived `start(spec)` beside `run(spec)` (stdio handles, stop, the same approval and environment filtering), and lint still enforces that no child process starts anywhere else. [ADR 4 and its amendment; SUMMARY cross-cutting 1]
 - [ ] **FOUND-06**: The Fact Store holds SDK catalog tables, rule families with their scope, and memory links as typed tables behind the fact-level interface, and its conformance suite passes on both `node:sqlite` and `better-sqlite3`. [ADR 6, 7, 8 amendments]
-- [ ] **FOUND-07**: Each v0.2 phase that touches an alpha part records the PRD section 11 verdict for it (keep, extend, evaluate against codegraph, retire) with the evidence, so the alpha is evaluated as it is touched rather than rewritten. [PRD 11]
+- [x] **FOUND-07**: Each v0.2 phase that touches an alpha part records the PRD section 11 verdict for it (keep, extend, evaluate against codegraph, retire) with the evidence, so the alpha is evaluated as it is touched rather than rewritten. [PRD 11]
 
 ### Environment Profile (PROF)
 
@@ -79,7 +79,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **GUIDE-13**: A git pre-commit hook and a CI check run `tell(before commit)` on the `full` lane with the same verdict schema, exit non-zero with the redirect text on a block, and report how many rules came back `unchecked`. [ADR 31 d8; Pitfall 4]
 - [x] **GUIDE-14**: At SessionStart and before compaction the agent receives a short context with the profile status, open findings and open checklist items. [PRD 4.3 layer 3]
 - [x] **GUIDE-15**: Atlas's skills (`gsd-atlas`, `gsd-atlas-module-author`) are rewritten around ask-then-follow and carry process only (when to ask, how to record a decision); no facts or rules live in skill text. [PRD 7, 11; ADR 23 amendment]
-- [ ] **GUIDE-16**: The verdict schema is published in the repository as an interface gsd-core and Warden can read without either side pinning a version of the other; the cold and warm hook round trip on each host is measured and reported, not used as a gate. [PRD 3.4, 4.3; ADR 31; PRD 13]
+- [x] **GUIDE-16**: The verdict schema is published in the repository as an interface gsd-core and Warden can read without either side pinning a version of the other; the cold and warm hook round trip on each host is measured and reported, not used as a gate. [PRD 3.4, 4.3; ADR 31; PRD 13]
 
 ### Integrations (INTG)
 
@@ -278,13 +278,13 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| FOUND-01 | Phase 4 | Pending |
+| FOUND-01 | Phase 4 | Complete |
 | FOUND-02 | Phase 4 | Complete |
 | FOUND-03 | Phase 4 | Complete |
 | FOUND-04 | Phase 4 | Complete |
 | FOUND-05 | Phase 6 | Pending |
 | FOUND-06 | Phase 5 | Pending |
-| FOUND-07 | Phase 4 | Pending |
+| FOUND-07 | Phase 4 | Complete |
 | PROF-01 | Phase 4 | Complete |
 | PROF-02 | Phase 9 | Pending |
 | PROF-03 | Phase 4 | Complete |
@@ -333,7 +333,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | GUIDE-13 | Phase 5 | Pending |
 | GUIDE-14 | Phase 4 | Complete |
 | GUIDE-15 | Phase 4 | Complete |
-| GUIDE-16 | Phase 4 | Pending |
+| GUIDE-16 | Phase 4 | Complete |
 | INTG-01 | Phase 5 | Pending |
 | INTG-02 | Phase 6 | Pending |
 | INTG-03 | Phase 6 | Pending |
