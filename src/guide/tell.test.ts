@@ -7,7 +7,7 @@ import type { TestContext } from 'node:test';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { createGuide } from './guide.ts';
 import type { Guide, GuideDeps } from './guide.ts';
-import { openLedger } from './ledger.ts';
+import { eventKey, openLedger } from './ledger.ts';
 import { ACTIONS, EVENT_KINDS, INTENT_TOOL_NAMES } from './schema.ts';
 import type { EventKind, TellEvent } from './schema.ts';
 import { verdictSchema } from './verdict.ts';
@@ -67,6 +67,39 @@ test('replay survives reopening the ledger', async (t) => {
   assert.equal(JSON.stringify(again), JSON.stringify(first));
 });
 
+const sameId: ReadonlyArray<readonly [string, TellEvent]> = [
+  ['another repository', { ...edit, session: { ...session, worktree: '/other' } }],
+  ['another session', { ...edit, session: { ...session, session_id: 's2' } }],
+  ['a subagent of the session', { ...edit, session: { ...session, agent_id: 'a1' } }],
+  ['another event kind', { ...edit, kind: 'after_action' }],
+];
+
+for (const [where, event] of sameId) {
+  test(`an id decided once is decided on its own for ${where}`, async (t) => {
+    const { guide, profile } = await setup(t);
+    profile.current = CONFIRMED;
+    const first = await guide.tell(edit);
+    profile.current = UNCONFIRMED;
+    assert.deepEqual((await guide.tell(event)).data?.profile, UNCONFIRMED);
+    assert.deepEqual(await guide.tell(edit), first, 'the first event keeps its verdict');
+  });
+}
+
+test('another surface of the same session replays the verdict', async (t) => {
+  const { guide, profile } = await setup(t);
+  const first = await guide.tell(edit);
+  profile.current = CONFIRMED;
+  assert.deepEqual(await guide.tell({ ...edit, session: { ...session, surface: 'mcp' } }), first);
+});
+
+test('events are told apart by the repository the Host resolved, not by the directory the session names', async (t) => {
+  const { guide, profile } = await setup(t, { repositoryOf: (worktree) => (worktree === '/other' ? '/other' : '/repo') });
+  const first = await guide.tell(edit);
+  profile.current = CONFIRMED;
+  for (const worktree of ['/repo/sub', '/link']) assert.deepEqual(await guide.tell({ ...edit, session: { ...session, worktree } }), first, worktree);
+  assert.deepEqual((await guide.tell({ ...edit, session: { ...session, worktree: '/other' } })).data?.profile, CONFIRMED);
+});
+
 const invalid: ReadonlyArray<readonly [string, unknown]> = [
   ['an unknown kind', { ...edit, kind: 'guess' }],
   ['before_action without an action', { id: 'e_1', kind: 'before_action', session }],
@@ -85,7 +118,7 @@ for (const [name, event] of invalid) {
       reply.diagnostics.map((d) => d.code),
       ['bad_request'],
     );
-    assert.equal(ledger.get('e_1'), undefined);
+    assert.equal(ledger.get(eventKey(edit, '/repo')), undefined);
   });
 }
 
@@ -123,7 +156,7 @@ for (const kind of EVENT_KINDS) {
     const { guide, ledger } = await setup(t);
     const data = await proceed(guide, eventOf(kind));
     assert.deepEqual(data.degraded, NOT_BUILT.includes(kind) ? ['no_rules', 'not_built', 'profile_unconfirmed'] : ['no_rules', 'profile_unconfirmed']);
-    assert.deepEqual(ledger.get(`e_${kind}`), data);
+    assert.deepEqual(ledger.get(eventKey(eventOf(kind), '/repo')), data);
   });
 }
 

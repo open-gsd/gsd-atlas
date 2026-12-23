@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { createRealRunner } from '../command-runner/index.ts';
+import { allowAll, createRealRunner } from '../command-runner/index.ts';
 import { PROTOCOL_VERSION } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
 import { createSocketHostClient, hostPaths } from '../host-client/index.ts';
@@ -13,7 +13,7 @@ import { serveHostSocket } from '../host-transport/index.ts';
 import type { ProjectFs } from '../project-model/index.ts';
 import { confirmProfile, createRepositoryWriter, previewConfirm } from '../rulebook/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
-import { makeTempDir } from '../test-kit/index.ts';
+import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
 import { makeWorld, THREE_FILES, writeFiles } from './harness.test.ts';
 import type { World, WorldOptions } from './harness.test.ts';
 import type { HostOrigin } from './index.ts';
@@ -142,6 +142,30 @@ test("tell reports the repository's profile status", async (t) => {
   assert.deepEqual(after.degraded, ['no_rules']);
   // ADR 31 decision 13: the first event was decided; its verdict does not change.
   assert.deepEqual(await send(world, 'tell', beforeEdit('event-1', dir)), first);
+});
+
+test('an id is one event per repository, whichever way the session names its directory', async (t) => {
+  const { world } = await guideWorld(t);
+  const dir = world.repo.dir;
+  const other = await createTempGitRepo({ runner: createRealRunner({ decide: allowAll }), world: { committed: { 'a.toy': 'fn a {\n}\n' } } });
+  const links = makeTempDir();
+  t.after(() => {
+    links.cleanup();
+    other.cleanup();
+  });
+  writeFiles(dir, { 'sub/d.toy': 'fn deep {\n}\n' });
+  const link = path.join(links.path, 'link');
+  fs.symlinkSync(dir, link, 'dir');
+
+  await confirmIn(dir);
+  const decided = await send(world, 'tell', beforeEdit('1', dir));
+  assert.equal(verdictOf(decided).profile.status, 'confirmed');
+  // Nobody confirmed the other repository, so the confirmed one's verdict must not answer for it.
+  assert.deepEqual(verdictOf(await send(world, 'tell', beforeEdit('1', other.dir))).profile, { status: 'unconfirmed', advising_only: true });
+
+  fs.rmSync(path.join(dir, 'okf'), { recursive: true });
+  for (const same of [path.join(dir, 'sub'), link, dir]) assert.deepEqual(await send(world, 'tell', beforeEdit('1', same)), decided, same);
+  assert.equal(verdictOf(await send(world, 'tell', beforeEdit('2', dir))).profile.status, 'unconfirmed');
 });
 
 test('tell accepts a session that works in a subdirectory of the repository', async (t) => {

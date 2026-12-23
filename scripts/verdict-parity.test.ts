@@ -18,7 +18,7 @@ import { readVersion, residentHostPaths } from '../src/bin/compose.ts';
 import { FLAGS, COMMANDS } from '../src/cli/tool-commands.ts';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { systemClock } from '../src/facts/index.ts';
-import { askRequestSchema, eventId, openLedger, tellEventSchema } from '../src/guide/index.ts';
+import { askRequestSchema, eventId, eventKey, openLedger, tellEventSchema } from '../src/guide/index.ts';
 import type { TellEvent, Verdict } from '../src/guide/index.ts';
 import { toPreToolUseResponse, toTellEvent } from '../src/hook-adapters/index.ts';
 import { PROTOCOL_VERSION, createSocketHostClient } from '../src/host-client/index.ts';
@@ -57,8 +57,8 @@ interface World {
   cliTell(event: TellEvent): Promise<Verdict>;
   /** Post a hook payload to the resident host's hook route; returns the reply body. */
   post(payload: unknown): Promise<string>;
-  /** The verdict the host's ledger holds for an event id, if it decided one. */
-  kept(id: string): Verdict | undefined;
+  /** The verdict the host's ledger holds for an event, if it decided one. */
+  kept(event: TellEvent): Verdict | undefined;
 }
 
 /** Two repositories, one of them with a confirmed environment profile, and one resident host that serves both. */
@@ -153,7 +153,7 @@ async function makeWorld(t: TestContext): Promise<World> {
       assert.equal(reply.status, 200);
       return reply.text();
     },
-    kept: (id) => decided.get(id),
+    kept: (event) => decided.get(eventKey(event, fs.realpathSync.native(event.session.worktree))),
   };
 }
 
@@ -195,13 +195,14 @@ describe('verdict parity across the three surfaces', () => {
         const asMcp = under('mcp');
         const asCli = under('cli');
         assert.equal(new Set([told.id, asMcp.id, asCli.id]).size, 3, `${fixture}: three ids`);
-        for (const event of [told, asMcp, asCli]) assert.equal(world.kept(event.id), undefined, `${fixture}: nothing is decided yet`);
+        for (const event of [told, asMcp, asCli]) assert.equal(world.kept(event), undefined, `${fixture}: nothing is decided yet`);
 
         const body = await world.post(payload);
-        const byHook = world.kept(told.id);
+        const byHook = world.kept(told);
         assert.ok(byHook !== undefined, `${fixture}: the hook call was decided`);
         assert.equal(body, toPreToolUseResponse(byHook), `${fixture}: the hook's reply is that verdict`);
         assert.deepEqual(await mcpTell(world, told), byHook, `${fixture}: atlas_tell replays the hook's verdict`);
+        assert.deepEqual(await world.cliTell(told), byHook, `${fixture}: gsd-atlas tell replays the hook's verdict`);
 
         const byMcp = await mcpTell(world, asMcp);
         const byCli = await world.cliTell(asCli);

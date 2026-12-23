@@ -17,7 +17,7 @@ import { serveResidentHost } from '../src/bin/gsd-atlas-host.ts';
 import { allowAll, createRealRunner, createRecordingRunner } from '../src/command-runner/index.ts';
 import type { RecordingRunner } from '../src/command-runner/index.ts';
 import { systemClock } from '../src/facts/index.ts';
-import { openLedger } from '../src/guide/index.ts';
+import { eventKey, openLedger } from '../src/guide/index.ts';
 import { claudeHookOutputSchema, toTellEvent } from '../src/hook-adapters/index.ts';
 import { PROTOCOL_VERSION, createSocketHostClient } from '../src/host-client/index.ts';
 import type { Envelope, HostClient, TellEvent } from '../src/host-client/index.ts';
@@ -153,7 +153,7 @@ test('a hook call and a tell over the socket reach the same verdict', async (t) 
   const ledger = await openLedger({ file: path.join(defaultStateDir(world.env, world.home), 'guide', 'ledger.db'), clock: systemClock });
   t.after(() => ledger.close());
   for (const event of events) {
-    const kept = ledger.get(event.id);
+    const kept = ledger.get(eventKey(event, fs.realpathSync.native(event.session.worktree)));
     assert.ok(kept !== undefined, `the hook's event is in the ledger: ${event.paths?.join() ?? ''}`);
     assert.deepEqual((await tell(world, event)).data, kept);
     // The same facts under an id nobody has sent are decided the same way.
