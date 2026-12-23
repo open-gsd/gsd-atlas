@@ -332,3 +332,48 @@ describe('injection: repository text reaches an agent only inside untrusted_text
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// The Guide: one tool per intent and atlas_tell, with `gsd-atlas ask` and `gsd-atlas tell` as their twins (GUIDE-01).
+
+/** A loaded machine can answer before a Reconcile ends; the two surfaces are compared only on settled answers. */
+const settled = (envelope: Envelope): boolean => envelope.degraded?.includes('reconciling') !== true;
+
+/** One Guide question asked of the CLI and of `server`, each until settled, with the two answers compared. */
+async function askGuide(fixture: FixtureRepo, server: ReturnType<FixtureRepo['mcp']>, plan: Plan): Promise<Pair> {
+  const cli = await untilSettled(
+    async () => {
+      const run = await fixture.cli(plan.cli);
+      const line = cliLine(run);
+      return { run, line, envelope: JSON.parse(line) as Envelope };
+    },
+    (answer) => settled(answer.envelope),
+    SETTLE,
+  );
+  const call = await untilSettled(() => server.callTool(plan.tool, plan.args), (answer) => settled(answer.envelope), SETTLE);
+  const text = call.result.content[0]?.text ?? '';
+  assert.equal(maskNonce(cli.line), maskNonce(text), `the CLI line and the MCP result text for ${plan.tool} ${JSON.stringify(plan.args)} differ`);
+  return { code: cli.run.code, line: cli.line, text, isError: call.result.isError, envelope: call.envelope };
+}
+
+describe('CLI and MCP parity on the Guide', () => {
+  it('atlas_how and gsd-atlas ask how print the same JSON', async () => {
+    await withFixture('ts-three-files', async (fixture) => {
+      await build(fixture);
+      const server = fixture.mcp();
+      await server.initialize();
+      const pair = await askGuide(fixture, server, {
+        cli: ['ask', 'how', '--symbol', 'parse', '--repo', fixture.dir],
+        tool: 'atlas_how',
+        args: { symbols: ['parse'], worktree: fixture.dir },
+      });
+      assert.equal(pair.code, 0);
+      assert.notEqual(pair.isError, true, pair.text);
+      assert.equal(pair.envelope.schema, 'gsd-atlas.answer/1');
+      const data = pair.envelope.data as { profile: { status: string }; result: { results: Row[] } };
+      assert.equal(data.profile.status, 'unconfirmed');
+      assert.ok(data.result.results.some((row) => row.name === 'parse' && row.path === 'a.ts'), 'the definition of parse is in the answer');
+      await server.close();
+    });
+  });
+});
