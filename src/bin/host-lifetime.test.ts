@@ -12,6 +12,7 @@ interface World {
   readonly files: readonly [string, string];
   readonly lifetime: HostLifetime;
   expired(): number;
+  tended(): number;
 }
 
 function world(t: TestContext): World {
@@ -20,12 +21,13 @@ function world(t: TestContext): World {
   for (const file of files) fs.writeFileSync(file, '');
   const clock = new FakeClock();
   let expired = 0;
-  const lifetime = watchHostLifetime({ clock, idleMs: 1_000, checkMs: 100, files, expire: () => void (expired += 1) });
+  let tended = 0;
+  const lifetime = watchHostLifetime({ clock, idleMs: 1_000, checkMs: 100, files, tend: () => void (tended += 1), expire: () => void (expired += 1) });
   t.after(() => {
     lifetime.stop();
     tmp.cleanup();
   });
-  return { clock, files, lifetime, expired: () => expired };
+  return { clock, files, lifetime, expired: () => expired, tended: () => tended };
 }
 
 describe('when the resident host ends on its own', () => {
@@ -77,6 +79,15 @@ describe('when the resident host ends on its own', () => {
     fs.renameSync(`${w.files[0]}.new`, w.files[0]);
     await w.clock.advance(100);
     assert.equal(w.expired(), 1);
+  });
+
+  it('tends the host at every look it survives, and not once it has lost a file', async (t) => {
+    const w = world(t);
+    await w.clock.advance(300);
+    assert.equal(w.tended(), 3);
+    fs.rmSync(w.files[0]);
+    await w.clock.advance(1_000);
+    assert.deepEqual([w.tended(), w.expired()], [3, 1]);
   });
 
   it('stop cancels the check', async (t) => {

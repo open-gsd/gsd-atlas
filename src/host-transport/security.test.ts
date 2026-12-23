@@ -239,6 +239,33 @@ describe('host files', { skip }, () => {
     });
   });
 
+  it('a host that starts replaces a token file that holds no token, and keeps one that does', async () => {
+    const damaged = ['', 'not a token', 'a'.repeat(63), `${'a'.repeat(64)}\n${'b'.repeat(64)}`];
+    for (const text of damaged) {
+      for (const name of ['clientToken', 'hookToken'] as const) {
+        await withPaths(async (paths) => {
+          ensureTokens(paths);
+          const other = name === 'clientToken' ? 'hookToken' : 'clientToken';
+          const kept = readToken(paths[other]);
+          fs.writeFileSync(paths[name], text, { mode: 0o644 });
+          ensureTokens(paths);
+          assert.equal(fs.readFileSync(paths[name], 'utf8') === text, true, 'a process that is not the host replaces nothing');
+
+          const server = await serveHostSocket({ paths, build: 'test', protocol: PROTOCOL_VERSION, onDrain: () => {}, handle: async () => okEnvelope('test/pong@1', {}) });
+          try {
+            assert.ok(readToken(paths[name]) !== undefined, `${name} holding ${JSON.stringify(text)}`);
+            assert.equal(mode(paths[name]), 0o600);
+            assert.ok(readToken(paths[other]) === kept);
+            assert.equal((await sayHello(paths))?.build, 'test');
+            assert.deepStrictEqual(fs.readdirSync(paths.dir).sort(), ['client.token', 'hook.token', 'host.sock'], 'no temp file is left');
+          } finally {
+            await server.close();
+          }
+        });
+      }
+    }
+  });
+
   it('a host directory that is a link is refused', async () => {
     await withPaths(async (paths) => {
       const elsewhere = path.join(path.dirname(paths.dir), 'elsewhere');

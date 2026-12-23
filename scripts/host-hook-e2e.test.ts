@@ -171,6 +171,18 @@ test('host listens on the configured hook port', async (t) => {
   assert.equal(await sayHello(world.paths), undefined);
 });
 
+test('a serving host replaces a token file that was damaged, and every surface reaches it again', async (t) => {
+  const world = await hostWorld(t);
+  const { clientToken, hookToken } = world.paths;
+  for (const file of [clientToken, hookToken]) fs.writeFileSync(file, '');
+
+  const giveUp = Date.now() + 60_000;
+  while ((readToken(clientToken) === undefined || readToken(hookToken) === undefined) && Date.now() < giveUp) await new Promise((resolve) => setTimeout(resolve, 100));
+
+  assert.notEqual(await sayHello(world.paths), undefined);
+  assert.equal((await post(world, payload(world, 'pre-tool-use-edit.json'))).status, 200);
+});
+
 test('hook port collision keeps the socket serving', async (t) => {
   const blocker = net.createServer((socket) => socket.destroy());
   await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));
