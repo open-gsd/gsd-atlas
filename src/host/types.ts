@@ -45,6 +45,10 @@ export interface UserConfig {
     /** The port the resident host serves agent hooks on. Read it with `hookPortOf`, which knows the default. */
     readonly hookPort?: number;
   };
+  readonly rules?: {
+    /** The absolute folder of the rules the person shares over their repositories (D-24). */
+    readonly sharedDir?: string;
+  };
 }
 
 /** Whether agent hooks reach this process: it serves their port, another program holds it, or it serves no hooks. */
@@ -89,6 +93,8 @@ export interface HostOptions {
   /** The user-level configuration folder; the cache fallback lives under it when `cacheRoot` is not given. */
   readonly userDir?: string;
   readonly config?: UserConfig;
+  /** The user's configuration file was ignored: the shared rules are then not known, not absent. Default false. */
+  readonly configIgnored?: boolean;
   /** The origin of a request that carries no context of its own. Default `cli`. */
   readonly origin?: HostOrigin;
   /** `--allow-build` for a request that carries no context: the user's permission list applies to `mcp` too. Default false. */
