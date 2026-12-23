@@ -50,6 +50,7 @@ export { createUseAnalyser } from './uses/analyse.ts';
 export type { AnalyseInput, Analysis, ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
 export { availabilityOver, effectiveRange, linesIn } from './node-range.ts';
 export type { Availability } from './node-range.ts';
+export { withTypeFacts } from './families/typescript.ts';
 export { isCurrentHumanVerification, parseConcept, renderConcept } from './okf/frontmatter.ts';
 export type { Concept, ConceptError } from './okf/frontmatter.ts';
 export { buildProfileConcept, PROFILE_CONCEPT_PATH, PROFILE_CONCEPT_TYPE } from './profile/concept.ts';

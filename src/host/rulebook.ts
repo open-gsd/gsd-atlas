@@ -19,7 +19,7 @@ import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { eventKey } from '../guide/index.ts';
 import type { GuideDeps, TellEvent } from '../guide/index.ts';
 import { resolveModules } from '../lang/index.ts';
-import { BUILTIN_FAMILIES, createUseAnalyser, effectiveRange, isCodeFile, judge, linesIn } from '../rulebook/index.ts';
+import { BUILTIN_FAMILIES, createUseAnalyser, effectiveRange, isCodeFile, judge, linesIn, withTypeFacts } from '../rulebook/index.ts';
 import type { ApiFacts, FactsPort, FileChange, Finding, ProfileReading, UseAnalyser } from '../rulebook/index.ts';
 import { stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
@@ -51,6 +51,8 @@ export interface ComposeRulebookOptions {
   readonly roots: HostOptions['roots'];
   /** Where the SDK catalog is. */
   readonly catalogFile: string;
+  /** The SDKs of the repository's installed compiler and type packages. Absent or null: their facts are not there. */
+  typesOf?(repo: Resolved): readonly string[] | null;
   /** Ends the sharing of a judgement. Default: the system clock. */
   readonly clock?: Pick<Clock, 'after'>;
 }
@@ -386,10 +388,10 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
 
   const factsFor = keptFacts();
 
-  /** The facts for this range, or undefined when the catalog can not be read. */
-  function factsNow(catalog: Catalog | undefined, engines: string | null): FactsPort | undefined {
+  /** The facts for this range and these SDKs, or undefined when the catalog can not be read. */
+  function factsNow(catalog: Catalog | undefined, engines: string | null, sdks: readonly string[]): FactsPort | undefined {
     try {
-      return catalog === undefined ? undefined : factsFor(catalog, engines);
+      return catalog === undefined ? undefined : withTypeFacts(factsFor(catalog, engines), catalog, sdks);
     } catch {
       return undefined;
     }
@@ -403,7 +405,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const engines = enginesOf(profile);
     const input = { lane: 'fast', enforcing: !profile.advising_only, changes, engines } as const;
     const before = faults;
-    const facts = factsNow(await catalogNow(), engines);
+    const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
     const { breaks, advice, unchecked, checked } = await judge(input, { facts, analyser: analyserNow() });
     const unsaid = unread.filter((each) => !unchecked.some((said) => said.rule_id === each.rule_id && said.reason === each.reason));
     const judged = { breaks: breaks.map(told), advice: advice.map(told), unchecked: [...unchecked, ...unsaid], checked };

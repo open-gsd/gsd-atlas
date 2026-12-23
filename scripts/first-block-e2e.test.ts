@@ -358,6 +358,8 @@ async function judgedBy(made: World, content: string, file = 'src/farewell.ts') 
 /** Every Node family left unchecked for one reason, by rule id. */
 const notChecked = (reason: string) =>
   ['atlas/api-availability', 'atlas/deprecated-api', 'atlas/experimental-api'].map((rule_id) => ({ rule_id, reason }));
+/** No world here installs a compiler, so the part of the deprecated rule that reads its declarations is left unchecked. */
+const NO_COMPILER = { rule_id: 'atlas/deprecated-api', reason: 'typescript_facts_missing' };
 
 /** How many verdicts the session ledger holds for the tool call `id`. */
 async function verdictsOf(made: World, id: string): Promise<number> {
@@ -454,7 +456,8 @@ test('content that does not parse never blocks', async (t) => {
   const unclosed = "import { frobnicate from 'node:widgets';\nexport const farewell = frobnicate(;\n";
   assert.equal((await write(made, unclosed)).permissionDecision, undefined);
   const judged = await judgedBy(made, unclosed);
-  assert.deepEqual(judged.unchecked, notChecked('parse_failed'));
+  const [availability, deprecated, experimental] = notChecked('parse_failed');
+  assert.deepEqual(judged.unchecked, [availability, deprecated, NO_COMPILER, experimental]);
   assert.deepEqual([judged.breaks, judged.advice, judged.checked], [[], [], []]);
   assert.deepEqual(made.recorder.starts, []);
 });
@@ -754,7 +757,7 @@ test('a back-ported API that every line of the range has passes', async (t) => {
   const code = `${NS}widgets.oil();\n`;
   assert.equal((await write(made, code)).permissionDecision, undefined);
   const judged = await judgedBy(made, code);
-  assert.deepEqual([judged.breaks, judged.advice, judged.unchecked], [[], [], []]);
+  assert.deepEqual([judged.breaks, judged.advice, judged.unchecked], [[], [], [NO_COMPILER]]);
   assert.deepEqual(judged.checked, ['atlas/api-availability', 'atlas/deprecated-api', 'atlas/experimental-api']);
 });
 
@@ -808,5 +811,5 @@ test('facts are read from the catalog once per range, and again after it changed
 test('a line that names an older version, or none, is not reported as lacking the API', async (t) => {
   const made = await world(t, WIDE);
   const judged = await judgedBy(made, `${NS}widgets.wax();\nwidgets.tar();\n`);
-  assert.deepEqual([judged.breaks, judged.advice, judged.unchecked], [[], [], []]);
+  assert.deepEqual([judged.breaks, judged.advice, judged.unchecked], [[], [], [NO_COMPILER]]);
 });

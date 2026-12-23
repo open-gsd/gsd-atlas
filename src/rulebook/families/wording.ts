@@ -30,6 +30,8 @@ export const WORDING = {
   deprecatedFact: '{subject} is deprecated in Node {version}.',
   legacyFact: '{subject} is marked Legacy in Node {version}.',
   noteFact: 'The note on it reads: {note}',
+  notMarked: 'Use an API that is not marked as deprecated.',
+  markedFact: '{api} is marked deprecated in the installed declarations of version {version}.',
 } as const;
 
 /** `template` with each `{name}` it holds replaced once. A value is never read for slots of its own. */
@@ -53,7 +55,7 @@ export const BUILTIN_FAMILIES: readonly BuiltinFamily[] = [
   },
   {
     id: 'atlas/deprecated-api',
-    title: 'No deprecated Node API that has a replacement',
+    title: 'No deprecated API that has a replacement',
     platforms: ['node'],
     approved_way: { text: WORDING.replacement },
     class: 'exact_fact',

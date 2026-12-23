@@ -16,6 +16,7 @@ import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
+import type { ProfileReading } from '../rulebook/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { createFactsKeeper, FACTS_RECHECK_MS, NODE_DATA_PROVIDER } from './facts.ts';
 import type { FactsKeeper, FactsKeeperOptions } from './facts.ts';
@@ -520,6 +521,119 @@ test('a host that does not stay sets no recheck', async (t) => {
   await clock.advance(FACTS_RECHECK_MS * 2);
   await aMoment();
   assert.deepEqual(site.urls, []);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The TypeScript facts of what a repository installed (plan 05-23). The compiler and the type package are invented.
+
+/** A repository folder with an invented compiler and one type package in `node_modules`. */
+function installedProject(t: TestContext) {
+  const tmp = makeTempDir();
+  t.after(() => tmp.cleanup());
+  const write = (file: string, text: string): void => {
+    fs.mkdirSync(path.dirname(path.join(tmp.path, file)), { recursive: true });
+    fs.writeFileSync(path.join(tmp.path, file), text);
+  };
+  const widgets = (version: string): void => {
+    write('node_modules/@types/widgets/package.json', JSON.stringify({ name: '@types/widgets', version }));
+    write('node_modules/@types/widgets/index.d.ts', '/** @deprecated */\nexport function spin(): void;\n');
+  };
+  write('node_modules/typescript/package.json', JSON.stringify({ name: 'typescript', version: '6.0.9' }));
+  write('node_modules/typescript/lib/lib.es5.d.ts', 'declare function frobText(text: string): string;\n');
+  widgets('1.2.3');
+  return { repo: { worktree: tmp.path }, widgets };
+}
+
+const CONFIRMED = {
+  status: 'confirmed',
+  advising_only: false,
+  profile: { 'language-levels': { typescript: { declared: null, installed: '6.0.9', target: null, lib: ['ES5'] } } },
+} as unknown as ProfileReading;
+
+const UNCONFIRMED: ProfileReading = { status: 'unconfirmed', advising_only: true, reason: 'no_concept' };
+
+/** The versions in SDK ids, without the hash of their content. */
+const versions = (ids: readonly string[] | null): readonly string[] => (ids ?? []).map((id) => id.replace(/~.*$/, ''));
+
+test('an upgraded package brings its own facts', async (t) => {
+  const made = kept(t);
+  const { repo, widgets } = installedProject(t);
+  const keeper = made.keeper();
+  assert.equal(keeper.typesOf(repo), null);
+  keeper.wantTypes(repo, CONFIRMED);
+  await until(() => keeper.typesOf(repo) !== null, 'the facts of the installed versions');
+  assert.deepEqual(versions(keeper.typesOf(repo)), ['typescript:6.0.9', 'types/widgets:1.2.3']);
+
+  widgets('2.0.0');
+  keeper.wantTypes(repo, CONFIRMED);
+  // The facts of the old version are gone at once, before the new ones are built.
+  assert.equal(keeper.typesOf(repo), null);
+  await until(() => keeper.typesOf(repo) !== null, 'the facts of the new version');
+  assert.deepEqual(versions(keeper.typesOf(repo)), ['typescript:6.0.9', 'types/widgets:2.0.0']);
+});
+
+test('the TypeScript facts need no download, so the off switch does not stop them', async (t) => {
+  const made = kept(t);
+  const { repo } = installedProject(t);
+  const keeper = made.keeper({ disabled: true, fetch: undefined });
+  keeper.wantTypes(repo, CONFIRMED);
+  await until(() => keeper.typesOf(repo) !== null, 'the facts of the installed versions');
+  assert.equal(keeper.typesOf(repo)?.length, 2);
+  assert.deepEqual(made.site.urls, []);
+});
+
+test('an unconfirmed profile and a closed keeper have no TypeScript facts', async (t) => {
+  const made = kept(t);
+  const { repo } = installedProject(t);
+  const keeper = made.keeper();
+  keeper.wantTypes(repo, UNCONFIRMED);
+  const closed = made.keeper();
+  await closed.close();
+  closed.wantTypes(repo, CONFIRMED);
+  await aMoment();
+  assert.deepEqual([keeper.typesOf(repo), closed.typesOf(repo)], [null, null]);
+});
+
+test('after a refresh the next want builds the TypeScript facts again', async (t) => {
+  const made = kept(t);
+  const { repo } = installedProject(t);
+  const keeper = made.keeper();
+  keeper.wantTypes(repo, CONFIRMED);
+  await until(() => keeper.typesOf(repo) !== null, 'the facts of the installed versions');
+  fs.writeFileSync(made.file, 'no database at all');
+  await keeper.refresh();
+  assert.equal(keeper.typesOf(repo), null);
+  keeper.wantTypes(repo, CONFIRMED);
+  await until(() => keeper.typesOf(repo) !== null, 'the facts in the new catalog');
+  assert.equal((await made.read((catalog) => catalog.sdks('typescript'))).length, 1);
+});
+
+test('a write that uses a deprecated name of the installed library is sent back', async (t) => {
+  const { world } = await served(t);
+  const installed = {
+    'tsconfig.json': '{ "compilerOptions": { "lib": ["ES5"] } }\n',
+    'node_modules/typescript/package.json': JSON.stringify({ name: 'typescript', version: '6.0.9' }),
+    'node_modules/typescript/lib/lib.es5.d.ts':
+      '/** @deprecated Use frobOther */\ndeclare function frobText(text: string): string;\ndeclare function frobOther(text: string): string;\n',
+  };
+  for (const [file, text] of Object.entries(installed)) {
+    fs.mkdirSync(path.dirname(path.join(world.repo.dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(world.repo.dir, file), text);
+  }
+  await confirmedBefore(world);
+  assert.equal((await send(world.host, 'rules_refresh', { repo: world.repo.dir })).ok, true);
+
+  // The first write starts the build and is not held up by it, so a later one is the one that is judged.
+  let reply: Envelope | undefined;
+  for (let call = 1; call <= 500; call += 1) {
+    const event = { ...writeEvent(world.repo.dir), id: `write-${String(call)}`, proposed_content: "export const greeting = frobText('x');\n" };
+    reply = await send(world.host, 'tell', event, 'hook');
+    if (verdictOf(reply).kind === 'redirect') break;
+    await delay(10);
+  }
+  assert.ok(reply !== undefined);
+  assert.equal(verdictOf(reply).kind, 'redirect', JSON.stringify(reply.data));
+  assert.match(JSON.stringify(reply.data), /Use lib#frobOther instead\./);
 });
 
 // ---------------------------------------------------------------------------------------------
