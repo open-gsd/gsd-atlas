@@ -19,7 +19,7 @@ import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { eventKey } from '../guide/index.ts';
 import type { GuideDeps, TellEvent } from '../guide/index.ts';
 import { resolveModules } from '../lang/index.ts';
-import { BUILTIN_FAMILIES, createUseAnalyser, judge, linesIn } from '../rulebook/index.ts';
+import { BUILTIN_FAMILIES, createUseAnalyser, isCodeFile, judge, linesIn } from '../rulebook/index.ts';
 import type { ApiFacts, FactsPort, FileChange, Finding, ProfileReading, UseAnalyser } from '../rulebook/index.ts';
 import { stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
@@ -59,16 +59,17 @@ export interface ComposeRulebookOptions {
 const NO_REPOSITORY = '.diagnostics-no-repository';
 
 /** A finding in the Guide's words. The Guide counts redirects on `target`, and an escalation gives `allow`. */
-const told = ({ rule, approved_way, facts, path: target, key, allow }: Finding): Judged['breaks'][number] => ({
+const told = ({ rule, approved_way, facts, path: target, key, allow, draft }: Finding): Judged['breaks'][number] => ({
   rule,
   approved_way,
   facts,
   target,
   key,
   allow,
+  ...(draft === undefined ? {} : { draft }),
 });
 
-/** What is said of a file too large to read: every built-in rule that reads a file's text could not be checked. */
+/** What is said of a code file too large to read: every built-in rule that reads a file's text could not be checked. */
 const TOO_LARGE = BUILTIN_FAMILIES.filter((family) => family.platforms.includes('node'))
   .map((family) => ({ rule_id: family.id, reason: 'file_too_large' as const }))
   .sort((a, b) => (a.rule_id < b.rule_id ? -1 : 1));
@@ -229,7 +230,7 @@ async function changesOf(repo: Resolved, event: TellEvent): Promise<{ readonly c
     const current = await fs.readText(file);
     if (current.kind === 'ok') return { path: file, before: current.text, after: current.text };
     if (current.kind === 'missing') return { path: file, before: null, after: null };
-    tooLarge ||= current.kind === 'too_large';
+    tooLarge ||= current.kind === 'too_large' && isCodeFile(file);
     return undefined;
   }
 
@@ -244,9 +245,15 @@ async function changesOf(repo: Resolved, event: TellEvent): Promise<{ readonly c
       files.delete(file);
       continue;
     }
-    // What a moved file holds goes with it, so the new path is compared with the old text and a move adds no use (D-02).
-    if (applied.moved_from !== undefined) files.set(file, { path: file, before: held.before, after: null });
-    files.set(applied.path, { path: applied.path, before: held.before, after: applied.after });
+    if (applied.moved_from === undefined) {
+      files.set(applied.path, { path: applied.path, before: held.before, after: applied.after });
+      continue;
+    }
+    // A moved file is gone from its old path. The judge counts over the whole call, so what it held is counted there and a
+    // move adds no use (D-02).
+    const there = files.get(applied.path) ?? (await standing(applied.path));
+    files.set(file, { path: file, before: held.before, after: null });
+    files.set(applied.path, { path: applied.path, before: there?.before ?? null, after: applied.after });
   }
   return { changes: [...files.values()], tooLarge };
 }
