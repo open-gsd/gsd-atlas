@@ -13,6 +13,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { residentHostPaths } from '../src/bin/compose.ts';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
@@ -101,8 +102,8 @@ interface World {
   build(): Promise<void>;
   /** `gsd-atlas status --json`: the reply's guide part. */
   guide(): Promise<Guide>;
-  /** What Claude Code's `http` PreToolUse hook sends, to the hook port with the hook token. */
-  editHook(): Promise<number>;
+  /** What Claude Code's `http` PreToolUse hook sends, to the hook port with the hook token. `signal` gives the call up. */
+  editHook(signal?: AbortSignal): Promise<number>;
   /** The pid of the host that serves now, if any. */
   host(): Promise<number | undefined>;
 }
@@ -175,11 +176,12 @@ async function makeWorld(t: TestContext): Promise<World> {
       assert.ok(guide !== undefined, `status carries the guide part: ${ran.stdout}${ran.stderr}`);
       return guide;
     },
-    async editHook() {
+    async editHook(signal) {
       const reply = await fetch(`http://127.0.0.1:${String(port)}/hooks/claude-code/pre-tool-use`, {
         method: 'POST',
         headers: { authorization: `Bearer ${readToken(paths.hookToken) ?? ''}`, 'content-type': 'application/json' },
         body: payload('pre-tool-use-edit.json'),
+        ...(signal === undefined ? {} : { signal }),
       });
       await reply.arrayBuffer();
       return reply.status;
@@ -292,6 +294,43 @@ test('status shows the outage that waits after a kill, takes nothing, and the ne
   const line = `gsd-atlas: outages: none told to a session by this host; the last one told was host_died at ${String(told.last_at)}, no host from ${String(told.since)}\n`;
   assert.ok(text.stderr.includes(line), text.stderr);
   await world.host();
+});
+
+test('an edit hook that a paused host never answered shows in status and in the next session', { skip: SKIP }, async (t) => {
+  const world = await makeWorld(t);
+  await world.sessionStart();
+  await world.build();
+  assert.equal(await world.editHook(), 200);
+  const pid = await world.host();
+  assert.ok(pid !== undefined, 'the host this test launched is serving');
+  assert.equal((await world.guide()).host.pid, pid, 'status names the same process');
+  assert.equal(outageLog(world), '', 'an answered call records nothing');
+
+  // A hung host, as Claude Code meets it: the call is sent, the hook's time bound passes, and the edit goes ahead.
+  try {
+    process.kill(pid, 'SIGSTOP');
+    await assert.rejects(world.editHook(AbortSignal.timeout(300)), { name: 'TimeoutError' });
+  } finally {
+    // Before the cleanup ends the host, and also when the test fails: a paused process would be left behind.
+    process.kill(pid, 'SIGCONT');
+  }
+
+  let waiting = (await world.guide()).outages;
+  for (const deadline = Date.now() + 10_000; waiting.pending.count === 0 && Date.now() < deadline; ) {
+    await sleep(100);
+    waiting = (await world.guide()).outages;
+  }
+  assert.partialDeepStrictEqual(waiting, { count: 0, pending: { count: 1, last_reason: 'timeout' } });
+  // One line, which holds nothing of what the call sent.
+  const [line, ...more] = outageLog(world).trimEnd().split('\n');
+  assert.deepEqual(more, []);
+  const recorded = JSON.parse(line ?? '') as Record<string, unknown>;
+  assert.deepEqual([Object.keys(recorded), recorded['surface'], recorded['reason']], [['at', 'surface', 'reason'], 'hook', 'timeout']);
+
+  assert.match(await world.sessionStart(), /Atlas was unreachable 1 time \(last: timeout, /);
+  const told = await world.guide();
+  assert.equal(told.host.pid, pid, 'the host that hung is the one that says so');
+  assert.partialDeepStrictEqual(told.outages, { count: 1, last_reason: 'timeout', pending: { count: 0 } });
 });
 
 test('status on a repository with no index says not_indexed and still shows the host and the outages, and takes nothing from the next session', { skip: SKIP }, async (t) => {

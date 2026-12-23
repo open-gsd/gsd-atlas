@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { describe, it } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { within } from '../../scripts/test-helpers/child-lines.ts';
 import { createClaudeCodeHookHandler } from '../hook-adapters/index.ts';
 import type { HostClient, Request } from '../host-client/index.ts';
@@ -222,6 +223,162 @@ describe('hook route: who and what it refuses', () => {
       },
       { timeouts: { headersMs: 200, requestMs: 400 } },
     );
+  });
+});
+
+/**
+ * One call on its own connection, for a test to give up: resolved once the route has it, which the `100 Continue` it
+ * asks for shows. A `declared` length above what is sent leaves the call in the middle of its body.
+ */
+function begin(port: number, token: string, { path = PATH, sent = '{}', declared = Buffer.byteLength(sent) } = {}): Promise<net.Socket> {
+  const head = `POST ${path} HTTP/1.1\r\nHost: 127.0.0.1:${String(port)}\r\nAuthorization: Bearer ${token}\r\nExpect: 100-continue\r\nContent-Length: ${String(declared)}\r\n\r\n`;
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, '127.0.0.1', () => socket.write(`${head}${sent}`));
+    socket.on('error', reject);
+    socket.once('data', () => resolve(socket));
+  });
+}
+
+const MID_BODY = { sent: '{"a"', declared: 100 } as const;
+
+/** Wait until `done`, for at most three seconds. The assertion after it says what was missing. */
+async function until(done: () => boolean): Promise<void> {
+  for (let tries = 0; tries < 150 && !done(); tries += 1) await sleep(20);
+}
+
+describe('hook route: a call its caller gave up', () => {
+  it('a caller that gives up while the handler works is reported, once for each such call', async () => {
+    let arrived = 0;
+    let unanswered = 0;
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const handle = async (): Promise<{ status: number; body: string }> => {
+      arrived += 1;
+      await gate;
+      return { status: 200, body: '{}' };
+    };
+    await withRoute(
+      handle,
+      async ({ port, token, route }) => {
+        const counted: number[] = [];
+        for (const call of [1, 2]) {
+          const socket = await begin(port, token);
+          await until(() => arrived === call);
+          socket.destroy();
+          await until(() => unanswered === call);
+          counted.push(unanswered);
+        }
+        release();
+        await within(3_000, 'close', route.close());
+        assert.deepEqual([...counted, unanswered], [1, 2, 2]);
+      },
+      { onUnanswered: () => (unanswered += 1) },
+    );
+  });
+
+  it('a caller that gives up in the middle of its body is reported once', async () => {
+    let unanswered = 0;
+    await withRecorder(
+      async ({ port, token, route }, calls) => {
+        (await begin(port, token, MID_BODY)).destroy();
+        await until(() => unanswered > 0);
+        await within(3_000, 'close', route.close());
+        assert.equal(unanswered, 1);
+        assert.equal(calls.length, 0);
+      },
+      { onUnanswered: () => (unanswered += 1) },
+    );
+  });
+
+  it('an answered call, a refused one and a given-up one with a wrong token or path are not reported', async () => {
+    let unanswered = 0;
+    await withRecorder(
+      async ({ port, token, route }, calls) => {
+        assert.equal((await post(port, { token })).status, 200);
+        assert.equal((await post(port, { token: 'a'.repeat(64) })).status, 401);
+        assert.equal((await post(port, { token, headers: { origin: 'null' } })).status, 403);
+        assert.equal((await post(port, { token, path: '/nowhere' })).status, 404);
+        assert.equal((await post(port, { token, body: 'x'.repeat(HOOK_MAX_BODY_BYTES + 1) })).status, 413);
+        (await begin(port, 'a'.repeat(64), MID_BODY)).destroy();
+        (await begin(port, token, { ...MID_BODY, path: '/nowhere' })).destroy();
+        // The route has to see these two go before it closes, or closing would be why nothing was reported.
+        await sleep(200);
+        await within(3_000, 'close', route.close());
+        assert.equal(unanswered, 0);
+        assert.equal(calls.length, 1);
+      },
+      { onUnanswered: () => (unanswered += 1) },
+    );
+  });
+
+  it('a call that close() ends is not reported; the same call cut off while the route serves is', async () => {
+    let unanswered = 0;
+    const extra: Partial<ServeHookRouteOptions> = { timeouts: { headersMs: 200, requestMs: 400 }, onUnanswered: () => (unanswered += 1) };
+    const stalled = async (port: number, token: string): Promise<{ ended: Promise<void> }> => {
+      const socket = await begin(port, token, MID_BODY);
+      return { ended: new Promise<void>((resolve) => socket.on('close', () => resolve())) };
+    };
+    await withRecorder(async ({ port, token }) => {
+      await within(3_000, 'the stalled call to be cut off', (await stalled(port, token)).ended);
+      await until(() => unanswered > 0);
+      assert.equal(unanswered, 1);
+    }, extra);
+    await withRecorder(async ({ port, token, route }) => {
+      const { ended } = await stalled(port, token);
+      await within(3_000, 'close', route.close());
+      await within(3_000, 'the connection to end', ended);
+      assert.equal(unanswered, 1);
+    }, extra);
+  });
+});
+
+/** `post` for a client that asks to keep its connection: what each answer says of it, and whether one was reused. */
+function postKept(agent: http.Agent, port: number, { path = PATH, token, headers = {}, body = '{}' }: Post): Promise<[number, string | undefined, boolean]> {
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      { host: '127.0.0.1', port, path, method: 'POST', agent, headers: { authorization: `Bearer ${token ?? ''}`, ...headers } },
+      (response) => {
+        response.resume();
+        response.on('end', () => resolve([response.statusCode ?? 0, response.headers.connection, request.reusedSocket]));
+        response.on('error', reject);
+      },
+    );
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
+describe('hook route: its connections', () => {
+  it('keeps none open: every answer says connection: close, and each call arrives on a new connection', async () => {
+    const handle = async (_surface: string, _event: string, body: string): Promise<{ status: number; body: string }> => {
+      if (body === 'fail') throw new Error('the handler failed');
+      return { status: 200, body: '{}' };
+    };
+    await withRoute(handle, async ({ port, token }) => {
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+      try {
+        const answers: [number, string | undefined, boolean][] = [];
+        for (const call of [
+          { token },
+          { token: 'a'.repeat(64) },
+          { token, headers: { origin: 'null' } },
+          { token, path: '/nowhere' },
+          { token, body: 'x'.repeat(HOOK_MAX_BODY_BYTES + 1) },
+          { token, body: 'fail' },
+          { token },
+        ]) {
+          answers.push(await postKept(agent, port, call));
+        }
+        assert.deepEqual(
+          answers,
+          [200, 401, 403, 404, 413, 500, 200].map((status) => [status, 'close', false]),
+        );
+      } finally {
+        agent.destroy();
+      }
+    });
   });
 });
 

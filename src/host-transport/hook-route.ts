@@ -26,6 +26,11 @@ export interface ServeHookRouteOptions {
   readonly timeouts?: { readonly headersMs: number; readonly requestMs: number };
   /** Called for each call refused for its token. The hook host shows the agent nothing of it, so `status` has to. */
   readonly onRefused?: (why: 'token_rejected' | 'token_unreadable') => void;
+  /**
+   * Called for each call with an accepted token and path whose connection closed before its answer was sent, unless the
+   * route is closing: the caller gave up, or was cut off, and the agent's action went on unchecked.
+   */
+  readonly onUnanswered?: () => void;
 }
 
 export type HookRoute =
@@ -40,8 +45,13 @@ export type HookRoute =
 /** `<surface>/<event>`, after the prefix. */
 const ROUTE = /^([a-z0-9-]+)\/([a-z0-9-]+)$/;
 
+/**
+ * No connection is kept open after an answer. When the host has been blocked for longer than Node's keep-alive timeout,
+ * that timer closes a left-open connection before the call waiting on it is read, so the call is never seen and never
+ * recorded as unanswered. On loopback, a new connection for each call costs next to nothing.
+ */
 function send(response: http.ServerResponse, status: number, body = ''): void {
-  const headers: http.OutgoingHttpHeaders = { 'content-length': Buffer.byteLength(body) };
+  const headers: http.OutgoingHttpHeaders = { 'content-length': Buffer.byteLength(body), connection: 'close' };
   if (body !== '') headers['content-type'] = 'application/json';
   response.writeHead(status, headers);
   response.end(body);
@@ -119,8 +129,11 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
     send(response, status);
   }
 
-  /** The checks run in this order: declared body size, Host, Origin, token, path, body size as read. */
-  async function route(incoming: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
+  /**
+   * The checks run in this order: declared body size, Host, Origin, token, path, body size as read. `accept` is called
+   * once the token and the path have passed, before the body is read.
+   */
+  async function route(incoming: http.IncomingMessage, response: http.ServerResponse, accept: () => void): Promise<void> {
     if (Number(incoming.headers['content-length'] ?? 0) > HOOK_MAX_BODY_BYTES) return refuse(incoming, response, 413);
     const { host, origin } = incoming.headers;
     // Another name for this address is what DNS rebinding looks like, and only a browser sends an Origin.
@@ -130,6 +143,7 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
     const url = incoming.url ?? '';
     const match = incoming.method === 'POST' && url.startsWith(HOOK_ROUTE_PREFIX) ? ROUTE.exec(url.slice(HOOK_ROUTE_PREFIX.length)) : null;
     if (match === null) return refuse(incoming, response, 404);
+    accept();
     const body = await readBody(incoming, HOOK_MAX_BODY_BYTES, requestMs);
     if (body === undefined) return send(response, 413);
     const reply = await handle(match[1] ?? '', match[2] ?? '', body);
@@ -139,8 +153,17 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
   const server = http.createServer(
     { headersTimeout: headersMs, requestTimeout: requestMs, connectionsCheckingInterval: Math.min(1_000, requestMs) },
     (incoming, response) => {
-      const answered = new Promise<void>((resolve) => response.on('close', () => resolve()));
-      const work = route(incoming, response).catch(() => {
+      let accepted = false;
+      const answered = new Promise<void>((resolve) =>
+        response.on('close', () => {
+          resolve();
+          // A closing route ends connections itself, so what ends then says nothing about the caller.
+          if (accepted && closed === undefined && !response.writableFinished) options.onUnanswered?.();
+        }),
+      );
+      const work = route(incoming, response, () => {
+        accepted = true;
+      }).catch(() => {
         // The cause is not sent back: it can name local paths.
         if (response.headersSent || incoming.socket.destroyed) response.destroy();
         else send(response, 500);
