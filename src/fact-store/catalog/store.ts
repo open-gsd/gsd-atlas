@@ -242,6 +242,7 @@ function sdkTables(db: Db) {
     removeSdk: (sdkId) => db.transaction(() => drop(sdkId)),
     sdks,
     symbol: (sdkId, key) => atOneMoment(db, () => readSymbol(sdkId, key)),
+    symbolCount: (_sdkId) => 0,
     symbolAcross: (platform, key) => atOneMoment(db, () => sdks(platform).map((sdk) => ({ sdk, symbol: readSymbol(sdk.id, key) }))),
     modules: (platform) => moduleKeys.all(platform).map((row) => String(row.key).replace(/^node:/, '')),
   } satisfies Partial<Catalog>;
