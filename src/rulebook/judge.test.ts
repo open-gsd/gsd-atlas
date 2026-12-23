@@ -278,6 +278,8 @@ const held = (file: string, before: string | null, after: string | null): FileCh
 const UNCHECKED = (reason: string, ...rules: string[]) => rules.map((rule) => ({ rule_id: `atlas/${rule}`, reason }));
 const EVERY = ['api-availability', 'deprecated-api', 'experimental-api'];
 const ALL_CHECKED = EVERY.map((rule) => `atlas/${rule}`);
+/** What a judgement says of exceptions and lowered rules when there are none. */
+const UNTOUCHED = { allowed: [], review: [], ended: [], refused: [] };
 
 test('a moved file brings no new break', async () => {
   const moved = await judged(EXPERIMENTAL, [held('src/a.ts', USES, null), held('src/b.ts', null, USES)]);
@@ -320,7 +322,7 @@ test('an unconfirmed profile turns breaks into advice', async () => {
 });
 
 test('without facts every family is unchecked and nothing is a break', async () => {
-  const none = { breaks: [], advice: [], checked: [] };
+  const none = { breaks: [], advice: [], checked: [], ...UNTOUCHED };
   assert.deepEqual(await judged({}, [added(USES)], { facts: factsOf(EXPERIMENTAL, { ready: [] }) }), {
     ...none,
     unchecked: UNCHECKED('sdk_facts_missing', ...EVERY),
@@ -352,7 +354,7 @@ test('a file that cannot be read is named for each rule, and the others are stil
 });
 
 test('a file that no rule is about, and a deleted one, make no rule apply', async () => {
-  const none = { breaks: [], advice: [], unchecked: [], checked: [] };
+  const none = { breaks: [], advice: [], unchecked: [], checked: [], ...UNTOUCHED };
   const changes = [held('README.md', null, USES), held('src/gone.ts', USES, null), held('notes', 'a', 'b')];
   for (const facts of [factsOf(EXPERIMENTAL), factsOf({}, { ready: [] }), undefined]) {
     assert.deepEqual(await judged(EXPERIMENTAL, changes, { facts }), none);

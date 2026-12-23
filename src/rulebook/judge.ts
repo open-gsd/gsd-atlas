@@ -16,8 +16,8 @@ import type { ActiveRule, AuthoredDecision } from './authored.ts';
 import { FAMILIES } from './families/index.ts';
 import type { Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
 import { BUILTIN_FAMILIES } from './families/wording.ts';
-import { emptyRuleSet } from './precedence.ts';
-import type { RuleSet } from './precedence.ts';
+import { applyPrecedence, emptyRuleSet } from './precedence.ts';
+import type { Precedence, RuleSet } from './precedence.ts';
 import type { ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
 
 export const RULE_IDS = [
@@ -84,9 +84,8 @@ export interface Unchecked {
   readonly reason: UncheckedReason;
 }
 
-export interface Judgement {
-  readonly breaks: readonly Finding[];
-  readonly advice: readonly Finding[];
+/** The findings as the exceptions and lowered rules leave them, what they did, and what was and was not decided. */
+export interface Judgement extends Precedence {
   readonly unchecked: readonly Unchecked[];
   /** The ids of the rules that were decided, for at least one file. */
   readonly checked: readonly string[];
@@ -137,7 +136,6 @@ export function exceptionFileName(rule: string, key: string): string {
 
 /** Code unit order, which no locale changes. */
 const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-const findingOrder = (a: Finding, b: Finding): number => order(a.path, b.path) || order(a.rule.id, b.rule.id) || order(a.key, b.key);
 
 type Found = Exclude<Decision, 'pass'>;
 
@@ -256,7 +254,7 @@ function findingsOf(files: readonly Counted[], enforcing: boolean): Pick<Judgeme
       else breaks.push({ ...finding, draft: `${DRAFTS}/${exceptionFileName(id, key)}.md` });
     }
   }
-  return { breaks: breaks.sort(findingOrder), advice: advice.sort(findingOrder) };
+  return { breaks, advice };
 }
 
 /** One attempt at a judgement, with these facts. It throws only when the facts do. */
@@ -268,7 +266,7 @@ async function judgeWith(input: JudgeInput, analyser: JudgeDeps['analyser'], fac
   };
   const checked = new Set<string>();
   const judgement = (found: Pick<Judgement, 'breaks' | 'advice'> = { breaks: [], advice: [] }): Judgement => ({
-    ...found,
+    ...applyPrecedence(found, rules, input.today),
     unchecked: [...unchecked.values()].sort((a, b) => order(a.rule_id, b.rule_id) || order(a.reason, b.reason)),
     checked: [...checked].sort(order),
   });
