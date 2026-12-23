@@ -53,6 +53,8 @@ export const FLAGS = {
   include: { type: 'string' },
   'confirm-raw': { type: 'boolean' },
   clear: { type: 'boolean' },
+  json: { type: 'boolean' },
+  set: { type: 'string', multiple: true },
 } as const;
 
 export type FlagName = keyof typeof FLAGS;
@@ -99,10 +101,10 @@ export const BUG_MODES = ['hashed', 'redacted', 'raw'] as const;
 export const HISTORY_TOOLS = ['find', 'refs', 'context', 'impact'] as const;
 
 export interface Command {
-  /** What the user types; `lang list` and `lang test` have two words. */
+  /** What the user types; `lang list`, `lang test` and `profile confirm` have two words. */
   readonly name: string;
-  /** `tool`: an MCP tool's twin. `index`: a Host request with no MCP tool. `history`: a code tool as of a commit. `lang`, `init`, `allow` and `diagnostics` have their own handlers. */
-  readonly kind: 'tool' | 'index' | 'history' | 'lang' | 'init' | 'allow' | 'diagnostics' | 'bug';
+  /** `tool`: an MCP tool's twin. `index`: a Host request with no MCP tool. `history`: a code tool as of a commit. `lang`, `init`, `allow`, `diagnostics`, `bug` and `profile` have their own handlers. */
+  readonly kind: 'tool' | 'index' | 'history' | 'lang' | 'init' | 'allow' | 'diagnostics' | 'bug' | 'profile';
   /** The MCP tool whose schema and request builder this command shares. */
   readonly tool?: ToolName;
   /** The Host request kind an `index` command sends. */
@@ -240,6 +242,24 @@ export const COMMANDS: readonly Command[] = [
       'gsd-atlas bug [--what <text>] [--expected <text>] [--steps <text>] [--feature <name>] [--rating up|meh|down] [--answer <id>] [--include problem,versions,health,recorder,failing] [--mode hashed|redacted|raw] [--confirm-raw] [--clear] [--repo <dir>] [--cwd <dir>]   (make a LOCAL bundle for a bug report: at a terminal it asks about each data type, which all start denied; names and paths are hashed unless --mode says otherwise; it shows exactly what it writes and never uploads; --clear empties the flight recorder)',
   },
   {
+    name: 'profile',
+    kind: 'profile',
+    request: 'profile_preview',
+    positional: 'none',
+    flags: [...SELECTION, 'json'],
+    usage:
+      'gsd-atlas profile [--json] [--repo <dir>] [--cwd <dir>]   (the environment profile Atlas proposes for this repository, with the evidence for each field, the conflicts and the status; writes nothing)',
+  },
+  {
+    name: 'profile confirm',
+    kind: 'profile',
+    request: 'profile_confirm',
+    positional: 'none',
+    flags: [...SELECTION, 'set'],
+    usage:
+      'gsd-atlas profile confirm [--set <field>=<value> ...] [--repo <dir>] [--cwd <dir>]   (for a person at a terminal, an agent cannot confirm a profile: shows what would be written, asks for your id, then writes okf/atlas/environment-profile.md, which is reviewed in a pull request; fields: node_floor, ts_target, ts_lib, rule_packs)',
+  },
+  {
     name: 'lang list',
     kind: 'lang',
     positional: 'none',
@@ -259,7 +279,7 @@ export const COMMANDS: readonly Command[] = [
 export function resolveCommand(positionals: readonly string[]): { readonly command: Command; readonly rest: readonly string[] } | undefined {
   const [first, second] = positionals;
   if (first === undefined) return undefined;
-  const words = first === 'lang' ? 2 : 1;
+  const words = first === 'lang' || (first === 'profile' && second === 'confirm') ? 2 : 1;
   const name = words === 2 ? `${first} ${second ?? ''}` : first;
   const command = COMMANDS.find((candidate) => candidate.name === name);
   return command === undefined ? undefined : { command, rest: positionals.slice(words) };

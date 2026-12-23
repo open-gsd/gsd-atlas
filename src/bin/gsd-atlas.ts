@@ -54,6 +54,8 @@ process.exitCode = await runCliMain({
   cwd,
   // `allow` needs a person: both standard input (the answer) and standard error (the preview and the question) must be a terminal.
   isTTY: process.stdin.isTTY === true && process.stderr.isTTY === true,
+  // `profile confirm` also needs standard output to be one.
+  stdoutIsTTY: process.stdout.isTTY === true,
   prompt: askOnTerminal,
   init: {
     home: os.homedir(),
