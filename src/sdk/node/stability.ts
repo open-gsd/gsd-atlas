@@ -1,5 +1,5 @@
 /**
- * The stability of one API over the documents of several Node lines (SDK-01; ADR 33, Proposed). A level is the API's own,
+ * The stability of one API over the documents of several Node lines (SDK-01; plan 05-10). A level is the API's own,
  * its class's or its page's. A page's level is the weakest of the three: a generator can lift one member's marker to its
  * page, so it counts only when the lowest and the newest line of the range agree on it. Anything else is unknown, and an
  * unknown level never blocks.
