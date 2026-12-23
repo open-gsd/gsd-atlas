@@ -13,7 +13,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 ### Foundation (FOUND)
 
 - [ ] **FOUND-01**: CI and the repository's required checks no longer run the retired registered evaluation: `scripts/eval/verify-prereg.ts`, the `gates` job (corpus build, size, freshness and precise-tier gates) and the strict gates in `nightly.yml` are gone from every workflow, and no workflow fetches an evaluation corpus. Whether the gate scripts are deleted or archived is the team's choice. [PRD 11, 13; Pitfall 19]
-- [ ] **FOUND-02**: On a developer's machine one resident Atlas host per user serves every repository over a local socket, with a token file and lock election, so a second start joins the running host instead of starting another. [ADR 16 amendment; ADR 31]
+- [x] **FOUND-02**: On a developer's machine one resident Atlas host per user serves every repository over a local socket, with a token file and lock election, so a second start joins the running host instead of starting another. [ADR 16 amendment; ADR 31]
 - [ ] **FOUND-03**: The resident host exposes an HTTP route for hooks, so a Claude Code `http` hook reaches the Guide without starting a Node process per call. [ADR 31 d12; Pitfall 24]
 - [ ] **FOUND-04**: `gsd-atlas-mcp` over stdio forwards to the resident host (starting it when absent) and keeps working across a host restart between two tool calls. [ADR 16, 39 d2]
 - [ ] **FOUND-05**: The Command Runner offers a long-lived `start(spec)` beside `run(spec)` (stdio handles, stop, the same approval and environment filtering), and lint still enforces that no child process starts anywhere else. [ADR 4 and its amendment; SUMMARY cross-cutting 1]
@@ -279,7 +279,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | FOUND-01 | Phase 4 | Pending |
-| FOUND-02 | Phase 4 | Pending |
+| FOUND-02 | Phase 4 | Complete |
 | FOUND-03 | Phase 4 | Pending |
 | FOUND-04 | Phase 4 | Pending |
 | FOUND-05 | Phase 6 | Pending |
