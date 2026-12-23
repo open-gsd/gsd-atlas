@@ -342,4 +342,10 @@ export interface SourceTreeWorld {
    * through the index, so it needs no file-system privileges.
    */
   readonly modes?: Readonly<Record<string, 'symlink' | 'executable' | 'gitlink'>>;
+  /**
+   * What is staged on top of the last commit: a string stages that content (a change or an addition), `null` stages a
+   * deletion. Absent: the index holds the last commit. Realised in the real harness through the index alone, so it says
+   * nothing about the working tree; it is read by `listStaged` and `readBlobs` only.
+   */
+  readonly staged?: Readonly<Record<string, string | null>>;
 }
