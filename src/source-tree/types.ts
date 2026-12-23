@@ -179,12 +179,33 @@ export interface ListTreeResult {
   readonly diagnostics: Diagnostic[];
 }
 
-/** What {@link SourceTree.readMany} found. */
+/** What {@link SourceTree.readMany} and {@link SourceTree.readBlobs} found. */
 export interface ReadManyResult {
-  /** Every requested path (once) to its bytes, or null when the commit has no such blob or it could not be used. */
+  /** Every requested path or blob id (once) to its bytes, or null when there is no such blob or it could not be used. */
   readonly blobs: ReadonlyMap<string, Uint8Array | null>;
   /** `source_too_large` for a blob over the cap and `unhashable_path` for a name that cannot ride the batch. */
   readonly diagnostics: Diagnostic[];
+}
+
+/** What {@link SourceTree.listStaged} found in the index. */
+export interface StagedListing {
+  /**
+   * Repo-relative POSIX path, verbatim, to the blob id the index holds for it, sorted by path in code-unit order. A file
+   * only marked with `git add -N` (intent to add) is listed with the id of the empty blob.
+   */
+  readonly entries: ReadonlyMap<string, string>;
+  /** The paths an unresolved merge left in the index, sorted; they have no one staged content and are not in `entries`. */
+  readonly conflicted: readonly string[];
+  /** `symlink_skipped` for a link and `gitlink_skipped` for a submodule, sorted by path; neither is in `entries`. */
+  readonly diagnostics: Diagnostic[];
+}
+
+/** Where git takes a worktree's hooks from. */
+export interface HooksPath {
+  /** Absolute, with links followed as far as the path exists; the directory itself may not exist. */
+  readonly dir: string;
+  /** True when it is not `<common dir>/hooks`: a `core.hooksPath` of the repository, the user or the system names it. */
+  readonly configured: boolean;
 }
 
 /** Which repository this is, stable across clones' checkouts of the same history at the same git directory. */
@@ -307,6 +328,36 @@ export interface SourceTree {
    * An unknown commit throws `commit_not_found`.
    */
   readMany(commit: string, paths: readonly string[], options?: { readonly maxBlobBytes?: number }): Promise<ReadManyResult>;
+  /**
+   * What is staged in `worktree`, from one `git ls-files -s -z --cached` run: the index only, never the working tree.
+   * `options.indexFile` names another index to list, as git does for a pre-commit hook in `GIT_INDEX_FILE` (a temporary
+   * one for `git commit -a` and `git commit <path>`); a relative one is taken from the worktree. It must be a file in
+   * the worktree's own git directory, links followed, and have no `..` segment, or the call throws `invalid_argument`
+   * before git starts. `worktree` must then be the root of the worktree. A name that is not valid UTF-8 comes back with
+   * U+FFFD, as in a snapshot.
+   */
+  listStaged(worktree: string, options?: { readonly indexFile?: string }): Promise<StagedListing>;
+  /**
+   * The commit two full commit ids last had in common, from one `git merge-base` run: where a branch started from, so a
+   * comparison with it names only what the branch added. An ancestor of the other is its own answer; unrelated histories
+   * (or a shallow clone that cuts before the split) give null. Where histories crossed and there are several, git's first.
+   * Anything but 40 or 64 lowercase hex characters throws `invalid_argument` before git starts; a commit that is not
+   * in the repository is `git_failed`.
+   */
+  mergeBase(a: string, b: string): Promise<string | null>;
+  /**
+   * The hooks directory of `worktree` (its root), from `git rev-parse --git-path hooks`, the one git run that does not
+   * switch the hooks path off, and `--git-common-dir`. Neither runs a hook. Null when git cannot say (no repository
+   * there, or a configuration it rejects): that is not "there is no hook", so a caller must change nothing then.
+   */
+  hooksPath(worktree: string): Promise<HooksPath | null>;
+  /**
+   * The bytes of blobs by id, keyed by the id, read as {@link SourceTree.readMany} reads them: sizes first, then only
+   * the blobs at or under `options.maxBlobBytes` (default 2 MiB). An id that names no blob is null; a blob over the cap
+   * is null with `source_too_large` and the id as subject. No git at all for an empty list. An id that is not 40 or 64
+   * lowercase hex characters throws `invalid_argument` before git starts.
+   */
+  readBlobs(blobs: readonly string[], options?: { readonly maxBlobBytes?: number }): Promise<ReadManyResult>;
 }
 
 /**
@@ -342,4 +393,16 @@ export interface SourceTreeWorld {
    * through the index, so it needs no file-system privileges.
    */
   readonly modes?: Readonly<Record<string, 'symlink' | 'executable' | 'gitlink'>>;
+  /**
+   * What is staged on top of the last commit: a string stages that content (a change or an addition), `null` stages a
+   * deletion. Absent: the index holds the last commit. Realised in the real harness through the index alone, so it says
+   * nothing about the working tree; it is read by `listStaged` and `readBlobs` only.
+   */
+  readonly staged?: Readonly<Record<string, string | null>>;
+  /**
+   * Side branches by name. `from` is the index in the history that the branch starts at, or null for a history of its
+   * own; `commits` are the complete file maps of the branch's commits, oldest first, with flat file names. The real
+   * harness realises them with plumbing alone, so no working tree or index is touched.
+   */
+  readonly branches?: Readonly<Record<string, { readonly from: number | null; readonly commits: readonly Readonly<Record<string, string>>[] }>>;
 }

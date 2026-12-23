@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gitSpec, listFilterNames } from '../command-runner/index.ts';
 import type { CommandRunner, CommandSpec, RunContext } from '../command-runner/index.ts';
-import { diagnostic } from '../facts/index.ts';
+import { diagnostic, isInside } from '../facts/index.ts';
 import type { Diagnostic } from '../facts/index.ts';
 import { exclusionNotes, vetAtlasignore } from './atlasignore.ts';
 import type { ListedPath } from './atlasignore.ts';
@@ -30,6 +30,7 @@ import { filterSourceSet, SOURCE_PEEK_BYTES } from './source-set.ts';
 import type { PathAttributes, PeekResult } from './source-set.ts';
 import type {
   HashPathsResult,
+  HooksPath,
   ListTreeResult,
   ReadManyResult,
   ReadTextResult,
@@ -38,6 +39,7 @@ import type {
   SourceSetResult,
   SourceTree,
   SourceTreeIdentity,
+  StagedListing,
   TreeEntry,
   WorktreeInfo,
 } from './types.ts';
@@ -89,6 +91,73 @@ const entriesOf = (text: string): string[] => text.split('\0').filter((entry) =>
 
 /** A cheap prefilter for the vetting: only a path that mentions the file name can be (or sit below) a `.atlasignore`. */
 const mentionsAtlasignore = (rel: string): boolean => rel.includes(ATLASIGNORE_FILE);
+
+/**
+ * The git directory of `worktree` itself, read from the file system without starting git: its `.git` directory, or the
+ * one a `.git` file names (a linked worktree, a submodule). Null when `worktree` is not the root of a worktree.
+ */
+function ownGitDir(worktree: string): string | null {
+  const dotGit = path.join(worktree, '.git');
+  try {
+    if (fs.statSync(dotGit).isDirectory()) return fs.realpathSync.native(dotGit);
+    const named = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(fs.readFileSync(dotGit, 'utf8'))?.[1];
+    return named === undefined ? null : fs.realpathSync.native(path.resolve(worktree, named));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The real path of an index file the caller was given, only when it is a regular file of the worktree's own git
+ * directory (T-05-07). The other worktrees' and the submodules' directories sit below that one and are not its own.
+ */
+function confinedIndexFile(worktree: string, indexFile: string): string {
+  const refuse = (why: string): SourceTreeError => new SourceTreeError('invalid_argument', `the index file ${why}`);
+  if (indexFile === '' || indexFile.includes('\0') || indexFile.split(/[\\/]/).includes('..')) throw refuse('must be a path with no NUL and no .. segment');
+  const gitDir = ownGitDir(worktree);
+  if (gitDir === null) throw refuse('cannot be checked: the directory is not the root of a worktree');
+  let real: string;
+  try {
+    real = fs.realpathSync.native(path.resolve(worktree, indexFile));
+    if (!fs.statSync(real).isFile()) throw refuse('is not a regular file');
+  } catch (error) {
+    if (error instanceof SourceTreeError) throw error;
+    throw refuse('does not exist');
+  }
+  const first = path.relative(gitDir, real).split(path.sep)[0];
+  if (!isInside(gitDir, real) || first === 'worktrees' || first === 'modules') throw refuse('is not in the git directory of this worktree');
+  return real;
+}
+
+/** `target` with links followed as far as it exists, so two spellings of one directory compare equal. */
+function canonicalPath(target: string): string {
+  try {
+    return fs.realpathSync.native(target);
+  } catch {
+    const parent = path.dirname(target);
+    return parent === target ? target : path.join(canonicalPath(parent), path.basename(target));
+  }
+}
+
+/** Parses `ls-files -s -z --cached`: `<mode> <id> <stage>\t<path>` per NUL-separated record, stage 0 unless unmerged. */
+function parseStaged(output: string): StagedListing {
+  const staged: Array<readonly [string, string]> = [];
+  const conflicted = new Set<string>();
+  const diagnostics: Diagnostic[] = [];
+  for (const record of entriesOf(output)) {
+    const match = /^([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) ([0-3])\t(.+)$/s.exec(record);
+    // A record that cannot be read would leave a staged file unjudged, so it fails the listing.
+    if (match === null) throw new SourceTreeError('git_failed', 'git ls-files -s output is malformed');
+    const [, mode, oid, stage, rel] = match as unknown as [string, string, string, string, string];
+    if (stage !== '0') conflicted.add(rel);
+    else if (mode === '120000') diagnostics.push(diagnostic(SOURCE_TREE_CODES.symlinkSkipped, 'info', 'a symbolic link is never followed', rel));
+    else if (mode === '160000') diagnostics.push(diagnostic(SOURCE_TREE_CODES.gitlinkSkipped, 'info', 'a submodule entry is not read as a file', rel));
+    else staged.push([rel, oid]);
+  }
+  staged.sort(([a], [b]) => compareCodeUnits(a, b));
+  diagnostics.sort((a, b) => compareCodeUnits(a.subject ?? '', b.subject ?? ''));
+  return { entries: new Map(staged), conflicted: [...conflicted].sort(compareCodeUnits), diagnostics };
+}
 
 /** What the two listings that apply a vetted `.atlasignore` found. */
 interface SecondStage {
@@ -466,6 +535,19 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
     return isObjectId(id) ? id : null;
   }
 
+  async function mergeBase(a: string, b: string): Promise<string | null> {
+    if (!isObjectId(a) || !isObjectId(b)) throw new SourceTreeError('invalid_argument', 'a merge base is asked of two full commit ids');
+    const result = await runner.run(spec(['merge-base', a, b], repoDir, { timeoutMs: GIT_TIMEOUT_MS }), ctx);
+    const answer = decoder.decode(result.stdout).trim();
+    // Exit 1 with nothing printed is git's "no common commit".
+    if (result.exitCode === 1 && answer === '' && result.denied === undefined && !result.timedOut) return null;
+    if (!result.ok || !isObjectId(answer)) {
+      const why = result.denied?.message ?? result.spawnError?.message ?? (decoder.decode(result.stderr).trim() || `exit ${String(result.exitCode)}`);
+      throw new SourceTreeError('git_failed', `git merge-base failed: ${why}`);
+    }
+    return answer;
+  }
+
   async function listTree(commit: string): Promise<ListTreeResult> {
     assertReadArguments(commit, 'x');
     const result = await runner.run(
@@ -523,77 +605,120 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
     }
     if (asked.length === 0) return { blobs, diagnostics };
 
-    // Step 1, sizes only: one short line per input. The first line proves the commit exists (an unknown commit
-    // would otherwise look like "every path missing") and names the commit id the second step reads from.
-    const lines = [`${commit}^{commit}`, ...asked.map((rel) => `${commit}:${rel}`)];
+    // The first line proves the commit exists (an unknown commit would otherwise look like "every path missing") and
+    // names the commit id the second step reads from: not the caller's spelling of it, so a ref that moves between the
+    // two runs cannot make the second answer differ from the sizes the cap was computed from.
+    await readSized(asked, (rel, pinned) => `${pinned ?? commit}:${rel}`, cap, { what: `commit ${commit.slice(0, 64)}`, head: `${commit}^{commit}` }, { blobs, diagnostics });
+    return { blobs, diagnostics };
+  }
+
+  async function readBlobs(ids: readonly string[], readOptions?: { readonly maxBlobBytes?: number }): Promise<ReadManyResult> {
+    // Every id is checked before git starts (T-05-08): the batch reads any object spec, so only a full id goes in.
+    for (const id of ids) {
+      if (!isObjectId(id)) throw new SourceTreeError('invalid_argument', 'a blob id must be 40 or 64 lowercase hex characters');
+    }
+    const blobs = new Map<string, Uint8Array | null>();
+    const diagnostics: Diagnostic[] = [];
+    const asked = [...new Set(ids)];
+    if (asked.length > 0) {
+      await readSized(asked, (id) => id, readOptions?.maxBlobBytes ?? DEFAULT_READ_TEXT_BYTES, { what: 'the requested blobs' }, { blobs, diagnostics });
+    }
+    return { blobs, diagnostics };
+  }
+
+  /**
+   * The two-step read `readMany` and `readBlobs` share: one `cat-file --batch-check` for the sizes, then one
+   * `cat-file --batch` for the blobs at or under `cap` alone, with an output cap that follows those sizes (T-05-09).
+   * `objectOf` is the object spec of a key. A `head` is an object that must exist: it is asked first, and its id is
+   * what `objectOf` is given in the second step.
+   */
+  async function readSized(
+    keys: readonly string[],
+    objectOf: (key: string, pinned?: string) => string,
+    cap: number,
+    source: { readonly what: string; readonly head?: string },
+    into: { readonly blobs: Map<string, Uint8Array | null>; readonly diagnostics: Diagnostic[] },
+  ): Promise<void> {
+    const gone = (): SourceTreeError => new SourceTreeError(SOURCE_TREE_CODES.commitNotFound, `${source.what} is not available in this repository`);
+    const heads = source.head === undefined ? 0 : 1;
+
+    // Step 1, sizes only: one short line per input.
+    const lines = [...(source.head === undefined ? [] : [source.head]), ...keys.map((key) => objectOf(key))];
     const checkCap = lines.reduce((sum, line) => sum + Math.max(CHECK_FOUND_LINE_BYTES, Buffer.byteLength(line) + CHECK_ABSENT_SUFFIX_BYTES), 0);
     const checked = await runObjectBatch(
       spec(['cat-file', '--batch-check'], repoDir, { stdin: `${lines.join('\n')}\n`, maxStdoutBytes: checkCap, timeoutMs: GIT_TIMEOUT_MS }),
       'cat-file --batch-check',
-      commit,
+      source.what,
     );
     const sizes = parseBatchCheck(checked, lines.length);
-    const commitSize = sizes[0];
-    if (commitSize?.kind !== 'found') {
-      throw new SourceTreeError(SOURCE_TREE_CODES.commitNotFound, `commit ${commit.slice(0, 64)} is not available in this repository`);
+    let pinned: string | undefined;
+    let pinnedBytes = 0;
+    if (heads === 1) {
+      const head = sizes[0];
+      if (head?.kind !== 'found') throw gone();
+      pinned = head.oid;
+      pinnedBytes = head.size;
     }
 
     // Step 2, bytes: only the blobs at or under the cap, with an output cap that follows their sizes.
     const selected: string[] = [];
     let selectedBytes = 0;
-    asked.forEach((rel, i) => {
-      const size = sizes[i + 1];
+    keys.forEach((key, i) => {
+      const size = sizes[heads + i];
       if (size?.kind === 'found' && size.type === 'blob' && size.size <= cap) {
-        selected.push(rel);
+        selected.push(key);
         selectedBytes += size.size;
       }
     });
-    let bytesOf = new Map<string, Uint8Array>();
+    const bytesOf = new Map<string, Uint8Array>();
     if (selected.length > 0) {
-      // The peeled commit id (not the caller's spelling of it), so a ref that moves between the two runs cannot
-      // make the second answer differ from the sizes the cap was computed from.
-      const pinned = commitSize.oid;
-      const batchLines = [pinned, ...selected.map((rel) => `${pinned}:${rel}`)];
-      const batchCap = commitSize.size + selectedBytes + BATCH_RECORD_ALLOWANCE_BYTES * batchLines.length;
+      const batchLines = [...(pinned === undefined ? [] : [pinned]), ...selected.map((key) => objectOf(key, pinned))];
+      const batchCap = pinnedBytes + selectedBytes + BATCH_RECORD_ALLOWANCE_BYTES * batchLines.length;
       const out = await runObjectBatch(
         spec(['cat-file', '--batch'], repoDir, { stdin: `${batchLines.join('\n')}\n`, maxStdoutBytes: batchCap, timeoutMs: GIT_HASH_BATCH_TIMEOUT_MS }),
         'cat-file --batch',
-        commit,
+        source.what,
       );
       const records = parseObjectBatch(out, batchLines.length);
-      if (records[0]?.kind !== 'found') {
-        throw new SourceTreeError(SOURCE_TREE_CODES.commitNotFound, `commit ${commit.slice(0, 64)} is not available in this repository`);
-      }
-      bytesOf = new Map();
-      selected.forEach((rel, i) => {
-        const record = records[i + 1];
+      if (heads === 1 && records[0]?.kind !== 'found') throw gone();
+      selected.forEach((key, i) => {
+        const record = records[heads + i];
         if (record?.kind !== 'found' || record.type !== 'blob') {
           throw new SourceTreeError('git_failed', 'git cat-file --batch output is malformed: a blob changed between the size check and the read');
         }
-        bytesOf.set(rel, record.bytes());
+        bytesOf.set(key, record.bytes());
       });
     }
-    asked.forEach((rel, i) => {
-      const size = sizes[i + 1];
-      const bytes = bytesOf.get(rel);
-      if (bytes !== undefined) {
-        blobs.set(rel, bytes);
-      } else {
-        blobs.set(rel, null);
-        if (size?.kind === 'found' && size.type === 'blob') {
-          diagnostics.push(diagnostic(SOURCE_TREE_CODES.sourceTooLarge, 'info', `the blob is ${String(size.size)} bytes, over the ${String(cap)}-byte cap`, rel));
-        }
+    keys.forEach((key, i) => {
+      const size = sizes[heads + i];
+      const bytes = bytesOf.get(key);
+      into.blobs.set(key, bytes ?? null);
+      if (bytes === undefined && size?.kind === 'found' && size.type === 'blob') {
+        into.diagnostics.push(diagnostic(SOURCE_TREE_CODES.sourceTooLarge, 'info', `the blob is ${String(size.size)} bytes, over the ${String(cap)}-byte cap`, key));
       }
     });
-    return { blobs, diagnostics };
+  }
+
+  async function listStaged(worktree: string, listOptions?: { readonly indexFile?: string }): Promise<StagedListing> {
+    // Atlas sets GIT_INDEX_FILE itself, to a path it has checked: the runner drops an inherited one on purpose.
+    const indexFile = listOptions?.indexFile === undefined ? undefined : confinedIndexFile(worktree, listOptions.indexFile);
+    const output = await gitText(
+      spec(['ls-files', '-s', '-z', '--cached'], worktree, {
+        maxStdoutBytes: BIG_OUTPUT_BYTES,
+        timeoutMs: GIT_TIMEOUT_MS,
+        ...(indexFile === undefined ? {} : { env: { ...env, GIT_INDEX_FILE: indexFile } }),
+      }),
+      'ls-files -s --cached',
+    );
+    return parseStaged(output);
   }
 
   /** Runs one `cat-file` batch where exit 128 means "an object is not here" and anything else not ok is a failure. */
-  async function runObjectBatch(s: CommandSpec, label: string, commit: string): Promise<Uint8Array> {
+  async function runObjectBatch(s: CommandSpec, label: string, what: string): Promise<Uint8Array> {
     const result = await runner.run(s, ctx);
     if (!result.ok && result.exitCode === 128 && result.denied === undefined && result.spawnError === undefined) {
       // git died on an object it could not read (a shallow or partial clone): nothing is fetched, so say so.
-      throw new SourceTreeError(SOURCE_TREE_CODES.commitNotFound, `an object of commit ${commit.slice(0, 64)} is not available in this repository`);
+      throw new SourceTreeError(SOURCE_TREE_CODES.commitNotFound, `an object of ${what} is not available in this repository`);
     }
     if (!result.ok) {
       const why = result.denied?.message ?? result.spawnError?.message ?? (result.timedOut ? 'timed out' : result.truncated ? 'output exceeded its cap' : `exit ${String(result.exitCode)}`);
@@ -613,6 +738,19 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
     const realCommon = fs.realpathSync.native(path.resolve(repoDir, common));
     const storeId = createHash('sha256').update(`${rootCommit ?? ''}\n${realCommon}`).digest('hex').slice(0, 16);
     return { rootCommit, storeId, commonDir: realCommon };
+  }
+
+  async function hooksPath(worktree: string): Promise<HooksPath | null> {
+    const ask = async (sub: readonly string[]): Promise<string | null> => {
+      const { stdout, found } = await probe(spec(sub, worktree, { timeoutMs: GIT_TIMEOUT_MS }), sub.join(' '));
+      const line = decoder.decode(stdout).replace(/\r?\n$/, '');
+      return found && line !== '' ? canonicalPath(path.resolve(worktree, line)) : null;
+    };
+    // `gitSpec` hands this one read to `gitHooksPathSpec`, the only spec without the `core.hooksPath` override.
+    const dir = await ask(['rev-parse', '--git-path', 'hooks']);
+    const common = await ask(['rev-parse', '--git-common-dir']);
+    if (dir === null || common === null) return null;
+    return { dir, configured: dir !== canonicalPath(path.join(common, 'hooks')) };
   }
 
   async function worktrees(): Promise<readonly WorktreeInfo[]> {
@@ -659,6 +797,10 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
     resolveCommit,
     listTree,
     readMany,
+    listStaged,
+    readBlobs,
+    mergeBase,
+    hooksPath,
   };
 }
 

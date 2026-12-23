@@ -14,6 +14,7 @@ export type {
   DirectoryStatus,
   ExclusionCounts,
   HashPathsResult,
+  HooksPath,
   ListDirectoryOptions,
   ListTreeResult,
   ReadManyResult,
@@ -24,6 +25,7 @@ export type {
   SourceTree,
   SourceTreeIdentity,
   SourceTreeWorld,
+  StagedListing,
   TreeEntry,
   WorktreeInfo,
 } from './types.ts';

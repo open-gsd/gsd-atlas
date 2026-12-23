@@ -17,6 +17,7 @@ import {
   neutraliseFilters,
   parseFilterNames,
 } from './index.ts';
+import { gitHooksPathSpec } from './git-spec.ts';
 import { deniedResult, spawnErrorResult } from './spec.ts';
 import type { CommandResult, CommandRunner, CommandSpec } from './spec.ts';
 
@@ -166,6 +167,20 @@ describe('gitSpec: every git command is built here', () => {
     assert.equal(d.allowed, false);
     const d2 = decide(gitSpec(['status', '--porcelain'], { worktree: W }), {});
     assert.equal(d2.allowed, false);
+  });
+
+  it('builds the hooks-path read without the hooks-path override, and every other spec with it', () => {
+    const spec = gitHooksPathSpec({ worktree: W, env: { GIT_CONFIG_GLOBAL: '/x/empty' }, timeoutMs: 5 });
+    assert.deepEqual(spec.args, ['-C', W, '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=off', 'rev-parse', '--git-path', 'hooks']);
+    assert.equal(spec.timeoutMs, 5);
+    assert.equal(spec.env?.['GIT_CONFIG_GLOBAL'], '/x/empty');
+    assert.equal(spec.env?.['GIT_NO_LAZY_FETCH'], '1');
+    assert.equal(decide(spec, {}).allowed, true);
+    // One builder: asking gitSpec for that exact read gives the same spec.
+    assert.deepEqual(gitSpec(['rev-parse', '--git-path', 'hooks'], { worktree: W, env: { GIT_CONFIG_GLOBAL: '/x/empty' }, timeoutMs: 5 }), spec);
+    for (const sub of [['rev-parse', '--git-common-dir'], ['rev-parse', '--git-path', 'config'], ['rev-parse', '--git-path', 'hooks', 'x'], ['ls-files', '-z']]) {
+      assert.ok(gitSpec(sub, { worktree: W }).args.includes(`core.hooksPath=${NULL_DEV}`), sub.join(' '));
+    }
   });
 
   it('neutralises dotted driver names', () => {

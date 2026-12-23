@@ -126,6 +126,39 @@ async function realiseHistory(repo: Awaited<ReturnType<typeof createTempGitRepo>
   }
 }
 
+/**
+ * Realises `SourceTreeWorld.staged` through the index alone: no working-tree file is written, so a name that the file
+ * system of the machine would refuse can still be staged.
+ */
+async function realiseStaged(repo: Awaited<ReturnType<typeof createTempGitRepo>>, staged: NonNullable<SourceTreeWorld['staged']>): Promise<void> {
+  for (const [rel, content] of Object.entries(staged)) {
+    if (content === null) {
+      await repo.git(['update-index', '--force-remove', '--', rel]);
+    } else {
+      const oid = (await repo.git(['hash-object', '-w', '--stdin'], content)).trim();
+      await repo.git(['update-index', '--add', '--cacheinfo', `100644,${oid},${rel}`]);
+    }
+  }
+}
+
+/** Realises `SourceTreeWorld.branches` with plumbing: blobs, one flat tree per commit, the commit, then the branch. */
+async function realiseBranches(repo: Awaited<ReturnType<typeof createTempGitRepo>>, world: SourceTreeWorld): Promise<void> {
+  const last = (world.commits?.length ?? 1) - 1;
+  for (const [name, branch] of Object.entries(world.branches ?? {})) {
+    let parent = branch.from === null ? null : (await repo.git(['rev-parse', `HEAD~${String(last - branch.from)}`])).trim();
+    for (const [i, files] of branch.commits.entries()) {
+      let listing = '';
+      for (const [rel, content] of Object.entries(files)) {
+        listing += `100644 blob ${(await repo.git(['hash-object', '-w', '--stdin'], content)).trim()}\t${rel}\n`;
+      }
+      const tree = (await repo.git(['mktree'], listing)).trim();
+      const parents = parent === null ? [] : ['-p', parent];
+      parent = (await repo.git(['commit-tree', tree, ...parents, '-m', `${name} ${String(i)}`])).trim();
+    }
+    await repo.git(['branch', name, parent ?? 'HEAD']);
+  }
+}
+
 defineSourceTreeContract('real', async (world) => {
   const history = world.commits !== undefined;
   const repo = await createTempGitRepo({
@@ -133,6 +166,8 @@ defineSourceTreeContract('real', async (world) => {
     world: history ? { committed: world.commits?.[0] ?? {}, working: {}, ignored: world.ignored } : world,
   });
   if (history) await realiseHistory(repo, world);
+  if (world.staged !== undefined) await realiseStaged(repo, world.staged);
+  if (world.branches !== undefined) await realiseBranches(repo, world);
   if (world.attributes !== undefined) writeAttributes(repo.dir, world.attributes);
   const tree = createSourceTree({ runner: createRealRunner(), repoDir: repo.dir, envOverlay: repo.envOverlay });
   return { tree, worktree: repo.dir, cleanup: () => repo.cleanup() };
@@ -767,5 +802,194 @@ describe('real Source Tree listDirectory (plan 03-28): links, odd names and the 
     const second = await tree.listDirectory(repo.dir, 'docs/adr', { ifMtimeMs: first.mtimeMs });
     assert.equal(second.unchanged, undefined, 'the directory changed, so the full listing comes back');
     assert.deepEqual([...second.names], ['0001-first.md', '0003-third.md', '2-second.md']);
+  });
+});
+
+describe('real Source Tree staged reads', () => {
+  const NO_LINKS = notOnWindows('creating a symlink needs privileges on Windows');
+
+  it('lists the index with one ls-files run and reads its blobs through two cat-file runs, by id on stdin only', async (t) => {
+    const { repo, recording, tree } = await realTree(t, { files: { 'a.ts': 'a\n', 'b.ts': 'b\n' } });
+    const { entries } = await tree.listStaged(repo.dir);
+    assert.deepEqual(recording.starts.map((s) => s.args.slice(s.args.indexOf('ls-files'))), [['ls-files', '-s', '-z', '--cached']]);
+    assert.equal(recording.starts[0]?.env?.['GIT_INDEX_FILE'], undefined);
+    recording.reset();
+    const ids = [...entries.values()];
+    await tree.readBlobs(ids);
+    assert.deepEqual(recording.starts.map((s) => subcommand(s)), ['cat-file', 'cat-file']);
+    for (const start of recording.starts) {
+      assert.deepEqual(String(start.stdin).split('\n').filter((line) => line !== ''), ids);
+      assert.ok(ids.every((id) => !start.args.includes(id)));
+    }
+    assert.equal(recording.denials.length, 0);
+  });
+
+  it('starts no git to read an empty list or a list with a malformed id', async (t) => {
+    const { recording, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    assert.equal((await tree.readBlobs([])).blobs.size, 0);
+    await assert.rejects(() => tree.readBlobs(['1'.repeat(40), '--batch-all-objects']), { code: 'invalid_argument' });
+    assert.equal(recording.starts.length, 0);
+  });
+
+  it('lists an unresolved merge under conflicted and not under entries', async (t) => {
+    const { repo, tree } = await realTree(t, { files: { 'a.ts': 'base\n', 'b.ts': 'b\n' } });
+    await repo.git(['checkout', '--quiet', '-b', 'side']);
+    repo.write('a.ts', 'side\n');
+    await repo.commitAll('side');
+    await repo.git(['checkout', '--quiet', 'main']);
+    repo.write('a.ts', 'main\n');
+    await repo.commitAll('main');
+    await assert.rejects(() => repo.git(['merge', '--quiet', 'side']));
+    const listing = await tree.listStaged(repo.dir);
+    assert.deepEqual(listing.conflicted, ['a.ts']);
+    assert.deepEqual([...listing.entries], [['b.ts', blobId('b\n')]]);
+  });
+
+  it('lists the index it is given: a second index in the git directory has its own listing', async (t) => {
+    const { repo, recording, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    fs.copyFileSync(path.join(repo.dir, '.git', 'index'), path.join(repo.dir, '.git', 'second-index'));
+    repo.write('later.ts', 'later\n');
+    await repo.git(['add', 'later.ts']);
+    const relative = await tree.listStaged(repo.dir, { indexFile: '.git/second-index' });
+    const absolute = await tree.listStaged(repo.dir, { indexFile: path.join(repo.dir, '.git', 'second-index') });
+    assert.deepEqual([...relative.entries.keys()], ['a.ts']);
+    assert.deepEqual([...absolute.entries.keys()], ['a.ts']);
+    assert.deepEqual([...(await tree.listStaged(repo.dir)).entries.keys()], ['a.ts', 'later.ts']);
+    assert.equal(recording.starts[0]?.env?.['GIT_INDEX_FILE'], fs.realpathSync.native(path.join(repo.dir, '.git', 'second-index')));
+  });
+
+  it('refuses an index file outside the git directory of the worktree before git starts', async (t) => {
+    const { repo, recording, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    const index = path.join(repo.dir, '.git', 'index');
+    const outside = path.join(path.dirname(repo.dir), 'outside-index');
+    fs.copyFileSync(index, outside);
+    fs.copyFileSync(index, path.join(repo.dir, 'worktree-index'));
+    const linked = path.join(path.dirname(repo.dir), 'linked');
+    await repo.git(['worktree', 'add', '--quiet', '-b', 'other', linked]);
+    const refused = [
+      outside,
+      'worktree-index',
+      '../outside-index',
+      '.git/../.git/index',
+      '.git/no-such-index',
+      '.git/objects',
+      '.git/worktrees/linked/index',
+      '',
+      '.git/index\0',
+    ];
+    for (const indexFile of refused) {
+      await assert.rejects(() => tree.listStaged(repo.dir, { indexFile }), { code: 'invalid_argument' }, JSON.stringify(indexFile));
+    }
+    // The linked worktree has a git directory of its own: the main index is not one of its files.
+    await assert.rejects(() => tree.listStaged(linked, { indexFile: index }), { code: 'invalid_argument' });
+    assert.equal(recording.starts.length, 0);
+    const own = path.join(repo.dir, '.git', 'worktrees', 'linked', 'index');
+    assert.deepEqual([...(await tree.listStaged(linked, { indexFile: own })).entries.keys()], ['a.ts']);
+  });
+
+  it('refuses a link in the git directory that leads out of it', { skip: NO_LINKS }, async (t) => {
+    const { repo, recording, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    const outside = path.join(path.dirname(repo.dir), 'outside-index');
+    fs.copyFileSync(path.join(repo.dir, '.git', 'index'), outside);
+    fs.symlinkSync(outside, path.join(repo.dir, '.git', 'linked-index'));
+    await assert.rejects(() => tree.listStaged(repo.dir, { indexFile: '.git/linked-index' }), { code: 'invalid_argument' });
+    assert.equal(recording.starts.length, 0);
+  });
+
+  it('commit -a is read from the index git gives the hook', async (t) => {
+    const { repo } = await realTree(t, { files: { 'a.ts': 'old\n' } });
+    // The hook runs the real tree while the commit is in progress: once with the index git named, once without it.
+    const report = path.join(path.dirname(repo.dir), 'report.json');
+    const script = path.join(path.dirname(repo.dir), 'pre-commit.mjs');
+    fs.writeFileSync(
+      script,
+      [
+        "import fs from 'node:fs';",
+        `import { createRealRunner } from ${JSON.stringify(new URL('../command-runner/index.ts', import.meta.url).href)};`,
+        `import { createSourceTree } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};`,
+        'const tree = createSourceTree({ runner: createRealRunner(), repoDir: process.cwd() });',
+        "const indexFile = process.env['GIT_INDEX_FILE'];",
+        'const read = async (options) => {',
+        "  const id = (await tree.listStaged(process.cwd(), options)).entries.get('a.ts');",
+        '  return Buffer.from((await tree.readBlobs([id])).blobs.get(id)).toString("utf8");',
+        '};',
+        `fs.writeFileSync(${JSON.stringify(report)}, JSON.stringify({ indexFile, given: await read({ indexFile }), normal: await read() }));`,
+      ].join('\n'),
+    );
+    const slash = (p: string): string => p.replaceAll('\\', '/');
+    const hook = path.join(repo.dir, '.git', 'hooks', 'pre-commit');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, `#!/bin/sh\nexec '${slash(process.execPath)}' '${slash(script)}'\n`, { mode: 0o755 });
+    const seen = (): { indexFile: string; given: string; normal: string } => JSON.parse(fs.readFileSync(report, 'utf8')) as never;
+
+    repo.write('a.ts', 'all\n');
+    await repo.git(['commit', '--quiet', '-a', '-m', 'all']);
+    assert.deepEqual({ given: seen().given, normal: seen().normal }, { given: 'all\n', normal: 'old\n' });
+    assert.notEqual(path.basename(seen().indexFile), 'index', 'git gave the hook a temporary index');
+
+    repo.write('a.ts', 'by path\n');
+    await repo.git(['commit', '--quiet', '-m', 'by path', 'a.ts']);
+    assert.deepEqual({ given: seen().given, normal: seen().normal }, { given: 'by path\n', normal: 'all\n' });
+
+    // A plain commit of what is already staged names the normal index, relative to the worktree.
+    repo.write('a.ts', 'added\n');
+    await repo.git(['add', 'a.ts']);
+    await repo.git(['commit', '--quiet', '-m', 'added']);
+    assert.deepEqual({ given: seen().given, normal: seen().normal }, { given: 'added\n', normal: 'added\n' });
+  });
+});
+
+describe('real Source Tree hooks path', () => {
+  const real = (p: string): string => fs.realpathSync.native(p);
+
+  it('is <common dir>/hooks, not configured, in a repository and in its linked worktree', async (t) => {
+    const { repo, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    const expected = { dir: path.join(real(repo.dir), '.git', 'hooks'), configured: false };
+    assert.deepEqual(await tree.hooksPath(repo.dir), expected);
+    const linked = path.join(path.dirname(repo.dir), 'linked');
+    await repo.git(['worktree', 'add', '--quiet', '-b', 'other', linked]);
+    assert.deepEqual(await tree.hooksPath(linked), expected);
+    // The answer does not depend on the directory being there.
+    fs.rmSync(expected.dir, { recursive: true, force: true });
+    assert.deepEqual(await tree.hooksPath(repo.dir), expected);
+  });
+
+  it('is the configured directory, relative to the worktree or absolute, and says so', async (t) => {
+    const { repo, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    await repo.setConfig('core.hooksPath', '.husky/_');
+    assert.deepEqual(await tree.hooksPath(repo.dir), { dir: path.join(real(repo.dir), '.husky', '_'), configured: true });
+    const elsewhere = path.join(path.dirname(repo.dir), 'shared-hooks');
+    fs.mkdirSync(elsewhere);
+    await repo.setConfig('core.hooksPath', elsewhere.replaceAll('\\', '/'));
+    assert.deepEqual(await tree.hooksPath(repo.dir), { dir: real(elsewhere), configured: true });
+    // Naming the default directory changes nothing.
+    await repo.setConfig('core.hooksPath', '.git/hooks');
+    assert.deepEqual(await tree.hooksPath(repo.dir), { dir: path.join(real(repo.dir), '.git', 'hooks'), configured: false });
+  });
+
+  it('runs no hook and no monitor, in two rev-parse starts', async (t) => {
+    const { repo, recording, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    const marker = path.join(path.dirname(repo.dir), 'ran');
+    const hooks = path.join(path.dirname(repo.dir), 'hooks');
+    fs.mkdirSync(hooks);
+    const slash = (p: string): string => p.replaceAll('\\', '/');
+    for (const name of ['pre-commit', 'post-index-change', 'reference-transaction', 'fsmonitor']) {
+      fs.writeFileSync(path.join(hooks, name), `#!/bin/sh\necho ran > '${slash(marker)}'\n`, { mode: 0o755 });
+    }
+    await repo.setConfig('core.hooksPath', slash(hooks));
+    await repo.setConfig('core.fsmonitor', slash(path.join(hooks, 'fsmonitor')));
+    assert.deepEqual(await tree.hooksPath(repo.dir), { dir: real(hooks), configured: true });
+    assert.equal(fs.existsSync(marker), false);
+    assert.deepEqual(recording.starts.map((s) => s.args.slice(s.args.indexOf('rev-parse'))), [
+      ['rev-parse', '--git-path', 'hooks'],
+      ['rev-parse', '--git-common-dir'],
+    ]);
+    assert.equal(recording.denials.length, 0);
+  });
+
+  it('is null where git finds no repository, and the fake answers its own default', async (t) => {
+    const { repo, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    assert.equal(await tree.hooksPath(path.dirname(repo.dir)), null);
+    assert.deepEqual(await createFakeSourceTree().hooksPath('/fake'), { dir: '/fake/.git/hooks', configured: false });
   });
 });
