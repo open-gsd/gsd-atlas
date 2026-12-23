@@ -28,10 +28,11 @@ const WRITABLE_BY_ALL = 0o002;
 /** More links than any real installation chains. */
 const LINK_LIMIT = 40;
 
-const isWithin = (place: string, folder: string): boolean => {
-  const relative = path.relative(folder, place);
-  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-};
+/** Which file or folder a path names, a link itself and not what it leads to. However it is spelled, this is the same. */
+function identityOf(place: string): string {
+  const { dev, ino } = fs.lstatSync(place, { bigint: true });
+  return `${String(dev)}:${String(ino)}`;
+}
 
 /** `folder` without any link on the way; as written when it cannot be read. */
 function realFolder(folder: string): string {
@@ -80,15 +81,15 @@ function foldersAbove(place: string): string[] {
   return folder === place ? [] : [folder, ...foldersAbove(folder)];
 }
 
-/** The folders that nothing registered may lie in or lead through. */
-function refusedFolders(input: NodePathInput): string[] {
+/** The folders that nothing registered may lie in or lead through, by identity. One that does not exist holds nothing. */
+function refusedFolders(input: NodePathInput): ReadonlySet<string> {
   const folders = input.temporary.filter((folder) => path.isAbsolute(folder)).map(realFolder);
   const repository = repositoryAround(input.cwd);
   if (repository !== null) folders.push(repository);
   // fnm's folder of one shell is itself a link, so it is named where it lies and not by where it leads.
   const shell = input.env['FNM_MULTISHELL_PATH'];
   if (shell !== undefined && path.isAbsolute(shell)) folders.push(path.join(realFolder(path.dirname(shell)), path.basename(shell)));
-  return folders;
+  return new Set(folders.filter((folder) => fs.existsSync(folder)).map(identityOf));
 }
 
 /**
@@ -102,8 +103,10 @@ export function stableNodePath(input: NodePathInput): string {
     const running = fs.statSync(execPath, { bigint: true });
     const refused = refusedFolders(input);
     const lasts = (place: string): boolean => {
-      const segments = place.split(path.sep);
-      return !segments.includes('node_modules') && !segments.includes('fnm_multishells') && !refused.some((folder) => isWithin(place, folder));
+      // On a volume that ignores letter case, so does the name of a folder.
+      const segments = place.toLowerCase().split(path.sep);
+      if (segments.includes('node_modules') || segments.includes('fnm_multishells')) return false;
+      return ![place, ...foldersAbove(place)].some((each) => refused.has(identityOf(each)));
     };
     const uid = process.getuid?.();
     /** Only this user and root can change what the folder holds. Its group may too: Homebrew's `bin` is like that. */
