@@ -87,8 +87,6 @@ Each finding was checked against the code first, and all ten were real. Each has
 - **What was done:** the socket is bound under a name of its own and then renamed to the path clients use. On closing, a host removes that path only while the file there is its own.
 - **Proof:** `src/host-transport/security.test.ts` "host socket: the socket file"
 
-## Fixed Issues: review of the gap plans
-
 The review of plans 04-24 to 04-29 (04-REVIEW.md) had three findings. The Open GSD team asked for all three, for the hidden characters the security audit named (U5) and for the two missing tests. Merged as 0fde545.
 
 ### WR-05: An outage note is taken for a reply that nobody receives
