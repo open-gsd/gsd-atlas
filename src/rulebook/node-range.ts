@@ -11,7 +11,9 @@ export type Availability =
   | { readonly state: 'absent'; readonly lacking: readonly string[] }
   | { readonly state: 'unknown' };
 
-/** The longest range that is parsed. */
+/** The longest declared range that is parsed: it is repository text. */
+const MAX_DECLARED = 256;
+/** The longest range that is parsed at all. A narrowed range is longer than the declared one it came from. */
 const MAX_RANGE = 4096;
 /** No Node line is near this. A higher one is no version, which also bounds the walk over the lines. */
 const MAX_MAJOR = 999;
@@ -134,10 +136,28 @@ export function availabilityOver(input: {
   return lacking.length === 0 ? { state: 'present' } : { state: 'absent', lacking };
 }
 
-export function effectiveRange(_input: { readonly declared: string | null; readonly floor: string | null }): string | null {
-  return null;
+/**
+ * The range the repository promises: its declared `engines` range, at or above the floor a person confirmed. The floor
+ * alone when the declared range is missing, cannot be read or ends below it; null when neither gives a range.
+ */
+export function effectiveRange(input: { readonly declared: string | null; readonly floor: string | null }): string | null {
+  const declared = input.declared !== null && input.declared.length <= MAX_DECLARED ? rangeOf(input.declared) : undefined;
+  const floor = input.floor === null ? null : valid(input.floor);
+  if (floor === null) return declared?.text ?? null;
+  const atFloor = `>=${floor}`;
+  const narrowed = (declared?.alternatives ?? [])
+    .map((alternative) => `${alternative} ${atFloor}`)
+    .filter((alternative) => minVersion(alternative) !== null);
+  return narrowed.length === 0 ? atFloor : validRange(narrowed.join('||'));
 }
 
-export function linesIn(_engines: string | null, _newestMajor: number): readonly number[] {
-  return [];
+/** The Node majors `engines` reaches, up to the newest known one; none for no range or one that cannot be read. */
+export function linesIn(engines: string | null, newestMajor: number): readonly number[] {
+  const range = rangeOf(engines);
+  if (range === undefined) return [];
+  const lines: number[] = [];
+  for (let major = range.lowest; major <= Math.min(newestMajor, MAX_MAJOR); major += 1) {
+    if (intersects(range.text, `${String(major)}.x`)) lines.push(major);
+  }
+  return lines;
 }
