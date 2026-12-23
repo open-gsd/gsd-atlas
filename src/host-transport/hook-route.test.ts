@@ -334,6 +334,54 @@ describe('hook route: a call its caller gave up', () => {
   });
 });
 
+/** `post` for a client that asks to keep its connection: what each answer says of it, and whether one was reused. */
+function postKept(agent: http.Agent, port: number, { path = PATH, token, headers = {}, body = '{}' }: Post): Promise<[number, string | undefined, boolean]> {
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      { host: '127.0.0.1', port, path, method: 'POST', agent, headers: { authorization: `Bearer ${token ?? ''}`, ...headers } },
+      (response) => {
+        response.resume();
+        response.on('end', () => resolve([response.statusCode ?? 0, response.headers.connection, request.reusedSocket]));
+        response.on('error', reject);
+      },
+    );
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
+describe('hook route: its connections', () => {
+  it('keeps none open: every answer says connection: close, and each call arrives on a new connection', async () => {
+    const handle = async (_surface: string, _event: string, body: string): Promise<{ status: number; body: string }> => {
+      if (body === 'fail') throw new Error('the handler failed');
+      return { status: 200, body: '{}' };
+    };
+    await withRoute(handle, async ({ port, token }) => {
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+      try {
+        const answers: [number, string | undefined, boolean][] = [];
+        for (const call of [
+          { token },
+          { token: 'a'.repeat(64) },
+          { token, headers: { origin: 'null' } },
+          { token, path: '/nowhere' },
+          { token, body: 'x'.repeat(HOOK_MAX_BODY_BYTES + 1) },
+          { token, body: 'fail' },
+          { token },
+        ]) {
+          answers.push(await postKept(agent, port, call));
+        }
+        assert.deepEqual(
+          answers,
+          [200, 401, 403, 404, 413, 500, 200].map((status) => [status, 'close', false]),
+        );
+      } finally {
+        agent.destroy();
+      }
+    });
+  });
+});
+
 describe('hook route: its life', () => {
   it('listens on 127.0.0.1, and a port that is taken is a result', async () => {
     await withRecorder(async ({ paths, port }) => {
