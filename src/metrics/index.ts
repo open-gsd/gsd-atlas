@@ -46,6 +46,7 @@ export type {
   RatingScope,
   RatingValue,
   RuleFamily,
+  RulesReport,
   ShadowEvent,
   ToolName,
   UncheckedCode,

@@ -319,7 +319,23 @@ export interface IndexHealthReport {
   readonly at: number;
 }
 
-/** The panel data `gsd-atlas status` prints: Answers, Freshness, Index health and Tokens served. */
+/**
+ * What the rules did in a window (MEAS-01). A moment, verdict, family, outcome or reason with no count is absent.
+ * Rules followed when first written are `followed_first_time`, and wrong-platform API use that reached a commit is
+ * `reached_commit` of the family `api_availability`.
+ */
+export interface RulesReport {
+  /** By moment, then by verdict. */
+  readonly verdicts: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** By rule family, then by outcome. */
+  readonly findings: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** Unchecked rules by reason. */
+  readonly unchecked: Readonly<Record<string, number>>;
+  readonly shadow: { readonly agreed: number; readonly disagreed: number };
+  readonly grilling: Readonly<Record<GrillingAnswer, number>>;
+}
+
+/** The panel data `gsd-atlas status` prints: Answers, Freshness, Index health, Tokens served and Rules. */
 export interface MetricsReport {
   readonly range: MetricsRange;
   readonly answers: {
@@ -338,6 +354,7 @@ export interface MetricsReport {
     readonly byTool: Readonly<Record<string, number>>;
     readonly label: 'estimate';
   };
+  readonly rules: RulesReport;
 }
 
 export interface Metrics {
@@ -347,7 +364,7 @@ export interface Metrics {
   flush(): Promise<void>;
   /** Flushes first, then reads. An empty or unreadable database yields an all-zero report. Never rejects. */
   report(range: MetricsRange): Promise<MetricsReport>;
-  /** Delete every counter and gauge and drop the queue. Keeps the schema and user_version. Never rejects. */
+  /** Delete every counter, gauge and rule count and drop the queue. Keeps the schema and user_version. Never rejects. */
   reset(): Promise<void>;
   /** Merge old hourly rows into daily rows and delete expired days. Idempotent. Never rejects. */
   rollup(): Promise<void>;
