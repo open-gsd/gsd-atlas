@@ -67,3 +67,13 @@ This record now describes the solo runtime: one host per user serving the Guide 
 The shared per-machine `sdk.db` in decision 4 becomes the SDK Catalog's tables ([33](33-sdk-catalog.md)). Everything else here carries over for one machine.
 
 Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-23: what counts as active
+
+This amendment is part of the proposal under review.
+
+Decision 1 says that the host "exits when nothing is active". This is read as all of the following together: no request is in flight, no Atlas MCP server is connected, and 30 minutes have passed since the last of either.
+
+An MCP server is connected while it keeps a connection to the host open for that purpose alone. The connection ends with the process that holds it, however that process ends. It only keeps the host from stopping for idleness: it never delays a drain, a signal, or the exit of a host whose socket or lease file is gone.
+
+The cost is one idle host process for as long as an agent session with an Atlas MCP server is open. The host still closes each repository after that repository's own idle time.
