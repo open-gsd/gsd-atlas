@@ -206,6 +206,39 @@ describe('stableNodePath', { skip: process.platform === 'win32' }, () => {
     assert.equal(w.resolve([w.bin('prefix/bin', step)], { cwd: w.at('repo') }), w.node);
   });
 
+  it('keeps execPath for a refused entry in another letter case, where that opens the same folder', (t) => {
+    const w = world();
+    if (!fs.existsSync(w.at('WORK'))) return t.skip('this file system tells the two apart');
+    w.folder('Repo/.git');
+    w.bin('Repo/tools');
+    const cwd = w.at('Repo');
+    const temporary = [w.at('temp')];
+    w.bin('temp/bin');
+    const shell = w.link('state/shell-1', path.dirname(w.bin('installation/bin')));
+    w.link('project/node_modules/.bin/node', w.node);
+    w.bin('fnm_multishells/1_2/bin');
+    w.link('linked/node_modules', w.at('installation'));
+    const cases = [
+      ['repo/tools', { cwd }],
+      ['REPO/tools', { cwd }],
+      ['Repo/tools', { cwd: w.at('rEPO') }],
+      ['TEMP/bin', { temporary }],
+      ['temp/bin', { temporary: [w.at('Temp')] }],
+      ['state/SHELL-1/bin', { variables: { FNM_MULTISHELL_PATH: shell } }],
+      ['project/Node_Modules/.bin', {}],
+      ['linked/Node_Modules/bin', {}],
+      ['FNM_Multishells/1_2/bin', {}],
+    ] as const;
+    for (const [index, [entry, options]] of cases.entries()) {
+      assert.equal(w.resolve([w.at(entry)], options), w.node, entry);
+      // The same through a link, whose target is spelled that way.
+      const link = w.link(`links/${String(index)}`, w.at(entry));
+      assert.equal(w.resolve([link], options), w.node, `a link to ${entry}`);
+    }
+    // Letter case alone refuses nothing.
+    assert.equal(w.resolve([w.at('Installation/bin')], { cwd, temporary }), w.at('Installation/bin/node'));
+  });
+
   it('keeps execPath for an entry in or below a folder everybody can write to, sticky or not', () => {
     for (const mode of [0o777, 0o757, 0o1777]) {
       for (const open of ['prefix/bin', 'prefix']) {
