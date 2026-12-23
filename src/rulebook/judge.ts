@@ -36,7 +36,14 @@ export interface Finding {
   readonly facts: readonly Fact[];
   /** The command a person would run to allow this use. */
   readonly allow: string;
+  /** True: the use was there before this change, so it is advice (D-02). */
+  readonly already_there?: true;
+  /** Where the draft of an exception for a break goes. */
+  readonly draft?: string;
 }
+
+/** The file name of the exception for one rule and key. */
+export const exceptionFileName = (_rule: string, _key: string): string => '';
 
 export type UncheckedReason =
   | UnanalysedReason

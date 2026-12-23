@@ -545,6 +545,38 @@ test('an Edit is judged on the whole file', async (t) => {
   assert.deepEqual(made.recorder.starts, []);
 });
 
+test('a move that also adds a use is denied', async (t) => {
+  const made = await world(t);
+  put(made, 'src/held.ts', HELD);
+
+  const moving = async (added: string) => {
+    const runner = createRealRunner({ decide: allowAll });
+    const repo = await resolveRepository({ repo: made.repo }, made.repo, (repoDir) =>
+      createSourceTree({ runner, repoDir, envOverlay: made.envOverlay }),
+    );
+    assert.ok(repo !== null);
+    const engine = createGrammarEngine();
+    const roots = { repoRoot: made.repo, userDir: made.userDir, builtinDir: path.join(PACKAGE_ROOT, 'modules'), npmRoots: [] };
+    const rulebook = composeRulebook({ engine, roots, catalogFile: made.catalog });
+    try {
+      const event = toTellEvent('PreToolUse', writeBody(made, PLAIN, nextId(), 'src/held.ts'));
+      assert.ok(event !== undefined);
+      const changes = [
+        { path: path.join(made.repo, 'src/held.ts'), operation: 'move' as const, to: path.join(made.repo, 'src/moved.ts') },
+        { path: path.join(made.repo, 'src/moved.ts'), operation: 'edit' as const, edits: [{ old_text: 'export const more = 1;', new_text: added }] },
+      ];
+      const judged = await rulebook.judgeEvent(repo, { ...event, changes }, await readProfileStatus({ fs: projectFs(repo), root: '' }));
+      assert.ok(judged !== undefined);
+      return judged.breaks.map((each) => each.target);
+    } finally {
+      await rulebook.close();
+      await engine.dispose();
+    }
+  };
+  assert.deepEqual(await moving('export const more = 2;'), []);
+  assert.deepEqual(await moving("import { frobnicate as again } from 'node:widgets';\nexport const more = again();"), ['src/moved.ts']);
+});
+
 test('an Edit that does not fit the file is not judged', async (t) => {
   const made = await world(t);
   put(made, 'src/held.ts', HELD);

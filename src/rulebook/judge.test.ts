@@ -11,9 +11,9 @@ import { createGrammarEngine } from '../grammar-engine/index.ts';
 import { FAMILIES } from './families/index.ts';
 import type { ApiFacts, FactsPort } from './families/index.ts';
 import { BUILTIN_FAMILIES, WORDING } from './families/wording.ts';
-import { judge } from './judge.ts';
+import { exceptionFileName, judge } from './judge.ts';
 import type { FileChange, Finding, Judgement } from './judge.ts';
-import { createUseAnalyser } from './uses/analyse.ts';
+import { createUseAnalyser, USE_MAX_BYTES } from './uses/analyse.ts';
 
 const MODULES = path.resolve(import.meta.dirname, '..', '..', 'modules');
 const engine = createGrammarEngine();
@@ -265,4 +265,156 @@ test('built-in wording quotes nothing', () => {
     assert.doesNotMatch(text, /node:/, text);
     assert.doesNotMatch(text, /["“”«»]/, text);
   }
+});
+
+/** Line numbers aside, what a finding is: its rule, key and file, and whether it was there before. */
+const placed = (findings: readonly Finding[]): string[] =>
+  findings.map(({ rule, key, path: file, already_there }) =>
+    `${file} ${rule.id.replace('atlas/', '')} ${key}${already_there === true ? ' (already there)' : ''}`);
+
+const EXPERIMENTAL = { [SPIN]: api({ stability: '1' }) };
+const USES = `${NS}widgets.spin();\n`;
+const held = (file: string, before: string | null, after: string | null): FileChange => ({ path: file, before, after });
+const UNCHECKED = (reason: string, ...rules: string[]) => rules.map((rule) => ({ rule_id: `atlas/${rule}`, reason }));
+const EVERY = ['api-availability', 'deprecated-api', 'experimental-api'];
+const ALL_CHECKED = EVERY.map((rule) => `atlas/${rule}`);
+
+test('a moved file brings no new break', async () => {
+  const moved = await judged(EXPERIMENTAL, [held('src/a.ts', USES, null), held('src/b.ts', null, USES)]);
+  assert.deepEqual(placed(moved.breaks), []);
+  assert.deepEqual(placed(moved.advice), [`src/b.ts experimental-api ${SPIN} (already there)`]);
+  // A use taken from one file into another is not new either.
+  const carried = await judged(EXPERIMENTAL, [held('src/a.ts', USES, NS), held('src/b.ts', NS, USES)]);
+  assert.deepEqual(placed(carried.breaks), []);
+  // One more than there was is new, in the file that gained it.
+  const more = await judged(EXPERIMENTAL, [held('src/a.ts', USES, null), held('src/b.ts', null, `${USES}widgets.spin();\n`)]);
+  assert.deepEqual(placed(more.breaks), [`src/b.ts experimental-api ${SPIN}`]);
+});
+
+test('what was there already is advice, and one more use of it is a break', async () => {
+  const kept = await judged(EXPERIMENTAL, [held('src/a.ts', USES, `${USES}export const n = 1;\n`)]);
+  assert.deepEqual(placed(kept.breaks), []);
+  assert.deepEqual(placed(kept.advice), [`src/a.ts experimental-api ${SPIN} (already there)`]);
+  const both = await judged(EXPERIMENTAL, [held('src/a.ts', USES, `${USES}widgets.spin();\n`), held('src/b.ts', USES, USES)]);
+  assert.deepEqual(placed(both.breaks), [`src/a.ts experimental-api ${SPIN}`]);
+  assert.deepEqual(placed(both.advice), [`src/b.ts experimental-api ${SPIN} (already there)`]);
+});
+
+test('a use in code that does not parse is advice, and each rule says it could not be checked', async () => {
+  const found = await judged(EXPERIMENTAL, [added(`${USES}const = ;\n`)]);
+  assert.deepEqual(placed(found.breaks), []);
+  assert.deepEqual(placed(found.advice), [`src/x.ts experimental-api ${SPIN}`]);
+  assert.deepEqual(found.unchecked, UNCHECKED('parse_failed', ...EVERY));
+  assert.deepEqual(found.checked, []);
+  // It was broken before: what is new in it cannot be told, so it stays advice.
+  const fixed = await judged(EXPERIMENTAL, [held('src/x.ts', `${NS}const = ;\n`, USES)]);
+  assert.deepEqual([fixed.breaks.length, fixed.advice.length, fixed.unchecked], [0, 1, UNCHECKED('parse_failed', ...EVERY)]);
+});
+
+test('an unconfirmed profile turns breaks into advice', async () => {
+  const found = await judged(EXPERIMENTAL, [added(USES)], { enforcing: false });
+  assert.deepEqual(placed(found.breaks), []);
+  assert.deepEqual(placed(found.advice), [`src/x.ts experimental-api ${SPIN}`]);
+  assert.equal(found.advice[0]?.draft, undefined);
+  assert.deepEqual(found.checked, ALL_CHECKED);
+});
+
+test('without facts every family is unchecked and nothing is a break', async () => {
+  const none = { breaks: [], advice: [], checked: [] };
+  assert.deepEqual(await judged({}, [added(USES)], { facts: factsOf(EXPERIMENTAL, { ready: [] }) }), {
+    ...none,
+    unchecked: UNCHECKED('sdk_facts_missing', ...EVERY),
+  });
+  assert.deepEqual(await judged({}, [added(USES)], { facts: undefined }), { ...none, unchecked: UNCHECKED('catalog_unavailable', ...EVERY) });
+});
+
+test('one missing line leaves availability unchecked', async () => {
+  const apis = { [SPIN]: api({ stability: '1', added: NEW }) };
+  const found = await judged(apis, [added(USES)], { facts: factsOf(apis, { ready: [23, 24] }) });
+  assert.deepEqual(placed(found.breaks), [`src/x.ts experimental-api ${SPIN}`]);
+  assert.deepEqual(found.unchecked, UNCHECKED('sdk_facts_missing', 'api-availability'));
+  assert.deepEqual(found.checked, ['atlas/deprecated-api', 'atlas/experimental-api']);
+  const unbounded = await judged(apis, [added(USES)], { engines: null });
+  assert.deepEqual(unbounded.unchecked, UNCHECKED('engines_range_missing', 'api-availability'));
+});
+
+test('a file that cannot be read is named for each rule, and the others are still decided', async () => {
+  const unread = [
+    [held('src/view.tsx', null, USES), 'language_not_supported'],
+    [held('src/big.ts', null, `${USES}// ${'x'.repeat(USE_MAX_BYTES)}\n`), 'file_too_large'],
+  ] as const;
+  for (const [change, reason] of unread) {
+    const found = await judged(EXPERIMENTAL, [change, added(USES)]);
+    assert.deepEqual(found.unchecked, UNCHECKED(reason, ...EVERY), reason);
+    assert.deepEqual(found.checked, ALL_CHECKED, reason);
+    assert.deepEqual(placed(found.breaks), [`src/x.ts experimental-api ${SPIN}`], reason);
+  }
+});
+
+test('a file that no rule is about, and a deleted one, make no rule apply', async () => {
+  const none = { breaks: [], advice: [], unchecked: [], checked: [] };
+  const changes = [held('README.md', null, USES), held('src/gone.ts', USES, null), held('notes', 'a', 'b')];
+  for (const facts of [factsOf(EXPERIMENTAL), factsOf({}, { ready: [] }), undefined]) {
+    assert.deepEqual(await judged(EXPERIMENTAL, changes, { facts }), none);
+  }
+  assert.deepEqual(await judged(EXPERIMENTAL, []), none);
+});
+
+test('several uses of one API in a file are one break', async () => {
+  const twice = `${USES}widgets.spin();\nwidgets.spin();\n`;
+  const found = await judged(EXPERIMENTAL, [held('src/a.ts', null, twice), held('src/b.ts', null, USES)]);
+  assert.deepEqual(placed(found.breaks), [`src/a.ts experimental-api ${SPIN}`, `src/b.ts experimental-api ${SPIN}`]);
+  assert.deepEqual(found.advice, []);
+});
+
+test('the order of the files does not change the order of the breaks', async () => {
+  const apis = {
+    [SPIN]: api({ stability: '1', added: NEW }),
+    'node:widgets#stop': api({ stability: '1' }),
+  };
+  const code = `${NS}widgets.stop();\nwidgets.spin();\n`;
+  const changes = ['src/b.ts', 'src/a.ts', 'src/C.ts'].map((file) => added(code, file));
+  const expected = ['src/C.ts', 'src/a.ts', 'src/b.ts'].flatMap((file) => [
+    `${file} api-availability ${SPIN}`,
+    `${file} experimental-api ${SPIN}`,
+    `${file} experimental-api node:widgets#stop`,
+  ]);
+  assert.deepEqual(placed((await judged(apis, changes)).breaks), expected);
+  assert.deepEqual(placed((await judged(apis, [...changes].reverse())).breaks), expected);
+  // A byte order mark and Windows line ends change nothing.
+  const windows = changes.map((change) => ({ ...change, after: `\uFEFF${code.replaceAll('\n', '\r\n')}` }));
+  assert.deepEqual(placed((await judged(apis, windows)).breaks), expected);
+});
+
+test('a break says what rule it is, where each fact was read and where an exception would be drafted', async () => {
+  const [found] = (await judged(EXPERIMENTAL, [added(USES)])).breaks;
+  assert.deepEqual(found?.rule, {
+    id: 'atlas/experimental-api',
+    title: 'No experimental Node API',
+    source: 'a built-in rule of gsd-atlas',
+    status: 'stable',
+    enforced_as: 'exact_fact',
+    applies_to: ['node'],
+    verified_by: 'gsd-atlas',
+  });
+  assert.deepEqual(found?.facts[0]?.citation, { source: SOURCE, url: SOURCE, read_at_version: VERSION, read_at: '2026-12-23' });
+  assert.equal(found?.allow, `gsd-atlas rules allow atlas/experimental-api '${SPIN}'`);
+  assert.equal(found?.draft, `okf/atlas/drafts/exceptions/${exceptionFileName('atlas/experimental-api', SPIN)}.md`);
+});
+
+test('an exception has one file name for each rule and key', () => {
+  const rule = 'atlas/experimental-api';
+  const names = [
+    exceptionFileName(rule, 'node:widgets#Gear'),
+    exceptionFileName(rule, 'node:widgets#gear'),
+    exceptionFileName(rule, 'node:widgets#Gear.make'),
+    exceptionFileName(rule, 'node:widgets#Gear#make'),
+    exceptionFileName('atlas/deprecated-api', 'node:widgets#Gear'),
+    exceptionFileName(rule, `node:widgets#${'x'.repeat(300)}`),
+    exceptionFileName(rule, `node:widgets#${'x'.repeat(301)}`),
+    exceptionFileName(rule, "node:widgets#../..\\'"),
+  ];
+  assert.equal(new Set(names).size, names.length);
+  for (const name of names) assert.match(name, /^[a-z0-9][a-z0-9.-]{0,119}$/);
+  assert.equal(exceptionFileName(rule, 'node:widgets#Gear'), names[0]);
 });
