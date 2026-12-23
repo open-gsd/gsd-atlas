@@ -95,6 +95,7 @@ The review of plans 04-24 to 04-29 (04-REVIEW.md) had three findings. The Open G
 - **Commits:** 5c46ec4 (tests), ac7d2ec (fix), da07702 (a test comment)
 - **What was done:** the host reads the log without taking it. The socket server says whether the reply was sent, and only then are the lines it named dropped, counted and kept as last told. Replies that overlap name different outages. A host that ends in between leaves its lines waiting, so a session can be told twice and never not at all. A line appended while the log is rewritten is carried over, which now holds for the cut at 100 lines too.
 - **Limit:** sent means written to a connection that was still open. A client that dies with the reply unread still counts as told.
+- **After the first CI run:** on Node 24.16.0 `writableFinished` is true also when the write failed, so a note written to nobody still counted as told. The connection must now have no error either (407af2a), and the hook route checks the same (ab31d73 test, 5d7a375 fix). Merged as 1f86fe5.
 - **Proof:** `src/host/outage-told.test.ts` (new), `src/host-transport/server.test.ts`, `src/host-transport/outage.test.ts`, `scripts/host-outage-e2e.test.ts`
 
 ### WR-06: A link that another user can replace is registered to run at every session start
