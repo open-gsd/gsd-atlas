@@ -11,7 +11,7 @@
 import { DIAGNOSTICS_KIND, PROTOCOL_VERSION, RATING_FEATURES, RATING_VALUES } from '../host-client/index.ts';
 import type { Envelope, HostClient, Request } from '../host-client/index.ts';
 import { EXIT_FAILURE, EXIT_OK, EXIT_USAGE, exitCodeFor } from './exit.ts';
-import { isControl, oneLine, printEnvelope, show } from './text.ts';
+import { oneLine, printEnvelope, show, visible } from './text.ts';
 import type { Sinks } from './text.ts';
 
 /** What `diagnostics` needs from the CLI's io. */
@@ -68,15 +68,8 @@ const OPENING = [
   '',
 ].join('\n');
 
-/** Text from the Host's answer made safe for a terminal: control characters, C1 controls and line separators are escaped. */
-function plain(text: string): string {
-  let out = '';
-  for (const char of text) {
-    const code = char.codePointAt(0) as number;
-    out += code === 0x0a || !isControl(code) ? char : `\\u${code.toString(16).padStart(4, '0')}`;
-  }
-  return out;
-}
+/** Text from the Host's answer made safe for a terminal: only its line breaks are left as they are. */
+const plain = (text: string): string => visible(text, '\n');
 
 /** A field value as the person reads it: JSON, or `no data yet` for null. */
 const valueText = (value: unknown): string => (value === null || value === undefined ? 'no data yet' : plain(JSON.stringify(value)));

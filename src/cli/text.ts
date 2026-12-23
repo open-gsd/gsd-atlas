@@ -2,17 +2,20 @@
  * Small text helpers shared by the CLI's commands: a message on one line, and the printing of an envelope with its
  * reasons. They import nothing but the host-client seam (adapter rule).
  */
+import { replaceInvisible } from '../host-client/index.ts';
 import type { Envelope } from '../host-client/index.ts';
 
-/** Control characters, C1 controls and the Unicode line and paragraph separators. */
-export const isControl = (code: number): boolean => code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
+/** A character as JSON escapes it, which is two escapes for one outside the basic plane. */
+const escaped = (char: string): string => Array.from({ length: char.length }, (_, at) => `\\u${char.charCodeAt(at).toString(16).padStart(4, '0')}`).join('');
+
+/**
+ * `text` with every character that a terminal obeys or hides escaped, but for those in `kept`: controls, line
+ * separators, and format characters, which can make a text look reordered or hold more than is seen.
+ */
+export const visible = (text: string, kept = ''): string => replaceInvisible(text, (char) => (kept.includes(char) ? char : escaped(char)));
 
 /** A message on one line: a stray newline must not turn one reason into several (stderr is line-oriented). */
-export function oneLine(text: string): string {
-  let clean = '';
-  for (const char of text) clean += isControl(char.codePointAt(0) as number) ? ' ' : char;
-  return clean;
-}
+export const oneLine = (text: string): string => replaceInvisible(text, () => ' ');
 
 /** Where output goes. The CLI is given its streams; it never writes to the process's own. */
 export interface Sinks {
@@ -32,15 +35,8 @@ export function printEnvelope(sinks: Sinks, envelope: Envelope): void {
   }
 }
 
-/** A value as the person sees it: JSON-quoted, with the characters JSON leaves raw (C1 controls, line separators) escaped too. */
-export function show(text: string): string {
-  let out = '';
-  for (const char of JSON.stringify(text)) {
-    const code = char.codePointAt(0) as number;
-    out += isControl(code) ? `\\u${code.toString(16).padStart(4, '0')}` : char;
-  }
-  return out;
-}
+/** A value as the person sees it: JSON-quoted, with the hidden characters JSON leaves raw escaped too. */
+export const show = (text: string): string => visible(JSON.stringify(text));
 
 /**
  * The line that tells the person what a confirmed `allow` approved: the executable and its arguments, each quoted and

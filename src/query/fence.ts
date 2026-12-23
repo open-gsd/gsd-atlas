@@ -23,6 +23,9 @@ const ANSI_CSI = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 /** Control (Cc), format (Cf), line separator (Zl) and paragraph separator (Zp) code points. */
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
+/** `text` with each invisible character replaced: what a surface that shows such text to a person does with them. */
+export const replaceInvisible = (text: string, replacement: (char: string) => string): string => text.replace(INVISIBLE, replacement);
+
 /**
  * A high surrogate with no low surrogate after it, or a low surrogate with no high one before it. Written
  * without the `u` flag so the pattern sees code units. (`String.prototype.toWellFormed` does the same, but the

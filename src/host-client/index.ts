@@ -55,7 +55,7 @@ export type {
 } from '../host/index.ts';
 // One definition of the tools and of the error schema, shared with Query, so the CLI and the MCP server read the
 // same tool list and build the same requests (QRY-04 parity is structural).
-export { ERROR_SCHEMA, TOOLS, TOOL_NAMES, buildRequest, guideLines } from '../query/index.ts';
+export { ERROR_SCHEMA, TOOLS, TOOL_NAMES, buildRequest, guideLines, replaceInvisible } from '../query/index.ts';
 export type { GuideStatus, GuidedRefusal, ToolDefinition, ToolName } from '../query/index.ts';
 export type { ModuleEntry, ModuleSource, Roots, ShadowedCopy, TierStatus } from '../lang/index.ts';
 // The Guide contract. Adapters see the Guide only through this seam, never src/guide directly (ADR 30).
