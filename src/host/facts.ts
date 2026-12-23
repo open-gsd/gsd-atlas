@@ -16,7 +16,8 @@ import { isCorruptionError, openCatalog } from '../fact-store/index.ts';
 import type { Catalog } from '../fact-store/index.ts';
 import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
-import { linesIn } from '../rulebook/index.ts';
+import { effectiveRange, linesIn } from '../rulebook/index.ts';
+import type { ProfileReading } from '../rulebook/index.ts';
 import { buildNodeFacts } from '../sdk/index.ts';
 import type { BuildReport } from '../sdk/index.ts';
 
@@ -26,6 +27,13 @@ export const FACTS_RECHECK_MS = 86_400_000;
 export const NODE_DATA_PROVIDER = 'nodejs-api-data';
 
 export type FactsState = 'ready' | 'building' | 'missing' | 'off';
+
+/** The Node range the facts of a repository are about. Null: nothing was confirmed, or it names no Node. */
+export function factsRange(reading: ProfileReading): string | null {
+  if (reading.status === 'unconfirmed') return null;
+  const declared = reading.profile.evidence.find((each) => each.field === 'node_floor' && each.key === 'engines.node')?.raw;
+  return effectiveRange({ declared: typeof declared === 'string' ? declared : null, floor: reading.profile['deployment-targets']['node'] ?? null });
+}
 
 export interface FactsKeeperOptions {
   /** The SDK catalog's file. */
@@ -42,8 +50,8 @@ export interface FactsKeeperOptions {
 export interface FactsKeeper {
   /** The facts of `range` are wanted: what the catalog lacks of them is built. It never waits. */
   want(range: string): void;
-  /** A person asks: recheck now and say what each source gave. */
-  refresh(): Promise<BuildReport | { readonly off: true }>;
+  /** A person asks: recheck now, with the lines of `range` among them, and say what each source gave. */
+  refresh(range?: string): Promise<BuildReport | { readonly off: true }>;
   /** Wait for the facts of `range`, joining the build that runs or starting the missing one. A failed build is not repeated. */
   ready(range: string): Promise<'ready' | 'missing' | 'off'>;
   state(range: string): FactsState;
@@ -199,8 +207,9 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
     for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${file}${suffix}`, { force: true });
   }
 
-  async function refreshNow(): Promise<BuildReport> {
+  async function refreshNow(range: string | undefined): Promise<BuildReport> {
     if (request === undefined) return OFFLINE;
+    if (range !== undefined) wanted.add(range);
     try {
       return await recheck();
     } catch (error) {
@@ -233,7 +242,7 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
   return {
     want,
 
-    refresh: () => (disabled ? Promise.resolve({ off: true }) : queued(refreshNow)),
+    refresh: (range) => (disabled ? Promise.resolve({ off: true }) : queued(() => refreshNow(range))),
 
     async ready(range) {
       if (disabled) return 'off';

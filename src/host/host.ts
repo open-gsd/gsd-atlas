@@ -11,6 +11,7 @@
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { z } from 'zod';
 import { compilerWorkerShape, createRealRunner, decide } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
 import { SchemaTooNew, catalogFile, findExistingStore, probeStore } from '../fact-store/index.ts';
@@ -26,6 +27,8 @@ import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
 import { ERROR_SCHEMA, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
 import type { GuideStatus, GuidedRefusal } from '../query/index.ts';
+import { readProfileStatus } from '../rulebook/index.ts';
+import type { ProfileReading } from '../rulebook/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { DEFAULT_TENANT_TUNING, FLIGHT_FILE, FLIGHT_PREVIOUS_FILE, createFlightRecorder, createTenant, noRecentEnvelope, notIndexedNoStore } from '../tenant/index.ts';
@@ -37,15 +40,16 @@ import type { BugDeps, BugRepoData, BugWant } from './bug.ts';
 import { HOST_DEFAULTS } from './defaults.ts';
 import { DIAGNOSTICS_KIND, factsFromStatus, handleDiagnostics, platformFactsOf } from './diagnostics.ts';
 import type { DiagnosticsDeps, RepoFacts } from './diagnostics.ts';
+import { NODE_DATA_PROVIDER, createFactsKeeper, factsRange } from './facts.ts';
 import { ASK_KIND, TELL_KIND, composeGuide, statusGuide } from './guide.ts';
 import { HISTORY_KIND, runHistory } from './history.ts';
 import { createTier } from './tiers.ts';
 import type { HistoryDeps } from './history.ts';
 import { createIdleRegistry } from './idle-registry.ts';
 import { LANG_KINDS, handleLang } from './lang.ts';
-import { handleProfile, isProfileKind } from './profile.ts';
+import { handleProfile, isProfileKind, projectFs } from './profile.ts';
 import type { ProfileKind } from './profile.ts';
-import { classFor, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
+import { classFor, firstProblem, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
 import type { RepoArgs, RepoKind, Resolved, Selection } from './route.ts';
 import { composeRulebook } from './rulebook.ts';
 import type { Host, HostOptions, RequestContext } from './types.ts';
@@ -63,6 +67,13 @@ const NOT_A_REPO = 'repo must be an existing directory inside a git repository.'
 const ALLOW_FORBIDDEN = 'Approvals are recorded only by a person at a terminal with "gsd-atlas allow"; this server cannot record one.';
 
 const RATE_FORBIDDEN = 'Ratings are given only by a person at a terminal with "gsd-atlas rate"; this server cannot record one.';
+
+const REFRESH_KIND = 'rules_refresh';
+const REFRESH_SCHEMA = 'gsd-atlas.rules-refresh/1';
+const REFRESH_FORBIDDEN = "Node's data is refreshed only by a person at a terminal; this server cannot start a download.";
+const REFRESH_ARGS = z.strictObject({ repo: z.string().min(1).optional(), cwd: z.string().min(1).optional() });
+/** The reply of a refresh when the user turned the download off. */
+const REFRESH_OFF = { off: true, built: [], kept: [], failed: [] };
 
 /** The metrics window a diagnostics report reads: 30 days, the metrics retention. */
 const DIAGNOSTICS_WINDOW_MS = 30 * 86_400_000;
@@ -714,6 +725,41 @@ export function createHost(options: HostOptions): Host {
     }
   }
 
+  // Node's data for the rules: who may start a download, and when. Without `options.fetch` nothing is ever requested.
+  const facts = createFactsKeeper({
+    catalog: { file: catalogFile(cacheRoot) },
+    clock,
+    disabled: disabledProviders.includes(NODE_DATA_PROVIDER),
+    fetch: options.fetch,
+    background: options.background === true,
+  });
+
+  /** The facts a confirmed profile needs are built if the catalog lacks them. It starts the work and does not wait. */
+  function wantFacts(reading: ProfileReading): void {
+    const range = factsRange(reading);
+    if (range !== null) facts.want(range);
+  }
+
+  /** The range `repo` needs facts for. Null: none, or its profile can not be read. */
+  const factsRangeOf = async (repo: Resolved): Promise<string | null> => {
+    try {
+      return factsRange(await readProfileStatus({ fs: projectFs(repo), root: '' }));
+    } catch {
+      return null;
+    }
+  };
+
+  /** A person's refresh: it waits for the download and takes no Governor slot, which would hold other work up. */
+  async function refreshRequest(request: Request): Promise<Envelope> {
+    const parsed = REFRESH_ARGS.safeParse(request.args ?? {});
+    if (!parsed.success) return errorEnvelope('invalid_args', firstProblem(parsed.error));
+    const repo = await resolveRepository(parsed.data, hostCwd, makeTree);
+    if (repo === null && parsed.data.repo !== undefined) return errorEnvelope('not_a_repo', NOT_A_REPO);
+    const range = repo === null ? null : await factsRangeOf(repo);
+    const report = await facts.refresh(range ?? undefined);
+    return okEnvelope(REFRESH_SCHEMA, 'off' in report ? REFRESH_OFF : report);
+  }
+
   // The rules an edit or a write is judged by. The SDK catalog is opened by the first one.
   const rulebook = composeRulebook({ engine: options.engine, roots: options.roots, catalogFile: catalogFile(cacheRoot), clock });
 
@@ -728,6 +774,7 @@ export function createHost(options: HostOptions): Host {
     resolveRepo: (directory) => resolveRepository({ repo: directory }, hostCwd, makeTree),
     freshness,
     outageLog: options.outageLog,
+    onReading: wantFacts,
   });
 
   /** The profile kinds: the repository is resolved as for every other kind; no tenant and no store is needed. */
@@ -736,6 +783,11 @@ export function createHost(options: HostOptions): Host {
       clock,
       version: options.version ?? '0.0.0',
       resolveRepo: (selection: Selection) => resolveRepository(selection, hostCwd, makeTree),
+      onConfirmed: (repo: Resolved): void => {
+        void factsRangeOf(repo).then((range) => {
+          if (range !== null) facts.want(range);
+        });
+      },
     };
     return held('profile', classFor('allow'), () => handleProfile(kind, request, context, deps));
   }
@@ -782,6 +834,8 @@ export function createHost(options: HostOptions): Host {
     if (request.kind === ASK_KIND) return guide.ask(request, context);
     // Every origin may preview and read a profile; only a person may confirm one.
     if (isProfileKind(request.kind)) return profileRequest(request.kind, request, context);
+    // Only a person starts a download on demand; an agent is refused before the arguments are read.
+    if (request.kind === REFRESH_KIND) return person ? refreshRequest(request) : errorEnvelope('not_permitted', REFRESH_FORBIDDEN);
     // D-15: an agent never records an approval, whatever the request carries. Checked before the arguments are read.
     if (request.kind === ALLOW_KIND) return person ? allowRequest(request) : errorEnvelope('allow_forbidden', ALLOW_FORBIDDEN);
     // SKL-03: diagnostics are the user's. An agent is refused the whole kind, whatever the arguments, before reading them.
@@ -840,6 +894,8 @@ export function createHost(options: HostOptions): Host {
       historyModules.clear();
       await Promise.all(modules.map((each) => each.dispose().catch(ignore)));
       await guide.close().catch(ignore);
+      // Aborts a download that still runs, so that closing never waits for one.
+      await facts.close().catch(ignore);
       await rulebook.close().catch(ignore);
     },
   };
