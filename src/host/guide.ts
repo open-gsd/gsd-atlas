@@ -11,7 +11,7 @@ import path from 'node:path';
 import { DEGRADED_CODES, okEnvelope } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
 import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
-import type { AskBackend, AskRequest, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
+import type { AskBackend, AskRequest, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
 import { buildRequest, errorEnvelope } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
 import { projectFs } from './profile.ts';
@@ -25,6 +25,12 @@ export const TELL_KIND = 'tell';
 const LEDGER = ['guide', 'ledger.db'] as const;
 
 type ProfileStatus = ReturnType<GuideDeps['profileStatus']>;
+
+/**
+ * The events that have no id per call: the same session sends the same id again after its profile or the outage log has
+ * changed, so these are decided every time. Every other event is answered once, and again with the stored verdict.
+ */
+const DECIDED_EVERY_TIME: ReadonlySet<EventKind> = new Set(['session_start', 'before_compaction']);
 
 /** What the Guide is told when there is no repository to read a profile from: nothing was confirmed. */
 const UNCONFIRMED: ProfileStatus = { status: 'unconfirmed', advising_only: true };
@@ -271,7 +277,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       if (!parsed.success) return guideFor(ledger, undefined, UNCONFIRMED).tell(given as TellEvent);
       const repo = await resolve(parsed.data.session.worktree);
       if (repo === null) return unknownWorktree();
-      return guideFor(ledger, repo, await profileOf(repo)).tell(parsed.data);
+      const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...ledger, get: () => undefined } : ledger;
+      return guideFor(kept, repo, await profileOf(repo)).tell(parsed.data);
     },
 
     async ask(request, context) {
