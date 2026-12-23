@@ -73,7 +73,6 @@ function world(): World {
         version: VERSION,
         platform: process.platform,
         env: { PATH: entries.join(path.delimiter), ...variables },
-        cwd: at('work'),
         temporary: [],
         access,
         ...rest,
@@ -185,21 +184,7 @@ describe('stableNodePath', { skip: process.platform === 'win32' }, () => {
     assert.equal(w.resolve([w.link('tools', bin)]), w.node);
   });
 
-  it('keeps execPath for an entry inside the repository around cwd, also through a link', () => {
-    const w = world();
-    w.folder('repo/.git');
-    const cwd = w.folder('repo/src');
-    const inside = w.bin('repo/tools/bin');
-    assert.equal(w.resolve([inside], { cwd }), w.node);
-    assert.equal(w.resolve([w.link('outside', inside)], { cwd }), w.node);
-    assert.equal(w.resolve([inside], { cwd: w.link('to-repo', w.at('repo')) }), w.node);
-    // A linked worktree has a `.git` file.
-    w.folder('tree/bin');
-    fs.writeFileSync(w.at('tree/.git'), 'gitdir: elsewhere\n');
-    assert.equal(w.resolve([w.bin('tree/bin')], { cwd: w.at('tree') }), w.node);
-  });
-
-  it('keeps execPath for an entry in any other repository, a linked worktree included', () => {
+  it('keeps execPath for an entry in a repository, a linked worktree included', () => {
     const w = world();
     w.folder('other/.git');
     assert.equal(w.resolve([w.bin('other/bin')]), w.node);
@@ -213,7 +198,7 @@ describe('stableNodePath', { skip: process.platform === 'win32' }, () => {
     assert.equal(w.resolve([w.at('other/bin'), w.at('tree/bin'), good]), path.join(good, 'node'));
   });
 
-  it('keeps execPath for an entry that leads through any other repository', () => {
+  it('keeps execPath for an entry that leads through a repository', () => {
     const w = world();
     w.folder('other/.git');
     // The entry is a link into it, its `node` is one, and a link's target passes through it with `..`.
@@ -225,15 +210,13 @@ describe('stableNodePath', { skip: process.platform === 'win32' }, () => {
     assert.equal(w.resolve([w.at('past')]), w.node);
   });
 
-  it('keeps execPath for an entry in the superproject of a submodule, from inside and outside it', () => {
+  it('keeps execPath for an entry in a submodule or in its superproject', () => {
     const w = world();
     w.folder('super/.git');
-    const cwd = w.folder('super/module');
+    w.folder('super/module');
     fs.writeFileSync(w.at('super/module/.git'), 'gitdir: ../.git/modules/module\n');
-    for (const bin of [w.bin('super/bin'), w.bin('super/module/bin')]) {
-      assert.equal(w.resolve([bin], { cwd }), w.node);
-      assert.equal(w.resolve([bin]), w.node);
-    }
+    assert.equal(w.resolve([w.bin('super/bin')]), w.node);
+    assert.equal(w.resolve([w.bin('super/module/bin')]), w.node);
   });
 
   it('keeps execPath for a link below a home folder that is a repository', () => {
@@ -250,13 +233,14 @@ describe('stableNodePath', { skip: process.platform === 'win32' }, () => {
     const execPath = w.at('opt/homebrew/Cellar/node/26.13.1_4/bin/node');
     fs.writeFileSync(execPath, 'node\n');
     const bin = w.bin('opt/homebrew/bin', '../Cellar/node/26.13.1_4/bin/node');
-    const mac = { execPath, homebrew, platform: 'darwin' } as const;
+    const anywhere = { execPath, platform: 'darwin' } as const;
+    const mac = { ...anywhere, homebrew };
     assert.equal(w.resolve([bin], mac), path.join(bin, 'node'));
     assert.equal(w.resolve([w.bin('usr/bin', path.join(bin, 'node'))], mac), w.at('usr/bin/node'));
 
     assert.equal(w.resolve([bin], { ...mac, platform: 'linux' }), execPath);
     // The same layout somewhere else, also when it is called the same: the place counts and not what it holds.
-    assert.equal(w.resolve([bin], { ...mac, homebrew: undefined }), execPath);
+    assert.equal(w.resolve([bin], anywhere), execPath);
     // A link at that place does not lend it to the repository it leads to.
     assert.equal(w.resolve([bin], { ...mac, homebrew: w.link('elsewhere/homebrew', homebrew) }), execPath);
     // A repository below it, such as a tap, and one above it are refused.
@@ -282,19 +266,11 @@ describe('stableNodePath', { skip: process.platform === 'win32' }, () => {
     assert.equal(world().resolve([path.dirname(link)], { execPath, version, access }), link);
   });
 
-  it('keeps execPath for a node link that leads on through the repository, which could point it elsewhere', () => {
-    const w = world();
-    w.folder('repo/.git');
-    const step = w.link('repo/node', w.node);
-    assert.equal(w.resolve([w.bin('prefix/bin', step)], { cwd: w.at('repo') }), w.node);
-  });
-
   it('keeps execPath for a refused entry in another letter case, where that opens the same folder', (t) => {
     const w = world();
     if (!fs.existsSync(w.at('WORK'))) return t.skip('this file system tells the two apart');
     w.folder('Repo/.git');
     w.bin('Repo/tools');
-    const cwd = w.at('Repo');
     const temporary = [w.at('temp')];
     w.bin('temp/bin');
     const shell = w.link('state/shell-1', path.dirname(w.bin('installation/bin')));
@@ -302,9 +278,7 @@ describe('stableNodePath', { skip: process.platform === 'win32' }, () => {
     w.bin('fnm_multishells/1_2/bin');
     w.link('linked/node_modules', w.at('installation'));
     const cases = [
-      ['repo/tools', { cwd }],
-      ['REPO/tools', { cwd }],
-      ['Repo/tools', { cwd: w.at('rEPO') }],
+      ['repo/tools', {}],
       ['TEMP/bin', { temporary }],
       ['temp/bin', { temporary: [w.at('Temp')] }],
       ['state/SHELL-1/bin', { variables: { FNM_MULTISHELL_PATH: shell } }],
@@ -319,7 +293,7 @@ describe('stableNodePath', { skip: process.platform === 'win32' }, () => {
       assert.equal(w.resolve([link], options), w.node, `a link to ${entry}`);
     }
     // Letter case alone refuses nothing.
-    assert.equal(w.resolve([w.at('Installation/bin')], { cwd, temporary }), w.at('Installation/bin/node'));
+    assert.equal(w.resolve([w.at('Installation/bin')], { temporary }), w.at('Installation/bin/node'));
   });
 
   it('keeps execPath for an entry in or below a folder everybody can write to, sticky or not', () => {
