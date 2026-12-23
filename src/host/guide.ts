@@ -8,13 +8,15 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEGRADED_CODES, okEnvelope } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
-import { askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
-import type { AskRequest, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
-import type { ProjectFs } from '../project-model/index.ts';
-import { errorEnvelope } from '../query/index.ts';
+import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
+import type { AskBackend, AskRequest, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
+import { buildRequest, errorEnvelope } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
+import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
+import type { RequestContext } from './types.ts';
 
 export const ASK_KIND = 'ask';
 export const TELL_KIND = 'tell';
@@ -33,6 +35,8 @@ export interface ComposeGuideOptions {
   readonly clock: Clock;
   /** The directory a question that names no repository is about. */
   readonly cwd: string;
+  /** The code tools as this caller may use them: the path a `code_*` request takes. */
+  query(request: Request, context: RequestContext): Promise<Envelope>;
   /** The repository around `directory`, or null when there is none. */
   resolveRepo(directory: string): Promise<Resolved | null>;
   /** Brings `paths` (worktree-relative) up to date as far as it can. It never creates a store. */
@@ -42,7 +46,7 @@ export interface ComposeGuideOptions {
 }
 
 export interface HostGuide {
-  ask(request: Request): Promise<Envelope>;
+  ask(request: Request, context: RequestContext): Promise<Envelope>;
   tell(request: Request): Promise<Envelope>;
   close(): Promise<void>;
 }
@@ -58,23 +62,20 @@ function splitSelection(args: unknown): { readonly given: unknown; readonly name
   return { given, named };
 }
 
+/** The arguments, with the request's own budget when they name none, as the code tools read it. */
+function withBudget({ args, budget_tokens }: Request): unknown {
+  if (budget_tokens === undefined || typeof args !== 'object' || args === null || Array.isArray(args)) return args;
+  return { budget_tokens, ...args };
+}
+
 const unknownWorktree = (): Envelope => errorEnvelope('unknown_worktree', 'The worktree must be an absolute directory inside a git repository.');
 
 const noLedger = (): Envelope => errorEnvelope('ledger_unavailable', 'This host could not open its session ledger.');
 
 /** Where the repository's profile concept stands. A concept that can not be read was not confirmed. */
 async function profileOf(repo: Resolved): Promise<ProfileStatus> {
-  const read = (file: string) => repo.tree.readText(repo.worktree, file);
-  const project: ProjectFs = {
-    readText: read,
-    async exists(files) {
-      const found = new Set<string>();
-      for (const file of files) if ((await read(file)).kind === 'ok') found.add(file);
-      return found;
-    },
-  };
   try {
-    const { status, advising_only } = await readProfileStatus({ fs: project, root: '' });
+    const { status, advising_only } = await readProfileStatus({ fs: projectFs(repo), root: '' });
     return { status, advising_only };
   } catch {
     return UNCONFIRMED;
@@ -90,6 +91,106 @@ function fromRoot(repo: Resolved, directory: string, paths: readonly string[]): 
     // The directory was removed since it resolved; its paths are read as given.
   }
   return paths.map((file) => path.relative(repo.worktree, path.resolve(real, file)).split(path.sep).join('/'));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The back-ends of `ask how` and `ask impact`: the alpha's code tools, asked as a `code_*` request would ask them.
+
+/** The most symbols one question is answered about. */
+const MAX_SYMBOLS = 5;
+const NAME_A_SYMBOL = 'Name a symbol in "symbols" to get facts about it.';
+const MORE_SYMBOLS = `Only the first ${String(MAX_SYMBOLS)} symbols were answered. Ask again about the others.`;
+const PAGE_ONE = 'Some results were cut. Ask about one symbol, with its "more" value as "cursor", to page through it.';
+
+type CodeTool = 'code_context' | 'code_impact';
+type Query = (request: Request) => Promise<Envelope>;
+
+const resultCount = (reply: Envelope): number => (reply.data as { results?: readonly unknown[] } | null)?.results?.length ?? 0;
+
+/** One symbol's answer. A name no definition has exactly gets the names near it, when there are any. */
+async function aboutSymbol(tool: CodeTool, name: string, asked: AskRequest, budget: number, query: Query): Promise<Envelope> {
+  const common = { name, repo: asked.worktree, budget_tokens: budget };
+  const found = await query(
+    buildRequest(tool, {
+      ...common,
+      ...(asked.paths?.length === 1 ? { path: asked.paths[0] } : {}),
+      ...(asked.cursor === undefined ? {} : { more: asked.cursor }),
+    }),
+  );
+  if (tool !== 'code_context' || !found.ok || found.truncated === true || resultCount(found) > 0) return found;
+  // A `code_find` cursor would not continue a context question, so none is given.
+  const { more: _more, ...near } = await query(buildRequest('code_find', common));
+  return near.ok && resultCount(near) > 0 ? near : found;
+}
+
+/** A reply with its citation and text ids prefixed, and its text fenced with `nonce`, so several can share one envelope. */
+function apart(reply: Envelope, prefix: string, nonce: string): { readonly reply: Envelope; readonly data: object } {
+  const own = reply.untrusted_text?.nonce ?? nonce;
+  return {
+    data: JSON.parse(
+      JSON.stringify(reply.data, (key, value: unknown) => (key === 'citation' && typeof value === 'string' ? prefix + value : value)),
+    ) as object,
+    reply: {
+      ...reply,
+      citations: (reply.citations ?? []).map((citation) => ({
+        ...citation,
+        id: prefix + citation.id,
+        ...(citation.text_ref === undefined ? {} : { text_ref: prefix + citation.text_ref }),
+      })),
+      untrusted_text: {
+        nonce,
+        // The text never holds its own nonce (Query omits such a line), so only the fence's two markers change.
+        entries: (reply.untrusted_text?.entries ?? []).map((entry) => ({ ref: prefix + entry.ref, text: entry.text.replaceAll(own, nonce) })),
+      },
+    },
+  };
+}
+
+/** Several symbols' answers as one envelope: `result.symbols` holds each, in the order asked. */
+function together(replies: readonly Envelope[]): Envelope {
+  const nonce = replies.find((each) => each.untrusted_text !== undefined)?.untrusted_text?.nonce;
+  const parts = replies.map((each, index) => apart(each, `s${String(index + 1)}-`, nonce ?? ''));
+  const all = parts.map((part) => part.reply);
+  const truncated = all.some((each) => each.truncated === true);
+  const watermarks = all.flatMap((each) => each.watermark ?? []);
+  const degraded = DEGRADED_CODES.filter((code) => all.some((each) => each.degraded?.includes(code)));
+  const hints = [...new Set([...all.flatMap((each) => each.hints ?? []), ...(truncated ? [PAGE_ONE] : [])])];
+  const data = { symbols: parts.map(({ data, reply }) => ({ ...data, ...(reply.more === undefined ? {} : { more: reply.more }) })) };
+  const envelope = okEnvelope(all[0]?.schema ?? '', data, all.flatMap((each) => each.diagnostics), {
+    citations: all.flatMap((each) => each.citations ?? []),
+    ...(watermarks.length === 0
+      ? {}
+      : {
+          watermark: {
+            seq: Math.max(...watermarks.map((mark) => mark.seq)),
+            stalePaths: [...new Set(watermarks.flatMap((mark) => mark.stalePaths))],
+          },
+        }),
+    ...(nonce === undefined ? {} : { untrusted_text: { nonce, entries: all.flatMap((each) => each.untrusted_text?.entries ?? []) } }),
+    ...(truncated ? { truncated: true } : {}),
+    ...(hints.length === 0 ? {} : { hints }),
+  });
+  return degraded.length === 0 ? envelope : { ...envelope, degraded };
+}
+
+function codeBackend(tool: CodeTool, query: Query): AskBackend {
+  return async (asked) => {
+    const symbols = [...new Set(asked.symbols ?? [])];
+    if (symbols.length === 0) {
+      return { ...okEnvelope('', null, [], { hints: [NAME_A_SYMBOL], tier: 'none' }), degraded: ['no_rules'] };
+    }
+    const named = symbols.slice(0, MAX_SYMBOLS);
+    // The budget is for the whole answer, so the symbols share it.
+    const budget = Math.max(1, Math.floor((asked.budget_tokens ?? DEFAULT_BUDGET_TOKENS) / named.length));
+    const replies: Envelope[] = [];
+    for (const name of named) {
+      const reply = await aboutSymbol(tool, name, asked, budget, query);
+      if (!reply.ok) return reply;
+      replies.push(reply);
+    }
+    const whole = replies.length === 1 ? (replies[0] as Envelope) : together(replies);
+    return symbols.length === named.length ? whole : { ...whole, hints: [...(whole.hints ?? []), MORE_SYMBOLS] };
+  };
 }
 
 export function composeGuide(options: ComposeGuideOptions): HostGuide {
@@ -109,13 +210,13 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     }
   }
 
-  /** A Guide over one request's repository: `profile` was read for it. */
-  function guideFor(ledger: Ledger, repo: Resolved | undefined, profile: ProfileStatus) {
+  /** A Guide for one request: `profile` was read from its repository, and `backends` ask with its caller's powers. */
+  function guideFor(ledger: Ledger, repo: Resolved | undefined, profile: ProfileStatus, backends: GuideDeps['backends'] = {}) {
     return createGuide({
       ledger,
       clock,
       profileStatus: () => profile,
-      backends: {},
+      backends,
       ...(repo === undefined
         ? {}
         : { staleness: (paths: readonly string[], directory: string) => options.freshness(repo, fromRoot(repo, directory, paths)) }),
@@ -139,15 +240,17 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       return guideFor(ledger, repo, await profileOf(repo)).tell(parsed.data);
     },
 
-    async ask(request) {
+    async ask(request, context) {
       const ledger = await ledgerNow();
       if (ledger === undefined) return noLedger();
-      const { given, named } = splitSelection(request.args);
+      const { given, named } = splitSelection(withBudget(request));
       const parsed = askRequestSchema.safeParse(given);
       if (!parsed.success) return guideFor(ledger, undefined, UNCONFIRMED).ask(given as AskRequest);
       const repo = await resolve(parsed.data.worktree ?? parsed.data.session?.worktree ?? named ?? options.cwd);
       if (repo === null) return unknownWorktree();
-      return guideFor(ledger, repo, await profileOf(repo)).ask({ ...parsed.data, worktree: repo.worktree });
+      const query: Query = (asked) => options.query(asked, context);
+      const backends = { how: codeBackend('code_context', query), impact: codeBackend('code_impact', query) };
+      return guideFor(ledger, repo, await profileOf(repo), backends).ask({ ...parsed.data, worktree: repo.worktree });
     },
 
     async close() {

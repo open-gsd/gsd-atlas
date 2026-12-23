@@ -42,6 +42,8 @@ import { createTier } from './tiers.ts';
 import type { HistoryDeps } from './history.ts';
 import { createIdleRegistry } from './idle-registry.ts';
 import { LANG_KINDS, handleLang } from './lang.ts';
+import { handleProfile, isProfileKind } from './profile.ts';
+import type { ProfileKind } from './profile.ts';
 import { classFor, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
 import type { RepoArgs, RepoKind, Resolved, Selection } from './route.ts';
 import type { Host, HostOptions, RequestContext } from './types.ts';
@@ -671,9 +673,21 @@ export function createHost(options: HostOptions): Host {
     stateDir: options.stateDir,
     clock,
     cwd: hostCwd,
+    // The very path a `code_*` request takes, with the powers of whoever asked.
+    query: dispatch,
     resolveRepo: (directory) => resolveRepository({ repo: directory }, hostCwd, makeTree),
     freshness,
   });
+
+  /** The profile kinds: the repository is resolved as for every other kind; no tenant and no store is needed. */
+  function profileRequest(kind: ProfileKind, request: Request, context: RequestContext): Promise<Envelope> {
+    const deps = {
+      clock,
+      version: options.version ?? '0.0.0',
+      resolveRepo: (selection: Selection) => resolveRepository(selection, hostCwd, makeTree),
+    };
+    return held('profile', classFor('allow'), () => handleProfile(kind, request, context, deps));
+  }
 
   async function dispatch(request: Request, context: RequestContext): Promise<Envelope> {
     if (request.protocol !== PROTOCOL_VERSION) {
@@ -714,7 +728,9 @@ export function createHost(options: HostOptions): Host {
     if (request.kind === HISTORY_KIND) return historyRequest(request);
     // Both are open to every origin: `ask` writes nothing durable and a verdict grants no power.
     if (request.kind === TELL_KIND) return guide.tell(request);
-    if (request.kind === ASK_KIND) return guide.ask(request);
+    if (request.kind === ASK_KIND) return guide.ask(request, context);
+    // Every origin may preview and read a profile; only a person may confirm one.
+    if (isProfileKind(request.kind)) return profileRequest(request.kind, request, context);
     // D-15: an agent never records an approval, whatever the request carries. Checked before the arguments are read.
     if (request.kind === ALLOW_KIND) return person ? allowRequest(request) : errorEnvelope('allow_forbidden', ALLOW_FORBIDDEN);
     // SKL-03: diagnostics are the user's. An agent is refused the whole kind, whatever the arguments, before reading them.
