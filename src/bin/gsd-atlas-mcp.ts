@@ -6,14 +6,14 @@
  * watcher or grammar exists.
  *
  * Tool calls go to the resident host over its socket (FOUND-04), which is launched detached when none serves and
- * stays for other clients when this server ends. A server started with `--allow-build`, and one on Windows, where the
- * host has no socket yet, composes its own Host in process; that Host is closed, with its workers, when input ends or
- * on the first SIGTERM or SIGINT (exit 143 or 130; a second signal exits at once), so a client that terminates the
- * server by signal leaves no dirty sentinel, no held lease and no uncheckpointed WAL behind (IN-07).
+ * stays for other clients when this server ends. On Windows, where the host has no socket yet, this server composes its
+ * own Host in process; that Host is closed, with its workers, when input ends or on the first SIGTERM or SIGINT (exit
+ * 143 or 130; a second signal exits at once), so a client that terminates the server by signal leaves no dirty
+ * sentinel, no held lease and no uncheckpointed WAL behind (IN-07).
  *
- * The one flag is `--allow-build` (D-15, SEC-02). This is the MCP origin: the Host that serves it never records an
- * approval and, unless the person who started the server passed the flag, never runs a command from the user's
- * permission list.
+ * The one flag is `--allow-build` (D-15, SEC-02). It goes to the host with each request. This is the MCP origin: the
+ * Host never records an approval for it and, unless the person who started the server passed the flag, never runs a
+ * command from the user's permission list.
  */
 import { protocolStdout, runMcpShim } from '../mcp-shim/index.ts';
 
@@ -35,9 +35,8 @@ if (!flags.ok) {
 } else {
   const cwd = process.cwd();
   const { allowBuild } = flags;
-  // The resident Host runs no command for an agent. `--allow-build` keeps its own Host until each request carries its
-  // origin to the resident one. Windows has no host socket yet.
-  const inProcess = allowBuild || process.platform === 'win32';
+  // Windows has no host socket yet.
+  const inProcess = process.platform === 'win32';
   let composed: ComposedSocketClient | undefined;
 
   /** Composes on the first call; a failure to compose is retried on the next call and reported to this one. */
@@ -45,7 +44,7 @@ if (!flags.ok) {
     async handle(request) {
       composed ??= inProcess
         ? composeHost({ cwd, env: process.env, stderr: process.stderr, origin: 'mcp', allowBuild })
-        : composeSocketClient({ cwd, env: process.env, origin: 'mcp' });
+        : composeSocketClient({ cwd, env: process.env, origin: 'mcp', allowBuild });
       return composed.client.handle(request);
     },
   };

@@ -5,8 +5,10 @@
  * request, on SIGTERM or SIGINT, after the Host's idle eviction time with no request, or when its socket or lease file
  * is deleted; each way it finishes the requests in flight, closes every tenant and releases the lease.
  *
- * Its standard streams are ignored by the launcher. The Host is composed with origin `mcp` and no `--allow-build`, the
- * least power any client has, until a request carries its own origin to the Host.
+ * Its standard streams are ignored by the launcher. Each request carries its own origin in its headers, and the Host
+ * decides its powers from that; `--allow-build` counts only from an `mcp` client. The Host is composed with the least
+ * power any client has (origin `mcp`, no `--allow-build`). The approvals it reads are those of its own user directory,
+ * and the rest of its environment is that of the client that launched it.
  */
 import { rmdirSync } from 'node:fs';
 import os from 'node:os';
@@ -45,6 +47,7 @@ async function serve(): Promise<void> {
     origin: 'mcp',
     allowBuild: false,
     npmRootsPerRepo: true,
+    resident: true,
   });
 
   let stopping: Promise<void> | undefined;
@@ -75,7 +78,10 @@ async function serve(): Promise<void> {
     paths,
     build: version,
     protocol: PROTOCOL_VERSION,
-    handle: (request) => (lifetime === undefined ? composed.client.handle(request) : lifetime.track(() => composed.client.handle(request))),
+    handle: (request, origin, allowBuild) => {
+      const answer = () => composed.host.handle(request, { origin, allowBuild: origin === 'mcp' && allowBuild });
+      return lifetime === undefined ? answer() : lifetime.track(answer);
+    },
     onDrain: end,
   });
   lifetime = watchHostLifetime({

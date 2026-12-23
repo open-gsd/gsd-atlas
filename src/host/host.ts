@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { compilerWorkerShape, createRealRunner, decide } from '../command-runner/index.ts';
-import type { CommandRunner } from '../command-runner/index.ts';
+import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
 import { SchemaTooNew, findExistingStore, probeStore } from '../fact-store/index.ts';
 import type { ResolveStoreLocationInput } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, createAnswerId, diagnostic, failEnvelope, okEnvelope, systemClock } from '../facts/index.ts';
@@ -28,7 +28,7 @@ import { ERROR_SCHEMA, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { DEFAULT_TENANT_TUNING, FLIGHT_FILE, FLIGHT_PREVIOUS_FILE, createFlightRecorder, createTenant, noRecentEnvelope, notIndexedNoStore } from '../tenant/index.ts';
-import type { Tenant } from '../tenant/index.ts';
+import type { CommandGate, Tenant } from '../tenant/index.ts';
 import { ALLOW_KIND, handleAllow, needsApprovalFrom, permissionsFor } from './allow.ts';
 import type { AllowDeps } from './allow.ts';
 import { BUG_KIND, BUG_SCHEMA, configFactsOf, createBugState, handleBug, readTenant } from './bug.ts';
@@ -43,7 +43,7 @@ import { createIdleRegistry } from './idle-registry.ts';
 import { LANG_KINDS, handleLang } from './lang.ts';
 import { classFor, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
 import type { RepoArgs, RepoKind, Resolved, Selection } from './route.ts';
-import type { Host, HostOptions } from './types.ts';
+import type { Host, HostOptions, RequestContext } from './types.ts';
 
 const ignore = (): void => {};
 
@@ -97,17 +97,40 @@ export function createHost(options: HostOptions): Host {
   // The real runner and Governor are created on first use, so a Host that only serves lang kinds builds neither.
   let runner: CommandRunner | undefined = options.runner;
   let governor: Governor | undefined = options.governor;
-  // D-15, SEC-02: who started this Host decides which permission list it may use. An agent's server (`mcp`) has none
-  // unless the person started it with `--allow-build`; a Host given its own runner was composed with the same rule.
-  const origin = options.origin ?? 'cli';
-  const permissions = permissionsFor(origin, options.allowBuild === true, config.permissions);
+  // D-15, SEC-02: the origin of each request decides which permission list it may use. A request without a context of
+  // its own has the powers the Host was composed with.
+  const composedContext: RequestContext = { origin: options.origin ?? 'cli', allowBuild: options.allowBuild === true };
+  const userList = options.userPermissions ?? ((): UserPermissions | undefined => config.permissions);
+  const grantedTo = (context: RequestContext): UserPermissions | undefined => permissionsFor(context.origin, context.allowBuild, userList());
+  const transport = options.transport ?? (composedContext.origin === 'cli' ? 'in-process' : 'stdio');
   // The compiler worker is started only through the runner's exact built-in shape (plan 03-19), built here from the running
   // Node and the package's own worker file. A Host given its own runner was composed with the same shape.
-  const getRunner = (): CommandRunner =>
-    (runner ??= createRealRunner({
-      builtinShapes: [compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() })],
-      ...(permissions === undefined ? {} : { user: permissions }),
-    }));
+  const builtinShapes = (): [ReturnType<typeof compilerWorkerShape>] => [
+    compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() }),
+  ];
+  // Git and the built-in workers: this runner needs no user list.
+  const getRunner = (): CommandRunner => (runner ??= createRealRunner({ builtinShapes: builtinShapes() }));
+  /** The runner that starts a module's command for a caller holding `granted`: with no list, only built-ins start. */
+  const commandRunner = (granted: UserPermissions | undefined): CommandRunner =>
+    granted === undefined
+      ? getRunner()
+      : (options.userRunner?.(granted) ?? options.runner ?? createRealRunner({ builtinShapes: builtinShapes(), user: granted }));
+  /** Whether `granted` approves exactly this command for `repoDir`; the first-party git rule is not an approval. */
+  function userApproved(granted: UserPermissions | undefined, repoDir: string, command: readonly string[]): boolean {
+    const [executable, ...rest] = command;
+    if (executable === undefined || granted === undefined || granted.allow.length === 0) return false;
+    const decision = decide({ executable, args: rest, cwd: repoDir }, { repo: repoDir }, granted);
+    return decision.allowed && decision.via === 'user';
+  }
+  /**
+   * SEC-02 (plan 03-29): a language module's `precise.command` runs only for a command a person approved exactly, and
+   * only when the caller of THIS request may use the user's list. A Tenant is shared by every origin, so each
+   * maintenance request brings its own gate.
+   */
+  function commandGate(context: RequestContext, repoDir: string): CommandGate {
+    const granted = grantedTo(context);
+    return { runner: commandRunner(granted), approved: (command) => userApproved(granted, repoDir, command), needsApprovalFrom };
+  }
   const getGovernor = (): Governor => (governor ??= createGovernor({ clock }));
 
   const makeTree = (repoDir: string): SourceTree =>
@@ -186,18 +209,7 @@ export function createHost(options: HostOptions): Host {
       ...(config.providers === undefined ? {} : { providers: config.providers }),
       tiers: tierFor,
       knownAdapters,
-      // SEC-02 (plan 03-29): a language module's `precise.command` runs only for a command a person approved exactly, through
-      // this Host's own runner, and only when THIS Host may use the user's list (an MCP server has none without `--allow-build`).
-      commands: {
-        runner: getRunner(),
-        approved: (command) => {
-          const [executable, ...rest] = command;
-          if (executable === undefined || permissions === undefined || permissions.allow.length === 0) return false;
-          const decision = decide({ executable, args: rest, cwd: resolved.repoDir }, { repo: resolved.repoDir }, permissions);
-          return decision.allowed && decision.via === 'user';
-        },
-        needsApprovalFrom,
-      },
+      commands: commandGate(composedContext, resolved.repoDir),
       ...(options.resolverFactory === undefined ? {} : { resolverFactory: options.resolverFactory }),
       ...(options.version === undefined ? {} : { version: options.version }),
       ...(options.metrics === undefined ? {} : { metrics: options.metrics }),
@@ -266,7 +278,7 @@ export function createHost(options: HostOptions): Host {
     return state === 'indexed' || state === 'newer_schema';
   }
 
-  async function repoRequest(request: Request, kind: RepoKind): Promise<Envelope> {
+  async function repoRequest(request: Request, kind: RepoKind, context: RequestContext): Promise<Envelope> {
     const parsed: RepoArgs = parseRepoArgs(kind, request.args);
     if (!parsed.ok) return errorEnvelope('invalid_args', parsed.message);
 
@@ -278,7 +290,7 @@ export function createHost(options: HostOptions): Host {
     const key = resolved.identity.storeId;
     tenantIdle.begin(key);
     try {
-      return await serveRepo(request, kind, parsed, resolved);
+      return await serveRepo(request, kind, parsed, resolved, context);
     } finally {
       tenantIdle.end(key);
       if (!tenants.has(key)) tenantIdle.forget(key);
@@ -290,6 +302,7 @@ export function createHost(options: HostOptions): Host {
     kind: RepoKind,
     parsed: Extract<RepoArgs, { readonly ok: true }>,
     resolved: Resolved,
+    context: RequestContext,
   ): Promise<Envelope> {
     // A tenant that is being closed (idle eviction, `closeTenant`) releases its writer lease before a new one may
     // open the same store; otherwise the new tenant would find the lease taken and start as a follower.
@@ -336,7 +349,7 @@ export function createHost(options: HostOptions): Host {
         case 'build':
           return tenant.build(resolved.worktree);
         case 'maintain':
-          return tenant.maintain(parsed.task, { worktree: resolved.worktree, full: parsed.full });
+          return tenant.maintain(parsed.task, { worktree: resolved.worktree, full: parsed.full, commands: commandGate(context, resolved.repoDir) });
         case 'status':
           return tenant.statusEnvelope(parsed.sinceMs);
         case 'rate':
@@ -429,14 +442,16 @@ export function createHost(options: HostOptions): Host {
   }
 
   /**
-   * What `lang_list` needs to show a module's `precise.command` as approved: a check, against the permission list THIS Host
-   * may use (so an MCP server without `--allow-build` shows it as still needing approval), whether the person approved
-   * that exact command for the repository around the request. It asks the very rule the runner will apply, `decide`, and
-   * counts only a user approval (the first-party git rule is not an approval). With no list there is nothing to resolve
-   * or check, so a Host that has no approvals pays nothing for it. Nothing is started and nothing is read from the repository.
+   * What `lang_list` needs to show a module's `precise.command` as approved: a check, against the permission list the
+   * caller of this request may use (so an MCP server without `--allow-build` shows it as still needing approval), whether
+   * the person approved that exact command for the repository around the request. It asks the very rule the runner will
+   * apply, `decide`, and counts only a user approval. With no list there is nothing to resolve or check, so a caller that
+   * has no approvals pays nothing for it. Nothing is started and nothing is read from the repository.
    */
-  async function approvalCheck(request: Request): Promise<((command: readonly string[]) => boolean) | undefined> {
-    if (request.kind !== 'lang_list' || permissions === undefined || permissions.allow.length === 0) return undefined;
+  async function approvalCheck(request: Request, context: RequestContext): Promise<((command: readonly string[]) => boolean) | undefined> {
+    if (request.kind !== 'lang_list') return undefined;
+    const granted = grantedTo(context);
+    if (granted === undefined || granted.allow.length === 0) return undefined;
     const args = (typeof request.args === 'object' && request.args !== null ? request.args : {}) as { repo?: unknown; roots?: { repoRoot?: unknown } | null };
     const named =
       typeof args.repo === 'string' ? args.repo : typeof args.roots?.repoRoot === 'string' ? args.roots.repoRoot : options.roots.repoRoot;
@@ -444,12 +459,7 @@ export function createHost(options: HostOptions): Host {
     const resolved = await resolveRepository({ repo: named }, hostCwd, makeTree);
     if (resolved === null) return undefined;
     const { repoDir } = resolved;
-    return (command) => {
-      const [executable, ...rest] = command;
-      if (executable === undefined) return false;
-      const decision = decide({ executable, args: rest, cwd: repoDir }, { repo: repoDir }, permissions);
-      return decision.allowed && decision.via === 'user';
-    };
+    return (command) => userApproved(granted, repoDir, command);
   }
 
   /**
@@ -525,7 +535,7 @@ export function createHost(options: HostOptions): Host {
       io: options.diagnostics?.io,
       platform: options.diagnostics?.platform ?? platformFactsOf(os.platform(), os.release(), process.versions.node),
       agentHost: options.diagnostics?.agentHost ?? 'unknown',
-      transport: origin === 'mcp' ? 'stdio' : 'in-process',
+      transport,
       modules: () =>
         resolveModules({ ...options.roots, repoRoot: path.join(userDir, NO_REPOSITORY), npmRoots: [] }).modules.map((entry) => ({
           name: entry.name,
@@ -621,7 +631,7 @@ export function createHost(options: HostOptions): Host {
         })),
         config: configFactsOf(config, options.metrics),
       }),
-      hostHealth: () => ({ tenantsLoaded: tenants.size, transport: origin === 'mcp' ? 'stdio' : 'in-process', uptimeMs: Math.max(0, clock.now() - startedAt) }),
+      hostHealth: () => ({ tenantsLoaded: tenants.size, transport, uptimeMs: Math.max(0, clock.now() - startedAt) }),
       repoData: bugRepoData,
       clearFlight: bugClearFlight,
       excerptEvents: options.bug?.excerptEvents,
@@ -632,7 +642,7 @@ export function createHost(options: HostOptions): Host {
     return handleBug(request, deps);
   }
 
-  async function dispatch(request: Request): Promise<Envelope> {
+  async function dispatch(request: Request, context: RequestContext): Promise<Envelope> {
     if (request.protocol !== PROTOCOL_VERSION) {
       return errorEnvelope(
         'unsupported_protocol',
@@ -640,7 +650,7 @@ export function createHost(options: HostOptions): Host {
       );
     }
     if (closed) return errorEnvelope('host_closed', 'This host was closed.');
-    return stampAnswer(request.kind, await route(request));
+    return stampAnswer(request.kind, await route(request, context));
   }
 
   /**
@@ -655,9 +665,11 @@ export function createHost(options: HostOptions): Host {
     return { ...envelope, answer_id: createAnswerId() };
   }
 
-  async function route(request: Request): Promise<Envelope> {
+  async function route(request: Request, context: RequestContext): Promise<Envelope> {
+    // Only a person at a terminal may approve, control diagnostics, make a bug bundle or rate.
+    const person = context.origin === 'cli';
     if ((LANG_KINDS as readonly string[]).includes(request.kind)) {
-      const approved = await approvalCheck(request);
+      const approved = await approvalCheck(request, context);
       return handleLang(request, {
         roots: options.roots,
         engine: options.engine,
@@ -667,17 +679,17 @@ export function createHost(options: HostOptions): Host {
       });
     }
     if (request.kind === HISTORY_KIND) return historyRequest(request);
-    // D-15: an agent's server never records an approval, whatever the request carries. Checked before the arguments are read.
-    if (request.kind === ALLOW_KIND) return origin === 'mcp' ? errorEnvelope('allow_forbidden', ALLOW_FORBIDDEN) : allowRequest(request);
-    // SKL-03: diagnostics are the user's. An agent's server refuses the whole kind, whatever the arguments, before reading them.
+    // D-15: an agent never records an approval, whatever the request carries. Checked before the arguments are read.
+    if (request.kind === ALLOW_KIND) return person ? allowRequest(request) : errorEnvelope('allow_forbidden', ALLOW_FORBIDDEN);
+    // SKL-03: diagnostics are the user's. An agent is refused the whole kind, whatever the arguments, before reading them.
     if (request.kind === DIAGNOSTICS_KIND) {
-      return origin === 'mcp' ? errorEnvelope('diagnostics_forbidden', DIAGNOSTICS_FORBIDDEN) : diagnosticsRequest(request);
+      return person ? diagnosticsRequest(request) : errorEnvelope('diagnostics_forbidden', DIAGNOSTICS_FORBIDDEN);
     }
-    // SKL-04: a bug bundle is a person's. An agent's server refuses the whole kind, whatever the arguments, before reading them.
-    if (request.kind === BUG_KIND) return origin === 'mcp' ? errorEnvelope('bug_forbidden', BUG_FORBIDDEN) : bugRequest(request);
-    // D-16: users rate, agents do not. There is no MCP tool for it; a Host started for MCP also refuses the request kind itself.
-    if (request.kind === 'rate' && origin === 'mcp') return errorEnvelope('rate_forbidden', RATE_FORBIDDEN);
-    if (isRepoKind(request.kind)) return repoRequest(request, request.kind);
+    // SKL-04: a bug bundle is a person's. An agent is refused the whole kind, whatever the arguments, before reading them.
+    if (request.kind === BUG_KIND) return person ? bugRequest(request) : errorEnvelope('bug_forbidden', BUG_FORBIDDEN);
+    // D-16: users rate, agents do not. There is no MCP tool for it; the request kind itself is refused to an agent too.
+    if (request.kind === 'rate' && !person) return errorEnvelope('rate_forbidden', RATE_FORBIDDEN);
+    if (isRepoKind(request.kind)) return repoRequest(request, request.kind, context);
     return errorEnvelope('unknown_kind', `request kind ${short(JSON.stringify(request.kind))} is not known to this host`);
   }
 
@@ -702,9 +714,9 @@ export function createHost(options: HostOptions): Host {
   }
 
   return {
-    async handle(request: Request): Promise<Envelope> {
+    async handle(request: Request, context: RequestContext = composedContext): Promise<Envelope> {
       try {
-        return await dispatch(request);
+        return await dispatch(request, context);
       } catch (error) {
         // Only a bug gets here. Say so by name, without the message: it can quote paths.
         return failEnvelope(ERROR_SCHEMA, [

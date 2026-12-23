@@ -685,7 +685,7 @@ describe('Host: every request carries its own origin', () => {
       ({
         handle: createSocketHostClient({
           paths,
-          origin: origin as 'cli' | 'mcp',
+          origin,
           allowBuild,
           build: 'test',
           cwd: dir,

@@ -355,13 +355,13 @@ export async function handleAllow(request: Request, deps: AllowDeps): Promise<En
 }
 
 /**
- * The user permission list a Host of this origin may use (D-15, SEC-02). A person at a terminal (`cli`) gets the list. An
- * agent's server (`mcp`) gets NONE unless the person started it with `--allow-build`: an approval recorded for the CLI
- * must not become something an agent can trigger just because its server is running. `undefined` is no list at all, so
- * only the first-party built-ins can run.
+ * The user permission list a request of this origin may use (D-15, SEC-02). A person at a terminal (`cli`) gets the
+ * list. An agent's server (`mcp`) gets NONE unless the person started it with `--allow-build`: an approval recorded for
+ * the CLI must not become something an agent can trigger just because a host is running. A `hook` never gets it.
+ * `undefined` is no list at all, so only the first-party built-ins can run.
  */
 export function permissionsFor(origin: HostOrigin, allowBuild: boolean, permissions: UserPermissions | undefined): UserPermissions | undefined {
-  return origin === 'mcp' && !allowBuild ? undefined : permissions;
+  return origin === 'cli' || (origin === 'mcp' && allowBuild) ? permissions : undefined;
 }
 
 /**

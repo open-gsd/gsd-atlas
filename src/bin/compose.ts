@@ -70,6 +70,11 @@ export interface ComposeOptions {
   readonly tuning?: HostOptions['tuning'];
   /** Tenants look for npm language modules in their own repository. The resident host sets it. Default false. */
   readonly npmRootsPerRepo?: boolean;
+  /**
+   * This composition serves clients of every origin until it is evicted: it reads the user's approvals for each request
+   * that may use them, and reports the socket as its transport. The resident host sets it. Default false.
+   */
+  readonly resident?: boolean;
 }
 
 export interface Composed {
@@ -113,7 +118,14 @@ export function composeHost(options: ComposeOptions): Composed {
   // constants. Every tenant's tier draws on it, so the compiler's memory is bounded machine-wide, not per repository.
   const memory = createTierMemory({ totalMemBytes: options.totalMemBytes ?? os.totalmem() });
   const runner = makeRunner({ env: options.env, permissions: config.permissions, origin, allowBuild });
+  /** What the resident host adds: approvals recorded after it started, and a runner that holds them. */
+  const resident: Partial<HostOptions> = {
+    transport: 'unix-socket',
+    userPermissions: () => loadUserConfig(roots.userDir, options.env).config.permissions,
+    userRunner: (user) => makeRunner({ env: options.env, permissions: user, origin: 'cli' }),
+  };
   const host = createHost({
+    ...(options.resident === true ? resident : {}),
     roots,
     engine,
     runner,
