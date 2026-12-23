@@ -9,7 +9,7 @@ import { Worker } from 'node:worker_threads';
 import { openDatabase } from '../sqlite/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { openLedger } from './ledger.ts';
-import type { EventKey } from './ledger.ts';
+import type { EventKey, OpenBreak, Snapshot } from './ledger.ts';
 import type { Verdict } from './verdict.ts';
 
 const first: Verdict = {
@@ -326,4 +326,168 @@ test('a verdict and its counts are written together', async (t) => {
   }, /cut/);
   assert.equal(ledger.get(key('e_1')), undefined);
   assert.deepEqual(ledger.repeats('/repo', 's1', RULE, 'src/a.ts'), { target: 0, rule: 0 });
+});
+
+const snapshot: Snapshot = {
+  'src/a.ts': { hash: 'h1', breaks: null },
+  'src/b.ts': { hash: 'h2', breaks: [{ rule: RULE, key: 'node:widgets#frobnicate', count: 2 }] },
+  'src/gone.ts': { hash: null, breaks: [] },
+};
+
+test('a snapshot is taken once', async (t) => {
+  const { open } = setup(t);
+  const one = await open();
+  one.putSnapshot('/repo', 's1', 'c1', snapshot);
+  one.close();
+  const two = await open();
+  assert.equal(two.takeSnapshot('/repo', 's2', 'c1'), undefined);
+  assert.equal(two.takeSnapshot('/other', 's1', 'c1'), undefined);
+  assert.deepEqual(two.takeSnapshot('/repo', 's1', 'c1'), snapshot);
+  assert.equal(two.takeSnapshot('/repo', 's1', 'c1'), undefined);
+  assert.equal(two.takeSnapshot('/repo', 's1', 'never put'), undefined);
+});
+
+test('a session holds at most 32 snapshots, and the oldest goes first', async (t) => {
+  const ledger = await setup(t).open();
+  ledger.putSnapshot('/repo', 's2', 'c1', snapshot);
+  for (let n = 1; n <= 32; n += 1) ledger.putSnapshot('/repo', 's1', `c${String(n)}`, {});
+  // Stored again, so it is now the newest and the second is the oldest.
+  ledger.putSnapshot('/repo', 's1', 'c1', snapshot);
+  ledger.putSnapshot('/repo', 's1', 'c33', {});
+
+  const kept = Array.from({ length: 33 }, (_, i) => `c${String(i + 1)}`).filter(
+    (id) => ledger.takeSnapshot('/repo', 's1', id) !== undefined,
+  );
+  assert.equal(kept.length, 32);
+  assert.ok(!kept.includes('c2'), 'the oldest was dropped');
+  assert.deepEqual(ledger.takeSnapshot('/repo', 's2', 'c1'), snapshot);
+});
+
+const broken: OpenBreak = { rule: RULE, target: 'src/a.ts', key: 'node:widgets#frobnicate' };
+
+test('open breaks survive a reopen', async (t) => {
+  const { open } = setup(t);
+  const one = await open();
+  assert.deepEqual(one.openBreaks('/repo', 's1'), []);
+  one.setOpenBreaks('/repo', 's1', [broken, { ...broken, target: 'src/b.ts' }]);
+  one.setOpenBreaks('/repo', 's1', [broken]);
+  one.close();
+  const two = await open();
+  assert.deepEqual(two.openBreaks('/repo', 's1'), [broken]);
+  assert.deepEqual([two.openBreaks('/repo', 's2'), two.openBreaks('/other', 's1')], [[], []]);
+  two.setOpenBreaks('/repo', 's1', []);
+  assert.deepEqual(two.openBreaks('/repo', 's1'), []);
+});
+
+test('the Stop hold is per repository and session and survives a reopen', async (t) => {
+  const { open } = setup(t);
+  const one = await open();
+  assert.equal(one.heldAtStop('/repo', 's1'), false);
+  one.markHeldAtStop('/repo', 's1');
+  one.markHeldAtStop('/repo', 's1');
+  one.close();
+  const two = await open();
+  const held = () => [two.heldAtStop('/repo', 's1'), two.heldAtStop('/repo', 's2'), two.heldAtStop('/other', 's1')];
+  assert.deepEqual(held(), [true, false, false]);
+  two.clearHeldAtStop('/repo', 's1');
+  assert.deepEqual(held(), [false, false, false]);
+});
+
+test('a session knows the files it left', async (t) => {
+  const { open } = setup(t);
+  const one = await open();
+  assert.deepEqual(one.knownFiles('/repo', 's1'), new Map());
+  one.noteFiles('/repo', 's1', [
+    { path: 'src/a.ts', hash: 'h1' },
+    { path: 'src/b.ts', hash: 'h2' },
+  ]);
+  one.noteFiles('/repo', 's1', [{ path: 'src/a.ts', hash: 'h3' }]);
+  one.noteFiles('/repo', 's1', [{ path: 'src/gone.ts', hash: null }]);
+  one.close();
+  const two = await open();
+  assert.deepEqual(
+    two.knownFiles('/repo', 's1'),
+    new Map([
+      ['src/a.ts', 'h3'],
+      ['src/b.ts', 'h2'],
+      ['src/gone.ts', null],
+    ]),
+  );
+  assert.deepEqual([two.knownFiles('/repo', 's2').size, two.knownFiles('/other', 's1').size], [0, 0]);
+});
+
+test('a notice is given once per repository', async (t) => {
+  const { open } = setup(t);
+  const one = await open();
+  assert.equal(one.noticeGiven('/repo', 'rules_in_force'), false);
+  one.markNotice('/repo', 'rules_in_force');
+  one.markNotice('/repo', 'rules_in_force');
+  one.close();
+  const two = await open();
+  assert.equal(two.noticeGiven('/repo', 'rules_in_force'), true);
+  assert.deepEqual([two.noticeGiven('/other', 'rules_in_force'), two.noticeGiven('/repo', 'another')], [false, false]);
+});
+
+test('a surface seen is remembered, with when it was first and last seen', async (t) => {
+  const { file, dir } = setup(t);
+  const clock = new FakeClock(1000);
+  const open = async () => dir.adopt(await openLedger({ file, clock }));
+  const one = await open();
+  assert.deepEqual(one.surfaces(), new Map());
+  one.markSurface('codex');
+  await clock.advance(500);
+  one.markSurface('codex');
+  one.markSurface('claude-code');
+  one.close();
+  assert.deepEqual(
+    (await open()).surfaces(),
+    new Map([
+      ['claude-code', 1500],
+      ['codex', 1500],
+    ]),
+  );
+  const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+  assert.deepEqual(db.prepare("SELECT first_seen, last_seen FROM surfaces WHERE surface = 'codex'").get(), {
+    first_seen: 1000,
+    last_seen: 1500,
+  });
+});
+
+test('only the named fields of a snapshot and of an open break are stored, so no source text gets in', async (t) => {
+  const { open, file, dir } = setup(t);
+  const ledger = await open();
+  const text = 'const secret = 1;';
+  const file1 = { hash: 'h1', breaks: [{ rule: RULE, key: 'k', count: 1, text }], text };
+  const judged = { ...broken, text };
+  ledger.putSnapshot('/repo', 's1', 'c1', { 'src/a.ts': file1 });
+  ledger.setOpenBreaks('/repo', 's1', [judged]);
+
+  const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+  const rows = [
+    ...db.prepare('SELECT snapshot AS kept FROM snapshots').all(),
+    ...db.prepare('SELECT breaks AS kept FROM open_breaks').all(),
+  ];
+  assert.equal(rows.length, 2);
+  assert.ok(!JSON.stringify(rows).includes('secret'));
+});
+
+test('a stored value of another shape is read as absent', async (t) => {
+  const { open, file, dir } = setup(t);
+  const ledger = await open();
+  const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+  for (const [n, other] of ['not json', '{"src/a.ts":{"hash":1,"breaks":null}}', 'null'].entries()) {
+    const command = `c${String(n)}`;
+    ledger.putSnapshot('/repo', 's1', command, snapshot);
+    db.prepare('UPDATE snapshots SET snapshot = ? WHERE command_id = ?').run(other, command);
+    assert.equal(ledger.takeSnapshot('/repo', 's1', command), undefined, other);
+  }
+  ledger.setOpenBreaks('/repo', 's1', [broken]);
+  db.exec(`UPDATE open_breaks SET breaks = '[{"rule":1}]'`);
+  assert.deepEqual(ledger.openBreaks('/repo', 's1'), []);
+  ledger.noteFiles('/repo', 's1', [
+    { path: 'src/a.ts', hash: 'h1' },
+    { path: 'src/b.ts', hash: 'h2' },
+  ]);
+  db.exec("UPDATE session_files SET hash = x'00' WHERE path = 'src/a.ts'");
+  assert.deepEqual(ledger.knownFiles('/repo', 's1'), new Map([['src/b.ts', 'h2']]));
 });
