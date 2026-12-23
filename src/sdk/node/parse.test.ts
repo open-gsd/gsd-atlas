@@ -192,7 +192,9 @@ function noted(stabilityText: string): SdkSymbolRow {
     classes: [klass('Class: `widgets.Gear`', { classMethods: [method('Static method: `Gear.make()`')] })],
     modules: [section('Promises API', { methods: [method('`widgetsPromises.spin()`')] })],
   });
-  return rowAt(rowsOf(nodeDocument({ modules: [widgets, page('gadgets', { methods: [method('`gadgets.wind()`')] })] })), 'node:widgets#old');
+  // `hum()` is headed without its module's name, which code writes all the same.
+  const gadgets = page('gadgets', { methods: [method('`gadgets.wind()`'), method('`hum()`')] });
+  return rowAt(rowsOf(nodeDocument({ modules: [widgets, gadgets] })), 'node:widgets#old');
 }
 
 test('versions are plain and listed from the highest to the lowest', () => {
@@ -230,6 +232,7 @@ test('a code span that names an API of the document is the replacement', () => {
     ['Deprecated. Please use the `widgets.spin(a[, b])` instead.', 'node:widgets#spin'],
     ['Deprecated, use `widgetsPromises.spin()`.', 'node:widgets/promises#spin'],
     ['Deprecated: replaced by `gadgets.wind`.', 'node:gadgets#wind'],
+    ['Deprecated: Use `gadgets.hum()` instead.', 'node:gadgets#hum'],
     ['Deprecated: Use the static method `Gear.make()` instead.', 'node:widgets#Gear.make'],
     ['Deprecated. Use `whirl` instead.', 'node:widgets#whirl'],
     ['Deprecated: Use `sprocket()` instead.', 'global#sprocket'],
