@@ -714,7 +714,6 @@ The store moves to `<cache root>/gsd-atlas/<store id>` when the git common direc
 - [How to register the MCP server with Claude Code, Cursor and Codex](../how-to/register-the-mcp-server.md)
 - [How to answer a question about an older commit](../how-to/answer-a-question-about-an-older-commit.md)
 - [How to keep the store healthy](../how-to/keep-the-store-healthy.md)
-- [How to run the measured gates locally](../how-to/run-the-measured-gates-locally.md)
 - [How to contribute a change](../how-to/contribute-a-change.md)
 - [How to see why atlas gave an answer](../how-to/see-why-atlas-gave-an-answer.md)
 - [How to find the code that cites an ADR](../how-to/find-the-code-that-cites-an-adr.md)

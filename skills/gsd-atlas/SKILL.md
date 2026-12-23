@@ -58,6 +58,8 @@ If the answer is marked `not_built`, nothing was added to memory, so also write 
 - `atlas_review`: what needs attention in this change?
 - `atlas_tell`: tell Atlas what happened or what was decided. The six questions above record nothing durable.
 
+`atlas_history`, `atlas_check`, `atlas_plan` and `atlas_review` are not built yet and answer `not_built`. That is no answer, so read the code or ask the person.
+
 The `code_find`, `code_refs`, `code_context`, `code_impact` and `code_explain` lookups still work, as do `atlas_status` and `lang_list`. Give `kind: adr` to `code_find` or `code_refs` to find an ADR or the comments that cite it. `code_explain` says where a fact came from. `not_indexed` means these lookups have no index: report it and read the files.
 
 ## Read the answer with care

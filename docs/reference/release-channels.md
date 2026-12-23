@@ -18,7 +18,7 @@ A channel is a version shape and an npm dist-tag with the same name. A channel h
 - `npm publish` itself refuses a prerelease version when no `--tag` is given ("You must specify a tag using --tag when publishing a prerelease version"), so a missing tag cannot put a prerelease on `latest`.
 - A version number, once published, can never be used again, even after an unpublish.
 
-The first alpha is `0.1.0-alpha.0`. The alpha promises no date for a stable release.
+The first version on npm is `0.1.0-alpha.0`. The alpha promises no date for a stable release.
 
 ## The release workflow
 
@@ -36,11 +36,11 @@ The file is `.github/workflows/release.yml`. It runs on `workflow_dispatch` only
 
 | Job | Runs | Permissions |
 | --- | --- | --- |
-| `verify` | The guard (real releases only), checkout, Node 24.16.0, `npm ci --ignore-scripts`, the toolchain check, `npm run typecheck`, `npm run lint`, `npm run build`, `npm run schema:check`, `npm test`, `node scripts/eval/verify-prereg.ts`, `release-check` on the chosen channel, `npm pack`, and the upload of the tarball as the artifact `package-tarball`. | `contents: read` |
+| `verify` | The guard (real releases only), checkout, Node 24.16.0, `npm ci --ignore-scripts`, the toolchain check, `npm run typecheck`, `npm run lint`, `npm run build`, `npm run schema:check`, `npm test`, `release-check` on the chosen channel, `npm pack` (the job summary shows the SHA-256 of the tarball), and the upload of the tarball as the artifact `package-tarball`. | `contents: read` |
 | `publish` | After `verify`, in the GitHub environment `npm-publish`: the guard again, checkout, Node 24.16.0 with the registry `https://registry.npmjs.org`, the toolchain check, the download of `package-tarball`, then one of two publish steps. | `contents: read` and the OIDC `id-token` write permission, on this job only |
 
 - The tarball that `publish` sends is the tarball that `verify` packed and checked; it is not rebuilt.
-- Both publish steps run `npm publish <tarball> --provenance --access public --tag <channel>`, and add `--dry-run` when `dry_run` is true. The step with `auth` set to `oidc` has no token in its environment. The step with `auth` set to `token` sets `NODE_AUTH_TOKEN` from the secret `NPM_TOKEN`; it is the only place that secret is used.
+- Both publish steps run `npm publish <tarball> --provenance --access public --tag <channel>`, and add `--dry-run` when `dry_run` is true. The step with `auth` set to `oidc` is given no token. The step with `auth` set to `token` sets `NODE_AUTH_TOKEN` from the secret `NPM_TOKEN`; it is the only place that secret is used.
 - Workflow inputs reach shell code through environment variables, never by interpolation into a `run` block.
 - No step is optional: the workflow has no `continue-on-error` and no `|| true`.
 - Every action is pinned to a commit SHA with a version comment. Dependencies are installed with `npm ci --ignore-scripts`, and no package cache is used in a release build.
