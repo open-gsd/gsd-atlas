@@ -8,7 +8,8 @@
  * path are chosen by the composition root, and the location of the project's own TypeScript travels in the first
  * stdin message, never in argv.
  *
- * The resident host launcher is a second exact shape of the same kind, used by `launchDetached` (`real.ts`).
+ * The resident host launcher is a second exact shape of the same kind, used by `launchDetached` (`real.ts`), and the
+ * linter worker a third (`eslintWorkerShape`).
  */
 import path from 'node:path';
 import type { BuiltinShape, CommandSpec } from './spec.ts';
@@ -104,5 +105,32 @@ export function hostLauncherShape(options: HostLauncherShapeOptions): BuiltinSha
     executable: options.nodePath,
     args: [{ literal: options.entryPath }, { literal: 'serve' }],
     env: {},
+  };
+}
+
+/** The id of the linter worker, which loads the repository's own ESLint and its configuration. */
+export const ESLINT_WORKER_ID = 'eslint-worker';
+
+export interface EslintWorkerShapeOptions {
+  /** The running Node binary, as the exact string the spec will carry (normally `process.execPath`). */
+  readonly execPath: string;
+  /** The absolute path of the worker file, chosen by the composition root. */
+  readonly workerPath: string;
+}
+
+/**
+ * The one shape of the linter worker (RULE-08, D-47): Node and the worker file, with no flag and no further argument; the
+ * environment may hold only `GSD_ATLAS_WORKER=1`. The rules, the file contents and the repository travel on standard
+ * input, never in argv. The worker runs code of the repository, so no runner accepts it unless its composition root
+ * injects this shape.
+ */
+export function eslintWorkerShape(options: EslintWorkerShapeOptions): BuiltinShape {
+  if (options.execPath === '') throw new TypeError('eslintWorkerShape: execPath must not be empty');
+  if (!path.isAbsolute(options.workerPath)) throw new TypeError('eslintWorkerShape: workerPath must be absolute');
+  return {
+    id: ESLINT_WORKER_ID,
+    executable: options.execPath,
+    args: [{ literal: options.workerPath }],
+    env: { GSD_ATLAS_WORKER: '^1$' },
   };
 }
