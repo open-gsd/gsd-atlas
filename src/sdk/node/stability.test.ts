@@ -1,0 +1,171 @@
+/**
+ * Where an API's stability comes from, in one document and over the lines of an `engines` range (SDK-01; plan 05-10), over
+ * invented documents. An unknown stability stays unknown: it never blocks.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type { SdkSymbolRow } from '../../fact-store/index.ts';
+import { klass, method, nodeDocument, page, section } from './__fixtures__/widgets.ts';
+import type { Entry } from './__fixtures__/widgets.ts';
+import { parseNodeApi } from './parse.ts';
+import { stabilityAcross, stabilityMajor } from './stability.ts';
+import type { LineStability } from './stability.ts';
+
+function rowsOf(...modules: Entry[]): ReadonlyMap<string, SdkSymbolRow> {
+  const parsed = parseNodeApi(nodeDocument({ modules, globals: [], methods: [] }), {
+    version: '24.99.0',
+    sourceUrl: 'https://docs.example.invalid/api/all.json',
+    readAt: '2026-12-23T00:00:00.000Z',
+  });
+  assert.ok(!('error' in parsed), JSON.stringify(parsed));
+  return new Map(parsed.symbols.map((row) => [row.key, row]));
+}
+
+const levelOf = (rows: ReadonlyMap<string, SdkSymbolRow>, key: string): unknown[] => {
+  const row = rows.get(key);
+  assert.ok(row !== undefined, `${key} is in: ${[...rows.keys()].join(' ')}`);
+  return [row.stability, row.stabilityFrom];
+};
+
+test('a level with its sub-level in the text and one written as a number have the same major', () => {
+  const rows = rowsOf(
+    page('widgets', {
+      methods: [
+        method('`widgets.inText()`', { stability: 1, stabilityText: '.2 - Release candidate' }),
+        method('`widgets.asNumber()`', { stability: 1.2, stabilityText: 'Experimental' }),
+        method('`widgets.words()`', { stability: '1' }),
+        method('`widgets.outside()`', { stability: 9 }),
+      ],
+    }),
+  );
+  assert.deepEqual(levelOf(rows, 'node:widgets#inText'), ['1.2', 'own']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#asNumber'), ['1.2', 'own']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#words'), [null, null]);
+  assert.deepEqual(levelOf(rows, 'node:widgets#outside'), [null, null]);
+  for (const [value, major] of [['1', 1], ['1.0', 1], ['1.2', 1], ['0', 0], ['2', 2], ['3', 3]] as const) {
+    assert.equal(stabilityMajor(value), major, value);
+  }
+  for (const value of [null, '', 'stable', '1x', '4', '-1']) assert.equal(stabilityMajor(value), null, String(value));
+});
+
+test("an API's own level wins over its class's, and its class's over its page's", () => {
+  const rows = rowsOf(
+    page('widgets', {
+      stability: 2,
+      classes: [
+        klass('Class: `widgets.Gear`', {
+          stability: 1,
+          classMethods: [method('Static method: `Gear.make()`'), method('Static method: `Gear.old()`', { stability: 0 })],
+          methods: [method('`gear.mesh()`')],
+        }),
+        klass('Class: `widgets.Cog`', { classMethods: [method('Static method: `Cog.make()`')] }),
+      ],
+    }),
+  );
+  assert.deepEqual(levelOf(rows, 'node:widgets#Gear'), ['1', 'own']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#Gear.make'), ['1', 'class']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#Gear.old'), ['0', 'own']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#Gear#mesh'), ['1', 'class']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#Cog.make'), ['2', 'page']);
+});
+
+test("a section with a level of its own does not let the page's level through", () => {
+  const rows = rowsOf(
+    page('widgets', {
+      stability: 2,
+      modules: [
+        section('Faster spinning', { stability: 1, methods: [method('`widgets.hurry()`')] }),
+        section('Plain spinning', { stability: 2, methods: [method('`widgets.idle()`')] }),
+      ],
+    }),
+  );
+  assert.deepEqual(levelOf(rows, 'node:widgets#hurry'), [null, null]);
+  assert.deepEqual(levelOf(rows, 'node:widgets#idle'), ['2', 'page']);
+});
+
+test('a level that only one overload has does not speak for the API', () => {
+  const stable = method('`widgets.spin()`', { meta: { added: 'v20.0.0' } });
+  const marked = method('`widgets.spin(speed)`', { stability: 0, meta: { added: 'v20.0.0' } });
+  for (const methods of [
+    [stable, marked],
+    [marked, stable],
+  ]) {
+    assert.deepEqual(levelOf(rowsOf(page('widgets', { stability: 2, methods })), 'node:widgets#spin'), ['2', 'page']);
+  }
+  assert.deepEqual(levelOf(rowsOf(page('widgets', { stability: 2, methods: [marked, marked] })), 'node:widgets#spin'), ['0', 'own']);
+});
+
+const own = (stability: string): LineStability['row'] => ({ stability, stabilityFrom: 'own' });
+const fromPage = (stability: string): LineStability['row'] => ({ stability, stabilityFrom: 'page' });
+const UNKNOWN = { stability: null, from: null, version: null };
+const across = (...lines: LineStability[]) => stabilityAcross(lines, { lowestMajor: 22 });
+
+test("a page's level counts when the lowest and the newest line both give it", () => {
+  assert.deepEqual(across({ version: '22.9.0', row: fromPage('1') }, { version: '26.1.0', row: fromPage('1.2') }), {
+    stability: '1.2',
+    from: 'page',
+    version: '26.1.0',
+  });
+  // The newest line has the page but no longer this member: its page still speaks.
+  assert.deepEqual(across({ version: '22.9.0', row: fromPage('1') }, { version: '26.1.0', page: { stability: '1' } }), {
+    stability: '1',
+    from: 'page',
+    version: '26.1.0',
+  });
+  assert.deepEqual(across({ version: '22.9.0', row: fromPage('1') }, { version: '26.1.0', page: { stability: '2' } }), UNKNOWN);
+  // One line is both the lowest and the newest.
+  assert.deepEqual(across({ version: '22.9.0', row: fromPage('1') }), { stability: '1', from: 'page', version: '22.9.0' });
+});
+
+test('a marker only in the lowest line does not count', () => {
+  const nothing = { stability: null, stabilityFrom: null } as const;
+  assert.deepEqual(across({ version: '26.1.0', row: nothing }, { version: '22.9.0', row: fromPage('1') }), UNKNOWN);
+  assert.deepEqual(across({ version: '22.9.0', row: fromPage('1') }, { version: '26.1.0', page: { stability: null } }), UNKNOWN);
+  // Nor one only in the newest line, or in a line between them.
+  assert.deepEqual(across({ version: '22.9.0', row: nothing }, { version: '26.1.0', row: fromPage('1') }), UNKNOWN);
+  assert.deepEqual(across({ version: '24.9.0', row: fromPage('1') }, { version: '26.1.0', row: fromPage('1') }), UNKNOWN);
+});
+
+test('a marker in the lowest line counts when the newest does not document the page', () => {
+  assert.deepEqual(across({ version: '22.9.0', row: fromPage('1') }, { version: '26.1.0' }), {
+    stability: '1',
+    from: 'page',
+    version: '22.9.0',
+  });
+});
+
+test("the newest line that documents an API has the word on its own level", () => {
+  assert.deepEqual(across({ version: '22.9.0', row: own('1') }, { version: '26.1.0', row: own('2') }, { version: '24.0.0', row: own('1.1') }), {
+    stability: '2',
+    from: 'own',
+    version: '26.1.0',
+  });
+  // Removed in the newest line: the newest line that still has it speaks.
+  assert.deepEqual(across({ version: '22.9.0', row: own('1') }, { version: '24.0.0', row: own('0') }, { version: '26.1.0' }), {
+    stability: '0',
+    from: 'own',
+    version: '24.0.0',
+  });
+  // A marker that the newest line dropped is not brought back from an older one.
+  assert.deepEqual(across({ version: '22.9.0', row: own('1') }, { version: '26.1.0', row: fromPage('2') }), UNKNOWN);
+  assert.deepEqual(across({ version: '22.9.0', row: own('1'), page: { stability: '2' } }, { version: '26.1.0', row: fromPage('2') }), {
+    stability: '2',
+    from: 'page',
+    version: '26.1.0',
+  });
+  assert.deepEqual(across({ version: '26.1.0', row: { stability: '1', stabilityFrom: 'class' } }), {
+    stability: '1',
+    from: 'class',
+    version: '26.1.0',
+  });
+});
+
+test('nothing anywhere is unknown', () => {
+  const rows = rowsOf(page('widgets', { methods: [method('`widgets.spin()`')] }));
+  assert.deepEqual(levelOf(rows, 'node:widgets#spin'), [null, null]);
+  const nothing = { stability: null, stabilityFrom: null } as const;
+  assert.deepEqual(across({ version: '22.9.0', row: nothing }, { version: '26.1.0', row: nothing }), UNKNOWN);
+  assert.deepEqual(across(), UNKNOWN);
+  assert.deepEqual(across({ version: '26.1.0' }), UNKNOWN);
+});
