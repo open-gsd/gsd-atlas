@@ -27,6 +27,7 @@ import type {
   DirectoryListing,
   DirectoryStatus,
   HashPathsResult,
+  HooksPath,
   ListDirectoryOptions,
   ListTreeResult,
   ReadManyResult,
@@ -459,6 +460,10 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
         }
       }
       return { blobs, diagnostics };
+    },
+
+    hooksPath(): Promise<HooksPath | null> {
+      return Promise.resolve({ dir: `${FAKE_WORKTREE}/.git/hooks`, configured: false });
     },
 
     identity(): Promise<SourceTreeIdentity> {

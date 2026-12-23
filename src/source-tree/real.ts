@@ -30,6 +30,7 @@ import { filterSourceSet, SOURCE_PEEK_BYTES } from './source-set.ts';
 import type { PathAttributes, PeekResult } from './source-set.ts';
 import type {
   HashPathsResult,
+  HooksPath,
   ListTreeResult,
   ReadManyResult,
   ReadTextResult,
@@ -126,6 +127,16 @@ function confinedIndexFile(worktree: string, indexFile: string): string {
   const first = path.relative(gitDir, real).split(path.sep)[0];
   if (!isInside(gitDir, real) || first === 'worktrees' || first === 'modules') throw refuse('is not in the git directory of this worktree');
   return real;
+}
+
+/** `target` with links followed as far as it exists, so two spellings of one directory compare equal. */
+function canonicalPath(target: string): string {
+  try {
+    return fs.realpathSync.native(target);
+  } catch {
+    const parent = path.dirname(target);
+    return parent === target ? target : path.join(canonicalPath(parent), path.basename(target));
+  }
 }
 
 /** Parses `ls-files -s -z --cached`: `<mode> <id> <stage>\t<path>` per NUL-separated record, stage 0 unless unmerged. */
@@ -729,6 +740,19 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
     return { rootCommit, storeId, commonDir: realCommon };
   }
 
+  async function hooksPath(worktree: string): Promise<HooksPath | null> {
+    const ask = async (sub: readonly string[]): Promise<string | null> => {
+      const { stdout, found } = await probe(spec(sub, worktree, { timeoutMs: GIT_TIMEOUT_MS }), sub.join(' '));
+      const line = decoder.decode(stdout).replace(/\r?\n$/, '');
+      return found && line !== '' ? canonicalPath(path.resolve(worktree, line)) : null;
+    };
+    // `gitSpec` hands this one read to `gitHooksPathSpec`, the only spec without the `core.hooksPath` override.
+    const dir = await ask(['rev-parse', '--git-path', 'hooks']);
+    const common = await ask(['rev-parse', '--git-common-dir']);
+    if (dir === null || common === null) return null;
+    return { dir, configured: dir !== canonicalPath(path.join(common, 'hooks')) };
+  }
+
   async function worktrees(): Promise<readonly WorktreeInfo[]> {
     let output: string;
     try {
@@ -776,6 +800,7 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
     listStaged,
     readBlobs,
     mergeBase,
+    hooksPath,
   };
 }
 

@@ -99,6 +99,7 @@ export function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
     listStaged: (worktree, options) => tree.listStaged(worktree, options),
     readBlobs: (blobs, options) => tree.readBlobs(blobs, options),
     mergeBase: (a, b) => tree.mergeBase(a, b),
+    hooksPath: (worktree) => tree.hooksPath(worktree),
   });
 }
 

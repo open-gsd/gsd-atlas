@@ -200,6 +200,14 @@ export interface StagedListing {
   readonly diagnostics: Diagnostic[];
 }
 
+/** Where git takes a worktree's hooks from. */
+export interface HooksPath {
+  /** Absolute, with links followed as far as the path exists; the directory itself may not exist. */
+  readonly dir: string;
+  /** True when it is not `<common dir>/hooks`: a `core.hooksPath` of the repository, the user or the system names it. */
+  readonly configured: boolean;
+}
+
 /** Which repository this is, stable across clones' checkouts of the same history at the same git directory. */
 export interface SourceTreeIdentity {
   /**
@@ -337,6 +345,12 @@ export interface SourceTree {
    * in the repository is `git_failed`.
    */
   mergeBase(a: string, b: string): Promise<string | null>;
+  /**
+   * The hooks directory of `worktree` (its root), from `git rev-parse --git-path hooks`, the one git run that does not
+   * switch the hooks path off, and `--git-common-dir`. Neither runs a hook. Null when git cannot say (no repository
+   * there, or a configuration it rejects): that is not "there is no hook", so a caller must change nothing then.
+   */
+  hooksPath(worktree: string): Promise<HooksPath | null>;
   /**
    * The bytes of blobs by id, keyed by the id, read as {@link SourceTree.readMany} reads them: sizes first, then only
    * the blobs at or under `options.maxBlobBytes` (default 2 MiB). An id that names no blob is null; a blob over the cap

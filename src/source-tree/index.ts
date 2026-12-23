@@ -14,6 +14,7 @@ export type {
   DirectoryStatus,
   ExclusionCounts,
   HashPathsResult,
+  HooksPath,
   ListDirectoryOptions,
   ListTreeResult,
   ReadManyResult,

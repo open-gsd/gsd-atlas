@@ -35,6 +35,8 @@ interface Builtin {
  * worktree shape `worktree list --porcelain -z`. `worktree` is deliberately NOT a generic subcommand: `add`,
  * `remove`, `prune`, `lock` and `move` write to the repository, so no other worktree subcommand is reachable.
  * `merge-base` takes two full commit ids and nothing else: it has no option set, so no option of it is reachable.
+ * `rev-parse --git-path hooks` is the one command that must NOT carry the `core.hooksPath` override, because it asks
+ * where the hooks are; `--git-path` is in no option set, so any other use of it is refused.
  */
 
 /** Values of the allowed `-c` keys. Every one only turns repo-controlled execution OFF (Pitfall 3). */
@@ -105,7 +107,13 @@ function gitConfigOverrideAllowed(kv: string | undefined): boolean {
 }
 
 /**
- * The three `-c` keys every git spec except `--version` must carry (a pair per key, value checked by
+ * The `-c` keys of the hooks-path read: exactly these, so `core.hooksPath` stays as the repository and user set it and
+ * nothing else stands beside them.
+ */
+const GIT_HOOKS_PATH_C_KEYS: readonly string[] = ['core.fsmonitor', 'core.quotepath'];
+
+/**
+ * The three `-c` keys every git spec except `--version` and the hooks-path read must carry (a pair per key, value checked by
  * {@link GIT_C_VALUES}). They mirror what `gitSpec` prepends BY VALUE, not by import, and a test verifies
  * that `decide` accepts every `gitSpec` output, so a drift between builder and gate is visible. The gate
  * must not trust the builder (WR-01, T-01-44).
@@ -226,11 +234,13 @@ function matchGit(spec: CommandSpec): boolean {
       break;
     }
   }
-  if (!GIT_REQUIRED_C_KEYS.every((key) => seenKeys.has(key))) return false;
-
   const sub = args[i];
   if (sub === undefined) return false;
   const rest = args.slice(i + 1);
+  if (sub === 'rev-parse' && rest.length === 2 && rest[0] === '--git-path' && rest[1] === 'hooks') {
+    return seenKeys.size === GIT_HOOKS_PATH_C_KEYS.length && GIT_HOOKS_PATH_C_KEYS.every((key) => seenKeys.has(key));
+  }
+  if (!GIT_REQUIRED_C_KEYS.every((key) => seenKeys.has(key))) return false;
   if (sub === 'config') {
     return rest.length === 3 && rest[0] === '--name-only' && rest[1] === '--get-regexp' && rest[2] !== '';
   }
