@@ -57,13 +57,13 @@ async function confirm(root: string, previewSha256: string, edits: Record<string
   });
 }
 
-/** Runs `body` on a copy of `core-like` whose profile is confirmed as proposed. */
-async function confirmed(body: (root: string, temp: string) => Promise<void>): Promise<void> {
+/** Runs `body` on a copy of `core-like` whose profile is confirmed as proposed, or with `edits`. */
+async function confirmed(body: (root: string, temp: string) => Promise<void>, edits: Record<string, unknown> = {}): Promise<void> {
   const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-drift-')));
   try {
     const root = path.join(temp, 'repo');
     fs.cpSync(path.join(PROFILE, 'core-like'), root, { recursive: true });
-    assert.equal((await confirm(root, (await previewOf(root)).sha256)).ok, true);
+    assert.equal((await confirm(root, (await previewOf(root, edits)).sha256, edits)).ok, true);
     await body(root, temp);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
@@ -106,12 +106,206 @@ test('an installed typescript shows in the difference', async () => {
   });
 });
 
-test('an input file that changed without changing a field is changed with no difference', async () => {
+// ---------------------------------------------------------------------------------------------
+// A file that changed counts only when a value of the profile differs (D-27).
+
+const DESCRIPTION = '"private": true,\n  "description": "a new description",';
+
+/** Rewrites one part of a file of the copy; the part has to be there. */
+function rewrite(root: string, rel: string, from: string, to: string): void {
+  const target = path.join(root, ...rel.split('/'));
+  const text = fs.readFileSync(target, 'utf8');
+  assert.ok(text.includes(from), `${rel} holds ${from}`);
+  write(root, rel, text.replace(from, () => to));
+}
+
+async function staysConfirmed(root: string, message: string): Promise<void> {
+  assert.equal((await statusOf(root)).status, 'confirmed', message);
+}
+
+async function changedBy(root: string, difference: readonly unknown[], message?: string): Promise<void> {
+  const concept = textOf(root);
+  const status = await statusOf(root);
+  assert.equal(status.status, 'changed', message);
+  assert.deepEqual(status.difference, difference, message);
+  assert.equal(textOf(root), concept, 'reading the status writes nothing');
+}
+
+const UNRELATED: readonly (readonly [string, (root: string) => void])[] = [
+  ['a new description in package.json', (root) => rewrite(root, 'package.json', '"private": true,', DESCRIPTION)],
+  ['a comment in .nvmrc', (root) => write(root, '.nvmrc', '# pinned\n24\n')],
+  ['another spelling of the same engines floor', (root) => rewrite(root, 'package.json', '">=24.0.0"', '">=24"')],
+  [
+    'the same target in another config of the chain',
+    (root) => {
+      rewrite(root, 'tsconfig.build.json', '"target": "ES2022",', '');
+      rewrite(root, 'tsconfig.json', '"extends": "./tsconfig.build.json"', '"extends": "./tsconfig.build.json",\n  "compilerOptions": { "target": "ES2022" }');
+    },
+  ],
+];
+
+for (const [name, change] of UNRELATED) {
+  test(`${name} leaves the profile confirmed`, async () => {
+    await confirmed(async (root) => {
+      change(root);
+      await staysConfirmed(root, name);
+    });
+  });
+}
+
+test('a new description leaves a profile confirmed with an edited value confirmed', async () => {
+  await confirmed(
+    async (root) => {
+      await staysConfirmed(root, 'nothing changed');
+      rewrite(root, 'package.json', '"private": true,', DESCRIPTION);
+      await staysConfirmed(root, 'the description changed');
+    },
+    { node_floor: '22.0.0' },
+  );
+});
+
+test('a source that moves to exactly the confirmed value is no change', async () => {
+  await confirmed(
+    async (root) => {
+      rewrite(root, 'package.json', '">=24.0.0"', '">=26.0.0"');
+      await staysConfirmed(root, 'engines now says what the person confirmed');
+    },
+    { node_floor: '26.0.0' },
+  );
+});
+
+test('a new engines floor is a change', async () => {
   await confirmed(async (root) => {
-    write(root, '.nvmrc', '# pinned\n24\n');
-    const status = await statusOf(root);
-    assert.equal(status.status, 'changed');
-    assert.deepEqual(status.difference, []);
+    rewrite(root, 'package.json', '">=24.0.0"', '">=26.0.0"');
+    await changedBy(root, [{ field: 'node_floor', confirmed: '24.0.0', proposed: '26.0.0' }]);
+  });
+});
+
+test('a new engines floor over an edited value is a change from what the person confirmed', async () => {
+  await confirmed(
+    async (root) => {
+      rewrite(root, 'package.json', '">=24.0.0"', '">=26.0.0"');
+      await changedBy(root, [{ field: 'node_floor', confirmed: '22.0.0', proposed: '26.0.0' }]);
+    },
+    { node_floor: '22.0.0' },
+  );
+});
+
+test('a removed target is a change', async () => {
+  await confirmed(async (root) => {
+    rewrite(root, 'tsconfig.build.json', '"target": "ES2022",', '');
+    await changedBy(root, [{ field: 'ts_target', confirmed: 'ES2022', proposed: null }]);
+  });
+});
+
+test('a new declared range is a change on its own', async () => {
+  const ranges = [
+    ['typescript_declared', '"typescript": "^6.0.3"', '"typescript": "^7.0.0"', '^6.0.3', '^7.0.0'],
+    ['types_node_declared', '"@types/node": "^22.19.19"', '"@types/node": "^24.0.0"', '^22.19.19', '^24.0.0'],
+  ] as const;
+  for (const [field, from, to, before, after] of ranges) {
+    await confirmed(async (root) => {
+      rewrite(root, 'package.json', from, to);
+      await changedBy(root, [{ field, confirmed: before, proposed: after }], field);
+      assert.deepEqual((await previewOf(root)).difference_from_confirmed, [{ field, confirmed: before, proposed: after }], field);
+    });
+  }
+});
+
+test('the declared ranges are not for a person to set', async () => {
+  await confirmed(async (root) => {
+    for (const edits of [{ typescript_declared: '^6' }, { types_node_declared: '^24' }]) {
+      const refusal = await rulebook.previewConfirm({ fs: diskFs(root), root: '', edits });
+      assert.deepEqual(refusal, { ok: false, code: 'bad_request', reason: 'unknown_field' }, JSON.stringify(edits));
+    }
+  });
+});
+
+/** The concept that a build from before D-27 wrote for `core-like`, byte for byte. */
+const EARLIER_CONCEPT = `---
+type: Environment Profile
+title: Environment profile
+status: stable
+generated:
+  by: gsd-atlas/0.0.0-test
+  at: 2026-12-22T12:00:00.000Z
+verified:
+  - by: human:reviewer
+    at: 2026-12-22T12:00:00.000Z
+x-atlas-profile:
+  platforms:
+    - node
+  deployment-targets:
+    node: 24.0.0
+  node-line: "24"
+  language-levels:
+    typescript:
+      declared: ^6.0.3
+      installed: null
+      target: ES2022
+      lib:
+        - ES2022
+        - ES2025.RegExp
+  types-node:
+    declared: ^22.19.19
+    installed: null
+  rule-packs: []
+  evidence:
+    - field: node_floor
+      file: package.json
+      key: engines.node
+      raw: ">=24.0.0"
+      file-sha256: e43572df10bcd4be6e6282ad434f5aaa50ff5ebac9a9b18ef205408b0e5d7097
+    - field: node_line
+      file: .nvmrc
+      key: ""
+      raw: "24"
+      file-sha256: 68ca3fba3b7e864770cb61aeb306d4bd4354b68ab4dd38450860c5d823e42a53
+    - field: typescript
+      file: package.json
+      key: devDependencies.typescript
+      raw: ^6.0.3
+      file-sha256: e43572df10bcd4be6e6282ad434f5aaa50ff5ebac9a9b18ef205408b0e5d7097
+    - field: types_node
+      file: package.json
+      key: devDependencies.@types/node
+      raw: ^22.19.19
+      file-sha256: e43572df10bcd4be6e6282ad434f5aaa50ff5ebac9a9b18ef205408b0e5d7097
+    - field: ts_target
+      file: tsconfig.build.json
+      key: compilerOptions.target
+      raw: ES2022
+      file-sha256: f9fcd45e72cb34e347d06fa3ca7a42ac7a3e5a289f25f002d563b682522b441e
+      chain:
+        - tsconfig.json
+        - tsconfig.build.json
+    - field: ts_lib
+      file: tsconfig.build.json
+      key: compilerOptions.lib
+      raw:
+        - ES2022
+        - ES2025.RegExp
+      file-sha256: f9fcd45e72cb34e347d06fa3ca7a42ac7a3e5a289f25f002d563b682522b441e
+      chain:
+        - tsconfig.json
+        - tsconfig.build.json
+x-atlas-confirmation:
+  inputs-sha256: a01dd5939dfadd65eede1311286e0eacd1648d890d19eaa14f458d6675b51d26
+  content-sha256: 90414595d3682afaec30610e547f1b1b8a89385dd7d55f1e1bbaebfc856194f1
+---
+
+Environment profile for this repository, confirmed by a person. Atlas advises only until this concept is confirmed.
+`;
+
+test('a profile confirmed by an earlier build needs no new confirmation', async () => {
+  await confirmed(async (root) => {
+    write(root, CONCEPT, EARLIER_CONCEPT);
+    await staysConfirmed(root, 'nothing changed');
+    rewrite(root, 'package.json', '"private": true,', DESCRIPTION);
+    await staysConfirmed(root, 'the description changed');
+    assert.equal(textOf(root), EARLIER_CONCEPT, 'the concept is not rewritten');
+    edit(root, (fm) => ((fm['x-atlas-profile'] as { 'node-line': string })['node-line'] = '22'));
+    assert.deepEqual(await statusOf(root), unconfirmed('edited_after_confirmation'), 'a hand edit comes first');
   });
 });
 
