@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { allowAll, createRealRunner } from '../command-runner/index.ts';
-import { PROTOCOL_VERSION } from '../facts/index.ts';
+import { PROTOCOL_VERSION, okEnvelope, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
 import { createSocketHostClient, hostPaths } from '../host-client/index.ts';
 import { serveHostSocket } from '../host-transport/index.ts';
@@ -14,9 +14,11 @@ import type { ProjectFs } from '../project-model/index.ts';
 import { confirmProfile, createRepositoryWriter, previewConfirm } from '../rulebook/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
+import { composeGuide } from './guide.ts';
 import { makeWorld, THREE_FILES, writeFiles } from './harness.test.ts';
 import type { World, WorldOptions } from './harness.test.ts';
 import type { HostOrigin } from './index.ts';
+import type { Resolved } from './route.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -306,6 +308,35 @@ test('ask answers several symbols with ids that stay apart under one nonce', asy
   for (const citation of reply.citations ?? []) assert.equal(entries.some((entry) => entry.ref === citation.text_ref), true);
   // Every id a result names is one of the citations.
   for (const [, id] of JSON.stringify(result).matchAll(/"citation":"([^"]+)"/g)) assert.equal(ids.includes(id as string), true, id);
+});
+
+test('ask names the tier of the code tools, and the weakest one of several symbols', async (t) => {
+  const { world, stateDir } = await guideWorld(t);
+  const tiers: Readonly<Record<string, string>> = { resolved: 'precise', compiled: 'precise', matched: 'grammar' };
+  const guide = composeGuide({
+    stateDir: path.join(stateDir, 'other'),
+    clock: systemClock,
+    cwd: world.repo.dir,
+    query: ({ args }) => {
+      const tier = tiers[(args as { name: string }).name];
+      return Promise.resolve(okEnvelope('query/1', { results: [{}] }, [], tier === undefined ? {} : { tier }));
+    },
+    resolveRepo: () => Promise.resolve({ worktree: world.repo.dir, identity: { rootCommit: null } } as unknown as Resolved),
+    freshness: () => Promise.resolve('fresh'),
+  });
+  t.after(() => guide.close());
+
+  const tierOf = async (intent: string, ...symbols: string[]): Promise<string | undefined> => {
+    const reply = await guide.ask({ protocol: PROTOCOL_VERSION, kind: 'ask', args: { intent, symbols } }, { origin: 'mcp', allowBuild: false });
+    answerOf(reply);
+    return reply.tier;
+  };
+  for (const intent of ['how', 'impact']) {
+    assert.equal(await tierOf(intent, 'resolved'), 'precise', intent);
+    assert.equal(await tierOf(intent, 'resolved', 'compiled'), 'precise', intent);
+    assert.equal(await tierOf(intent, 'resolved', 'matched'), 'grammar', intent);
+    assert.equal(await tierOf(intent, 'resolved', 'untold'), 'grammar', intent);
+  }
 });
 
 test('ask impact answers with the Query impact of the named symbol', async (t) => {

@@ -245,6 +245,36 @@ describe('code_impact: how far a change to a symbol reaches', () => {
     ]);
   });
 
+  it('names the weakest tier of the chains it shows', async (t) => {
+    /** The tier of each page of one item, in order, when the compiler resolves `name` in `file` and nothing else. */
+    const tiersWhen = async (file: string, name: string, target: string): Promise<(string | undefined)[]> => {
+      const scripted: Resolver = async function* (sites) {
+        for (const site of sites) {
+          if (site.path !== file || site.name !== name) continue;
+          yield { site, target: { repo: 'toy', path: target, qualifiedName: name, kind: 'function' }, confidence: 'EXTRACTED', resolver: 'scripted' };
+        }
+      };
+      const h = await world(t, { resolver: scripted });
+      await adrExample(h);
+      const query = h.query();
+      const whole = await query.ask(impactRequest(h, { name: 'parse', depth: 2 }));
+      assert.equal(whole.tier, 'grammar', 'the importing files were joined by the grammar tier');
+      const tiers: (string | undefined)[] = [];
+      let more: string | undefined;
+      do {
+        const page = await query.ask(impactRequest(h, { name: 'parse', depth: 2, limit: 1, ...(more === undefined ? {} : { more }) }));
+        assert.equal(page.ok, true, JSON.stringify(page.diagnostics));
+        tiers.push(page.tier);
+        more = page.more;
+      } while (more !== undefined);
+      return tiers;
+    };
+
+    // The pages show load, b.ts, main and c.ts.
+    assert.deepEqual(await tiersWhen('b.ts', 'parse', 'a.ts'), ['precise', 'grammar', 'grammar', 'grammar']);
+    assert.deepEqual(await tiersWhen('c.ts', 'load', 'b.ts'), ['grammar', 'grammar', 'grammar', 'grammar'], 'a precise hop after a grammar one');
+  });
+
   it('an unknown name and a seed nothing refers to are ok envelopes with empty lists and a hint', async (t) => {
     const h = await world(t);
     await defineFn(h, 'lonely.ts', 'lonely');
