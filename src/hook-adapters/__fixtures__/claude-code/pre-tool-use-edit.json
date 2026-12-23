@@ -1,0 +1,15 @@
+{
+  "session_id": "session-demo-1",
+  "transcript_path": "/work/demo/.transcripts/session-demo-1.jsonl",
+  "cwd": "/work/demo",
+  "permission_mode": "default",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "/work/demo/src/greet.ts",
+    "old_string": "export const greeting = 'hi';",
+    "new_string": "export const greeting = 'hello';",
+    "replace_all": false
+  },
+  "tool_use_id": "toolu_demo_edit_1"
+}

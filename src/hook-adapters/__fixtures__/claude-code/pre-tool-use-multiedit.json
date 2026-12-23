@@ -1,0 +1,16 @@
+{
+  "session_id": "session-demo-1",
+  "transcript_path": "/work/demo/.transcripts/session-demo-1.jsonl",
+  "cwd": "/work/demo",
+  "permission_mode": "default",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "MultiEdit",
+  "tool_input": {
+    "file_path": "/work/demo/src/greet.ts",
+    "edits": [
+      { "old_string": "const first = 1;", "new_string": "const first = 2;" },
+      { "old_string": "const last = 3;", "new_string": "const last = 4;" }
+    ]
+  },
+  "tool_use_id": "toolu_demo_multiedit_1"
+}
