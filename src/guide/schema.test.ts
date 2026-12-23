@@ -12,6 +12,7 @@ import * as adapterSeam from '../host-client/index.ts';
 import { INTENTS as SEAM_INTENTS, eventId as seamEventId, verdictSchema as seamVerdictSchema } from '../host-client/index.ts';
 import { TOOL_NAMES } from '../query/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
+import * as guide from './index.ts';
 import {
   ACTIONS,
   EVENT_KINDS,
@@ -26,6 +27,7 @@ import {
   tellEventSchema,
   verdictSchema,
 } from './index.ts';
+import type { FileChangeInput } from '../host-client/index.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const fileName = 'gsd-atlas-guide.schema.json';
@@ -114,6 +116,97 @@ describe('askRequestSchema and tellEventSchema', () => {
   });
 });
 
+/** A `before_action` event that says what an edit does to the files. */
+const changing = (...changes: unknown[]): Record<string, unknown> => ({ ...eventOf('before_action'), changes });
+
+const edit = { path: 'src/a.ts', operation: 'edit', edits: [{ old_text: 'frobnicate()', new_text: 'wobble()', replace_all: true }] } as const;
+
+const patch: FileChangeInput = {
+  path: 'src/a.ts',
+  operation: 'move',
+  to: 'src/b.ts',
+  hunks: [
+    { context: 'function wobble() {', before: ['  frobnicate();'], after: ['  wobble();'] },
+    { before: [], after: ['export {};', ''], at_end: true },
+  ],
+};
+
+const hunk = { before: ['a'], after: ['b'] } as const;
+
+const goodChanges: ReadonlyArray<readonly [string, unknown]> = [
+  ['a write with content', { path: 'src/a.ts', operation: 'write', content: '' }],
+  ['an edit with old and new text', edit],
+  ['an edit that deletes text', { ...edit, edits: [{ old_text: 'frobnicate()', new_text: '' }] }],
+  ['a patch of two hunks', patch],
+  ['a delete', { path: 'src/a.ts', operation: 'delete' }],
+  // These say nothing the host can apply; it refuses them, because a published schema cannot say so.
+  ['a move without a target', { path: 'src/a.ts', operation: 'move' }],
+  ['edits on a delete', { ...edit, operation: 'delete' }],
+];
+
+const badChanges: ReadonlyArray<readonly [string, unknown]> = [
+  ['no path', { operation: 'delete' }],
+  ['an empty path', { path: '', operation: 'delete' }],
+  ['no operation', { path: 'src/a.ts' }],
+  ['an unknown operation', { path: 'src/a.ts', operation: 'chmod' }],
+  ['an unknown key', { path: 'src/a.ts', operation: 'write', mode: 420 }],
+  ['an empty target', { path: 'src/a.ts', operation: 'move', to: '' }],
+  ['an empty old text', { ...edit, edits: [{ old_text: '', new_text: 'x' }] }],
+  ['an edit without new text', { ...edit, edits: [{ old_text: 'x' }] }],
+  ['an unknown key in an edit', { ...edit, edits: [{ old_text: 'x', new_text: 'y', regex: true }] }],
+  ['a hunk without before', { ...patch, hunks: [{ after: ['b'] }] }],
+  ['a hunk without after', { ...patch, hunks: [{ before: ['a'] }] }],
+  ['a hunk with an unknown key', { ...patch, hunks: [{ ...hunk, line: 3 }] }],
+  ['lines as one text', { ...patch, hunks: [{ before: 'a', after: ['b'] }] }],
+];
+
+const baseRequest = { intent: 'check', base: 'HEAD~1', include_older: true } as const;
+
+describe('file changes in an event', () => {
+  const validate = (value: unknown): boolean =>
+    new Ajv2020({ allErrors: true }).compile(JSON.parse(readFileSync(publishedPath, 'utf8')) as object)(value);
+
+  it('parses what each change says and gives it back unchanged', () => {
+    for (const [label, change] of goodChanges) {
+      const event = changing(change);
+      assert.deepEqual(tellEventSchema.parse(event), event, label);
+      assert.deepEqual(guide.fileChangeSchema.parse(change), change, label);
+      assert.equal(validate(event), true, label);
+    }
+    const all = changing(...goodChanges.map(([, change]) => change));
+    assert.deepEqual(tellEventSchema.parse(all), all, 'in the order given');
+  });
+
+  it('refuses a change outside the schema and names the field, not what was sent', () => {
+    for (const [label, change] of badChanges) {
+      const result = tellEventSchema.safeParse(changing(change));
+      assert.equal(result.success, false, label);
+      assert.equal(validate(changing(change)), false, label);
+      assert.deepEqual(result.error?.issues[0]?.path.slice(0, 2), ['changes', 0], label);
+    }
+  });
+
+  it('takes changes beside the proposed content, on the tool as on the event', () => {
+    const event = { ...changing(edit), proposed_content: 'x' };
+    assert.deepEqual(tellEventSchema.parse(event), event);
+    const tell = adapterSeam.GUIDE_TOOLS.find((tool) => tool.name === TELL_TOOL_NAME);
+    assert.equal(tell?.inputSchema.safeParse(event).success, true);
+    assert.deepEqual(tellEventSchema.parse(eventOf('stop')), eventOf('stop'), 'an event without changes is as it was');
+  });
+
+  it('asks for every intent with a base commit and the older breaks', () => {
+    for (const intent of INTENTS) {
+      const request = { ...baseRequest, intent };
+      assert.deepEqual(askRequestSchema.parse(request), request, intent);
+      assert.equal(validate(request), true, intent);
+    }
+    for (const bad of [{ ...baseRequest, base: '' }, { ...baseRequest, include_older: 'yes' }]) {
+      assert.equal(askRequestSchema.safeParse(bad).success, false, JSON.stringify(bad));
+      assert.equal(validate(bad), false, JSON.stringify(bad));
+    }
+  });
+});
+
 describe('eventId', () => {
   const parts = { surface: 'claude-code', sessionId: 's1', agentId: 'a1', eventName: 'PreToolUse', toolUseId: 't1' } as const;
 
@@ -191,6 +284,7 @@ describe('the adapter seam', () => {
     assert.equal(seamVerdictSchema, verdictSchema);
     assert.equal(adapterSeam.tellEventSchema, tellEventSchema);
     assert.equal(adapterSeam.askRequestSchema, askRequestSchema);
+    assert.equal(adapterSeam.fileChangeSchema, guide.fileChangeSchema);
     assert.equal(adapterSeam.GUIDE_SCHEMA_ID, GUIDE_SCHEMA_ID);
   });
 });
