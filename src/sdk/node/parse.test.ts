@@ -1,0 +1,324 @@
+/**
+ * The parser of a whole Node API document (SDK-01; plan 05-10), over invented documents. A key here is the name that code
+ * imports, and a key that no import can produce holds a second `#`.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type { SdkSymbolRow } from '../../fact-store/index.ts';
+import { added, klass, method, nodeDocument, page, property, section } from './__fixtures__/widgets.ts';
+import { parseNodeApi } from './parse.ts';
+import { REPLACEMENT_ALIASES, replacementIn } from './replacement.ts';
+
+const OPTIONS = { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/all.json', readAt: '2026-12-23T00:00:00.000Z' };
+
+function parse(document: unknown) {
+  const parsed = parseNodeApi(document, OPTIONS);
+  assert.ok(!('error' in parsed), JSON.stringify(parsed));
+  return parsed;
+}
+
+const rowsOf = (document: unknown): ReadonlyMap<string, SdkSymbolRow> => new Map(parse(document).symbols.map((row) => [row.key, row]));
+
+function rowAt(rows: ReadonlyMap<string, SdkSymbolRow>, key: string): SdkSymbolRow {
+  const row = rows.get(key);
+  assert.ok(row !== undefined, `${key} is in: ${[...rows.keys()].join(' ')}`);
+  return row;
+}
+
+test('a method, a nested promises member, a class and its static method get the keys they are imported by', () => {
+  const rows = rowsOf(nodeDocument());
+  for (const [key, kind] of [
+    ['node:widgets', 'module'],
+    ['node:widgets#spin', 'method'],
+    ['node:widgets/promises', 'module'],
+    ['node:widgets/promises#spin', 'method'],
+    ['node:widgets#Gear', 'class'],
+    ['node:widgets#Gear.make', 'method'],
+    ['node:widgets#Gear.defaultTeeth', 'property'],
+    ['node:widgets#rpm', 'property'],
+    ['node:gadgets#wind', 'method'],
+  ] as const) {
+    assert.equal(rowAt(rows, key).kind, kind, key);
+  }
+  assert.deepEqual(rowAt(rows, 'node:widgets/promises#spin').added, ['22.0.0']);
+});
+
+test('a property named Type takes its name from the heading text', () => {
+  const rows = rowsOf(nodeDocument());
+  assert.equal(rowAt(rows, 'node:widgets#rpm').kind, 'property');
+  assert.ok(![...rows.keys()].some((key) => key.includes('Type')), [...rows.keys()].join(' '));
+});
+
+test('an instance member gets no importable key', () => {
+  const rows = rowsOf(nodeDocument());
+  assert.equal(rowAt(rows, 'node:widgets#gear#turn').kind, 'instance-method');
+  assert.equal(rowAt(rows, 'node:widgets#Gear#mesh').kind, 'instance-method');
+  assert.equal(rowAt(rows, 'node:widgets#Gear#teeth').kind, 'instance-property');
+  assert.equal(rowAt(rows, 'node:widgets#Gear#event#jam').kind, 'event');
+  for (const key of ['node:widgets#turn', 'node:widgets#mesh', 'node:widgets#teeth', 'node:widgets#Gear.mesh', 'node:widgets#jam']) {
+    assert.equal(rows.get(key), undefined, key);
+  }
+});
+
+test('a global and a member of process get their own keys', () => {
+  const rows = rowsOf(nodeDocument());
+  assert.equal(rowAt(rows, 'global#sprocket').kind, 'method');
+  assert.deepEqual(rowAt(rows, 'global#sprocket').added, ['20.3.0']);
+  assert.equal(rowAt(rows, 'node:process#spinDown').kind, 'method');
+  assert.equal(rowAt(rows, 'node:process').kind, 'module');
+});
+
+test('the entry with an added version wins', () => {
+  // The module's own page has a stub without versions; another page documents the class.
+  const stub = page('widgets', { stability: 1, classes: [klass('Class: `widgets.Gear`')] });
+  const real = page('gadgets', { stability: 2, classes: [klass('Class: `widgets.Gear`', added('v20.5.0'))] });
+  for (const modules of [
+    [stub, real],
+    [real, stub],
+  ]) {
+    const { symbols } = parse(nodeDocument({ modules }));
+    const found = symbols.filter((row) => row.key === 'node:widgets#Gear');
+    assert.equal(found.length, 1);
+    assert.deepEqual(found[0]?.added, ['20.5.0']);
+    // The page that documents it is the one whose level it takes.
+    assert.equal(found[0]?.stability, '2');
+    assert.equal(found[0]?.stabilityFrom, 'page');
+  }
+});
+
+test('options, error codes and prose sections are counted and give no row', () => {
+  const plain = parse(nodeDocument({ miscs: [] }));
+  const { symbols, skipped } = parse(
+    nodeDocument({
+      miscs: [
+        {
+          type: 'misc',
+          textRaw: 'Command line',
+          source: 'doc/api/cli.md',
+          miscs: [
+            { type: 'misc', textRaw: '`--spin-faster`', stability: 1 },
+            { type: 'misc', textRaw: '`ERR_WIDGET_STUCK`' },
+            { type: 'misc', textRaw: 'How the wheels turn' },
+          ],
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(symbols, plain.symbols);
+  assert.equal(skipped, plain.skipped + 4);
+});
+
+test('a heading that names no plain member is counted and gives no row', () => {
+  const odd = [method('`gear[Symbol.dispose]()`'), method('How to call it'), method('`widgets.bad-name()`'), {}, 7 as never];
+  const plain = parse(nodeDocument({ modules: [page('widgets')] }));
+  const made = parse(nodeDocument({ modules: [page('widgets', { methods: odd })] }));
+  assert.deepEqual(made.symbols, plain.symbols);
+  assert.equal(made.skipped, plain.skipped + odd.length);
+});
+
+test('an empty document, a bare page and a member without versions give a stated result', () => {
+  for (const [document, error] of [
+    [{}, 'no_apis'],
+    [{ modules: [], methods: [] }, 'no_apis'],
+    [null, 'not_a_document'],
+    [[], 'not_a_document'],
+    ['text', 'not_a_document'],
+  ] as const) {
+    assert.deepEqual(parseNodeApi(document, OPTIONS), { error }, JSON.stringify(document));
+  }
+  const bare = parse({ modules: [page('widgets')] });
+  assert.deepEqual(
+    bare.symbols.map((row) => row.key),
+    ['node:widgets'],
+  );
+  const plain = rowAt(rowsOf({ modules: [page('widgets', { methods: [method('`widgets.spin()`')] })] }), 'node:widgets#spin');
+  assert.deepEqual([plain.added, plain.deprecated, plain.removed, plain.stability, plain.stabilityFrom], [[], [], [], null, null]);
+});
+
+test('rows are sorted by key and a document gives the same rows again', () => {
+  const first = parse(nodeDocument()).symbols;
+  const keys = first.map((row) => row.key);
+  assert.deepEqual(keys, [...keys].sort());
+  assert.deepEqual(parse(nodeDocument()).symbols, first);
+});
+
+test('hostile input gives a result and never throws', () => {
+  let nested: unknown = [];
+  for (let depth = 0; depth < 100_000; depth += 1) nested = [nested];
+  assert.doesNotThrow(() => parseNodeApi({ modules: [page('widgets', { extra: nested })] }, OPTIONS));
+  let sections: Record<string, unknown> = section('end');
+  for (let depth = 0; depth < 5000; depth += 1) sections = section('deeper', { modules: [sections] });
+  assert.doesNotThrow(() => parseNodeApi({ modules: [page('widgets', { modules: [sections] })] }, OPTIONS));
+  const odd = JSON.parse('{"__proto__": {"a": 1}, "modules": [{"source": "doc/api/constructor.md", "type": "module"}]}') as unknown;
+  assert.deepEqual(
+    parse(odd).symbols.map((row) => row.key),
+    ['node:constructor'],
+  );
+  const rows = rowsOf(nodeDocument({ modules: [page('widgets', { methods: [method('`constructor.toString()`'), property('`__proto__`')] })] }));
+  assert.equal(rowAt(rows, 'node:widgets#constructor#toString').kind, 'instance-method');
+});
+
+test('only a class is placed in another module by the module name it is written on', () => {
+  // `gadgets.tick` on the widgets page may be a variable that happens to be named like the module.
+  const widgets = page('widgets', { methods: [method('`gadgets.tick()`')], classes: [klass('Class: `gadgets.Cog`')] });
+  const rows = rowsOf(nodeDocument({ modules: [widgets, page('gadgets')] }));
+  assert.equal(rowAt(rows, 'node:widgets#gadgets#tick').kind, 'instance-method');
+  assert.equal(rowAt(rows, 'node:gadgets#Cog').kind, 'class');
+});
+
+test('a bare member of a section of the global page named after an object belongs to that object', () => {
+  const globals = {
+    type: 'misc',
+    textRaw: 'Global objects',
+    source: 'doc/api/globals.md',
+    miscs: [{ type: 'misc', textRaw: '`cogbox`', properties: [property('`teeth` Type: {number}')] }],
+  };
+  const rows = rowsOf(nodeDocument({ miscs: [globals] }));
+  assert.equal(rowAt(rows, 'global#cogbox#teeth').kind, 'instance-property');
+  assert.equal(rows.get('global#teeth'), undefined);
+});
+
+/** The row of `widgets.old`, on a page that also has the APIs a note may name. */
+function noted(stabilityText: string): SdkSymbolRow {
+  const widgets = page('widgets', {
+    stability: 2,
+    methods: [
+      method('`widgets.old(a[, b])`', { stability: 0, stabilityText }),
+      method('`widgets.spin()`'),
+      method('`widgets.whirl()`'),
+      method('`gear.turn()`'),
+    ],
+    classes: [klass('Class: `widgets.Gear`', { classMethods: [method('Static method: `Gear.make()`')] })],
+    modules: [section('Promises API', { methods: [method('`widgetsPromises.spin()`')] })],
+  });
+  // `hum()` is headed without its module's name, which code writes all the same.
+  const gadgets = page('gadgets', { methods: [method('`gadgets.wind()`'), method('`hum()`')] });
+  return rowAt(rowsOf(nodeDocument({ modules: [widgets, gadgets] })), 'node:widgets#old');
+}
+
+test('versions are plain and listed from the highest to the lowest', () => {
+  const widgets = page('widgets', {
+    methods: [
+      method('`widgets.spin()`', {
+        meta: { added: ['v9.1.0', '24.2.0', 'v24.2.0', 'soon', 7], deprecated: 'v25.0.0', removed: ['26.0.0', 'v100.0.0'] },
+      }),
+      method('`widgets.wind()`', { meta: { added: 'v1.0', deprecated: [], removed: null } }),
+    ],
+  });
+  const rows = rowsOf({ modules: [widgets] });
+  const spin = rowAt(rows, 'node:widgets#spin');
+  assert.deepEqual([spin.added, spin.deprecated, spin.removed], [['24.2.0', '9.1.0'], ['25.0.0'], ['100.0.0', '26.0.0']]);
+  const wind = rowAt(rows, 'node:widgets#wind');
+  assert.deepEqual([wind.added, wind.deprecated, wind.removed], [[], [], []]);
+});
+
+test('overloads keep the added versions of the one that goes back furthest', () => {
+  // Joined, the two lists would read as absent from 14, although the API has been there since 0.
+  const first = method('`widgets.spin()`', added('v0.1.0'));
+  const later = method('`widgets.spin(speed)`', { meta: { added: ['v18.2.0', 'v16.4.0'], deprecated: 'v18.2.0' } });
+  for (const methods of [
+    [first, later],
+    [later, first],
+  ]) {
+    const spin = rowAt(rowsOf({ modules: [page('widgets', { methods })] }), 'node:widgets#spin');
+    assert.deepEqual(spin.added, ['0.1.0']);
+  }
+});
+
+test('a code span that names an API of the document is the replacement', () => {
+  for (const [note, key] of [
+    ['Deprecated: Use [`widgets.spin()`][] instead.', 'node:widgets#spin'],
+    ['Deprecated. Please use the `widgets.spin(a[, b])` instead.', 'node:widgets#spin'],
+    ['Deprecated, use `widgetsPromises.spin()`.', 'node:widgets/promises#spin'],
+    ['Deprecated: replaced by `gadgets.wind`.', 'node:gadgets#wind'],
+    ['Deprecated: Use `gadgets.hum()` instead.', 'node:gadgets#hum'],
+    ['Deprecated: Use the static method `Gear.make()` instead.', 'node:widgets#Gear.make'],
+    ['Deprecated. Use `whirl` instead.', 'node:widgets#whirl'],
+    ['Deprecated: Use `sprocket()` instead.', 'global#sprocket'],
+    ['Deprecated: Use `node:gadgets` instead.', 'node:gadgets'],
+    ['Deprecated. Check `widgets.spin` instead.', 'node:widgets#spin'],
+    ['Deprecated: Use [`Unknown.thing()`][] or [`widgets.whirl()`][] instead.\nUse [`widgets.whirl()`][].', 'node:widgets#whirl'],
+  ] as const) {
+    assert.equal(noted(note).replacement, key, note);
+  }
+});
+
+test('prose without a known API names no replacement', () => {
+  for (const note of [
+    'Deprecated',
+    'Deprecated: Use something newer instead.',
+    'Deprecated: Use widgets.spin() instead.',
+    'Deprecated: Use `Elsewhere.thing()` instead.',
+    'Deprecated: Do not use `widgets.spin()`.',
+    'Deprecated: We do not recommend using `widgets.spin()`.',
+    'Deprecated: Use of `widgets.spin()` is discouraged.',
+    'Deprecated: Use the second argument of `widgets.spin()`.',
+    'Deprecated: `widgets.spin()` is faster.',
+    'Deprecated: Use `widgets.old()` with one argument.',
+    'Deprecated: Use `gear.turn()` instead.',
+  ]) {
+    assert.equal(noted(note).replacement, null, note);
+  }
+});
+
+test('an alias entry gives its key', () => {
+  assert.ok(REPLACEMENT_ALIASES.length > 0);
+  for (const { phrase, key, reason } of REPLACEMENT_ALIASES) {
+    assert.ok(reason.length > 0, phrase);
+    assert.equal(noted(`Deprecated: Use the ${phrase} API instead.`).replacement, key, phrase);
+    assert.equal(replacementIn(`Deprecated: Do not use the ${phrase} API.`, () => undefined), null, phrase);
+  }
+});
+
+test('a note is one line', () => {
+  const widgets = page('widgets', {
+    methods: [
+      method('`widgets.spin()`', {
+        stability: 1,
+        stabilityText: '.2 - Experimental:\n  see [`widgets.whirl()`][] and\t[the guide](guide.html#a)\u0000 **now** <b>\u202e</b>&lt;x&gt;',
+      }),
+      method('`widgets.long(a[, b][, c])`', { stability: 0, stabilityText: `Deprecated. ${'very '.repeat(100)}long.` }),
+    ],
+  });
+  const rows = rowsOf({ modules: [widgets] });
+  assert.equal(rowAt(rows, 'node:widgets#spin').note, 'Experimental: see widgets.whirl() and the guide now x');
+  const long = rowAt(rows, 'node:widgets#long');
+  assert.equal(long.note?.length, 200);
+  assert.ok(long.note?.startsWith('Deprecated. very very'), long.note ?? '');
+  // The heading is kept as one plain line too.
+  assert.equal(long.declaration, 'widgets.long(a[, b][, c])');
+});
+
+test('an API that only the deprecations page marks is listed with its code, and its row is not changed', () => {
+  const entry = (heading: string, type = 'Runtime') => ({ type: 'module', textRaw: heading, desc: `<p>Type: ${type}</p>` });
+  const deprecations = {
+    type: 'misc',
+    textRaw: 'Deprecated APIs',
+    source: 'doc/api/deprecations.md',
+    miscs: [
+      {
+        type: 'misc',
+        textRaw: 'List of deprecated APIs',
+        modules: [
+          entry('DEP9001: `widgets.spin(a)`'),
+          entry('DEP9002: `widgets.old`'),
+          entry('DEP9003: `widgets.whirl`', 'Deprecation revoked'),
+          entry('DEP9004: `widgets.unknown`'),
+          entry('DEP9005: `widgets.whirl` without a speed'),
+          entry("DEP9006: `require('sprocket')`"),
+          entry('DEP9000: `sprocket()`', 'Documentation-only'),
+        ],
+      },
+    ],
+  };
+  const widgets = page('widgets', {
+    stability: 2,
+    methods: [method('`widgets.spin()`'), method('`widgets.old()`', { stability: 0 }), method('`widgets.whirl()`')],
+  });
+  const { symbols, listed_deprecations } = parse(nodeDocument({ modules: [widgets], miscs: [deprecations] }));
+  assert.deepEqual(listed_deprecations, ['DEP9000', 'DEP9001']);
+  const spin = symbols.find((row) => row.key === 'node:widgets#spin');
+  assert.deepEqual([spin?.stability, spin?.stabilityFrom, spin?.deprecated, spin?.replacement], ['2', 'page', [], null]);
+  assert.deepEqual(parse(nodeDocument()).listed_deprecations, []);
+});
