@@ -1,7 +1,8 @@
 // Availability of a Node API over an `engines` range (PROF-06; D-07). Every version list here is invented.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { availabilityOver, type Availability } from './node-range.ts';
+import { satisfies } from 'semver';
+import { availabilityOver, effectiveRange, linesIn, type Availability } from './node-range.ts';
 
 interface Case {
   readonly added: readonly string[];
@@ -140,4 +141,59 @@ test('no version data is unknown', () => {
     { added: ['26.0.0'], engines: '>=2 <1', expect: 'unknown' },
     { added: ['26.0.0'], engines: '>=24.0.0 || '.repeat(1000), expect: 'unknown' },
   ]);
+});
+
+/** Which of `versions` the effective range allows. */
+function allowed(declared: string | null, floor: string | null, versions: readonly string[]): readonly string[] {
+  const range = effectiveRange({ declared, floor });
+  assert.ok(range !== null, `no range for ${JSON.stringify({ declared, floor })}`);
+  return versions.filter((version) => satisfies(version, range));
+}
+
+const PROBES = ['20.12.0', '22.0.0', '24.15.9', '24.16.0', '24.99.0', '25.0.0', '30.0.0'];
+const FROM_FLOOR = ['24.16.0', '24.99.0', '25.0.0', '30.0.0'];
+
+test('the declared range is narrowed to the confirmed floor', () => {
+  assert.deepEqual(allowed('>=22', '24.16.0', PROBES), FROM_FLOOR);
+  assert.deepEqual(allowed('^24.16.0', '24.16.0', PROBES), ['24.16.0', '24.99.0']);
+  assert.deepEqual(allowed('>=20.12 <21 || >=24', '24.16.0', PROBES), FROM_FLOOR);
+  assert.deepEqual(allowed('*', '24.16.0', PROBES), FROM_FLOOR);
+});
+
+test('a floor narrows the declared range and never widens it', () => {
+  // Above everything declared: the range at or above the floor.
+  assert.equal(effectiveRange({ declared: '^22', floor: '24.16.0' }), '>=24.16.0');
+  // Below what is declared: the declared range stays.
+  assert.deepEqual(allowed('>=24.16.0', '20.0.0', PROBES), FROM_FLOOR);
+});
+
+test('one of the two is enough', () => {
+  assert.equal(effectiveRange({ declared: null, floor: '24.16.0' }), '>=24.16.0');
+  assert.deepEqual(allowed('^24.16.0', null, PROBES), ['24.16.0', '24.99.0']);
+  assert.equal(effectiveRange({ declared: null, floor: null }), null);
+});
+
+test('a text that is no range gives nothing to narrow', () => {
+  for (const declared of ['not a range', '', '>=2 <1', '>=24.0.0 || '.repeat(30)]) {
+    assert.equal(effectiveRange({ declared, floor: null }), null, declared);
+    assert.equal(effectiveRange({ declared, floor: '24.16.0' }), '>=24.16.0', declared);
+  }
+  assert.equal(effectiveRange({ declared: null, floor: 'soon' }), null);
+  assert.deepEqual(allowed('^24.16.0', 'soon', PROBES), ['24.16.0', '24.99.0']);
+});
+
+test('a long declared range is still judged once narrowed', () => {
+  const declared = Array.from({ length: 40 }, (_, major) => `^${String(major)}`).join('||');
+  const engines = effectiveRange({ declared, floor: '1.0.0' });
+  assert.ok(declared.length <= 256 && engines !== null && engines.length > 256);
+  assert.deepEqual(availabilityOver({ added: ['0.5.0', '18.0.0'], removed: [], engines }), { state: 'present' });
+});
+
+test('the lines a range reaches, up to the newest known one', () => {
+  assert.deepEqual(linesIn('>=24.16.0', 26), [24, 25, 26]);
+  assert.deepEqual(linesIn('^24.16.0', 26), [24]);
+  assert.deepEqual(linesIn('>=20.12 <21 || >=24', 25), [20, 24, 25]);
+  assert.deepEqual(linesIn('>=27', 26), []);
+  assert.deepEqual(linesIn('not a range', 26), []);
+  assert.deepEqual(linesIn(null, 26), []);
 });

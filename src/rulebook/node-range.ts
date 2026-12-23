@@ -133,3 +133,11 @@ export function availabilityOver(input: {
   const lacking = lackingIn(range, added, oldest, removed);
   return lacking.length === 0 ? { state: 'present' } : { state: 'absent', lacking };
 }
+
+export function effectiveRange(_input: { readonly declared: string | null; readonly floor: string | null }): string | null {
+  return null;
+}
+
+export function linesIn(_engines: string | null, _newestMajor: number): readonly number[] {
+  return [];
+}
