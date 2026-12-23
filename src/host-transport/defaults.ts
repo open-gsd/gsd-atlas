@@ -26,8 +26,17 @@ export const SOCKET_PATH_LIMITS = { darwin: 104, linux: 108 } as const;
 export const HEADERS_TIMEOUT_MS = 5_000;
 export const REQUEST_TIMEOUT_MS = 30_000;
 
-/** How long a client waits for the reply to a hello before it counts the host as not serving. */
+/** How long `sayHello` waits for a reply before it counts the host as not serving. */
 export const HELLO_TIMEOUT_MS = 2_000;
+
+/** While a host works on a request it says so this often, so that a long build is not taken for a host that hangs. */
+export const KEEPALIVE_MS = 5_000;
+/**
+ * A host that says nothing for this long is taken to be stopped or hanging. It has to be far longer than anything that
+ * keeps the host's event loop busy: indexing 12,000 files held it for 0.3 seconds at most on a heavily loaded machine,
+ * and SQLite's busy timeout may hold it for 5.
+ */
+export const HOST_SILENT_MS = 60_000;
 
 /** How often a client asks again while another process is becoming the host, and the jittered pause between asks. */
 export const CONNECT_TRIES = 60;

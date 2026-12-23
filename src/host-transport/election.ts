@@ -3,15 +3,15 @@
  * `host-lease.db`: the Fact Store's lease, which the operating system drops when the holder dies, SIGKILL included.
  * There is therefore no stale-host detection and no pid file.
  */
-import http from 'node:http';
 import path from 'node:path';
 import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
 import { createLease } from '../fact-store/index.ts';
 import type { Lease } from '../fact-store/index.ts';
-import { CONNECT_DELAY_MAX_MS, CONNECT_DELAY_MIN_MS, CONNECT_TRIES, HELLO_TIMEOUT_MS } from './defaults.ts';
+import { CONNECT_DELAY_MAX_MS, CONNECT_DELAY_MIN_MS, CONNECT_TRIES, HELLO_TIMEOUT_MS, HOST_SILENT_MS } from './defaults.ts';
+import { HostSilent, exchange } from './exchange.ts';
 import type { HostPaths } from './paths.ts';
-import { ensurePrivateDir, isOwnDirectory, readToken } from './tokens.ts';
+import { ensurePrivateDir } from './tokens.ts';
 
 /** What a serving host says about itself. */
 export interface Hello {
@@ -31,7 +31,7 @@ export interface ElectDeps {
 export type Election = { readonly role: 'host'; readonly lease: Lease } | { readonly role: 'client' };
 
 export interface ConnectDeps extends ElectDeps {
-  /** Ask the host on the socket who it is. Default `sayHello`. */
+  /** Ask the host on the socket who it is. Default `askHello`. */
   readonly hello?: (paths: HostPaths) => Promise<Hello | undefined>;
   /** How many times to ask before giving up. */
   readonly tries?: number;
@@ -71,45 +71,32 @@ function parseHello(text: string): Hello | undefined {
 }
 
 /**
- * Ask the host on the socket who it is. Undefined when nothing answers there. The token is sent only to a socket in a
- * directory this user owns, so a socket another user planted never receives it.
+ * Ask the host on the socket who it is. Undefined when nothing serves there. Rejects with `HostSilent` when something
+ * took the connection and said nothing for `silentMs`: that host still holds the lease, so asking again is no use.
  */
-export function sayHello(paths: HostPaths, timeoutMs: number = HELLO_TIMEOUT_MS): Promise<Hello | undefined> {
-  const token = readToken(paths.clientToken);
-  if (token === undefined || !isOwnDirectory(path.dirname(paths.socket))) return Promise.resolve(undefined);
-  return new Promise((resolve) => {
-    const request = http.request(
-      {
-        socketPath: paths.socket,
-        method: 'GET',
-        path: '/v1/hello',
-        headers: { authorization: `Bearer ${token}` },
-        agent: false,
-        signal: AbortSignal.timeout(timeoutMs),
-      },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk: Buffer) => chunks.push(chunk));
-        response.on('error', () => resolve(undefined));
-        response.on('end', () => {
-          resolve(response.statusCode === 200 ? parseHello(Buffer.concat(chunks).toString('utf8')) : undefined);
-        });
-      },
-    );
-    request.on('error', () => resolve(undefined));
-    request.end();
-  });
+export async function askHello(paths: HostPaths, silentMs: number = HOST_SILENT_MS, clock: Pick<Clock, 'after'> = systemClock): Promise<Hello | undefined> {
+  try {
+    const reply = await exchange(paths, { method: 'GET', path: '/v1/hello' }, silentMs, clock);
+    return reply.status === 200 ? parseHello(reply.text) : undefined;
+  } catch (error) {
+    if (error instanceof HostSilent) throw error;
+    return undefined;
+  }
 }
+
+/** `askHello` for a caller that only wants to know whether a host answers soon: silence is undefined too. */
+export const sayHello = (paths: HostPaths, timeoutMs: number = HELLO_TIMEOUT_MS): Promise<Hello | undefined> =>
+  askHello(paths, timeoutMs).catch(() => undefined);
 
 /**
  * Join the host that serves, or become it. While another process holds the lease and does not answer yet (it is still
  * starting, or draining), pause with jitter and ask again. Each round also tries the lease, so a holder that died is
- * replaced. A `host` result carries the lease, and the caller serves the socket.
+ * replaced. A `host` result carries the lease, and the caller serves the socket. Rejects with what `hello` rejects with.
  */
 export async function connectOrElect(paths: HostPaths, deps: ConnectDeps): Promise<Connection> {
   const clock = deps.clock ?? systemClock;
   const random = deps.random ?? Math.random;
-  const hello = deps.hello ?? sayHello;
+  const hello = deps.hello ?? ((where: HostPaths) => askHello(where, HOST_SILENT_MS, clock));
   const tries = deps.tries ?? CONNECT_TRIES;
   const min = deps.delayMinMs ?? CONNECT_DELAY_MIN_MS;
   const max = deps.delayMaxMs ?? CONNECT_DELAY_MAX_MS;
@@ -120,5 +107,8 @@ export async function connectOrElect(paths: HostPaths, deps: ConnectDeps): Promi
     const election = await electHost(paths, deps);
     if (election.role === 'host') return election;
   }
-  return { role: 'unreachable', reason: `another process holds the host lease, and nothing answered on ${paths.socket} in ${String(tries)} tries` };
+  return {
+    role: 'unreachable',
+    reason: `another process holds the host lease, and nothing answered on ${paths.socket} in ${String(tries)} tries. That host is still starting, or stopping once its last requests, such as a build, have ended. Try again in a while`,
+  };
 }

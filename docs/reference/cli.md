@@ -611,6 +611,7 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `unknown_worktree` | error | The directory is not a worktree of the repository. | 2 |
 | `tenant_closed` | error | The repository was closed while the request ran. | 2 |
 | `unavailable` | error | The index status is not available from this host right now. | 2 |
+| `host_unreachable` | error | The resident host gave no answer: it could not be started, the connection to it broke, it said nothing for 60 seconds, or a host of another version is still finishing its requests. The text says which. On `health`, which then answers in its own process, it is a warning. | 2; 0 on `health` |
 | `internal_error` | error | A bug inside the host; the subject names the error type. | 2 |
 | `module_not_found` | error | `lang test` target is neither a module folder nor a known module id. | 1 |
 | `invalid_handle` | error | `explain` was given a handle that is malformed, too long or not a fact of this index. | 2 |
@@ -634,6 +635,8 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `atlasignore_unusable` | warning | A `.atlasignore` was not used: it is over 64 KiB in total, is not valid text, or is not a regular file. | 0 |
 | `user_config_ignored` | warning | The user configuration file, or `GSD_ATLAS_STORE_DIR`, was ignored. | 0 |
 
+When the connection to the resident host breaks while a request is under way, a question, `tell`, `status`, `health`, `history` and reading a profile are sent once more. `build`, `maintain`, `rate`, `profile confirm`, `diagnostics` and `bug` are not, because they change something: the text of `host_unreachable` then says that it is not known whether the command was carried out. A host that falls silent is sent nothing again, and no second host is started beside it.
+
 ## Degraded codes
 
 A degraded answer still carries its data. The `degraded` codes, their order and their meanings are in [the MCP reference](mcp.md#degraded-codes); the command line reports the same codes in the same field.
@@ -653,6 +656,7 @@ A degraded answer still carries its data. The `degraded` codes, their order and 
 | Maximum limit | 200 | A larger `--limit` is clamped to this. |
 | Cursor length | 1024 | The longest `more` cursor accepted, in characters. |
 | Fresh wait | 2000 | Milliseconds an answer waits for `--fresh` paths. |
+| Host silence | 60 | Seconds a command waits for a word from the resident host before it answers `host_unreachable`. A host that is working says so every 5 seconds, so a long `build` is not cut off. |
 | Resolve timeout | 1500 | Milliseconds the reference resolver may take before the answer degrades. |
 | Impact depth | 2 | Hops `impact` follows when `--depth` is not given. |
 | Impact maximum depth | 5 | A larger `--depth` is reduced to this. |

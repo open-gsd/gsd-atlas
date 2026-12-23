@@ -351,6 +351,7 @@ An error answer has schema `gsd-atlas.error/1`, `ok: false`, `data: null` and on
 | `schema_too_new` | The index was written by a newer gsd-atlas. | `The index of this repository was written by a newer gsd-atlas. Upgrade gsd-atlas, or remove the index.` |
 | `busy` | The host is busy; the envelope carries `retry_after` in milliseconds. | `The host is busy. Try again in <n> milliseconds.` |
 | `timeout` | The request took too long. | `The request took too long and was stopped.` |
+| `host_unreachable` | The resident host gave no answer: it could not be started, the connection to it broke, it said nothing for 60 seconds, or a host of another version is still finishing its requests. | `The resident gsd-atlas host could not be reached: <reason>` |
 | `unavailable` | `atlas_status` could not read the status. | `The index status is not available from this host right now.` |
 | `invalid_args` | The Host or Query refused an argument. | `<field>: <reason>` for the first problem. |
 | `invalid_handle` | `code_explain` was given a handle that is malformed, longer than 2048 characters, or not a fact of this index. | `That handle is not a fact handle of this repository index. Pass the debug value of a citation unchanged.` |

@@ -8,7 +8,7 @@ import http from 'node:http';
 import type { Socket } from 'node:net';
 import path from 'node:path';
 import type { Envelope, Request } from '../facts/index.ts';
-import { HEADERS_TIMEOUT_MS, MAX_BODY_BYTES, REQUEST_TIMEOUT_MS } from './defaults.ts';
+import { HEADERS_TIMEOUT_MS, KEEPALIVE_MS, MAX_BODY_BYTES, REQUEST_TIMEOUT_MS } from './defaults.ts';
 import type { HostPaths } from './paths.ts';
 import { ensurePrivateDir, ensureTokens, readToken, repairTokens, tokensEqual } from './tokens.ts';
 
@@ -28,6 +28,8 @@ export interface ServeHostSocketOptions {
   readonly onDrain: () => void;
   /** How long a client may take to send its headers and its request. Default 5 and 30 seconds. */
   readonly timeouts?: { readonly headersMs: number; readonly requestMs: number };
+  /** How often a client is told that its request is still being worked on. Default 5 seconds. */
+  readonly keepaliveMs?: number;
 }
 
 export interface HostSocketServer {
@@ -184,7 +186,16 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
       fail(response, 400, 'invalid_request', 'the body is not a Request');
       return;
     }
-    const envelope = await handle(request, origin, incoming.headers['x-atlas-allow-build'] === '1');
+    // An interim `102 Processing`. A client gives up on a host that is silent, and a build may take minutes.
+    const alive = setInterval(() => {
+      if (!response.destroyed) response.writeProcessing();
+    }, options.keepaliveMs ?? KEEPALIVE_MS);
+    let envelope: Envelope;
+    try {
+      envelope = await handle(request, origin, incoming.headers['x-atlas-allow-build'] === '1');
+    } finally {
+      clearInterval(alive);
+    }
     // A drain may have started while the handler ran; this connection is not reused.
     if (closed !== undefined) response.setHeader('connection', 'close');
     send(response, 200, envelope);
