@@ -88,7 +88,8 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **INTG-03**: gsd-core's planner receives, through a read-only `plan:pre` contribution with `onError: skip`, the environment's rules, the blast radius, affected tests and SDK-fit warnings for the phase's targets. [FEATURES "What gsd-core would call first" 1]
 - [ ] **INTG-04**: gsd-core's discuss and spec steps receive, through a `discuss:pre` contribution, Atlas's grilling questions with recommended answers, facts already looked up, and researched pitfalls. [PRD 4.9, answer 9]
 - [ ] **INTG-05**: Atlas writes the request checklist as an artifact with `items_open: N` in its frontmatter, readable by gsd-core's `artifact-frontmatter-equals` gate at `verify:pre` or `ship:pre`; whether that gate blocks is gsd-core's choice. [FEATURES "What gsd-core would call first" 4]
-- [ ] **INTG-06**: A person installs Atlas's MCP server, hooks and skills for each detected agent host (Claude Code, Codex, Xcode's agent configuration) at user scope with one CLI command, never into repository configuration. [PRD 7]
+- [ ] **INTG-06**: A person installs Atlas for each detected agent host at user scope with one CLI command, never into repository configuration: the MCP server, hooks and skills for Claude Code, the MCP server and skills for Codex (its hooks are INTG-01), and the MCP server for Claude in Xcode when the person asks for it by name. [PRD 7]
+- [ ] **INTG-07**: On a Mac with Xcode, the same command finds Xcode and installs what INTG-06 leaves out, as far as Xcode supports it: Atlas's skills and hooks for Claude in Xcode, and its MCP server, skills and hooks for Codex in Xcode. What Xcode does not support is named in the docs. The work starts once the MCP setup from INTG-06 has been tried in a real Xcode. [PRD 7]
 
 ### Code Map (MAP)
 
@@ -340,6 +341,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | INTG-04 | Phase 8 | Pending |
 | INTG-05 | Phase 8 | Pending |
 | INTG-06 | Phase 4 | Gaps Found |
+| INTG-07 | Phase 9 | Pending |
 | MAP-01 | Phase 6 | Pending |
 | MAP-02 | Phase 6 | Pending |
 | MAP-03 | Phase 6 | Pending |
@@ -419,8 +421,8 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | EVAL-04 | Phase 8 | Pending |
 
 **Coverage:**
-- v0.2 requirements: 139 total
-- Mapped to phases: 139
+- v0.2 requirements: 140 total
+- Mapped to phases: 140
 - Unmapped: 0
 
 ## Definition of Done

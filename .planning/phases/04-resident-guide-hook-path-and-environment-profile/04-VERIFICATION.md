@@ -7,6 +7,23 @@ covered_files: [".github/workflows/ci.yml",".github/workflows/release.yml",".pla
 covered_digest: "v4:sha256:223c01a8a58029cf77ec303ed65406fd26e4b16e37c68b0aff922bca3c1a8d8a"
 behavior_unverified: 0
 overrides_applied: 0
+overrides:
+  - must_have: "a confirmation sent by an agent is refused with not_permitted (success criterion 1, PROF-03)"
+    reason: "An agent with a shell can simulate a terminal and confirm; the CLI refuses with profile_needs_terminal where MCP and hooks give not_permitted. The profile is a file in the repository that a person sees in the pull request, and the CI check in Phase 5 (RULE-14) is the second backstop. 04-CONTEXT.md D-22."
+    accepted_by: "Open GSD team"
+    accepted_at: "2026-12-23T11:15:48Z"
+  - must_have: "a replayed event id returns the same verdict (success criterion 2, GUIDE-04)"
+    reason: "session_start and before_compaction are decided again on a repeated event id, so that they do not repeat an old outage note. Every other event kind returns its stored verdict. 04-CONTEXT.md D-23."
+    accepted_by: "Open GSD team"
+    accepted_at: "2026-12-23T11:15:48Z"
+  - must_have: "Atlas's skills gsd-atlas and gsd-atlas-module-author are rewritten around ask-then-follow and carry process only (GUIDE-15)"
+    reason: "The module-author skill stays as it is. It is process only and holds no facts or rules. 04-CONTEXT.md D-24."
+    accepted_by: "Open GSD team"
+    accepted_at: "2026-12-23T11:15:48Z"
+  - must_have: "every ask answer carries citations, the tier, the watermark and degraded (success criterion 2, GUIDE-02)"
+    reason: "degraded is left out when nothing is degraded. not_built answers, and answers to a question without a symbol, carry no citations or watermark, because they hold no content to cite. 04-CONTEXT.md D-25."
+    accepted_by: "Open GSD team"
+    accepted_at: "2026-12-23T11:16:34Z"
 gaps:
   - truth: "With the host stopped, the next SessionStart context and `gsd-atlas status` show the outage (ROADMAP success criterion 4, GUIDE-12)"
     status: partial
