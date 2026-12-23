@@ -166,7 +166,9 @@ Recent decisions affecting current work:
 
 ### Pending Todos
 
-None yet.
+- [2026-12-23] [host/hooks] Add an allowed range setting for the hook port — [todo file](.planning/todos/pending/2026-12-22-add-an-allowed-range-setting-for-the-hook-port.md)
+- [2026-10-28] [retrieval/research] Offline embedding retrieval spike (EMB-01 input, outside the Phase 3 gate) — [todo file](.planning/todos/pending/embedding-retrieval-spike.md)
+- [2026-10-18] [ci/platform] Windows support after the initial alpha (postponed by Decision 2) — [todo file](.planning/todos/pending/windows-support-post-alpha.md)
 
 ### Blockers/Concerns
 
