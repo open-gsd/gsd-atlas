@@ -28,6 +28,11 @@ export const GUARD_FORMS: readonly { readonly id: string; readonly title: string
   { id: 'early_exit', title: 'An early exit before the use, in the same block', example: 'function run() {\n  if (!widgets.spin) return;\n  widgets.spin();\n}' },
 ];
 
+/** The versions that are both in `engines` and let through by a guard's `range`, or null. */
+export function guardedRange(_engines: string, _range: string): string | null {
+  return null;
+}
+
 /** How the analyser reads an expression, so that a test and a use are resolved through the same bindings. */
 export interface Expressions {
   /** The node inside the wrappers that leave its value what it was. */

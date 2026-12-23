@@ -7,9 +7,11 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 
 import { createGrammarEngine } from '../../grammar-engine/index.ts';
+import { availabilityOver } from '../node-range.ts';
+import type { Availability } from '../node-range.ts';
 import { createUseAnalyser } from './analyse.ts';
 import type { ApiUse, UseAnalyser } from './analyse.ts';
-import { GUARD_FORMS } from './guards.ts';
+import { GUARD_FORMS, guardedRange } from './guards.ts';
 
 const MODULES = path.resolve(import.meta.dirname, '..', '..', '..', 'modules');
 const engine = createGrammarEngine();
@@ -148,8 +150,181 @@ test('a use outside the guarded part has no guard', async () => {
 test('|| guards nothing', async () => {
   await check([
     ['if (widgets.spin || force) widgets.spin();', [P, null]],
-    ['widgets.spin || widgets.spin();', [null, null]],
+    // A fallback is a test in a form Atlas does not read.
+    ['widgets.spin || widgets.spin();', [U, null]],
+    ['const run = widgets.spin ?? fallback;', [U]],
+    ['!widgets.spin || widgets.spin();', [U, U]],
     ['if (ready && (widgets.spin || force)) widgets.spin();', [P, null]],
+  ]);
+});
+
+const SEMVER = `${NS}import semver from 'semver';\n`;
+
+test('a semver test of the running version, or a major comparison, gives the range', async () => {
+  await check(
+    [
+      ["if (semver.gte(process.versions.node, '24.9.0')) widgets.spin();", ['version >=24.9.0']],
+      ["if (semver.satisfies(process.versions.node, '>=24.9.0')) widgets.spin();", ['version >=24.9.0']],
+      ["if (semver.gte(globalThis.process.versions.node, \"24.9.0\",)) widgets.spin();", ['version >=24.9.0']],
+      ["if (Number(process.versions.node.split('.')[0]) >= 25) widgets.spin();", ['version >=25.0.0']],
+      ["semver.gte(process.versions.node, '24.9.0') && widgets.spin();", ['version >=24.9.0']],
+      ["const done = semver.gte(process.versions.node, '24.9.0') ? widgets.spin() : 0;", ['version >=24.9.0']],
+      ["if (!semver.gte(process.versions.node, '24.9.0')) {} else widgets.spin();", ['version >=24.9.0']],
+      ["function run() { if (!semver.gte(process.versions.node, '24.9.0')) return; widgets.spin(); }", ['version >=24.9.0']],
+      ["if (semver.gte(process.versions.node, '24.9.0')) {} else widgets.spin();", [null]],
+      ["if (semver.gte(process.versions.node, '24.9.0')) {}\nwidgets.spin();", [null]],
+      // A test of the member says more than any version does.
+      ["if (semver.gte(process.versions.node, '24.9.0')) { if (widgets.spin) widgets.spin(); }", [P, P]],
+    ],
+    EXTENSIONS,
+    SEMVER,
+  );
+  await check(
+    [
+      ["const semver = require('semver');\nif (semver.gte(process.versions.node, '24.9.0')) widgets.spin();", ['version >=24.9.0']],
+      ["const { gte } = require('semver');\nif (gte(process.versions.node, '24.9.0')) widgets.spin();", ['version >=24.9.0']],
+    ],
+    ['.ts', '.cjs'],
+  );
+  await check(
+    [
+      ["import { satisfies as ok } from 'semver';\nif (ok(process.versions.node, '^24.9.0')) widgets.spin();", ['version >=24.9.0 <25.0.0-0']],
+      ["import semver from 'semver';\nimport proc from 'node:process';\nif (semver.gte(proc.versions.node, '24.9.0')) widgets.spin();", ['version >=24.9.0']],
+    ],
+    EXTENSIONS,
+  );
+});
+
+/** Whether an API added in `added` is in every version that the repository allows and the guard lets through. */
+async function covered(test_: string, added: string, engines: string): Promise<Availability> {
+  const uses = await usesOf(`${SEMVER}${test_} widgets.spin();`, 'src/x.ts');
+  const guard = uses.find((use) => use.key === SPIN)?.guard;
+  assert.ok(guard?.kind === 'version', test_);
+  return availabilityOver({ added: [added], removed: [], engines: guardedRange(engines, guard.range) });
+}
+
+test('a version guard below the added version is not enough', async () => {
+  const engines = '>=24.4.0';
+  assert.deepEqual(availabilityOver({ added: ['24.9.0'], removed: [], engines }), { state: 'absent', lacking: ['>=24.4.0 <24.9.0'] });
+  assert.deepEqual(await covered("if (semver.gte(process.versions.node, '24.9.0'))", '24.9.0', engines), { state: 'present' });
+  assert.deepEqual(await covered("if (semver.gte(process.versions.node, '24.6.0'))", '24.9.0', engines), {
+    state: 'absent',
+    lacking: ['>=24.6.0 <24.9.0'],
+  });
+});
+
+test('nested version guards count together, in either order', async () => {
+  for (const [outer, inner] of [
+    ['24.9.0', '24.1.0'],
+    ['24.1.0', '24.9.0'],
+  ] as const) {
+    const code = `if (semver.gte(process.versions.node, '${outer}')) { if (semver.gte(process.versions.node, '${inner}'))`;
+    const uses = await usesOf(`${SEMVER}${code} widgets.spin(); }`, 'src/x.ts');
+    const guard = uses.find((use) => use.key === SPIN)?.guard;
+    assert.ok(guard?.kind === 'version', code);
+    assert.deepEqual(availabilityOver({ added: ['24.9.0'], removed: [], engines: guardedRange('>=24.4.0', guard.range) }), { state: 'present' }, code);
+  }
+});
+
+test('the range that reaches a guarded use', () => {
+  assert.equal(guardedRange('>=24.4.0', '>=25.0.0'), '>=24.4.0 >=25.0.0');
+  assert.equal(guardedRange('^22.0.0 || >=24.4.0', '>=24.9.0'), '>=24.4.0 >=24.9.0');
+  assert.equal(guardedRange('<20.0.0', '>=25.0.0'), null);
+  assert.equal(guardedRange('not a range', '>=25.0.0'), null);
+});
+
+const U = 'unread';
+
+test('a version test that cannot be read is unread', async () => {
+  await check(
+    [
+      ["if (semver.gte(process.versions.node, '25')) widgets.spin();", [U]],
+      ['if (semver.gte(process.versions.node, MIN)) widgets.spin();', [U]],
+      ["if (semver.satisfies(process.versions.node, 'newest')) widgets.spin();", [U]],
+      ["if (semver.satisfies(process.versions.node, '>=24.9.0', options)) widgets.spin();", [U]],
+      ["if (semver.gte(process.version, '24.9.0')) widgets.spin();", [U]],
+      ["if (process.version >= 'v24.9.0') widgets.spin();", [U]],
+      ["if (process.version.slice(1) >= '24') widgets.spin();", [U]],
+      ["if (semver.lt(process.versions.node, '24.9.0')) {} else widgets.spin();", [U]],
+      ["if (Number(process.versions.node.split('.')[0]) > 24) widgets.spin();", [U]],
+      ['function run() { if (major(process.versions.node) < 25) return; widgets.spin(); }', [U]],
+      ['const Number = String;\nif (Number(process.versions.node.split(\'.\')[0]) >= 25) widgets.spin();', [U]],
+    ],
+    EXTENSIONS,
+    SEMVER,
+  );
+  await check(
+    [["import semver from './semver.ts';\nif (semver.gte(process.versions.node, '24.9.0')) widgets.spin();", [U]]],
+    EXTENSIONS,
+  );
+});
+
+test('a test stored in a variable, and destructured version numbers, are unread', async () => {
+  await check([
+    ["const has = typeof widgets.spin === 'function';\nif (has) widgets.spin();", [P, U]],
+    ['const has = widgets.spin;\nif (!has) {} else widgets.spin();', [null, U]],
+    ["const [major] = process.versions.node.split('.').map(Number);\nif (major >= 25) widgets.spin();", [U]],
+    ["const full = process.versions.node;\nconst first = full.split('.')[0];\nif (first >= 25) widgets.spin();", [U]],
+    ['const { node } = process.versions;\nif (node > oldest) widgets.spin();', [U]],
+    ['if (features.spinSupported) widgets.spin();', [U]],
+  ]);
+});
+
+test('a helper function cannot be read', async () => {
+  await check([
+    ["function supported() { return 'spin' in widgets; }\nif (supported()) widgets.spin();", [U]],
+    ["const able = () => typeof widgets.spin === 'function';\nif (able()) widgets.spin();", [P, U]],
+    ["import { hasSpin } from './detect.ts';\nif (hasSpin()) widgets.spin();", [U]],
+    ["import { canUse } from './detect.ts';\nif (canUse('spin')) widgets.spin();", [U]],
+    ['function run() { if (!supports(widgets)) return; widgets.spin(); }', [U]],
+    // Nothing in this condition is about the API.
+    ["import { ready } from './detect.ts';\nif (ready()) widgets.spin();", [null]],
+  ]);
+});
+
+test('a computed member test, a parent of the member, a switch and a loop are unread', async () => {
+  await check([
+    ['if (widgets[name]) widgets.spin();', [U]],
+    ['if (name in widgets) widgets.spin();', [U]],
+    ["if (Object.hasOwn(widgets, 'spin')) widgets.spin();", [U]],
+    ["switch (typeof widgets.spin) { case 'function': widgets.spin(); }", [P, U]],
+    ['while (widgets.spin) { widgets.spin(); }', [U, U]],
+    ["for (; 'spin' in widgets; ) widgets.spin();", [U]],
+  ]);
+  await check(
+    [
+      ['if (widgets.Gear) widgets.Gear.make();', [U]],
+      ["if (typeof widgets.Gear === 'function') widgets.Gear.make();", [U]],
+      ['if (widgets.Cog) widgets.Gear.make();', [null]],
+    ],
+    EXTENSIONS,
+    NS,
+    'node:widgets#Gear.make',
+  );
+});
+
+test('a try around a use is unread, where something catches', async () => {
+  await check([
+    ['try { widgets.spin(); } catch { other(); }', [U]],
+    ['try { if (ready) { widgets.spin(); } } catch (error) {} finally {}', [U]],
+    ['try { run(() => widgets.spin()); } catch {}', [U]],
+    ['try { widgets.spin(); } finally { close(); }', [null]],
+    ['try { other(); } catch { widgets.spin(); }', [null]],
+    ['try { function later() { widgets.spin(); } } catch {}', [null]],
+    ['try {} catch {}\nwidgets.spin();', [null]],
+  ]);
+  await check([["try { require('node:widgets'); } catch {}", [U]]], ['.ts', '.cjs'], '', 'node:widgets');
+  await check([['try { frobGlobal(); } catch {}', [U]]], EXTENSIONS, '', 'global#frobGlobal');
+});
+
+test('no condition around the use gives no guard', async () => {
+  await check([
+    ['widgets.spin();', [null]],
+    ['if (ready) widgets.spin();', [null]],
+    ['if (other.turn) widgets.spin();', [null]],
+    ["if (process.platform === 'linux') widgets.spin();", [null]],
+    ['const enabled = settings.turn;\nif (enabled) widgets.spin();', [null]],
+    ['ready && widgets.spin();', [null]],
   ]);
 });
 
@@ -240,6 +415,9 @@ const NEAR_MISSES: Readonly<Record<string, string>> = {
   conditional: 'widgets.spin ? fallback() : widgets.spin();',
   optional_call: 'widgets?.spin();',
   early_exit: 'function run() { if (!widgets.spin) log(); widgets.spin(); }',
+  version_gte: "if (semver.gte(process.versions.node, '25')) widgets.spin();",
+  version_satisfies: 'if (semver.satisfies(process.versions.node, wanted)) widgets.spin();',
+  version_major: "if (Number(process.versions.node.split('.')[0]) > 24) widgets.spin();",
 };
 
 const PREAMBLE = `${NS}import semver from 'semver';\n`;
