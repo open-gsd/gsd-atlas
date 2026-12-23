@@ -22,6 +22,7 @@ import { readHostRecord, readToken, sayHello } from '../src/host-transport/index
 import type { HostPaths } from '../src/host-transport/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import { pollUntil } from './test-helpers/child-lines.ts';
+import { startMcp } from './test-helpers/mcp-client.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -70,8 +71,21 @@ interface Guide {
   readonly outages: { readonly count: number; readonly last_reason: string | null; readonly last_at: string | null; readonly since: string | null };
 }
 
+/** An error envelope of `status`, which keeps `data` null and names the resident host's part beside it. */
+interface Refused {
+  readonly ok: boolean;
+  readonly data: unknown;
+  readonly degraded?: readonly string[];
+  readonly diagnostics: readonly { readonly code: string }[];
+  readonly guide?: Guide;
+}
+
 interface World {
   readonly paths: HostPaths;
+  /** The test's repository. */
+  readonly dir: string;
+  /** The environment its processes get. */
+  readonly env: Readonly<Record<string, string>>;
   /** Run `gsd-atlas <args>` in the test's repository, with `input` on standard input. */
   run(args: readonly string[], input?: string): Promise<Ran>;
   /** `gsd-atlas hook session-start` with the startup fixture; its context. */
@@ -133,6 +147,8 @@ async function makeWorld(t: TestContext): Promise<World> {
 
   return {
     paths,
+    dir: repo.dir,
+    env,
     run,
     host,
     async sessionStart() {
@@ -180,7 +196,7 @@ test('host killed: the http hook fails open silently and the next SessionStart s
   const world = await makeWorld(t);
   assert.doesNotMatch(await world.sessionStart(), /Atlas was unreachable/);
   assert.equal(await world.editHook(), 200);
-  // `status` answers for a repository that has an index, as it did before this plan.
+  // `status` puts its guide part under `data` for a repository that has an index.
   await world.build();
   const first = await end(world, 'SIGKILL');
 
@@ -250,7 +266,7 @@ test('status run before any session after a kill shows no recorded exit, and the
   assert.equal((await world.guide()).outages.count, 1);
 });
 
-test('status on a repository with no index shows no host part, and takes nothing from the next session', { skip: SKIP }, async (t) => {
+test('status on a repository with no index says not_indexed and still shows the host and the outages, and takes nothing from the next session', { skip: SKIP }, async (t) => {
   const world = await makeWorld(t);
   await world.sessionStart();
   const pid = await world.host();
@@ -258,12 +274,47 @@ test('status on a repository with no index shows no host part, and takes nothing
   process.kill(pid, 'SIGKILL');
   await pollUntil(CEILING_MS, `the host ${String(pid)} to exit after SIGKILL`, () => !alive(pid));
 
-  const ran = await world.run(['status']);
-  assert.notEqual(ran.code, 0);
-  assert.match(ran.stderr, /not_indexed/);
-  assert.doesNotMatch(ran.stderr, /profile|outages:/);
-  assert.equal((JSON.parse(ran.stdout) as { data: unknown }).data, null);
+  /** The refusal every surface gives, with the resident host's part beside its diagnostics. */
+  const refused = (line: string): Guide => {
+    const reply = JSON.parse(line) as Refused;
+    assert.deepEqual([reply.ok, reply.data, reply.degraded, reply.diagnostics.map((d) => d.code)], [false, null, undefined, ['not_indexed']], line);
+    assert.ok(reply.guide !== undefined, `the refusal carries the guide part: ${line}`);
+    return reply.guide;
+  };
+
+  // This `status` is what launches the next host, so no session has been told of the outage yet.
+  const text = await world.run(['status']);
+  assert.equal(text.code, 2, text.stderr);
+  assert.match(text.stderr, /^gsd-atlas: error not_indexed: /m);
+  assert.match(text.stderr, /^gsd-atlas: profile unconfirmed: Atlas is advising only$/m);
+  assert.match(text.stderr, /^gsd-atlas: host pid \d+ \(unix-socket\) since .*hook port listening; the host before it, started .*, recorded no exit$/m);
+  assert.match(text.stderr, /^gsd-atlas: outages: none told to a session by this host$/m);
+  const first = refused(text.stdout);
+  assert.notEqual(first.host.pid, pid);
+  assert.equal(first.host.previous?.exit, 'none_recorded');
+  assert.equal(first.outages.count, 0);
+  await world.host();
+
   assert.match(await world.sessionStart(), /host_died/);
+  const json = await world.run(['status', '--json']);
+  assert.equal(json.code, 2, json.stderr);
+  assert.doesNotMatch(json.stderr, /profile|outages:/, '--json adds no text lines');
+  const told = refused(json.stdout);
+  assert.deepEqual([told.outages.count, told.outages.last_reason], [1, 'host_died']);
+
+  // `health` and the MCP tool give the same bytes.
+  const health = await world.run(['health']);
+  assert.equal(health.code, 2, health.stderr);
+  assert.equal(refused(health.stdout).host.pid, first.host.pid);
+  const mcp = startMcp({ cwd: world.dir, env: world.env });
+  t.after(() => mcp.killAndStderr());
+  await mcp.initialize();
+  const call = await mcp.callTool('atlas_status', { repo: world.dir });
+  assert.equal(call.result.isError, true);
+  assert.equal(`${call.result.content[0]?.text ?? ''}\n`, (await world.run(['health', '--repo', world.dir])).stdout);
+  await mcp.close();
+
+  assert.equal(fs.existsSync(path.join(world.dir, '.git', 'gsd-atlas')), false, 'status created no store');
 });
 
 test('status says in text that the profile is unconfirmed, and --json prints the envelope alone', { skip: SKIP }, async (t) => {
