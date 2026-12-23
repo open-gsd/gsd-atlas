@@ -1,0 +1,260 @@
+/**
+ * The Rulebook's own tree-sitter queries (RULE-05). They fill the `tags`, `refs` and `imports` slots of the built-in
+ * grammars, which are loaded for judging with nothing else. The JavaScript grammar has no node for a type, so what only
+ * TypeScript has is added for that grammar alone: a query naming a node its grammar lacks does not compile.
+ *
+ * A capture is named `<what>.<part>`. The parts of one match belong together; they are never paired by the nesting of
+ * their spans.
+ *
+ * No pattern here may wait for a child that stands after one of any depth. The engine would keep that match open all the
+ * way down, so a long chain such as `a.b.c.…` would cost the square of its length. That is why a member's object, its
+ * property and its literal index are matched one by one, and joined by where they end.
+ */
+import type { Capture } from '../../grammar-engine/index.ts';
+
+/** Every `import` and `export … from`. A statement with no binding is matched by the first pattern of its kind alone. */
+const IMPORTS = `
+(import_statement source: (string) @import.source) @import.statement
+
+(import_statement
+  (import_clause (identifier) @import.default)
+  source: (string) @import.source) @import.statement
+
+(import_statement
+  (import_clause (namespace_import (identifier) @import.namespace))
+  source: (string) @import.source) @import.statement
+
+(import_statement
+  (import_clause (named_imports (import_specifier name: (_) @import.name alias: (_)? @import.alias) @import.specifier))
+  source: (string) @import.source) @import.statement
+
+(export_statement source: (string) @export.source) @export.statement
+
+(export_statement
+  (export_clause (export_specifier name: (_) @export.name) @export.specifier)
+  source: (string) @export.source) @export.statement
+`;
+
+/** `type` before a statement or a specifier, and `import x = require("…")`. */
+const TYPED_IMPORTS = `
+(import_statement "type" @type.word) @type.import
+
+(export_statement "type" @type.word) @type.export
+
+(import_specifier "type" @type.word) @type.specifier
+
+(export_specifier "type" @type.word) @type.specifier
+
+(import_statement
+  (import_require_clause (identifier) @equals.local source: (string) @equals.source)) @equals.statement
+`;
+
+/** The expressions that can name an API: a load of a module, a member of something, and what takes it apart. */
+const REFS = `
+(member_expression object: (_) @member.object) @member.node
+
+(subscript_expression object: (_) @member.object) @member.node
+
+[(property_identifier) (private_property_identifier)] @property.name
+
+("[" . (string) @index.string . "]" @index.close)
+
+(call_expression
+  function: (identifier) @require.name
+  arguments: (arguments . (string) @require.source)
+  (#eq? @require.name "require")) @require.call
+
+(call_expression function: (import) arguments: (arguments . (string) @dynamic.source)) @dynamic.call
+
+(await_expression (_) @await.inner) @await.node
+
+(parenthesized_expression . (_) @wrap.inner) @wrap.node
+
+(parenthesized_expression . (comment) . (_) @wrap.inner) @wrap.node
+
+(variable_declarator name: (_) @declarator.name value: (_) @declarator.value)
+
+(object_pattern (shorthand_property_identifier_pattern) @entry.name) @entry.pattern
+
+(object_pattern (object_assignment_pattern left: (shorthand_property_identifier_pattern) @entry.name)) @entry.pattern
+
+(object_pattern (pair_pattern key: (_) @entry.key value: (_) @entry.value)) @entry.pattern
+
+(assignment_pattern left: (_) @default.left) @default.node
+
+[(identifier) (shorthand_property_identifier)] @name.node
+
+(assignment_expression left: (_) @written.node)
+
+[(import_statement) (export_clause) (namespace_export)] @ignored.names
+
+(ERROR) @error.node
+
+(MISSING) @error.node
+`;
+
+/** Every scope, and every place where a name is declared or given another value. */
+const TAGS = `
+[(statement_block) (for_statement) (for_in_statement) (switch_body) (catch_clause) (class)] @scope.block
+
+[
+  (function_declaration)
+  (function_expression)
+  (generator_function_declaration)
+  (generator_function)
+  (arrow_function)
+  (method_definition)
+  (class_static_block)
+] @scope.function
+
+(function_declaration name: (_) @declare.name) @declare.node
+
+(generator_function_declaration name: (_) @declare.name) @declare.node
+
+(class_declaration name: (_) @declare.name) @declare.node
+
+(function_expression name: (_) @self.name) @self.node
+
+(generator_function name: (_) @self.name) @self.node
+
+(class name: (_) @self.name) @self.node
+
+(lexical_declaration (variable_declarator name: (_) @lexical.pattern))
+
+(variable_declaration (variable_declarator name: (_) @var.pattern))
+
+(formal_parameters) @param.pattern
+
+(arrow_function parameter: (identifier) @param.pattern)
+
+(catch_clause parameter: (_) @lexical.pattern)
+
+(for_in_statement kind: "var" left: (_) @var.pattern)
+
+(for_in_statement kind: ["let" "const"] left: (_) @lexical.pattern)
+
+(for_in_statement !kind left: (_) @assign.pattern)
+
+(assignment_expression left: (_) @assign.pattern)
+
+(augmented_assignment_expression left: (_) @assign.pattern)
+
+(update_expression argument: (_) @assign.pattern)
+
+(shorthand_property_identifier_pattern) @leaf.name
+
+(pair_pattern value: (identifier) @leaf.name)
+
+(array_pattern (identifier) @leaf.name)
+
+(rest_pattern (identifier) @leaf.name)
+
+(assignment_pattern left: (identifier) @leaf.name)
+
+(variable_declarator name: (identifier) @leaf.name)
+
+(catch_clause parameter: (identifier) @leaf.name)
+
+(arrow_function parameter: (identifier) @leaf.name)
+
+(for_in_statement left: (identifier) @leaf.name)
+
+(assignment_expression left: (identifier) @leaf.name)
+
+(augmented_assignment_expression left: (identifier) @leaf.name)
+
+(update_expression argument: (identifier) @leaf.name)
+`;
+
+const PLAIN_TAGS = `
+(formal_parameters (identifier) @leaf.name)
+`;
+
+const TYPED_TAGS = `
+[
+  (function_signature)
+  (method_signature)
+  (abstract_method_signature)
+  (function_type)
+  (constructor_type)
+  (call_signature)
+  (construct_signature)
+] @scope.function
+
+(internal_module body: (statement_block) @scope.function)
+
+(module body: (statement_block) @scope.function)
+
+(function_signature name: (_) @declare.name) @declare.node
+
+(abstract_class_declaration name: (_) @declare.name) @declare.node
+
+(enum_declaration name: (_) @declare.name) @declare.node
+
+(internal_module name: (identifier) @declare.name) @declare.node
+
+(module name: (identifier) @declare.name) @declare.node
+
+(import_alias . (identifier) @import.alias)
+
+(required_parameter pattern: (identifier) @leaf.name)
+
+(optional_parameter pattern: (identifier) @leaf.name)
+`;
+
+/** A closing tag names what its opening tag named already, and a small-letter tag names no binding. */
+const PLAIN_REFS = `
+(jsx_closing_element) @ignored.jsx
+
+(jsx_opening_element name: (identifier) @tag.name)
+
+(jsx_self_closing_element name: (identifier) @tag.name)
+`;
+
+/** The wrappers that leave a value what it was, and the places that hold types, where no name is a use. */
+const TYPED_REFS = `
+[
+  (type_annotation)
+  (type_query)
+  (type_arguments)
+  (type_parameters)
+  (type_alias_declaration)
+  (interface_declaration)
+  (implements_clause)
+  (nested_type_identifier)
+  (nested_identifier)
+] @ignored.type
+
+(non_null_expression . (_) @wrap.inner) @wrap.node
+
+(non_null_expression . (comment) . (_) @wrap.inner) @wrap.node
+
+(as_expression . (_) @wrap.inner) @wrap.node
+
+(satisfies_expression . (_) @wrap.inner) @wrap.node
+`;
+
+export interface UseQueries {
+  readonly tags: string;
+  readonly refs: string;
+  readonly imports: string;
+}
+
+export const USE_QUERIES: { readonly javascript: UseQueries; readonly typescript: UseQueries } = {
+  javascript: { tags: TAGS + PLAIN_TAGS, refs: REFS + PLAIN_REFS, imports: IMPORTS },
+  typescript: { tags: TAGS + TYPED_TAGS, refs: REFS + TYPED_REFS, imports: IMPORTS + TYPED_IMPORTS },
+};
+
+/** The captures of one match, by name. */
+export type Match = ReadonlyMap<string, Capture>;
+
+export function matchesOf(captures: readonly Capture[]): readonly Match[] {
+  const matches = new Map<string, Map<string, Capture>>();
+  for (const capture of captures) {
+    const id = `${capture.query}:${String(capture.match)}`;
+    const match = matches.get(id);
+    if (match === undefined) matches.set(id, new Map([[capture.name, capture]]));
+    else match.set(capture.name, capture);
+  }
+  return [...matches.values()];
+}
