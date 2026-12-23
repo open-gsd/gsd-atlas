@@ -236,6 +236,12 @@ test('ci.yml: the static job runs its checks in order, then the release dry run'
   assert.match(commands.at(-1) ?? '', /npm publish --dry-run/, 'the release dry run is the last step');
 });
 
+// D-08: the team kept both grammar checks, which are not part of the retired evaluation.
+test('grammar budget step as the team chose', () => {
+  const commands = runBlocks(jobs(readLines('ci.yml')).get('test') ?? []).map(({ text }) => text);
+  assert.ok(commands.includes('npm run grammar:budget'), 'the test job no longer runs the grammar budget');
+});
+
 test('ci.yml: only the grammar job caches the tree-sitter toolchain and fetches wasi-sdk (D-07)', () => {
   const j = jobs(readLines('ci.yml'));
   const grammar = (j.get('grammar') ?? []).join('\n');
