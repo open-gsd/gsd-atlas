@@ -268,6 +268,7 @@ test('status shows the outage that waits after a kill, takes nothing, and the ne
   assert.equal(first.code, 0, first.stderr);
   assert.match(first.stderr, /^gsd-atlas: host pid .*; the host before it, started .*, recorded no exit$/m);
   assert.match(first.stderr, /^gsd-atlas: outages: none told to a session by this host$/m);
+  assert.match(first.stderr, /^gsd-atlas: outages no session has been told of yet: 1, last host_died at /m);
   // Asking takes nothing: two answers in a row show the same outage as waiting.
   for (const asked of ['once', 'again']) {
     const { outages } = await world.guide();

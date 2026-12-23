@@ -428,6 +428,19 @@ describe('status: the resident host part', () => {
     assert.match(guideLines({ ...GUIDE, host: { ...GUIDE.host, previous: stopped } })[1] ?? '', /the host before it ended \(drain\) at 2026-12-22T10:00:00\.000Z$/);
   });
 
+  it('names the outages no session has been told of yet, last, and only while some wait', async (t) => {
+    const h = await world(t);
+    const last_at = '2026-12-22T12:00:00.000Z';
+    const pending = { count: 2, last_reason: 'timeout', last_at, since: null };
+    const lines = guideLines(await guideOf(h, resident(h, { outages: { ...GUIDE.outages, pending } })));
+    assert.deepEqual(lines, [...guideLines(GUIDE), `outages no session has been told of yet: 2, last timeout at ${last_at}`]);
+    const since = '2026-12-22T09:00:00.000Z';
+    assert.equal(
+      guideLines({ ...GUIDE, outages: { ...GUIDE.outages, pending: { ...pending, since } } }).at(-1),
+      `outages no session has been told of yet: 2, last timeout at ${last_at}, no host from ${since}`,
+    );
+  });
+
   it('carries no guide part on a host that is not resident, or whose port throws', async (t) => {
     const h = await world(t);
     for (const port of [ports(h), { ...ports(h), guide: () => Promise.reject(new Error('unreadable')) }]) {
