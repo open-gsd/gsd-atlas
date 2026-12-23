@@ -577,6 +577,7 @@ gsd-atlas lang test <module-folder>|<module-id> [root flags]
 | `hints` | array of strings | Fixed sentences about the answer. |
 | `retry_after` | number | Milliseconds to wait; present only on a `busy` error. |
 | `degraded` | array | Why the answer is weaker than a full, fresh one (see [Degraded codes](#degraded-codes)). Absent when empty. |
+| `tier` | string | On `context`, `impact` and `ask` answers: the weakest tier behind the references, relations and hops shown. `precise`: the compiler resolved all of them. `grammar`: at least one was matched by name or joined through the import graph, or there is none. `none`: no code tool answered. |
 | `answer_id` | string | `a_` and 16 hexadecimal digits, new for every answer. Present on the answers and error answers of the code tools and `explain`, `health` and `lang list`; absent on `build`, `maintain`, `status`, `history`, `rate`, `allow`, `bug`, `diagnostics` and `init`. `explain` accepts it, and `bug --answer` names it. The flight recorder keeps only the newest answers of a repository, on this machine. |
 
 `confidence` is `EXTRACTED` or `INFERRED`. Optional fields are left out of the JSON when they have no value.

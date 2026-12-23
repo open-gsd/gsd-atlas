@@ -30,6 +30,14 @@ export function orderedDegraded(codes: Iterable<DegradedCode>): DegradedCode[] {
   return DEGRADED_CODES.filter((code) => seen.has(code));
 }
 
+/**
+ * The `tier` of an answer that rests on facts of these tiers: `precise` only when every one is, so an answer never claims
+ * more than its weakest fact. An answer with none, and a fact that names no tier, is the grammar tier's.
+ */
+export function weakestTier(tiers: readonly (string | undefined)[]): 'grammar' | 'precise' {
+  return tiers.length > 0 && tiers.every((tier) => tier === 'precise') ? 'precise' : 'grammar';
+}
+
 /** The envelope with its `degraded` list set; an empty list leaves the key out. */
 export function withDegraded<T>(envelope: Envelope<T>, codes: Iterable<DegradedCode>): Envelope<T> {
   const ordered = orderedDegraded(codes);

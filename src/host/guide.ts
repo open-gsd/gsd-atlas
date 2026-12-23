@@ -14,7 +14,7 @@ import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellE
 import type { AskBackend, AskRequest, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
 import { takeOutages } from '../host-transport/index.ts';
 import type { HostStart, OutageLog, OutageReason } from '../host-transport/index.ts';
-import { buildRequest, cleanField, errorEnvelope } from '../query/index.ts';
+import { buildRequest, cleanField, errorEnvelope, weakestTier } from '../query/index.ts';
 import type { GuideStatus } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
 import { projectFs } from './profile.ts';
@@ -238,6 +238,7 @@ function together(replies: readonly Envelope[]): Envelope {
     ...(nonce === undefined ? {} : { untrusted_text: { nonce, entries: all.flatMap((each) => each.untrusted_text?.entries ?? []) } }),
     ...(truncated ? { truncated: true } : {}),
     ...(hints.length === 0 ? {} : { hints }),
+    tier: weakestTier(all.map((each) => each.tier)),
   });
   return degraded.length === 0 ? envelope : { ...envelope, degraded };
 }

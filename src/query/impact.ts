@@ -18,7 +18,7 @@ import type { Reader, SymbolRecord } from '../fact-store/index.ts';
 import type { Confidence, DegradedCode, Envelope, Span, SymbolIdentity, Watermark } from '../facts/index.ts';
 import { okEnvelope, symbolKey } from '../facts/index.ts';
 import { cleanField, createCitations, memoLineText } from './cite.ts';
-import { CODE_IMPACT_SCHEMA, errorEnvelope, withDegraded } from './envelope.ts';
+import { CODE_IMPACT_SCHEMA, errorEnvelope, weakestTier, withDegraded } from './envelope.ts';
 import { CURSOR_TOO_LONG_HINT, OUTPUT_TOO_LARGE_MESSAGE, TRUNCATED_HINT, notIndexed } from './find.ts';
 import type { FindContext } from './find.ts';
 import { pageItems } from './page.ts';
@@ -42,12 +42,16 @@ const hopCappedHint = (hop: number, cap: number): string =>
 
 const depthClampedHint = (max: number): string => `The depth was reduced to the maximum of ${String(max)}.`;
 
+type Tier = ReturnType<typeof weakestTier>;
+
 /** One way to reach a symbol or a file, before the best of several is chosen. */
 interface Edge {
   readonly via: ImpactVia;
   readonly confidence: Confidence;
   /** The confidence of the whole chain from the seed to this item, this edge included. */
   readonly chain: Confidence;
+  /** The weakest tier on that chain. The import graph is the grammar tier's. */
+  readonly tier: Tier;
   /** The file the edge's site is in (the importing file, or the file of the reference site). */
   readonly path: string;
   readonly span: Span;
@@ -81,6 +85,7 @@ interface Walked {
   readonly span: Span;
   readonly confidence: Confidence;
   readonly chain: Confidence;
+  readonly tier: Tier;
   readonly name: string;
   readonly kind: string;
   readonly handle: string;
@@ -114,6 +119,7 @@ function walkedOf(
     span: node.span,
     confidence: edge.confidence,
     chain: edge.chain,
+    tier: edge.tier,
     name: node.name,
     kind: node.kind,
     handle: node.handle,
@@ -151,7 +157,8 @@ interface SeedWalk {
 /** Walk outward from one seed. */
 async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, settings: WalkSettings): Promise<SeedWalk> {
   const seen = new Set<string>([`s:${symbolKey(seed.identity)}`]);
-  let symbols: { identity: SymbolIdentity; chain: Confidence }[] = [{ identity: seed.identity, chain: 'EXTRACTED' }];
+  // The seed itself is where every chain starts, so it lowers none.
+  let symbols: { identity: SymbolIdentity; chain: Confidence; tier: Tier }[] = [{ identity: seed.identity, chain: 'EXTRACTED', tier: 'precise' }];
   let files: { path: string; chain: Confidence }[] = [{ path: seed.source_path, chain: 'EXTRACTED' }];
   let watermark = start;
   const degraded = new Set<DegradedCode>();
@@ -194,6 +201,7 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
           via,
           confidence: ref.confidence,
           chain: chainOf(source.chain, ref.confidence),
+          tier: weakestTier([source.tier, ref.tier]),
           path: ref.source_path,
           span: ref.span,
           handle: ref.debug,
@@ -213,6 +221,7 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
           via: 'import',
           confidence: record.confidence,
           chain: chainOf(source.chain, record.confidence),
+          tier: 'grammar',
           path: record.importer,
           span: record.span,
           handle: record.debug,
@@ -275,7 +284,7 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
     walked.sort((a, b) => compareRanked(a.key, b.key));
     if (walked.length > settings.cap || tooMany || relationsCut) cappedHops.push(hop);
 
-    const nextSymbols: { identity: SymbolIdentity; chain: Confidence }[] = [];
+    const nextSymbols: { identity: SymbolIdentity; chain: Confidence; tier: Tier }[] = [];
     const nextFiles: { path: string; chain: Confidence }[] = [];
     for (const item of walked.slice(0, settings.cap)) {
       items.push(item);
@@ -284,7 +293,7 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
         nextFiles.push({ path: item.path, chain: item.chain });
       } else {
         seen.add(`s:${symbolKey(item.identity)}`);
-        nextSymbols.push({ identity: item.identity, chain: item.chain });
+        nextSymbols.push({ identity: item.identity, chain: item.chain, tier: item.tier });
       }
     }
     symbols = nextSymbols;
@@ -386,6 +395,7 @@ export async function runImpact(ctx: FindContext, input: CodeImpactInput): Promi
         ...(state.cut || cappedHops.length > 0 || search.capped ? { truncated: true } : {}),
         ...(state.more === null ? {} : { more: state.more }),
         ...(hints.length === 0 ? {} : { hints }),
+        tier: weakestTier(kept.map((item) => item.tier)),
       });
       return withDegraded(envelope, codes);
     };

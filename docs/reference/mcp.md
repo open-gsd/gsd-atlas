@@ -84,6 +84,8 @@ Every input schema is strict: an argument that is not listed is refused. Each to
 
 Result `data`: `rules` and `facts` (empty, because no rules exist yet), `approved_way` (`null`), `result` and `profile` (`status`, `advising_only`). For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. For `atlas_impact`, it is the `data` of [`code_impact`](#code_impact). With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. A question that names no symbol has `result` `null`, `degraded` `no_rules` and a hint that asks for one. `atlas_history`, `atlas_check`, `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
 
+The envelope's `tier` is the one of the code tool that answered. An answer about several symbols has the weakest of theirs, and one from `code_find` is `grammar`.
+
 ### atlas_tell
 
 Tells the Guide that something happened and returns its verdict. The arguments are one event of [the published event schema](../../schemas/gsd-atlas-guide.schema.json). The command line sends the same event with [`gsd-atlas tell`](cli.md#gsd-atlas-tell).
@@ -163,6 +165,8 @@ Result `data`:
 - `file`: present only when the project's compiler configuration says what the defining file compiles to: `{ path, emittedAs[] }`, with `emittedAs` the repository-relative output paths (for example `src/lib.cts` to `out/lib.cjs`). Absent for a file in no TypeScript project, and for a repository with no tsconfig.
 - `supertypes[]` and `subtypes[]`: present only when the compiler reported a relation of the best-ranked definition, and never empty. A supertype is what the symbol extends or implements, or the base member it overrides (a class lists the `overrides` of its members too); a subtype is what extends or implements it, or the member that overrides it. Each item has `relation` (`extends`, `implements` or `overrides`), `name`, `kind`, `path`, `line`, `col`, `confidence` (always `EXTRACTED`) and `citation`, which points at the other symbol's definition. They count against `limit` and `budget_tokens` and continue with `more` like the items of `results[]`.
 
+The envelope's `tier` is `precise` when every reference, supertype and subtype shown comes from the compiler, and `grammar` when one does not or none is shown. The other sections are read from the source text in the same way with or without a compiler, so they do not change it.
+
 ### ADR citations
 
 Which comments count as citations, how a number is joined to an ADR file, the statuses, the bounds and the gap diagnostic are in [the ADR citations reference](adr-citations.md). `code_find`, `code_refs` and `code_context` answer questions about citations and ADR files without a new tool:
@@ -193,6 +197,8 @@ Result `data`:
 - `results[]`: `hop`, `via` (`call`, `reference`, `import`, `extends`, `implements` or `overrides`), `kind` (`file` for a file), `name`, `path`, `line`, `col`, `confidence` (of this edge), `chain_confidence` (of the whole chain from the seed), `handle`, `from` (the seed handle), `citation`.
 
 The `extends`, `implements` and `overrides` hops come from the compiler's relations: a subclass or implementer of the seed, or a member that overrides a seed method, with confidence `EXTRACTED`. When the compiler is late the answer is the grammar-tier chain with `resolver_timeout`, and a later call includes them. Each item is reported once per seed, at the smallest hop that reaches it. A hop keeps at most 200 items per seed; anything cut is reported with `truncated` and a hint. With `depth` 0 the answer is empty with the hint `Depth 0 follows no hops. Pass a depth of 1 or more.`
+
+The envelope's `tier` is `precise` when the compiler resolved every hop that leads to the items shown, and `grammar` otherwise. An `import` hop comes from the grammar tier's import graph, so an answer that shows one is `grammar`.
 
 ### atlas_status
 
