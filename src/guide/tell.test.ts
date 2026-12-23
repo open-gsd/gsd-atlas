@@ -273,7 +273,7 @@ test('outage note reaches the session context', async (t) => {
     const data = await proceed(guide, eventOf(kind));
     if (data.kind === 'proceed' && WITH_CONTEXT.includes(kind)) assert.ok(data.context?.includes(NOTE), kind);
   }
-  // The port takes and clears the log, so it is read only where the note is shown.
+  // What the port gives counts as told once the reply arrives, so it is asked only where the note is shown.
   assert.equal(calls, 2);
 });
 

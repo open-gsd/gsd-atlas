@@ -9,14 +9,14 @@
  * The written file is reviewed in a pull request.
  *
  * It imports only the host-client seam (adapter rule). Values come from repository files, so every one is printed with
- * its control characters escaped.
+ * its control and hidden characters escaped.
  */
 import { z } from 'zod';
 
 import { PROTOCOL_VERSION } from '../host-client/index.ts';
 import type { Envelope, HostClient, Request } from '../host-client/index.ts';
 import { EXIT_FAILURE, EXIT_OK, EXIT_USAGE, exitCodeFor } from './exit.ts';
-import { isControl, oneLine, printEnvelope, show } from './text.ts';
+import { oneLine, printEnvelope, show, visible } from './text.ts';
 import type { Sinks } from './text.ts';
 
 /** What the profile commands need from the CLI's io. */
@@ -103,15 +103,8 @@ const QUESTION = 'Type your reviewer id to confirm (1 to 64 of A-Z a-z 0-9 . _ @
 
 const shown = (value: string | readonly string[]): string => (typeof value === 'string' ? show(value) : `[${value.map(show).join(', ')}]`);
 
-/** A text of several lines: line breaks and tabs stay, every other control character is escaped. */
-function block(text: string): string {
-  let out = '';
-  for (const char of text.replaceAll('\r\n', '\n')) {
-    const code = char.codePointAt(0) as number;
-    out += char !== '\n' && char !== '\t' && isControl(code) ? `\\u${code.toString(16).padStart(4, '0')}` : char;
-  }
-  return out;
-}
+/** A text of several lines: line breaks and tabs stay, every other control or hidden character is escaped. */
+const block = (text: string): string => visible(text.replaceAll('\r\n', '\n'), '\n\t');
 
 /** The proposal: each field with its value and where it was read, then the conflicts. */
 function proposalLines({ proposal }: Preview): string[] {

@@ -3,7 +3,8 @@
  * folder of its own gives the running Node a path that the next upgrade removes. A `PATH` entry often holds a link that
  * stays, such as Homebrew's `bin`; that link is registered when it leads to the running Node.
  *
- * What is stored runs at every session start, so anything uncertain keeps `execPath`, the path of the running Node.
+ * What is stored runs at every session start, with this user's rights. So no path is registered that another account
+ * could point elsewhere, and anything uncertain keeps `execPath`, the path of the running Node.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,15 +19,20 @@ export interface NodePathInput {
   readonly cwd: string;
   /** Folders whose content does not last. */
   readonly temporary: readonly string[];
+  /** TEST HOOK. The owner and mode of a folder. Default: the file system's. */
+  readonly access?: (folder: string) => Pick<fs.Stats, 'uid' | 'mode'>;
 }
+
+const WRITABLE_BY_ALL = 0o002;
 
 /** More links than any real installation chains. */
 const LINK_LIMIT = 40;
 
-const isWithin = (place: string, folder: string): boolean => {
-  const relative = path.relative(folder, place);
-  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-};
+/** Which file or folder a path names, a link itself and not what it leads to. However it is spelled, this is the same. */
+function identityOf(place: string): string {
+  const { dev, ino } = fs.lstatSync(place, { bigint: true });
+  return `${String(dev)}:${String(ino)}`;
+}
 
 /** `folder` without any link on the way; as written when it cannot be read. */
 function realFolder(folder: string): string {
@@ -69,15 +75,21 @@ function placesOnTheWay(file: string): string[] {
   return places;
 }
 
-/** The folders that nothing registered may lie in or lead through. */
-function refusedFolders(input: NodePathInput): string[] {
+/** `place`'s folder and every folder above it, up to the root. */
+function foldersAbove(place: string): string[] {
+  const folder = path.dirname(place);
+  return folder === place ? [] : [folder, ...foldersAbove(folder)];
+}
+
+/** The folders that nothing registered may lie in or lead through, by identity. One that does not exist holds nothing. */
+function refusedFolders(input: NodePathInput): ReadonlySet<string> {
   const folders = input.temporary.filter((folder) => path.isAbsolute(folder)).map(realFolder);
   const repository = repositoryAround(input.cwd);
   if (repository !== null) folders.push(repository);
   // fnm's folder of one shell is itself a link, so it is named where it lies and not by where it leads.
   const shell = input.env['FNM_MULTISHELL_PATH'];
   if (shell !== undefined && path.isAbsolute(shell)) folders.push(path.join(realFolder(path.dirname(shell)), path.basename(shell)));
-  return folders;
+  return new Set(folders.filter((folder) => fs.existsSync(folder)).map(identityOf));
 }
 
 /**
@@ -85,20 +97,29 @@ function refusedFolders(input: NodePathInput): string[] {
  * one, or else `execPath`. It never throws.
  */
 export function stableNodePath(input: NodePathInput): string {
-  const { execPath, version } = input;
+  const { execPath, version, access = fs.statSync } = input;
   if (input.platform === 'win32' || !execPath.includes(version)) return execPath;
   try {
     const running = fs.statSync(execPath, { bigint: true });
     const refused = refusedFolders(input);
     const lasts = (place: string): boolean => {
-      const segments = place.split(path.sep);
-      return !segments.includes('node_modules') && !segments.includes('fnm_multishells') && !refused.some((folder) => isWithin(place, folder));
+      // On a volume that ignores letter case, so does the name of a folder.
+      const segments = place.toLowerCase().split(path.sep);
+      if (segments.includes('node_modules') || segments.includes('fnm_multishells')) return false;
+      return ![place, ...foldersAbove(place)].some((each) => refused.has(identityOf(each)));
     };
+    const uid = process.getuid?.();
+    /** Only this user and root can change what the folder holds. Its group may too: Homebrew's `bin` is like that. */
+    const isOurs = (folder: string): boolean => {
+      const { uid: owner, mode } = access(folder);
+      return (owner === uid || owner === 0) && (mode & WRITABLE_BY_ALL) === 0;
+    };
+    const holds = (place: string): boolean => lasts(place) && foldersAbove(place).every(isOurs);
     const qualifies = (candidate: string): boolean => {
       try {
         const found = fs.statSync(candidate, { bigint: true });
         // The same file, decided by the system, so letter case and Unicode form do not matter.
-        return found.dev === running.dev && found.ino === running.ino && !candidate.includes(version) && placesOnTheWay(candidate).every(lasts);
+        return found.dev === running.dev && found.ino === running.ino && !candidate.includes(version) && placesOnTheWay(candidate).every(holds);
       } catch {
         return false;
       }

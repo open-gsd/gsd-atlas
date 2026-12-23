@@ -198,6 +198,20 @@ test('a removed target is a change', async () => {
   });
 });
 
+test('a changed lib is a change on its own', async () => {
+  await confirmed(async (root) => {
+    rewrite(root, 'tsconfig.build.json', '"ES2025.RegExp"', '"DOM"');
+    await changedBy(root, [{ field: 'ts_lib', confirmed: ['ES2022', 'ES2025.RegExp'], proposed: ['ES2022', 'DOM'] }]);
+  });
+});
+
+test('an installed @types/node is a change on its own', async () => {
+  await confirmed(async (root) => {
+    write(root, 'node_modules/@types/node/package.json', '{ "name": "@types/node", "version": "22.19.19" }\n');
+    await changedBy(root, [{ field: 'types_node', confirmed: null, proposed: '22.19.19' }]);
+  });
+});
+
 test('a new declared range is a change on its own', async () => {
   const ranges = [
     ['typescript_declared', '"typescript": "^6.0.3"', '"typescript": "^7.0.0"', '^6.0.3', '^7.0.0'],

@@ -773,7 +773,7 @@ export function createHost(options: HostOptions): Host {
     }
     if (request.kind === HISTORY_KIND) return historyRequest(request);
     // Both are open to every origin: `ask` writes nothing durable and a verdict grants no power.
-    if (request.kind === TELL_KIND) return guide.tell(request);
+    if (request.kind === TELL_KIND) return guide.tell(request, context);
     if (request.kind === ASK_KIND) return guide.ask(request, context);
     // Every origin may preview and read a profile; only a person may confirm one.
     if (isProfileKind(request.kind)) return profileRequest(request.kind, request, context);

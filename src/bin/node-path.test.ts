@@ -1,7 +1,8 @@
 /**
  * Which Node path `init` registers (D-26). Every case builds real folders and links, laid out like a package manager
  * that keeps each Node version in a folder of its own, and gives `stableNodePath` the version and the folders that do
- * not last, so nothing depends on the Node or the temporary folder of this machine.
+ * not last, so nothing depends on the Node or the temporary folder of this machine. On Linux everybody may write to
+ * `/tmp`, so the folders above a case's own count as root's.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -30,6 +31,8 @@ interface World {
   link(relative: string, target: string): string;
   /** A folder at `relative` whose `node` is a link to `target` (the running Node by default). Returns the folder. */
   bin(relative: string, target?: string): string;
+  /** The owner and mode of `folder`, as `stableNodePath` is given them. */
+  access(folder: string): { readonly uid: number; readonly mode: number };
   resolve(entries: readonly string[], options?: Partial<Parameters<typeof stableNodePath>[0]> & { readonly variables?: Record<string, string> }): string;
 }
 
@@ -51,8 +54,10 @@ function world(): World {
   const node = at('cellar/26.13.1_4/bin/node');
   fs.writeFileSync(node, 'node\n');
   folder('work');
+  const access = (place: string) => (place.startsWith(base) ? fs.statSync(place) : { uid: 0, mode: 0o755 });
   return {
     base,
+    access,
     node,
     at,
     folder,
@@ -70,6 +75,7 @@ function world(): World {
         env: { PATH: entries.join(path.delimiter), ...variables },
         cwd: at('work'),
         temporary: [],
+        access,
         ...rest,
       });
     },
@@ -198,6 +204,79 @@ describe('stableNodePath', { skip: process.platform === 'win32' }, () => {
     w.folder('repo/.git');
     const step = w.link('repo/node', w.node);
     assert.equal(w.resolve([w.bin('prefix/bin', step)], { cwd: w.at('repo') }), w.node);
+  });
+
+  it('keeps execPath for a refused entry in another letter case, where that opens the same folder', (t) => {
+    const w = world();
+    if (!fs.existsSync(w.at('WORK'))) return t.skip('this file system tells the two apart');
+    w.folder('Repo/.git');
+    w.bin('Repo/tools');
+    const cwd = w.at('Repo');
+    const temporary = [w.at('temp')];
+    w.bin('temp/bin');
+    const shell = w.link('state/shell-1', path.dirname(w.bin('installation/bin')));
+    w.link('project/node_modules/.bin/node', w.node);
+    w.bin('fnm_multishells/1_2/bin');
+    w.link('linked/node_modules', w.at('installation'));
+    const cases = [
+      ['repo/tools', { cwd }],
+      ['REPO/tools', { cwd }],
+      ['Repo/tools', { cwd: w.at('rEPO') }],
+      ['TEMP/bin', { temporary }],
+      ['temp/bin', { temporary: [w.at('Temp')] }],
+      ['state/SHELL-1/bin', { variables: { FNM_MULTISHELL_PATH: shell } }],
+      ['project/Node_Modules/.bin', {}],
+      ['linked/Node_Modules/bin', {}],
+      ['FNM_Multishells/1_2/bin', {}],
+    ] as const;
+    for (const [index, [entry, options]] of cases.entries()) {
+      assert.equal(w.resolve([w.at(entry)], options), w.node, entry);
+      // The same through a link, whose target is spelled that way.
+      const link = w.link(`links/${String(index)}`, w.at(entry));
+      assert.equal(w.resolve([link], options), w.node, `a link to ${entry}`);
+    }
+    // Letter case alone refuses nothing.
+    assert.equal(w.resolve([w.at('Installation/bin')], { cwd, temporary }), w.at('Installation/bin/node'));
+  });
+
+  it('keeps execPath for an entry in or below a folder everybody can write to, sticky or not', () => {
+    for (const mode of [0o777, 0o757, 0o1777]) {
+      for (const open of ['prefix/bin', 'prefix']) {
+        const w = world();
+        const bin = w.bin('prefix/bin');
+        fs.chmodSync(w.at(open), mode);
+        assert.equal(w.resolve([bin]), w.node, `${open} ${mode.toString(8)}`);
+      }
+    }
+  });
+
+  it('keeps execPath for a link that leads on through a folder everybody can write to', () => {
+    const w = world();
+    const step = w.link('open/node', w.node);
+    fs.chmodSync(w.at('open'), 0o777);
+    assert.equal(w.resolve([w.bin('prefix/bin', step)]), w.node);
+    // The folder a linked entry leads to counts too, and the next entry that qualifies is taken.
+    assert.equal(w.resolve([w.link('linked', w.at('open')), w.bin('good/bin')]), w.at('good/bin/node'));
+  });
+
+  it('keeps execPath for an entry in or below a folder of another account, and takes one of root', () => {
+    const w = world();
+    const bin = w.bin('prefix/bin');
+    const ownedBy = (uid: number, owned: string) => ({
+      access: (folder: string) => (folder === w.at(owned) ? { ...w.access(folder), uid } : w.access(folder)),
+    });
+    const other = (process.getuid?.() ?? 0) + 1;
+    for (const owned of ['prefix/bin', 'prefix']) {
+      assert.equal(w.resolve([bin], ownedBy(other, owned)), w.node, owned);
+      assert.equal(w.resolve([bin], ownedBy(0, owned)), path.join(bin, 'node'), owned);
+    }
+  });
+
+  it('takes an entry in a folder its group can write to, as Homebrew has it', () => {
+    const w = world();
+    const bin = w.bin('prefix/bin');
+    fs.chmodSync(bin, 0o775);
+    assert.equal(w.resolve([bin]), path.join(bin, 'node'));
   });
 
   it('returns execPath without looking at PATH on Windows and when execPath names no version', () => {
