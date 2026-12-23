@@ -14,12 +14,15 @@ import { openCatalog } from '../fact-store/index.ts';
 import type { Catalog } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
+import { createGrammarEngine } from '../grammar-engine/index.ts';
+import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { createFactsKeeper, FACTS_RECHECK_MS, NODE_DATA_PROVIDER } from './facts.ts';
 import type { FactsKeeper, FactsKeeperOptions } from './facts.ts';
 import { makeWorld } from './harness.test.ts';
 import type { World } from './harness.test.ts';
 import type { Host, HostOptions, HostOrigin } from './index.ts';
+import { WARM_WAIT_MS } from './warm.ts';
 
 const INDEX = 'https://nodejs.org/dist/index.json';
 const urlOf = (release: string): string => `https://nodejs.org/docs/v${release}/api/all.json`;
@@ -517,4 +520,151 @@ test('a host that does not stay sets no recheck', async (t) => {
   await clock.advance(FACTS_RECHECK_MS * 2);
   await aMoment();
   assert.deepEqual(site.urls, []);
+});
+
+// ---------------------------------------------------------------------------------------------
+// What a resident host loads at its start.
+
+/** A wait that never ends fails the case instead of the run. */
+const LIMIT = { timeout: 60_000 };
+
+/** The built-in grammars behind a gate, with the loads and the runs counted. */
+function gatedEngine(t: TestContext, gate: Promise<void>): { readonly engine: GrammarEngine; loads: number; runs: number } {
+  const real = createGrammarEngine();
+  t.after(() => real.dispose());
+  const seen = {
+    loads: 0,
+    runs: 0,
+    engine: {
+      async load(input) {
+        seen.loads += 1;
+        await gate;
+        const grammar = await real.load(input);
+        return {
+          name: grammar.name,
+          abi: grammar.abi,
+          run: (source) => {
+            seen.runs += 1;
+            return grammar.run(source);
+          },
+          dispose: () => grammar.dispose(),
+        };
+      },
+      dispose: () => real.dispose(),
+    } satisfies GrammarEngine,
+  };
+  return seen;
+}
+
+function gate(): { readonly opened: Promise<void>; open(): void } {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { opened, open };
+}
+
+/** A confirmed profile with its facts in the catalog, and a host whose grammars wait behind a gate. */
+async function warming(t: TestContext, { background = true }: { readonly background?: boolean } = {}) {
+  const held = gate();
+  t.after(() => held.open());
+  const grammars = gatedEngine(t, held.opened);
+  const clock = new FakeClock(Date.UTC(2026, 0, 2));
+  const { world, site } = await served(t, { engine: grammars.engine, clock, background });
+  await confirmedBefore(world);
+  // Another process built the facts, as after an earlier start.
+  const earlier = world.anotherHost({ background: false });
+  assert.equal((await send(earlier, 'rules_refresh', { repo: world.repo.dir })).ok, true);
+  return { world, site, clock, grammars, open: held.open };
+}
+
+/** A reply that says whether it has come. */
+function watched(reply: Promise<Envelope>): { readonly reply: Promise<Envelope>; settled: boolean } {
+  const seen = { reply, settled: false };
+  void reply.finally(() => {
+    seen.settled = true;
+  });
+  return seen;
+}
+
+const verdictOf = (reply: Envelope): Told => {
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  return reply.data as Told;
+};
+
+const otherWrite = (worktree: string): object => ({ ...writeEvent(worktree), id: 'write-2' });
+
+const UNLOADED = ['atlas/api-availability', 'atlas/deprecated-api', 'atlas/experimental-api'].map((rule_id) => ({
+  rule_id,
+  reason: 'sdk_facts_missing',
+}));
+
+test('the start loads the judging grammars once and parses nothing', LIMIT, async (t) => {
+  const { world, grammars, open } = await warming(t);
+  open();
+  await Promise.all([world.host.warm(), world.host.warm()]);
+  assert.equal(grammars.loads, 2, 'one load for each built-in module');
+  assert.equal(grammars.runs, 0);
+});
+
+test('a call during the start waits for the one load', LIMIT, async (t) => {
+  const { world, grammars, open } = await warming(t);
+  const dir = world.repo.dir;
+  const started = world.host.warm();
+  const first = watched(send(world.host, 'tell', writeEvent(dir), 'hook'));
+  const second = watched(send(world.host, 'tell', otherWrite(dir), 'hook'));
+  await delay(300);
+  assert.equal(first.settled || second.settled, false);
+
+  open();
+  assert.equal(verdictOf(await first.reply).kind, 'redirect');
+  assert.equal(verdictOf(await second.reply).kind, 'redirect');
+  await started;
+  assert.equal(grammars.loads, 2);
+});
+
+test('a load that hangs lets the edit go ahead', LIMIT, async (t) => {
+  const { world, clock, grammars } = await warming(t);
+  const told = watched(send(world.host, 'tell', writeEvent(world.repo.dir), 'hook'));
+  await delay(300);
+  await clock.advance(WARM_WAIT_MS - 1);
+  await aMoment();
+  assert.equal(told.settled, false);
+  await clock.advance(1);
+
+  const verdict = verdictOf(await told.reply);
+  assert.equal(verdict.kind, 'proceed');
+  assert.deepEqual(verdict.unchecked, UNLOADED);
+  assert.equal(grammars.runs, 0);
+});
+
+test('the call after the load ended is judged', LIMIT, async (t) => {
+  const { world, clock, open } = await warming(t);
+  const told = send(world.host, 'tell', writeEvent(world.repo.dir), 'hook');
+  await delay(300);
+  await clock.advance(WARM_WAIT_MS);
+  assert.equal(verdictOf(await told).kind, 'proceed');
+
+  open();
+  await world.host.warm();
+  // The same event again: a verdict that judged nothing was not stored.
+  assert.equal(verdictOf(await send(world.host, 'tell', writeEvent(world.repo.dir), 'hook')).kind, 'redirect');
+});
+
+test('a host that does not stay loads at the first edit and waits for it', LIMIT, async (t) => {
+  const { world, clock, open } = await warming(t, { background: false });
+  const told = watched(send(world.host, 'tell', writeEvent(world.repo.dir), 'hook'));
+  await delay(300);
+  await clock.advance(WARM_WAIT_MS * 10);
+  await aMoment();
+  assert.equal(told.settled, false);
+  open();
+  assert.equal(verdictOf(await told.reply).kind, 'redirect');
+});
+
+test('a load that fails at the start is not fatal', LIMIT, async (t) => {
+  const broken: GrammarEngine = { load: () => Promise.reject(new Error('no grammar')), dispose: () => Promise.resolve() };
+  const { world } = await served(t, { engine: broken, background: true });
+  await world.host.warm();
+  assert.equal((await send(world.host, 'profile_status', { repo: world.repo.dir })).ok, true);
 });
