@@ -7,8 +7,8 @@ import type { TestContext } from 'node:test';
 
 import type { SdkSymbolRow } from '../../fact-store/index.ts';
 import { createInstalledPackages } from './installed.ts';
-import { readTypescriptLib } from './lib.ts';
-import type { TypescriptLibInput } from './lib.ts';
+import { readTypescriptLib } from './library.ts';
+import type { TypescriptLibInput } from './library.ts';
 
 // Every declaration below is invented. The files are written at test time: none is committed.
 const ES5 = `/// <reference no-default-lib="true"/>

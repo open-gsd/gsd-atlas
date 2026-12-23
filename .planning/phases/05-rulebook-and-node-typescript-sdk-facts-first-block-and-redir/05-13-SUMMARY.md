@@ -29,9 +29,9 @@ key-files:
   created:
     - src/sdk/typescript/installed.ts
     - src/sdk/typescript/deprecated.ts
-    - src/sdk/typescript/lib.ts
+    - src/sdk/typescript/library.ts
     - src/sdk/typescript/types-packages.ts
-    - src/sdk/typescript/lib.test.ts
+    - src/sdk/typescript/library.test.ts
     - src/sdk/typescript/types-packages.test.ts
   modified: []
 
@@ -51,13 +51,13 @@ coverage:
     requirement: SDK-02
     verification:
       - kind: unit
-        ref: "src/sdk/typescript/lib.test.ts#reads the TypeScript 6 layout"
+        ref: "src/sdk/typescript/library.test.ts#reads the TypeScript 6 layout"
         status: pass
       - kind: unit
-        ref: "src/sdk/typescript/lib.test.ts#reads the platform-package layout"
+        ref: "src/sdk/typescript/library.test.ts#reads the platform-package layout"
         status: pass
       - kind: unit
-        ref: "src/sdk/typescript/lib.test.ts#no compiler is a reason, not a fact"
+        ref: "src/sdk/typescript/library.test.ts#no compiler is a reason, not a fact"
         status: pass
     human_judgment: false
   - id: D2
@@ -109,7 +109,7 @@ plan_head_after: ea468a8f68e77ad2c03c47084b943ce5cfe178d5
 
 ## Verification
 
-- Task 1: `node --test src/sdk/typescript/lib.test.ts src/lint/boundaries.test.ts`, `typecheck` and `lint` pass (170 tests).
+- Task 1: `node --test src/sdk/typescript/library.test.ts src/lint/boundaries.test.ts`, `typecheck` and `lint` pass (170 tests).
 - Task 2: `node --test "src/sdk/typescript/*.test.ts"` passes (22 tests); `typecheck` and `lint` are clean.
 - Also run: `src/sdk/**` with the boundary and first-block tests (184 pass), `scripts/sdk-content.test.ts` (9 pass) and `npm run schema:check`.
 - Sanity check against this checkout's installed packages, nothing saved: `lib: ES2023, DOM` gave 14351 rows (465 marked) in about 0.1 s; `@types/node` 24.19.5 gave 8212 rows (113 marked), nothing unread.
@@ -121,7 +121,7 @@ RED before GREEN in both tasks. Each RED run failed on an assertion against a st
 
 ## For later plans
 
-- **05-18:** `src/sdk/index.ts` was not changed (05-11 edits it in parallel). Export from it `readTypescriptLib` (`./typescript/lib.ts`), `readTypesPackages` (`./typescript/types-packages.ts`) and `createInstalledPackages` (`./typescript/installed.ts`), with the types `TypescriptLibInput`, `TypescriptLib`, `TypesFacts` and `InstalledPackages`.
+- **05-18:** `src/sdk/index.ts` was not changed (05-11 edits it in parallel). Export from it `readTypescriptLib` (`./typescript/library.ts`), `readTypesPackages` (`./typescript/types-packages.ts`) and `createInstalledPackages` (`./typescript/installed.ts`), with the types `TypescriptLibInput`, `TypescriptLib`, `TypesFacts` and `InstalledPackages`.
 - **05-18:** 05-10's `replacementIn` did not exist in this worktree, so `deprecated.ts` has its own lookup for `@deprecated` notes. The two can be joined if wanted.
 - **05-23:** A marked row is `stability: '0'`, `stabilityFrom: 'own'`, `deprecated: []`. Do not read an empty `deprecated` list as "not deprecated".
 - **05-23:** Skip kinds `instance_method` and `instance_property`.
@@ -179,3 +179,7 @@ SDK-02 is not marked complete in REQUIREMENTS.md: `requirements.ready-ids` repor
 ## Self-Check: PASSED
 
 The six files exist and the four commits are on the branch.
+
+## Correction after the wave 2 merge
+
+The plan's `src/sdk/typescript/lib.ts` and its test are now `library.ts` and `library.test.ts`. The build turned `lib.ts` into `dist/sdk/typescript/lib.d.ts`, which is the name of TypeScript's own library file, so the SDK content check on the package refused it. The check was left as it is. Plans 05-18 and 05-23 name the old path.
