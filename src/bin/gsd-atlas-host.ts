@@ -173,6 +173,9 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     hookTokenFile: paths.hookToken,
     handle: (surface, event, body) => tracked(() => handler.handle(surface, event, body)),
     onRefused: refused,
+    // A host that hung, then ran again: Claude Code had given the call up and let the edit go on. It has no process of
+    // its own to record that, so this host does (GUIDE-12). A command hook that times out records its own.
+    onUnanswered: () => appendOutage(paths, { surface: 'hook', reason: 'timeout' }),
   });
   try {
     hookPortState = (await hookRoute).listening ? 'listening' : 'in_use';
