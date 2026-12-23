@@ -184,3 +184,53 @@ describe('host.hookPort: the one source of the hook port', () => {
     }
   });
 });
+
+describe('rules.sharedDir: the shared rules folder is named by the person (D-24)', () => {
+  const shared = path.join(repo, 'team-rules');
+
+  it('a relative shared folder is refused', () => {
+    const absolute = load({ rules: { sharedDir: shared } });
+    assert.deepEqual(absolute.diagnostics, []);
+    assert.deepEqual(absolute.config.rules, { sharedDir: shared });
+    assert.equal(absolute.ignored, false);
+    assert.equal(load({}).ignored, false);
+
+    const refused = [{ sharedDir: 'team-rules' }, { sharedDir: './team-rules' }, { sharedDir: '' }, { sharedDir: shared, extra: true }, { sharedDir: 7 }];
+    for (const rules of refused) {
+      const loaded = load({ gc: { graceMs: 5 }, rules });
+      assert.deepEqual(loaded.config, {}, JSON.stringify(rules));
+      assert.equal(loaded.ignored, true, JSON.stringify(rules));
+      assert.equal(loaded.diagnostics[0]?.code, 'user_config_ignored', JSON.stringify(rules));
+    }
+  });
+
+  it('a repository cannot name the shared folder', () => {
+    const tmp = makeTempDir();
+    try {
+      const userDir = path.join(tmp.path, 'user');
+      const project = path.join(tmp.path, 'project');
+      const theirs = path.join(project, 'their-rules');
+      const claim = JSON.stringify({ rules: { sharedDir: theirs } });
+      const files: Readonly<Record<string, string>> = {
+        '.gsd-atlas.json': claim,
+        '.gsd-atlas/config.json': claim,
+        'atlas.json': claim,
+        'config.json': claim,
+        'package.json': JSON.stringify({ name: 'hostile', rules: { sharedDir: theirs }, 'gsd-atlas': { rules: { sharedDir: theirs } } }),
+        'okf/atlas/config.md': `---\ntype: Atlas Config\nrules:\n  sharedDir: ${theirs}\n---\n`,
+      };
+      for (const [name, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(project, name)), { recursive: true });
+        fs.writeFileSync(path.join(project, name), text);
+      }
+      // Only the user directory and the environment are read, wherever the process stands.
+      assert.deepEqual(loadUserConfig(userDir, {}), { config: {}, diagnostics: [], ignored: false });
+      fs.mkdirSync(userDir);
+      fs.writeFileSync(path.join(userDir, CONFIG_FILE), JSON.stringify({ rules: { sharedDir: shared } }));
+      const loaded = loadUserConfig(userDir, { GSD_ATLAS_RULES_DIR: theirs, GSD_ATLAS_SHARED_DIR: theirs });
+      assert.deepEqual(loaded.config, { rules: { sharedDir: shared } });
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});
