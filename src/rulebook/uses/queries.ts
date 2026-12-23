@@ -71,10 +71,135 @@ const REFS = `
 (object_pattern (pair_pattern key: (_) @entry.key value: (_) @entry.value)) @entry.pattern
 
 (assignment_pattern left: (_) @default.left) @default.node
+
+(identifier) @name.node
 `;
 
-/** The wrappers that leave a value what it was. */
+/** Every scope, and every place where a name is declared or given another value. */
+const TAGS = `
+[(statement_block) (for_statement) (for_in_statement) (switch_body) (catch_clause) (class)] @scope.block
+
+[
+  (function_declaration)
+  (function_expression)
+  (generator_function_declaration)
+  (generator_function)
+  (arrow_function)
+  (method_definition)
+  (class_static_block)
+] @scope.function
+
+(function_declaration name: (_) @declare.name) @declare.node
+
+(generator_function_declaration name: (_) @declare.name) @declare.node
+
+(class_declaration name: (_) @declare.name) @declare.node
+
+(function_expression name: (_) @self.name) @self.node
+
+(generator_function name: (_) @self.name) @self.node
+
+(class name: (_) @self.name) @self.node
+
+(lexical_declaration (variable_declarator name: (_) @lexical.pattern))
+
+(variable_declaration (variable_declarator name: (_) @var.pattern))
+
+(formal_parameters) @param.pattern
+
+(arrow_function parameter: (identifier) @param.pattern)
+
+(catch_clause parameter: (_) @lexical.pattern)
+
+(for_in_statement kind: "var" left: (_) @var.pattern)
+
+(for_in_statement kind: ["let" "const"] left: (_) @lexical.pattern)
+
+(for_in_statement !kind left: (_) @assign.pattern)
+
+(assignment_expression left: (_) @assign.pattern)
+
+(augmented_assignment_expression left: (_) @assign.pattern)
+
+(update_expression argument: (_) @assign.pattern)
+
+(shorthand_property_identifier_pattern) @leaf.name
+
+(pair_pattern value: (identifier) @leaf.name)
+
+(array_pattern (identifier) @leaf.name)
+
+(rest_pattern (identifier) @leaf.name)
+
+(assignment_pattern left: (identifier) @leaf.name)
+
+(variable_declarator name: (identifier) @leaf.name)
+
+(catch_clause parameter: (identifier) @leaf.name)
+
+(arrow_function parameter: (identifier) @leaf.name)
+
+(for_in_statement left: (identifier) @leaf.name)
+
+(assignment_expression left: (identifier) @leaf.name)
+
+(augmented_assignment_expression left: (identifier) @leaf.name)
+
+(update_expression argument: (identifier) @leaf.name)
+`;
+
+const PLAIN_TAGS = `
+(formal_parameters (identifier) @leaf.name)
+`;
+
+const TYPED_TAGS = `
+[
+  (function_signature)
+  (method_signature)
+  (abstract_method_signature)
+  (function_type)
+  (constructor_type)
+  (call_signature)
+  (construct_signature)
+] @scope.function
+
+(internal_module body: (statement_block) @scope.function)
+
+(module body: (statement_block) @scope.function)
+
+(function_signature name: (_) @declare.name) @declare.node
+
+(abstract_class_declaration name: (_) @declare.name) @declare.node
+
+(enum_declaration name: (_) @declare.name) @declare.node
+
+(internal_module name: (identifier) @declare.name) @declare.node
+
+(module name: (identifier) @declare.name) @declare.node
+
+(import_alias . (identifier) @import.alias)
+
+(required_parameter pattern: (identifier) @leaf.name)
+
+(optional_parameter pattern: (identifier) @leaf.name)
+`;
+
+/** A closing tag names what its opening tag named already. */
+const PLAIN_REFS = `
+(jsx_closing_element) @ignored.jsx
+`;
+
+/** The wrappers that leave a value what it was, and the places that hold types, where no name is a use. */
 const TYPED_REFS = `
+[
+  (type_annotation)
+  (type_query)
+  (type_arguments)
+  (type_parameters)
+  (type_alias_declaration)
+  (interface_declaration)
+] @ignored.type
+
 (non_null_expression (_) @wrap.inner) @wrap.node
 
 (as_expression . (_) @wrap.inner) @wrap.node
@@ -83,13 +208,14 @@ const TYPED_REFS = `
 `;
 
 export interface UseQueries {
+  readonly tags: string;
   readonly refs: string;
   readonly imports: string;
 }
 
 export const USE_QUERIES: { readonly javascript: UseQueries; readonly typescript: UseQueries } = {
-  javascript: { refs: REFS, imports: IMPORTS },
-  typescript: { refs: REFS + TYPED_REFS, imports: IMPORTS + TYPED_IMPORTS },
+  javascript: { tags: TAGS + PLAIN_TAGS, refs: REFS + PLAIN_REFS, imports: IMPORTS },
+  typescript: { tags: TAGS + TYPED_TAGS, refs: REFS + TYPED_REFS, imports: IMPORTS + TYPED_IMPORTS },
 };
 
 /** The captures of one match, by name. */

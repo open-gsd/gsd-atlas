@@ -1,6 +1,8 @@
 /**
  * Which APIs a file's text uses, as far as the text alone proves it (RULE-05, D-01). Every module is read, Node's and any
- * other: an import, a re-export, a `require` and an awaited import with a literal name.
+ * other: an import, a re-export, a `require`, an awaited import with a literal name, and a member of a name those bind,
+ * while nothing shadows it. A computed member, a name handed on and a method on a value of unknown type give nothing: a
+ * member is never matched by its name alone.
  *
  * The grammars are those of the language modules the caller names, which are Atlas's own built-in ones: a repository or
  * an npm module must not decide a block. They are loaded with the Rulebook's own queries, and the engine checks each
@@ -12,6 +14,8 @@ import type { Span } from '../../facts/index.ts';
 import { GRAMMAR_LIMITS } from '../../grammar-engine/index.ts';
 import type { Capture, GrammarEngine, GrammarRunResult, LoadedGrammar } from '../../grammar-engine/index.ts';
 import { readManifest, readModuleInputs } from '../../lang/index.ts';
+import { bindingsOf, innermost, intervalOf, nodeOf, position } from './bindings.ts';
+import type { Bindings, Interval } from './bindings.ts';
 import { matchesOf, USE_QUERIES } from './queries.ts';
 import type { Match, UseQueries } from './queries.ts';
 
@@ -56,9 +60,7 @@ export interface UseAnalyser {
 /** The text of a string literal without its quotes. A longer literal than a capture keeps is empty. */
 const unquote = (text: string): string => (/^(['"]).*\1$/s.test(text) ? text.slice(1, -1) : text);
 
-/** One node of the file, by where it stands. */
-const nodeOf = ({ span }: Capture): string =>
-  `${String(span.startLine)}:${String(span.startColumn)}:${String(span.endLine)}:${String(span.endColumn)}`;
+const at = (capture: Capture): string => nodeOf(capture.span);
 
 /** The key of `members` of the module `specifier`. */
 function apiKey(specifier: string, members: readonly string[], isNodeModule: AnalyseInput['isNodeModule']): string {
@@ -92,72 +94,83 @@ interface Member {
 interface Entry {
   readonly name: string;
   readonly value: string;
-  /** The local name it binds, when it binds one. */
-  readonly local: string | null;
+  /** The local name it binds, when it binds one, and where that name stands. */
+  readonly local: Capture | null;
   readonly span: Span;
 }
 
 /** What the matches say about the expressions of one file. */
 interface Syntax {
-  readonly loads: ReadonlyMap<string, Load>;
+  readonly loads: Map<string, Load>;
   readonly members: ReadonlyMap<string, Member>;
+  /** Every plain name read or written, by where it stands. */
+  readonly names: ReadonlyMap<string, Capture>;
+  /** In the order they stand in the file. */
   readonly declarators: readonly { readonly name: Capture; readonly value: string }[];
   readonly patterns: ReadonlyMap<string, readonly Entry[]>;
   /** The node inside the wrappers that leave its value what it was. */
   unwrap(node: string): string;
+  /** Whether a node stands where no name is a use: in a type, or in a closing tag. */
+  ignored(span: Span): boolean;
 }
 
 function syntaxOf(matches: readonly Match[]): Syntax {
   const wraps = new Map<string, string>();
   const defaults = new Map<string, Capture>();
   const members = new Map<string, Member>();
+  const names = new Map<string, Capture>();
   const loads = new Map<string, Load>();
   const dynamics = new Map<string, string>();
   const awaits: { readonly node: Capture; readonly inner: string }[] = [];
   const declarators: { name: Capture; value: string }[] = [];
   const entries: { readonly pattern: string; readonly name: string; readonly value: Capture }[] = [];
+  const regions: Interval[] = [];
 
   const unwrap = (node: string): string => {
-    let at = node;
-    for (let inner = wraps.get(at); inner !== undefined; inner = wraps.get(at)) at = inner;
-    return at;
+    let current = node;
+    for (let inner = wraps.get(current); inner !== undefined; inner = wraps.get(current)) current = inner;
+    return current;
   };
 
   for (const match of matches) {
     const member = match.get('member.node');
     if (member !== undefined) {
-      const object = match.get('member.object') as Capture;
       const index = match.get('member.string');
       const name = index === undefined ? (match.get('member.property') as Capture).text : unquote(index.text);
-      if (name !== '') members.set(nodeOf(member), { object: nodeOf(object), name, span: member.span });
+      if (name !== '') members.set(at(member), { object: at(match.get('member.object') as Capture), name, span: member.span });
+      continue;
+    }
+    const plain = match.get('name.node');
+    if (plain !== undefined) {
+      names.set(at(plain), plain);
       continue;
     }
     const call = match.get('require.call');
     if (call !== undefined) {
       const specifier = unquote((match.get('require.source') as Capture).text);
-      if (specifier !== '') loads.set(nodeOf(call), { specifier, form: 'require', span: call.span });
+      if (specifier !== '') loads.set(at(call), { specifier, form: 'require', span: call.span });
       continue;
     }
     const dynamic = match.get('dynamic.call');
     if (dynamic !== undefined) {
-      dynamics.set(nodeOf(dynamic), unquote((match.get('dynamic.source') as Capture).text));
+      dynamics.set(at(dynamic), unquote((match.get('dynamic.source') as Capture).text));
       continue;
     }
     const awaited = match.get('await.node');
     if (awaited !== undefined) {
-      awaits.push({ node: awaited, inner: nodeOf(match.get('await.inner') as Capture) });
+      awaits.push({ node: awaited, inner: at(match.get('await.inner') as Capture) });
       continue;
     }
     const wrap = match.get('wrap.node');
     if (wrap !== undefined) {
       const inner = match.get('wrap.inner') as Capture;
       // A comment beside the value is a named node too.
-      if (!inner.text.startsWith('/*') && !inner.text.startsWith('//')) wraps.set(nodeOf(wrap), nodeOf(inner));
+      if (!inner.text.startsWith('/*') && !inner.text.startsWith('//')) wraps.set(at(wrap), at(inner));
       continue;
     }
     const value = match.get('declarator.value');
     if (value !== undefined) {
-      declarators.push({ name: match.get('declarator.name') as Capture, value: nodeOf(value) });
+      declarators.push({ name: match.get('declarator.name') as Capture, value: at(value) });
       continue;
     }
     const pattern = match.get('entry.pattern');
@@ -166,40 +179,49 @@ function syntaxOf(matches: readonly Match[]): Syntax {
       const key = shorthand ?? (match.get('entry.key') as Capture);
       // `[name]:` is computed, so it proves no property.
       if (key.text !== '' && !key.text.startsWith('[')) {
-        entries.push({ pattern: nodeOf(pattern), name: unquote(key.text), value: shorthand ?? (match.get('entry.value') as Capture) });
+        entries.push({ pattern: at(pattern), name: unquote(key.text), value: shorthand ?? (match.get('entry.value') as Capture) });
       }
       continue;
     }
     const defaulted = match.get('default.node');
-    if (defaulted !== undefined) defaults.set(nodeOf(defaulted), match.get('default.left') as Capture);
+    if (defaulted !== undefined) {
+      defaults.set(at(defaulted), match.get('default.left') as Capture);
+      continue;
+    }
+    const region = match.get('ignored.type') ?? match.get('ignored.jsx');
+    if (region !== undefined) regions.push(intervalOf(region.span));
   }
 
   for (const { node, inner } of awaits) {
     const specifier = dynamics.get(unwrap(inner));
-    if (specifier !== undefined && specifier !== '') loads.set(nodeOf(node), { specifier, form: 'dynamic_import', span: node.span });
+    if (specifier !== undefined && specifier !== '') loads.set(at(node), { specifier, form: 'dynamic_import', span: node.span });
   }
 
   const patterns = new Map<string, Entry[]>();
   for (const { pattern, name, value } of entries) {
-    const bound = defaults.get(nodeOf(value)) ?? value;
-    const local = /^[{[]/.test(bound.text) || bound.text === '' ? null : bound.text;
+    const bound = defaults.get(at(value)) ?? value;
+    const local = /^[{[]/.test(bound.text) || bound.text === '' ? null : bound;
     const list = patterns.get(pattern) ?? [];
     patterns.set(pattern, list);
-    list.push({ name, value: nodeOf(bound), local, span: value.span });
+    list.push({ name, value: at(bound), local, span: value.span });
   }
 
-  return { loads, members, declarators, patterns, unwrap };
+  declarators.sort((a, b) => a.name.span.startLine - b.name.span.startLine || a.name.span.startColumn - b.name.span.startColumn);
+  const region = innermost(regions);
+  const ignored = (span: Span): boolean => region(position(span.startLine, span.startColumn)) !== undefined;
+
+  return { loads, members, names, declarators, patterns, unwrap, ignored };
 }
 
 /** What an expression reads: the members it takes, and of what. */
 function referent(syntax: Syntax, node: string): { readonly root: string; readonly members: readonly string[] } {
   const members: string[] = [];
-  let at = syntax.unwrap(node);
-  for (let member = syntax.members.get(at); member !== undefined; member = syntax.members.get(at)) {
+  let current = syntax.unwrap(node);
+  for (let member = syntax.members.get(current); member !== undefined; member = syntax.members.get(current)) {
     members.push(member.name);
-    at = syntax.unwrap(member.object);
+    current = syntax.unwrap(member.object);
   }
-  return { root: at, members: members.reverse() };
+  return { root: current, members: members.reverse() };
 }
 
 /** Every name a pattern takes, however deep, as the path from what is taken apart. */
@@ -208,9 +230,9 @@ function takenBy(syntax: Syntax, pattern: string, from: readonly string[]): { re
   const open = [{ pattern, from }];
   for (let next = open.pop(); next !== undefined; next = open.pop()) {
     for (const entry of syntax.patterns.get(next.pattern) ?? []) {
-      const at = [...next.from, entry.name];
-      if (syntax.patterns.has(entry.value)) open.push({ pattern: entry.value, from: at });
-      else taken.push({ path: at, entry });
+      const names = [...next.from, entry.name];
+      if (syntax.patterns.has(entry.value)) open.push({ pattern: entry.value, from: names });
+      else taken.push({ path: names, entry });
     }
   }
   return taken;
@@ -218,12 +240,12 @@ function takenBy(syntax: Syntax, pattern: string, from: readonly string[]): { re
 
 type Found = Omit<ApiUse, 'in_error' | 'static_import'> & { readonly static_import?: boolean };
 
-/** The uses of the `import` and `export … from` statements. */
-function statementUses(matches: readonly Match[], isNodeModule: AnalyseInput['isNodeModule']): Found[] {
+/** The uses of the `import` and `export … from` statements. What an import binds is told to `bindings`. */
+function statementUses(matches: readonly Match[], bindings: Bindings, isNodeModule: AnalyseInput['isNodeModule']): Found[] {
   const typed = new Set<string>();
   for (const match of matches) {
     const node = match.get('type.import') ?? match.get('type.export') ?? match.get('type.specifier');
-    if (node !== undefined) typed.add(nodeOf(node));
+    if (node !== undefined) typed.add(at(node));
   }
 
   const uses: Found[] = [];
@@ -233,7 +255,7 @@ function statementUses(matches: readonly Match[], isNodeModule: AnalyseInput['is
   for (const match of matches) {
     const statement = match.get('import.statement') ?? match.get('export.statement');
     if (statement === undefined) continue;
-    const node = nodeOf(statement);
+    const node = at(statement);
     const exported = match.has('export.statement');
     const source = unquote((match.get(exported ? 'export.source' : 'import.source') as Capture).text);
     if (source === '' || typed.has(node)) continue;
@@ -242,17 +264,19 @@ function statementUses(matches: readonly Match[], isNodeModule: AnalyseInput['is
     const specifier = match.get('import.specifier') ?? match.get('export.specifier');
     if (whole !== undefined) {
       bound.add(node);
+      bindings.bind(whole.span, { specifier: source, members: [] });
       uses.push({ key: apiKey(source, [], isNodeModule), form: 'module_import', span: statement.span, expression: whole.text, static_import: true });
     } else if (specifier !== undefined) {
       bound.add(node);
-      if (typed.has(nodeOf(specifier))) continue;
+      if (typed.has(at(specifier))) continue;
       const name = unquote((match.get(exported ? 'export.name' : 'import.name') as Capture).text);
-      const local = exported ? null : unquote((match.get('import.alias') ?? (match.get('import.name') as Capture)).text);
+      const local = exported ? undefined : (match.get('import.alias') ?? match.get('import.name'));
+      if (local !== undefined) bindings.bind(local.span, { specifier: source, members: [name] });
       uses.push({
         key: apiKey(source, [name], isNodeModule),
         form: exported ? 'reexport' : name === 'default' ? 'module_import' : 'named_import',
         span: specifier.span,
-        expression: local,
+        expression: local === undefined ? null : unquote(local.text),
         static_import: true,
       });
     } else {
@@ -265,16 +289,43 @@ function statementUses(matches: readonly Match[], isNodeModule: AnalyseInput['is
 
   for (const match of matches) {
     const statement = match.get('equals.statement');
-    if (statement === undefined || typed.has(nodeOf(statement))) continue;
+    if (statement === undefined || typed.has(at(statement))) continue;
     const source = unquote((match.get('equals.source') as Capture).text);
-    const local = (match.get('equals.local') as Capture).text;
-    if (source !== '') uses.push({ key: apiKey(source, [], isNodeModule), form: 'require', span: statement.span, expression: local });
+    const local = match.get('equals.local') as Capture;
+    if (source === '') continue;
+    bindings.bind(local.span, { specifier: source, members: [] });
+    uses.push({ key: apiKey(source, [], isNodeModule), form: 'require', span: statement.span, expression: local.text });
   }
   return uses;
 }
 
-/** The uses of what `require` and an awaited `import()` load. */
-function loadUses(syntax: Syntax, isNodeModule: AnalyseInput['isNodeModule']): Found[] {
+/** What the root of an expression stands for: a load, or a name that was bound to a module. */
+interface Source {
+  readonly specifier: string;
+  readonly members: readonly string[];
+  readonly form: 'require' | 'dynamic_import' | 'member';
+  /** The load's node, when the root is one. */
+  readonly load: string | null;
+  /** The name, when the root is one. */
+  readonly name: string | null;
+}
+
+function sourceOf(syntax: Syntax, bindings: Bindings, root: string): Source | undefined {
+  const load = syntax.loads.get(root);
+  if (load !== undefined) return { specifier: load.specifier, members: [], form: load.form, load: root, name: null };
+  const name = syntax.names.get(root);
+  if (name === undefined) return undefined;
+  const target = bindings.resolve(name.text, name.span);
+  return target === undefined || target === null ? undefined : { ...target, form: 'member', load: null, name: name.text };
+}
+
+/** The uses of what `require` and an awaited `import()` load, and of the members of every bound name. */
+function expressionUses(syntax: Syntax, bindings: Bindings, isNodeModule: AnalyseInput['isNodeModule']): Found[] {
+  // A `require` the file declares itself is not the loader.
+  for (const [node, load] of syntax.loads) {
+    if (load.form === 'require' && bindings.resolve('require', load.span) !== undefined) syntax.loads.delete(node);
+  }
+
   const uses: Found[] = [];
   /** Loads that a member or a pattern reads from: the module as a whole is not what they use. */
   const read = new Set<string>();
@@ -284,31 +335,42 @@ function loadUses(syntax: Syntax, isNodeModule: AnalyseInput['isNodeModule']): F
   const named = new Map<string, string>();
 
   for (const { name, value } of syntax.declarators) {
-    const pattern = nodeOf(name);
+    const pattern = at(name);
     const { root, members } = referent(syntax, value);
-    const load = syntax.loads.get(root);
-    if (load === undefined) continue;
+    const source = sourceOf(syntax, bindings, root);
+    if (source === undefined) continue;
+    const from = [...source.members, ...members];
     if (!syntax.patterns.has(pattern)) {
-      if (members.length === 0 && !/^[{[]/.test(name.text) && name.text !== '') named.set(root, name.text);
+      // A load gives its name a meaning. Another name for a bound one does not.
+      if (source.load !== null && !/^[{[]/.test(name.text) && name.text !== '') {
+        bindings.bind(name.span, { specifier: source.specifier, members: from });
+        if (members.length === 0) named.set(root, name.text);
+      }
       continue;
     }
-    for (const { path: taken, entry } of takenBy(syntax, pattern, members)) {
-      uses.push({ key: apiKey(load.specifier, taken, isNodeModule), form: load.form, span: entry.span, expression: entry.local });
-      read.add(root);
+    const taken = takenBy(syntax, pattern, from);
+    for (const { path: names, entry } of taken) {
+      uses.push({ key: apiKey(source.specifier, names, isNodeModule), form: source.form, span: entry.span, expression: entry.local?.text ?? null });
+      if (source.load !== null && entry.local !== null) bindings.bind(entry.local.span, { specifier: source.specifier, members: names });
     }
-    if (read.has(root)) apart.add(syntax.unwrap(value));
+    if (taken.length > 0) {
+      if (source.load !== null) read.add(source.load);
+      apart.add(syntax.unwrap(value));
+    }
   }
 
   const inner = new Set<string>();
   for (const { object } of syntax.members.values()) inner.add(syntax.unwrap(object));
   for (const [node, member] of syntax.members) {
     // Only the outermost member of a chain names the API.
-    if (inner.has(node)) continue;
+    if (inner.has(node) || syntax.ignored(member.span)) continue;
     const { root, members } = referent(syntax, node);
-    const load = syntax.loads.get(root);
-    if (load === undefined) continue;
-    read.add(root);
-    if (!apart.has(node)) uses.push({ key: apiKey(load.specifier, members, isNodeModule), form: load.form, span: member.span, expression: null });
+    const source = sourceOf(syntax, bindings, root);
+    if (source === undefined) continue;
+    if (source.load !== null) read.add(source.load);
+    if (apart.has(node)) continue;
+    const expression = source.name === null ? null : [source.name, ...members].join('.');
+    uses.push({ key: apiKey(source.specifier, [...source.members, ...members], isNodeModule), form: source.form, span: member.span, expression });
   }
 
   for (const [node, load] of syntax.loads) {
@@ -323,7 +385,9 @@ const byPlace = (a: ApiUse, b: ApiUse): number => a.span.startLine - b.span.star
 
 function usesOf(captures: readonly Capture[], isNodeModule: AnalyseInput['isNodeModule']): ApiUse[] {
   const matches = matchesOf(captures);
-  const found = [...statementUses(matches, isNodeModule), ...loadUses(syntaxOf(matches), isNodeModule)];
+  const bindings = bindingsOf(captures);
+  const syntax = syntaxOf(matches);
+  const found = [...statementUses(matches, bindings, isNodeModule), ...expressionUses(syntax, bindings, isNodeModule)];
   return found.map((use): ApiUse => ({ static_import: false, ...use, in_error: false })).sort(byPlace);
 }
 
