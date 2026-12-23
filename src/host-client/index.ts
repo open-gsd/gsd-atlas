@@ -37,6 +37,7 @@ export {
   RATING_SCOPES,
   RATING_VALUES,
   hookPortOf,
+  loadUserConfig,
   writeHookPortSetting,
 } from '../host/index.ts';
 export type {
