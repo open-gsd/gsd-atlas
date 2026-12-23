@@ -44,7 +44,7 @@ In practice the holder runs maintenance in slices of at most 200 ms, once a requ
 
 There is one exception, and the record states it plainly. A full compaction rewrites the live data in a single synchronous step and cannot be sliced, so on a large store it is longer than a slice. It is therefore requested only after a collection that finished, and only when free pages exceed a quarter of the file or the space unused inside pages exceeds a third. A healthy store is never rewritten, and once a rewrite has started it is not interrupted ([the worktree record](../adr/11-worktree-lifecycle.md), Amendment 2026-10-17).
 
-The size gate is built on the same idea. It asserts the size of the store after idle maintenance alone, measured before anyone asks for a full compaction, and compares it with a fresh build of the same content. A store that meets the bound only after a manual full compaction does not pass: the point is that nobody has to remember to tidy it. The earlier policy, which the gate measured at 1.3938 times a fresh build against a limit of 1.25, failed for exactly that reason.
+A size check, since retired with the evaluation, was built on the same idea. It measured the store after idle maintenance alone, before anyone asked for a full compaction, and compared it with a fresh build of the same content. A store that met the bound only after a manual full compaction did not pass: the point is that nobody has to remember to tidy it. The earlier policy was measured then at 1.3938 times a fresh build against a limit of 1.25, and failed for exactly that reason.
 
 ## Why is every answer cited, and why does it belong to one worktree?
 

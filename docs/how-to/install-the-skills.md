@@ -11,9 +11,9 @@ The skills in the package:
 
 `gsd-atlas-module-author` is marked `disable-model-invocation: true` in its front matter. Each skill is one folder with a `SKILL.md`.
 
-1. Find the skills. They ship inside the package under `skills/`; in a clone they are in the repository's `skills/` folder.
+1. Find the skills. They ship inside the [npm package](../reference/release-channels.md#channels) under `skills/`; in a clone they are in the repository's `skills/` folder. After a global install, `npm root -g` prints the folder that holds global packages, and the skills are in `@opengsd/gsd-atlas/skills` below it.
 
-2. Copy the folder of the skill you want to your personal skills folder. Claude Code reads a personal skill from `~/.claude/skills/<skill name>/SKILL.md`:
+2. Copy the folder of the skill you want to your personal skills folder. Claude Code reads a personal skill from `~/.claude/skills/<skill name>/SKILL.md`. In the commands below, `/path/to/gsd-atlas` is your clone, or the `@opengsd/gsd-atlas` folder of a global install:
 
    ```sh
    mkdir -p ~/.claude/skills
@@ -48,7 +48,7 @@ Then start Claude Code with the folder:
 claude --plugin-dir /path/to/atlas-plugin
 ```
 
-The skill is listed under the plugin's name, here as `gsd-atlas-local:gsd-atlas`. The evaluation of gsd-atlas builds the same kind of folder with the plugin name `gsd-atlas-eval`, so there it loads as `gsd-atlas-eval:gsd-atlas`.
+The skill is listed under the plugin's name, here as `gsd-atlas-local:gsd-atlas`. The retired evaluation of gsd-atlas built the same kind of folder with the plugin name `gsd-atlas-eval`, so there it loaded as `gsd-atlas-eval:gsd-atlas`.
 
 ## If the agent is not Claude Code
 

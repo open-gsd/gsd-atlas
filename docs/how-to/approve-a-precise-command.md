@@ -1,6 +1,6 @@
 # How to approve a precise command for one repository
 
-This guide lets gsd-atlas run the precise command that a language module declares, for one repository. Only a person at a terminal can do it. It assumes a built index and a language module whose manifest has a `precise.command`; none of the built-in modules declares one. Run the commands from inside the repository; `gsd-atlas` below stands for `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js`.
+This guide lets gsd-atlas run the precise command that a language module declares, for one repository. Only a person at a terminal can do it. It assumes a built index and a language module whose manifest has a `precise.command`; none of the built-in modules declares one. Run the commands from inside the repository. `gsd-atlas` is the command that the [npm package](../reference/release-channels.md#channels) installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead.
 
 What is never possible, whatever you do:
 
@@ -48,9 +48,9 @@ The reasons for these rules are in [About how atlas decides what to trust](../ex
 
 A changed argument, working directory or manifest no longer matches the approval. `lang list` shows `command_not_approved` again, and `maintain resolve` reports `needsApproval`. Run `gsd-atlas allow` again and read the new review.
 
-## If you want an agent's MCP server to run it too
+## If you ask through an agent's MCP server
 
-The approval is read when a server starts, so restart a running server. A server also needs a person to start it with `--allow-build`; without that flag it never runs the command, whatever you approved. Start the server yourself with the flag only for a repository and a command you trust. See [the MCP server flags](../reference/mcp.md#start-up-flags).
+A server uses your approvals only when a person started it with `--allow-build`; without that flag it never runs the command, whatever you approved. Start the server yourself with the flag only for a repository and a command you trust. No MCP tool starts a maintenance task, so the command itself still runs from `gsd-atlas maintain resolve`. The resident host reads your approvals again for each request, although `allow` ends by saying that a running MCP server must be restarted. See [the MCP server flags](../reference/mcp.md#start-up-flags).
 
 ## If you want to revoke an approval
 

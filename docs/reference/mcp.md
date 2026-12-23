@@ -36,10 +36,10 @@ gsd-atlas-mcp [--allow-build]
 
 | Flag | Meaning |
 | --- | --- |
-| `--allow-build` | The server may run the commands the user approved with [`gsd-atlas allow`](cli.md#gsd-atlas-allow). Without it, the server never runs an approved command, and a tier that needs one answers from the grammar tier and reports `needs_approval`. The built-in TypeScript tier needs no approval and does not depend on this flag. A person starts the server with this flag; an agent is not meant to choose it. |
+| `--allow-build` | The server may run the commands the user approved with [`gsd-atlas allow`](cli.md#gsd-atlas-allow). Without it, the server never runs an approved command, and a tier that needs one answers from the grammar tier and reports `needs_approval`. No tool of this release starts a maintenance task, so no MCP request runs such a command. The built-in TypeScript tier needs no approval and does not depend on this flag. A person starts the server with this flag; an agent is not meant to choose it. |
 | `--help`, `-h` | Prints the usage text on standard error and exits 0. |
 
-Any other argument, or a value after a flag, prints `gsd-atlas-mcp: unknown argument` and the usage text on standard error, leaves standard output empty and exits 1. A server never records an approval: `allow` is a command-line command only, and a Host started for an MCP server refuses it. `gsd-atlas init` registers the server without `--allow-build`.
+Any other argument, or a value after a flag, prints `gsd-atlas-mcp: unknown argument` and the usage text on standard error, leaves standard output empty and exits 1. A server never records an approval: `allow` is a command-line command only, and the host refuses it from an MCP server. `gsd-atlas init` registers the server without `--allow-build`.
 
 The server instructions, sent to the client at `initialize`:
 
@@ -92,7 +92,7 @@ Tells the Guide that something happened and returns its verdict. The arguments a
 
 | Input | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `id` | string | yes | The event's id. An id is decided once for a repository, session, agent and `kind`: a repeat returns the first verdict, whichever surface sends it. |
+| `id` | string | yes | The event's id. An id is decided once for a worktree, session, agent and `kind`: a repeat returns the first verdict, whichever surface sends it. `session_start` and `before_compaction` are the exception: they are decided every time, so their verdict follows the profile and the outages as they are now. |
 | `kind` | string | yes | `session_start`, `session_end`, `before_compaction`, `stop`, `before_action`, `after_action`, `grilling_answer`, `decision` or `external_event`. |
 | `action` | string | for `before_action` and `after_action` | `edit`, `write`, `search`, `command`, `commit`, `push` or `pull_request`. The tool's schema lists it as optional, because a plain object schema cannot make one field depend on another; an event that needs it and has none is refused with `bad_request`. |
 | `session` | object | yes | `surface`, `session_id`, `agent_id` (optional), `caller` (`agent` or `person`) and `worktree` (an absolute directory inside the repository). |
@@ -124,7 +124,7 @@ Example (the nonce differs on every answer):
 
 <!-- verified-by: cli: gsd-atlas find parseConfig -->
 ```json
-{"schema":"gsd-atlas.code-find/1","ok":true,"data":{"results":[{"name":"parseConfig","kind":"function","path":"src/config.ts","line":6,"col":8,"exported":true,"confidence":"EXTRACTED","citation":"c1"}]},"diagnostics":[],"citations":[{"id":"c1","path":"src/config.ts","line":6,"col":8,"endLine":9,"endCol":2,"confidence":"EXTRACTED","debug":"sym/src%2Fconfig.ts/857f7ac2756066bca45830ed44fbc76df7e8cc69/3","text_ref":"ut1"}],"watermark":{"seq":4,"stalePaths":[]},"untrusted_text":{"nonce":"d02270f16133503e66f4ee8407d8031d","entries":[{"ref":"ut1","text":"BEGIN-UNTRUSTED-d02270f16133503e66f4ee8407d8031d\nexport function parseConfig(text: string, fallbackName: string): Config {\nEND-UNTRUSTED-d02270f16133503e66f4ee8407d8031d"}]}}
+{"schema":"gsd-atlas.code-find/1","ok":true,"data":{"results":[{"name":"parseConfig","kind":"function","path":"src/config.ts","line":6,"col":8,"exported":true,"confidence":"EXTRACTED","citation":"c1"}]},"diagnostics":[],"citations":[{"id":"c1","path":"src/config.ts","line":6,"col":8,"endLine":9,"endCol":2,"confidence":"EXTRACTED","debug":"sym/src%2Fconfig.ts/857f7ac2756066bca45830ed44fbc76df7e8cc69/3","text_ref":"ut1"}],"watermark":{"seq":3,"stalePaths":[]},"untrusted_text":{"nonce":"d7f33e5d96bc5d4462998384a3e365b9","entries":[{"ref":"ut1","text":"BEGIN-UNTRUSTED-d7f33e5d96bc5d4462998384a3e365b9\nexport function parseConfig(text: string, fallbackName: string): Config {\nEND-UNTRUSTED-d7f33e5d96bc5d4462998384a3e365b9"}]},"answer_id":"a_6d7bf5e0dda8e1cd"}
 ```
 
 ### code_refs
@@ -232,7 +232,7 @@ Example `data` (the path is the directory the server was asked about):
 
 <!-- verified-by: cli: gsd-atlas health -->
 ```json
-{"repo":"/path/to/atlas-demo","worktrees":[{"worktree":"/path/to/atlas-demo","seq":4,"staleCount":0}],"store":{"schemaVersion":2,"sizeBytes":110592,"writerLeaseHeld":true,"rebuilt":false},"indexer":{"watchMode":"native","queued":0,"running":0,"failed":0,"reconciling":false,"lastReconcileAt":1792284788463,"lastIndexedAt":null,"excluded":{"byDefaults":0,"byAtlasignore":0}},"governor":{"queued":0,"running":1,"leases":0},"citations":{"filesWithGaps":0},"tiers":[{"module":"javascript","grammar":true,"precise":false,"platform":false},{"module":"typescript","grammar":true,"precise":false,"platform":false}],"policy":"off","health":"ok","reasons":[]}
+{"repo":"/path/to/atlas-demo","worktrees":[{"worktree":"/path/to/atlas-demo","seq":3,"staleCount":0}],"store":{"schemaVersion":2,"sizeBytes":147456,"writerLeaseHeld":true,"rebuilt":false},"indexer":{"watchMode":"native","queued":0,"running":0,"failed":0,"reconciling":false,"lastReconcileAt":1798045820588,"lastIndexedAt":1798045810711,"excluded":{"byDefaults":0,"byAtlasignore":0}},"governor":{"queued":0,"running":1,"leases":0},"citations":{"filesWithGaps":0},"tiers":[{"module":"javascript","grammar":true,"precise":false,"platform":false},{"module":"typescript","grammar":true,"precise":true,"platform":false}],"policy":"off","health":"ok","reasons":[],"guide":{"profile":"unconfirmed","advising_only":true,"difference":[],"hook_port":"listening","hook_refusals":{"token_rejected":0,"token_unreadable":0,"malformed":0,"last_at":null},"host":{"transport":"unix-socket","pid":87972,"started_at":"2026-12-23T17:08:32.834Z","previous":null},"outages":{"count":0,"last_reason":null,"last_at":null,"since":null,"pending":{"count":0,"last_reason":null,"last_at":null,"since":null}}}}
 ```
 
 ### lang_list
@@ -243,7 +243,7 @@ Description: `List the language modules this installation can load, with the tie
 | --- | --- | --- | --- | --- |
 | `repo` | string, an absolute path | no | the working directory | The repository whose own modules (`<repo>/.gsd-atlas/languages/<name>/`) are listed with the others. A relative path is refused with `invalid_args`. |
 
-Result `data`: `modules[]` with `name`, `source` (`repo`, `user`, `npm` or `builtin`), `dir`, `version`, `schemaVersion` (the manifest version, 1 or 2), `adrDirs` (the ADR directories the manifest names; empty for a version 1 manifest), `extensions`, `inactiveExtensions`, `tiers[]` (`tier`, `active`, and `reason` when given), `shadowed[]` (`source`, `dir`). The built-in modules of this release are `javascript` (`.js`, `.cjs`, `.mjs`, `.jsx`) and `typescript` (`.ts`, `.cts`, `.mts`), each with the `grammar` tier active.
+Result `data`: `modules[]` with `name`, `source` (`repo`, `user`, `npm` or `builtin`), `dir`, `version`, `schemaVersion` (the manifest version, 1 or 2), `adrDirs` (the ADR directories the manifest names; empty for a version 1 manifest), `extensions`, `inactiveExtensions`, `tiers[]` (`tier`, `active`, and `reason` when given), `shadowed[]` (`source`, `dir`). The built-in modules of this release are `javascript` (`.js`, `.cjs`, `.mjs`, `.jsx`) and `typescript` (`.ts`, `.cts`, `.mts`), each with the `grammar` tier active; `typescript` has the `precise` tier as well.
 
 `lang_list` reads no repository store and needs no index.
 
@@ -293,8 +293,8 @@ Every answer of a `code_` tool, of `atlas_status` and of `lang_list`, an error a
 | `resolver_failed` | The reference resolver failed; the answer carries grammar-tier `INFERRED` edges. |
 | `resolver_timeout` | The reference resolver overran its bound (1500 ms); the answer carries grammar-tier `INFERRED` edges. |
 | `fresh_timeout` | The paths named with `fresh` were not all stored within the wait (2000 ms), or no way to index them was available; the answer comes from the store. |
-| `precise_base_commit` | none stated |
-| `precise_unavailable` | The precise tier is switched off while the read had sites to resolve. |
+| `precise_base_commit` | Reserved: nothing in this build reports it. |
+| `precise_unavailable` | The precise tier is off, or no `tsconfig.json` covers a TypeScript file in the answer. The answer also carries an `info` diagnostic with the same code that says which. |
 | `stale` | Some files are marked stale and are served from their still-valid facts, or a citation has no source text because its line could not be trusted. |
 | `follower` | The answer came from a process that does not hold the writer lease. |
 | `cache_unavailable` | A reader without the lease computed its result without the cache. |
@@ -344,6 +344,9 @@ An error answer has schema `gsd-atlas.error/1`, `ok: false`, `data: null` and on
 | `not_indexed` | The repository has no index at all. | `This repository has not been indexed yet. Run "gsd-atlas build" in a terminal inside it, then ask again.` |
 | `not_indexed` | The repository has an index but this worktree was never built. | `This repository has not been indexed yet. Run "gsd-atlas build" in it, then ask again.` |
 | `not_a_repo` | `repo` is not an existing directory inside a git repository. | `repo must be an existing directory inside a git repository.` |
+| `unknown_worktree` | An intent tool or `atlas_tell` was given a worktree that is not an absolute directory inside a git repository. | `The worktree must be an absolute directory inside a git repository.` |
+| `bad_request` | An intent tool or `atlas_tell` was given a question or an event that the Guide does not accept. | `not a valid question: see <field>` or `not a valid event: see <field>` |
+| `ledger_unavailable` | The host could not open its session ledger. | `This host could not open its session ledger.` |
 | `bad_cursor` | The `more` cursor is malformed, too long or was issued for a different query. | `The "more" cursor is malformed. Pass the value from a previous answer unchanged.`; `The "more" cursor is longer than allowed. Pass the value from a previous answer unchanged.`; `The "more" cursor was issued for a different query. Pass it only with the query that produced it.` |
 | `output_too_large` | A single result is larger than the output ceiling. | `A single result is larger than the output ceiling. Narrow the query with kind or a longer name.` |
 | `store_unavailable` | The index could not be opened. | `The index of this repository could not be opened (<error name>).` |
@@ -365,10 +368,13 @@ Only `build` creates an index. No MCP tool creates, opens for writing or changes
 
 ## Diagnostics of a build
 
-`gsd-atlas build` is a command-line request to the same Host and has no MCP tool; its envelope is described here because it uses the envelope `diagnostics` that every answer has. The documented `data` of `gsd-atlas.build/1` is unchanged (`skipped` is still a count), and a build that left nothing out has `diagnostics: []`. Otherwise `diagnostics` carries these `info` notes, in this order, each with fixed text and a count and with no file path and no repository text:
+`gsd-atlas build` is a command-line request to the same Host and has no MCP tool; its envelope is described here because it uses the envelope `diagnostics` that every answer has. The documented `data` of `gsd-atlas.build/1` is unchanged (`skipped` is still a count), and a build that left nothing out has `diagnostics: []`. Otherwise `diagnostics` carries these notes, in this order, each with fixed text and with no file path and no repository text. `atlasignore_unusable` is a `warning`; the others are `info`:
 
 | Code | Meaning |
 | --- | --- |
+| `index_excluded_by_defaults` | The built-in exclusions left files out of the index; the text gives the count. |
+| `index_excluded_by_atlasignore` | `.atlasignore` left files out of the index; the text gives the count. |
+| `atlasignore_unusable` | A `.atlasignore` was not used: it is over 64 KiB in total, is not valid text, or is not a regular file. |
 | `emit_output_not_indexed` | Some files are the emit output of an included source (for example `lib.cjs` built from `lib.cts`) and are not indexed. |
 | `citation_comment_too_long` | Some files have ADR mentions that are not indexed (a comment over the comment size bound, or more than 200 mentions in one file), so citations from them are missing. The count is the number of files of the worktree that hold such a gap, read from the store, so a build that parses nothing repeats it. |
 | `resolver_timeout` | The compiler pass that follows a build did not finish within its bound. The build succeeded; `gsd-atlas maintain resolve` continues the pass. |

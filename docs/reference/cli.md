@@ -26,8 +26,8 @@ A command is answered by the resident host: one background process for each user
 | Code | Meaning | Diagnostic codes that select it |
 | --- | --- | --- |
 | 0 | The envelope is `ok`. | none |
-| 1 | Usage error, invalid arguments, or a `lang test` target that is neither a module folder nor a known module id. | the CLI's own usage errors; `invalid_args`; `module_not_found` |
-| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, and an envelope with `ok: false` and no code above. `allow`, `bug`, `diagnostics` and `profile confirm` add exit statuses of their own (see their sections). |
+| 1 | Usage error, invalid arguments, or a `lang test` target that is neither a module folder nor a known module id. | the CLI's own usage errors; `invalid_args`; `module_not_found`; `profile_needs_terminal` |
+| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `ledger_unavailable`, `host_unreachable`, `bad_request`, `not_permitted`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, and an envelope with `ok: false` and no code above. `allow`, `bug`, `diagnostics` and `profile confirm` add exit statuses of their own (see their sections). |
 | 3 | Another process holds the writer lease, or the host is busy. | `lease_held`, `busy`; for `allow` only, `config_invalid` |
 
 Precedence when an envelope carries several codes: usage (1), then lease held or busy (3, even when other errors ride along), then any other failure (2), then ok (0). A not-ok envelope without a diagnostic list exits 2.
@@ -63,7 +63,7 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | --- | --- | --- | --- |
 | `--kind` | text | `find`, `refs`, `history` | `find`: only symbols of this kind, for example `function` or `class`. `refs`: only definitions of this kind are followed. For both, the kind `adr` asks about an ADR number instead of a symbol. |
 | `--mode` | `exact`, `prefix`, `fuzzy` or `auto` | `find`, `history` | How names match. Default `auto`. `exact` reads the exact tier, `prefix` the exact and prefix tiers, `fuzzy` and `auto` all three when the name has at least 3 characters. `bug` also takes `--mode`, with other values (see [Reports and approvals](#reports-and-approvals)). |
-| `--path` | repo-relative file | `refs`, `context`, `impact`, `history` | `refs`, `context`, `impact`: the defining file, to tell same-named symbols apart. `history`: read only this file of the commit. `ask`: repeatable, the paths the question is about. |
+| `--path` | repo-relative file | `refs`, `context`, `impact`, `history`, `ask` | `refs`, `context`, `impact`: the defining file, to tell same-named symbols apart. `history`: read only this file of the commit. `ask`: repeatable, the paths the question is about. |
 | `--question` | text | `ask` | The question in words. No back-end reads it yet. |
 | `--symbol` | symbol name | `ask` | Repeatable. The symbols asked about; at most 5 are answered. |
 | `--depth` | whole number, 0 or more | `impact`, `history` | Hops to follow outward from the symbol. Default 2, at most 5 (a larger value is reduced, with a hint). 0 follows none. |
@@ -250,7 +250,7 @@ gsd-atlas build [--repo <dir>] [--cwd <dir>]   (index the repository; the only w
 - Result schema: `gsd-atlas.build/1`.
 - `data`: `worktree`, `files` (files in the source set), `parsed` (files whose facts were extracted), `linked` (files attached to facts the store already held), `removed` (paths that left the index), `skipped` (count of skipped items), `failed` (count of files that failed), `failedCodes` (failure code to count). `skipped` is still a count; the keys and their types do not change.
 - After the index is built, a repository with a precise tier (the TypeScript compiler) gets one more pass before the command returns: the compiler is asked about every reference site of the indexed files, in batches, and the answers are stored, so the first `refs` after a build is answered from the store and not from a cold compiler. The pass has a time bound (25 seconds, `precise.requestTimeoutMs`). A pass that does not finish leaves the build successful, with a `resolver_timeout` note in `diagnostics`; `gsd-atlas maintain resolve` continues it.
-- `diagnostics` (the envelope field, not `data`): `[]` for a build that left nothing out. Otherwise it lists the notes of the build, in this order: the index-exclusion notes `index_excluded_by_defaults`, `index_excluded_by_atlasignore` and `atlasignore_unusable` (files left out by the built-in exclusions or by `.atlasignore`, and a `.atlasignore` that was not used; see [the index exclusions reference](index-exclusions.md)), `emit_output_not_indexed` (some files are the emit output of an included source and are not indexed), `citation_comment_too_long` (some files have ADR mentions that are not indexed, a comment over the comment size bound or more than 200 mentions in one file, so citations from them are missing; the count is read from the store, so a build that parses nothing repeats it), then `resolver_timeout` (the compiler pass above did not finish). Each is an `info` diagnostic with fixed text and a count, and carries no file path and no repository text. They are diagnostics, not degraded codes: a build sets no `degraded`. Any other note the build collects (for example files no language module claims) is counted in `skipped` and goes no further.
+- `diagnostics` (the envelope field, not `data`): `[]` for a build that left nothing out. Otherwise it lists the notes of the build, in this order: the index-exclusion notes `index_excluded_by_defaults`, `index_excluded_by_atlasignore` and `atlasignore_unusable` (files left out by the built-in exclusions or by `.atlasignore`, and a `.atlasignore` that was not used; see [the index exclusions reference](index-exclusions.md)), `emit_output_not_indexed` (some files are the emit output of an included source and are not indexed), `citation_comment_too_long` (some files have ADR mentions that are not indexed, a comment over the comment size bound or more than 200 mentions in one file, so citations from them are missing; the count is read from the store, so a build that parses nothing repeats it), then `resolver_timeout` (the compiler pass above did not finish). `atlasignore_unusable` is a `warning` and the others are `info` diagnostics. The text of each is fixed, with a count where there is something to count, and carries no file path and no repository text. They are diagnostics, not degraded codes: a build sets no `degraded`. Any other note the build collects (for example files no language module claims) is counted in `skipped` and goes no further.
 - Errors: `not_a_repo`, `lease_held` (exit 3), `store_unavailable`, `schema_too_new`.
 
 ### gsd-atlas maintain
@@ -502,12 +502,12 @@ Writes a local bundle that describes one defect. Nothing is sent: the command op
 - Always in the bundle: a header (`atlas_version`, `catalog_version`) and the reporter's own words (`--what`, `--expected`, `--steps`), scrubbed of paths, links, e-mail addresses and secret shapes. Every other part is a data type that starts denied and is in the bundle only when approved.
 - At a terminal, with no `--include`: it asks `What happened? `, `What did you expect? ` and `Steps to reproduce? ` unless the option was given, then shows each data type (what it contains, how it helps, what it cannot reveal) and asks `Include "<title>"? [y/N] `, then prints the preview and asks `Write this bundle on this machine? [y/N] `. A declined write prints `gsd-atlas: nothing was written` and exits 1.
 - Without a terminal: a data type is in the bundle only when `--include` names it, and at least one of `--what`, `--expected` or `--steps` is required (`bug_needs_text`, exit 2). With `--include` at a terminal the data types are not asked about, and the preview and the write question still are.
-- `--mode`: `hashed` (the default) replaces names and paths by tokens of the form `<h:xxxxxxxx>`, the first eight hexadecimal digits of an HMAC-SHA256 made with a fresh random key for each bundle, so a name has the same token everywhere in one bundle and another token in the next; `redacted` leaves them out; `raw` includes them as they are and marks the preview `RAW MODE: names and paths are included as they are`. `raw` needs `--confirm-raw`, or at a terminal the answer `y` to a separate question; without either, `raw_not_confirmed` (exit 2) and nothing is written.
+- `--mode`: `hashed` (the default) replaces names and paths by tokens of the form `<h:xxxxxxxx>`, the first eight hexadecimal digits of an HMAC-SHA256 made with a fresh random key for each bundle, so a name has the same token everywhere in one bundle and another token in the next; `redacted` leaves them out; `raw` includes them as they are and marks the preview `RAW MODE: names and paths are included as they are`. `raw` needs `--confirm-raw`, or at a terminal the answer `y` to a separate question; without a terminal and without `--confirm-raw`, `raw_not_confirmed` (exit 2). At a terminal, any other answer to that question prints `gsd-atlas: nothing was written` and exits 1.
 - `--clear` empties the flight recorder of the repository and takes no option other than `--repo` and `--cwd`. `data`: `cleared`, the number of events removed. stderr reports `gsd-atlas: removed <n> events from the flight recorder` or `gsd-atlas: the flight recorder was already empty`.
 - After a write, stderr reports `gsd-atlas: bundle written to <path>` and one fixed sentence that tells the person to attach `bundle.json` to a new issue of the project and that atlas uploads nothing.
 - A bundle holds at most 1,048,576 bytes (`bug.bundleMaxBytes`); the flight recorder excerpt is the newest 200 events (`bug.excerptEvents`), trimmed oldest first when the bundle would be larger, with a note in the bundle.
 - Usage errors (exit 1): `--mode must be one of hashed, redacted, raw`; `--rating must be one of up, meh, down`; `--feature must be one of` the rating features; `--answer must be the answer_id of an earlier answer`; `--include names unknown data types; expected problem, versions, health, recorder, failing`; `--clear takes only --repo and --cwd`.
-- Other errors: `confirm_mismatch` and `already_written` (a bundle is written once per preview).
+- Other errors: `confirm_mismatch` and `already_written` (a running host writes the same bytes once, so a second run that would give the same bundle is refused).
 
 The five data types of a bundle:
 
@@ -523,7 +523,7 @@ Source text is never in a bundle.
 
 <!-- verified-by: cli: gsd-atlas bug --what "the symbol lookup was wrong" --expected "a definition" --steps "ran find" -->
 ```json
-{"schema":"gsd-atlas.bug/1","ok":true,"data":{"written":true,"path":"/path/to/cache/gsd-atlas/bug-reports/20261019T004956Z-85a302c4","files":["bundle.json","preview.txt"],"included":[],"digest":"85a302c4636d0ff9fb9cc25b939b94287c49b6846ab350ec7494da67b2c8632c","bytes":237,"preview":"gsd-atlas bug bundle: format gsd-atlas-bug-v1, mode hashed, 237 bytes, sha256 85a302c4636d\nContains: report header, your own text\nNothing is uploaded. The bytes below are exactly what is written to bundle.json on this machine.\n----- bundle.json -----\n{\n  \"format\": \"gsd-atlas-bug-v1\",\n  \"header\": {\n    \"atlas_version\": \"0.0.0\",\n    \"catalog_version\": 1\n  },\n  \"problem\": {\n    \"what_happened\": \"the symbol lookup was wrong\",\n    \"expected\": \"a definition\",\n    \"steps\": \"ran find\"\n  }\n}\n"},"diagnostics":[]}
+{"schema":"gsd-atlas.bug/1","ok":true,"data":{"written":true,"path":"/path/to/cache/gsd-atlas/bug-reports/20261223T171841Z-b8501f44","files":["bundle.json","preview.txt"],"included":[],"digest":"b8501f445e53dc077ffc5d5246593e80b168fae4ca1c51bff90e5c49a7159e12","bytes":245,"preview":"gsd-atlas bug bundle: format gsd-atlas-bug-v1, mode hashed, 245 bytes, sha256 b8501f445e53\nContains: report header, your own text\nNothing is uploaded. The bytes below are exactly what is written to bundle.json on this machine.\n----- bundle.json -----\n{\n  \"format\": \"gsd-atlas-bug-v1\",\n  \"header\": {\n    \"atlas_version\": \"0.1.0-alpha.0\",\n    \"catalog_version\": 1\n  },\n  \"problem\": {\n    \"what_happened\": \"the symbol lookup was wrong\",\n    \"expected\": \"a definition\",\n    \"steps\": \"ran find\"\n  }\n}\n"},"diagnostics":[]}
 ```
 
 ### gsd-atlas profile
@@ -593,7 +593,7 @@ gsd-atlas lang test <module-folder>|<module-id> [root flags]
 | `retry_after` | number | Milliseconds to wait; present only on a `busy` error. |
 | `degraded` | array | Why the answer is weaker than a full, fresh one (see [Degraded codes](#degraded-codes)). Absent when empty. |
 | `tier` | string | On `context`, `impact` and `ask` answers: the weakest tier behind the references, relations and hops shown. `precise`: the compiler resolved all of them. `grammar`: at least one was matched by name or joined through the import graph, or there is none. `none`: no code tool answered. |
-| `answer_id` | string | `a_` and 16 hexadecimal digits, new for every answer. Present on the answers and error answers of the code tools and `explain`, `health` and `lang list`; absent on `build`, `maintain`, `status`, `history`, `rate`, `allow`, `bug`, `diagnostics` and `init`. `explain` accepts it, and `bug --answer` names it. The flight recorder keeps only the newest answers of a repository, on this machine. |
+| `answer_id` | string | `a_` and 16 hexadecimal digits, new for every answer. Present on the answers and error answers of the code tools and `explain`, `health` and `lang list`, and on an `ask` answer that a code tool produced; absent on `tell`, `build`, `maintain`, `status`, `history`, `rate`, `allow`, `bug`, `diagnostics`, `profile` and `init`. `explain` accepts it, and `bug --answer` names it. The flight recorder keeps only the newest answers of a repository, on this machine. |
 
 `confidence` is `EXTRACTED` or `INFERRED`. Optional fields are left out of the JSON when they have no value.
 
@@ -601,7 +601,7 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 
 <!-- verified-by: cli: gsd-atlas find parseConfig -->
 ```json
-{"schema":"gsd-atlas.code-find/1","ok":true,"data":{"results":[{"name":"parseConfig","kind":"function","path":"src/config.ts","line":6,"col":8,"exported":true,"confidence":"EXTRACTED","citation":"c1"}]},"diagnostics":[],"citations":[{"id":"c1","path":"src/config.ts","line":6,"col":8,"endLine":9,"endCol":2,"confidence":"EXTRACTED","debug":"sym/src%2Fconfig.ts/857f7ac2756066bca45830ed44fbc76df7e8cc69/3","text_ref":"ut1"}],"watermark":{"seq":4,"stalePaths":[]},"untrusted_text":{"nonce":"69654d9f6d4b47f7863464e24ffc24e4","entries":[{"ref":"ut1","text":"BEGIN-UNTRUSTED-69654d9f6d4b47f7863464e24ffc24e4\nexport function parseConfig(text: string, fallbackName: string): Config {\nEND-UNTRUSTED-69654d9f6d4b47f7863464e24ffc24e4"}]}}
+{"schema":"gsd-atlas.code-find/1","ok":true,"data":{"results":[{"name":"parseConfig","kind":"function","path":"src/config.ts","line":6,"col":8,"exported":true,"confidence":"EXTRACTED","citation":"c1"}]},"diagnostics":[],"citations":[{"id":"c1","path":"src/config.ts","line":6,"col":8,"endLine":9,"endCol":2,"confidence":"EXTRACTED","debug":"sym/src%2Fconfig.ts/857f7ac2756066bca45830ed44fbc76df7e8cc69/3","text_ref":"ut1"}],"watermark":{"seq":3,"stalePaths":[]},"untrusted_text":{"nonce":"d7f33e5d96bc5d4462998384a3e365b9","entries":[{"ref":"ut1","text":"BEGIN-UNTRUSTED-d7f33e5d96bc5d4462998384a3e365b9\nexport function parseConfig(text: string, fallbackName: string): Config {\nEND-UNTRUSTED-d7f33e5d96bc5d4462998384a3e365b9"}]},"answer_id":"a_6d7bf5e0dda8e1cd"}
 ```
 
 ## Diagnostic codes
@@ -621,7 +621,8 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `store_unavailable` | error | The index could not be opened, or closed itself and cannot answer. | 2 |
 | `schema_too_new` | error | The index was written by a newer gsd-atlas. | 2 |
 | `timeout` | error | The request took too long and was stopped. | 2 |
-| `unknown_worktree` | error | The directory is not a worktree of the repository. | 2 |
+| `unknown_worktree` | error | The directory is not a worktree of the repository; for `ask` and `tell`, not an absolute directory inside a git repository. | 2 |
+| `ledger_unavailable` | error | `ask` or `tell`: the host could not open its session ledger. | 2 |
 | `tenant_closed` | error | The repository was closed while the request ran. | 2 |
 | `unavailable` | error | The index status is not available from this host right now. | 2 |
 | `host_unreachable` | error | The resident host gave no answer: it could not be started, the connection to it broke, it said nothing for 60 seconds, or a host of another version is still finishing its requests. The text says which. On `health`, which then answers in its own process, it is a warning. | 2; 0 on `health` |
@@ -640,6 +641,7 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `raw_not_confirmed` | error | `bug --mode raw` without a terminal and without `--confirm-raw`. | 2 |
 | `invalid_fresh_path` | warning | A `--fresh` path was refused; the answer is still given. | 0 |
 | `needs_approval` | warning | A command a language module declares was not run because it is not approved (see [`gsd-atlas allow`](#gsd-atlas-allow)). | 0 |
+| `precise_unavailable` | info | The precise tier is off, or no `tsconfig.json` covers a TypeScript file in the answer. | 0 |
 | `compiler_fallback` | info | A compiler other than the project's own did the resolving; the text names the case. | 0 |
 | `diagnostics_off` | info | `diagnostics preview` while diagnostics are off. | 0 |
 | `history_truncated` | warning | A commit has more than 2000 source files. | 0 |
@@ -685,7 +687,8 @@ A degraded answer still carries its data. The `degraded` codes, their order and 
 | `GSD_ATLAS_USER_DIR` | The user configuration folder. Default `<home>/.config/gsd-atlas`. |
 | `GSD_ATLAS_STORE_DIR` | Absolute directory under which each repository's store lives, in a folder named by its store id. Wins over `store.dir` in the configuration file. A relative value is ignored with a warning. |
 | `XDG_CACHE_HOME` | Absolute path, used as the cache root. Default `<home>/.cache`. A relative value is ignored. `bug` writes its bundles below it. |
-| `XDG_STATE_HOME` | Absolute path, used as the state root. Default `<home>/.local/state`. `diagnostics preview --save` writes below `<state root>/gsd-atlas`. |
+| `XDG_STATE_HOME` | Absolute path, used as the state root. Default `<home>/.local/state`. The state folder `<state root>/gsd-atlas` holds saved diagnostics reports and the session ledger of `ask` and `tell`. |
+| `GSD_ATLAS_STATE_DIR` | Absolute directory that replaces the state folder `<state root>/gsd-atlas`. A relative value is ignored. |
 | `TMPDIR` | The directory `history` creates its temporary store in (the operating system's temporary directory by default). |
 
 The configuration file is `<user-dir>/config.json`, read only from there and never from a repository. It is at most 64 KiB. Every key is optional and unknown keys are not allowed:
