@@ -276,7 +276,7 @@ test('a hung host and a garbled host fail open, and the command ends by itself',
 
 test("a host's own outage line shows next session with its window", { skip: SKIP }, async (t) => {
   const world = await makeWorld(t);
-  appendOutage(world.paths, { surface: 'host', reason: 'host_stopped', since: SINCE });
+  appendOutage(world.paths, { surface: 'host', reason: 'host_stopped', since: SINCE, at: SINCE });
 
   const context = contextOf(await world.hook('session-start', 'session-start-startup.json'));
   assert.match(context, /Atlas was unreachable 1 time \(last: host_stopped, /);
@@ -298,7 +298,8 @@ test("a host's own outage line shows next session with its window", { skip: SKIP
     await guide.close();
     state.cleanup();
   });
-  assert.deepEqual(guide.outageCounts(), { count: 0, last_reason: null, last_at: null, since: null, pending: { count: 0, last_reason: null, last_at: null, since: null } });
+  // A new Guide on the same host directory knows the outage that host told above, and has told none itself.
+  assert.deepEqual(guide.outageCounts(), { count: 0, last_reason: 'host_stopped', last_at: SINCE, since: SINCE, pending: { count: 0, last_reason: null, last_at: null, since: null } });
   appendOutage(world.paths, { surface: 'host', reason: 'host_stopped', since: SINCE, at: SINCE });
   const event = toTellEvent('SessionStart', JSON.parse(payload(world.repo, 'session-start-startup.json')));
   assert.equal((await guide.tell({ protocol: PROTOCOL_VERSION, kind: 'tell', args: event })).ok, true);

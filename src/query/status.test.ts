@@ -441,6 +441,16 @@ describe('status: the resident host part', () => {
     );
   });
 
+  it('names the last outage told when this host has told none', () => {
+    const last_at = '2026-12-22T12:00:00.000Z';
+    const since = '2026-12-22T09:00:00.000Z';
+    const none = 'outages: none told to a session by this host';
+    const outages = { ...GUIDE.outages, last_reason: 'host_died', last_at };
+    assert.equal(guideLines({ ...GUIDE, outages }).at(-1), `${none}; the last one told was host_died at ${last_at}`);
+    assert.equal(guideLines({ ...GUIDE, outages: { ...outages, since } }).at(-1), `${none}; the last one told was host_died at ${last_at}, no host from ${since}`);
+    assert.equal(guideLines(GUIDE).at(-1), none);
+  });
+
   it('carries no guide part on a host that is not resident, or whose port throws', async (t) => {
     const h = await world(t);
     for (const port of [ports(h), { ...ports(h), guide: () => Promise.reject(new Error('unreadable')) }]) {

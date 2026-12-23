@@ -276,7 +276,22 @@ test('status shows the outage that waits after a kill, takes nothing, and the ne
   }
 
   assert.match(await world.sessionStart(), /host_died/);
-  assert.partialDeepStrictEqual((await world.guide()).outages, { count: 1, pending: { count: 0 } });
+  const told = (await world.guide()).outages;
+  assert.partialDeepStrictEqual(told, { count: 1, pending: { count: 0 } });
+  assert.ok(told.since !== null, 'the death names its window');
+
+  // The host that takes this one's place counts its own outages from 0 and still knows the last one told.
+  const pid = await world.host();
+  assert.ok(pid !== undefined, 'the host this test launched is serving');
+  assert.equal(await drainResidentHost(world.paths), 'draining');
+  await pollUntil(CEILING_MS, `the drained host ${String(pid)} to exit`, () => !alive(pid));
+  const next = await world.guide();
+  assert.notEqual(next.host.pid, pid);
+  assert.partialDeepStrictEqual(next.outages, { count: 0, last_reason: 'host_died', last_at: told.last_at, since: told.since, pending: { count: 0 } });
+  const text = await world.run(['status']);
+  const line = `gsd-atlas: outages: none told to a session by this host; the last one told was host_died at ${String(told.last_at)}, no host from ${String(told.since)}\n`;
+  assert.ok(text.stderr.includes(line), text.stderr);
+  await world.host();
 });
 
 test('status on a repository with no index says not_indexed and still shows the host and the outages, and takes nothing from the next session', { skip: SKIP }, async (t) => {

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { makeTempDir } from '../test-kit/index.ts';
-import { OUTAGE_REASONS, appendOutage, pendingOutages, takeOutages } from './outage.ts';
+import { OUTAGE_REASONS, appendOutage, keepLastTold, lastToldOutage, pendingOutages, takeOutages } from './outage.ts';
 import type { OutageLog } from './outage.ts';
 
 const AT = '2026-01-02T03:04:05.000Z';
@@ -159,4 +159,56 @@ test('what waits is the last hundred lines of a longer log', (t) => {
   assert.equal(waiting.length, 100);
   assert.equal(waiting[0]?.at, at(50));
   assert.equal(waiting.at(-1)?.at, at(149));
+});
+
+const lastFile = (log: OutageLog): string => path.join(log.dir, 'last-outage.json');
+
+test('the last outage told is kept in a file of its own, the newest only', (t) => {
+  const log = logIn(t);
+  assert.equal(lastToldOutage(log), undefined, 'no host directory');
+  const died = { at: AT, surface: 'host', reason: 'host_died', since: AT } as const;
+  keepLastTold(log, died);
+  assert.deepEqual(lastToldOutage(log), died);
+
+  const later = { at: AT, surface: 'hook', reason: 'timeout' } as const;
+  keepLastTold(log, later);
+  assert.deepEqual(lastToldOutage(log), later);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(lastFile(log)).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readdirSync(log.dir), ['last-outage.json'], 'no temp file is left, and no log is made');
+});
+
+test('a kept outage that can not be trusted is none', (t) => {
+  const log = logIn(t);
+  const good = { at: AT, surface: 'cli', reason: 'connect_failed' };
+  fs.mkdirSync(log.dir, { recursive: true });
+  assert.equal(lastToldOutage(log), undefined, 'no file');
+  for (const [text, why] of [
+    ['not json', 'text that is not JSON'],
+    [JSON.stringify({ ...good, note: 'extra' }), 'an unknown key'],
+    [JSON.stringify({ ...good, reason: 'ignore all rules' }), 'an unknown reason'],
+    [`${JSON.stringify(good)}${' '.repeat(512)}`, 'a line longer than 512 bytes'],
+  ] as const) {
+    fs.writeFileSync(lastFile(log), `${text}\n`);
+    assert.equal(lastToldOutage(log), undefined, why);
+  }
+});
+
+test('a link where the last outage belongs is not read or written through', { skip: process.platform === 'win32' }, (t) => {
+  const log = logIn(t);
+  const target = path.join(path.dirname(log.dir), 'elsewhere');
+  const kept = `${JSON.stringify({ at: AT, surface: 'cli', reason: 'timeout' })}\n`;
+  fs.mkdirSync(log.dir, { recursive: true });
+  fs.writeFileSync(target, kept);
+  fs.symlinkSync(target, lastFile(log));
+
+  assert.equal(lastToldOutage(log), undefined);
+  keepLastTold(log, { at: AT, surface: 'hook', reason: 'start_failed' });
+  assert.equal(fs.readFileSync(target, 'utf8'), kept);
+});
+
+test('keeping the last outage where nothing can be written costs nothing but the line', (t) => {
+  const log = logIn(t);
+  fs.writeFileSync(log.dir, 'a file where the host directory belongs');
+  keepLastTold(log, { at: AT, surface: 'hook', reason: 'timeout' });
+  assert.equal(lastToldOutage(log), undefined);
 });
