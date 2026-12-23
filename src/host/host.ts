@@ -389,6 +389,7 @@ export function createHost(options: HostOptions): Host {
       start,
       transport: options.transport ?? 'unix-socket',
       hookPort: options.hookPort?.() ?? 'off',
+      hookRefusals: options.hookRefusals?.() ?? { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
       outages: guide.outageCounts(),
     });
   }

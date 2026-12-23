@@ -28,7 +28,7 @@ import type { HostClient } from '../host-client/index.ts';
 import { appendOutage, connectOrElect, recordHostStart, repairTokens, serveHookRoute, serveHostSocket } from '../host-transport/index.ts';
 import type { HostExitReason } from '../host-transport/index.ts';
 import { HOST_DEFAULTS, TELL_KIND, hookPortOf } from '../host/index.ts';
-import type { HookPortState, RequestContext } from '../host/index.ts';
+import type { HookPortState, HookRefusals, RequestContext } from '../host/index.ts';
 import { composeHost, readVersion, residentHostPaths } from './compose.ts';
 import { createHostExit } from './host-exit.ts';
 import { watchHostLifetime } from './host-lifetime.ts';
@@ -72,6 +72,11 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
   if (started.outage !== undefined) appendOutage(paths, { surface: 'host', ...started.outage });
   /** For `status`; the route is started once the socket serves. */
   let hookPortState: HookPortState = 'off';
+  /** An agent host treats a refused hook call as nothing, so this count is the only trace of one. */
+  let hookRefusals: HookRefusals = { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null };
+  const refused = (why: Exclude<keyof HookRefusals, 'last_at'>): void => {
+    hookRefusals = { ...hookRefusals, [why]: hookRefusals[why] + 1, last_at: new Date(systemClock.now()).toISOString() };
+  };
 
   const composed = composeHost({
     cwd: options.cwd,
@@ -83,6 +88,7 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     npmRootsPerRepo: true,
     resident: true,
     hookPort: () => hookPortState,
+    hookRefusals: () => hookRefusals,
     hostStart: started,
     ...(options.wrapRunner === undefined ? {} : { wrapRunner: options.wrapRunner }),
   });
@@ -161,11 +167,12 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
   const hooks: HostClient = {
     handle: (request) => answer(request, { origin: 'hook', allowBuild: false }),
   };
-  const handler = createClaudeCodeHookHandler(hooks);
+  const handler = createClaudeCodeHookHandler(hooks, { onMalformed: () => refused('malformed') });
   hookRoute = serveHookRoute({
     port: hookPortOf(composed.config ?? {}),
     hookTokenFile: paths.hookToken,
     handle: (surface, event, body) => tracked(() => handler.handle(surface, event, body)),
+    onRefused: refused,
   });
   try {
     hookPortState = (await hookRoute).listening ? 'listening' : 'in_use';

@@ -11,6 +11,7 @@ import type { GrammarEngine } from '../grammar-engine/index.ts';
 import type { EventSource, Indexer, IndexerDeps, ModuleHost } from '../indexer/index.ts';
 import type { Roots } from '../lang/index.ts';
 import type { PreciseTier, TypeScriptTierTuning } from '../precise-resolver/index.ts';
+import type { GuideStatus } from '../query/index.ts';
 import type { Tenant, TenantDeps, TenantTuning } from '../tenant/index.ts';
 import type { HostStart, OutageLog } from '../host-transport/index.ts';
 
@@ -48,6 +49,9 @@ export interface UserConfig {
 
 /** Whether agent hooks reach this process: it serves their port, another program holds it, or it serves no hooks. */
 export type HookPortState = 'listening' | 'in_use' | 'off';
+
+/** The hook calls a host refused since it started. `last_at` is an ISO time. */
+export type HookRefusals = GuideStatus['hook_refusals'];
 
 /**
  * Who a request comes from (D-15, SEC-02). `cli` is a person at a terminal. `mcp` is an agent's server: it never records
@@ -103,6 +107,8 @@ export interface HostOptions {
   readonly hostStart?: Pick<HostStart, 'record' | 'previous'>;
   /** Where the hook route of the process that composed this Host stands, asked when `status` is. Default: `off`. */
   readonly hookPort?: () => HookPortState;
+  /** The hook calls that process refused so far, asked when `status` is. Default: none. */
+  readonly hookRefusals?: () => HookRefusals;
   /** The transport reports name. Default: `in-process` for a `cli` Host, `stdio` for another. */
   readonly transport?: 'unix-socket';
   /** The version of this build, recorded in a new store. */

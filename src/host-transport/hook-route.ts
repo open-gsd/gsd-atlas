@@ -24,18 +24,14 @@ export interface ServeHookRouteOptions {
   readonly handle: (surface: string, event: string, body: string) => Promise<HookReply>;
   /** How long a client may take to send its headers and its request. Default 5 and 30 seconds. */
   readonly timeouts?: { readonly headersMs: number; readonly requestMs: number };
-}
-
-/** Counted since the route started, for `status`. */
-export interface HookRouteDiagnostics {
-  readonly hook_token_unreadable: number;
+  /** Called for each call refused for its token. The hook host shows the agent nothing of it, so `status` has to. */
+  readonly onRefused?: (why: 'token_rejected' | 'token_unreadable') => void;
 }
 
 export type HookRoute =
   | {
       readonly listening: true;
       readonly port: number;
-      diagnostics(): HookRouteDiagnostics;
       /** Stop accepting connections and resolve once the requests in flight are answered. Safe to call twice. */
       close(): Promise<void>;
     }
@@ -103,7 +99,6 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
   const requestMs = options.timeouts?.requestMs ?? REQUEST_TIMEOUT_MS;
   const token = tokenReader(options.hookTokenFile);
 
-  let tokenUnreadable = 0;
   /** The port bound, which the `Host` of a request has to name. */
   let port = options.port;
   /** Requests being worked on, each until its response is finished or its connection is gone. */
@@ -112,12 +107,10 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
 
   function authorised(incoming: http.IncomingMessage): boolean {
     const expected = token();
-    if (expected === undefined) {
-      tokenUnreadable += 1;
-      return false;
-    }
     const header = incoming.headers.authorization;
-    return header !== undefined && header.startsWith('Bearer ') && tokensEqual(header.slice(7), expected);
+    if (expected !== undefined && header !== undefined && header.startsWith('Bearer ') && tokensEqual(header.slice(7), expected)) return true;
+    options.onRefused?.(expected === undefined ? 'token_unreadable' : 'token_rejected');
+    return false;
   }
 
   /** Read the body away without keeping it, then answer with the status alone. */
@@ -187,7 +180,6 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
   return {
     listening: true,
     port,
-    diagnostics: () => ({ hook_token_unreadable: tokenUnreadable }),
     close: () => (closed ??= stop()),
   };
 }

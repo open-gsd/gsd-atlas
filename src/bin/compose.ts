@@ -56,6 +56,8 @@ export interface ComposeOptions {
   readonly allowBuild?: boolean;
   /** Where this process's hook route stands, for `status`. Only the resident host serves one. */
   readonly hookPort?: HostOptions['hookPort'];
+  /** The hook calls this process refused, for `status`. */
+  readonly hookRefusals?: HostOptions['hookRefusals'];
   /** This process's start and the host before it, for `status`. Only the resident host records them. */
   readonly hostStart?: HostOptions['hostStart'];
   /** TEST HOOK. Takes every runner this composition builds and returns the one the Host is to use. Production omits it. */
@@ -145,6 +147,7 @@ export function composeHost(options: ComposeOptions): Composed {
     // The resident host alone takes the outage log, so that what it takes reaches a session.
     ...(options.resident === true ? { ...resident, outageLog: residentHostPaths(options.env, home) } : {}),
     ...(options.hookPort === undefined ? {} : { hookPort: options.hookPort }),
+    ...(options.hookRefusals === undefined ? {} : { hookRefusals: options.hookRefusals }),
     ...(options.hostStart === undefined ? {} : { hostStart: options.hostStart }),
     roots,
     engine,

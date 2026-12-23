@@ -110,6 +110,7 @@ describe('Host: read tools never create a store (WR-01)', () => {
       advising_only: true,
       difference: [],
       hook_port: 'in_use',
+      hook_refusals: { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
       host: { transport: 'unix-socket', pid: 7, started_at: '2026-12-22T10:00:00.000Z', previous: null },
       outages: { count: 0, last_reason: null, last_at: null, since: null },
     };
