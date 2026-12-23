@@ -3,7 +3,7 @@ status: testing
 phase: 04-resident-guide-hook-path-and-environment-profile
 source: [04-VERIFICATION.md]
 started: 2026-12-23T14:55:20Z
-updated: 2026-12-23T14:55:20Z
+updated: 2026-12-23T15:32:43Z
 ---
 
 ## Current Test
@@ -53,7 +53,7 @@ result: [pending]
 
 ### 8. unverified-prohibition: resolve the 15 prohibitions of plans 04-24 to 04-29, all still `status: unresolved` in their frontmatter, using the table under Prohibitions.
 expected: Each is marked resolved or raised as a finding.
-why_human: Judgment-tier items (no verification tier declared). The verdicts in the table are an agent's and are not authoritative. One needs attention: init refuses only the repository it runs in, not another repository on PATH.
+why_human: Judgment-tier items (no verification tier declared). The verdicts in the table are an agent's and are not authoritative. One needs attention: init now refuses a link in any git repository, but keeps one exception (/opt/homebrew on macOS), and the fallback to the running Node's own path is not checked.
 result: [pending]
 
 ## Summary
