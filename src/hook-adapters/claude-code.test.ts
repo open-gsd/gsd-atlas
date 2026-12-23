@@ -281,8 +281,13 @@ describe('the Claude Code adapter: SessionStart and PreCompact', () => {
     for (const output of outputs) {
       assert.ok(output.length > 9_000 && output.length < 10_000, String(output.length));
       assert.match(output, /\[cut\]/);
-      assert.ok(output.isWellFormed());
+      const carried = output.startsWith('{') ? String(accepted(output)['additionalContext']) : output;
+      // Under the u flag this matches only the unpaired half of a surrogate pair.
+      assert.doesNotMatch(carried, /\p{Surrogate}/u);
     }
     assert.match(String(accepted(outputs[1] ?? '')['additionalContext']), /edits are not blocked/);
+    // A pair that would straddle the cut is left out whole.
+    const straddling = preCompactOutput(sessionVerdict(`${'x'.repeat(9_992)}\u{1F600}${'x'.repeat(100)}`));
+    assert.equal(straddling, `${'x'.repeat(9_992)} [cut]`);
   });
 });
