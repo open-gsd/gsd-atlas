@@ -25,7 +25,7 @@ export const FIXTURES_DIR = 'fixtures';
 
 /**
  * A curated recall truth file (`<fixture>.truth.json`, plan 02-13) sits next to the fixtures it describes.
- * It is data for `scripts/recall.ts`, not source to parse, so the fixture listing skips it.
+ * It lists the items expected from those fixtures; it is not source to parse, so the fixture listing skips it.
  */
 export const TRUTH_SUFFIX = '.truth.json';
 

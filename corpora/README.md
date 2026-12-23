@@ -41,12 +41,8 @@ gh api repos/<owner>/<name>/commits/<ref> --jq .sha
 node --test scripts/corpus.test.ts
 ```
 
-To confirm every pinned SHA still exists upstream (online, needs the `gh` CLI and
-authentication; not part of `npm test`):
-
-```sh
-node scripts/corpus-check.ts
-```
+To confirm that a pinned SHA still exists upstream, run the same `gh api` command
+with the SHA in place of `<ref>`.
 
 ## Warning: earlier measurements are not at these pins
 
