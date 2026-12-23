@@ -25,7 +25,11 @@ const isNodeModule = (specifier: string): boolean => NODE_MODULES.has(specifier.
 const TYPESCRIPT = ['.ts', '.mts', '.cts'];
 const EVERY = [...TYPESCRIPT, '.js', '.mjs', '.cjs', '.jsx'];
 
-const read = (content: string, file = 'src/x.ts'): Promise<Analysis> => analyser.analyse({ path: file, content, isNodeModule });
+/** The invented globals an environment has. `process` is one everywhere it runs. */
+const GLOBALS = new Set(['frobGlobal', 'FrobSignal', 'process', 'require']);
+const isGlobal = (name: string): boolean => GLOBALS.has(name);
+
+const read = (content: string, file = 'src/x.ts'): Promise<Analysis> => analyser.analyse({ path: file, content, isNodeModule, isGlobal });
 
 async function usesOf(content: string, file = 'src/x.ts'): Promise<readonly ApiUse[]> {
   const analysis = await read(content, file);
@@ -277,6 +281,142 @@ test('a name in a type position is not a use', async () => {
     ],
     TYPESCRIPT,
   );
+});
+
+const global = (name: string): readonly [string, ApiUse['form']] => [`global#${name}`, 'global'];
+const PROCESS_FROB = ['node:process#frob', 'global'] as const;
+
+test('an undeclared global the environment has is a use', async () => {
+  await check(
+    [
+      ['frobGlobal();', [global('frobGlobal')]],
+      ['export default frobGlobal;', [global('frobGlobal')]],
+      ['const mine = frobGlobal;\nrun({ frobGlobal });', [global('frobGlobal'), global('frobGlobal')]],
+      ['new FrobSignal();', [global('FrobSignal')]],
+      ['frobGlobal.make();', [global('frobGlobal'), ['global#frobGlobal.make', 'member']]],
+      ['globalThis.frobGlobal();', [global('frobGlobal')]],
+      ["global['frobGlobal']();", [global('frobGlobal')]],
+      ['globalThis.frobGlobal.make();', [global('frobGlobal'), ['global#frobGlobal.make', 'member']]],
+      ['const { frobGlobal: mine } = globalThis;', [global('frobGlobal')]],
+      ['process.frob();', [PROCESS_FROB]],
+      ['globalThis.process.frob;', [PROCESS_FROB]],
+      ['const { frob } = process;', [PROCESS_FROB]],
+      ['other();\nprocess;\nuse(globalThis);\nglobalThis.other();\nunknown.frobGlobal();', []],
+    ],
+    EVERY,
+  );
+  await check(
+    [
+      ['<FrobSignal />;', [global('FrobSignal')]],
+      ['<frobGlobal />;\n<div></div>;', []],
+      ["import * as ns from 'node:widgets';\n<ns.Gear></ns.Gear>;", [['node:widgets', 'module_import'], ['node:widgets#Gear', 'member']]],
+    ],
+    ['.jsx'],
+  );
+  const [use] = await usesOf('globalThis.frobGlobal();');
+  assert.equal(use?.expression, 'globalThis.frobGlobal');
+});
+
+test('a declared name is not the global', async () => {
+  await check(
+    [
+      ['function frobGlobal() {}\nfrobGlobal();', []],
+      ['const frobGlobal = 1;\nrun(() => frobGlobal);', []],
+      ['function f(frobGlobal) { frobGlobal(); }', []],
+      ['run(() => frobGlobal());\nvar frobGlobal;', []],
+      ['try {} catch (frobGlobal) { frobGlobal(); }', []],
+      ["import { frobGlobal } from './cogs';\nfrobGlobal();", [['./cogs#frobGlobal', 'named_import']]],
+      ['a.frobGlobal();\nthis.frobGlobal;\nconst o = { frobGlobal: 1 };\nclass A { frobGlobal() {} }', []],
+      ['frobGlobal: for (;;) { break frobGlobal; }', []],
+      ['const { frobGlobal: mine } = other;', []],
+      ['const other = 1;\nexport { other as frobGlobal };', []],
+      ["export { other as frobGlobal } from './cogs';", [['./cogs#other', 'reexport']]],
+      ['function process() {}\nprocess.frob;', []],
+      ['function f(globalThis) { globalThis.frobGlobal(); }', []],
+      ["function require() {}\nrequire('node:widgets');", []],
+      // Giving a global a value, as a stand-in for one that is missing does, is no use of it.
+      ['frobGlobal = mine;\nglobalThis.frobGlobal = mine;\nprocess.frob = mine;', [['node:process#frob', 'global']]],
+      [
+        "import process from 'node:process';\nprocess.frob;",
+        [['node:process', 'module_import'], ['node:process#frob', 'member']],
+      ],
+    ],
+    EVERY,
+  );
+  await check(
+    [
+      ['declare const frobGlobal: () => void;\nfrobGlobal();', []],
+      ['enum frobGlobal { a }\nfrobGlobal.a;', []],
+      ['let t: typeof frobGlobal;\nlet u: frobGlobal;', []],
+      ['type T = typeof process.frob;', []],
+      ['interface A { [frobGlobal]: string }', []],
+    ],
+    TYPESCRIPT,
+  );
+});
+
+test('without the lists of the environment, a name is neither a global nor a module of Node', async () => {
+  const code = 'frobGlobal();\nprocess.frob();';
+  const keys = async (input: { isNodeModule(specifier: string): boolean }): Promise<unknown> => {
+    const analysis = await analyser.analyse({ path: 'x.ts', content: code, ...input });
+    return 'uses' in analysis ? analysis.uses?.map((use) => use.key) : analysis;
+  };
+  assert.deepEqual(await keys({ isNodeModule }), ['node:process#frob']);
+  assert.deepEqual(await keys({ isNodeModule: () => false }), []);
+});
+
+test('a use inside broken code is marked', async () => {
+  const marked = async (code: string, file?: string): Promise<unknown> => {
+    const analysis = await read(code, file);
+    assert.equal('unchecked' in analysis ? analysis.unchecked : undefined, 'parse_failed', code);
+    return 'uses' in analysis ? analysis.uses?.map((use) => [use.key, use.in_error]) : undefined;
+  };
+  for (const file of ['x.ts', 'x.mjs']) {
+    // The call that is never closed stands inside an error node. What stands before it parses.
+    assert.deepEqual(
+      await marked(`${NS}ns.spin();\nfrob(ns.turn()`, file),
+      [
+        ['node:widgets', false],
+        ['node:widgets#spin', false],
+        ['node:widgets#turn', true],
+      ],
+      file,
+    );
+    // A node the parser had to make up lies within the use.
+    assert.deepEqual(await marked("require('node:widgets';", file), [['node:widgets', true]], file);
+  }
+});
+
+test('what cannot be read says why', async () => {
+  assert.deepEqual(await read(''), { uses: [] });
+  assert.deepEqual(await read(' '.repeat(2_097_152)), { uses: [] });
+  assert.deepEqual(await read(' '.repeat(2_097_153)), { unchecked: 'file_too_large' });
+
+  const hurried = createGrammarEngine({ parseTimeoutMs: 0.001 });
+  const slow = createUseAnalyser({ engine: hurried, moduleDirs: [path.join(MODULES, 'typescript')] });
+  try {
+    const content = `${NS}${'ns.spin();\n'.repeat(20_000)}`;
+    assert.deepEqual(await slow.analyse({ path: 'x.ts', content, isNodeModule }), { unchecked: 'parse_failed' });
+  } finally {
+    await slow.dispose();
+    await hurried.dispose();
+  }
+});
+
+test('files read at the same time do not affect each other', async () => {
+  const texts = Array.from({ length: 100 }, (_, at) =>
+    at % 2 === 0 ? `${NS}function f(ns) {}\nns.spin${String(at)}();` : `const ns = require('widgets');\nns.turn${String(at)}();\nfrobGlobal();`,
+  );
+  const files = (at: number): string => (at % 3 === 0 ? 'x.mjs' : 'x.ts');
+  const alone: Analysis[] = [];
+  for (const [at, text] of texts.entries()) alone.push(await read(text, files(at)));
+  const fresh = createUseAnalyser({ engine, moduleDirs: [path.join(MODULES, 'typescript'), path.join(MODULES, 'javascript')] });
+  try {
+    const together = await Promise.all(texts.map((content, at) => fresh.analyse({ path: files(at), content, isNodeModule, isGlobal })));
+    assert.deepEqual(together, alone);
+  } finally {
+    await fresh.dispose();
+  }
 });
 
 test('a use in a large file of many scopes is still found', async () => {
