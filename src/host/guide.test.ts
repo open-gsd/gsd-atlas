@@ -97,6 +97,31 @@ async function confirmIn(root: string): Promise<void> {
   assert.ok(written.ok, 'the profile is confirmed');
 }
 
+/** The Host served on a socket in a temporary directory, and a client whose directory is the repository. */
+async function socketClient(t: TestContext, world: World) {
+  const tmp = makeTempDir();
+  const paths = hostPaths({ cacheRoot: tmp.path, majorVersion: 0, platform: process.platform, tmpDir: '/tmp' });
+  const server = await serveHostSocket({
+    paths,
+    build: 'test',
+    protocol: PROTOCOL_VERSION,
+    handle: (given, origin) => world.host.handle(given, { origin, allowBuild: false }),
+    onDrain: () => {},
+  });
+  t.after(async () => {
+    await server.close();
+    if (path.dirname(paths.socket) !== paths.dir) fs.rmSync(path.dirname(paths.socket), { recursive: true, force: true });
+    tmp.cleanup();
+  });
+  return createSocketHostClient({
+    paths,
+    origin: 'mcp',
+    build: 'test',
+    cwd: world.repo.dir,
+    launch: () => Promise.reject(new Error('the host is already serving')),
+  });
+}
+
 // ---------------------------------------------------------------------------------------------
 // tell
 
@@ -166,27 +191,7 @@ test('the session ledger is kept under the state directory', async (t) => {
 test('tell over the socket gives the same verdict', async (t) => {
   const { world } = await guideWorld(t);
   const dir = world.repo.dir;
-  const tmp = makeTempDir();
-  const paths = hostPaths({ cacheRoot: tmp.path, majorVersion: 0, platform: process.platform, tmpDir: '/tmp' });
-  const server = await serveHostSocket({
-    paths,
-    build: 'test',
-    protocol: PROTOCOL_VERSION,
-    handle: (given, origin) => world.host.handle(given, { origin, allowBuild: false }),
-    onDrain: () => {},
-  });
-  t.after(async () => {
-    await server.close();
-    if (path.dirname(paths.socket) !== paths.dir) fs.rmSync(path.dirname(paths.socket), { recursive: true, force: true });
-    tmp.cleanup();
-  });
-  const client = createSocketHostClient({
-    paths,
-    origin: 'mcp',
-    build: 'test',
-    cwd: dir,
-    launch: () => Promise.reject(new Error('the host is already serving')),
-  });
+  const client = await socketClient(t, world);
 
   const overSocket = await client.handle({ protocol: PROTOCOL_VERSION, kind: 'tell', args: beforeEdit('event-socket', dir) });
   assert.equal(verdictOf(overSocket).profile.status, 'unconfirmed');
@@ -195,4 +200,161 @@ test('tell over the socket gives the same verdict', async (t) => {
   assert.equal(JSON.stringify(overSocket), JSON.stringify(direct));
   const fresh = await send(world, 'tell', beforeEdit('event-direct', dir));
   assert.equal(JSON.stringify(overSocket), JSON.stringify(fresh));
+});
+
+// ---------------------------------------------------------------------------------------------
+// ask
+
+interface AnswerData {
+  readonly rules: readonly unknown[];
+  readonly result: unknown;
+  readonly profile: { readonly status: string };
+}
+
+/** A world whose toy repository is indexed, so the code tools have facts. */
+async function indexed(t: TestContext): Promise<GuideWorld> {
+  const made = await guideWorld(t);
+  assert.equal((await made.world.ask('build', { repo: made.world.repo.dir })).ok, true);
+  return made;
+}
+
+const askIn = (world: World, args: Record<string, unknown>): Promise<Envelope> => send(world, 'ask', { worktree: world.repo.dir, ...args });
+
+const answerOf = (reply: Envelope): AnswerData => {
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  assert.equal(reply.schema, 'gsd-atlas.answer/1');
+  return reply.data as AnswerData;
+};
+
+/** The reply with its per-response nonce and ids removed, so two answers to one question compare equal. */
+function comparable(reply: Envelope): unknown {
+  const text = JSON.stringify({ citations: reply.citations, watermark: reply.watermark, untrusted_text: reply.untrusted_text });
+  return JSON.parse(reply.untrusted_text === undefined ? text : text.replaceAll(reply.untrusted_text.nonce, 'NONCE'));
+}
+
+test('ask how answers with the Query context of the named symbol', async (t) => {
+  const { world } = await indexed(t);
+
+  const reply = await askIn(world, { intent: 'how', symbols: ['boot'] });
+  const context = await world.ask('code_context', { name: 'boot', repo: world.repo.dir });
+  const answer = answerOf(reply);
+  assert.deepEqual(answer.result, context.data);
+  assert.deepEqual(answer.rules, []);
+  assert.equal(answer.profile.status, 'unconfirmed');
+  assert.equal(reply.tier, 'grammar');
+  assert.equal(typeof reply.untrusted_text?.nonce, 'string');
+  assert.equal((reply.citations?.length ?? 0) > 0, true);
+  assert.deepEqual(comparable(reply), comparable(context));
+});
+
+test('ask how cuts to the budget and pages with the cursor', async (t) => {
+  const { world } = await indexed(t);
+
+  const first = await askIn(world, { intent: 'how', symbols: ['boot'], budget_tokens: 50 });
+  answerOf(first);
+  assert.equal(first.truncated, true);
+  assert.equal(typeof first.more, 'string');
+
+  const next = await askIn(world, { intent: 'how', symbols: ['boot'], budget_tokens: 50, cursor: first.more });
+  answerOf(next);
+  assert.notDeepEqual(next.citations?.map((citation) => citation.debug), first.citations?.map((citation) => citation.debug));
+});
+
+test('ask how finds near matches when no definition has the name', async (t) => {
+  const { world } = await indexed(t);
+
+  const reply = await askIn(world, { intent: 'how', symbols: ['Wid'] });
+  assert.match(JSON.stringify(answerOf(reply).result), /"name":"Widget"/);
+});
+
+test('ask answers several symbols with ids that stay apart under one nonce', async (t) => {
+  const { world } = await indexed(t);
+
+  const reply = await askIn(world, { intent: 'how', symbols: ['boot', 'helper'] });
+  const result = answerOf(reply).result as { symbols: readonly unknown[] };
+  assert.equal(result.symbols.length, 2);
+  const ids = (reply.citations ?? []).map((citation) => citation.id);
+  assert.equal(new Set(ids).size, ids.length);
+  const entries = reply.untrusted_text?.entries ?? [];
+  assert.equal(new Set(entries.map((entry) => entry.ref)).size, entries.length);
+  const nonce = reply.untrusted_text?.nonce as string;
+  for (const entry of entries) assert.equal(entry.text.startsWith(`BEGIN-UNTRUSTED-${nonce}\n`), true);
+  for (const citation of reply.citations ?? []) assert.equal(entries.some((entry) => entry.ref === citation.text_ref), true);
+  // Every id a result names is one of the citations.
+  for (const [, id] of JSON.stringify(result).matchAll(/"citation":"([^"]+)"/g)) assert.equal(ids.includes(id as string), true, id);
+});
+
+test('ask impact answers with the Query impact of the named symbol', async (t) => {
+  const { world } = await indexed(t);
+
+  const reply = await askIn(world, { intent: 'impact', symbols: ['boot'] });
+  const impact = await world.ask('code_impact', { name: 'boot', repo: world.repo.dir });
+  assert.deepEqual(answerOf(reply).result, impact.data);
+  assert.deepEqual(comparable(reply), comparable(impact));
+});
+
+test('ask with no symbol says to name one', async (t) => {
+  const { world } = await indexed(t);
+
+  for (const intent of ['how', 'impact']) {
+    const reply = await askIn(world, { intent, paths: ['a.toy'] });
+    assert.equal(answerOf(reply).result, null);
+    assert.deepEqual(reply.degraded, ['no_rules']);
+    assert.equal(reply.tier, 'none');
+    assert.equal(reply.hints?.length, 1);
+  }
+});
+
+test('ask passes a refusal of the code tools on and refuses what is not a question', async (t) => {
+  const { world } = await guideWorld(t);
+
+  const unindexed = await askIn(world, { intent: 'how', symbols: ['boot'] });
+  assert.equal(unindexed.ok, false);
+  assert.equal(unindexed.data, null);
+  assert.deepEqual(
+    unindexed.diagnostics.map((entry) => entry.code),
+    ['not_indexed'],
+  );
+  const invalid = await askIn(world, { intent: 'nothing' });
+  assert.deepEqual(
+    invalid.diagnostics.map((entry) => entry.code),
+    ['bad_request'],
+  );
+});
+
+/** Each file's bytes, for the files that hold facts and verdicts; the shared-memory index beside them is SQLite's own. */
+function bytesOf(files: readonly string[]): ReadonlyArray<readonly [string, string]> {
+  return files.filter((file) => fs.existsSync(file)).map((file) => [file, fs.readFileSync(file).toString('base64')] as const);
+}
+
+test('ask leaves the store and the ledger untouched', async (t) => {
+  const { world, stateDir } = await indexed(t);
+  const store = path.join(world.repo.dir, '.git', 'gsd-atlas', 'facts.db');
+  const ledger = path.join(stateDir, 'guide', 'ledger.db');
+  const files = [store, `${store}-wal`, ledger, `${ledger}-wal`];
+  await send(world, 'tell', beforeEdit('event-1', world.repo.dir));
+  answerOf(await askIn(world, { intent: 'how', symbols: ['boot'] }));
+  const before = bytesOf(files);
+  assert.equal(before.some(([file]) => file === store), true, 'the store is where the test looks for it');
+  assert.equal(before.some(([file]) => file === ledger), true, 'the ledger is where the test looks for it');
+
+  const session = sessionIn(world.repo.dir);
+  for (const args of [
+    { intent: 'how', symbols: ['boot'], session },
+    { intent: 'impact', symbols: ['boot'], session },
+    { intent: 'how', symbols: ['boot', 'helper'], session },
+    { intent: 'how', symbols: ['Wid'], session },
+    { intent: 'history', question: 'why', session },
+  ]) {
+    answerOf(await askIn(world, args));
+  }
+  assert.deepEqual(bytesOf(files), before);
+});
+
+test('ask over the socket needs no worktree of its own', async (t) => {
+  const { world } = await indexed(t);
+  const client = await socketClient(t, world);
+
+  const reply = await client.handle({ protocol: PROTOCOL_VERSION, kind: 'ask', args: { intent: 'how', symbols: ['boot'] } });
+  assert.match(JSON.stringify(answerOf(reply).result), /"name":"boot"/);
 });
