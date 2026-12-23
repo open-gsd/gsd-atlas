@@ -15,9 +15,9 @@ x-atlas-verdict:
     - "src/host/types.ts: status now reports the profile, the host process and the outages (04-20-SUMMARY.md)."
     - "The question whether it is enough that `status` shows no profile, host or outage lines on a repository with no index was answered: the Open GSD team was asked and answered 'Fix now', and since commit 6f4a63a `status` and `atlas_status` still answer not_indexed and carry the profile, the host and the outages beside that error (scripts/host-outage-e2e.test.ts has the case)."
     - "The question that an outage shows only after a new host has started was answered in part: the Open GSD team decided in D-20 (04-CONTEXT.md) that `status` shows the outages that wait in the log and that the last one told outlives a host restart, and plan 04-24 builds both (04-24-SUMMARY.md)."
+    - "The question whether it is enough that nobody is told of an outage until something starts a host (04-20-SUMMARY.md, 04-24-SUMMARY.md) was answered: on 2026-12-23 the Open GSD team said that this is enough for the alpha (04-UAT.md, test 6)."
   open_questions:
     - "The host reads the environment and configuration of whoever launched it, once. A later client with other values shares it (04-17-SUMMARY.md)."
-    - "Nobody is told of an outage until something starts a host. `gsd-atlas status` starts one and shows the outage, but a person has to ask. Is that enough (04-20-SUMMARY.md, 04-24-SUMMARY.md)?"
 ---
 
 The host became the core of one resident process per user that every surface asks. The proposal is to extend it rather than replace it, and the same proposal covers the small additions to tenant. This is a proposal for the Open GSD team to review.

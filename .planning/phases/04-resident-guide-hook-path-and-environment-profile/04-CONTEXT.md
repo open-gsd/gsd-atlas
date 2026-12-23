@@ -52,6 +52,8 @@ The team was shown all thirteen choices, each with a recommended pick, and the t
 - **D-18 [informational]:** Threat T-04-57 (another local account listening on the hook port while no host runs) is accepted for the alpha. See R-04-04 in 04-SECURITY.md.
 - **D-28 [informational]:** `status`, `health` and `atlas_status` show the profile, the host and the outages on a repository without an index too. The team answered "Fix now"; commit 6f4a63a did it.
 - **D-29 [informational]:** `init` registers no Node link that lies in or leads through any git repository. Homebrew is excepted, because its own folder can be a repository. The team answered "Refuse any repository"; 57d9b46 did it, with `/opt/homebrew` on macOS as the only exception. Without a link that qualifies, the path of the running Node is registered as before.
+- **D-30 [informational]:** The team resolved the 15 prohibitions of plans 04-24 to 04-29 on 2026-12-23. For "init registers no path a repository can later re-point" it accepts two exceptions for the alpha: `/opt/homebrew` on macOS, and the fallback to the path of the running Node, which `init` does not check for a repository.
+- **D-31 [informational]:** The team accepts the 13 draft records in `okf/decisions/` as proposals; they stay drafts. It is enough for the alpha that an outage is told only once something starts a host.
 
 ### Decided on the verification gaps (2026-12-23, after 04-VERIFICATION.md)
 The accepted differences (D-22 to D-25) are also `overrides` in 04-VERIFICATION.md, where the verifier reads them.
@@ -89,7 +91,7 @@ Apple's page "Extending and customizing agents" (read 2026-12-22) says extra MCP
 
 None of these is answered. Do not treat a default as the team's word.
 
-1. **Where Xcode's Claude Agent reads added MCP servers, and whether it reads skills or hooks from that folder.** Still untested in a real Xcode. The MCP part is a pending human check of Phase 4; the rest moved to a later phase (D-19).
+1. **Where Xcode's Claude Agent reads added MCP servers, and whether it reads skills or hooks from that folder.** The MCP part was confirmed in a real Xcode on 2026-12-23 (04-UAT.md, test 4). Skills and hooks are still open and moved to a later phase (D-19).
 2. **Codex inside Xcode.** No layout is on record, because the folder does not exist on the Mac that was checked. Moved to a later phase (D-19).
 
 </open_items>
