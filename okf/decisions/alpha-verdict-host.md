@@ -13,10 +13,11 @@ x-atlas-verdict:
     - "src/host/guide.ts: the host answers ask, tell and the profile kinds, and serves the Claude Code hook route (04-10-SUMMARY.md)."
     - "src/tenant/create.ts: src/tenant/ was touched too, for the freshness check of the Guide, the command gate of each maintain request and the status port (04-10-SUMMARY.md, 04-17-SUMMARY.md, 04-20-SUMMARY.md). PRD section 11 lists it with host."
     - "src/host/types.ts: status now reports the profile, the host process and the outages (04-20-SUMMARY.md)."
+    - "The question whether it is enough that `status` shows no profile, host or outage lines on a repository with no index was answered: the Open GSD team was asked and answered 'Fix now', and since commit 6f4a63a `status` and `atlas_status` still answer not_indexed and carry the profile, the host and the outages beside that error (scripts/host-outage-e2e.test.ts has the case)."
+    - "The question that an outage shows only after a new host has started was answered in part: the Open GSD team decided in D-20 (04-CONTEXT.md) that `status` shows the outages that wait in the log and that the last one told outlives a host restart, and plan 04-24 builds both (04-24-SUMMARY.md)."
   open_questions:
     - "The host reads the environment and configuration of whoever launched it, once. A later client with other values shares it (04-17-SUMMARY.md)."
-    - "On a repository with no index, `status` answers not_indexed and shows no profile, host or outage lines. Is that enough (04-20-SUMMARY.md)?"
-    - "An outage shows only after a new host has started (04-20-SUMMARY.md)."
+    - "Nobody is told of an outage until something starts a host. `gsd-atlas status` starts one and shows the outage, but a person has to ask. Is that enough (04-20-SUMMARY.md, 04-24-SUMMARY.md)?"
 ---
 
 The host became the core of one resident process per user that every surface asks. The proposal is to extend it rather than replace it, and the same proposal covers the small additions to tenant. This is a proposal for the Open GSD team to review.

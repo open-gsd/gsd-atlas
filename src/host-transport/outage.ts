@@ -3,7 +3,10 @@
  * not be reached, written by whichever process saw it and taken by the next host that answers a session. What is taken
  * reaches an agent's context, so a line is read strictly: a closed set of reasons, ISO times and a short surface name.
  *
- * Writing and taking never throw: an outage that can not be recorded must not become a second failure.
+ * Beside the log, `last-outage.json` keeps the last outage a session was told of, as one line of the same form, so that
+ * it outlives the host that told it.
+ *
+ * Nothing here throws: an outage that can not be recorded must not become a second failure.
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -26,6 +29,8 @@ export interface Outage {
 
 export type OutageLog = Pick<HostPaths, 'dir' | 'outageLog'>;
 
+/** The file in the host directory with the last outage told. A file of its own: older hosts refuse an unknown record key. */
+const LAST_TOLD_FILE = 'last-outage.json';
 /** The most lines kept: the oldest go. */
 const MAX_LINES = 100;
 /** The longest line read. A longer one is not one Atlas wrote. */
@@ -72,6 +77,9 @@ function tailLines(file: string): string[] {
   }
 }
 
+/** One outage as a file holds it. */
+const lineOf = ({ at, surface, reason, since }: Outage): string => `${JSON.stringify({ at, surface, reason, ...(since === undefined ? {} : { since }) })}\n`;
+
 const beside = (file: string): string => path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
 
 /** Drop the oldest lines of a log that has grown past the cap. A line another process appends meanwhile may be lost. */
@@ -91,8 +99,7 @@ function trim(file: string): void {
 export function appendOutage(paths: OutageLog, outage: Omit<Outage, 'at'> & { readonly at?: string }): void {
   try {
     ensurePrivateDir(paths.dir);
-    const { at = new Date().toISOString(), surface, reason, since } = outage;
-    const line = `${JSON.stringify({ at, surface, reason, ...(since === undefined ? {} : { since }) })}\n`;
+    const line = lineOf({ ...outage, at: outage.at ?? new Date().toISOString() });
     const fd = fs.openSync(paths.outageLog, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | NO_FOLLOW, 0o600);
     try {
       fs.writeSync(fd, line);
@@ -105,6 +112,48 @@ export function appendOutage(paths: OutageLog, outage: Omit<Outage, 'at'> & { re
   }
 }
 
+/** What `file` holds that can be told: the outages among its last lines, oldest first. It throws when it can not be read. */
+function outagesIn(file: string): Outage[] {
+  return tailLines(file)
+    .slice(-MAX_LINES)
+    .flatMap((line) => parseLine(line) ?? []);
+}
+
+/** The outages no session has been told of yet, oldest first. The log is read where it is, so asking takes nothing. */
+export function pendingOutages(paths: OutageLog): Outage[] {
+  if (!isOwnDirectory(paths.dir)) return [];
+  try {
+    return outagesIn(paths.outageLog);
+  } catch {
+    return [];
+  }
+}
+
+/** Keep `outage` as the last one a session was told of. A reader sees it whole, or the one before it. */
+export function keepLastTold(paths: OutageLog, outage: Outage): void {
+  const file = path.join(paths.dir, LAST_TOLD_FILE);
+  const temp = beside(file);
+  try {
+    ensurePrivateDir(paths.dir);
+    fs.writeFileSync(temp, lineOf(outage), { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, file);
+  } catch {
+    // Not kept: the next host knows of no earlier outage.
+  } finally {
+    discard(temp);
+  }
+}
+
+/** The last outage a session was told of, or undefined when none is kept that can be trusted. */
+export function lastToldOutage(paths: OutageLog): Outage | undefined {
+  if (!isOwnDirectory(paths.dir)) return undefined;
+  try {
+    return outagesIn(path.join(paths.dir, LAST_TOLD_FILE)).at(-1);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Read and clear the log, oldest first. Only the host takes it. */
 export function takeOutages(paths: OutageLog): Outage[] {
   if (!isOwnDirectory(paths.dir)) return [];
@@ -112,9 +161,7 @@ export function takeOutages(paths: OutageLog): Outage[] {
   try {
     // Renamed first: an outage appended from here on starts a new log.
     fs.renameSync(paths.outageLog, taken);
-    return tailLines(taken)
-      .slice(-MAX_LINES)
-      .flatMap((line) => parseLine(line) ?? []);
+    return outagesIn(taken);
   } catch {
     return [];
   } finally {

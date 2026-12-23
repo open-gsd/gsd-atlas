@@ -354,7 +354,7 @@ const GUIDE: GuideStatus = {
   hook_port: 'listening',
   hook_refusals: { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
   host: { transport: 'unix-socket', pid: 42, started_at: '2026-12-22T12:00:00.000Z', previous: null },
-  outages: { count: 0, last_reason: null, last_at: null, since: null },
+  outages: { count: 0, last_reason: null, last_at: null, since: null, pending: { count: 0, last_reason: null, last_at: null, since: null } },
 };
 
 /** The healthy ports, on a resident host. */
@@ -420,12 +420,35 @@ describe('status: the resident host part', () => {
     const after = guideLines({
       ...GUIDE,
       host: { ...GUIDE.host, previous: { started_at: '2026-12-22T09:00:00.000Z', exit: 'none_recorded' } },
-      outages: { count: 2, last_reason: 'host_died', last_at: '2026-12-22T12:00:00.000Z', since: '2026-12-22T09:00:00.000Z' },
+      outages: { ...GUIDE.outages, count: 2, last_reason: 'host_died', last_at: '2026-12-22T12:00:00.000Z', since: '2026-12-22T09:00:00.000Z' },
     });
     assert.match(after[1] ?? '', /the host before it, started 2026-12-22T09:00:00\.000Z, recorded no exit$/);
     assert.equal(after[2], 'outages told to a session by this host: 2, last host_died at 2026-12-22T12:00:00.000Z, no host from 2026-12-22T09:00:00.000Z');
     const stopped = { started_at: '2026-12-22T09:00:00.000Z', exit: { at: '2026-12-22T10:00:00.000Z', reason: 'drain' } };
     assert.match(guideLines({ ...GUIDE, host: { ...GUIDE.host, previous: stopped } })[1] ?? '', /the host before it ended \(drain\) at 2026-12-22T10:00:00\.000Z$/);
+  });
+
+  it('names the outages no session has been told of yet, last, and only while some wait', async (t) => {
+    const h = await world(t);
+    const last_at = '2026-12-22T12:00:00.000Z';
+    const pending = { count: 2, last_reason: 'timeout', last_at, since: null };
+    const lines = guideLines(await guideOf(h, resident(h, { outages: { ...GUIDE.outages, pending } })));
+    assert.deepEqual(lines, [...guideLines(GUIDE), `outages no session has been told of yet: 2, last timeout at ${last_at}`]);
+    const since = '2026-12-22T09:00:00.000Z';
+    assert.equal(
+      guideLines({ ...GUIDE, outages: { ...GUIDE.outages, pending: { ...pending, since } } }).at(-1),
+      `outages no session has been told of yet: 2, last timeout at ${last_at}, no host from ${since}`,
+    );
+  });
+
+  it('names the last outage told when this host has told none', () => {
+    const last_at = '2026-12-22T12:00:00.000Z';
+    const since = '2026-12-22T09:00:00.000Z';
+    const none = 'outages: none told to a session by this host';
+    const outages = { ...GUIDE.outages, last_reason: 'host_died', last_at };
+    assert.equal(guideLines({ ...GUIDE, outages }).at(-1), `${none}; the last one told was host_died at ${last_at}`);
+    assert.equal(guideLines({ ...GUIDE, outages: { ...outages, since } }).at(-1), `${none}; the last one told was host_died at ${last_at}, no host from ${since}`);
+    assert.equal(guideLines(GUIDE).at(-1), none);
   });
 
   it('carries no guide part on a host that is not resident, or whose port throws', async (t) => {

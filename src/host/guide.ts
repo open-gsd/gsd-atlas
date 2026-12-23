@@ -12,8 +12,8 @@ import { DEGRADED_CODES, okEnvelope } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
 import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
 import type { AskBackend, AskRequest, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
-import { takeOutages } from '../host-transport/index.ts';
-import type { HostStart, OutageLog, OutageReason } from '../host-transport/index.ts';
+import { keepLastTold, lastToldOutage, pendingOutages, takeOutages } from '../host-transport/index.ts';
+import type { HostStart, Outage, OutageLog, OutageReason } from '../host-transport/index.ts';
 import { buildRequest, cleanField, errorEnvelope, weakestTier } from '../query/index.ts';
 import type { GuideStatus } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
@@ -54,14 +54,36 @@ export interface ComposeGuideOptions {
   readonly outageLog?: OutageLog | undefined;
 }
 
-/** The outages a Host has taken in its life, for `status`. */
-export interface OutageCounts {
+/** A number of outages and the last of them. */
+export interface OutageSummary {
   readonly count: number;
   readonly last_reason: OutageReason | null;
   readonly last_at: string | null;
   /** The start of the latest window in which no host was running. */
   readonly since: string | null;
 }
+
+/**
+ * The outages for `status`: `count` of those this Host has taken in its life, the last one told, by this Host or one
+ * before it, and `pending`, the ones that wait in the log.
+ */
+export interface OutageCounts extends OutageSummary {
+  readonly pending: OutageSummary;
+}
+
+/**
+ * What outages, oldest first, add up to after `before`, and `down`, the latest of them that names a window. A line with
+ * a window is a host's word about its predecessor; a client may have logged a failure after it, so the window is not
+ * only read from the last.
+ */
+function addUp(before: OutageSummary, outages: readonly Outage[]): { readonly sum: OutageSummary; readonly down: Outage | undefined } {
+  const last = outages.at(-1);
+  if (last === undefined) return { sum: before, down: undefined };
+  const down = outages.findLast((each) => each.since !== undefined);
+  return { sum: { count: before.count + outages.length, last_reason: last.reason, last_at: last.at, since: down?.since ?? before.since }, down };
+}
+
+const NO_OUTAGES: OutageSummary = { count: 0, last_reason: null, last_at: null, since: null };
 
 export interface HostGuide {
   ask(request: Request, context: RequestContext): Promise<Envelope>;
@@ -79,7 +101,7 @@ export interface StatusGuideFacts {
   readonly outages: OutageCounts;
 }
 
-/** What `status` shows of the resident host for one worktree: its profile, this process, the one before it and the outages taken. */
+/** What `status` shows of the resident host for one worktree: its profile, this process, the one before it and the outages. */
 export async function statusGuide(
   repo: Pick<Resolved, 'tree' | 'worktree'>,
   { start: { record, previous }, transport, hookPort, hookRefusals, outages }: StatusGuideFacts,
@@ -304,19 +326,18 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
   const { stateDir, clock, outageLog: log } = options;
   let opening: Promise<Ledger> | undefined;
   let closed = false;
-  let outages: OutageCounts = { count: 0, last_reason: null, last_at: null, since: null };
+  // The last outage a host before this one told a session about is still the last one told; `count` is this Host's own.
+  const kept = log === undefined ? undefined : lastToldOutage(log);
+  let told: OutageSummary = { ...addUp(NO_OUTAGES, kept === undefined ? [] : [kept]).sum, count: 0 };
 
-  /**
-   * The Guide's outage port: takes the log, so each outage is told once. A line that names a window is a host's word
-   * about its predecessor; a client may have logged a failure after it, so the window is not only read from the last.
-   * It never throws, as `takeOutages` does not.
-   */
+  /** The Guide's outage port: takes the log, so each outage is told once. It never throws, as `takeOutages` does not. */
   function outageNote(log: OutageLog): string | undefined {
     const taken = takeOutages(log);
     const last = taken.at(-1);
     if (last === undefined) return undefined;
-    const down = taken.findLast((each) => each.since !== undefined);
-    outages = { count: outages.count + taken.length, last_reason: last.reason, last_at: last.at, since: down?.since ?? outages.since };
+    const { sum, down } = addUp(told, taken);
+    told = sum;
+    keepLastTold(log, { at: last.at, surface: last.surface, reason: last.reason, ...(sum.since === null ? {} : { since: sum.since }) });
     const times = `${String(taken.length)} ${taken.length === 1 ? 'time' : 'times'}`;
     const note = `Atlas was unreachable ${times} (last: ${last.reason}, ${last.at})`;
     return down === undefined ? note : `${note}; it was not running from ${String(down.since)} to ${down.at}, and edits then were not checked`;
@@ -380,7 +401,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       return guideFor(ledger, repo, await profileOf(repo), backends).ask({ ...parsed.data, worktree: repo.worktree });
     },
 
-    outageCounts: () => outages,
+    // The log is read each time, so what waits in it is what no session has been told of at this moment.
+    outageCounts: () => ({ ...told, pending: addUp(NO_OUTAGES, log === undefined ? [] : pendingOutages(log)).sum }),
 
     async close() {
       closed = true;

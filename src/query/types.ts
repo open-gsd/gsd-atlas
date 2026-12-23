@@ -131,13 +131,19 @@ export interface GuideStatus {
       readonly exit: { readonly at: string; readonly reason: string } | 'none_recorded';
     } | null;
   };
-  /** The outages this host has told a session about. `since` starts the latest window in which no host ran. */
-  readonly outages: {
-    readonly count: number;
-    readonly last_reason: string | null;
-    readonly last_at: string | null;
-    readonly since: string | null;
-  };
+  /**
+   * The outages. `count` is how many this host told a session about, and the other three describe the last outage told,
+   * by this host or one before it; `pending` is what no session has been told of yet.
+   */
+  readonly outages: GuideOutages & { readonly pending: GuideOutages };
+}
+
+/** A number of outages and the last of them. `since` starts the latest window in which no host ran. */
+export interface GuideOutages {
+  readonly count: number;
+  readonly last_reason: string | null;
+  readonly last_at: string | null;
+  readonly since: string | null;
 }
 
 /**
