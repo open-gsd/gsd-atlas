@@ -10,8 +10,8 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 
-import { TOOLS, buildRequest } from '../host-client/index.ts';
-import type { HostClient } from '../host-client/index.ts';
+import { GUIDE_TOOLS, TOOLS, buildGuideRequest, buildRequest } from '../host-client/index.ts';
+import type { HostClient, Request } from '../host-client/index.ts';
 
 export interface McpShimOptions {
   /** The package version, reported as the server's version. */
@@ -45,23 +45,30 @@ function asRecord(value: unknown): Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Readonly<Record<string, unknown>>) : {};
 }
 
+/** Every tool the server registers, each with the builder the CLI uses for the same request. */
+const REGISTERED = [
+  ...TOOLS.map((tool) => ({ ...tool, request: (input: Readonly<Record<string, unknown>>): Request => buildRequest(tool.name, input) })),
+  ...GUIDE_TOOLS.map((tool) => ({ ...tool, request: (input: Readonly<Record<string, unknown>>): Request => buildGuideRequest(tool.name, input) })),
+];
+
 export function buildMcpServer(client: HostClient, options: McpShimOptions): McpServer {
   const server = new McpServer(
     { name: 'gsd-atlas', version: options.version },
     { capabilities: { tools: {} }, instructions: options.instructions ?? SERVER_INSTRUCTIONS },
   );
-  for (const tool of TOOLS) {
+  for (const tool of REGISTERED) {
     server.registerTool(
       tool.name,
       {
         title: tool.title,
         description: tool.description,
         inputSchema: tool.inputSchema,
-        annotations: { readOnlyHint: tool.readOnlyHint },
+        // A tool that records something only adds to the ledger, and says so: without the hint a host assumes it destroys.
+        annotations: tool.readOnlyHint ? { readOnlyHint: true } : { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       },
       async (args: unknown): Promise<CallToolResult> => {
         try {
-          const envelope = await client.handle(buildRequest(tool.name, asRecord(args)));
+          const envelope = await client.handle(tool.request(asRecord(args)));
           return { content: [{ type: 'text', text: JSON.stringify(envelope) }], isError: !envelope.ok };
         } catch (error) {
           try {

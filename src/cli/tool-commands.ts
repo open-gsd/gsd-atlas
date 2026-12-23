@@ -11,8 +11,8 @@
  */
 import path from 'node:path';
 
-import { ANSWER_ID_PATTERN, PROTOCOL_VERSION, RATING_FEATURES, RATING_VALUES, TOOLS, buildRequest } from '../host-client/index.ts';
-import type { Request, ToolName } from '../host-client/index.ts';
+import { ANSWER_ID_PATTERN, GUIDE_TOOLS, PROTOCOL_VERSION, RATING_FEATURES, RATING_VALUES, TOOLS, buildGuideRequest, buildRequest } from '../host-client/index.ts';
+import type { GuideToolName, Request, ToolName } from '../host-client/index.ts';
 
 /**
  * Every flag the CLI knows, once. A command lists the names it uses, so "does this command accept this flag" is a
@@ -27,7 +27,11 @@ export const FLAGS = {
   limit: { type: 'string' },
   kind: { type: 'string' },
   mode: { type: 'string' },
-  path: { type: 'string' },
+  // Repeatable for `ask`; every other command takes the last one given.
+  path: { type: 'string', multiple: true },
+  question: { type: 'string' },
+  symbol: { type: 'string', multiple: true },
+  cursor: { type: 'string' },
   at: { type: 'string' },
   depth: { type: 'string' },
   full: { type: 'boolean' },
@@ -85,8 +89,9 @@ const DEFAULT_SINCE = '7d';
 /**
  * How a command takes its positional arguments. `tool name` is `history`'s pair: the code tool, then the symbol. `value` is
  * `rate`'s up, meh or down. `handle` is `explain`'s one argument: a fact handle, or an answer id (told apart by its shape).
+ * `intent` is what `ask` asks about.
  */
-export type Positional = 'name' | 'task' | 'tool name' | 'value' | 'handle' | 'none';
+export type Positional = 'name' | 'task' | 'tool name' | 'value' | 'handle' | 'intent' | 'none';
 
 /**
  * The data types and modes of `bug` (SKL-04), as the Host reads them. Kept here because an adapter imports nothing but the
@@ -98,11 +103,14 @@ export const BUG_MODES = ['hashed', 'redacted', 'raw'] as const;
 /** The code tools `history` can answer as of a commit (the Host's `HISTORY_TOOLS`, kept here because an adapter imports only the host-client seam). */
 export const HISTORY_TOOLS = ['find', 'refs', 'context', 'impact'] as const;
 
+/** The intents `ask` takes: one for each question tool of the Guide. */
+const ASK_INTENTS: readonly string[] = GUIDE_TOOLS.flatMap((tool) => (tool.intent === 'tell' ? [] : [tool.intent]));
+
 export interface Command {
   /** What the user types; `lang list` and `lang test` have two words. */
   readonly name: string;
-  /** `tool`: an MCP tool's twin. `index`: a Host request with no MCP tool. `history`: a code tool as of a commit. `lang`, `init`, `allow` and `diagnostics` have their own handlers. */
-  readonly kind: 'tool' | 'index' | 'history' | 'lang' | 'init' | 'allow' | 'diagnostics' | 'bug';
+  /** `tool`: an MCP tool's twin. `guide`: a Guide tool's twin. `index`: a Host request with no MCP tool. `history`: a code tool as of a commit. `lang`, `init`, `allow` and `diagnostics` have their own handlers. */
+  readonly kind: 'tool' | 'guide' | 'index' | 'history' | 'lang' | 'init' | 'allow' | 'diagnostics' | 'bug';
   /** The MCP tool whose schema and request builder this command shares. */
   readonly tool?: ToolName;
   /** The Host request kind an `index` command sends. */
@@ -171,6 +179,13 @@ export const COMMANDS: readonly Command[] = [
     positional: 'none',
     flags: [...SELECTION],
     usage: 'gsd-atlas health [--repo <dir>] [--cwd <dir>]   (index status, the atlas_status tool)',
+  },
+  {
+    name: 'ask',
+    kind: 'guide',
+    positional: 'intent',
+    flags: [...SELECTION, 'question', 'symbol', 'path', 'budget', 'cursor'],
+    usage: `gsd-atlas ask <${ASK_INTENTS.join('|')}> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--repo <dir>] [--cwd <dir>]   (ask the Guide: the atlas_<intent> tool)`,
   },
   {
     name: 'build',
@@ -278,6 +293,15 @@ export type InputResult =
 
 const refuse = (message: string): InputResult => ({ ok: false, message });
 
+/** Why a schema refused an input, on one line. */
+function invalid(error: { readonly issues: ReadonlyArray<{ readonly path: readonly PropertyKey[]; readonly message: string }> }): string {
+  const issues = error.issues.map((issue) => {
+    const where = issue.path.length === 0 ? 'arguments' : issue.path.map(String).join('.');
+    return `${where}: ${issue.message}`;
+  });
+  return `invalid arguments: ${issues.join('; ')}`;
+}
+
 /** A whole number from a flag value, or a message naming the flag. */
 function whole(flag: string, text: string): number | string {
   const value = Number(text);
@@ -357,6 +381,12 @@ export function inputFromFlags(
     } else {
       input['scope'] = 'answer';
     }
+  } else if (command.positional === 'intent') {
+    const [intent, ...extra] = positionals;
+    if (intent === undefined || extra.length > 0 || !ASK_INTENTS.includes(intent)) {
+      return refuse(`${command.name} needs exactly one intent (${ASK_INTENTS.join(', ')})`);
+    }
+    input['intent'] = intent;
   } else if (command.positional === 'none' && positionals.length > 0) {
     return refuse(`${command.name} takes no arguments`);
   }
@@ -378,9 +408,16 @@ export function inputFromFlags(
     input[field] = value;
   }
 
-  for (const flag of ['more', 'kind', 'mode', 'path'] as const) {
+  for (const flag of ['more', 'kind', 'mode', 'question', 'cursor'] as const) {
     const text = stringOf(values[flag]);
     if (text !== undefined) input[flag] = text;
+  }
+  const paths = Array.isArray(values.path) ? values.path : [];
+  if (command.kind === 'guide') {
+    if (paths.length > 0) input['paths'] = [...paths];
+    if (Array.isArray(values.symbol)) input['symbols'] = [...values.symbol];
+  } else if (paths.length > 0) {
+    input['path'] = paths.at(-1);
   }
   if (Array.isArray(values.fresh)) input['fresh'] = [...values.fresh];
 
@@ -391,6 +428,7 @@ export function inputFromFlags(
   }
 
   if (command.kind === 'tool') return validateTool(command, input);
+  if (command.kind === 'guide') return validateGuide(input);
   if (command.kind === 'history') return validateHistory(command, input);
   return { ok: true, input };
 }
@@ -405,11 +443,7 @@ function validateHistory(command: Command, input: Record<string, unknown>): Inpu
   const { tool: _tool, at: _at, path: _path, ...toolInput } = input;
   const checked = definition.inputSchema.safeParse(toolInput);
   if (checked.success) return { ok: true, input };
-  const issues = checked.error.issues.map((issue) => {
-    const where = issue.path.length === 0 ? 'arguments' : issue.path.map(String).join('.');
-    return `${where}: ${issue.message}`;
-  });
-  return refuse(`invalid arguments: ${issues.join('; ')}`);
+  return refuse(invalid(checked.error));
 }
 
 /** Check a tool command's input against the schema the MCP server publishes for the same tool. */
@@ -420,16 +454,30 @@ function validateTool(command: Command, input: Record<string, unknown>): InputRe
   const { cwd: _cwd, ...withoutCwd } = input;
   const checked = definition.inputSchema.safeParse(command.tool === 'atlas_status' ? withoutCwd : input);
   if (checked.success) return { ok: true, input };
-  const issues = checked.error.issues.map((issue) => {
-    const where = issue.path.length === 0 ? 'arguments' : issue.path.map(String).join('.');
-    return `${where}: ${issue.message}`;
-  });
-  return refuse(`invalid arguments: ${issues.join('; ')}`);
+  return refuse(invalid(checked.error));
 }
 
-/** The Request a command sends for `input`. A tool command uses the builder the MCP adapter uses. */
+/**
+ * The input of a Guide tool, from `ask`'s: the directory `--repo` or `--cwd` named becomes the worktree, and the rest is
+ * checked against the schema the MCP server publishes for the same tool.
+ */
+function validateGuide(input: Record<string, unknown>): InputResult {
+  const { repo, cwd, intent, ...given } = input;
+  const worktree = repo ?? cwd;
+  const asked = { ...given, ...(worktree === undefined ? {} : { worktree }) };
+  const definition = GUIDE_TOOLS.find((tool) => tool.intent === intent);
+  if (definition === undefined) return refuse(`ask has no tool definition for ${String(intent)}`);
+  const checked = definition.inputSchema.safeParse(asked);
+  return checked.success ? { ok: true, input: { ...asked, intent } } : refuse(invalid(checked.error));
+}
+
+/** The Request a command sends for `input`. A tool or Guide command uses the builder the MCP adapter uses. */
 export function requestFor(command: Command, input: Record<string, unknown>): Request {
   if (command.kind === 'tool' && command.tool !== undefined) return buildRequest(command.tool, input);
+  if (command.kind === 'guide') {
+    const { intent, ...asked } = input;
+    return buildGuideRequest(`atlas_${String(intent)}` as GuideToolName, asked);
+  }
   if (command.kind === 'history') {
     // As for a tool request, the budget rides at the request level and everything else stays in `args`.
     const { budget_tokens: budget, ...args } = input;

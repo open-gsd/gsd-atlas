@@ -42,7 +42,7 @@ Options are parsed strictly: an option that is not in the table for the command 
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug` | The repository or worktree to use. |
+| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug` | The repository or worktree to use. |
 | `--cwd` | directory | the same commands | A directory inside the worktree. Used when `--repo` is not given. On the code tools, results nearer to it rank first. `health` accepts `--cwd` and ignores it. |
 
 A relative `--repo` or `--cwd` resolves against the process working directory. When neither is given, the process working directory is used. The directory must exist and be inside a git repository whose `git worktree list` has an entry that contains it (checked after resolving links); otherwise the answer is `not_a_repo`.
@@ -51,10 +51,11 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 
 | Option | Value | Commands | Default and limits |
 | --- | --- | --- | --- |
-| `--budget` | whole number of estimated tokens | `find`, `refs`, `context`, `impact`, `history` | Positive. Default 2000. No response exceeds 8000 whatever is asked. |
+| `--budget` | whole number of estimated tokens | `find`, `refs`, `context`, `impact`, `history`, `ask` | Positive. Default 2000. No response exceeds 8000 whatever is asked. |
 | `--limit` | whole number | `find`, `refs`, `context`, `impact`, `history` | Positive. Default 50. A larger value is clamped to 200. |
 | `--more` | cursor text | `find`, `refs`, `context`, `impact` | The `more` value of an earlier answer, sent with the same query. At most 1024 characters. |
 | `--fresh` | repo-relative path | `find`, `refs`, `context`, `impact` | Repeatable. The paths are indexed before the answer is read; the wait is bounded by 2000 ms. |
+| `--cursor` | cursor text | `ask` | The `more` value of an earlier answer about one symbol, sent with the same question. |
 
 ### Query
 
@@ -62,7 +63,9 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | --- | --- | --- | --- |
 | `--kind` | text | `find`, `refs`, `history` | `find`: only symbols of this kind, for example `function` or `class`. `refs`: only definitions of this kind are followed. For both, the kind `adr` asks about an ADR number instead of a symbol. |
 | `--mode` | `exact`, `prefix`, `fuzzy` or `auto` | `find`, `history` | How names match. Default `auto`. `exact` reads the exact tier, `prefix` the exact and prefix tiers, `fuzzy` and `auto` all three when the name has at least 3 characters. `bug` also takes `--mode`, with other values (see [Reports and approvals](#reports-and-approvals)). |
-| `--path` | repo-relative file | `refs`, `context`, `impact`, `history` | `refs`, `context`, `impact`: the defining file, to tell same-named symbols apart. `history`: read only this file of the commit. |
+| `--path` | repo-relative file | `refs`, `context`, `impact`, `history` | `refs`, `context`, `impact`: the defining file, to tell same-named symbols apart. `history`: read only this file of the commit. `ask`: repeatable, the paths the question is about. |
+| `--question` | text | `ask` | The question in words. No back-end reads it yet. |
+| `--symbol` | symbol name | `ask` | Repeatable. The symbols asked about; at most 5 are answered. |
 | `--depth` | whole number, 0 or more | `impact`, `history` | Hops to follow outward from the symbol. Default 2, at most 5 (a larger value is reduced, with a hint). 0 follows none. |
 
 ### History
@@ -177,6 +180,18 @@ gsd-atlas explain <handle | answer id> [--repo <dir>] [--cwd <dir>]
 - Result schema: `gsd-atlas.code-explain/1`. For a handle, `data.explanation` (the extractor, tier, grammar version, file version, resolution context and cache state, overlay) and `data.tiers` (the precise tier's state and the compiler); for an answer id, `data.answer` and `data.facts[]`. The fields are in [the MCP reference](mcp.md#code_explain).
 - It reads what is already stored: it runs no resolver, starts no compiler and writes nothing but the record of its own answer.
 - Errors: `invalid_handle`, `stale_handle`, `answer_not_found`, `invalid_args`, `not_indexed`, `not_a_repo`.
+
+### gsd-atlas ask
+
+```
+gsd-atlas ask <how|impact|history|check|plan|review> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--repo <dir>] [--cwd <dir>]
+```
+
+- Asks the Guide with one intent and prints the envelope of the `atlas_<intent>` MCP tool.
+- Options: `--repo`, `--cwd`, `--question`, `--symbol`, `--path`, `--budget`, `--cursor`. `--repo` names the worktree asked about, and `--cwd` does when `--repo` is not given.
+- Takes exactly one intent. An unknown intent, none or two is a usage error (exit 1).
+- Result schema: `gsd-atlas.answer/1`. The arguments and the fields of `data` are in [the MCP reference](mcp.md#the-intent-tools).
+- Errors: `not_indexed`, `not_a_repo`, `unknown_worktree`, `bad_cursor`, `ledger_unavailable`, `host_unreachable`.
 
 ### gsd-atlas history
 

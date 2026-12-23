@@ -80,6 +80,6 @@ The entry holds absolute paths. Run `init` again from the new location, or with 
 
 ## If you want to know what the agent can now call
 
-The server offers seven tools, all read-only: `code_find`, `code_refs`, `code_context`, `code_impact`, `atlas_status`, `lang_list` and `code_explain`. See [the MCP reference](../reference/mcp.md).
+The server offers fourteen tools: `atlas_how`, `atlas_impact`, `atlas_history`, `atlas_check`, `atlas_plan`, `atlas_review`, `atlas_tell`, `code_find`, `code_refs`, `code_context`, `code_impact`, `atlas_status`, `lang_list` and `code_explain`. All are read-only except `atlas_tell`, which records the event it is told. See [the MCP reference](../reference/mcp.md).
 
 For every option and the `init` envelope, see [the CLI reference](../reference/cli.md).

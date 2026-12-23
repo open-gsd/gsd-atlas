@@ -24,7 +24,7 @@ The `typescript` module reads `.ts`, `.cts` and `.mts` files. The `javascript` m
 
 ### Commands and tools
 
-The command line has `find`, `refs`, `context`, `impact`, `explain`, `history`, `health`, `build`, `maintain`, `status`, `rate`, `init`, `allow`, `diagnostics`, `bug`, `lang list` and `lang test` ([the CLI reference](cli.md)). The MCP server offers seven tools over stdio: `code_find`, `code_refs`, `code_context`, `code_impact`, `code_explain`, `atlas_status` and `lang_list` ([the MCP reference](mcp.md)).
+The command line has `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `init`, `allow`, `diagnostics`, `bug`, `lang list` and `lang test` ([the CLI reference](cli.md)). The MCP server offers fourteen tools over stdio: `atlas_how`, `atlas_impact`, `atlas_history`, `atlas_check`, `atlas_plan`, `atlas_review`, `atlas_tell`, `code_find`, `code_refs`, `code_context`, `code_impact`, `code_explain`, `atlas_status` and `lang_list` ([the MCP reference](mcp.md)).
 
 ### Precise tier
 

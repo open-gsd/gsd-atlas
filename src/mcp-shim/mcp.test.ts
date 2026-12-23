@@ -9,7 +9,7 @@ import { describe, it } from 'node:test';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import type { JSONRPCMessage } from '@modelcontextprotocol/server';
 
-import { TOOLS, TOOL_NAMES, buildRequest } from '../host-client/index.ts';
+import { GUIDE_TOOLS, INTENT_TOOL_NAMES, TELL_TOOL_NAME, TOOLS, TOOL_NAMES, buildRequest } from '../host-client/index.ts';
 import type { Envelope, HostClient, Request } from '../host-client/index.ts';
 import { buildMcpServer } from './server.ts';
 
@@ -77,8 +77,22 @@ interface ListedTool {
   readonly name: string;
   readonly description?: string;
   readonly annotations?: { readonly readOnlyHint?: boolean };
-  readonly inputSchema?: { readonly additionalProperties?: unknown };
+  readonly inputSchema?: ObjectSchema;
 }
+
+interface ObjectSchema {
+  readonly type?: unknown;
+  readonly additionalProperties?: unknown;
+  readonly oneOf?: readonly ObjectSchema[];
+  readonly anyOf?: readonly ObjectSchema[];
+}
+
+/** Every registered name: the alpha's seven, one per intent, and tell. */
+const ALL_NAMES: readonly string[] = [...TOOL_NAMES, ...INTENT_TOOL_NAMES, TELL_TOOL_NAME];
+
+/** An object schema, or a union of them (atlas_tell's event), in which no branch takes an unknown key. */
+const isStrict = (schema: ObjectSchema | undefined): boolean =>
+  schema !== undefined && (schema.additionalProperties === false || ((schema.oneOf ?? schema.anyOf)?.every(isStrict) ?? false));
 
 interface CallResult {
   readonly content: ReadonlyArray<{ readonly type: string; readonly text: string }>;
@@ -86,18 +100,20 @@ interface CallResult {
 }
 
 describe('buildMcpServer: the default profile (D-07, QRY-06)', () => {
-  it('registers exactly the seven shared tools, each read-only with a strict schema, and nothing else', async () => {
+  it('fourteen tools, six intents plus tell plus the seven alpha tools', async () => {
     const mcp = await connect(recordingClient(CANNED));
     try {
       const listed = await mcp.request('tools/list');
       const tools = (listed.result as { tools: ListedTool[] }).tools;
-      assert.deepEqual(tools.map((tool) => tool.name).sort(), [...TOOL_NAMES].sort());
-      assert.equal(tools.length, 7);
-      assert.ok(tools.some((tool) => tool.name === 'code_explain'), 'code_explain is the seventh tool (QRY-07)');
+      assert.deepEqual(tools.map((tool) => tool.name).sort(), [...ALL_NAMES].sort());
+      assert.equal(tools.length, 14);
+      assert.equal(new Set(tools.map((tool) => tool.name)).size, 14, 'no name twice');
+      assert.ok(tools.some((tool) => tool.name === 'code_explain'), 'code_explain stays (QRY-07)');
       for (const tool of tools) {
-        assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} is read-only`);
-        assert.equal(tool.inputSchema?.additionalProperties, false, `${tool.name} refuses unknown arguments`);
-        const shared = TOOLS.find((definition) => definition.name === tool.name);
+        assert.equal(tool.annotations?.readOnlyHint, tool.name !== TELL_TOOL_NAME, `${tool.name}: only tell records anything`);
+        assert.equal(tool.inputSchema?.type, 'object', `${tool.name} takes an object`);
+        assert.ok(isStrict(tool.inputSchema), `${tool.name} refuses unknown arguments`);
+        const shared = [...TOOLS, ...GUIDE_TOOLS].find((definition) => definition.name === tool.name);
         assert.equal(tool.description, shared?.description, `${tool.name} carries the shared description`);
       }
     } finally {
@@ -243,7 +259,7 @@ describe('buildMcpServer: tool calls', () => {
       assert.doesNotMatch(failed.content[0]?.text ?? '', /secret detail|private/, 'the thrown text never reaches the agent');
       assert.equal(reported.length, 1, 'the cause goes to the operator through onError');
       const again = await send(3, 'tools/list', {});
-      assert.equal((again.result as { tools: unknown[] }).tools.length, 7);
+      assert.equal((again.result as { tools: unknown[] }).tools.length, ALL_NAMES.length);
     } finally {
       await clientSide.close();
       await server.close();
