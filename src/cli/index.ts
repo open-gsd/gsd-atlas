@@ -21,6 +21,7 @@ import { INIT_SCHEMA, runInit } from './init.ts';
 import type { IndexState, InitEnvironment } from './init.ts';
 import { AGENT_IDS } from './init-targets.ts';
 import type { AgentId } from './init-targets.ts';
+import { parseProfileEdits, runProfile, runProfileConfirm } from './profile.ts';
 import { oneLine, printEnvelope, ratedLine } from './text.ts';
 import { COMMANDS, FLAGS, inputFromFlags, requestFor, resolveCommand, unusedFlag } from './tool-commands.ts';
 import type { FlagValues } from './tool-commands.ts';
@@ -39,9 +40,11 @@ export interface CliIo {
   readonly init?: InitEnvironment;
   /** The working directory relative `--repo` and `--cwd` values are resolved against. Default: this process's. */
   readonly cwd?: string;
-  /** True when standard input and the stream the person reads are a terminal. Only `allow`, `diagnostics` and `bug` use one; absent means none. */
+  /** True when standard input and the stream the person reads are a terminal. Only `allow`, `diagnostics`, `bug` and `profile confirm` use one; absent means none. */
   readonly isTTY?: boolean;
-  /** Asks one question on the terminal and resolves to the line typed. Only `allow`, `diagnostics` and `bug` ask. */
+  /** True when standard output is a terminal. Only `profile confirm` also needs that; absent means it is not. */
+  readonly stdoutIsTTY?: boolean;
+  /** Asks one question on the terminal and resolves to the line typed. Only `allow`, `diagnostics`, `bug` and `profile confirm` ask. */
   readonly prompt?: (question: string) => Promise<string>;
 }
 
@@ -53,7 +56,7 @@ const USAGE = [
   'History flags (history): --at <revision> (required)  --path <file> (one file of that commit)  --limit <n>  --budget <tokens>. History reads git objects only: it never writes to the index and never contacts a remote.',
   'Root flags (where modules are searched; each one replaces its default):',
   '       --repo-root <dir>  --user-dir <dir>  --builtin-dir <dir>  --npm-root <dir> (repeatable)',
-  'Output: one JSON envelope on stdout; reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy.',
+  'Output: one JSON envelope on stdout (profile prints a report unless --json is given); reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy.',
   '',
 ].join('\n');
 
@@ -235,6 +238,21 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         module: moduleName,
         argv: moduleName === undefined ? toApprove : undefined,
       });
+    }
+    case 'profile': {
+      if (rest.length > 0) {
+        return usageError(io, `${command.name} takes no arguments, only flags`);
+      }
+      const base = io.cwd ?? path.resolve('.');
+      const selection = {
+        repo: typeof values.repo === 'string' ? path.resolve(base, values.repo) : undefined,
+        cwd: typeof values.cwd === 'string' ? path.resolve(base, values.cwd) : undefined,
+      };
+      if (command.name === 'profile') {
+        return runProfile(io, { ...selection, json: values.json === true });
+      }
+      const parsed = parseProfileEdits(Array.isArray(values.set) ? values.set : []);
+      return parsed.ok ? runProfileConfirm(io, { ...selection, edits: parsed.edits }) : usageError(io, parsed.message);
     }
     case 'bug': {
       if (rest.length > 0) {
