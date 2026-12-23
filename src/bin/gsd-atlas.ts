@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { runCli } from '../cli/index.ts';
 import { runCliMain } from './cli-main.ts';
 import { PACKAGE_ROOT, composeCliClient, readVersion, residentHostPaths, userDirOf } from './compose.ts';
+import { stableNodePath } from './node-path.ts';
 import { installShutdownHandlers } from './shutdown.ts';
 
 const cwd = process.cwd();
@@ -26,6 +27,19 @@ const cwd = process.cwd();
  */
 const binFile = fileURLToPath(import.meta.url);
 const mcpEntry = path.join(path.dirname(binFile), `gsd-atlas-mcp${path.extname(binFile)}`);
+
+/**
+ * The Node `init` registers in the agents' settings, for the MCP server and the command hooks: a path that survives a
+ * Node upgrade where there is one (D-26). The host and the compiler worker start now, on `process.execPath`.
+ */
+const registeredNode = stableNodePath({
+  execPath: process.execPath,
+  version: process.versions.node,
+  platform: process.platform,
+  env: process.env,
+  cwd,
+  temporary: [os.tmpdir(), '/tmp', '/run/user', process.env['TMPDIR'], process.env['XDG_RUNTIME_DIR']].filter((folder) => folder !== undefined),
+});
 
 /**
  * One question to the person, on the terminal: the question and the preview go to standard error (standard output stays
@@ -68,7 +82,7 @@ process.exitCode = await runCliMain({
     cwd,
     platform: process.platform,
     env: process.env,
-    mcp: { command: process.execPath, args: [mcpEntry] },
+    mcp: { command: registeredNode, args: [mcpEntry] },
     skillsSource: path.join(PACKAGE_ROOT, 'skills'),
     claude: () => ({
       skillsDir: path.join(PACKAGE_ROOT, 'skills'),

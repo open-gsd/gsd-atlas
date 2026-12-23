@@ -1498,6 +1498,56 @@ describe('gsd-atlas init host detection and the agent filter', () => {
   });
 });
 
+describe('gsd-atlas init over entries with an older Node path', () => {
+  /** What an earlier run registered, in the folder of one Node version, and the path that replaces it. */
+  const OLDER = '/opt/cellar/24.16.0/bin/node';
+  const STABLE = '/opt/prefix/bin/node';
+
+  async function earlierRun(rig: Rig): Promise<{ readonly claude: string; readonly cursor: string; readonly codex: string }> {
+    const claude = seedClaude(rig);
+    const cursor = seed(rig, '.cursor/mcp.json', '{\n  "mcpServers": {\n    "other": {\n      "command": "o"\n    }\n  }\n}\n');
+    const codex = seed(rig, '.codex/config.toml', 'model = "o3"\n\n[mcp_servers.other]\ncommand = "o"\n');
+    assert.equal((await rig.run(['init'], { command: OLDER })).code, 0);
+    return { claude, cursor, codex };
+  }
+
+  const commandOf = (file: string): unknown => (JSON.parse(fs.readFileSync(file, 'utf8')) as { mcpServers: Record<string, { command: unknown }> }).mcpServers['gsd-atlas']?.command;
+  const times = (file: string, text: string): number => fs.readFileSync(file, 'utf8').split(text).length - 1;
+
+  it('replaces the Node path in every host\'s entry, keeps one entry of each and is unchanged the next time', async () => {
+    const rig = makeRig();
+    const files = await earlierRun(rig);
+
+    const again = await rig.run(['init'], { command: STABLE });
+
+    assert.equal(again.code, 0);
+    assert.deepEqual(again.envelope().data.hosts.map((host) => host.action), ['updated', 'updated', 'updated']);
+    assert.equal(commandOf(files.claude), STABLE);
+    assert.equal(commandOf(files.cursor), STABLE);
+    assert.equal(times(files.claude, '"gsd-atlas":'), 1);
+    assert.equal(times(files.cursor, '"gsd-atlas":'), 1);
+    assert.equal(times(files.codex, '[mcp_servers.gsd-atlas]'), 1);
+    assert.equal(times(files.codex, `command = "${STABLE}"`), 1);
+    assert.equal(times(files.codex, OLDER), 0);
+
+    const next = await rig.run(['init'], { command: STABLE });
+    assert.deepEqual(next.envelope().data.hosts.map((host) => host.action), ['unchanged', 'unchanged', 'unchanged']);
+  });
+
+  it('--remove takes out every entry that still holds the older path and keeps the others', async () => {
+    const rig = makeRig();
+    const files = await earlierRun(rig);
+
+    const removed = await rig.run(['init', '--remove'], { command: STABLE });
+
+    assert.equal(removed.code, 0);
+    assert.deepEqual(removed.envelope().data.hosts.map((host) => host.action), ['removed', 'removed', 'removed']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(files.claude, 'utf8')), ORIGINAL_CONFIG);
+    assert.deepEqual(JSON.parse(fs.readFileSync(files.cursor, 'utf8')), { mcpServers: { other: { command: 'o' } } });
+    assert.equal(fs.readFileSync(files.codex, 'utf8'), 'model = "o3"\n\n[mcp_servers.other]\ncommand = "o"\n');
+  });
+});
+
 describe('gsd-atlas init --remove', () => {
   it('writes the MCP entry and the skills where ~/.claude exists, and --remove takes out only what is Atlas\'s', async () => {
     const rig = makeRig();

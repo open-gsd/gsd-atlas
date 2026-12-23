@@ -322,7 +322,7 @@ gsd-atlas init [--agent claude|cursor|codex|xcode-claude] [--dry-run] [--remove]
 - Options: `--agent`, `--dry-run`, `--remove`, `--hook-port`, `--rotate-hook-token`. Takes no arguments. `--remove` takes neither `--hook-port` nor `--rotate-hook-token`.
 - Result schema: `gsd-atlas.init/1`. `data`: `dryRun`, `hosts[]` and `files[]`. `hosts[]` has one entry per selected agent for its MCP entry, each with `agent`, `file`, `action` and, when there is one, `reason`. `files[]` has one entry for each other file that `init` handles (Claude Code's hooks, hook port and skills, and Codex's skills), with `agent`, `file`, `action`, `change` (what the action does) and, when there is one, `reason`.
 - Actions: `created`, `updated`, `unchanged`, `removed`, `skipped`, `refused`.
-- It edits user-scope files under the home directory and starts no program. The command it registers is the absolute path of the Node executable with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. The host files in the table below hold the MCP entry. Claude Code also gets [hooks](#hooks-for-claude-code), and Claude Code and Codex get [skills](#skills-for-claude-code-and-codex).
+- It edits user-scope files under the home directory and starts no program. The command it registers is an absolute path of the Node executable that runs `init`, with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. [Which Node path](#the-registered-node-path) is registered is described below. The host files in the table below hold the MCP entry. Claude Code also gets [hooks](#hooks-for-claude-code), and Claude Code and Codex get [skills](#skills-for-claude-code-and-codex).
 - The first time it changes an existing file it saves the original beside it as `<file>.gsd-atlas-backup`. A write replaces the file atomically and keeps its byte-order mark, line endings and permission bits.
 
 | Agent | File | Detected when | `init` creates the file | Entry |
@@ -346,6 +346,14 @@ Refusal reasons (action `refused`, diagnostic `config_refused`, exit 2, file lef
 
 `launch_command_invalid` (exit 2, no hosts listed) is reported when the Node executable or the server entry is not an absolute path.
 
+#### The registered Node path
+
+Some installations keep each Node version in a folder named after it, so the path of the running Node stops working at the next upgrade. When that is so, `init` looks through `PATH`, in order, for a folder whose `node` is the same file as the running Node and whose path does not name the version, such as Homebrew's `bin` folder. It registers the first one. The command hooks run the same path.
+
+It passes over a relative or empty `PATH` entry, a folder that `fnm` made for one shell, and anything that lies in, or leads through, a temporary folder, a `node_modules` folder or the repository `init` runs in. When no entry is left, it registers the path of the running Node as Node reports it. Windows is not supported yet, and `init` there registers that path without looking at `PATH`.
+
+An entry holds two paths, the Node path and the path of the `gsd-atlas-mcp` file (in the command hooks, of `gsd-atlas`), and both have to outlast an upgrade. The second is where the gsd-atlas package is installed. It does not last with a version manager that keeps global packages in a folder for each Node version, for a package that `npx` ran from its cache, or for a clone that was moved. There, run `init` again after the upgrade or the move; with such a version manager, install gsd-atlas for the new Node first. To have an entry from an earlier `init` use the new path, run `init` again, and `init --agent xcode-claude` for Xcode.
+
 #### Claude Agent in Xcode
 
 `xcode-claude` registers the MCP server with Claude Agent in Xcode, which keeps a configuration of its own, separate from Claude Code's. **It is based on published documentation and has not been tested in Xcode.** GitHub's [installation guide](https://github.com/github/github-mcp-server/blob/main/docs/installation-guides/install-claude.md#xcode-claude-agent) gives the file and the `mcpServers` key; Apple's page [Extending and customizing agents](https://developer.apple.com/documentation/xcode/extending-and-customizing-agents) names the folder only (both read 2026-12-22).
@@ -366,7 +374,7 @@ Where the `~/.claude` folder exists and `claude` is selected, `init` adds three 
 | `SessionStart` | none | `command` | `gsd-atlas hook session-start`, by absolute path | 5 s |
 | `PreCompact` | none | `command` | `gsd-atlas hook pre-compact`, by absolute path | 5 s |
 
-No entry sets `onFailure`, so a hook that fails or gets no answer does not stop an edit. A second run changes nothing. Run `init` again after moving Node or gsd-atlas.
+No entry sets `onFailure`, so a hook that fails or gets no answer does not stop an edit. A second run changes nothing. Run `init` again when gsd-atlas has moved, or when the [registered Node path](#the-registered-node-path) no longer leads to a supported Node.
 
 A session that has Atlas's hooks and no Atlas MCP server does not keep the resident host running. After 30 minutes without a request, and with no other Atlas MCP server connected, the host ends, and that session's edits are not checked until something starts a host again: the next session start or compaction, a `gsd-atlas` command, or a tool call of an Atlas MCP server. `status` and the next session then report `host_stopped`.
 

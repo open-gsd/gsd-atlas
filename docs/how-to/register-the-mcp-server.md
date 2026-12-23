@@ -30,7 +30,7 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
    | `cursor` | `~/.cursor/mcp.json` | `mcpServers["gsd-atlas"]`, creating the file if the `~/.cursor` folder exists |
    | `codex` | `~/.codex/config.toml` | the table `[mcp_servers.gsd-atlas]`, creating the file if the `~/.codex` folder exists |
 
-   The entry runs the Node executable that ran `init`, with the absolute path of `dist/bin/gsd-atlas-mcp.js` in your clone as its argument. When `init` changes an existing file for the first time, it keeps the original beside it as `<file>.gsd-atlas-backup`.
+   The entry runs the Node executable that ran `init`, with the absolute path of `dist/bin/gsd-atlas-mcp.js` in your clone as its argument. Where the path of that Node names its version, `init` registers a link from your `PATH` that leads to the same Node and does not name the version, such as Homebrew's `bin/node`, when there is one. When `init` changes an existing file for the first time, it keeps the original beside it as `<file>.gsd-atlas-backup`.
 
 3. Build the repository you want to ask about, before the agent starts. After a registration that is not a dry run, `init` prints a hint like this on stderr when it finds a git repository above the working directory that has no index:
 
@@ -84,7 +84,12 @@ node dist/bin/gsd-atlas.js init --agent xcode-claude --remove
 
 ## If the clone moved or Node changed
 
-The entry holds absolute paths. Run `init` again from the new location, or with the new Node: it reports `updated` and rewrites the entry. For Xcode, run `init --agent xcode-claude` too.
+The entry holds two absolute paths, the Node path (`command`) and the path of `gsd-atlas-mcp` (in `args`), and the Claude Code session hooks hold the Node path and the path of `gsd-atlas`. Both have to outlast a change.
+
+- The Node path survives an upgrade when it does not name a version. To see whether it does, read `command` in the host's file from the table above: a folder such as `26.1.0` or `v24.16.0` in it means the next upgrade can remove it. `init` registers such a path when your `PATH` offers no other link to the running Node; see [which path it registers](../reference/cli.md#the-registered-node-path).
+- The path of gsd-atlas is where the package is installed. It does not last with a version manager that keeps global packages in a folder for each Node version, for a package that `npx` ran from its cache, or for a clone that you moved.
+
+When either path no longer works, run `init` again, from the new location or with the new Node: it reports `updated` and rewrites the entry. With a version manager of that kind, install gsd-atlas for the new Node first. For Xcode, run `init --agent xcode-claude` too. An entry written by an earlier `init` gets the current choice of Node path the same way.
 
 ## What else `init` does
 

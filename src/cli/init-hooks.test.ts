@@ -228,7 +228,7 @@ interface World {
   readonly userDir: string;
   readonly paths: HostPaths;
   readonly settings: string;
-  run(argv: readonly string[], install?: Partial<ClaudeInstall>, platform?: NodeJS.Platform): Promise<Ran>;
+  run(argv: readonly string[], install?: Partial<ClaudeInstall>, platform?: NodeJS.Platform, node?: string): Promise<Ran>;
 }
 
 interface Ran {
@@ -261,7 +261,7 @@ function world(): World {
     userDir,
     paths,
     settings: path.join(home, '.claude', 'settings.json'),
-    async run(argv, install = {}, platform = process.platform) {
+    async run(argv, install = {}, platform = process.platform, node = NODE) {
       const stdout: string[] = [];
       const stderr: string[] = [];
       const code = await runCli(argv, {
@@ -274,7 +274,7 @@ function world(): World {
           cwd,
           platform,
           env: {},
-          mcp: { command: NODE, args: ['/opt/gsd-atlas/dist/bin/gsd-atlas-mcp.js'] },
+          mcp: { command: node, args: ['/opt/gsd-atlas/dist/bin/gsd-atlas-mcp.js'] },
           claude: () => ({
             skillsDir: path.resolve(import.meta.dirname, '..', '..', 'skills'),
             cliEntry: ENTRY,
@@ -338,6 +338,37 @@ describe('gsd-atlas init and ~/.claude/settings.json', { skip: process.platform 
     assert.equal(again.code, 0);
     assert.deepEqual([...new Set(again.files.map((each) => each.action))], ['unchanged']);
     assert.deepEqual(fs.readFileSync(at.settings), bytes);
+  });
+
+  it('replaces the older Node path in both command hooks and the MCP entry, keeps one of each, and removes entries that hold it', async () => {
+    const older = '/opt/cellar/24.16.0/bin/node';
+    const stable = '/opt/prefix/bin/node';
+    const at = world();
+    const claudeJson = path.join(at.home, '.claude.json');
+    fs.writeFileSync(at.settings, `${JSON.stringify(FOREIGN, null, 2)}\n`);
+    fs.writeFileSync(claudeJson, '{}\n');
+    await at.run(['init', '--agent', 'claude'], {}, process.platform, older);
+
+    const again = await at.run(['init', '--agent', 'claude'], {}, process.platform, stable);
+
+    assert.equal(again.code, 0, again.stderr);
+    assert.ok(again.files.some((each) => each.file === at.settings && each.action === 'updated'), again.stdout);
+    const hooks = atlasHooks(readJson(at.settings));
+    for (const [event, name] of [['SessionStart', 'session-start'], ['PreCompact', 'pre-compact']] as const) {
+      assert.deepEqual(hooks[event]?.map((each) => each.hook.command), [`'${stable}' '${ENTRY}' hook ${name}`]);
+    }
+    assert.equal(hooks['PreToolUse']?.length, 1);
+    assert.ok(!fs.readFileSync(at.settings, 'utf8').includes(older));
+    assert.equal((JSON.parse(fs.readFileSync(claudeJson, 'utf8')) as { mcpServers: Record<string, { command: string }> }).mcpServers['gsd-atlas']?.command, stable);
+
+    const next = await at.run(['init', '--agent', 'claude'], {}, process.platform, stable);
+    assert.deepEqual([...new Set(next.files.map((each) => each.action))], ['unchanged']);
+
+    await at.run(['init', '--agent', 'claude'], {}, process.platform, older);
+    const removed = await at.run(['init', '--agent', 'claude', '--remove'], {}, process.platform, stable);
+    assert.equal(removed.code, 0, removed.stderr);
+    assert.deepEqual(readJson(at.settings), FOREIGN);
+    assert.deepEqual(JSON.parse(fs.readFileSync(claudeJson, 'utf8')), { mcpServers: {} });
   });
 
   it('--rotate-hook-token changes the token file and the header together, and no backup ever holds a token', async () => {
