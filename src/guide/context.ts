@@ -13,8 +13,10 @@ export interface SessionContext {
   readonly profile: ProfileStatus;
   readonly openFindings: readonly string[];
   readonly openChecklist: readonly string[];
-  /** The intent tool names, listed so that a host that loads tools late can still find them. */
+  /** The question tools that answer. These and `notBuilt` are listed so that a host that loads tools late finds them. */
   readonly intents: readonly string[];
+  /** The question tools that answer `not_built`. */
+  readonly notBuilt: readonly string[];
   readonly outage?: string | undefined;
 }
 
@@ -42,6 +44,7 @@ export function renderSessionContext(input: SessionContext): string {
     'Atlas session context',
     profileLine(input.profile),
     `Atlas tools: ${input.intents.join(', ')}`,
+    ...(input.notBuilt.length === 0 ? [] : [`Not built yet: ${input.notBuilt.join(', ')}`]),
     ...list('Open findings', input.openFindings),
     ...list('Open checklist items', input.openChecklist),
     ...(input.outage === undefined || input.outage === '' ? [] : [input.outage]),

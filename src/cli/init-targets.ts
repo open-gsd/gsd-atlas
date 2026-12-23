@@ -690,8 +690,10 @@ const codex: Target = {
 
 // Claude Agent in Xcode keeps a configuration of its own, in the shape of Claude Code's ~/.claude.json. GitHub's guide
 // gives this place for its MCP servers (github/github-mcp-server, docs/installation-guides/install-claude.md, "Xcode
-// (Claude Agent)", read 2026-12-22); Apple names the folder only. It has not been tested in Xcode, so init writes here
-// only when `--agent xcode-claude` asks. Xcode runs agents with a short PATH, so the absolute launch paths matter.
+// (Claude Agent)", read 2026-12-22); Apple names the folder only. Tried in a real Xcode on 2026-12-23, on one Mac, for
+// the MCP server only: Claude Agent listed the Atlas tools after a restart, and `--remove` took the entry out. Init
+// writes here only when `--agent xcode-claude` asks. Xcode runs agents with a short PATH, so the absolute launch paths
+// matter.
 // Where its skills or hooks belong is not confirmed, so neither is installed.
 const xcodeClaudeFolder = (home: string): string => path.join(home, 'Library', 'Developer', 'Xcode', 'CodingAssistant', 'ClaudeAgentConfig');
 const xcodeClaudeFile = (home: string): string => path.join(xcodeClaudeFolder(home), '.claude.json');

@@ -11,7 +11,7 @@ import path from 'node:path';
 import { DEGRADED_CODES, okEnvelope } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
 import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
-import type { AskBackend, AskRequest, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
+import type { AskBackend, AskRequest, BuiltIntent, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
 import { dropOutages, keepLastTold, lastToldOutage, outagesWithout, pendingOutages } from '../host-transport/index.ts';
 import type { HostStart, Outage, OutageLog, OutageReason } from '../host-transport/index.ts';
 import { buildRequest, cleanField, errorEnvelope, weakestTier } from '../query/index.ts';
@@ -436,7 +436,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const repo = await resolve(parsed.data.worktree ?? parsed.data.session?.worktree ?? named ?? options.cwd);
       if (repo === null) return unknownWorktree();
       const query: Query = (asked) => options.query(asked, context);
-      const backends = { how: codeBackend('code_context', query), impact: codeBackend('code_impact', query) };
+      const backends: Record<BuiltIntent, AskBackend> = { how: codeBackend('code_context', query), impact: codeBackend('code_impact', query) };
       return guideFor(ledger, repo, await profileOf(repo), { backends }).ask({ ...parsed.data, worktree: repo.worktree });
     },
 

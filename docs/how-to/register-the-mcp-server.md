@@ -50,7 +50,9 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
 
 ## Claude Agent in Xcode
 
-This is based on published documentation and has not been tested in Xcode. Claude Agent in Xcode keeps its own configuration, so register with it by name:
+The place this writes to comes from published documentation. It was tried in a real Xcode on 2026-12-23, on one Mac: Claude Agent listed the Atlas tools after a restart, and `--remove` took the entry out. Whether Xcode's other agent settings stayed the same was not compared. Only the MCP server is registered, with no skills or hooks, and Codex in Xcode is not supported.
+
+Claude Agent in Xcode keeps its own configuration, so register with it by name:
 
 ```sh
 node dist/bin/gsd-atlas.js init --agent xcode-claude

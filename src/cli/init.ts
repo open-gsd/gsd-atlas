@@ -662,11 +662,8 @@ async function changeClaude(
 
 /** What a person should know after init worked on a host it changes only when named. */
 function namedHostNotes(target: Target, options: InitOptions, action: InitAction): string[] {
-  if (action === 'skipped' || action === 'refused') return [];
-  const say = (text: string): string => `gsd-atlas: init ${target.agent}: ${text}`;
-  const lines = options.remove === true ? [] : [say('this follows published documentation and has not been tested in Xcode')];
-  if (!options.dryRun && action !== 'unchanged') lines.push(say('restart Xcode to load the change'));
-  return lines;
+  if (action === 'skipped' || action === 'refused' || action === 'unchanged' || options.dryRun) return [];
+  return [`gsd-atlas: init ${target.agent}: restart Xcode to load the change`];
 }
 
 /**

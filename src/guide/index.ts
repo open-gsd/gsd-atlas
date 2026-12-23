@@ -21,7 +21,7 @@ export {
   guideJsonSchema,
   tellEventSchema,
 } from './schema.ts';
-export type { Action, AskRequest, EventKind, Intent, Session, TellEvent } from './schema.ts';
+export type { Action, AskRequest, BuiltIntent, EventKind, Intent, Session, TellEvent } from './schema.ts';
 export { GUIDE_TOOLS, buildGuideRequest } from './tools.ts';
 export type { GuideTool, GuideToolName } from './tools.ts';
 export { eventId } from './event-id.ts';
