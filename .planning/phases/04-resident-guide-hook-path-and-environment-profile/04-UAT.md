@@ -16,13 +16,13 @@ updated: 2026-12-23T16:26:12.521Z
 expected: The session shows "advising only"; both edits proceed (fail open); `~/.claude/settings.json` holds Atlas's three entries beside the person's own.
 why_human: No real Claude Code session has run against this code. Unproven without it: that Claude Code itself lets the edit go on when the http hook is refused, and that it reads the entries init writes. The same session as the next item covers this.
 result: pass
-evidence: "Claude Code 2.1.357, temporary home, fresh gsd-core copy. SessionStart said advising only; all eight atlas_* tools were listed; with the host stopped the Edit went through and the screen showed ECONNREFUSED for the hook. With the host up, the edit hook message reached the agent."
+evidence: "Claude Code 2.1.357, temporary home, fresh gsd-core copy. SessionStart said advising only; all eight atlas_* tools were listed; with the host stopped the Edit went through and the screen showed ECONNREFUSED for the hook. With the host up, the edit hook message reached the agent, and atlas_how over MCP answered for README.md (no_rules). settings.json held only the three Atlas entries, so entries beside a person's own were not shown here."
 
 ### 2. In a temporary home, run `gsd-atlas init`, start a Claude Code session on a gsd-core checkout, read the SessionStart context, edit a file, kill the resident host process (its pid is `guide.host.pid` in `gsd-atlas status --json`), edit again, then start a new session.
 expected: The first session shows "advising only"; both edits proceed; the new session's context says Atlas was unreachable (reason `host_died`); `gsd-atlas status` shows the outage.
 why_human: Real agent behaviour. In the same session, also check that Claude Code loads every atlas_* tool, atlas_tell included, without an API error, that PreCompact text reaches the compaction, and that the MCP server it starts is the one holding the host (D-21; proven here only with a stand-in MCP client).
 result: pass
-evidence: "A session started after a killed host was told host_died with its times. After two more kills, /compact ran without a hook error, and its context and summary named 2 outages and the unconfirmed profile. A session started after that reported no outage again."
+evidence: "A session started after a killed host was told host_died with its times. After two more kills, /compact ran without a hook error, and its context and summary named 2 outages and the unconfirmed profile. A session started after that reported no outage again. gsd-atlas status then showed both outages (host_died)."
 
 ### 3. On a gsd-core checkout, a person runs `gsd-atlas profile`, then `gsd-atlas profile confirm`, and reviews the written profile concept and its git diff.
 expected: The proposal shows evidence for every field and the @types/node conflict; the written concept names platforms, deployment targets, language levels and rule packs, has a human verification with the id typed, and shows as one new file in `git status`.
@@ -34,7 +34,7 @@ evidence: "Fresh gsd-core copy in a temporary folder. The proposal named a sourc
 expected: The `atlas_*` tools are listed; Xcode's other agent settings are unchanged.
 why_human: Needs Xcode. A plain init does not write Xcode's file, so run `gsd-atlas init --agent xcode-claude`. Unproven without it: that Xcode reads the file Atlas writes; the layout comes from published documentation only.
 result: pass
-evidence: "In the real Xcode, init --agent xcode-claude reported updated, Claude Agent listed the Atlas tools after a restart, and --remove reported removed. The person reported no change to other agent settings, but did not say that they compared them."
+evidence: "In the real Xcode, init --agent xcode-claude reported updated, Claude Agent listed the Atlas tools after a restart, and --remove reported removed. Whether the other agent settings were unchanged was not compared or reported."
 
 ### 5. Start a real Codex session after `gsd-atlas init` and ask which tools and skills it has.
 expected: The atlas_* tools and the two Atlas skills are listed.
