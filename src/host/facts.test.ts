@@ -356,15 +356,17 @@ test('a refresh leaves a catalog it is not allowed to read', { skip: process.pla
   const made = kept(t);
   assert.equal(await made.keeper().ready('^24'), 'ready');
   const whole = fs.readFileSync(made.file);
-  fs.chmodSync(made.file, 0o000);
-  t.after(() => fs.chmodSync(made.file, 0o600));
   made.site.urls.length = 0;
 
-  const keeper = made.keeper();
-  keeper.want('^22');
-  const report = await keeper.refresh();
-  assert.ok('failed' in report);
-  assert.deepEqual(report.failed, [{ source: 'the SDK catalog', reason: 'catalog_unavailable' }]);
-  fs.chmodSync(made.file, 0o600);
+  fs.chmodSync(made.file, 0o000);
+  try {
+    const keeper = made.keeper();
+    keeper.want('^22');
+    const report = await keeper.refresh();
+    assert.ok('failed' in report);
+    assert.deepEqual(report.failed, [{ source: 'the SDK catalog', reason: 'catalog_unavailable' }]);
+  } finally {
+    fs.chmodSync(made.file, 0o600);
+  }
   assert.deepEqual(fs.readFileSync(made.file), whole);
 });

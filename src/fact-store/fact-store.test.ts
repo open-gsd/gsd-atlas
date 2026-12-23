@@ -85,7 +85,7 @@ describe('fact-store interface', () => {
     assert.equal(open, undefined);
   });
 
-  it('exports the four error classes, openFactStore, the store-location functions, the SDK catalog functions, the specifier rule, the handle grammar and the lease constructor as values, and nothing else (no fake store)', async () => {
+  it('exports the four error classes, openFactStore, the store-location functions, the SDK catalog functions, the corruption test, the specifier rule, the handle grammar and the lease constructor as values, and nothing else (no fake store)', async () => {
     const mod = await import('./index.ts');
     assert.deepStrictEqual(Object.keys(mod).sort(), [
       'IDLE_MAINTENANCE',
@@ -101,6 +101,7 @@ describe('fact-store interface', () => {
       'defaultCacheRoot',
       'findExistingStore',
       'formatHandle',
+      'isCorruptionError',
       'isSyncedFolderPath',
       'openCatalog',
       'openFactStore',
