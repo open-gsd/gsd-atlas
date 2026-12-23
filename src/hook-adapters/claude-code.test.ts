@@ -37,6 +37,36 @@ function accepted(body: string): Record<string, string> {
   return claudeHookOutputSchema.parse(JSON.parse(body)).hookSpecificOutput as Record<string, string>;
 }
 
+const PRE_TOOL_USE_FIXTURES = ['write', 'edit', 'multiedit', 'subagent', 'unknown-tool'].map((name) => `pre-tool-use-${name}.json`);
+
+/** A block as the Guide would give it once it has rules. */
+const block = (kind: 'redirect' | 'escalate'): Verdict => ({
+  kind,
+  rule: { id: 'demo-1', title: 'Greetings come from one module', source: 'okf/rules/demo.md' },
+  approved_way: { text: 'Import the greeting from src/greetings.ts.', example: "import { greeting } from './greetings.ts';" },
+  facts: [
+    { statement: 'src/greetings.ts exports greeting.', citation: { source: 'src/greetings.ts:1' } },
+    { statement: 'Two modules already import it.', citation: { source: 'src/index.ts:2' } },
+  ],
+  profile: CONFIRMED,
+});
+
+const VERDICTS: readonly Verdict[] = [
+  { kind: 'proceed', profile: UNCONFIRMED },
+  { kind: 'proceed', profile: CONFIRMED },
+  { kind: 'proceed', context: 'Atlas session context', degraded: ['no_rules'], profile: { status: 'changed', advising_only: false } },
+  block('redirect'),
+  block('escalate'),
+];
+
+/** The one event a PreToolUse body reaches the host as. */
+async function eventFor(body: string): Promise<Record<string, unknown>> {
+  const { client, requests } = proceeding(UNCONFIRMED);
+  await preToolUse(client, body);
+  assert.equal(requests.length, 1);
+  return requests[0]?.args as Record<string, unknown>;
+}
+
 describe('the Claude Code adapter: PreToolUse', () => {
   it('edit fixture becomes one tell and an accepted body', async () => {
     const { client, requests } = proceeding(UNCONFIRMED);
@@ -76,5 +106,100 @@ describe('the Claude Code adapter: PreToolUse', () => {
       const reply = await preToolUse(proceeding(profile).client, fixture('pre-tool-use-edit.json'));
       assert.doesNotMatch(reply.body, /"allow"|"decision"/);
     }
+  });
+
+  it('Write and MultiEdit carry their action and proposed content', async () => {
+    const write = await eventFor(fixture('pre-tool-use-write.json'));
+    assert.equal(write['action'], 'write');
+    assert.deepEqual(write['paths'], ['src/farewell.ts']);
+    assert.equal(write['proposed_content'], "export const farewell = 'bye';\n");
+
+    const multi = await eventFor(fixture('pre-tool-use-multiedit.json'));
+    assert.equal(multi['action'], 'edit');
+    assert.equal(multi['proposed_content'], 'const first = 2;\nconst last = 4;');
+  });
+
+  it('a subagent call has its own event id, and a repeated call has the same one', async () => {
+    const subagent = JSON.parse(fixture('pre-tool-use-subagent.json')) as Record<string, unknown>;
+    const { agent_id: agentId, ...main } = subagent;
+    const first = await eventFor(JSON.stringify(subagent));
+
+    assert.equal((first['session'] as Record<string, unknown>)['agent_id'], agentId);
+    assert.equal((await eventFor(JSON.stringify(subagent)))['id'], first['id']);
+    assert.notEqual((await eventFor(JSON.stringify(main)))['id'], first['id']);
+  });
+
+  it('malformed payload fails open', async () => {
+    const { client, requests } = proceeding(UNCONFIRMED);
+    const handler = createClaudeCodeHookHandler(client);
+    const edit = JSON.parse(fixture('pre-tool-use-edit.json')) as Record<string, unknown>;
+    const { tool_name: _name, ...unnamed } = edit;
+    const bad = [
+      fixture('malformed.txt'),
+      fixture('pre-tool-use-unknown-tool.json'),
+      JSON.stringify(unnamed),
+      JSON.stringify({ ...edit, hook_event_name: 'PostToolUse' }),
+      JSON.stringify({ ...edit, cwd: 'relative/dir' }),
+      JSON.stringify({ ...edit, tool_input: { file_path: '/work/demo' } }),
+      '',
+      'null',
+      '[]',
+    ];
+    for (const body of bad) assert.deepEqual(await handler.handle('claude-code', 'pre-tool-use', body), { status: 200, body: '' }, body);
+
+    assert.equal(requests.length, 0);
+    assert.deepEqual(handler.diagnostics(), { malformed: bad.length });
+  });
+
+  it('a host that rejects, refuses or answers nonsense fails open', async () => {
+    const replies: (() => Envelope | Promise<Envelope>)[] = [
+      () => Promise.reject(new Error('connect ECONNREFUSED')),
+      () => ({ schema: 'gsd-atlas.error/1', ok: false, data: null, diagnostics: [] }),
+      () => ({ schema: 'gsd-atlas.verdict/1', ok: true, data: { kind: 'redirect' }, diagnostics: [] }),
+      () => ({ schema: 'gsd-atlas.verdict/1', ok: true, data: null, diagnostics: [] }),
+    ];
+    for (const reply of replies) {
+      const { client, requests } = fakeHost(reply);
+      assert.deepEqual(await preToolUse(client, fixture('pre-tool-use-edit.json')), { status: 200, body: '' });
+      assert.equal(requests.length, 1);
+    }
+  });
+
+  it('another surface or event is not answered and never reaches the host', async () => {
+    const { client, requests } = proceeding(UNCONFIRMED);
+    const handler = createClaudeCodeHookHandler(client);
+    for (const [surface, event] of [['codex', 'pre-tool-use'], ['claude-code', 'pre-compact']] as const) {
+      assert.deepEqual(await handler.handle(surface, event, fixture('pre-tool-use-edit.json')), { status: 404, body: '' });
+    }
+    assert.equal(requests.length, 0);
+  });
+
+  it('a redirect or escalate verdict denies with the rule, the approved way and each fact', async () => {
+    for (const kind of ['redirect', 'escalate'] as const) {
+      const { client } = fakeHost(() => answered(block(kind)));
+      const output = accepted((await preToolUse(client, fixture('pre-tool-use-edit.json'))).body);
+      assert.equal(output['permissionDecision'], 'deny');
+      for (const part of [
+        'Greetings come from one module',
+        'Import the greeting from src/greetings.ts.',
+        'src/greetings.ts exports greeting.',
+        'Two modules already import it.',
+      ]) {
+        assert.ok(output['permissionDecisionReason']?.includes(part), `${kind}: ${part}`);
+      }
+    }
+  });
+
+  it('every output passes the Claude Code output model', async () => {
+    let bodies = 0;
+    for (const name of [...PRE_TOOL_USE_FIXTURES, 'malformed.txt']) {
+      for (const verdict of VERDICTS) {
+        const { body } = await preToolUse(fakeHost(() => answered(verdict)).client, fixture(name));
+        if (body === '') continue;
+        accepted(body);
+        bodies += 1;
+      }
+    }
+    assert.ok(bodies > 0);
   });
 });
