@@ -199,6 +199,89 @@ describe('stableNodePath', { skip: process.platform === 'win32' }, () => {
     assert.equal(w.resolve([w.bin('tree/bin')], { cwd: w.at('tree') }), w.node);
   });
 
+  it('keeps execPath for an entry in any other repository, a linked worktree included', () => {
+    const w = world();
+    w.folder('other/.git');
+    assert.equal(w.resolve([w.bin('other/bin')]), w.node);
+    assert.equal(w.resolve([w.bin('other/deep/tools/bin')]), w.node);
+    // A linked worktree has a `.git` file.
+    w.folder('tree');
+    fs.writeFileSync(w.at('tree/.git'), 'gitdir: elsewhere\n');
+    assert.equal(w.resolve([w.bin('tree/bin')]), w.node);
+    // The next entry that qualifies is taken.
+    const good = w.bin('prefix/bin');
+    assert.equal(w.resolve([w.at('other/bin'), w.at('tree/bin'), good]), path.join(good, 'node'));
+  });
+
+  it('keeps execPath for an entry that leads through any other repository', () => {
+    const w = world();
+    w.folder('other/.git');
+    // The entry is a link into it, its `node` is one, and a link's target passes through it with `..`.
+    assert.equal(w.resolve([w.link('linked', w.bin('other/bin'))]), w.node);
+    assert.equal(w.resolve([w.bin('prefix/bin', w.link('other/node', w.node))]), w.node);
+    w.folder('other/sub');
+    const past = `../other/sub/../../${path.relative(w.base, w.node)}`;
+    assert.equal(fs.realpathSync(path.join(w.bin('past', past), 'node')), w.node);
+    assert.equal(w.resolve([w.at('past')]), w.node);
+  });
+
+  it('keeps execPath for an entry in the superproject of a submodule, from inside and outside it', () => {
+    const w = world();
+    w.folder('super/.git');
+    const cwd = w.folder('super/module');
+    fs.writeFileSync(w.at('super/module/.git'), 'gitdir: ../.git/modules/module\n');
+    for (const bin of [w.bin('super/bin'), w.bin('super/module/bin')]) {
+      assert.equal(w.resolve([bin], { cwd }), w.node);
+      assert.equal(w.resolve([bin]), w.node);
+    }
+  });
+
+  it('keeps execPath for a link below a home folder that is a repository', () => {
+    const w = world();
+    w.folder('home/.git');
+    assert.equal(w.resolve([w.bin('home/.manager/current/bin')]), w.node);
+  });
+
+  it("takes Homebrew's link although its prefix is a repository, on macOS and at that place only", () => {
+    const w = world();
+    const homebrew = w.folder('opt/homebrew');
+    w.folder('opt/homebrew/.git');
+    w.folder('opt/homebrew/Cellar/node/26.13.1_4/bin');
+    const execPath = w.at('opt/homebrew/Cellar/node/26.13.1_4/bin/node');
+    fs.writeFileSync(execPath, 'node\n');
+    const bin = w.bin('opt/homebrew/bin', '../Cellar/node/26.13.1_4/bin/node');
+    const mac = { execPath, homebrew, platform: 'darwin' } as const;
+    assert.equal(w.resolve([bin], mac), path.join(bin, 'node'));
+    assert.equal(w.resolve([w.bin('usr/bin', path.join(bin, 'node'))], mac), w.at('usr/bin/node'));
+
+    assert.equal(w.resolve([bin], { ...mac, platform: 'linux' }), execPath);
+    // The same layout somewhere else, also when it is called the same: the place counts and not what it holds.
+    assert.equal(w.resolve([bin], { ...mac, homebrew: undefined }), execPath);
+    // A link at that place does not lend it to the repository it leads to.
+    assert.equal(w.resolve([bin], { ...mac, homebrew: w.link('elsewhere/homebrew', homebrew) }), execPath);
+    // A repository below it, such as a tap, and one above it are refused.
+    w.folder('opt/homebrew/Library/Taps/tap/.git');
+    assert.equal(w.resolve([w.bin('opt/homebrew/Library/Taps/tap/bin', execPath)], mac), execPath);
+    w.folder('opt/.git');
+    assert.equal(w.resolve([bin], mac), execPath);
+  });
+
+  it('takes a prefix that only holds the repository of Homebrew beside its bin folder', () => {
+    const w = world();
+    w.folder('local/Homebrew/.git');
+    const bin = w.bin('local/bin');
+    assert.equal(w.resolve([bin]), path.join(bin, 'node'));
+  });
+
+  it("takes the link of this machine's Homebrew", (t) => {
+    const link = '/opt/homebrew/bin/node';
+    if (process.platform !== 'darwin' || !fs.existsSync('/opt/homebrew/.git') || !fs.existsSync(link)) return t.skip('no such Homebrew here');
+    const execPath = realPath(link);
+    const version = path.basename(path.resolve(execPath, '../..'));
+    const access = () => ({ uid: 0, mode: 0o755 });
+    assert.equal(world().resolve([path.dirname(link)], { execPath, version, access }), link);
+  });
+
   it('keeps execPath for a node link that leads on through the repository, which could point it elsewhere', () => {
     const w = world();
     w.folder('repo/.git');
