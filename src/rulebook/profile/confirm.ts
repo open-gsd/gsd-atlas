@@ -67,13 +67,60 @@ export function createRepositoryWriter(repoDir: string): RepositoryWriter {
   };
 }
 
-export type ProfileRefusalReason = 'write_refused' | 'write_failed';
+export const PROFILE_EDITABLE_FIELDS = ['node_floor', 'ts_target', 'ts_lib', 'rule_packs'] as const;
+
+/**
+ * The values of the `target` option in the TypeScript tsconfig reference, its "Allowed" list at
+ * https://www.typescriptlang.org/tsconfig/#target, read 2026-12-22. Compared without regard to case. The installed
+ * compiler is not asked: the rulebook never imports it, and a repository may have none.
+ */
+const TS_TARGET_VALUES = [
+  'es6', 'es2015', 'es2016', 'es2017', 'es2018', 'es2019', 'es2020', 'es2021', 'es2022', 'es2023', 'es2024', 'es2025', 'es2026', 'esnext',
+] as const;
+
+const VERSION = /^(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})$/;
+const LIB_NAME = /^[A-Za-z0-9]{1,32}(?:\.[A-Za-z0-9_]{1,32}){0,3}$/;
+const RULE_PACK = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const HUMAN_ID = /^[A-Za-z0-9._@-]{1,64}$/;
+
+const matches = (value: unknown, pattern: RegExp): boolean => typeof value === 'string' && pattern.test(value);
+const listOf = (value: unknown, pattern: RegExp, max: number): boolean =>
+  Array.isArray(value) && value.length <= max && value.every((item) => matches(item, pattern));
+
+const VALID: Readonly<Record<(typeof PROFILE_EDITABLE_FIELDS)[number], (value: unknown) => boolean>> = {
+  node_floor: (value) => matches(value, VERSION),
+  ts_target: (value) => typeof value === 'string' && (TS_TARGET_VALUES as readonly string[]).includes(value.toLowerCase()),
+  ts_lib: (value) => listOf(value, LIB_NAME, 128),
+  rule_packs: (value) => listOf(value, RULE_PACK, 32),
+};
+
+export type ProfileRefusalReason =
+  | 'not_a_person'
+  | 'no_preview'
+  | 'stale_preview'
+  | 'unknown_field'
+  | 'invalid_value'
+  | 'invalid_human_id'
+  | 'write_refused'
+  | 'write_failed';
 
 export interface ProfileRefusal {
   readonly ok: false;
   readonly code: 'not_permitted' | 'bad_request';
   /** A fixed code. Never repository text. */
   readonly reason: ProfileRefusalReason;
+}
+
+const refuse = (code: ProfileRefusal['code'], reason: ProfileRefusalReason): ProfileRefusal => ({ ok: false, code, reason });
+
+/** The edits as typed values, or why not. What arrives here may be any JSON. */
+function checkEdits(edits: unknown): { readonly ok: true; readonly edits: ProfileEdits } | ProfileRefusal {
+  if (typeof edits !== 'object' || edits === null || Array.isArray(edits)) return refuse('bad_request', 'invalid_value');
+  for (const [field, value] of Object.entries(edits)) {
+    if (!(PROFILE_EDITABLE_FIELDS as readonly string[]).includes(field)) return refuse('bad_request', 'unknown_field');
+    if (!VALID[field as keyof typeof VALID](value)) return refuse('bad_request', 'invalid_value');
+  }
+  return { ok: true, edits: edits as ProfileEdits };
 }
 
 export interface ProfilePreview {
@@ -95,8 +142,10 @@ interface PreviewInput {
 
 /** What confirming `edits` would write now. Writes nothing. */
 export async function previewConfirm(input: PreviewInput): Promise<ProfilePreview | ProfileRefusal> {
+  const checked = checkEdits(input.edits);
+  if (!checked.ok) return checked;
   const proposal = await proposeProfile({ fs: input.fs, root: input.root });
-  const concept = buildProfileConcept({ proposal, edits: input.edits as ProfileEdits });
+  const concept = buildProfileConcept({ proposal, edits: checked.edits });
   const text = renderConcept(concept.frontmatter, concept.body);
   return { ok: true, concept_text: text, sha256: createHash('sha256').update(text, 'utf8').digest('hex'), proposal, difference_from_confirmed: [] };
 }
@@ -111,18 +160,29 @@ interface ConfirmInput extends PreviewInput {
   readonly version: string;
 }
 
-/** Writes the concept the person was shown as a preview. */
+/**
+ * Writes the concept the person was shown as a preview. Only the CLI may call it, with the hash of a preview that the
+ * files and the edits still give. Every check comes before any write.
+ */
 export async function confirmProfile(input: ConfirmInput): Promise<{ readonly ok: true; readonly path: string } | ProfileRefusal> {
-  const proposal = await proposeProfile({ fs: input.fs, root: input.root });
+  if (input.origin !== 'cli') return refuse('not_permitted', 'not_a_person');
+  if (!input.previewSha256) return refuse('not_permitted', 'no_preview');
+  const checked = checkEdits(input.edits);
+  if (!checked.ok) return checked;
+  if (!matches(input.humanId, HUMAN_ID)) return refuse('bad_request', 'invalid_human_id');
+  const preview = await previewConfirm(input);
+  if (!preview.ok) return preview;
+  if (preview.sha256 !== input.previewSha256) return refuse('not_permitted', 'stale_preview');
+
   const concept = buildProfileConcept({
-    proposal,
-    edits: input.edits as ProfileEdits,
+    proposal: preview.proposal,
+    edits: checked.edits,
     humanId: input.humanId,
     version: input.version,
     now: input.clock.now(),
   });
   const file = conceptPathIn(input.root);
   const written = await input.writer.writeText(file, renderConcept(concept.frontmatter, concept.body));
-  if (written !== 'written') return { ok: false, code: 'bad_request', reason: `write_${written}` };
+  if (written !== 'written') return refuse('bad_request', `write_${written}`);
   return { ok: true, path: file };
 }
