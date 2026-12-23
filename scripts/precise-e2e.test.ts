@@ -342,6 +342,8 @@ describe('precise refs over the real stdio server (D-07)', () => {
         // Plan 03-29: the build's own worker loaded the project compiler and wrote its pid; it is gone with the build. The
         // server's worker starts only for a question the cache cannot answer, so a new file (a new snapshot) makes one.
         assert.equal(fs.existsSync(marker), true, 'the build ran the eager compiler pass');
+        // The build ran in the resident host, which keeps its worker: it ends, so that the server's read starts one.
+        await f.stopHost();
         fs.rmSync(marker);
         f.repo.write('src/extra.cts', 'export const extra = 1;\n');
         const server = f.mcp();

@@ -482,6 +482,8 @@ interface CliWorld {
   /** The kind, origin and directory of each request the stand-in host was sent. */
   readonly served: Array<{ kind: string; origin: string; cwd: unknown }>;
   launches(): number;
+  /** Index the repository in this process, which then lets go of it. */
+  index(): Promise<void>;
   /** Make every later attempt to start a host fail, as in a sandbox that forbids it. */
   forbidHost(): void;
   run(argv: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }>;
@@ -524,6 +526,15 @@ async function cliWorld(t: TestContext): Promise<CliWorld> {
     repo: repo.dir,
     served,
     launches: () => launches,
+    async index() {
+      const composed = composeHost({ cwd: repo.dir, env, home, stderr: sink() });
+      try {
+        const built = await composed.client.handle({ protocol: PROTOCOL_VERSION, kind: 'build', args: { repo: repo.dir } });
+        assert.equal(built.ok, true, JSON.stringify(built.diagnostics));
+      } finally {
+        await composed.dispose();
+      }
+    },
     forbidHost: () => {
       forbidden = true;
     },
@@ -568,6 +579,7 @@ describe('gsd-atlas and the resident host (Q6 = through-host)', { skip: process.
 
   it('health answers in this process when no host can be reached, and says so', async (t) => {
     const world = await cliWorld(t);
+    await world.index();
     world.forbidHost();
     const done = await world.run(['health']);
     assert.equal(world.launches(), 1, 'a host was tried first');

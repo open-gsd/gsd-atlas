@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { compilerWorkerShape, createRealRunner, hostLauncherShape, launchDetached } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
 import { defaultCacheRoot } from '../fact-store/index.ts';
-import { systemClock } from '../facts/index.ts';
+import { diagnostic, systemClock } from '../facts/index.ts';
 import { createGovernor } from '../governor/index.ts';
 import { createPooledGrammarEngine } from '../grammar-engine/index.ts';
 import { createInProcessHostClient, createSocketHostClient, hostPaths } from '../host-client/index.ts';
@@ -193,6 +193,8 @@ export interface SocketClientOptions {
   readonly origin: HostOrigin;
   /** `gsd-atlas-mcp --allow-build`. Default false. */
   readonly allowBuild?: boolean;
+  /** TEST HOOK. Start a resident host. Default: the detached launcher. */
+  readonly launch?: () => Promise<void>;
 }
 
 export type ComposedSocketClient = Pick<Composed, 'client' | 'dispose'>;
@@ -209,25 +211,80 @@ export function composeSocketClient(options: SocketClientOptions): ComposedSocke
     allowBuild: options.allowBuild === true,
     build: readVersion(),
     cwd: options.cwd,
-    async launch() {
-      const launcher = hostLauncherShape({ nodePath: process.execPath, entryPath: resolveHostEntry() });
-      const result = await launchDetached(launcher, { env });
-      if (!result.ok) {
-        throw new Error(`the resident host was not started: ${result.diagnostics.map((each) => each.message).join('; ')}`);
-      }
-    },
+    launch:
+      options.launch ??
+      (async () => {
+        const launcher = hostLauncherShape({ nodePath: process.execPath, entryPath: resolveHostEntry() });
+        const result = await launchDetached(launcher, { env });
+        if (!result.ok) {
+          throw new Error(`the resident host was not started: ${result.diagnostics.map((each) => each.message).join('; ')}`);
+        }
+      }),
   });
   // Each request has its own connection, so there is nothing to close; the host stays for other clients.
   return { client, dispose: () => Promise.resolve() };
 }
+
+/**
+ * The requests a `gsd-atlas` command answers in its own process. None writes a store, and each needs this terminal:
+ * `allow` records into this command's user directory, `lang test` takes a path as it was typed, `lang list` reads this
+ * command's module roots, and `index_state` is the question of `init`, which starts no program.
+ */
+const CLI_OWN_KINDS: ReadonlySet<string> = new Set(['allow', 'lang_list', 'lang_test', 'index_state']);
 
 export interface CliClientOptions extends ComposeOptions {
   /** TEST HOOK. Start a resident host. Default: the detached launcher. */
   readonly launch?: () => Promise<void>;
 }
 
+/**
+ * The client of the `gsd-atlas` command (D-04, Q6 = through-host): whatever opens a store goes to the resident host with
+ * origin `cli`, so one process writes each store and `build` and `maintain` work while agent sessions are open. The
+ * command composes a Host of its own only for `CLI_OWN_KINDS`, on Windows, where the host has no socket yet, and for
+ * `health` when no host can be reached; that answer carries the `host_unreachable` warning.
+ */
 export function composeCliClient(options: CliClientOptions): ComposedSocketClient {
-  return composeHost({ ...options, origin: 'cli' });
+  const home = options.home ?? os.homedir();
+  let own: Composed | undefined;
+  /** The user configuration's warnings are written once, by whichever path reads it first. */
+  let warned = false;
+  const inThisProcess = (): Composed => {
+    own ??= composeHost({ ...options, origin: 'cli', stderr: warned ? { write: () => true } : options.stderr });
+    warned = true;
+    return own;
+  };
+  const resident =
+    process.platform === 'win32'
+      ? undefined
+      : composeSocketClient({
+          cwd: options.cwd,
+          env: options.env,
+          home,
+          origin: 'cli',
+          ...(options.launch === undefined ? {} : { launch: options.launch }),
+        });
+  /** The host's own standard error is discarded, so the person is told about their configuration here. */
+  const warnOnce = (): void => {
+    if (warned) return;
+    warned = true;
+    const loaded = loadUserConfig(defaultRoots(options, home).userDir, options.env);
+    for (const warning of loaded.diagnostics) options.stderr.write(`gsd-atlas: warning ${warning.code}: ${warning.message}\n`);
+  };
+
+  return {
+    client: {
+      async handle(request) {
+        if (resident === undefined || CLI_OWN_KINDS.has(request.kind)) return inThisProcess().client.handle(request);
+        warnOnce();
+        const reply = await resident.client.handle(request);
+        const failure = reply.diagnostics[0];
+        if (request.kind !== 'atlas_status' || failure?.code !== 'host_unreachable') return reply;
+        const answered = await inThisProcess().client.handle(request);
+        return { ...answered, diagnostics: [...answered.diagnostics, diagnostic('host_unreachable', 'warning', failure.message)] };
+      },
+    },
+    dispose: () => own?.dispose() ?? Promise.resolve(),
+  };
 }
 
 /** What decides the runner a Host gets: the environment its children inherit, the user's list, and who started the Host. */

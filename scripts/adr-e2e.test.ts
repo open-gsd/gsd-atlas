@@ -43,6 +43,8 @@ export interface AdrFixture {
   readonly repo: TempGitRepo;
   cli(args: readonly string[]): Promise<Run>;
   mcp(): McpClient;
+  /** Drain the resident host, so no process watches or holds the store. */
+  stopHost(): Promise<void>;
   cleanup(): Promise<void>;
 }
 
@@ -76,6 +78,7 @@ export async function makeAdrFixture(files: Readonly<Record<string, string>>): P
       started.push(server);
       return server;
     },
+    stopHost: () => stopResidentHost(env),
     async cleanup() {
       for (const server of started) await server.killAndStderr();
       started.length = 0;
@@ -245,6 +248,8 @@ describe('the citation gap is visible on ADR answers and in atlas_status, and su
       assert.equal((second.envelope.data as { parsed: number }).parsed, 0, 'the second build parsed nothing');
       await check('after a build that changes nothing');
 
+      // The resident host watches the worktree and would index the new file itself, so it ends first.
+      await fixture.stopHost();
       fixture.repo.write('src/extra.cts', 'export function extra(): number {\n  return 3;\n}\n');
       const third = await fixture.cli(['build', '--repo', fixture.dir]);
       assert.equal((third.envelope.data as { parsed: number }).parsed, 1);

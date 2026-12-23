@@ -31,8 +31,8 @@ const find = async (server: McpClient, fixture: FixtureRepo): Promise<Envelope> 
 const cliEnvelope = (run: CliRun): Envelope => JSON.parse(run.stdout.trim().split('\n')[0] ?? '') as Envelope;
 
 /** Start a server, complete the handshake, and ask once about the repository nobody built. */
-async function startAndAsk(fixture: FixtureRepo): Promise<McpClient> {
-  const server = fixture.mcp({ cwd: fixture.dir });
+async function startAndAsk(fixture: FixtureRepo, env?: Readonly<Record<string, string>>): Promise<McpClient> {
+  const server = fixture.mcp({ cwd: fixture.dir, ...(env === undefined ? {} : { env }) });
   await server.initialize();
   const before = await find(server, fixture);
   assert.equal(before.ok, false);
@@ -82,8 +82,11 @@ describe('read-only flow with the real binaries', () => {
 
   it('second build names the holder', async () => {
     await withFixture('ts-three-files', async (fixture) => {
-      const server = await startAndAsk(fixture);
+      // A server with a host of its own: one that shares the CLI's host never makes a second build wait.
+      const server = await startAndAsk(fixture, fixture.apart);
       assert.equal((await build(fixture)).code, 0);
+      // The CLI's host holds the store it built until it ends.
+      await fixture.stopHost();
       assert.equal((await find(server, fixture)).ok, true, 'the server now leads the index');
 
       const leaseFile = path.join(storeDirOf(fixture), 'lease.json');

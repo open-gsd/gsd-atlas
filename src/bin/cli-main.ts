@@ -1,6 +1,6 @@
 /**
- * The body of the `gsd-atlas` command, with everything the real process supplies injected (IN-07, IN-09): the Host is
- * composed on the first request, not at start, so `--help`, `--version`, a usage error and `init` never build the Host,
+ * The body of the `gsd-atlas` command, with everything the real process supplies injected (IN-07, IN-09): the client is
+ * composed on the first request, not at start, so `--help`, `--version`, a usage error and `init` never reach a Host,
  * read the user configuration or start the engine. Composition happens inside the same try block that reports a
  * failure as the CLI's own `error internal_error` line (exit code 2), and only what was composed is disposed.
  *
@@ -8,12 +8,12 @@
  */
 import type { CliIo } from '../cli/index.ts';
 import type { HostClient } from '../host-client/index.ts';
-import type { Composed } from './compose.ts';
+import type { ComposedSocketClient } from './compose.ts';
 
 export interface CliMainDeps {
   readonly argv: readonly string[];
-  /** Builds the Host. Called at most once, on the first request. */
-  readonly compose: () => Composed;
+  /** Builds the client. Called at most once, on the first request. */
+  readonly compose: () => ComposedSocketClient;
   readonly runCli: (argv: readonly string[], io: CliIo) => Promise<number>;
   readonly version: () => string;
   readonly stdout: { write(text: string): unknown };
@@ -34,7 +34,7 @@ function reasonOf(error: unknown): string {
 
 /** Run the command; resolves to the process exit code (0/1/2/3 as the CLI decides, 2 for a failure outside it). */
 export async function runCliMain(deps: CliMainDeps): Promise<number> {
-  let composed: Composed | undefined;
+  let composed: ComposedSocketClient | undefined;
   const client: HostClient = {
     handle(request) {
       composed ??= deps.compose();

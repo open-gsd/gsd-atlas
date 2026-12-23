@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { makeTempDir } from '../src/test-kit/index.ts';
 import { McpProcess, stderrOf } from './test-helpers/mcp-process.ts';
+import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(root, 'dist');
@@ -407,10 +408,22 @@ test('installed tarball runs the bins', async () => {
   const emptyUser = path.join(scratch.path, 'empty user for diagnostics');
   mkdirSync(emptyUser);
   const emptyState = path.join(scratch.path, 'empty state for diagnostics');
-  const diagnosticsRun = await runChild(process.execPath, [bin, 'diagnostics', 'preview'], prefix, {
+  // `diagnostics` is answered by the resident host of the installed package, so it gets a HOME and a cache of its own.
+  const hostHome = path.join(scratch.path, 'home for diagnostics');
+  mkdirSync(hostHome);
+  const hostEnv = {
+    HOME: hostHome,
+    USERPROFILE: hostHome,
+    XDG_CACHE_HOME: path.join(hostHome, '.cache'),
     GSD_ATLAS_USER_DIR: emptyUser,
     GSD_ATLAS_STATE_DIR: emptyState,
-  });
+  };
+  let diagnosticsRun: Run;
+  try {
+    diagnosticsRun = await runChild(process.execPath, [bin, 'diagnostics', 'preview'], prefix, hostEnv);
+  } finally {
+    await stopResidentHost(hostEnv);
+  }
   assert.equal(diagnosticsRun.exitCode, 0, diagnosticsRun.stderr);
   const preview = JSON.parse(diagnosticsRun.stdout.trim()) as { ok: boolean; data: unknown };
   assert.equal(preview.ok, true);
