@@ -1,25 +1,41 @@
 import { DEGRADED_CODES, isAnswerId, isSessionId } from '../facts/index.ts';
 import type { DegradedCode } from '../facts/index.ts';
-import { RATING_FEATURES, RATING_SCOPES, RATING_VALUES, TOOL_NAMES } from './types.ts';
+import {
+  FINDING_OUTCOMES,
+  GRILLING_ANSWERS,
+  RATING_FEATURES,
+  RATING_SCOPES,
+  RATING_VALUES,
+  RULE_FAMILIES,
+  TOOL_NAMES,
+  UNCHECKED_CODES,
+  VERDICT_KINDS,
+  VERDICT_MOMENTS,
+} from './types.ts';
 import type {
   AnswerEvent,
+  FindingEvent,
   FreshnessEvent,
+  GrillingEvent,
   IndexHealthEvent,
   MetricsEvent,
   RatingEvent,
   RatingFeature,
   RatingScope,
   RatingValue,
+  ShadowEvent,
   ToolName,
+  UncheckedCode,
+  VerdictEvent,
 } from './types.ts';
 
 /**
  * Runtime check of the closed event vocabulary (MET-01 privacy prohibition). Written without a schema
  * library and with relative imports only, so the module that guards what may be recorded depends on nothing
- * it could be talked out of. It accepts exactly four shapes with exactly their keys; every string is a
- * member of a closed set (or an answer or session id of exactly the shape this program makes) and every other
- * field is a finite non-negative number or a boolean. A rejection names a fixed reason code and never echoes
- * the input.
+ * it could be talked out of. It accepts exactly the shapes of `MetricsEvent` with exactly their keys; every
+ * string is a member of a closed set, compared exactly (or an answer or session id of exactly the shape this
+ * program makes), a list holds only such members, and every other field is a finite non-negative number or a
+ * boolean. A rejection names a fixed reason code and never echoes the input.
  */
 
 export type RejectReason =
@@ -32,6 +48,10 @@ export type RejectReason =
   | 'bad_number'
   | 'bad_boolean'
   | 'bad_rating'
+  | 'bad_verdict'
+  | 'bad_unchecked'
+  | 'bad_finding'
+  | 'bad_grilling'
   | 'unreadable';
 
 export type ValidationResult =
@@ -42,8 +62,16 @@ const ANSWER_KEYS = ['kind', 'tool', 'ok', 'latencyMs', 'results', 'estimatedTok
 const FRESHNESS_KEYS = ['kind', 'lagMs'] as const;
 const HEALTH_KEYS = ['kind', 'files', 'errorFiles', 'staleFiles', 'sizeBytes'] as const;
 
+const VERDICT_KEYS = ['kind', 'moment', 'verdict', 'unchecked'] as const;
+const FINDING_KEYS = ['kind', 'family', 'outcome', 'count'] as const;
+const SHADOW_KEYS = ['kind', 'agreed'] as const;
+const GRILLING_KEYS = ['kind', 'answered_by'] as const;
+
 /** A generous bound on `degraded`; the closed set has far fewer members and duplicates are collapsed. */
 const MAX_DEGRADED_INPUT = 64;
+
+/** A generous bound on `unchecked`, which holds one entry for each rule that was not checked. */
+const MAX_UNCHECKED_INPUT = 10_000;
 
 const hasOwn = (target: object, key: string): boolean => Object.prototype.hasOwnProperty.call(target, key);
 
@@ -135,12 +163,55 @@ function validateRating(source: Record<string, unknown>): ValidationResult {
   return { ok: true, event };
 }
 
+/** Exact membership of a closed list: no trimming, no case folding, and nothing inherited counts. */
+const isMember = <T extends string>(list: readonly T[], value: unknown): value is T => (list as readonly unknown[]).includes(value);
+
+function validateVerdict(source: Record<string, unknown>): ValidationResult {
+  const { moment, verdict, unchecked } = source;
+  if (!isMember(VERDICT_MOMENTS, moment) || !isMember(VERDICT_KINDS, verdict)) return fail('bad_verdict');
+  if (!Array.isArray(unchecked) || unchecked.length > MAX_UNCHECKED_INPUT) return fail('bad_unchecked');
+  const reasons: UncheckedCode[] = [];
+  // Every entry is kept, repeats included: one rule each.
+  for (const reason of unchecked as readonly unknown[]) {
+    if (!isMember(UNCHECKED_CODES, reason)) return fail('bad_unchecked');
+    reasons.push(reason);
+  }
+  const event: VerdictEvent = { kind: 'verdict', moment, verdict, unchecked: reasons };
+  return { ok: true, event };
+}
+
+function validateFinding(source: Record<string, unknown>): ValidationResult {
+  const { family, outcome, count } = source;
+  if (!isMember(RULE_FAMILIES, family) || !isMember(FINDING_OUTCOMES, outcome)) return fail('bad_finding');
+  if (!isCount(count) || !Number.isSafeInteger(count)) return fail('bad_number');
+  const event: FindingEvent = { kind: 'finding', family, outcome, count };
+  return { ok: true, event };
+}
+
+function validateShadow(source: Record<string, unknown>): ValidationResult {
+  const { agreed } = source;
+  if (typeof agreed !== 'boolean') return fail('bad_boolean');
+  const event: ShadowEvent = { kind: 'shadow', agreed };
+  return { ok: true, event };
+}
+
+function validateGrilling(source: Record<string, unknown>): ValidationResult {
+  const { answered_by } = source;
+  if (!isMember(GRILLING_ANSWERS, answered_by)) return fail('bad_grilling');
+  const event: GrillingEvent = { kind: 'grilling', answered_by };
+  return { ok: true, event };
+}
+
 /** The keys a candidate event of `kind` must have, or null when `kind` is not a known kind. */
 function expectedKeys(source: Record<string, unknown>): readonly string[] | RejectReason | null {
   const kind = source.kind;
   if (kind === 'answer') return ANSWER_KEYS;
   if (kind === 'freshness') return FRESHNESS_KEYS;
   if (kind === 'index_health') return HEALTH_KEYS;
+  if (kind === 'verdict') return VERDICT_KEYS;
+  if (kind === 'finding') return FINDING_KEYS;
+  if (kind === 'shadow') return SHADOW_KEYS;
+  if (kind === 'grilling') return GRILLING_KEYS;
   if (kind !== 'rating') return null;
   const scope = source.scope;
   if (typeof scope !== 'string' || !(RATING_SCOPES as readonly string[]).includes(scope)) return 'bad_rating';
@@ -164,6 +235,10 @@ export function validateEvent(value: unknown): ValidationResult {
     if (kind === 'answer') return validateAnswer(source);
     if (kind === 'freshness') return validateFreshness(source);
     if (kind === 'rating') return validateRating(source);
+    if (kind === 'verdict') return validateVerdict(source);
+    if (kind === 'finding') return validateFinding(source);
+    if (kind === 'shadow') return validateShadow(source);
+    if (kind === 'grilling') return validateGrilling(source);
     return validateHealth(source);
   } catch {
     // A getter or a proxy trap threw: the value is not a plain record of the allowed shapes.

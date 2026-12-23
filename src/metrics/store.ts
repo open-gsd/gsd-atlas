@@ -106,7 +106,7 @@ function writeBatch(db: Db, batch: readonly Queued[], pending: Pending, now: num
       add(hourBucket(at), ['freshness_lag_ms_bucket', bucketLabelFor(LAG_BUCKETS_MS, event.lagMs), 1]);
     } else if (event.kind === 'rating') {
       ratings.push({ event, at });
-    } else {
+    } else if (event.kind === 'index_health') {
       // Batch order is arrival order, so the last event of a batch is the newest.
       for (const [metric, value] of healthGauges(event)) gauges.set(metric, { value, at });
     }
