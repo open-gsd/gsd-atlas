@@ -16,7 +16,7 @@ updated: 2026-12-23T16:26:12.521Z
 expected: The session shows "advising only"; both edits proceed (fail open); `~/.claude/settings.json` holds Atlas's three entries beside the person's own.
 why_human: No real Claude Code session has run against this code. Unproven without it: that Claude Code itself lets the edit go on when the http hook is refused, and that it reads the entries init writes. The same session as the next item covers this.
 result: pass
-evidence: "Claude Code 2.1.357, temporary home, fresh gsd-core copy. SessionStart said advising only; all eight atlas_* tools were listed; with the host stopped the Edit went through and the screen showed ECONNREFUSED for the hook. With the host up, the edit hook message reached the agent, and atlas_how over MCP answered for README.md (no_rules). settings.json held only the three Atlas entries, so entries beside a person's own were not shown here."
+evidence: "Claude Code 2.1.357, temporary home, fresh gsd-core copy. SessionStart said advising only; all eight atlas_* tools were listed; with the host stopped the Edit went through and the screen showed ECONNREFUSED for the hook; the agent said that it saw no hook message then. With the host up, the edit hook message reached the agent, and atlas_how over MCP answered for README.md (no_rules). settings.json held only the three Atlas entries, so entries beside a person's own were not shown here."
 
 ### 2. In a temporary home, run `gsd-atlas init`, start a Claude Code session on a gsd-core checkout, read the SessionStart context, edit a file, kill the resident host process (its pid is `guide.host.pid` in `gsd-atlas status --json`), edit again, then start a new session.
 expected: The first session shows "advising only"; both edits proceed; the new session's context says Atlas was unreachable (reason `host_died`); `gsd-atlas status` shows the outage.
@@ -28,7 +28,7 @@ evidence: "A session started after a killed host was told host_died with its tim
 expected: The proposal shows evidence for every field and the @types/node conflict; the written concept names platforms, deployment targets, language levels and rule packs, has a human verification with the id typed, and shows as one new file in `git status`.
 why_human: Nobody has run Atlas on a real gsd-core checkout. Unproven without it: the phase goal's and criterion 1's "on gsd-core".
 result: pass
-evidence: "Fresh gsd-core copy in a temporary folder. The proposal named a source for each value and the @types/node conflict; confirm showed the concept before it asked; one new folder okf/ appeared; the status is confirmed."
+evidence: "Fresh gsd-core copy in a temporary folder. The proposal named a source for each value and the @types/node conflict; confirm showed the concept before it asked; one new folder okf/ appeared; the status is confirmed. Checked by script afterwards: over MCP and the resident host, atlas_how and atlas_impact gave cited answers about a symbol of gsd-core, with the profile confirmed."
 
 ### 4. On the same Mac, run `gsd-atlas init`, restart Xcode, open a project, and ask Claude Agent in Xcode which tools it has.
 expected: The `atlas_*` tools are listed; Xcode's other agent settings are unchanged.
