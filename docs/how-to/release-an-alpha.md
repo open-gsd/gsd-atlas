@@ -30,7 +30,7 @@ Each step says how to check it first. If the check passes, go to the next step.
 Each release uses the newest versions, on that day, of the packages Atlas relies on. Do this in a small pull request of its own.
 
 1. Run `npm outdated`. It lists each package that has a newer version.
-2. Install each newer version exactly: `npm install --ignore-scripts --save-exact <package>@<version>`, with `--save-dev` for a development package.
+2. Write each newer version in `package.json`, exact and with no range. Then run `npm update --ignore-scripts`, which brings `package-lock.json` up to date, the indirect packages included.
    - `web-tree-sitter` and `tree-sitter-cli` always have the same version. Set `cli.version` to it in each `grammar.lock`, then run `npm run grammar:verify`.
    - `@types/node` stays on the lowest Node version that Atlas supports.
    - If a newest version needs more than a small change, keep the old one, and say why in the pull request.
