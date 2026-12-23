@@ -21,6 +21,8 @@ export interface ServeHostSocketOptions {
   /** The build version hello reports. */
   readonly build: string;
   readonly protocol: number;
+  /** Called once, as soon as a drain request has come and before the socket file is removed. */
+  readonly onDraining?: () => void;
   /** Called once, after a drain request has been served and the requests in flight have finished. */
   readonly onDrain: () => void;
   /** How long a client may take to send its headers and its request. Default 5 and 30 seconds. */
@@ -222,6 +224,7 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
 
   /** Reached once: after `close()`, every later request is answered 503. */
   function drain(response: http.ServerResponse): void {
+    options.onDraining?.();
     // Stop listening before the reply is written, so that a client which has the reply cannot connect again.
     const done = close();
     response.setHeader('connection', 'close');

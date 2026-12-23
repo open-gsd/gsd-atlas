@@ -134,6 +134,8 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     build: version,
     protocol: PROTOCOL_VERSION,
     handle: (request, origin, allowBuild) => tracked(() => answer(request, { origin, allowBuild: origin === 'mcp' && allowBuild })),
+    // The drain removes the socket file itself. While requests finish, that must not be taken for a host that lost it.
+    onDraining: () => lifetime?.stop(),
     onDrain: () => end('drain'),
   });
   lifetime = watchHostLifetime({
