@@ -437,9 +437,11 @@ test('deeply nested tests are read as fast as any code', async () => {
     [`${'x ? '.repeat(deep)}widgets.spin()${' : y'.repeat(deep)};`, 'conditionals nested in the consequence'],
     [`${'if (widgets.spin) { '.repeat(deep)}widgets.spin();${' }'.repeat(deep)}`, 'nested if blocks'],
   ] as const;
-  const started = performance.now();
+  // Processor time, so that other work on the machine does not count.
+  const started = process.cpuUsage();
   for (const [code, shape] of shapes) assert.ok((await guards(`${NS}${code}`)).length > 0, shape);
-  assert.ok(performance.now() - started < 12_000);
+  const { user, system } = process.cpuUsage(started);
+  assert.ok((user + system) / 1000 < 12_000);
 });
 
 /** One case that the form does not cover, for each published form. */

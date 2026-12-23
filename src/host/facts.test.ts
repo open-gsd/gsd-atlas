@@ -570,12 +570,20 @@ async function warming(t: TestContext, { background = true }: { readonly backgro
   t.after(() => held.open());
   const grammars = gatedEngine(t, held.opened);
   const clock = new FakeClock(Date.UTC(2026, 0, 2));
+  const armed: number[] = [];
+  const after = clock.after.bind(clock);
+  clock.after = (ms, fn) => {
+    armed.push(ms);
+    return after(ms, fn);
+  };
   const { world, site } = await served(t, { engine: grammars.engine, clock, background });
   await confirmedBefore(world);
   // Another process built the facts, as after an earlier start.
   const earlier = world.anotherHost({ background: false });
   assert.equal((await send(earlier, 'rules_refresh', { repo: world.repo.dir })).ok, true);
-  return { world, site, clock, grammars, open: held.open };
+  /** Time may move only once the edit's wait is armed, however long a busy machine takes to get there. */
+  const waiting = (): Promise<void> => until(() => armed.includes(WARM_WAIT_MS), 'the edit to wait for the start');
+  return { world, site, clock, grammars, waiting, open: held.open };
 }
 
 /** A reply that says whether it has come. */
@@ -624,9 +632,9 @@ test('a call during the start waits for the one load', LIMIT, async (t) => {
 });
 
 test('a load that hangs lets the edit go ahead', LIMIT, async (t) => {
-  const { world, clock, grammars } = await warming(t);
+  const { world, clock, grammars, waiting } = await warming(t);
   const told = watched(send(world.host, 'tell', writeEvent(world.repo.dir), 'hook'));
-  await delay(300);
+  await waiting();
   await clock.advance(WARM_WAIT_MS - 1);
   await aMoment();
   assert.equal(told.settled, false);
@@ -639,9 +647,9 @@ test('a load that hangs lets the edit go ahead', LIMIT, async (t) => {
 });
 
 test('the call after the load ended is judged', LIMIT, async (t) => {
-  const { world, clock, open } = await warming(t);
+  const { world, clock, waiting, open } = await warming(t);
   const told = send(world.host, 'tell', writeEvent(world.repo.dir), 'hook');
-  await delay(300);
+  await waiting();
   await clock.advance(WARM_WAIT_MS);
   assert.equal(verdictOf(await told).kind, 'proceed');
 
