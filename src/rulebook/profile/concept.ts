@@ -67,7 +67,8 @@ function declared(evidence: readonly Evidence[], name: string): string | null {
   return found === undefined ? null : single(found.raw);
 }
 
-function profileOf(proposal: ProfileProposal, edits: ProfileEdits): AtlasProfile {
+/** `x-atlas-profile` as confirming `proposal` with `edits` writes it. */
+export function profileOf(proposal: ProfileProposal, edits: ProfileEdits): AtlasProfile {
   const { fields } = proposal;
   return {
     platforms: [proposal.platform],
@@ -131,20 +132,41 @@ type Signature =
   | { readonly humanId: string; readonly version: string; readonly now: number }
   | { readonly humanId?: undefined; readonly version?: undefined; readonly now?: undefined };
 
-/** The frontmatter and body of the concept that confirming `proposal` with `edits` writes. */
+/** The concept that is being replaced. */
+interface Existing {
+  readonly frontmatter: Readonly<Record<string, unknown>>;
+  readonly body: string;
+}
+
+/** The verifications already there, as history: a new `generated.at` makes each of them no longer current. */
+function history(verified: unknown): readonly unknown[] {
+  if (Array.isArray(verified)) return verified;
+  return verified === undefined || verified === null ? [] : [verified];
+}
+
+/**
+ * The frontmatter and body of the concept that confirming `proposal` with `edits` writes. Over an `existing` concept,
+ * only `type`, `title`, `status`, `generated`, `verified` (appended to) and the two `x-atlas-*` keys are replaced;
+ * every other key and the body are kept.
+ */
 export function buildProfileConcept(
-  input: { readonly proposal: ProfileProposal; readonly edits: ProfileEdits } & Signature,
+  input: { readonly proposal: ProfileProposal; readonly edits: ProfileEdits; readonly existing?: Existing | undefined } & Signature,
 ): { readonly frontmatter: Record<string, unknown>; readonly body: string } {
   const profile = profileOf(input.proposal, input.edits);
   const inputs = input.proposal.inputs_sha256;
   const at = input.now === undefined ? undefined : new Date(input.now).toISOString();
+  const { generated, ...kept } = input.existing?.frontmatter ?? {};
+  const earlier = history(kept['verified']);
   const frontmatter: Record<string, unknown> = {
+    ...kept,
     type: PROFILE_CONCEPT_TYPE,
     title: 'Environment profile',
     status: 'stable',
-    ...(at === undefined ? {} : { generated: { by: `gsd-atlas/${input.version ?? ''}`, at }, verified: [{ by: `human:${input.humanId ?? ''}`, at }] }),
+    ...(at === undefined
+      ? {}
+      : { generated: { by: `gsd-atlas/${input.version ?? ''}`, at }, verified: [...earlier, { by: `human:${input.humanId ?? ''}`, at }] }),
     'x-atlas-profile': profile,
     'x-atlas-confirmation': { 'inputs-sha256': inputs, 'content-sha256': contentHash(profile, inputs) },
   };
-  return { frontmatter, body: BODY };
+  return { frontmatter, body: input.existing?.body ?? BODY };
 }

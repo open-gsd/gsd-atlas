@@ -9,10 +9,13 @@ import path from 'node:path';
 import { isInside } from '../../facts/index.ts';
 import type { Clock } from '../../facts/index.ts';
 import type { ProjectFs } from '../../project-model/index.ts';
-import { renderConcept } from '../okf/frontmatter.ts';
+import { parseConcept, renderConcept } from '../okf/frontmatter.ts';
+import type { Concept } from '../okf/frontmatter.ts';
 import { buildProfileConcept, conceptPathIn } from './concept.ts';
 import type { ProfileEdits } from './concept.ts';
 import { proposeProfile } from './propose.ts';
+import { profileDifference, readConfirmed } from './status.ts';
+import type { ProfileDifference } from './status.ts';
 import type { ProfileProposal } from './types.ts';
 
 export type ConfirmOrigin = 'cli' | 'mcp' | 'hook';
@@ -101,6 +104,7 @@ export type ProfileRefusalReason =
   | 'unknown_field'
   | 'invalid_value'
   | 'invalid_human_id'
+  | 'existing_unreadable'
   | 'write_refused'
   | 'write_failed';
 
@@ -130,7 +134,8 @@ export interface ProfilePreview {
   /** sha256 of `concept_text`, which holds the inputs hash: what the confirm call has to repeat. */
   readonly sha256: string;
   readonly proposal: ProfileProposal;
-  readonly difference_from_confirmed: readonly never[];
+  /** Empty when there is no confirmed profile to compare with. */
+  readonly difference_from_confirmed: readonly ProfileDifference[];
 }
 
 interface PreviewInput {
@@ -140,14 +145,53 @@ interface PreviewInput {
   readonly edits: Readonly<Record<string, unknown>>;
 }
 
-/** What confirming `edits` would write now. Writes nothing. */
-export async function previewConfirm(input: PreviewInput): Promise<ProfilePreview | ProfileRefusal> {
+/** A preview, with what the confirm call needs to write it. */
+interface Prepared {
+  readonly ok: true;
+  readonly preview: ProfilePreview;
+  readonly edits: ProfileEdits;
+  readonly existing: Concept | undefined;
+}
+
+async function prepare(input: PreviewInput): Promise<Prepared | ProfileRefusal> {
   const checked = checkEdits(input.edits);
   if (!checked.ok) return checked;
+  const { edits } = checked;
+  // A file that is there and cannot be read as a concept is somebody's content: it is never written over.
+  const read = await input.fs.readText(conceptPathIn(input.root));
+  let existing: Concept | undefined;
+  if (read.kind !== 'missing') {
+    const parsed = read.kind === 'ok' ? parseConcept(read.text) : undefined;
+    if (parsed === undefined || 'error' in parsed) return refuse('bad_request', 'existing_unreadable');
+    existing = parsed;
+  }
   const proposal = await proposeProfile({ fs: input.fs, root: input.root });
-  const concept = buildProfileConcept({ proposal, edits: checked.edits });
-  const text = renderConcept(concept.frontmatter, concept.body);
-  return { ok: true, concept_text: text, sha256: createHash('sha256').update(text, 'utf8').digest('hex'), proposal, difference_from_confirmed: [] };
+  const text = textOf(buildProfileConcept({ proposal, edits, existing }), existing);
+  if (text === undefined) return refuse('bad_request', 'existing_unreadable');
+  const confirmed = existing === undefined ? undefined : readConfirmed(existing.frontmatter);
+  const preview: ProfilePreview = {
+    ok: true,
+    concept_text: text,
+    sha256: createHash('sha256').update(text, 'utf8').digest('hex'),
+    proposal,
+    difference_from_confirmed: confirmed?.ok === true ? profileDifference(confirmed.profile, proposal, edits) : [],
+  };
+  return { ok: true, preview, edits, existing };
+}
+
+/** The file's text, or undefined when the concept being replaced cannot be written back (an anchor it shares). */
+function textOf(concept: ReturnType<typeof buildProfileConcept>, existing: Concept | undefined): string | undefined {
+  try {
+    return renderConcept(concept.frontmatter, concept.body, existing?.source);
+  } catch {
+    return undefined;
+  }
+}
+
+/** What confirming `edits` would write now. Writes nothing. */
+export async function previewConfirm(input: PreviewInput): Promise<ProfilePreview | ProfileRefusal> {
+  const prepared = await prepare(input);
+  return prepared.ok ? prepared.preview : prepared;
 }
 
 interface ConfirmInput extends PreviewInput {
@@ -170,19 +214,23 @@ export async function confirmProfile(input: ConfirmInput): Promise<{ readonly ok
   const checked = checkEdits(input.edits);
   if (!checked.ok) return checked;
   if (!matches(input.humanId, HUMAN_ID)) return refuse('bad_request', 'invalid_human_id');
-  const preview = await previewConfirm(input);
-  if (!preview.ok) return preview;
+  const prepared = await prepare(input);
+  if (!prepared.ok) return prepared;
+  const { preview, edits, existing } = prepared;
   if (preview.sha256 !== input.previewSha256) return refuse('not_permitted', 'stale_preview');
 
   const concept = buildProfileConcept({
     proposal: preview.proposal,
-    edits: checked.edits,
+    edits,
+    existing,
     humanId: input.humanId,
     version: input.version,
     now: input.clock.now(),
   });
+  const text = textOf(concept, existing);
+  if (text === undefined) return refuse('bad_request', 'existing_unreadable');
   const file = conceptPathIn(input.root);
-  const written = await input.writer.writeText(file, renderConcept(concept.frontmatter, concept.body));
+  const written = await input.writer.writeText(file, text);
   if (written !== 'written') return refuse('bad_request', `write_${written}`);
   return { ok: true, path: file };
 }

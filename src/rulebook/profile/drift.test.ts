@@ -178,7 +178,7 @@ test('a concept that cannot be read is unreadable, never a throw', async () => {
     '---\ntype: [\n---\n',
     '---\ntype: Something Else\n---\n',
     // A structure that holds itself.
-    '---\ntype: Environment Profile\ngenerated: { at: 2026-12-22T12:00:00Z }\nverified: [{ by: "human:reviewer", at: 2026-12-22T12:00:00Z }]\nx-atlas-profile: &p { self: *p }\n---\n',
+    '---\ntype: Environment Profile\ngenerated: { at: 2026-12-22T12:00:00Z }\nverified: [{ by: "human:reviewer", at: 2026-12-22T12:00:00Z }]\nstatus: stable\nx-atlas-profile: &p { self: *p }\nx-atlas-confirmation: { inputs-sha256: a, content-sha256: b }\n---\n',
   ];
   for (const text of files) {
     await confirmed(async (root) => {

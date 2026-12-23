@@ -39,6 +39,23 @@ export function parseConcept(text: string): Concept | { readonly error: ConceptE
   return { frontmatter: value as Record<string, unknown>, body: rest.slice(closing.index + closing[0].length), source };
 }
 
+const timeOf = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : Number.NaN);
+const at = (value: unknown): number => timeOf((value as { readonly at?: unknown } | null | undefined)?.at);
+
+/**
+ * Whether a person has verified the concept as it was last generated: a `verified` entry `by` a `human:` actor, at or
+ * after `generated.at`. An earlier verification was of other content (OKF v0.3).
+ */
+export function isCurrentHumanVerification(frontmatter: Readonly<Record<string, unknown>>): boolean {
+  const generated = at(frontmatter['generated']);
+  const verified: unknown = frontmatter['verified'];
+  if (Number.isNaN(generated) || !Array.isArray(verified)) return false;
+  return verified.some((entry: unknown) => {
+    const by = (entry as { readonly by?: unknown } | null | undefined)?.by;
+    return typeof by === 'string' && /^human:./.test(by) && at(entry) >= generated;
+  });
+}
+
 /** `source` with the keys of `frontmatter` that differ replaced, so that the rest keeps its order and its comments. */
 function merged(source: string, frontmatter: Readonly<Record<string, unknown>>): Document {
   const document = parseDocument(source);
