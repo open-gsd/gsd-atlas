@@ -25,7 +25,7 @@ const known = (value: string | readonly string[], ...evidence: Evidence[]): Prof
 const unread = (field: RawField): ProfileField => ({ value: null, state: 'unknown', evidence: [evidenceOf(field)] });
 
 /** The lowest version a range allows. A range `semver` cannot parse, or that says nothing, has none. */
-function floorOf(range: string): string | undefined {
+export function floorOf(range: string): string | undefined {
   if (range.trim() === '' || validRange(range) === null) return undefined;
   return minVersion(range)?.version;
 }
@@ -38,9 +38,11 @@ function nodeFloor(facts: PackageFacts): ProfileField {
 }
 
 /** The major line `.nvmrc` pins. An alias (`lts/*`, `node`, a codename) is not a version and is not resolved. */
+export const lineOf = (raw: string): string | undefined => /^v?(\d+)(?:\.\d+){0,2}$/.exec(raw)?.[1];
+
 function nodeLine(nvmrc: RawField | undefined): ProfileField {
   if (nvmrc === undefined) return UNKNOWN;
-  const line = /^v?(\d+)(?:\.\d+){0,2}$/.exec(nvmrc.raw)?.[1];
+  const line = lineOf(nvmrc.raw);
   return line === undefined ? unread(nvmrc) : known(line, evidenceOf(nvmrc));
 }
 

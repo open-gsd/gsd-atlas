@@ -3,6 +3,7 @@
  * under `x-atlas-*` is built here, and nothing here reads or writes a file.
  */
 import { createHash } from 'node:crypto';
+import { floorOf, lineOf } from './propose.ts';
 import type { Evidence, ProfileFieldName, ProfileProposal } from './types.ts';
 
 /**
@@ -27,6 +28,11 @@ export interface ProfileEdits {
   readonly ts_lib?: readonly string[];
   readonly rule_packs?: readonly string[];
 }
+
+/** A value of the profile that can differ: each field, and the two declared ranges, which no person can set. */
+export type ProfileValueName = ProfileFieldName | 'typescript_declared' | 'types_node_declared';
+
+type ProfileValue = string | readonly string[] | null;
 
 /** One input, as read, with the field it gave. */
 export interface ConceptEvidence {
@@ -62,7 +68,7 @@ const single = (value: string | readonly string[] | null): string | null => (typ
 const list = (value: string | readonly string[] | null): readonly string[] | null => (value === null || typeof value === 'string' ? null : value);
 
 /** The range `package.json` declares. Installed evidence has the key `version`, so it never matches. */
-function declared(evidence: readonly Evidence[], name: string): string | null {
+function declared(evidence: readonly Pick<Evidence, 'key' | 'raw'>[], name: string): string | null {
   const found = evidence.find((item) => item.key.endsWith(`.${name}`));
   return found === undefined ? null : single(found.raw);
 }
@@ -97,8 +103,8 @@ export function profileOf(proposal: ProfileProposal, edits: ProfileEdits): Atlas
   };
 }
 
-/** The value of each proposal field as the concept holds it. */
-export function valuesOf(profile: AtlasProfile): Readonly<Record<ProfileFieldName, string | readonly string[] | null>> {
+/** Each value of the profile as the concept holds it. */
+export function valuesOf(profile: AtlasProfile): Readonly<Record<ProfileValueName, ProfileValue>> {
   const { typescript } = profile['language-levels'];
   return {
     node_floor: profile['deployment-targets'].node,
@@ -108,6 +114,31 @@ export function valuesOf(profile: AtlasProfile): Readonly<Record<ProfileFieldNam
     ts_target: typescript.target,
     ts_lib: typescript.lib,
     rule_packs: profile['rule-packs'],
+    typescript_declared: typescript.declared,
+    types_node_declared: profile['types-node'].declared,
+  };
+}
+
+/**
+ * The values that `evidence` stands for, whatever a person then confirmed. Rule packs have no source. A value with no
+ * evidence, or with evidence that gives none, is null.
+ */
+export function sourceValues(evidence: readonly ConceptEvidence[]): Readonly<Record<Exclude<ProfileValueName, 'rule_packs'>, ProfileValue>> {
+  const of = (field: ProfileFieldName): readonly ConceptEvidence[] => evidence.filter((item) => item.field === field);
+  const read = (field: ProfileFieldName): ProfileValue => of(field)[0]?.raw ?? null;
+  // Installed evidence has the key `version`; the declared range beside it is not the value.
+  const installed = (field: ProfileFieldName): string | null => single(of(field).find((item) => item.key === 'version')?.raw ?? null);
+  const range = single(read('node_floor'));
+  const nvmrc = single(read('node_line'));
+  return {
+    node_floor: range === null ? null : (floorOf(range) ?? null),
+    node_line: nvmrc === null ? null : (lineOf(nvmrc) ?? null),
+    typescript: installed('typescript'),
+    types_node: installed('types_node'),
+    ts_target: single(read('ts_target')),
+    ts_lib: list(read('ts_lib')),
+    typescript_declared: declared(of('typescript'), 'typescript'),
+    types_node_declared: declared(of('types_node'), '@types/node'),
   };
 }
 
