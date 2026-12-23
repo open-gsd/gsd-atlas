@@ -84,3 +84,18 @@ test('a confirmed profile is confirmed, and a changed input shows the field diff
   // Text from the repository is cleaned before it reaches a person or an agent.
   assert.equal(JSON.stringify(changed.difference).includes('\u202e'), false);
 });
+
+test('an unrelated edit leaves the profile confirmed, and a new .nvmrc line is shown as a change (D-27)', async (t) => {
+  const at = world(t);
+  await confirm(at);
+
+  const manifest = path.join(at.root, 'package.json');
+  const parsed = JSON.parse(fs.readFileSync(manifest, 'utf8')) as Record<string, unknown>;
+  fs.writeFileSync(manifest, JSON.stringify({ ...parsed, description: 'a new description' }));
+  const edited = await statusGuide(at.repo, FACTS);
+  assert.deepEqual([edited.profile, edited.advising_only, edited.difference], ['confirmed', false, []]);
+
+  fs.writeFileSync(path.join(at.root, '.nvmrc'), '25\n');
+  const changed = await statusGuide(at.repo, FACTS);
+  assert.deepEqual([changed.profile, changed.difference], ['changed', [{ field: 'node_line', confirmed: '24', proposed: '25' }]]);
+});

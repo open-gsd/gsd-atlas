@@ -388,6 +388,16 @@ describe('status: the resident host part', () => {
     assert.equal(guideLines({ ...guide, profile: 'confirmed', difference: [] })[0], 'profile confirmed');
   });
 
+  it('shows a declared range that is the only difference, with both values', async (t) => {
+    const h = await world(t);
+    const difference = [{ field: 'typescript_declared', confirmed: '^6.0.3', proposed: '^7.0.0' }];
+    const guide = await guideOf(h, resident(h, { profile: 'changed', advising_only: false, difference }));
+    assert.equal(
+      guideLines(guide)[0],
+      'profile changed since a person confirmed it, and the confirmed one applies: typescript_declared ^6.0.3 -> ^7.0.0',
+    );
+  });
+
   it('says when the hook port is in use', async (t) => {
     const h = await world(t);
     const guide = await guideOf(h, resident(h, { hook_port: 'in_use' }));
