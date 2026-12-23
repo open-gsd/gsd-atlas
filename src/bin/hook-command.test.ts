@@ -208,6 +208,16 @@ test('an answer that is not a verdict is a bad response too', { skip: SKIP }, as
   assert.deepEqual(outages(world), ['hook bad_response']);
 });
 
+test('an answer that is JSON but no envelope is a bad response too', { skip: SKIP }, async (t) => {
+  const world = makeWorld(t);
+  await world.serve((response) => response.end('{}'));
+
+  const ran = run(world, 'session-start', START);
+  assert.equal(await ran.code, 0);
+  assert.match(contextOf(ran.out), UNBLOCKED);
+  assert.deepEqual(outages(world), ['hook bad_response']);
+});
+
 test('a session outside a repository is not an outage: nothing is printed', { skip: SKIP }, async (t) => {
   const world = makeWorld(t);
   await world.serve((response) =>

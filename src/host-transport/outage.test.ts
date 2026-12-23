@@ -88,6 +88,14 @@ test('a log that can not be written or read costs nothing but the line', (t) => 
   assert.deepEqual(takeOutages(log), []);
 });
 
+test('a directory where the log belongs is taken as no outage, without throwing', (t) => {
+  const log = logIn(t);
+  fs.mkdirSync(log.outageLog, { recursive: true });
+
+  appendOutage(log, { surface: 'hook', reason: 'timeout' });
+  assert.deepEqual(takeOutages(log), []);
+});
+
 test('a link where the log belongs is not written through or read', { skip: process.platform === 'win32' }, (t) => {
   const log = logIn(t);
   const target = path.join(path.dirname(log.dir), 'elsewhere');
