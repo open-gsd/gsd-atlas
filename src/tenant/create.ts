@@ -19,7 +19,7 @@ import { readGrammarVersion, resolveModules } from '../lang/index.ts';
 import { createNoopMetrics, openMetrics } from '../metrics/index.ts';
 import type { Metrics } from '../metrics/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
-import { BUG_HINT, createQuery, errorEnvelope } from '../query/index.ts';
+import { BUG_HINT, DEFAULT_QUERY_CONFIG, createQuery, errorEnvelope } from '../query/index.ts';
 import type { ExplainPort, FreshPort, TierInfo } from '../query/index.ts';
 import { chooseAdrDirs, createAdrDirectory } from './adr.ts';
 import { DEFAULT_TENANT_TUNING } from './defaults.ts';
@@ -982,6 +982,18 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         return sink.degraded.length === 0 ? reply : { ...reply, degraded: sink.degraded };
       } catch (error) {
         return failure(error);
+      } finally {
+        idle.touch();
+      }
+    },
+
+    async freshen(worktree: string, paths: readonly string[]): Promise<'fresh' | 'stale'> {
+      idle.touch();
+      try {
+        const report = await fresh.ensureFresh(worktree, paths, DEFAULT_QUERY_CONFIG.ensureFreshWaitMs);
+        return report.complete ? 'fresh' : 'stale';
+      } catch {
+        return 'stale';
       } finally {
         idle.touch();
       }

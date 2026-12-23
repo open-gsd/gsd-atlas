@@ -17,7 +17,14 @@ export type { InProcessHostClientOptions } from './in-process.ts';
 export { createSocketHostClient } from './socket.ts';
 export type { SocketHostClientOptions } from './socket.ts';
 // Where the resident host of this user lives, so adapters reach it through the seam.
-export { HOOK_TOKEN_FILE, hostPaths } from '../host-transport/index.ts';
+export {
+  DEFAULT_HOOK_PORT,
+  HOOK_COMMAND_TIMEOUT_MS,
+  HOOK_TOKEN_FILE,
+  ensureTokens,
+  hostPaths,
+  rotateHookToken,
+} from '../host-transport/index.ts';
 export type { HostPaths } from '../host-transport/index.ts';
 export {
   DIAGNOSTICS_KIND,
@@ -28,10 +35,13 @@ export {
   RATING_FEATURES,
   RATING_SCOPES,
   RATING_VALUES,
+  hookPortOf,
+  writeHookPortSetting,
 } from '../host/index.ts';
 export type {
   DisableData,
   HistoryData,
+  HookPortWrite,
   IndexStateData,
   LangListData,
   PreviewData,

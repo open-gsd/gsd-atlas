@@ -39,7 +39,14 @@ export interface UserConfig {
   readonly providers?: {
     readonly disabled?: readonly string[];
   };
+  readonly host?: {
+    /** The port the resident host serves agent hooks on. Read it with `hookPortOf`, which knows the default. */
+    readonly hookPort?: number;
+  };
 }
+
+/** Whether agent hooks reach this process: it serves their port, another program holds it, or it serves no hooks. */
+export type HookPortState = 'listening' | 'in_use' | 'off';
 
 /**
  * Who a request comes from (D-15, SEC-02). `cli` is a person at a terminal. `mcp` is an agent's server: it never records
@@ -89,6 +96,8 @@ export interface HostOptions {
    * with the same list), else a real runner.
    */
   readonly userRunner?: (permissions: UserPermissions) => CommandRunner;
+  /** Where the hook route of the process that composed this Host stands, asked when `status` is. Default: `off`. */
+  readonly hookPort?: () => HookPortState;
   /** The transport reports name. Default: `in-process` for a `cli` Host, `stdio` for another. */
   readonly transport?: 'unix-socket';
   /** The version of this build, recorded in a new store. */

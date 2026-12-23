@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { makeTempDir } from '../src/test-kit/index.ts';
+import { pinTestHookPort } from './test-helpers/hook-port.ts';
 import { McpProcess, stderrOf } from './test-helpers/mcp-process.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
 
@@ -396,8 +397,8 @@ test('installed tarball runs the bins', async () => {
   assert.equal(skillLines[0], '---');
   assert.ok(skillLines.includes('name: gsd-atlas'), 'the installed skill keeps its `name: gsd-atlas` frontmatter line');
 
-  // SKL-03: the diagnostics catalog arrives intact, and the installed bin finds it: with an empty user directory diagnostics
-  // are off, `preview` says so, and nothing is created.
+  // SKL-03: the diagnostics catalog arrives intact, and the installed bin finds it: with a user directory that names
+  // nothing but a hook port, diagnostics are off, `preview` says so, and nothing is created.
   const catalogFile = path.join(installed, 'diagnostics', 'catalog.v1.json');
   assert.ok(existsSync(catalogFile), 'the installed package carries diagnostics/catalog.v1.json');
   assert.equal(
@@ -418,6 +419,9 @@ test('installed tarball runs the bins', async () => {
     GSD_ATLAS_USER_DIR: emptyUser,
     GSD_ATLAS_STATE_DIR: emptyState,
   };
+  // The host it launches must not take the default hook port.
+  pinTestHookPort(hostEnv);
+  const userFile = readFileSync(path.join(emptyUser, 'config.json'), 'utf8');
   let diagnosticsRun: Run;
   try {
     diagnosticsRun = await runChild(process.execPath, [bin, 'diagnostics', 'preview'], prefix, hostEnv);
@@ -429,7 +433,8 @@ test('installed tarball runs the bins', async () => {
   assert.equal(preview.ok, true);
   assert.deepEqual(preview.data, { enabled: false });
   assert.match(diagnosticsRun.stderr, /Diagnostics are off/);
-  assert.deepEqual(readdirSync(emptyUser), [], 'a preview with diagnostics off creates nothing in the user directory');
+  assert.deepEqual(readdirSync(emptyUser), ['config.json'], 'a preview with diagnostics off creates nothing in the user directory');
+  assert.equal(readFileSync(path.join(emptyUser, 'config.json'), 'utf8'), userFile, 'and changes nothing in it');
   assert.equal(existsSync(emptyState), false, 'and no state directory');
 
   // No installed production file may load test code (T-01-40): scan every dist .js file's specifiers.

@@ -36,11 +36,14 @@ import type { BugDeps, BugRepoData, BugWant } from './bug.ts';
 import { HOST_DEFAULTS } from './defaults.ts';
 import { DIAGNOSTICS_KIND, factsFromStatus, handleDiagnostics, platformFactsOf } from './diagnostics.ts';
 import type { DiagnosticsDeps, RepoFacts } from './diagnostics.ts';
+import { ASK_KIND, TELL_KIND, composeGuide } from './guide.ts';
 import { HISTORY_KIND, runHistory } from './history.ts';
 import { createTier } from './tiers.ts';
 import type { HistoryDeps } from './history.ts';
 import { createIdleRegistry } from './idle-registry.ts';
 import { LANG_KINDS, handleLang } from './lang.ts';
+import { handleProfile, isProfileKind } from './profile.ts';
+import type { ProfileKind } from './profile.ts';
 import { classFor, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
 import type { RepoArgs, RepoKind, Resolved, Selection } from './route.ts';
 import type { Host, HostOptions, RequestContext } from './types.ts';
@@ -67,6 +70,13 @@ const NO_REPOSITORY = '.diagnostics-no-repository';
 
 const DIAGNOSTICS_FORBIDDEN =
   'Diagnostics are controlled only by a person at a terminal with "gsd-atlas diagnostics"; this server cannot change or build them.';
+
+/** `status` says so when hooks can not reach this host; the socket, and every other surface, is unaffected. */
+const HOOK_PORT_IN_USE = diagnostic(
+  'hook_port_in_use',
+  'warning',
+  'Another program holds the hook port, so agent hooks do not reach this host. Free the port, or set host.hookPort in the user configuration, and start the host again.',
+);
 
 const BUG_FORBIDDEN = 'Bug bundles are made only by a person at a terminal with "gsd-atlas bug"; this server cannot make or write one.';
 
@@ -351,7 +361,7 @@ export function createHost(options: HostOptions): Host {
         case 'maintain':
           return tenant.maintain(parsed.task, { worktree: resolved.worktree, full: parsed.full, commands: commandGate(context, resolved.repoDir) });
         case 'status':
-          return tenant.statusEnvelope(parsed.sinceMs);
+          return statusWithHooks(tenant, parsed.sinceMs);
         case 'rate':
           // The arguments were checked with the rest; a missing `rate` here would be a bug in `parseRepoArgs`.
           return parsed.rate === undefined ? Promise.resolve(errorEnvelope('invalid_args', 'rate: scope and value are required.')) : tenant.rate(parsed.rate);
@@ -365,6 +375,11 @@ export function createHost(options: HostOptions): Host {
     // until every request still running on this tenant, this one included, has ended.
     if (reply.diagnostics.some((entry) => entry.code === 'store_unavailable')) tenantIdle.evict(resolved.identity.storeId);
     return reply;
+  }
+
+  async function statusWithHooks(tenant: Tenant, sinceMs: number): Promise<Envelope> {
+    const reply = await tenant.statusEnvelope(sinceMs);
+    return options.hookPort?.() === 'in_use' ? { ...reply, diagnostics: [...reply.diagnostics, HOOK_PORT_IN_USE] } : reply;
   }
 
   /**
@@ -642,6 +657,50 @@ export function createHost(options: HostOptions): Host {
     return handleBug(request, deps);
   }
 
+  /**
+   * The Guide's staleness port: the Tenant brings `paths` up to date and says whether it managed to. It follows
+   * `repoRequest`: a store is never created (a repository nobody indexed has no facts to be behind).
+   */
+  async function freshness(resolved: Resolved, paths: readonly string[]): Promise<'fresh' | 'stale'> {
+    const key = resolved.identity.storeId;
+    tenantIdle.begin(key);
+    try {
+      await closing.get(key);
+      if (!(await hasIndex(resolved))) return 'fresh';
+      const tenant = await tenantFor(resolved);
+      let state: 'fresh' | 'stale' = 'stale';
+      await held(tenant.storeId, classFor('code_find'), async () => {
+        state = await tenant.freshen(resolved.worktree, paths);
+        return okEnvelope(INDEX_STATE_SCHEMA, null);
+      });
+      return state;
+    } finally {
+      tenantIdle.end(key);
+      if (!tenants.has(key)) tenantIdle.forget(key);
+    }
+  }
+
+  // `ask` and `tell` (ADR 31): one Guide for every surface. Its ledger is opened by the first of them.
+  const guide = composeGuide({
+    stateDir: options.stateDir,
+    clock,
+    cwd: hostCwd,
+    // The very path a `code_*` request takes, with the powers of whoever asked.
+    query: dispatch,
+    resolveRepo: (directory) => resolveRepository({ repo: directory }, hostCwd, makeTree),
+    freshness,
+  });
+
+  /** The profile kinds: the repository is resolved as for every other kind; no tenant and no store is needed. */
+  function profileRequest(kind: ProfileKind, request: Request, context: RequestContext): Promise<Envelope> {
+    const deps = {
+      clock,
+      version: options.version ?? '0.0.0',
+      resolveRepo: (selection: Selection) => resolveRepository(selection, hostCwd, makeTree),
+    };
+    return held('profile', classFor('allow'), () => handleProfile(kind, request, context, deps));
+  }
+
   async function dispatch(request: Request, context: RequestContext): Promise<Envelope> {
     if (request.protocol !== PROTOCOL_VERSION) {
       return errorEnvelope(
@@ -679,6 +738,11 @@ export function createHost(options: HostOptions): Host {
       });
     }
     if (request.kind === HISTORY_KIND) return historyRequest(request);
+    // Both are open to every origin: `ask` writes nothing durable and a verdict grants no power.
+    if (request.kind === TELL_KIND) return guide.tell(request);
+    if (request.kind === ASK_KIND) return guide.ask(request, context);
+    // Every origin may preview and read a profile; only a person may confirm one.
+    if (isProfileKind(request.kind)) return profileRequest(request.kind, request, context);
     // D-15: an agent never records an approval, whatever the request carries. Checked before the arguments are read.
     if (request.kind === ALLOW_KIND) return person ? allowRequest(request) : errorEnvelope('allow_forbidden', ALLOW_FORBIDDEN);
     // SKL-03: diagnostics are the user's. An agent is refused the whole kind, whatever the arguments, before reading them.
@@ -736,6 +800,7 @@ export function createHost(options: HostOptions): Host {
       const modules = [...historyModules.values()];
       historyModules.clear();
       await Promise.all(modules.map((each) => each.dispose().catch(ignore)));
+      await guide.close().catch(ignore);
     },
   };
 }

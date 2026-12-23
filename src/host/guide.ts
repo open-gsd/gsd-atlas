@@ -1,0 +1,297 @@
+/**
+ * The resident host's Guide (ADR 31 decisions 1, 7 and 13, Proposed): the ports the Guide module asks for, filled by
+ * the Host with the Rulebook's environment profile, the Tenant's freshness and a session ledger under the state
+ * directory. One composition serves every surface, so one event gets one verdict wherever it arrives.
+ *
+ * The Guide's profile port answers at once and the Rulebook reads files, so each request reads the profile first and
+ * hands the Guide what it read. The ledger is shared by every request.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { DEGRADED_CODES, okEnvelope } from '../facts/index.ts';
+import type { Clock, Envelope, Request } from '../facts/index.ts';
+import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
+import type { AskBackend, AskRequest, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
+import { buildRequest, errorEnvelope } from '../query/index.ts';
+import { readProfileStatus } from '../rulebook/index.ts';
+import { projectFs } from './profile.ts';
+import type { Resolved } from './route.ts';
+import type { RequestContext } from './types.ts';
+
+export const ASK_KIND = 'ask';
+export const TELL_KIND = 'tell';
+
+/** Where the session ledger is, under the state directory (the Open GSD team's ruling `Q12 = persist`, plan 04-19). */
+const LEDGER = ['guide', 'ledger.db'] as const;
+
+type ProfileStatus = ReturnType<GuideDeps['profileStatus']>;
+
+/** What the Guide is told when there is no repository to read a profile from: nothing was confirmed. */
+const UNCONFIRMED: ProfileStatus = { status: 'unconfirmed', advising_only: true };
+
+export interface ComposeGuideOptions {
+  /** Undefined: this Host keeps no state, so it has no ledger and serves no Guide. */
+  readonly stateDir: string | undefined;
+  readonly clock: Clock;
+  /** The directory a question that names no repository is about. */
+  readonly cwd: string;
+  /** The code tools as this caller may use them: the path a `code_*` request takes. */
+  query(request: Request, context: RequestContext): Promise<Envelope>;
+  /** The repository around `directory`, or null when there is none. */
+  resolveRepo(directory: string): Promise<Resolved | null>;
+  /** Brings `paths` (worktree-relative) up to date as far as it can. It never creates a store. */
+  freshness(repo: Resolved, paths: readonly string[]): Promise<'fresh' | 'stale'>;
+  /** The note that Atlas was unreachable, when there is one to give. */
+  readonly outageNote?: (() => string | undefined) | undefined;
+}
+
+export interface HostGuide {
+  ask(request: Request, context: RequestContext): Promise<Envelope>;
+  tell(request: Request): Promise<Envelope>;
+  close(): Promise<void>;
+}
+
+/**
+ * The arguments without `repo` and `cwd`, and the directory they named. The socket client adds `cwd` to a request that
+ * names no repository; the Guide's inputs are strict and name their worktree themselves.
+ */
+function splitSelection(args: unknown): { readonly given: unknown; readonly named: string | undefined } {
+  if (typeof args !== 'object' || args === null || Array.isArray(args)) return { given: args, named: undefined };
+  const { repo, cwd, ...given } = args as Record<string, unknown>;
+  const named = typeof repo === 'string' ? repo : typeof cwd === 'string' ? cwd : undefined;
+  return { given, named };
+}
+
+/** The arguments, with the request's own budget when they name none, as the code tools read it. */
+function withBudget({ args, budget_tokens }: Request): unknown {
+  if (budget_tokens === undefined || typeof args !== 'object' || args === null || Array.isArray(args)) return args;
+  return { budget_tokens, ...args };
+}
+
+const unknownWorktree = (): Envelope => errorEnvelope('unknown_worktree', 'The worktree must be an absolute directory inside a git repository.');
+
+const noLedger = (): Envelope => errorEnvelope('ledger_unavailable', 'This host could not open its session ledger.');
+
+/** Where the repository's profile concept stands. A concept that can not be read was not confirmed. */
+async function profileOf(repo: Resolved): Promise<ProfileStatus> {
+  try {
+    const { status, advising_only } = await readProfileStatus({ fs: projectFs(repo), root: '' });
+    return { status, advising_only };
+  } catch {
+    return UNCONFIRMED;
+  }
+}
+
+/** Event paths are relative to the session's directory, which may be below the worktree root; the facts are keyed by the root. */
+function fromRoot(repo: Resolved, directory: string, paths: readonly string[]): string[] {
+  let real = directory;
+  try {
+    real = fs.realpathSync.native(directory);
+  } catch {
+    // The directory was removed since it resolved; its paths are read as given.
+  }
+  return paths.map((file) => path.relative(repo.worktree, path.resolve(real, file)).split(path.sep).join('/'));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The back-ends of `ask how` and `ask impact`: the alpha's code tools, asked as a `code_*` request would ask them.
+
+/** The most symbols one question is answered about. */
+const MAX_SYMBOLS = 5;
+const NAME_A_SYMBOL = 'Name a symbol in "symbols" to get facts about it.';
+const MORE_SYMBOLS = `Only the first ${String(MAX_SYMBOLS)} symbols were answered. Ask again about the others.`;
+const PAGE_ONE = 'Some results were cut. Ask about one symbol, with its "more" value as "cursor", to page through it.';
+
+type CodeTool = 'code_context' | 'code_impact';
+type Query = (request: Request) => Promise<Envelope>;
+
+const resultCount = (reply: Envelope): number => (reply.data as { results?: readonly unknown[] } | null)?.results?.length ?? 0;
+
+/** One symbol's answer. A name no definition has exactly gets the names near it, when there are any. */
+async function aboutSymbol(tool: CodeTool, name: string, asked: AskRequest, budget: number, query: Query): Promise<Envelope> {
+  const common = { name, repo: asked.worktree, budget_tokens: budget };
+  const found = await query(
+    buildRequest(tool, {
+      ...common,
+      ...(asked.paths?.length === 1 ? { path: asked.paths[0] } : {}),
+      ...(asked.cursor === undefined ? {} : { more: asked.cursor }),
+    }),
+  );
+  if (tool !== 'code_context' || !found.ok || found.truncated === true || resultCount(found) > 0) return found;
+  // A `code_find` cursor would not continue a context question, so none is given.
+  const { more: _more, ...near } = await query(buildRequest('code_find', common));
+  return near.ok && resultCount(near) > 0 ? near : found;
+}
+
+/** A reply with its citation and text ids prefixed, and its text fenced with `nonce`, so several can share one envelope. */
+function apart(reply: Envelope, prefix: string, nonce: string): { readonly reply: Envelope; readonly data: object } {
+  const own = reply.untrusted_text?.nonce ?? nonce;
+  return {
+    data: JSON.parse(
+      JSON.stringify(reply.data, (key, value: unknown) => (key === 'citation' && typeof value === 'string' ? prefix + value : value)),
+    ) as object,
+    reply: {
+      ...reply,
+      citations: (reply.citations ?? []).map((citation) => ({
+        ...citation,
+        id: prefix + citation.id,
+        ...(citation.text_ref === undefined ? {} : { text_ref: prefix + citation.text_ref }),
+      })),
+      untrusted_text: {
+        nonce,
+        // The text never holds its own nonce (Query omits such a line), so only the fence's two markers change.
+        entries: (reply.untrusted_text?.entries ?? []).map((entry) => ({ ref: prefix + entry.ref, text: entry.text.replaceAll(own, nonce) })),
+      },
+    },
+  };
+}
+
+/** Several symbols' answers as one envelope: `result.symbols` holds each, in the order asked. */
+function together(replies: readonly Envelope[]): Envelope {
+  const nonce = replies.find((each) => each.untrusted_text !== undefined)?.untrusted_text?.nonce;
+  const parts = replies.map((each, index) => apart(each, `s${String(index + 1)}-`, nonce ?? ''));
+  const all = parts.map((part) => part.reply);
+  const truncated = all.some((each) => each.truncated === true);
+  const watermarks = all.flatMap((each) => each.watermark ?? []);
+  const degraded = DEGRADED_CODES.filter((code) => all.some((each) => each.degraded?.includes(code)));
+  const hints = [...new Set([...all.flatMap((each) => each.hints ?? []), ...(truncated ? [PAGE_ONE] : [])])];
+  const data = { symbols: parts.map(({ data, reply }) => ({ ...data, ...(reply.more === undefined ? {} : { more: reply.more }) })) };
+  const envelope = okEnvelope(all[0]?.schema ?? '', data, all.flatMap((each) => each.diagnostics), {
+    citations: all.flatMap((each) => each.citations ?? []),
+    ...(watermarks.length === 0
+      ? {}
+      : {
+          watermark: {
+            seq: Math.max(...watermarks.map((mark) => mark.seq)),
+            stalePaths: [...new Set(watermarks.flatMap((mark) => mark.stalePaths))],
+          },
+        }),
+    ...(nonce === undefined ? {} : { untrusted_text: { nonce, entries: all.flatMap((each) => each.untrusted_text?.entries ?? []) } }),
+    ...(truncated ? { truncated: true } : {}),
+    ...(hints.length === 0 ? {} : { hints }),
+  });
+  return degraded.length === 0 ? envelope : { ...envelope, degraded };
+}
+
+function codeBackend(tool: CodeTool, query: Query): AskBackend {
+  return async (asked) => {
+    const symbols = [...new Set(asked.symbols ?? [])];
+    if (symbols.length === 0) {
+      return { ...okEnvelope('', null, [], { hints: [NAME_A_SYMBOL], tier: 'none' }), degraded: ['no_rules'] };
+    }
+    const named = symbols.slice(0, MAX_SYMBOLS);
+    // The budget is for the whole answer, so the symbols share it.
+    const budget = Math.max(1, Math.floor((asked.budget_tokens ?? DEFAULT_BUDGET_TOKENS) / named.length));
+    const replies: Envelope[] = [];
+    for (const name of named) {
+      const reply = await aboutSymbol(tool, name, asked, budget, query);
+      if (!reply.ok) return reply;
+      replies.push(reply);
+    }
+    const whole = replies.length === 1 ? (replies[0] as Envelope) : together(replies);
+    return symbols.length === named.length ? whole : { ...whole, hints: [...(whole.hints ?? []), MORE_SYMBOLS] };
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The repository of a request. Resolving one asks git, and a hook asks before every edit, so an answer is kept for as
+// long as the directory belongs to the same `.git` entry, which is read without starting a process.
+
+/** The nearest directory at or above `directory` that holds `.git`, and which entry that is. Undefined: there is none. */
+function gitEntryOf(directory: string): string | undefined {
+  try {
+    let current = fs.realpathSync.native(directory);
+    for (;;) {
+      const entry = fs.lstatSync(path.join(current, '.git'), { throwIfNoEntry: false });
+      if (entry !== undefined) return `${current}\0${String(entry.dev)}:${String(entry.ino)}`;
+      const parent = path.dirname(current);
+      if (parent === current) return undefined;
+      current = parent;
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+function keptResolver(resolveRepo: ComposeGuideOptions['resolveRepo']): ComposeGuideOptions['resolveRepo'] {
+  const kept = new Map<string, { readonly entry: string; readonly repo: Resolved }>();
+  return async (directory) => {
+    if (!path.isAbsolute(directory)) return null;
+    const entry = gitEntryOf(directory);
+    const known = kept.get(directory);
+    if (known !== undefined && known.entry === entry) return known.repo;
+    const repo = await resolveRepo(directory);
+    // A repository with no commit yet has no identity of its own, so it is asked about again.
+    if (entry !== undefined && repo !== null && repo.identity.rootCommit !== null) kept.set(directory, { entry, repo });
+    else kept.delete(directory);
+    return repo;
+  };
+}
+
+export function composeGuide(options: ComposeGuideOptions): HostGuide {
+  const { stateDir, clock } = options;
+  let opening: Promise<Ledger> | undefined;
+  let closed = false;
+
+  /** The ledger, opened by the first request. A failed open is tried again by the next one. */
+  async function ledgerNow(): Promise<Ledger | undefined> {
+    if (stateDir === undefined || closed) return undefined;
+    opening ??= openLedger({ file: path.join(stateDir, ...LEDGER), clock });
+    try {
+      return await opening;
+    } catch {
+      opening = undefined;
+      return undefined;
+    }
+  }
+
+  /** A Guide for one request: `profile` was read from its repository, and `backends` ask with its caller's powers. */
+  function guideFor(ledger: Ledger, repo: Resolved | undefined, profile: ProfileStatus, backends: GuideDeps['backends'] = {}) {
+    return createGuide({
+      ledger,
+      clock,
+      profileStatus: () => profile,
+      backends,
+      ...(repo === undefined
+        ? {}
+        : { staleness: (paths: readonly string[], directory: string) => options.freshness(repo, fromRoot(repo, directory, paths)) }),
+      ...(options.outageNote === undefined ? {} : { outageNote: options.outageNote }),
+    });
+  }
+
+  const resolve = keptResolver(options.resolveRepo);
+
+  return {
+    async tell(request) {
+      const ledger = await ledgerNow();
+      if (ledger === undefined) return noLedger();
+      const { given } = splitSelection(request.args);
+      const parsed = tellEventSchema.safeParse(given);
+      // An event that is not one is refused by the Guide, before it reads any port.
+      if (!parsed.success) return guideFor(ledger, undefined, UNCONFIRMED).tell(given as TellEvent);
+      const repo = await resolve(parsed.data.session.worktree);
+      if (repo === null) return unknownWorktree();
+      return guideFor(ledger, repo, await profileOf(repo)).tell(parsed.data);
+    },
+
+    async ask(request, context) {
+      const ledger = await ledgerNow();
+      if (ledger === undefined) return noLedger();
+      const { given, named } = splitSelection(withBudget(request));
+      const parsed = askRequestSchema.safeParse(given);
+      if (!parsed.success) return guideFor(ledger, undefined, UNCONFIRMED).ask(given as AskRequest);
+      const repo = await resolve(parsed.data.worktree ?? parsed.data.session?.worktree ?? named ?? options.cwd);
+      if (repo === null) return unknownWorktree();
+      const query: Query = (asked) => options.query(asked, context);
+      const backends = { how: codeBackend('code_context', query), impact: codeBackend('code_impact', query) };
+      return guideFor(ledger, repo, await profileOf(repo), backends).ask({ ...parsed.data, worktree: repo.worktree });
+    },
+
+    async close() {
+      closed = true;
+      const ledger = await opening?.catch(() => undefined);
+      opening = undefined;
+      ledger?.close();
+    },
+  };
+}

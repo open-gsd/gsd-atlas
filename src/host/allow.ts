@@ -15,7 +15,6 @@
  * receives: a Host started for MCP refuses the request before this module sees it. It is never in an error reply, a
  * diagnostic or a log, and the module is named by a boolean (`fromModule`), never by name.
  */
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -26,8 +25,8 @@ import type { DegradedCode, Diagnostic, Envelope, Request } from '../facts/index
 import { readManifest, resolveModule } from '../lang/index.ts';
 import type { Roots } from '../lang/index.ts';
 import { errorEnvelope } from '../query/index.ts';
-import { CONFIG_FILE, CONFIG_MAX_BYTES, USER_CONFIG_SCHEMA, fixedProblemOf, readBounded } from './config.ts';
-import type { BoundedRead } from './config.ts';
+import { openUserConfig, replaceUserConfig } from './config.ts';
+import type { ConfigFs } from './config.ts';
 import { firstProblem } from './route.ts';
 import type { Selection } from './route.ts';
 import type { HostOrigin } from './types.ts';
@@ -98,10 +97,7 @@ export interface AllowDeps {
 }
 
 /** The file-system calls the writer makes, so a test can make one of them fail. */
-export type AllowFs = Pick<
-  typeof fs,
-  'mkdirSync' | 'openSync' | 'writeFileSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'unlinkSync' | 'realpathSync'
->;
+export type AllowFs = ConfigFs;
 
 const fail = (code: string, message: string): AllowResult => ({ ok: false, code, message });
 
@@ -199,63 +195,20 @@ async function prepare(input: AllowInput, deps: AllowDeps): Promise<AllowResult>
   return { ok: true, preview, written: false, alreadyAllowed: false };
 }
 
-/** What is wrong with the user's configuration file, or the text it holds. */
-type Inspected =
-  | { readonly ok: true; readonly read: BoundedRead; readonly json: Record<string, unknown> }
-  | { readonly ok: false; readonly code: 'config_invalid'; readonly reason: string };
+/** The fixed sentence for each way the file can refuse to be written. */
+const WRITE_REASONS = { config_too_large: TOO_LARGE, config_changed: CHANGED, write_failed: NOT_WRITTEN } as const;
 
 /**
- * Read `file` with the loader's own bounded reader and check it against the loader's own strict schema. A file the
- * loader would ignore is a file the writer refuses to touch: appending to it would either bury the user's mistake or
- * turn half a configuration into a permission.
- */
-function inspect(file: string): Inspected {
-  const read = readBounded(file);
-  if (read.kind === 'refused') return { ok: false, code: 'config_invalid', reason: read.why };
-  if (read.kind === 'missing') return { ok: true, read, json: {} };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(read.text);
-  } catch {
-    return { ok: false, code: 'config_invalid', reason: 'it is not valid JSON' };
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return { ok: false, code: 'config_invalid', reason: 'it is not a JSON object' };
-  }
-  const checked = USER_CONFIG_SCHEMA.safeParse(parsed);
-  if (!checked.success) return { ok: false, code: 'config_invalid', reason: fixedProblemOf(checked.error) };
-  return { ok: true, read, json: parsed as Record<string, unknown> };
-}
-
-/** The file the entry goes to: the real file behind a link (a dotfile manager's), else the path itself. */
-function targetOf(link: string, io: AllowFs): string {
-  try {
-    return io.realpathSync(link);
-  } catch {
-    return link;
-  }
-}
-
-const sameRead = (a: BoundedRead, b: BoundedRead): boolean =>
-  a.kind === b.kind && (a.kind !== 'ok' || (b.kind === 'ok' && a.text === b.text));
-
-/**
- * Append one entry to `<userDir>/config.json`, creating the file when it is absent. The rules, each with a test:
- *   - the file is read through the loader's bounded reader and must pass the loader's strict schema, else it is not touched;
- *   - every other key is kept; an entry with the same repository and hash is a no-op (`already_allowed`);
- *   - the whole result is serialized, size-checked (the loader ignores a file over 64 KiB) and validated BEFORE any write;
- *   - it is written to a temporary file in the same directory, mode 0600, flushed, and renamed over the original, so a
- *     crash or a failure leaves the old file whole; the temporary file is removed on every failure;
- *   - if the file changed between the read and the rename, the other writer wins and nothing of ours replaces it;
- *   - a link to the file (dotfile managers) is followed, so the link stays a link.
+ * Append one entry to `<userDir>/config.json`, creating the file when it is absent. It is read and replaced by the rules
+ * every writer of the file follows (`openUserConfig`, `replaceUserConfig`), every other key is kept, and an entry with
+ * the same repository and hash is a no-op (`already_allowed`). A link to the file is followed, so it stays a link.
  * Failure reasons are fixed sentences: they never quote the file, an error message or a path.
  */
 export function addAllowEntry(userDir: string, entry: AllowEntry, io: AllowFs = fs): AddResult {
-  const file = targetOf(path.join(userDir, CONFIG_FILE), io);
-  const before = inspect(file);
-  if (!before.ok) return before;
+  const opened = openUserConfig(userDir, io);
+  if (!opened.ok) return opened;
 
-  const permissions = (before.json['permissions'] ?? {}) as { allow?: unknown[] };
+  const permissions = (opened.json['permissions'] ?? {}) as { allow?: unknown[] };
   const existing = Array.isArray(permissions.allow) ? permissions.allow : [];
   const duplicate = existing.some((each) => {
     const old = each as Partial<AllowEntry>;
@@ -263,39 +216,10 @@ export function addAllowEntry(userDir: string, entry: AllowEntry, io: AllowFs = 
   });
   if (duplicate) return { ok: true, status: 'already_allowed' };
 
-  const next = { ...before.json, permissions: { ...permissions, allow: [...existing, entry] } };
-  const text = `${JSON.stringify(next, null, 2)}\n`;
-  if (Buffer.byteLength(text, 'utf8') > CONFIG_MAX_BYTES) return { ok: false, code: 'config_too_large', reason: TOO_LARGE };
-  const checked = USER_CONFIG_SCHEMA.safeParse(next);
-  if (!checked.success) return { ok: false, code: 'config_invalid', reason: fixedProblemOf(checked.error) };
-
-  const dir = path.dirname(file);
-  const temporary = path.join(dir, `.${CONFIG_FILE}.${String(process.pid)}.${crypto.randomBytes(6).toString('hex')}.tmp`);
-  let renamed = false;
-  try {
-    io.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const fd = io.openSync(temporary, 'wx', 0o600);
-    try {
-      io.writeFileSync(fd, text);
-      io.fsyncSync(fd);
-    } finally {
-      io.closeSync(fd);
-    }
-    if (!sameRead(before.read, readBounded(file))) return { ok: false, code: 'config_changed', reason: CHANGED };
-    io.renameSync(temporary, file);
-    renamed = true;
-  } catch {
-    return { ok: false, code: 'write_failed', reason: NOT_WRITTEN };
-  } finally {
-    if (!renamed) {
-      try {
-        io.unlinkSync(temporary);
-      } catch {
-        // Nothing to remove: it was never created, or it is already gone.
-      }
-    }
-  }
-  return { ok: true, status: 'added' };
+  const next = { ...opened.json, permissions: { ...permissions, allow: [...existing, entry] } };
+  const replaced = replaceUserConfig(opened, next, io);
+  if (replaced.ok) return { ok: true, status: 'added' };
+  return replaced.code === 'config_invalid' ? replaced : { ...replaced, reason: WRITE_REASONS[replaced.code] };
 }
 
 /** The message of a failed write: the invalid-file sentence carries its reason, the others are fixed. */
@@ -310,7 +234,7 @@ function messageOf(failure: Extract<AddResult, { ok: false }>): string {
 export async function previewAllow(input: AllowInput, deps: AllowDeps): Promise<AllowResult> {
   const prepared = await prepare(input, deps);
   if (!prepared.ok) return prepared;
-  const file = inspect(targetOf(path.join(deps.userDir, CONFIG_FILE), fs));
+  const file = openUserConfig(deps.userDir);
   if (!file.ok) return fail(file.code, invalidConfig(file.reason));
   return prepared;
 }

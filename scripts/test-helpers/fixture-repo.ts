@@ -16,6 +16,7 @@ import path from 'node:path';
 import { allowAll, createRealRunner } from '../../src/command-runner/index.ts';
 import { createTempGitRepo, makeTempDir, realPath } from '../../src/test-kit/index.ts';
 import type { TempDir, TempGitRepo } from '../../src/test-kit/index.ts';
+import { pinTestHookPort } from './hook-port.ts';
 import { startMcp } from './mcp-client.ts';
 import type { McpClient } from './mcp-client.ts';
 import { signalResidentHost, stopResidentHost } from './resident-host.ts';
@@ -182,6 +183,7 @@ export async function makeFixtureRepo(kind: FixtureKind): Promise<FixtureRepo> {
     repos.push(repo);
     const userDir = path.join(tmp.path, 'user');
     const env: Record<string, string> = { ...repo.envOverlay, GSD_ATLAS_USER_DIR: userDir };
+    pinTestHookPort(env);
     hostEnv = env;
     const apart: Record<string, string> = { ...env, XDG_CACHE_HOME: path.join(tmp.path, 'apart-cache') };
     apartEnv = apart;
