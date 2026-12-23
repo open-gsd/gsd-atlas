@@ -124,19 +124,19 @@ Plans:
   4. Rules are OKF concepts: a handful of exact-fact rule families over the SDK tables, the repository's bundle and a business's shared bundle; the stricter rule wins and a repository rule cannot weaken a business rule; repository configuration that registers an exact-fact source is refused; unreadable OKF files are reported by name and count; an agent's edit to a rule, profile or checklist file is redirected to `apply` as a draft; `apply` refuses approvals sent by an agent, runs one change at a time, lists each source failure separately and marks a vanished source's rules stale; lifecycle writes never reset a signed rule's verification.
   5. No fetched or built SDK content is in the repository or the npm package (a CI check fails if it is); the Fact Store's new typed tables pass conformance on `node:sqlite` and `better-sqlite3`; local Metrics records verdicts, findings followed and overruled and `unchecked` counts with no source text, paths, symbols or prompts, so rules followed when first written and wrong-platform API use reaching a commit can be counted.
 **Research needed at plan time:** MEDIUM-LOW. A short check of the OKF v0.3 concept shapes for rule families and the profile; Node `all.json`, the TypeScript 6 and 7.x lib layouts and typescript-eslint metadata were read during milestone research. The Xcode MCP write-tool matcher in GUIDE-05 is tested here against synthetic payloads and exercised on a Mac in Phase 9.
-**Plans:** 46 plans in 13 waves
+**Plans:** 9/46 plans executed in 13 waves
 
 Plans:
 **Wave 1**
-- [ ] 05-01-PLAN.md — Tracer: a Claude Code `Write` that adds an experimental Node API is denied with the rule, the approved way and a cited fact; the compliant retry passes (wave 1)
-- [ ] 05-02-PLAN.md — A check that fails when SDK content is in the repository or the package (wave 1)
-- [ ] 05-03-PLAN.md — Git reads for staged files, diffs and the hooks folder in the Source Tree (wave 1)
-- [ ] 05-04-PLAN.md — Verdict and event schemas extended once, additively (wave 1)
-- [ ] 05-05-PLAN.md — Session ledger remembers repeats, snapshots and open breaks across a restart (wave 1)
-- [ ] 05-06-PLAN.md — Closed metrics vocabulary and storage for rule outcomes (wave 1)
-- [ ] 05-07-PLAN.md — Which Node versions of an `engines` range lack an API (wave 1)
-- [ ] 05-08-PLAN.md — OKF shapes for rules, exceptions and lowered rules, and when an approval is current (wave 1)
-- [ ] 05-09-PLAN.md — The project's own typescript-eslint through the Command Runner (wave 1)
+- [x] 05-01-PLAN.md — Tracer: a Claude Code `Write` that adds an experimental Node API is denied with the rule, the approved way and a cited fact; the compliant retry passes (wave 1)
+- [x] 05-02-PLAN.md — A check that fails when SDK content is in the repository or the package (wave 1)
+- [x] 05-03-PLAN.md — Git reads for staged files, diffs and the hooks folder in the Source Tree (wave 1)
+- [x] 05-04-PLAN.md — Verdict and event schemas extended once, additively (wave 1)
+- [x] 05-05-PLAN.md — Session ledger remembers repeats, snapshots and open breaks across a restart (wave 1)
+- [x] 05-06-PLAN.md — Closed metrics vocabulary and storage for rule outcomes (wave 1)
+- [x] 05-07-PLAN.md — Which Node versions of an `engines` range lack an API (wave 1)
+- [x] 05-08-PLAN.md — OKF shapes for rules, exceptions and lowered rules, and when an approval is current (wave 1)
+- [x] 05-09-PLAN.md — The project's own typescript-eslint through the Command Runner (wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 05-10-PLAN.md — Parser for Node's API documents (wave 2)
@@ -321,7 +321,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 4. Resident Guide, Hook Path and Environment Profile | 29/29 | Complete    | 2026-12-23 |
-| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 0/TBD | Not started | - |
+| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 9/46 | In Progress | - |
 | 6. Code Map, codegraph Adapter and Code History | 0/TBD | Not started | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
 | 8. Grilling and Completeness through gsd-core | 0/TBD | Not started | - |
