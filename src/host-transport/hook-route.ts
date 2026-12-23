@@ -45,8 +45,13 @@ export type HookRoute =
 /** `<surface>/<event>`, after the prefix. */
 const ROUTE = /^([a-z0-9-]+)\/([a-z0-9-]+)$/;
 
+/**
+ * No connection is kept open after an answer. When the host has been blocked for longer than Node's keep-alive timeout,
+ * that timer closes a left-open connection before the call waiting on it is read, so the call is never seen and never
+ * recorded as unanswered. On loopback, a new connection for each call costs next to nothing.
+ */
 function send(response: http.ServerResponse, status: number, body = ''): void {
-  const headers: http.OutgoingHttpHeaders = { 'content-length': Buffer.byteLength(body) };
+  const headers: http.OutgoingHttpHeaders = { 'content-length': Buffer.byteLength(body), connection: 'close' };
   if (body !== '') headers['content-type'] = 'application/json';
   response.writeHead(status, headers);
   response.end(body);
