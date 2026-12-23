@@ -1,15 +1,18 @@
 /**
- * `tell`: something happened, so what now? (ADR 31 decisions 1, 3, 4 and 13, Proposed). An edit or a write that breaks a
- * rule under a confirmed profile is redirected to the approved way; every other verdict is `proceed`, with what was not
- * checked in `degraded`.
+ * `tell`: something happened, so what now? (ADR 31 decisions 1, 3, 4, 6 and 13, Proposed). An edit or a write that breaks
+ * a rule under a confirmed profile is redirected to the approved way, and escalated once it has been redirected too often;
+ * every other verdict is `proceed`, with the advice, the rules that could not be checked and `degraded` saying what it
+ * does not enforce. Whether a change is blocked depends on the change alone, not on what was asked before.
  */
 import type { z } from 'zod';
 
 import { diagnostic, failEnvelope, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Envelope } from '../facts/index.ts';
+import { blockVerdict, judgementContext, report } from './blocks.ts';
 import { renderSessionContext } from './context.ts';
-import type { GuideDeps, Judged } from './guide.ts';
+import type { GuideDeps, Judged, JudgedBreak } from './guide.ts';
 import { eventKey } from './ledger.ts';
+import type { EventKey, Redirected } from './ledger.ts';
 import { BUILT_INTENTS, INTENTS, tellEventSchema } from './schema.ts';
 import type { EventKind, Intent, TellEvent } from './schema.ts';
 import type { Verdict } from './verdict.ts';
@@ -60,20 +63,40 @@ async function judged(deps: GuideDeps, event: TellEvent): Promise<Judged | undef
   }
 }
 
-function decide(deps: GuideDeps, event: TellEvent, stale: boolean, rules: Judged | undefined): Verdict {
+/** A verdict, and what it redirected. */
+interface Decision {
+  readonly verdict: Verdict;
+  readonly redirected: readonly Redirected[];
+}
+
+/** What a redirect is counted on. A judge that names no file leaves the files of the event. */
+const targetOf = (broken: JudgedBreak, event: TellEvent): string => broken.target ?? (event.paths ?? []).join('\n');
+
+function decide(deps: GuideDeps, event: TellEvent, key: EventKey, stale: boolean, rules: Judged | undefined): Decision {
   const { status, advising_only } = deps.profileStatus(event.session.worktree);
   const profile = { status, advising_only };
-  const broken = advising_only ? undefined : rules?.breaks[0];
-  if (broken !== undefined) {
-    return { kind: 'redirect', rule: broken.rule, approved_way: broken.approved_way, facts: [...broken.facts], profile };
+  if (rules !== undefined && !advising_only) {
+    const { breaks, advice, unchecked, checked } = rules;
+    const repeatsOf = (broken: JudgedBreak): number =>
+      deps.ledger.repeats(key.repository, key.sessionId, broken.rule.id, targetOf(broken, event)).target;
+    const block = blockVerdict({ breaks, repeatsOf, profile, unchecked, advice, checked });
+    if (block !== undefined) {
+      return { verdict: block, redirected: breaks.map((broken) => ({ rule: broken.rule.id, target: targetOf(broken, event) })) };
+    }
   }
+  const passed = (verdict: Verdict): Decision => ({ verdict, redirected: [] });
+  // While Atlas is advising only, what would have been a break is advice.
+  const found = rules !== undefined && advising_only ? { ...rules, advice: [...rules.breaks, ...rules.advice] } : rules;
   const degraded: DegradedCode[] = [];
-  if (rules === undefined || rules.checked.length === 0) degraded.push('no_rules');
+  if (found === undefined || (found.checked.length === 0 && found.unchecked.length === 0)) degraded.push('no_rules');
   if (stale) degraded.push('stale');
   if (NOT_BUILT.has(event.kind)) degraded.push('not_built');
   if (status === 'unconfirmed') degraded.push('profile_unconfirmed');
-  const told = degraded.length === 0 ? {} : { degraded };
-  if (!WITH_CONTEXT.has(event.kind)) return { kind: 'proceed', ...told, profile };
+  const told = { ...(degraded.length === 0 ? {} : { degraded }), ...(found === undefined ? {} : report(found)) };
+  if (!WITH_CONTEXT.has(event.kind)) {
+    const about = found === undefined ? undefined : judgementContext(found);
+    return passed({ kind: 'proceed', ...(about === undefined ? {} : { context: about }), ...told, profile });
+  }
   // There are no findings or checklists yet.
   const context = renderSessionContext({
     profile,
@@ -83,7 +106,7 @@ function decide(deps: GuideDeps, event: TellEvent, stale: boolean, rules: Judged
     notBuilt: intentTools(false),
     outage: deps.outageNote?.(),
   });
-  return { kind: 'proceed', context, ...told, profile };
+  return passed({ kind: 'proceed', context, ...told, profile });
 }
 
 export async function tell(deps: GuideDeps, input: TellEvent): Promise<Envelope<Verdict>> {
@@ -100,11 +123,11 @@ export async function tell(deps: GuideDeps, input: TellEvent): Promise<Envelope<
   const known = deps.ledger.get(key);
   if (known !== undefined) return reply(known);
   const [stale, rules] = await Promise.all([isStale(deps, event), judged(deps, event)]);
-  // The same event may have been decided during that wait. Nothing from here to `put` waits, so one event is decided,
-  // and its outage note read, once.
+  // The same event may have been decided during that wait. Nothing from here to `settle` waits, so one event is decided,
+  // its outage note read and its redirects counted once, and no other event comes between a count read and written.
   const meanwhile = deps.ledger.get(key);
   if (meanwhile !== undefined) return reply(meanwhile);
-  const verdict = decide(deps, event, stale, rules);
-  deps.ledger.put(key, verdict);
+  const { verdict, redirected } = decide(deps, event, key, stale, rules);
+  deps.ledger.settle(key, verdict, redirected);
   return reply(deps.ledger.get(key) ?? verdict);
 }

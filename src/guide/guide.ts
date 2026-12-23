@@ -8,7 +8,7 @@ import type { Answer } from './ask.ts';
 import type { Ledger } from './ledger.ts';
 import type { AskRequest, Intent, TellEvent } from './schema.ts';
 import { tell } from './tell.ts';
-import type { ApprovedWay, CitedFact, ProfileStatus, RuleRef, Verdict } from './verdict.ts';
+import type { ApprovedWay, CitedFact, ProfileStatus, RuleRef, UncheckedReason, Verdict } from './verdict.ts';
 
 /** Answers one intent. The reply's envelope fields (citations, watermark, fenced text, cursor) pass through `ask`. */
 export type AskBackend = (request: AskRequest) => Promise<Envelope<unknown>>;
@@ -18,6 +18,14 @@ export interface JudgedBreak {
   readonly rule: RuleRef;
   readonly approved_way: ApprovedWay;
   readonly facts: readonly CitedFact[];
+  /** The file that breaks the rule, from the worktree root. Redirects are counted on it. */
+  readonly target?: string;
+  /** The key of what breaks the rule there. */
+  readonly key?: string;
+  /** The exact command a person would run to allow it. */
+  readonly allow?: string;
+  /** Where a draft exception for this break goes. */
+  readonly draft?: string;
 }
 
 /** What the rules say about one action, in the Guide's own words for it: the Guide knows no rule. */
@@ -26,7 +34,7 @@ export interface Judged {
   /** Found, but nothing blocks for it. */
   readonly advice: readonly JudgedBreak[];
   /** The rules that could not be checked, and why. */
-  readonly unchecked: readonly { readonly rule_id: string; readonly reason: string }[];
+  readonly unchecked: readonly { readonly rule_id: string; readonly reason: UncheckedReason }[];
   /** The ids of the rules that were decided. */
   readonly checked: readonly string[];
 }
