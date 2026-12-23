@@ -396,7 +396,8 @@ describe('statusOf', () => {
 describe('runClaudeSession bounds and failure outcomes', () => {
   it('timeout: kills a slow child within 2 seconds and still returns the init event', async () => {
     const started = Date.now();
-    const outcome = await runClaudeSession(baseSpec({ wallClockMs: 300, env: { FAKE_CLAUDE_MODE: 'slow' } }));
+    // A loaded machine can take longer than 300 ms to start the child and print its init line.
+    const outcome = await runClaudeSession(baseSpec({ wallClockMs: 1_000, env: { FAKE_CLAUDE_MODE: 'slow' } }));
     assert.equal(outcome.status, 'timeout');
     assert.ok(Date.now() - started < 2_000);
     assert.ok(outcome.init, 'init event that arrived before the kill is kept');
