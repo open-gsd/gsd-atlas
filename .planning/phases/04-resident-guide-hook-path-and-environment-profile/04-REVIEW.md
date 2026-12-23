@@ -1,264 +1,127 @@
 ---
 phase: 04-resident-guide-hook-path-and-environment-profile
-reviewed: 2026-12-23T04:22:10Z
+reviewed: 2026-12-23T14:18:06Z
 depth: standard
-files_reviewed: 95
+files_reviewed: 18
 files_reviewed_list:
-  - .github/workflows/ci.yml
-  - .github/workflows/release.yml
-  - eslint.config.js
-  - package.json
-  - schemas/gsd-atlas-guide.schema.json
-  - schemas/gsd-atlas-verdict.schema.json
-  - scripts/hook-roundtrip.ts
-  - scripts/probes/patch-server.ts
-  - scripts/schema-build.ts
-  - scripts/schema-lib.ts
-  - scripts/test-helpers/fixture-repo.ts
-  - scripts/test-helpers/hook-port.ts
-  - scripts/test-helpers/host-elector.ts
-  - scripts/test-helpers/mcp-process.ts
-  - scripts/test-helpers/resident-host.ts
-  - scripts/test-helpers/socket-request.ts
-  - src/bin/cli-main.ts
-  - src/bin/compose.ts
   - src/bin/gsd-atlas-host.ts
   - src/bin/gsd-atlas-mcp.ts
   - src/bin/gsd-atlas.ts
-  - src/bin/hook-command.ts
-  - src/bin/host-exit.ts
   - src/bin/host-lifetime.ts
-  - src/bin/shutdown.ts
-  - src/cli/index.ts
-  - src/cli/init-files.ts
-  - src/cli/init-hooks.ts
-  - src/cli/init-port.ts
-  - src/cli/init-skills.ts
-  - src/cli/init-targets.ts
-  - src/cli/init.ts
+  - src/bin/node-path.ts
   - src/cli/profile.ts
-  - src/cli/tool-commands.ts
-  - src/command-runner/builtins.ts
-  - src/command-runner/index.ts
-  - src/command-runner/real.ts
-  - src/fact-store/index.ts
-  - src/fact-store/lease.ts
-  - src/facts/degraded.ts
-  - src/facts/request.ts
-  - src/guide/ask.ts
-  - src/guide/context.ts
-  - src/guide/event-id.ts
-  - src/guide/guide.ts
-  - src/guide/index.ts
-  - src/guide/ledger.ts
-  - src/guide/schema.ts
-  - src/guide/tell.ts
-  - src/guide/tools.ts
-  - src/guide/verdict.ts
-  - src/hook-adapters/claude-code-output.ts
-  - src/hook-adapters/claude-code.ts
-  - src/hook-adapters/index.ts
+  - src/host-client/hold.ts
   - src/host-client/index.ts
-  - src/host-client/socket.ts
-  - src/host-transport/defaults.ts
-  - src/host-transport/election.ts
   - src/host-transport/hook-route.ts
-  - src/host-transport/host-record.ts
   - src/host-transport/index.ts
   - src/host-transport/outage.ts
-  - src/host-transport/paths.ts
   - src/host-transport/server.ts
-  - src/host-transport/tokens.ts
-  - src/host/allow.ts
-  - src/host/config.ts
   - src/host/guide.ts
-  - src/host/host.ts
-  - src/host/index.ts
-  - src/host/profile.ts
-  - src/host/types.ts
-  - src/lang/test-runner.ts
-  - src/mcp-shim/server.ts
-  - src/project-model/index.ts
-  - src/project-model/install.ts
-  - src/project-model/package-facts.ts
-  - src/project-model/tsconfig.ts
-  - src/project-model/types.ts
-  - src/query/index.ts
   - src/query/status.ts
-  - src/query/tools.ts
   - src/query/types.ts
-  - src/rulebook/index.ts
-  - src/rulebook/okf/frontmatter.ts
   - src/rulebook/profile/concept.ts
-  - src/rulebook/profile/confirm.ts
   - src/rulebook/profile/propose.ts
-  - src/rulebook/profile/semver.d.ts
   - src/rulebook/profile/status.ts
-  - src/rulebook/profile/types.ts
-  - src/tenant/create.ts
-  - src/tenant/status-port.ts
-  - src/tenant/types.ts
-  - src/test-kit/git-repo.ts
 findings:
-  critical: 2
-  warning: 4
-  info: 4
-  total: 10
+  critical: 0
+  warning: 3
+  info: 0
+  total: 3
   necessity: 0
 status: issues_found
 ---
 
-# Phase 4: Code Review Report
+# Phase 4: Code Review Report (gap plans)
 
-**Reviewed:** 2026-12-23T04:22:10Z
+**Reviewed:** 2026-12-23T14:18:06Z
 **Depth:** standard
-**Files Reviewed:** 95
+**Files Reviewed:** 18
 **Status:** issues_found
 
 ## Summary
 
-Two findings should block shipping. The session ledger is keyed by the event id alone, so one repository can be answered with another repository's stored verdict (reproduced). The `atlas_tell` MCP tool publishes a schema with `oneOf` at the top level, which the Messages API is known to reject (the schema is confirmed; the effect on a live client is not).
+The scope was what plans 04-24 to 04-29 changed since commit 0887a4d, read with the whole file. This report replaces the earlier review of the phase, whose ten findings (CR-01, CR-02, WR-01 to WR-04, IN-01 to IN-04) are recorded as fixed.
 
-The warnings concern failures that leave no trace (hook calls refused by the host), a wrong exit record when a busy host is drained (reproduced), a `tier` field that is always `grammar`, and a client request with no time limit.
+There are no blockers and three warnings. An outage note can be taken from the log for a client that has already given up, so no session hears of it and `status` counts it as told. `stableNodePath` can register a link in a folder that another user can write to. Its refusal of repository and temporary folders does not hold when a `PATH` entry differs from the folder on disk only in letter case.
 
-What was run: two throwaway reproductions from the session scratchpad (ledger reuse, drain ordering), a `tools/list` call against the MCP entry with an isolated home, and `npm run schema:check` (current). No test file, build or full suite was run. Test files were used only as evidence. No necessity findings.
+All three were reproduced with throwaway scripts in the session scratchpad that imported the source files. No test file, build or full suite was run.
 
-Items listed as already known in the review brief are not repeated, except where WR-04 is worse than stated. No structural findings were provided.
+No finding on the held connection (races with close, drain, idle expiry and stop, timers, retries), on the pending and told counts, or on the profile comparison. A call that a caller gives up after the hook route has started closing is not recorded (reproduced); `docs/reference/cli.md:292` names that as a limit, so it is not a finding. No necessity findings. No structural findings were provided.
 
 ## Narrative Findings (AI reviewer)
 
-## Critical Issues
-
-### CR-01: A verdict is reused across repositories, sessions and event kinds that share an id
-
-**File:** `src/host/guide.ts:351-362`, `src/guide/ledger.ts:61-63`, `src/guide/tell.ts:69-70`
-
-**Issue:** BLOCKER. The ledger is one file per user, never expires, and looks a verdict up by `event.id` only. `id` is any non-empty string (`src/guide/schema.ts:63`), and MCP and CLI callers choose it. `atlas_tell` tells the agent that "an event id is decided once", not that the id must be unique on the whole machine, so ids such as `1` or `decision-1` are likely.
-
-Reproduced with `createGuide` and `openLedger`:
-1. A `decision` event with id `1` in `/repoA`, profile `confirmed`.
-2. A `before_action` `push` with id `1` in `/repoB`, another session, profile `unconfirmed`.
-
-The second call returned the first verdict: `profile.status: "confirmed"`, `advising_only: false`, and `degraded` with `not_built`. The agent is told that Atlas is not merely advising in a repository nobody confirmed. Once rules exist, a stored `proceed` would also answer an action that should be blocked. The same applies to `before_action` and `after_action` sharing one id. No test sends one id from two sessions or repositories.
-
-**Fix:** Key the ledger on everything that identifies the event, not on the caller's string. Hook replays and the MCP and CLI parity test still match, because they send the same session and kind. Do this before any ledger ships, since `ledger.ts` says the key cannot change later without a migration.
-
-```typescript
-// src/guide/tell.ts
-const key = JSON.stringify([
-  event.session.worktree,
-  event.session.surface,
-  event.session.session_id,
-  event.session.agent_id ?? null,
-  event.kind,
-  event.action ?? null,
-  event.id,
-]);
-const known = deps.ledger.get(key); // and the same key for `meanwhile`, `put` and the read-back
-```
-
-### CR-02: `atlas_tell` publishes a top-level `oneOf` input schema
-
-**File:** `src/guide/schema.ts:74-77`, `src/guide/tools.ts:68`, `src/mcp-shim/server.ts:64-73`
-
-**Issue:** BLOCKER. `tools/list` returns `atlas_tell` with `inputSchema` equal to `{"type": "object", "$schema": ..., "oneOf": [two branches]}` and no top-level `properties`. The Messages API rejects a tool `input_schema` that has `oneOf`, `allOf` or `anyOf` at the top level. A client that passes MCP schemas through unchanged then gets an error on every request while this server is connected, or drops the tool.
-
-Not confirmed in this review: how the current Claude Code, Codex, Cursor or Xcode agent handles this schema. No live client was tried, and the restriction comes from reviewer knowledge of the API, not from a source in the repository. `src/mcp-shim/mcp.test.ts:93-95` explicitly accepts the union, and the end-to-end tests use their own MCP client, so nothing would catch it. The other thirteen tools publish plain object schemas.
-
-**Fix:** Register a flat object schema for the tool and let the host's Guide keep enforcing the "action required" rule, which it already does with `tellEventSchema`. Add a test that no published tool schema has a top-level `oneOf`, `anyOf` or `allOf`, and check the tool list once in a real client.
-
-```typescript
-// src/guide/schema.ts
-export const tellToolInputSchema = z.strictObject({ ...eventFields, kind, action: z.enum(ACTIONS).optional() });
-// src/guide/tools.ts, the atlas_tell entry
-inputSchema: tellToolInputSchema,
-```
-
 ## Warnings
 
-### WR-01: Hook calls the host refuses leave no trace, and edits go unchecked
+### WR-05: An outage note is taken for a reply that nobody receives
 
-**File:** `src/host-transport/hook-route.ts:113-121,190`, `src/hook-adapters/claude-code.ts:183,219`, `src/bin/gsd-atlas-host.ts:107-109`
+**File:** `src/host/guide.ts:334-340`, `src/guide/tell.ts:55-61`, `src/host-transport/server.ts:217-225`, `src/bin/hook-command.ts:109-113`
 
-**Issue:** WARNING. A wrong token gets 401 and is not counted at all. `hook_token_unreadable` and `malformed` are counted, "for `status`", but the host entry never reads either counter. Only unit tests call `diagnostics()`.
+**Issue:** WARNING. `outageNote` empties the log while the verdict is being built, raises `count` and writes `last-outage.json`. Nothing checks that the client is still there. The `SessionStart` command hook gives up after 3 seconds (`HOOK_COMMAND_TIMEOUT_MS`), records a `timeout`, tells the person to run `gsd-atlas status`, and exits. A request that the host already has is still served. A host that is slow at that moment, for example one just launched that is resolving its first repository, then takes the earlier outages and the new `timeout` line and answers into a closed connection.
 
-A concrete path: the tokens live under the cache root, and `~/.claude/settings.json` holds a literal copy of the hook token. If the cache directory is cleared, the next host writes a new token (`src/host-transport/tokens.ts:46-52`). Every `PreToolUse` call then gets 401, which Claude Code treats as non-blocking. The `SessionStart` command hook uses the client token over the socket, so it still looks normal, and `status` says the hook port is listening. The same happens when `--rotate-hook-token` rotates and the settings write is then refused.
+The result: no session is told, `status` shows nothing pending, and it counts the outages as "told to a session by this host".
 
-**Fix:** Count 401 replies, and put the rejected, unreadable-token and malformed counts into `GuideStatus` so `status` shows them with the advice to run `gsd-atlas init` again. Consider keeping the hook token outside the cache root.
+Reproduced with `serveHostSocket` and `composeGuide`, one `host_died` line in the log, a handler delayed 300 ms and a client that gave up after 100 ms. The reply held the note and was dropped. Afterwards `pendingOutages` returned 0 lines and `outageCounts().count` was 1.
 
-### WR-02: Draining a host with a request in flight records the exit as `idle`
+The take at build time is older than the gap plans. It matters more now that `status` states which outages a session has been told of (D-20). The accepted risk T-04-65 covers a host that dies between taking and telling, not a client that left.
 
-**File:** `src/bin/gsd-atlas-host.ts:137-146`, `src/host-transport/server.ts:224-230`, `src/bin/host-lifetime.ts:44-51`
-
-**Issue:** WARNING. `drain` closes the server first, which removes the socket file, and calls `onDrain` only after the requests in flight finish. The lifetime watcher is still running, sees the socket gone at its next one-second check, and calls `end('idle')`. `createHostExit` keeps the first reason.
-
-Reproduced with `serveHostSocket` and `watchHostLifetime` wired as the host does: the order of calls was `idle`, then `drain`.
-
-The next host then treats it as a host that stopped by itself (`src/host-transport/host-record.ts:118-119`). If any `tell` had been served, it tells the next session that Atlas was unreachable and that edits were not checked, and `status` shows `idle`. `docs/reference/cli.md:288` says a drain adds no outage. This happens on an upgrade or an `init` port change while a `build` or other slow request is running.
-
-**Fix:** Stop the watcher as soon as a drain starts.
+**Fix:** Commit the take only when the reply has been delivered. One way: the Guide reads the log without taking it (`pendingOutages`), and the socket server calls back once the response has closed with `writableFinished` true, at which point exactly the lines that were read are removed and counted. A smaller change that covers the common case is to restore the lines when the client has gone:
 
 ```typescript
-// server.ts, in drain(), before close()
-options.onDraining?.();
-// gsd-atlas-host.ts
-onDraining: () => lifetime?.stop(),
+// server.ts, in answer()
+response.once('close', () => {
+  if (!response.writableFinished) options.onUndelivered?.(request);
+});
+// The host then appends the lines it took for that request back to the log, and takes them out of `count`.
 ```
 
-Add a test that drains while a request is held open and asserts the recorded reason is `drain`.
+Add a test that gives up on a `session_start` and asserts that the outage is still pending.
 
-### WR-03: `ask how` and `ask impact` always report `tier: "grammar"`
+### WR-06: A link that another user can replace is registered to run at every session start
 
-**File:** `src/guide/ask.ts:65-66`, `src/host/guide.ts:219-243`
+**File:** `src/bin/node-path.ts:93-110` (stated intent at lines 6 and 48-52)
 
-**Issue:** WARNING. `ask` reports the back-end's envelope `tier` and falls back to `grammar`. No code tool sets an envelope `tier`: the only places that do are `src/guide/ask.ts` and the "name a symbol" reply in `src/host/guide.ts:249`. So an answer built from compiler-resolved references (`tier: 'precise'` per reference, `src/query/refs.ts:142,175`) is still labelled `grammar`. The field is meant to name the tier that produced the answer (ADR 31 decision 10, Proposed). Found by reading the source; not reproduced on a precise repository.
+**Issue:** WARNING. A candidate is refused only for where it lies (temporary folders, the repository, `node_modules`, `fnm_multishells`). Owner and mode are never read. A `PATH` folder that another account can write to, holding a `node` link to the running Node, passes. That account can later point the link at its own program, which the agent then runs with this user's rights as the MCP server and both command hooks. Before plan 04-27 the registered path was `execPath`, which that account could not redirect unless it already owned the Node installation.
 
-**Fix:** Have `code_context` and `code_impact` set the envelope `tier` from the facts they return, and have `together()` carry it for several symbols.
+Reproduced: with a `PATH` entry of mode 0777 holding a link to the running Node, `stableNodePath` returned that link.
 
-### WR-04: A request to the host has no time limit
+The preconditions are narrow: a shared machine or a badly set folder mode, and that folder on the user's `PATH` ahead of any other qualifying entry. The accepted risk T-04-76 in plan 04-27 is about a package manager re-pointing its own link; the user docs name no limit for another account.
 
-**File:** `src/host-client/socket.ts:70-94,195-216`
+**Fix:** For each place in `placesOnTheWay`, and each folder above it, require an owner that is this user or root and no world-write bit (a sticky world-writable folder should not qualify either). Do not refuse group-write, because Homebrew's `bin` has it.
 
-**Issue:** WARNING. `post()` sets no timeout. If the host is stopped or its event loop is blocked, the hello times out after two seconds, the client goes on to send the request anyway, the connection waits in the backlog, and the CLI command or MCP tool call never returns. This is worse than the known item about the skipped build check: the call hangs rather than running unchecked. Only the hook command has its own bound.
+```typescript
+const uid = process.getuid?.();
+const safe = (place: string): boolean => {
+  for (let folder = path.dirname(place); ; folder = path.dirname(folder)) {
+    const stat = fs.statSync(folder);
+    if (uid !== undefined && stat.uid !== uid && stat.uid !== 0) return false;
+    if ((stat.mode & 0o002) !== 0) return false;
+    if (folder === path.dirname(folder)) return true;
+  }
+};
+// qualifies: placesOnTheWay(candidate).every((place) => lasts(place) && safe(place))
+```
 
-**Fix:** A short fixed limit would break long builds. While a request is waiting, send a hello periodically and give up with `host_unreachable` after several failures in a row.
+### WR-07: The repository and temporary-folder refusals are bypassed by letter case
 
-## Info
+**File:** `src/bin/node-path.ts:26-29`, `src/bin/node-path.ts:53-70`, `src/bin/node-path.ts:93-96`
 
-### IN-01: Every kind of request is sent again after a lost connection
+**Issue:** WARNING. The refused folders go through `fs.realpathSync.native`, which returns the spelling on disk. The places of a candidate are joined from the text of the `PATH` entry (line 58) and are never canonicalised. `isWithin` compares the two as text. On a case-insensitive volume, the macOS default, an entry spelled in another case is therefore outside every refused folder. The same applies to the `node_modules` and `fnm_multishells` segment checks.
 
-**File:** `src/host-client/socket.ts:41-45,209-214`
+Reproduced on macOS: in a repository at `.../Proj`, with `Proj/tools/node` linking to the running Node, the entry `.../Proj/tools` was refused and the entry `.../proj/tools` was registered. The repository can then change what that path runs, which is what the mitigation of T-04-74 (rated high in plan 04-27) is meant to stop.
 
-**Issue:** The comment justifies the resend for `ask` and `tell`, but it also applies to `build`, `maintain`, `rate`, `diagnostics` changes and profile confirmation. A host that dies after writing a rating and before replying gets a second row from the retry.
+**Fix:** Bring each place's folder to its spelling on disk before it is compared. `realpathSync.native` does that on macOS, and the folders are already free of links at this point.
 
-**Fix:** After `ECONNRESET` or `EPIPE`, resend only `tell` and read-only kinds.
+```typescript
+// in qualifies
+placesOnTheWay(candidate)
+  .map((place) => path.join(fs.realpathSync.native(path.dirname(place)), path.basename(place)))
+  .every(lasts)
+```
 
-### IN-02: A newer client gives up while an older host finishes a long drain
-
-**File:** `src/host-client/socket.ts:35-36,161`, `src/host-transport/election.ts:116-123`
-
-**Issue:** The draining host keeps the lease until its requests finish. The client tries 600 times with 25 to 75 ms pauses, about 30 seconds, then returns `host_unreachable`. A `build` can run longer. Not reproduced.
-
-**Fix:** Say in the error that the old host is still finishing, or keep waiting while the lease is held.
-
-### IN-03: A damaged token file is never repaired
-
-**File:** `src/host-transport/tokens.ts:45-52`
-
-**Issue:** `ensureTokens` only checks that the file exists. An empty or truncated `client.token` makes every `readToken` return undefined, so each call ends in `host_unreachable` until someone deletes the file.
-
-**Fix:** Write a new token when `readToken(file)` returns undefined.
-
-### IN-04: An old host that lost its files can remove its successor's socket
-
-**File:** `src/bin/gsd-atlas-host.ts:105-111`, `src/bin/host-lifetime.ts:44-51`
-
-**Issue:** `server.close()` removes whatever is at the socket path. If the old host's files were deleted and a new host binds the same path before the old one's next check, closing the old one removes the new socket, and the new host then ends too. The window is about one second. The removal on close was seen in the WR-02 reproduction; the two-host case was not reproduced.
-
-**Fix:** Before closing, compare the socket file's inode with the one recorded at startup, and leave a replaced socket in place.
+Add a test for an entry in another case, skipped where the file system tells the two apart.
 
 ---
 
-_Reviewed: 2026-12-23T04:22:10Z_
+_Reviewed: 2026-12-23T14:18:06Z_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
