@@ -1,9 +1,13 @@
 /**
  * The resident host's transport: one host per user and major version, elected with a lease, serving HTTP over a
- * Unix socket behind a token (ADR 16 and ADR 31, both Proposed).
+ * Unix socket behind a token, and the loopback hook route behind a second one (ADR 16 and ADR 31, both Proposed).
  */
 export {
   CLIENT_TOKEN_FILE,
+  DEFAULT_HOOK_PORT,
+  HOOK_COMMAND_TIMEOUT_MS,
+  HOOK_MAX_BODY_BYTES,
+  HOOK_ROUTE_PREFIX,
   HOOK_TOKEN_FILE,
   HOST_DIR_PREFIX,
   HOST_RECORD_FILE,
@@ -21,3 +25,5 @@ export { serveHostSocket } from './server.ts';
 export type { HostSocketServer, ServeHostSocketOptions, TransportOrigin } from './server.ts';
 export { ensureTokens, readToken, rotateHookToken, tokensEqual } from './tokens.ts';
 export type { RandomSource } from './tokens.ts';
+export { serveHookRoute } from './hook-route.ts';
+export type { HookReply, HookRoute, ServeHookRouteOptions } from './hook-route.ts';

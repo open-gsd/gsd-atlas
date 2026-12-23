@@ -33,3 +33,15 @@ export const HELLO_TIMEOUT_MS = 2_000;
 export const CONNECT_TRIES = 60;
 export const CONNECT_DELAY_MIN_MS = 25;
 export const CONNECT_DELAY_MAX_MS = 75;
+
+/** The port of the loopback hook route unless user config names another (ADR 16 decision 9, Proposed). */
+export const DEFAULT_HOOK_PORT = 46375;
+/** A hook posts to `/hooks/<surface>/<event>`. */
+export const HOOK_ROUTE_PREFIX = '/hooks/';
+/** The largest hook payload the route reads. A larger one is refused, and the agent's action goes on unchecked. */
+export const HOOK_MAX_BODY_BYTES = 1024 * 1024;
+/**
+ * After this long the SessionStart and PreCompact command hooks stop waiting for the host and print that it is
+ * unreachable. The timeout written for those hooks in the agent's settings has to be longer than this.
+ */
+export const HOOK_COMMAND_TIMEOUT_MS = 3_000;
