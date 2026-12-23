@@ -8,8 +8,8 @@ import { makeTempDir, realPath } from '../test-kit/index.ts';
 import type { TempDir } from '../test-kit/index.ts';
 import { runCli } from './index.ts';
 
-// The layout under test is the one published documentation gives for Claude Agent in Xcode. No test here, and nothing
-// else in this repository, has run against a real Xcode. Every path is under a temporary home.
+// The layout under test is the one published documentation gives for Claude Agent in Xcode. No test here runs against a
+// real Xcode; the MCP registration was tried in one by hand on 2026-12-23. Every path is under a temporary home.
 
 const NODE = '/opt/node/bin/node';
 const ENTRY = '/opt/gsd-atlas/dist/bin/gsd-atlas-mcp.js';
@@ -96,7 +96,7 @@ describe('gsd-atlas init and Claude Agent in Xcode', () => {
     assert.deepEqual(fs.readFileSync(`${at.file}${BACKUP}`), original);
     assert.deepEqual(listing(at.home), [...before, path.relative(at.home, `${at.file}${BACKUP}`)].sort(), 'only the backup is new');
     assert.match(done.stderr, /restart Xcode/);
-    assert.match(done.stderr, /published documentation and has not been tested in Xcode/);
+    assert.doesNotMatch(done.stderr, /tested in Xcode/);
 
     const installed = fs.readFileSync(at.file);
     const again = await at.run(NAMED);
@@ -204,7 +204,7 @@ describe('gsd-atlas init and Claude Agent in Xcode', () => {
     const done = await at.run([...NAMED, '--dry-run']);
 
     assert.equal(done.envelope.data.hosts[0]!.action, 'updated');
-    assert.match(done.stderr, /has not been tested in Xcode/);
+    assert.doesNotMatch(done.stderr, /tested in Xcode/);
     assert.doesNotMatch(done.stderr, /restart/);
     assert.deepEqual(fs.readFileSync(at.file), original);
     assert.deepEqual(listing(at.home), before);
