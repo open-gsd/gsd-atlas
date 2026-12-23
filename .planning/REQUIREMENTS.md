@@ -14,7 +14,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 
 - [ ] **FOUND-01**: CI and the repository's required checks no longer run the retired registered evaluation: `scripts/eval/verify-prereg.ts`, the `gates` job (corpus build, size, freshness and precise-tier gates) and the strict gates in `nightly.yml` are gone from every workflow, and no workflow fetches an evaluation corpus. Whether the gate scripts are deleted or archived is the team's choice. [PRD 11, 13; Pitfall 19]
 - [x] **FOUND-02**: On a developer's machine one resident Atlas host per user serves every repository over a local socket, with a token file and lock election, so a second start joins the running host instead of starting another. [ADR 16 amendment; ADR 31]
-- [ ] **FOUND-03**: The resident host exposes an HTTP route for hooks, so a Claude Code `http` hook reaches the Guide without starting a Node process per call. [ADR 31 d12; Pitfall 24]
+- [x] **FOUND-03**: The resident host exposes an HTTP route for hooks, so a Claude Code `http` hook reaches the Guide without starting a Node process per call. [ADR 31 d12; Pitfall 24]
 - [ ] **FOUND-04**: `gsd-atlas-mcp` over stdio forwards to the resident host (starting it when absent) and keeps working across a host restart between two tool calls. [ADR 16, 39 d2]
 - [ ] **FOUND-05**: The Command Runner offers a long-lived `start(spec)` beside `run(spec)` (stdio handles, stop, the same approval and environment filtering), and lint still enforces that no child process starts anywhere else. [ADR 4 and its amendment; SUMMARY cross-cutting 1]
 - [ ] **FOUND-06**: The Fact Store holds SDK catalog tables, rule families with their scope, and memory links as typed tables behind the fact-level interface, and its conformance suite passes on both `node:sqlite` and `better-sqlite3`. [ADR 6, 7, 8 amendments]
@@ -65,12 +65,12 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 ### Guide and Enforcement (GUIDE)
 
 - [ ] **GUIDE-01**: An agent can ask Atlas over MCP through one named tool per Guide intent (`how`, `impact`, `history`, `check`, `plan`, `review`), generated from one published schema, and the CLI returns identical JSON for the same request. [ADR 31 d1, d11; ADR 13 amendment]
-- [ ] **GUIDE-02**: An `ask` answer states the applicable rules as requirements, with the approved way first, the facts and citations, the tier that answered, the watermark and `degraded`, cut to a token budget (default 2,000) with a cursor for the rest, and repository-derived text fenced as untrusted. [PRD 4.3; ADR 31 d10, d12]
-- [ ] **GUIDE-03**: `ask` writes nothing durable (only a disposable consulted mark in the session); memory, decisions, answers and checklists change only through `tell`. [ADR 31 d2]
+- [x] **GUIDE-02**: An `ask` answer states the applicable rules as requirements, with the approved way first, the facts and citations, the tier that answered, the watermark and `degraded`, cut to a token budget (default 2,000) with a cursor for the rest, and repository-derived text fenced as untrusted. [PRD 4.3; ADR 31 d10, d12]
+- [x] **GUIDE-03**: `ask` writes nothing durable (only a disposable consulted mark in the session); memory, decisions, answers and checklists change only through `tell`. [ADR 31 d2]
 - [x] **GUIDE-04**: `tell` accepts session start and end, stop, before and after an action (edit, write, search, command, commit, push, pull request), a grilling answer, a decision and an external event, is idempotent by event id, and returns `proceed`, `redirect` or `escalate`, typed so that `redirect` and `escalate` cannot be built without the rule, the approved way and the facts. [ADR 31 d1, d3, d13]
 - [ ] **GUIDE-05**: A Claude Code `PreToolUse` hook on file edits (`Write`, `Edit`, `MultiEdit`) and on Xcode MCP write tools turns a `redirect` into a deny whose reason holds the rule, the approved way and the facts, judged against the proposed content; the agent's compliant retry passes. [PRD 4.3; ADR 31 d5; ADR 34 d2]
 - [ ] **GUIDE-06**: Whether a change is blocked depends on the change, not on whether the agent asked first, and reads and searches are never blocked (Atlas's answer is attached as context only). [ADR 31 d5; FEATURES 4.3 anti-features]
-- [ ] **GUIDE-07**: No facts, no block: when facts stay stale or Atlas has no approved way to offer, the verdict is `proceed` with the reason in `degraded`. [ADR 31 d4]
+- [x] **GUIDE-07**: No facts, no block: when facts stay stale or Atlas has no approved way to offer, the verdict is `proceed` with the reason in `degraded`. [ADR 31 d4]
 - [ ] **GUIDE-08**: When the same session, rule and target have been redirected twice, the next verdict is `escalate` (still a block, handed to the planner or a person); repeats are also counted per session and rule; the session ledger is persisted and survives a host restart. [ADR 31 d6; Pitfall 3]
 - [ ] **GUIDE-09**: Writes made another way (shell commands, MCP write tools, subagents) are judged by a diff check against the Source Tree snapshot after shell tool calls and at Stop, and writing a redirected target another way escalates. [ADR 31 d5; Pitfall 1]
 - [ ] **GUIDE-10**: Atlas merges its findings (diff check, checklist, coordination) into at most one Stop redirect per stop attempt and escalates on the second consecutive one, verified with MemPalace's own Stop and PreCompact hooks enabled. [Pitfall 3]
@@ -280,7 +280,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 |-------------|-------|--------|
 | FOUND-01 | Phase 4 | Pending |
 | FOUND-02 | Phase 4 | Complete |
-| FOUND-03 | Phase 4 | Pending |
+| FOUND-03 | Phase 4 | Complete |
 | FOUND-04 | Phase 4 | Pending |
 | FOUND-05 | Phase 6 | Pending |
 | FOUND-06 | Phase 5 | Pending |
@@ -319,12 +319,12 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | RULE-15 | Phase 5 | Pending |
 | RULE-16 | Phase 5 | Pending |
 | GUIDE-01 | Phase 4 | Pending |
-| GUIDE-02 | Phase 4 | Pending |
-| GUIDE-03 | Phase 4 | Pending |
+| GUIDE-02 | Phase 4 | Complete |
+| GUIDE-03 | Phase 4 | Complete |
 | GUIDE-04 | Phase 4 | Complete |
 | GUIDE-05 | Phase 5 | Pending |
 | GUIDE-06 | Phase 5 | Pending |
-| GUIDE-07 | Phase 4 | Pending |
+| GUIDE-07 | Phase 4 | Complete |
 | GUIDE-08 | Phase 5 | Pending |
 | GUIDE-09 | Phase 5 | Pending |
 | GUIDE-10 | Phase 7 | Pending |
