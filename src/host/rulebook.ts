@@ -20,6 +20,7 @@ import type { GuideDeps, TellEvent } from '../guide/index.ts';
 import { resolveModules } from '../lang/index.ts';
 import { createUseAnalyser, judge } from '../rulebook/index.ts';
 import type { FileChange, Finding, ProfileReading, UseAnalyser } from '../rulebook/index.ts';
+import { applyChange } from './changes.ts';
 import { fromRoot } from './guide.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
@@ -55,7 +56,18 @@ export interface ComposeRulebookOptions {
 /** A folder name inside the user's directory that is never a repository, so the module scan reads the built-ins alone. */
 const NO_REPOSITORY = '.diagnostics-no-repository';
 
-const told = ({ rule, approved_way, facts }: Finding): Judged['breaks'][number] => ({ rule, approved_way, facts });
+/** A finding in the Guide's words. The Guide counts redirects on `target`, and an escalation gives `allow`. */
+const told = ({ rule, approved_way, facts, path: target, key, allow }: Finding): Judged['breaks'][number] => ({
+  rule,
+  approved_way,
+  facts,
+  target,
+  key,
+  allow,
+});
+
+/** What is said of a file too large to read: the one built-in rule that reads a file's text could not be checked. */
+const TOO_LARGE = { rule_id: 'atlas/experimental-api', reason: 'file_too_large' } as const;
 
 /** The project's `engines.node` range as the profile read it. */
 function enginesOf(reading: ProfileReading): string | null {
@@ -65,17 +77,58 @@ function enginesOf(reading: ProfileReading): string | null {
 }
 
 /**
- * The change a `write` makes: the file as it stands against the content proposed. An `edit` proposes only the new pieces
- * of a file, which are no file to judge. A path outside the worktree is neither read nor judged.
+ * What the event says it does to files: its `changes`, or else the whole file a `write` proposes. An `edit` without
+ * changes proposes at most pieces of a file, which are no file to judge.
  */
-async function changesOf(repo: Resolved, event: TellEvent): Promise<readonly FileChange[]> {
-  const content = event.proposed_content;
-  if (event.action !== 'write' || content === undefined || event.paths === undefined || event.paths.length !== 1) return [];
-  const [file] = fromRoot(repo, event.session.worktree, event.paths);
-  if (file === undefined || file === '' || file === '..' || file.startsWith('../') || path.isAbsolute(file)) return [];
-  const current = await projectFs(repo).readText(file);
-  if (current.kind === 'ok') return [{ path: file, before: current.text, after: content }];
-  return current.kind === 'missing' ? [{ path: file, before: null, after: content }] : [];
+function describedBy({ action, changes, paths, proposed_content: content }: TellEvent): NonNullable<TellEvent['changes']> {
+  if (changes !== undefined) return changes;
+  const [file, ...more] = paths ?? [];
+  if (action !== 'write' || content === undefined || file === undefined || more.length > 0) return [];
+  return [{ path: file, operation: 'write', content }];
+}
+
+/**
+ * Each file the event touches, as it stands and as the event would leave it. A path outside the worktree is neither read
+ * nor judged, and a change that does not fit its file is left out: the agent's own tool fails on it. `tooLarge`: a file
+ * was not judged because it is too large to read.
+ */
+async function changesOf(repo: Resolved, event: TellEvent): Promise<{ readonly changes: readonly FileChange[]; readonly tooLarge: boolean }> {
+  const fs = projectFs(repo);
+  const files = new Map<string, FileChange>();
+  let tooLarge = false;
+
+  /** A path of the event, from the worktree root. Undefined: it is not in the worktree. */
+  const within = (named: string): string | undefined => {
+    const [file] = fromRoot(repo, event.session.worktree, [named]);
+    if (file === undefined || file === '' || file === '..' || file.startsWith('../') || path.isAbsolute(file)) return undefined;
+    return file;
+  };
+
+  /** The file as it stands. Undefined: it can not be read, so no change of it can be judged. */
+  async function standing(file: string): Promise<FileChange | undefined> {
+    const current = await fs.readText(file);
+    if (current.kind === 'ok') return { path: file, before: current.text, after: current.text };
+    if (current.kind === 'missing') return { path: file, before: null, after: null };
+    tooLarge ||= current.kind === 'too_large';
+    return undefined;
+  }
+
+  for (const change of describedBy(event)) {
+    const file = within(change.path);
+    const to = change.to === undefined ? undefined : within(change.to);
+    if (file === undefined || (change.to !== undefined && to === undefined)) continue;
+    const held = files.get(file) ?? (await standing(file));
+    if (held === undefined) continue;
+    const applied = applyChange(held.after, { ...change, path: file, ...(to === undefined ? {} : { to }) });
+    if (!applied.ok) {
+      files.delete(file);
+      continue;
+    }
+    // What a moved file holds goes with it, so the new path is compared with the old text and a move adds no use (D-02).
+    if (applied.moved_from !== undefined) files.set(file, { path: file, before: held.before, after: null });
+    files.set(applied.path, { path: applied.path, before: held.before, after: applied.after });
+  }
+  return { changes: [...files.values()], tooLarge };
 }
 
 const GIVEN_UP = Symbol('given up');
@@ -175,12 +228,15 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   }
 
   async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {
-    const changes = await changesOf(repo, event);
-    if (changes.length === 0 || closed) return undefined;
+    const { changes, tooLarge } = await changesOf(repo, event);
+    const unread = tooLarge ? [TOO_LARGE] : [];
+    if (closed) return undefined;
+    if (changes.length === 0) return tooLarge ? { breaks: [], advice: [], unchecked: unread, checked: [] } : undefined;
     const input = { lane: 'fast', enforcing: !profile.advising_only, changes, engines: enginesOf(profile) } as const;
     const before = faults;
     const { breaks, advice, unchecked, checked } = await judge(input, { catalog: await catalogNow(), analyser: analyserNow() });
-    const judged = { breaks: breaks.map(told), advice: advice.map(told), unchecked, checked };
+    const known = unchecked.some((each) => each.reason === TOO_LARGE.reason);
+    const judged = { breaks: breaks.map(told), advice: advice.map(told), unchecked: known ? unchecked : [...unchecked, ...unread], checked };
     return faults === before ? judged : { ...judged, failed: true };
   }
 
