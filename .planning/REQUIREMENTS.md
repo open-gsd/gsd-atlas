@@ -12,23 +12,23 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 
 ### Foundation (FOUND)
 
-- [ ] **FOUND-01**: CI and the repository's required checks no longer run the retired registered evaluation: `scripts/eval/verify-prereg.ts`, the `gates` job (corpus build, size, freshness and precise-tier gates) and the strict gates in `nightly.yml` are gone from every workflow, and no workflow fetches an evaluation corpus. Whether the gate scripts are deleted or archived is the team's choice. [PRD 11, 13; Pitfall 19]
-- [ ] **FOUND-02**: On a developer's machine one resident Atlas host per user serves every repository over a local socket, with a token file and lock election, so a second start joins the running host instead of starting another. [ADR 16 amendment; ADR 31]
-- [ ] **FOUND-03**: The resident host exposes an HTTP route for hooks, so a Claude Code `http` hook reaches the Guide without starting a Node process per call. [ADR 31 d12; Pitfall 24]
-- [ ] **FOUND-04**: `gsd-atlas-mcp` over stdio forwards to the resident host (starting it when absent) and keeps working across a host restart between two tool calls. [ADR 16, 39 d2]
+- [x] **FOUND-01**: CI and the repository's required checks no longer run the retired registered evaluation: `scripts/eval/verify-prereg.ts`, the `gates` job (corpus build, size, freshness and precise-tier gates) and the strict gates in `nightly.yml` are gone from every workflow, and no workflow fetches an evaluation corpus. Whether the gate scripts are deleted or archived is the team's choice. [PRD 11, 13; Pitfall 19]
+- [x] **FOUND-02**: On a developer's machine one resident Atlas host per user serves every repository over a local socket, with a token file and lock election, so a second start joins the running host instead of starting another. [ADR 16 amendment; ADR 31]
+- [x] **FOUND-03**: The resident host exposes an HTTP route for hooks, so a Claude Code `http` hook reaches the Guide without starting a Node process per call. [ADR 31 d12; Pitfall 24]
+- [x] **FOUND-04**: `gsd-atlas-mcp` over stdio forwards to the resident host (starting it when absent) and keeps working across a host restart between two tool calls. [ADR 16, 39 d2]
 - [ ] **FOUND-05**: The Command Runner offers a long-lived `start(spec)` beside `run(spec)` (stdio handles, stop, the same approval and environment filtering), and lint still enforces that no child process starts anywhere else. [ADR 4 and its amendment; SUMMARY cross-cutting 1]
 - [ ] **FOUND-06**: The Fact Store holds SDK catalog tables, rule families with their scope, and memory links as typed tables behind the fact-level interface, and its conformance suite passes on both `node:sqlite` and `better-sqlite3`. [ADR 6, 7, 8 amendments]
-- [ ] **FOUND-07**: Each v0.2 phase that touches an alpha part records the PRD section 11 verdict for it (keep, extend, evaluate against codegraph, retire) with the evidence, so the alpha is evaluated as it is touched rather than rewritten. [PRD 11]
+- [x] **FOUND-07**: Each v0.2 phase that touches an alpha part records the PRD section 11 verdict for it (keep, extend, evaluate against codegraph, retire) with the evidence, so the alpha is evaluated as it is touched rather than rewritten. [PRD 11]
 
 ### Environment Profile (PROF)
 
-- [ ] **PROF-01**: On a TypeScript repository (gsd-core first), a person can ask Atlas through the CLI to propose an environment profile from `package.json` `engines`, `tsconfig` `target` and `lib`, `.nvmrc` and the installed `typescript` and `@types/node`, with the evidence shown for each field. [PRD 4.1; ADR 32 d6]
+- [x] **PROF-01**: On a TypeScript repository (gsd-core first), a person can ask Atlas through the CLI to propose an environment profile from `package.json` `engines`, `tsconfig` `target` and `lib`, `.nvmrc` and the installed `typescript` and `@types/node`, with the evidence shown for each field. [PRD 4.1; ADR 32 d6]
 - [ ] **PROF-02**: On an Apple project, Atlas proposes a profile per target from Xcode build settings (platforms and deployment targets) and each installed SDK's `SDKSettings.json`, covering macOS, iOS, iPadOS, watchOS, tvOS and visionOS as the project selects. [PRD 4.1, 5]
-- [ ] **PROF-03**: A person confirms the proposed profile (as proposed or edited) through the CLI; a confirmation sent by an agent is refused with `not_permitted`. [ADR 32 d6, ADR 31 d13]
-- [ ] **PROF-04**: The confirmed profile is an OKF concept in the repository naming platforms, deployment targets, language levels and the rule packs that apply (for example HIG per platform, App Store Review Guidelines, the business bundle), reviewable in a pull request. [PRD 4.1, 3.2]
-- [ ] **PROF-05**: Until a person confirms the profile, every finding only advises, and every verdict, the SessionStart context and `gsd-atlas status` say that the profile is unconfirmed and Atlas is advising only. [ADR 32 d6; Pitfall 23]
+- [x] **PROF-03**: A person confirms the proposed profile (as proposed or edited) through the CLI; a confirmation sent by an agent is refused with `not_permitted`. [ADR 32 d6, ADR 31 d13]
+- [x] **PROF-04**: The confirmed profile is an OKF concept in the repository naming platforms, deployment targets, language levels and the rule packs that apply (for example HIG per platform, App Store Review Guidelines, the business bundle), reviewable in a pull request. [PRD 4.1, 3.2]
+- [x] **PROF-05**: Until a person confirms the profile, every finding only advises, and every verdict, the SessionStart context and `gsd-atlas status` say that the profile is unconfirmed and Atlas is advising only. [ADR 32 d6; Pitfall 23]
 - [ ] **PROF-06**: Every answer and verdict is scoped by the confirmed profile: an agent working on a target below an API's introduced version is never told to use that API without an availability guard. [PRD 4.1]
-- [ ] **PROF-07**: When a profile input changes (`SDKSettings.json`, the installed `typescript` version, `engines`), Atlas proposes the updated profile and shows the difference for a person to confirm; the confirmed profile keeps applying meanwhile. [FEATURES 4.1]
+- [x] **PROF-07**: When a profile input changes (`SDKSettings.json`, the installed `typescript` version, `engines`), Atlas proposes the updated profile and shows the difference for a person to confirm; the confirmed profile keeps applying meanwhile. [FEATURES 4.1]
 
 ### SDK Catalog (SDK)
 
@@ -64,22 +64,22 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 
 ### Guide and Enforcement (GUIDE)
 
-- [ ] **GUIDE-01**: An agent can ask Atlas over MCP through one named tool per Guide intent (`how`, `impact`, `history`, `check`, `plan`, `review`), generated from one published schema, and the CLI returns identical JSON for the same request. [ADR 31 d1, d11; ADR 13 amendment]
-- [ ] **GUIDE-02**: An `ask` answer states the applicable rules as requirements, with the approved way first, the facts and citations, the tier that answered, the watermark and `degraded`, cut to a token budget (default 2,000) with a cursor for the rest, and repository-derived text fenced as untrusted. [PRD 4.3; ADR 31 d10, d12]
-- [ ] **GUIDE-03**: `ask` writes nothing durable (only a disposable consulted mark in the session); memory, decisions, answers and checklists change only through `tell`. [ADR 31 d2]
-- [ ] **GUIDE-04**: `tell` accepts session start and end, stop, before and after an action (edit, write, search, command, commit, push, pull request), a grilling answer, a decision and an external event, is idempotent by event id, and returns `proceed`, `redirect` or `escalate`, typed so that `redirect` and `escalate` cannot be built without the rule, the approved way and the facts. [ADR 31 d1, d3, d13]
+- [x] **GUIDE-01**: An agent can ask Atlas over MCP through one named tool per Guide intent (`how`, `impact`, `history`, `check`, `plan`, `review`), generated from one published schema, and the CLI returns identical JSON for the same request. [ADR 31 d1, d11; ADR 13 amendment]
+- [x] **GUIDE-02**: An `ask` answer states the applicable rules as requirements, with the approved way first, the facts and citations, the tier that answered, the watermark and `degraded`, cut to a token budget (default 2,000) with a cursor for the rest, and repository-derived text fenced as untrusted. [PRD 4.3; ADR 31 d10, d12]
+- [x] **GUIDE-03**: `ask` writes nothing durable (only a disposable consulted mark in the session); memory, decisions, answers and checklists change only through `tell`. [ADR 31 d2]
+- [x] **GUIDE-04**: `tell` accepts session start and end, stop, before and after an action (edit, write, search, command, commit, push, pull request), a grilling answer, a decision and an external event, is idempotent by event id, and returns `proceed`, `redirect` or `escalate`, typed so that `redirect` and `escalate` cannot be built without the rule, the approved way and the facts. [ADR 31 d1, d3, d13]
 - [ ] **GUIDE-05**: A Claude Code `PreToolUse` hook on file edits (`Write`, `Edit`, `MultiEdit`) and on Xcode MCP write tools turns a `redirect` into a deny whose reason holds the rule, the approved way and the facts, judged against the proposed content; the agent's compliant retry passes. [PRD 4.3; ADR 31 d5; ADR 34 d2]
 - [ ] **GUIDE-06**: Whether a change is blocked depends on the change, not on whether the agent asked first, and reads and searches are never blocked (Atlas's answer is attached as context only). [ADR 31 d5; FEATURES 4.3 anti-features]
-- [ ] **GUIDE-07**: No facts, no block: when facts stay stale or Atlas has no approved way to offer, the verdict is `proceed` with the reason in `degraded`. [ADR 31 d4]
+- [x] **GUIDE-07**: No facts, no block: when facts stay stale or Atlas has no approved way to offer, the verdict is `proceed` with the reason in `degraded`. [ADR 31 d4]
 - [ ] **GUIDE-08**: When the same session, rule and target have been redirected twice, the next verdict is `escalate` (still a block, handed to the planner or a person); repeats are also counted per session and rule; the session ledger is persisted and survives a host restart. [ADR 31 d6; Pitfall 3]
 - [ ] **GUIDE-09**: Writes made another way (shell commands, MCP write tools, subagents) are judged by a diff check against the Source Tree snapshot after shell tool calls and at Stop, and writing a redirected target another way escalates. [ADR 31 d5; Pitfall 1]
 - [ ] **GUIDE-10**: Atlas merges its findings (diff check, checklist, coordination) into at most one Stop redirect per stop attempt and escalates on the second consecutive one, verified with MemPalace's own Stop and PreCompact hooks enabled. [Pitfall 3]
-- [ ] **GUIDE-11**: The same event gets the same verdict on every surface and in every deployment; there are no enforcement modes, and the surface changes only who receives grilling questions. [ADR 31 d7, answer 7]
-- [ ] **GUIDE-12**: When a hook cannot reach Atlas it fails open, and the outage shows in the next SessionStart context and in `status`; each host adapter sets an explicit short timeout, emits valid JSON or nothing, and is tested with malformed-output, timeout and Atlas-down fixtures. [ADR 31 d8; Pitfalls 2, 4]
+- [x] **GUIDE-11**: The same event gets the same verdict on every surface and in every deployment; there are no enforcement modes, and the surface changes only who receives grilling questions. [ADR 31 d7, answer 7]
+- [x] **GUIDE-12**: When a hook cannot reach Atlas it fails open, and the outage shows in the next SessionStart context and in `status`; each host adapter sets an explicit short timeout, emits valid JSON or nothing, and is tested with malformed-output, timeout and Atlas-down fixtures. [ADR 31 d8; Pitfalls 2, 4]
 - [ ] **GUIDE-13**: A git pre-commit hook and a CI check run `tell(before commit)` on the `full` lane with the same verdict schema, exit non-zero with the redirect text on a block, and report how many rules came back `unchecked`. [ADR 31 d8; Pitfall 4]
-- [ ] **GUIDE-14**: At SessionStart and before compaction the agent receives a short context with the profile status, open findings and open checklist items. [PRD 4.3 layer 3]
-- [ ] **GUIDE-15**: Atlas's skills (`gsd-atlas`, `gsd-atlas-module-author`) are rewritten around ask-then-follow and carry process only (when to ask, how to record a decision); no facts or rules live in skill text. [PRD 7, 11; ADR 23 amendment]
-- [ ] **GUIDE-16**: The verdict schema is published in the repository as an interface gsd-core and Warden can read without either side pinning a version of the other; the cold and warm hook round trip on each host is measured and reported, not used as a gate. [PRD 3.4, 4.3; ADR 31; PRD 13]
+- [x] **GUIDE-14**: At SessionStart and before compaction the agent receives a short context with the profile status, open findings and open checklist items. [PRD 4.3 layer 3]
+- [x] **GUIDE-15**: Atlas's skills (`gsd-atlas`, `gsd-atlas-module-author`) are rewritten around ask-then-follow and carry process only (when to ask, how to record a decision); no facts or rules live in skill text. [PRD 7, 11; ADR 23 amendment]
+- [x] **GUIDE-16**: The verdict schema is published in the repository as an interface gsd-core and Warden can read without either side pinning a version of the other; the cold and warm hook round trip on each host is measured and reported, not used as a gate. [PRD 3.4, 4.3; ADR 31; PRD 13]
 
 ### Integrations (INTG)
 
@@ -88,7 +88,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **INTG-03**: gsd-core's planner receives, through a read-only `plan:pre` contribution with `onError: skip`, the environment's rules, the blast radius, affected tests and SDK-fit warnings for the phase's targets. [FEATURES "What gsd-core would call first" 1]
 - [ ] **INTG-04**: gsd-core's discuss and spec steps receive, through a `discuss:pre` contribution, Atlas's grilling questions with recommended answers, facts already looked up, and researched pitfalls. [PRD 4.9, answer 9]
 - [ ] **INTG-05**: Atlas writes the request checklist as an artifact with `items_open: N` in its frontmatter, readable by gsd-core's `artifact-frontmatter-equals` gate at `verify:pre` or `ship:pre`; whether that gate blocks is gsd-core's choice. [FEATURES "What gsd-core would call first" 4]
-- [ ] **INTG-06**: A person installs Atlas for each detected agent host at user scope with one CLI command, never into repository configuration: the MCP server, hooks and skills for Claude Code, the MCP server and skills for Codex (its hooks are INTG-01), and the MCP server for Claude in Xcode when the person asks for it by name. [PRD 7]
+- [x] **INTG-06**: A person installs Atlas for each detected agent host at user scope with one CLI command, never into repository configuration: the MCP server, hooks and skills for Claude Code, the MCP server and skills for Codex (its hooks are INTG-01), and the MCP server for Claude in Xcode when the person asks for it by name. [PRD 7]
 - [ ] **INTG-07**: On a Mac with Xcode, the same command finds Xcode and installs what INTG-06 leaves out, as far as Xcode supports it: Atlas's skills and hooks for Claude in Xcode, and its MCP server, skills and hooks for Codex in Xcode. What Xcode does not support is named in the docs. The work starts once the MCP setup from INTG-06 has been tried in a real Xcode. [PRD 7]
 
 ### Code Map (MAP)
@@ -279,20 +279,20 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| FOUND-01 | Phase 4 | Gaps Found |
-| FOUND-02 | Phase 4 | Gaps Found |
-| FOUND-03 | Phase 4 | Gaps Found |
-| FOUND-04 | Phase 4 | Gaps Found |
+| FOUND-01 | Phase 4 | Complete |
+| FOUND-02 | Phase 4 | Complete |
+| FOUND-03 | Phase 4 | Complete |
+| FOUND-04 | Phase 4 | Complete |
 | FOUND-05 | Phase 6 | Pending |
 | FOUND-06 | Phase 5 | Pending |
-| FOUND-07 | Phase 4 | Gaps Found |
-| PROF-01 | Phase 4 | Gaps Found |
+| FOUND-07 | Phase 4 | Complete |
+| PROF-01 | Phase 4 | Complete |
 | PROF-02 | Phase 9 | Pending |
-| PROF-03 | Phase 4 | Gaps Found |
-| PROF-04 | Phase 4 | Gaps Found |
-| PROF-05 | Phase 4 | Gaps Found |
+| PROF-03 | Phase 4 | Complete |
+| PROF-04 | Phase 4 | Complete |
+| PROF-05 | Phase 4 | Complete |
 | PROF-06 | Phase 5 | Pending |
-| PROF-07 | Phase 4 | Gaps Found |
+| PROF-07 | Phase 4 | Complete |
 | SDK-01 | Phase 5 | Pending |
 | SDK-02 | Phase 5 | Pending |
 | SDK-03 | Phase 5 | Pending |
@@ -319,28 +319,28 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | RULE-14 | Phase 5 | Pending |
 | RULE-15 | Phase 5 | Pending |
 | RULE-16 | Phase 5 | Pending |
-| GUIDE-01 | Phase 4 | Gaps Found |
-| GUIDE-02 | Phase 4 | Gaps Found |
-| GUIDE-03 | Phase 4 | Gaps Found |
-| GUIDE-04 | Phase 4 | Gaps Found |
+| GUIDE-01 | Phase 4 | Complete |
+| GUIDE-02 | Phase 4 | Complete |
+| GUIDE-03 | Phase 4 | Complete |
+| GUIDE-04 | Phase 4 | Complete |
 | GUIDE-05 | Phase 5 | Pending |
 | GUIDE-06 | Phase 5 | Pending |
-| GUIDE-07 | Phase 4 | Gaps Found |
+| GUIDE-07 | Phase 4 | Complete |
 | GUIDE-08 | Phase 5 | Pending |
 | GUIDE-09 | Phase 5 | Pending |
 | GUIDE-10 | Phase 7 | Pending |
-| GUIDE-11 | Phase 4 | Gaps Found |
-| GUIDE-12 | Phase 4 | Gaps Found |
+| GUIDE-11 | Phase 4 | Complete |
+| GUIDE-12 | Phase 4 | Complete |
 | GUIDE-13 | Phase 5 | Pending |
-| GUIDE-14 | Phase 4 | Gaps Found |
-| GUIDE-15 | Phase 4 | Gaps Found |
-| GUIDE-16 | Phase 4 | Gaps Found |
+| GUIDE-14 | Phase 4 | Complete |
+| GUIDE-15 | Phase 4 | Complete |
+| GUIDE-16 | Phase 4 | Complete |
 | INTG-01 | Phase 5 | Pending |
 | INTG-02 | Phase 6 | Pending |
 | INTG-03 | Phase 6 | Pending |
 | INTG-04 | Phase 8 | Pending |
 | INTG-05 | Phase 8 | Pending |
-| INTG-06 | Phase 4 | Gaps Found |
+| INTG-06 | Phase 4 | Complete |
 | INTG-07 | Phase 9 | Pending |
 | MAP-01 | Phase 6 | Pending |
 | MAP-02 | Phase 6 | Pending |

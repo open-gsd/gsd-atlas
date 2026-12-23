@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 milestone: v0.2
 milestone_name: Guide, Map and Memory
-current_phase: 04
-current_phase_name: Resident Guide, Hook Path and Environment Profile
-status: executing
-stopped_at: "Phase 4: 29 of 29 plans merged, review findings fixed, 5 of 5 criteria verified, CI green on Linux and macOS (run 51368790815); waiting for the 8 human checks in 04-UAT.md (/gsd-verify-work 4)"
-last_updated: "2026-12-23T15:53:54.996Z"
+current_phase: 5
+current_phase_name: "Rulebook and Node/TypeScript SDK Facts: First Block and Redirect"
+status: planning
+stopped_at: Phase 4 complete, ready to discuss Phase 5
+last_updated: "2026-12-23T16:32:03.574Z"
 last_activity: 2026-12-23
-last_activity_desc: Phase 04 execution started
-state_head: 26ac20b2b9b844dd132085b667fcec3a52423aa2
+last_activity_desc: Phase 4 complete, transitioned to Phase 5
+state_head: 4881be1c7e49e053bbf21ce99c1253d10e0419b1
 progress:
   total_phases: 10
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 29
   completed_plans: 29
 ---
@@ -21,22 +21,22 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-21)
+See: .planning/PROJECT.md (updated 2026-12-23)
 
 **Core value:** When an agent asks Atlas how to do something in this environment, the answer is the rule it must follow, with the facts and citations behind it, and Atlas holds the agent to it.
-**Current focus:** Phase 04 — Resident Guide, Hook Path and Environment Profile
+**Current focus:** Phase 5 — Rulebook and Node/TypeScript SDK Facts: First Block and Redirect
 
 ## Current Position
 
-Phase: 04 (Resident Guide, Hook Path and Environment Profile) — EXECUTING
-Plan: 24 of 29
-Status: Executing Phase 04
-Last activity: 2026-12-23 — Phase 04 execution started
+Phase: 5 — Rulebook and Node/TypeScript SDK Facts: First Block and Redirect
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-23 — Phase 4 complete, transitioned to Phase 5
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 66
+- Total plans completed: 95
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -46,6 +46,7 @@ Last activity: 2026-12-23 — Phase 04 execution started
 |-------|-------|-------|----------|
 | 01 | 20 | - | - |
 | 02 | 46 | - | - |
+| 4 | 29 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -172,8 +173,7 @@ Recent decisions affecting current work:
 
 ### Blockers/Concerns
 
-- [Phase 04]: open, for the team: `gsd-atlas status` shows an outage only once the next session has started and read the log (plan 04-20; last plan-checker warning). See 04-CONTEXT.md, "Still open".
-- [Phase 04]: open: where Claude Agent in Xcode reads an added MCP server; plan 04-14 Task 2 tests it on a Mac. Codex in Xcode is a recorded gap.
+- [Phase 04]: open: where Claude Agent in Xcode reads skills and hooks, and Codex in Xcode (D-19, later phase). The MCP server was confirmed in a real Xcode on 2026-12-23.
 - Standing working rules carried over from the Phase 3 handoff (removed 2026-12-22): on a maintainer's machine, read and touch only this checkout; any other local project directory needs the maintainer's explicit yes first, and copies of other repositories come from GitHub into a temporary folder. Never use an API key or auth variable for agent runs, and never read or print credential files or tokens.
 - Windows and Linux behaviour is unverified (watchers, WAL first-open race, named pipes, Defender); no Windows hardware, so three-OS CI is the only check and must exist from Phase 1.
 - TypeScript 7.0.x has no supported programmatic API and 7.1 will change it; keep the 7.x adapter feature-detected and degradable (Phase 3).
@@ -201,6 +201,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-23T15:53:54.940Z
-Stopped at: Phase 4: 29 of 29 plans merged, review findings fixed, 5 of 5 criteria verified, CI green on Linux and macOS (run 51368790815); waiting for the 8 human checks in 04-UAT.md (/gsd-verify-work 4)
-Resume file: /Users/trekkie/projects/gsd-atlas/.planning/phases/04-resident-guide-hook-path-and-environment-profile/04-UAT.md
+Last session: 2026-12-23T16:32:03.515Z
+Stopped at: Phase 4 complete, ready to discuss Phase 5
+Resume file: None
