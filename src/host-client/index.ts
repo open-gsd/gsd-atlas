@@ -71,6 +71,7 @@ export {
   askRequestSchema,
   buildGuideRequest,
   eventId,
+  fileChangeSchema,
   tellEventSchema,
   verdictSchema,
 } from '../guide/index.ts';
@@ -81,6 +82,7 @@ export type {
   CitedFact,
   EventIdParts,
   EventKind,
+  FileChangeInput,
   GuideTool,
   GuideToolName,
   Intent,

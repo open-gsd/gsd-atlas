@@ -1,14 +1,16 @@
 export {
+  UNCHECKED_REASONS,
   VERDICT_SCHEMA_ID,
   VERDICT_SCHEMA_VERSION,
   approvedWaySchema,
   citedFactSchema,
   profileStatusSchema,
   ruleRefSchema,
+  verdictBreakSchema,
   verdictJsonSchema,
   verdictSchema,
 } from './verdict.ts';
-export type { ApprovedWay, CitedFact, ProfileStatus, RuleRef, Verdict } from './verdict.ts';
+export type { ApprovedWay, CitedFact, ProfileStatus, RuleRef, UncheckedReason, Verdict, VerdictBreak } from './verdict.ts';
 export {
   ACTIONS,
   EVENT_KINDS,
@@ -18,10 +20,11 @@ export {
   INTENT_TOOL_NAMES,
   TELL_TOOL_NAME,
   askRequestSchema,
+  fileChangeSchema,
   guideJsonSchema,
   tellEventSchema,
 } from './schema.ts';
-export type { Action, AskRequest, BuiltIntent, EventKind, Intent, Session, TellEvent } from './schema.ts';
+export type { Action, AskRequest, BuiltIntent, EventKind, FileChangeInput, Intent, Session, TellEvent } from './schema.ts';
 export { GUIDE_TOOLS, buildGuideRequest } from './tools.ts';
 export type { GuideTool, GuideToolName } from './tools.ts';
 export { eventId } from './event-id.ts';
