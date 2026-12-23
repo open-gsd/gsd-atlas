@@ -218,6 +218,8 @@ Result `data`:
 | `reasons[]` | Why the index is degraded, in this order: `follower`, `rebuilding`, `reconciling`, `stale_files`, `watch_fallback`, `indexer_failures`. |
 | `guide` | Present when the resident host answers: the profile status, the host, the hook port and the outages, as in [`data.guide` of `gsd-atlas status`](cli.md#gsd-atlas-status). It adds no health reason and no degraded code. |
 
+A repository with no index has no `data` to report: the answer is the [`not_indexed` error envelope](#error-envelopes). When the resident host answers, that envelope also carries an optional top-level `guide` field with the same object as `data.guide`.
+
 The answer carries `degraded` codes for the reasons `follower`, `rebuilding`, `reconciling` (as `reconciling`) and `stale_files` (as `stale`).
 
 Example `data` (the path is the directory the server was asked about):
@@ -329,7 +331,7 @@ The reference resolver is bounded by 1500 ms; see [the CLI reference](cli.md#def
 
 ## Error envelopes
 
-An error answer has schema `gsd-atlas.error/1`, `ok: false`, `data: null` and one diagnostic, with `isError: true`.
+An error answer has schema `gsd-atlas.error/1`, `ok: false`, `data: null` and one diagnostic, with `isError: true`. The one optional field an error adds beside these is `guide`, on the `not_indexed` answer of `atlas_status` (and of `gsd-atlas status`, which adds a second diagnostic, a `hook_port_in_use` warning, when another program holds the hook port).
 
 | Code | Condition | Text |
 | --- | --- | --- |
