@@ -1,19 +1,31 @@
 /**
- * `gsd-atlas init`: register the stdio MCP server at user scope for each detected agent host, and install Atlas's skills
- * for Claude Code. `--remove` takes out what init put there, and nothing else.
+ * `gsd-atlas init`: register the stdio MCP server at user scope for each detected agent host, and install Atlas's hooks
+ * and skills for Claude Code. `--remove` takes out what init put there, and nothing else.
  *
- * Safety rules (HST-04, trust-boundaries ADR): every path comes from the injected home directory,
- * never from the working directory, so nothing is ever written into a repository; a config file that
+ * Safety rules (HST-04, trust-boundaries ADR): every path comes from the injected home and user directories,
+ * never from the working directory, so no repository configuration is written; a config file that
  * does not parse is refused untouched; init edits files only and launches no program. The home
  * directory, working directory, platform, environment and launch command are all injected (the bin
- * supplies them), so tests use a temporary home. Imports node: built-ins only (adapter rule).
+ * supplies them), so tests use a temporary home. Imports node: built-ins and `host-client` only (adapter rule).
  */
-import { lstat, readFile } from 'node:fs/promises';
+import { chmod, lstat, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { Diagnostic } from '../host-client/index.ts';
-import { ConfigChangedError, ConfigInUseError, detectHomeFile, readUserFile, writeUserFile } from './init-files.ts';
+import {
+  HOOK_TOKEN_FILE,
+  drainResidentHost,
+  ensureTokens,
+  hookPortOf,
+  loadUserConfig,
+  rotateHookToken,
+  writeHookPortSetting,
+} from '../host-client/index.ts';
+import type { Diagnostic, HostPaths } from '../host-client/index.ts';
+import { BACKUP_SUFFIX, ConfigChangedError, ConfigInUseError, detectHomeFile, readUserFile, writeUserFile } from './init-files.ts';
 import type { UserFile, WriteOptions } from './init-files.ts';
+import { HOOK_TIMEOUTS_S, HOOK_TOKEN_ENV, holdsAtlasHooks, renderClaudeHooks } from './init-hooks.ts';
+import type { TokenDelivery } from './init-hooks.ts';
+import { HOOK_PORT_RANGE, pickHookPort } from './init-port.ts';
 import { installSkills, removeSkills } from './init-skills.ts';
 import { TARGETS } from './init-targets.ts';
 import type { AgentId, McpLaunch, RenderResult, Target } from './init-targets.ts';
@@ -30,6 +42,16 @@ export type IndexState =
 export interface ClaudeInstall {
   /** The package's `skills` folder. */
   readonly skillsDir: string;
+  /** The absolute path of the `gsd-atlas` entry the command hooks run, with the Node of `mcp.command`. */
+  readonly cliEntry: string;
+  /** The Atlas user directory, whose configuration holds the hook port. */
+  readonly userDir: string;
+  /** Where the resident host of this user keeps its tokens and socket. */
+  readonly hostPaths: HostPaths;
+  /** TEST ONLY: chooses the port of a user who has none. Default `pickHookPort`. */
+  readonly pickPort?: () => Promise<number | undefined>;
+  /** How the HTTP hook gets its token. Default `literal` (team decision). */
+  readonly tokenDelivery?: TokenDelivery;
 }
 
 /** Everything init needs from the outside world. `env` is carried for the bin and not read by init yet. */
@@ -61,6 +83,10 @@ export interface InitOptions {
   readonly agents: readonly AgentId[] | 'all';
   /** Take out what init put there. Default false. */
   readonly remove?: boolean;
+  /** The port to save for the hooks, instead of the saved or a chosen one. */
+  readonly hookPort?: number;
+  /** Replace the hook token. Default false. */
+  readonly rotateHookToken?: boolean;
 }
 
 export type InitAction = 'created' | 'updated' | 'unchanged' | 'removed' | 'skipped' | 'refused';
@@ -313,30 +339,311 @@ function reportRefused(files: readonly InitFileResult[]): Pick<ClaudeOutcome, 's
   };
 }
 
-/**
- * What Claude Code gets besides the MCP entry. It is installed only where `~/.claude/` exists, and removed wherever it
- * is found.
- */
-async function changeClaude(options: InitOptions, env: InitEnvironment): Promise<ClaudeOutcome> {
-  const none: ClaudeOutcome = { files: [], stderr: [], diagnostics: [] };
-  if (env.claude === undefined) {
-    return none;
+const HOOK_TOKEN = /^[0-9a-f]{64}$/;
+/** Stands for a token that is not made yet, or that rotation will replace, while init only renders. */
+const UNMADE_TOKEN = '0'.repeat(64);
+
+const claudeFile = (file: string, action: InitAction, change: string, reason?: string): InitFileResult => ({
+  agent: 'claude',
+  file,
+  action,
+  change,
+  ...(reason === undefined ? {} : { reason }),
+});
+
+/** A file of Claude Code that init will not work with. Found before anything of Claude Code is written. */
+class Refusal {
+  readonly file: string;
+  readonly reason: string;
+  constructor(file: string, reason: string) {
+    this.file = file;
+    this.reason = reason;
   }
-  const remove = options.remove === true;
-  if (!remove && (await detectHomeFile(path.join(env.home, '.claude'))) !== 'directory') {
-    return none;
+}
+
+/** The hook settings init is about to write. */
+interface HookPlan {
+  readonly settings: string;
+  readonly existing: UserFile | null;
+  readonly delivery: TokenDelivery;
+  /** The port saved in the user configuration now. */
+  readonly saved: number | undefined;
+  /** The port to save. Undefined only on a dry run of a user who has none yet. */
+  readonly port: number | undefined;
+}
+
+type ClaudePlan =
+  /** Nothing of Claude Code is changed besides the MCP entry. `note` says why, when that is worth saying. */
+  | { readonly kind: 'none'; readonly note?: string }
+  | { readonly kind: 'refused'; readonly refusal: Refusal }
+  /** `hooks` is null where no resident host can serve them. */
+  | { readonly kind: 'install'; readonly install: ClaudeInstall; readonly hooks: HookPlan | null }
+  | { readonly kind: 'remove'; readonly install: ClaudeInstall; readonly settings: string; readonly existing: UserFile | null };
+
+const settingsFile = (env: InitEnvironment): string => path.join(env.home, '.claude', 'settings.json');
+const configFile = (install: ClaudeInstall): string => path.join(install.userDir, 'config.json');
+
+async function readSettings(file: string): Promise<UserFile | null | Refusal> {
+  const kind = await detectHomeFile(file);
+  if (kind === 'missing') return null;
+  if (kind !== 'file') return new Refusal(file, 'the path exists but is not a regular file');
+  const read = await readUserFile(file);
+  return read.ok ? read.file : new Refusal(file, read.reason);
+}
+
+/** Where `file` really is, whether or not it exists yet. */
+async function realLocation(file: string): Promise<string> {
+  return realpath(file).catch(async () => path.join(await realpath(path.dirname(file)), path.basename(file)));
+}
+
+/** The repository a link in the settings path leads into, or null. A token written there could be committed. */
+async function repositoryBehindLink(home: string, file: string): Promise<string | null> {
+  const real = await realLocation(file);
+  if (real === path.join(await realpath(home), '.claude', 'settings.json')) return null;
+  return (await findRepository(path.dirname(real)))?.dir ?? null;
+}
+
+/** The hook token in the token file; undefined when there is no file yet. */
+async function readHookToken(file: string): Promise<string | undefined | Refusal> {
+  let text: string;
+  try {
+    text = (await readFile(file, 'utf8')).trim();
+  } catch (error) {
+    if ((error as { readonly code?: unknown }).code === 'ENOENT') return undefined;
+    return new Refusal(file, `could not read the file: ${reasonOf(error)}`);
   }
-  const install = env.claude();
+  return HOOK_TOKEN.test(text) ? text : new Refusal(file, 'the file does not hold a token; delete it, then run init again');
+}
+
+function hookValues(install: ClaudeInstall, env: InitEnvironment, port: number, delivery: TokenDelivery, token: string) {
+  return { port, tokenDelivery: delivery, token, nodePath: env.mcp.command, cliEntry: install.cliEntry, timeouts: HOOK_TIMEOUTS_S };
+}
+
+/** Everything that can be wrong with the hooks is found here, and nothing is written. */
+async function planHooks(options: InitOptions, env: InitEnvironment, install: ClaudeInstall): Promise<HookPlan | Refusal> {
+  if (!path.isAbsolute(install.userDir)) {
+    return new Refusal(install.userDir, 'the Atlas user directory must be an absolute path; check GSD_ATLAS_USER_DIR');
+  }
+  const settings = settingsFile(env);
+  const existing = await readSettings(settings);
+  if (existing instanceof Refusal) return existing;
+  const delivery = install.tokenDelivery ?? 'literal';
+  const repository = delivery === 'literal' ? await repositoryBehindLink(env.home, settings) : null;
+  if (repository !== null) {
+    return new Refusal(
+      settings,
+      `settings_in_repository: a link leads this file into the repository at ${repository}, so the hook token would be written there; replace the link with a file of your own, then run init again`,
+    );
+  }
+  const loaded = loadUserConfig(install.userDir, {});
+  const problem = loaded.diagnostics[0];
+  if (problem !== undefined) {
+    return new Refusal(configFile(install), `${problem.message} Fix the file, then run init again.`);
+  }
+  const saved = loaded.config.host?.hookPort;
+  let port = options.hookPort ?? saved;
+  if (port === undefined && !options.dryRun) {
+    port = await (install.pickPort ?? pickHookPort)();
+    if (port === undefined) {
+      return new Refusal(
+        configFile(install),
+        `no_free_hook_port: none of the ports tried between ${String(HOOK_PORT_RANGE.from)} and ${String(HOOK_PORT_RANGE.below - 1)} was free; give one with --hook-port`,
+      );
+    }
+  }
+  const token = options.rotateHookToken === true ? undefined : await readHookToken(path.join(install.hostPaths.dir, HOOK_TOKEN_FILE));
+  if (token instanceof Refusal) return token;
+  const rendered = renderClaudeHooks(existing, hookValues(install, env, port ?? hookPortOf(loaded.config), delivery, token ?? UNMADE_TOKEN));
+  if (rendered.kind === 'refused') return new Refusal(settings, rendered.reason);
+  return { settings, existing, delivery, saved, port };
+}
+
+/** Decide what Claude Code gets, before the MCP entry is written: a refused file leaves all of Claude Code as it was. */
+async function planClaude(options: InitOptions, env: InitEnvironment): Promise<ClaudePlan> {
+  if (env.claude === undefined) return { kind: 'none' };
+  const folder = path.join(env.home, '.claude');
+  try {
+    if (options.remove === true) {
+      const settings = settingsFile(env);
+      const existing = await readSettings(settings);
+      if (existing instanceof Refusal) return { kind: 'refused', refusal: existing };
+      const rendered = existing === null ? null : renderClaudeHooks(existing, { remove: true });
+      if (rendered?.kind === 'refused') return { kind: 'refused', refusal: new Refusal(settings, rendered.reason) };
+      return { kind: 'remove', install: env.claude(), settings, existing };
+    }
+    if ((await detectHomeFile(folder)) !== 'directory') {
+      return { kind: 'none', note: `gsd-atlas: init claude: the skills and hooks were not installed, because ${folder} is not a folder` };
+    }
+    const install = env.claude();
+    // The resident host has no transport on Windows yet, so hooks would call nothing and only expose a token.
+    if (env.platform === 'win32') return { kind: 'install', install, hooks: null };
+    const hooks = await planHooks(options, env, install);
+    return hooks instanceof Refusal ? { kind: 'refused', refusal: hooks } : { kind: 'install', install, hooks };
+  } catch (error) {
+    return { kind: 'refused', refusal: new Refusal(folder, `could not read Claude Code's files: ${reasonOf(error)}`) };
+  }
+}
+
+/** A running host reads its port once, when it starts, so a changed port needs it gone. None is started. */
+async function drainAfterPortChange(install: ClaudeInstall, stderr: string[]): Promise<void> {
+  const drained = await drainResidentHost(install.hostPaths);
+  if (drained === 'draining') {
+    stderr.push('gsd-atlas: init claude: the running Atlas host was asked to stop, because it reads the hook port only when it starts');
+  } else if (drained === 'failed') {
+    stderr.push('gsd-atlas: init claude: the running Atlas host could not be stopped; it listens on the old port until it exits');
+  }
+}
+
+const describeWrite = (write: Exclude<ReturnType<typeof writeHookPortSetting>, { readonly ok: true }>): string =>
+  `${write.code}: ${'reason' in write ? String(write.reason) : 'the user configuration could not be written'}`;
+
+/** The settings file holds the token, so nobody but its owner may read it. */
+async function keepFromOthers(file: string): Promise<void> {
+  const { mode } = await stat(file);
+  if ((mode & 0o077) !== 0) await chmod(file, mode & 0o700);
+}
+
+/** Make the tokens, save the port, rotate when asked, and write the hook entries. */
+async function installHooks(
+  options: InitOptions,
+  env: InitEnvironment,
+  install: ClaudeInstall,
+  plan: HookPlan,
+  files: InitFileResult[],
+  stderr: string[],
+): Promise<{ readonly portChanged: boolean }> {
+  const config = configFile(install);
+  const tokenFile = path.join(install.hostPaths.dir, HOOK_TOKEN_FILE);
+  const rotate = options.rotateHookToken === true;
+  const configExisted = (await detectHomeFile(config)) !== 'missing';
+  let portChanged = plan.port === undefined || plan.port !== plan.saved;
+  let port = plan.port ?? hookPortOf({});
+  let token = UNMADE_TOKEN;
+  if (options.dryRun) {
+    const current = rotate ? undefined : await readHookToken(tokenFile);
+    if (typeof current === 'string') token = current;
+  } else {
+    ensureTokens(install.hostPaths);
+    const write = writeHookPortSetting(install.userDir, plan.port);
+    if (!write.ok) {
+      files.push(claudeFile(config, 'refused', 'save the hook port', describeWrite(write)));
+      return { portChanged: false };
+    }
+    portChanged = write.status === 'written';
+    if (rotate) rotateHookToken(install.hostPaths);
+    const current = await readHookToken(tokenFile);
+    if (typeof current !== 'string') {
+      files.push(claudeFile(tokenFile, 'refused', 'read the hook token', 'the token file could not be read back'));
+      return { portChanged };
+    }
+    token = current;
+    // Read back, so that the URL and the host take the port from one place.
+    port = hookPortOf(loadUserConfig(install.userDir, {}).config);
+  }
+  const portAction = !portChanged ? 'unchanged' : configExisted ? 'updated' : 'created';
+  const portChange = plan.port === undefined ? 'choose a free hook port and save it' : `saved hook port ${String(plan.port)}`;
+  files.push(claudeFile(config, portAction, portChange));
+  if (rotate) files.push(claudeFile(tokenFile, 'updated', 'replaced the hook token'));
+
+  const { settings, existing, delivery } = plan;
+  const rendered = renderClaudeHooks(existing, hookValues(install, env, port, delivery, token));
+  const change = 'installed the Atlas hooks';
+  if (rendered.kind === 'refused') {
+    files.push(claudeFile(settings, 'refused', change, rendered.reason));
+    return { portChanged };
+  }
+  const literal = delivery === 'literal';
+  let refusal: string | null = null;
+  if (!options.dryRun && rendered.changed) {
+    // A file that already holds Atlas's hooks holds the token, so no copy of it is kept.
+    refusal = await writeConfig(settings, rendered.text, existing, env, { ownerOnly: literal, backup: !holdsAtlasHooks(existing) });
+  } else if (!options.dryRun && literal) {
+    await keepFromOthers(settings);
+  }
+  const action = !rendered.changed ? 'unchanged' : existing === null ? 'created' : 'updated';
+  files.push(refusal === null ? claudeFile(settings, action, change) : claudeFile(settings, 'refused', change, refusal));
+  if (!literal && !options.dryRun) {
+    const quoted = `'${tokenFile.replaceAll("'", "'\\''")}'`;
+    stderr.push(`gsd-atlas: init claude: start Claude Code from a shell that ran: export ${HOOK_TOKEN_ENV}="$(cat ${quoted})"`);
+  }
+  return { portChanged };
+}
+
+/** Take Atlas's hook entries out of the settings. */
+async function removeHooks(
+  options: InitOptions,
+  env: InitEnvironment,
+  settings: string,
+  existing: UserFile | null,
+  files: InitFileResult[],
+): Promise<void> {
+  if (existing === null) return;
+  // The copy init made before it first changed the file says which empty lists were the person's.
+  const original = await readFile(`${await realLocation(settings)}${BACKUP_SUFFIX}`, 'utf8').catch(() => undefined);
+  const rendered = renderClaudeHooks(existing, { remove: true, ...(original === undefined ? {} : { original }) });
+  const change = 'removed the Atlas hooks';
+  if (rendered.kind === 'refused') {
+    files.push(claudeFile(settings, 'refused', change, rendered.reason));
+    return;
+  }
+  const refusal = rendered.changed && !options.dryRun ? await writeConfig(settings, rendered.text, existing, env, { backup: false }) : null;
+  if (refusal !== null) files.push(claudeFile(settings, 'refused', change, refusal));
+  else files.push(claudeFile(settings, rendered.changed ? 'removed' : 'unchanged', change));
+}
+
+/** Take the hook port out of the user configuration, so that a later install chooses a new one. */
+function removePort(options: InitOptions, install: ClaudeInstall, files: InitFileResult[], stderr: string[]): { readonly portChanged: boolean } {
+  const config = configFile(install);
+  const loaded = path.isAbsolute(install.userDir) ? loadUserConfig(install.userDir, {}) : undefined;
+  if (loaded === undefined || loaded.diagnostics.length > 0) {
+    stderr.push(`gsd-atlas: init claude: the hook port was not taken out of ${config}, because Atlas cannot read that configuration`);
+    return { portChanged: false };
+  }
+  if (loaded.config.host?.hookPort === undefined) return { portChanged: false };
+  const change = 'removed the hook port';
+  if (!options.dryRun) {
+    const write = writeHookPortSetting(install.userDir, undefined);
+    if (!write.ok) {
+      files.push(claudeFile(config, 'refused', change, describeWrite(write)));
+      return { portChanged: false };
+    }
+  }
+  files.push(claudeFile(config, 'removed', change));
+  return { portChanged: true };
+}
+
+/** What Claude Code gets besides the MCP entry: the hooks and the skills, or with `remove` neither. */
+async function changeClaude(
+  options: InitOptions,
+  env: InitEnvironment,
+  plan: Extract<ClaudePlan, { readonly kind: 'install' | 'remove' }>,
+): Promise<ClaudeOutcome> {
+  const files: InitFileResult[] = [];
+  const stderr: string[] = [];
+  const remove = plan.kind === 'remove';
   const where = { home: env.home, target: 'claude' as const, dryRun: options.dryRun };
-  const skills = remove ? await removeSkills(where) : await installSkills({ ...where, sourceDir: install.skillsDir });
-  const files: InitFileResult[] = skills.map((skill) => ({
-    agent: 'claude',
-    file: skill.file,
-    action: skill.action,
-    change: remove ? 'removed the skill folder' : 'installed the skill folder',
-    ...(skill.reason === undefined ? {} : { reason: skill.reason }),
-  }));
-  return { files, ...reportRefused(files) };
+  let portChanged = false;
+  try {
+    if (plan.kind === 'remove') {
+      await removeHooks(options, env, plan.settings, plan.existing, files);
+      ({ portChanged } = removePort(options, plan.install, files, stderr));
+    } else if (plan.hooks === null) {
+      files.push(claudeFile(settingsFile(env), 'skipped', 'install the Atlas hooks', 'unsupported_platform'));
+    } else {
+      ({ portChanged } = await installHooks(options, env, plan.install, plan.hooks, files, stderr));
+    }
+  } catch (error) {
+    files.push(claudeFile(settingsFile(env), 'refused', 'change the Atlas hooks', `could not change the hooks: ${reasonOf(error)}`));
+  }
+  const skills = remove ? await removeSkills(where) : await installSkills({ ...where, sourceDir: plan.install.skillsDir });
+  for (const skill of skills) {
+    files.push(claudeFile(skill.file, skill.action, remove ? 'removed the skill folder' : 'installed the skill folder', skill.reason));
+  }
+  if (portChanged && !options.dryRun && env.platform !== 'win32') {
+    await drainAfterPortChange(plan.install, stderr);
+  }
+  const refused = reportRefused(files);
+  return { files, stderr: [...refused.stderr, ...stderr], diagnostics: refused.diagnostics };
 }
 
 export async function runInit(options: InitOptions, env: InitEnvironment): Promise<InitResult> {
@@ -360,6 +667,17 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
   const stderrLines: string[] = [];
   const diagnostics: Diagnostic[] = [];
   for (const target of selected) {
+    const plan: ClaudePlan = target.agent === 'claude' ? await planClaude(options, env) : { kind: 'none' };
+    if (plan.kind === 'refused') {
+      const { file, reason } = plan.refusal;
+      hosts.push({ agent: target.agent, file: target.file(env.home), action: 'skipped', reason: 'another_claude_file_refused' });
+      const refused = [claudeFile(file, 'refused', 'change Claude Code', reason)];
+      const report = reportRefused(refused);
+      files.push(...refused);
+      stderrLines.push(...report.stderr);
+      diagnostics.push(...report.diagnostics);
+      continue;
+    }
     const outcome = await registerWith(target, options, env);
     hosts.push(outcome.result);
     stderrLines.push(...outcome.stderr);
@@ -370,8 +688,11 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
         message: `${target.agent}: ${outcome.result.reason ?? 'refused'}`,
         subject: outcome.result.file,
       });
-    } else if (target.agent === 'claude') {
-      const claude = await changeClaude(options, env);
+    } else if (plan.kind === 'none') {
+      const asked = options.hookPort !== undefined || options.rotateHookToken === true;
+      if (plan.note !== undefined && (asked || outcome.result.reason !== 'not_detected')) stderrLines.push(plan.note);
+    } else {
+      const claude = await changeClaude(options, env, plan);
       files.push(...claude.files);
       stderrLines.push(...claude.stderr);
       diagnostics.push(...claude.diagnostics);

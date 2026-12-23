@@ -70,9 +70,9 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
 
 The entry holds absolute paths. Run `init` again from the new location, or with the new Node: it reports `updated` and rewrites the entry.
 
-## If you also want the agent to have the skills
+## What else `init` does for Claude Code
 
-`init` copies no skills. See [How to install the gsd-atlas skills](install-the-skills.md).
+Where the `~/.claude` folder exists, `init` also installs the two skills and three hooks at user scope. See [`gsd-atlas init`](../reference/cli.md#gsd-atlas-init). `init --remove` takes all of it out again.
 
 ## If you have approved a command with `gsd-atlas allow`
 

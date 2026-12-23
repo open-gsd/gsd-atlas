@@ -1696,8 +1696,13 @@ describe('gsd-atlas init and the hook port', { skip: process.platform === 'win32
     const at = setup();
     for (const args of [['--hook-port', '80'], ['--hook-port', '70000'], ['--hook-port', 'abc'], ['--hook-port', '21000.5'], ['--remove', '--hook-port', '21000'], ['--remove', '--rotate-hook-token']]) {
       const done = await at.rig.run([...ARGS, ...args], { claude: at.claude });
-      assert.equal(done.code, 2, args.join(' '));
+      assert.equal(done.code, 1, args.join(' '));
       assert.deepEqual(done.stdout, [], args.join(' '));
+    }
+    for (const flags of [['--hook-port', '21000'], ['--rotate-hook-token']]) {
+      const done = await at.rig.run(['init', '--agent', 'cursor', ...flags], { claude: at.claude });
+      assert.equal(done.code, 1, flags.join(' '));
+      assert.match(done.stderr.join(''), /apply only to --agent claude/);
     }
     assert.ok(!fs.existsSync(at.settings));
     assert.ok(!fs.existsSync(at.claude.userDir));

@@ -14,7 +14,7 @@ export interface HostClient {
 
 export { createInProcessHostClient } from './in-process.ts';
 export type { InProcessHostClientOptions } from './in-process.ts';
-export { createSocketHostClient } from './socket.ts';
+export { createSocketHostClient, drainResidentHost } from './socket.ts';
 export type { SocketHostClientOptions } from './socket.ts';
 // Where the resident host of this user lives, so adapters reach it through the seam.
 export {

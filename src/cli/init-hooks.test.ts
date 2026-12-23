@@ -389,7 +389,7 @@ describe('gsd-atlas init and ~/.claude/settings.json', { skip: process.platform 
     assert.match(done.stderr, /refused .*settings\.json: the file is not valid JSON/);
     assert.equal(fs.readFileSync(at.settings, 'utf8'), '{ "hooks": ');
     assert.equal(fs.readFileSync(path.join(at.home, '.claude.json'), 'utf8'), '{}\n');
-    assert.deepEqual(listing(at.home), ['.claude', path.join('.claude', 'settings.json'), '.claude.json']);
+    assert.deepEqual(listing(at.home), ['.claude', '.claude.json', path.join('.claude', 'settings.json')]);
     assert.ok(!fs.existsSync(at.userDir), 'no port was saved');
     assert.ok(!fs.existsSync(at.paths.dir), 'no token was made');
   });
@@ -439,6 +439,27 @@ describe('gsd-atlas init and ~/.claude/settings.json', { skip: process.platform 
     assert.ok(done.files.some((each) => each.file === at.settings && each.action === 'created'));
     assert.deepEqual(listing(at.base).filter((name) => !name.startsWith('repo') && !name.startsWith('home')), []);
     assert.deepEqual(listing(at.home), ['.claude']);
+  });
+
+  it('does not write the token through a link that leads into a repository', async () => {
+    const at = world();
+    const kept = path.join(at.cwd, 'dotfiles', 'settings.json');
+    fs.mkdirSync(path.dirname(kept));
+    fs.writeFileSync(kept, '{}\n');
+    fs.symlinkSync(kept, at.settings);
+    const before = listing(at.cwd);
+
+    const done = await at.run(['init', '--agent', 'claude']);
+
+    assert.equal(done.code, 2);
+    assert.match(done.stderr, /settings_in_repository/);
+    assert.equal(fs.readFileSync(kept, 'utf8'), '{}\n');
+    assert.deepEqual(listing(at.cwd), before);
+
+    // With the variable delivery no token is written, so the link is followed.
+    const byVariable = await at.run(['init', '--agent', 'claude'], { tokenDelivery: 'env' });
+    assert.equal(byVariable.code, 0, byVariable.stderr);
+    assert.ok(!fs.readFileSync(kept, 'utf8').includes(tokenIn(path.join(at.paths.dir, HOOK_TOKEN_FILE))));
   });
 
   it('installs the skills and no hooks on Windows, where no resident host serves them', async () => {

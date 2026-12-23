@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
+import { hostPaths } from '../host-client/index.ts';
 import type { HostClient } from '../host-client/index.ts';
 import { makeTempDir, realPath } from '../test-kit/index.ts';
 import type { TempDir } from '../test-kit/index.ts';
@@ -51,7 +52,13 @@ async function init(home: string, cwd: string, argv: readonly string[]): Promise
       platform: process.platform,
       env: {},
       mcp: { command: process.execPath, args: [path.join(home, 'gsd-atlas-mcp.js')] },
-      claude: () => ({ skillsDir: SKILLS }),
+      claude: () => ({
+        skillsDir: SKILLS,
+        cliEntry: path.join(home, 'gsd-atlas.js'),
+        userDir: path.join(home, '..', 'user'),
+        hostPaths: hostPaths({ cacheRoot: path.join(home, '..', 'cache'), majorVersion: 0, platform: process.platform, tmpDir: '/tmp' }),
+        pickPort: async () => 21000,
+      }),
     },
   });
   return { code, stdout: stdout.join('') };
