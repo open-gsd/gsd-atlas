@@ -68,7 +68,14 @@ interface Guide {
     readonly started_at: string;
     readonly previous: { readonly started_at: string; readonly exit: { readonly at: string; readonly reason: string } | 'none_recorded' } | null;
   };
-  readonly outages: { readonly count: number; readonly last_reason: string | null; readonly last_at: string | null; readonly since: string | null };
+  readonly outages: Outages & { readonly pending: Outages };
+}
+
+interface Outages {
+  readonly count: number;
+  readonly last_reason: string | null;
+  readonly last_at: string | null;
+  readonly since: string | null;
 }
 
 /** An error envelope of `status`, which keeps `data` null and names the resident host's part beside it. */
@@ -250,7 +257,7 @@ test('a drained host is not an outage', { skip: SKIP }, async (t) => {
   assert.equal(guide.outages.count, 0);
 });
 
-test('status run before any session after a kill shows no recorded exit, and the next session is still told', { skip: SKIP }, async (t) => {
+test('status shows the outage that waits after a kill, takes nothing, and the next session is still told', { skip: SKIP }, async (t) => {
   const world = await makeWorld(t);
   await world.sessionStart();
   await world.build();
@@ -261,9 +268,14 @@ test('status run before any session after a kill shows no recorded exit, and the
   assert.equal(first.code, 0, first.stderr);
   assert.match(first.stderr, /^gsd-atlas: host pid .*; the host before it, started .*, recorded no exit$/m);
   assert.match(first.stderr, /^gsd-atlas: outages: none told to a session by this host$/m);
+  // Asking takes nothing: two answers in a row show the same outage as waiting.
+  for (const asked of ['once', 'again']) {
+    const { outages } = await world.guide();
+    assert.partialDeepStrictEqual(outages, { count: 0, pending: { count: 1, last_reason: 'host_died' } }, asked);
+  }
 
   assert.match(await world.sessionStart(), /host_died/);
-  assert.equal((await world.guide()).outages.count, 1);
+  assert.partialDeepStrictEqual((await world.guide()).outages, { count: 1, pending: { count: 0 } });
 });
 
 test('status on a repository with no index says not_indexed and still shows the host and the outages, and takes nothing from the next session', { skip: SKIP }, async (t) => {
@@ -292,7 +304,7 @@ test('status on a repository with no index says not_indexed and still shows the 
   const first = refused(text.stdout);
   assert.notEqual(first.host.pid, pid);
   assert.equal(first.host.previous?.exit, 'none_recorded');
-  assert.equal(first.outages.count, 0);
+  assert.partialDeepStrictEqual(first.outages, { count: 0, pending: { count: 1 } });
   await world.host();
 
   assert.match(await world.sessionStart(), /host_died/);
@@ -300,7 +312,7 @@ test('status on a repository with no index says not_indexed and still shows the 
   assert.equal(json.code, 2, json.stderr);
   assert.doesNotMatch(json.stderr, /profile|outages:/, '--json adds no text lines');
   const told = refused(json.stdout);
-  assert.deepEqual([told.outages.count, told.outages.last_reason], [1, 'host_died']);
+  assert.partialDeepStrictEqual(told.outages, { count: 1, last_reason: 'host_died', pending: { count: 0 } });
 
   // `health` and the MCP tool give the same bytes, but for the id each answer gets, masked by name.
   const masked = (line: string): string => line.replace(/"answer_id":"a_[0-9a-f]{16}"/, '"answer_id":"<id>"');

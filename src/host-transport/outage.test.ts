@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { makeTempDir } from '../test-kit/index.ts';
-import { OUTAGE_REASONS, appendOutage, takeOutages } from './outage.ts';
+import { OUTAGE_REASONS, appendOutage, pendingOutages, takeOutages } from './outage.ts';
 import type { OutageLog } from './outage.ts';
 
 const AT = '2026-01-02T03:04:05.000Z';
@@ -107,4 +107,56 @@ test('a link where the log belongs is not written through or read', { skip: proc
   appendOutage(log, { surface: 'hook', reason: 'timeout' });
   assert.deepEqual(takeOutages(log), []);
   assert.equal(fs.readFileSync(target, 'utf8'), kept);
+});
+
+test('what waits is read without being taken, in the order it was written', (t) => {
+  const log = logIn(t);
+  appendOutage(log, { surface: 'hook', reason: 'timeout', at: AT });
+  appendOutage(log, { surface: 'host', reason: 'host_died', at: AT, since: AT });
+  const before = fs.readFileSync(log.outageLog);
+
+  const waiting = pendingOutages(log);
+  assert.deepEqual(waiting, [
+    { at: AT, surface: 'hook', reason: 'timeout' },
+    { at: AT, surface: 'host', reason: 'host_died', since: AT },
+  ]);
+  assert.deepEqual(pendingOutages(log), waiting);
+  assert.deepEqual(fs.readFileSync(log.outageLog), before, 'the log is byte-identical');
+  assert.deepEqual(takeOutages(log), waiting);
+  assert.deepEqual(pendingOutages(log), []);
+});
+
+test('with nothing that can be told, nothing waits', (t) => {
+  const log = logIn(t);
+  assert.deepEqual(pendingOutages(log), [], 'no host directory');
+  fs.mkdirSync(log.dir, { recursive: true });
+  assert.deepEqual(pendingOutages(log), [], 'no log');
+  fs.writeFileSync(log.outageLog, '');
+  assert.deepEqual(pendingOutages(log), [], 'an empty log');
+  fs.writeFileSync(log.outageLog, 'not json\nnull\n');
+  assert.deepEqual(pendingOutages(log), [], 'only lines that are none');
+  fs.rmSync(log.outageLog);
+  fs.mkdirSync(log.outageLog);
+  assert.deepEqual(pendingOutages(log), [], 'a directory in the place of the log');
+});
+
+test('a link where the log belongs is not read as what waits', { skip: process.platform === 'win32' }, (t) => {
+  const log = logIn(t);
+  const target = path.join(path.dirname(log.dir), 'elsewhere');
+  fs.mkdirSync(log.dir, { recursive: true });
+  fs.writeFileSync(target, `${JSON.stringify({ at: AT, surface: 'cli', reason: 'timeout' })}\n`);
+  fs.symlinkSync(target, log.outageLog);
+  assert.deepEqual(pendingOutages(log), []);
+});
+
+test('what waits is the last hundred lines of a longer log', (t) => {
+  const log = logIn(t);
+  const at = (second: number): string => new Date(Date.parse(AT) + second * 1_000).toISOString();
+  fs.mkdirSync(log.dir, { recursive: true });
+  fs.writeFileSync(log.outageLog, Array.from({ length: 150 }, (_, index) => `${JSON.stringify({ at: at(index), surface: 'hook', reason: 'timeout' })}\n`).join(''));
+
+  const waiting = pendingOutages(log);
+  assert.equal(waiting.length, 100);
+  assert.equal(waiting[0]?.at, at(50));
+  assert.equal(waiting.at(-1)?.at, at(149));
 });

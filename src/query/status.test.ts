@@ -354,7 +354,7 @@ const GUIDE: GuideStatus = {
   hook_port: 'listening',
   hook_refusals: { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
   host: { transport: 'unix-socket', pid: 42, started_at: '2026-12-22T12:00:00.000Z', previous: null },
-  outages: { count: 0, last_reason: null, last_at: null, since: null },
+  outages: { count: 0, last_reason: null, last_at: null, since: null, pending: { count: 0, last_reason: null, last_at: null, since: null } },
 };
 
 /** The healthy ports, on a resident host. */
@@ -420,7 +420,7 @@ describe('status: the resident host part', () => {
     const after = guideLines({
       ...GUIDE,
       host: { ...GUIDE.host, previous: { started_at: '2026-12-22T09:00:00.000Z', exit: 'none_recorded' } },
-      outages: { count: 2, last_reason: 'host_died', last_at: '2026-12-22T12:00:00.000Z', since: '2026-12-22T09:00:00.000Z' },
+      outages: { ...GUIDE.outages, count: 2, last_reason: 'host_died', last_at: '2026-12-22T12:00:00.000Z', since: '2026-12-22T09:00:00.000Z' },
     });
     assert.match(after[1] ?? '', /the host before it, started 2026-12-22T09:00:00\.000Z, recorded no exit$/);
     assert.equal(after[2], 'outages told to a session by this host: 2, last host_died at 2026-12-22T12:00:00.000Z, no host from 2026-12-22T09:00:00.000Z');

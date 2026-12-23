@@ -20,7 +20,7 @@ const FACTS = {
   transport: 'unix-socket',
   hookPort: 'listening',
   hookRefusals: { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
-  outages: { count: 0, last_reason: null, last_at: null, since: null },
+  outages: { count: 0, last_reason: null, last_at: null, since: null, pending: { count: 0, last_reason: null, last_at: null, since: null } },
 } as const;
 
 function world(t: TestContext) {

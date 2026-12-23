@@ -54,6 +54,8 @@ interface World {
   readonly paths: HostPaths;
   /** Run `gsd-atlas hook <name>` with the fixture on standard input, moved into the test's repository. */
   hook(name: string, fixture: string): Promise<Ran>;
+  /** Run `gsd-atlas <args>` in the test's repository. */
+  cli(args: readonly string[]): Promise<Ran>;
   /** The pid of the host that serves now, if any. */
   host(): Promise<number | undefined>;
   /** A client of the host that is already serving. */
@@ -87,21 +89,24 @@ async function makeWorld(t: TestContext): Promise<World> {
     repo.cleanup();
   });
 
+  const run = (args: readonly string[], input: string): Promise<Ran> =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [CLI, ...args], { cwd: repo.dir, env: { ...process.env, ...env }, timeout: CEILING_MS });
+      const out: Buffer[] = [];
+      const err: Buffer[] = [];
+      child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
+      child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
+      child.on('error', reject);
+      child.on('close', (code) => resolve({ code, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }));
+      child.stdin.end(input);
+    });
+
   return {
     repo: repo.dir,
     env,
     paths,
-    hook: (name, fixture) =>
-      new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, [CLI, 'hook', name], { cwd: repo.dir, env: { ...process.env, ...env }, timeout: CEILING_MS });
-        const out: Buffer[] = [];
-        const err: Buffer[] = [];
-        child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
-        child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
-        child.on('error', reject);
-        child.on('close', (code) => resolve({ code, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }));
-        child.stdin.end(payload(repo.dir, fixture));
-      }),
+    hook: (name, fixture) => run(['hook', name], payload(repo.dir, fixture)),
+    cli: (args) => run(args, ''),
     async host() {
       const hello = await sayHello(paths);
       if (hello !== undefined) seen.add(hello.pid);
@@ -243,6 +248,12 @@ test('stopped host: edits are not blocked and the outage shows next session', { 
   assert.match(unreachable.stdout, /^Atlas was unreachable before this compaction/);
   await release();
 
+  // `status` shows what the hook commands logged, and takes none of it.
+  const status = await world.cli(['status', '--json']);
+  const { guide } = JSON.parse(status.stdout) as { guide: { outages: object } };
+  assert.partialDeepStrictEqual(guide.outages, { count: 0, pending: { count: 2, last_reason: 'timeout' } }, status.stdout);
+  await world.host();
+
   assert.match(await start(), /Atlas was unreachable 2 times \(last: timeout, \d{4}-/);
   assert.doesNotMatch(await start(), /Atlas was unreachable/);
 });
@@ -287,11 +298,11 @@ test("a host's own outage line shows next session with its window", { skip: SKIP
     await guide.close();
     state.cleanup();
   });
-  assert.deepEqual(guide.outageCounts(), { count: 0, last_reason: null, last_at: null, since: null });
+  assert.deepEqual(guide.outageCounts(), { count: 0, last_reason: null, last_at: null, since: null, pending: { count: 0, last_reason: null, last_at: null, since: null } });
   appendOutage(world.paths, { surface: 'host', reason: 'host_stopped', since: SINCE, at: SINCE });
   const event = toTellEvent('SessionStart', JSON.parse(payload(world.repo, 'session-start-startup.json')));
   assert.equal((await guide.tell({ protocol: PROTOCOL_VERSION, kind: 'tell', args: event })).ok, true);
-  assert.deepEqual(guide.outageCounts(), { count: 1, last_reason: 'host_stopped', last_at: SINCE, since: SINCE });
+  assert.deepEqual(guide.outageCounts(), { count: 1, last_reason: 'host_stopped', last_at: SINCE, since: SINCE, pending: { count: 0, last_reason: null, last_at: null, since: null } });
 });
 
 after(() => {
