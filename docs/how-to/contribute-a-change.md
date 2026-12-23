@@ -32,7 +32,7 @@ This guide checks a change before you propose it. It assumes a clone with your e
    npm run schema:check
    ```
 
-   `lint` runs ESLint over `src`, `typecheck` runs `tsc` without emitting, and `schema:check` prints `schemas/atlas-lang.schema.json is current.` when the committed schema matches the manifest source.
+   `lint` runs ESLint over `src`, `typecheck` runs `tsc` without emitting, and `schema:check` prints one line for each published schema, such as `schemas/atlas-lang.schema.json is current.`, when the committed file matches its source.
 
 5. Check the parse-error budget over the grammar fixtures:
 
@@ -68,7 +68,7 @@ It prints `grammar verify failed for <module> on <platform>`, then the hash expe
 
 ## If `schema:check` reports drift
 
-It prints `schemas/atlas-lang.schema.json is out of date with src/lang/manifest.ts. Run: npm run schema:build`. Run `npm run schema:build`, then commit the regenerated schema.
+It names the schema file that differs and the source it is generated from, such as `src/lang/manifest.ts`, and ends with `Run: npm run schema:build`. Run `npm run schema:build`, then commit the regenerated file.
 
 ## If `npm test` fails at the pack or install step
 

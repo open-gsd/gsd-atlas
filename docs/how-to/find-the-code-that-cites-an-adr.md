@@ -1,6 +1,6 @@
 # How to find the code that cites an ADR
 
-This guide lists the code comments that cite one ADR and finds the ADR file itself. It assumes a built index. Run the commands from inside the repository; `gsd-atlas` below stands for `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js`.
+This guide lists the code comments that cite one ADR and finds the ADR file itself. It assumes a built index. Run the commands from inside the repository. `gsd-atlas` is the command that the [npm package](../reference/release-channels.md#channels) installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead.
 
 1. List the comments that cite the ADR. Give its number, with or without leading zeros:
 

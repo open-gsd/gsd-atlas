@@ -46,7 +46,7 @@ A cold compiler takes time to start and to load a program, and the first questio
 
 ## What does the tier not do?
 
-It does not resolve for TypeScript 7.x; it does not sandbox the compiler beyond running it as a child process; it gives no relation for a base class that lives in a library, because that base is not a declaration inside the repository; and it does not run for a file that no usable `tsconfig.json` covers, where an answer carries `precise_unavailable` and the grammar tier answers instead. In each of these cases the weaker answer says why it is weaker, in the `degraded` field and in a diagnostic, so that the reader of an answer is never left to guess.
+It does not use a TypeScript 7.x compiler; it does not sandbox the compiler beyond running it as a child process; it gives no relation for a base class that lives in a library, because that base is not a declaration inside the repository; and it does not run for a file that no usable `tsconfig.json` covers, where an answer carries `precise_unavailable` and the grammar tier answers instead. An answer that the bundled compiler or the grammar tier had to give says why, in the `degraded` field and in a diagnostic.
 
 ## See also
 

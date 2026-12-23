@@ -1,6 +1,6 @@
 # How to keep the store healthy
 
-This guide checks the index of a repository you have built, and tidies it. Run the commands from inside the repository; `gsd-atlas` below stands for `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js`.
+This guide checks the index of a repository you have built, and tidies it. Run the commands from inside the repository. `gsd-atlas` is the command that the [npm package](../reference/release-channels.md#channels) installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead.
 
 1. Check the index:
 

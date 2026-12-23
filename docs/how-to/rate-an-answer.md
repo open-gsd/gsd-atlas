@@ -1,6 +1,6 @@
 # How to rate an answer, a feature or a session
 
-This guide records a rating on this machine: `up` when something worked, `meh` when it worked without impressing you, `down` when it did not work. Only a person can rate; there is no MCP tool for it, so an agent cannot. Run the commands from inside the repository; `gsd-atlas` below stands for `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js`.
+This guide records a rating on this machine: `up` when something worked, `meh` when it worked without impressing you, `down` when it did not work. Only a person can rate; there is no MCP tool for it, so an agent cannot. Run the commands from inside the repository. `gsd-atlas` is the command that the [npm package](../reference/release-channels.md#channels) installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead.
 
 1. Ask the question first. The newest answer of the repository is the one that gets rated:
 

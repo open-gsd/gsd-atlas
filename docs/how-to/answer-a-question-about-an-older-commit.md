@@ -1,13 +1,13 @@
 # How to answer a question about an older commit
 
-This guide answers a symbol question as the code was at an earlier revision, with `gsd-atlas history`. It assumes a built clone of gsd-atlas and a git repository that contains the commit. The repository does not need an index.
+This guide answers a symbol question as the code was at an earlier revision, with `gsd-atlas history`. It assumes gsd-atlas, installed or built from a clone, and a git repository that contains the commit. The repository does not need an index. `gsd-atlas` is the command that the [npm package](../reference/release-channels.md#channels) installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead.
 
 1. Pick the revision for `--at`: a branch name, a tag, a commit id (short or full) or an expression such as `HEAD~1`.
 
 2. Run `history`, naming the tool (`find`, `refs`, `context` or `impact`), the symbol and the revision, from inside the repository:
 
    ```sh
-   node /path/to/gsd-atlas/dist/bin/gsd-atlas.js history find parseConfig --at HEAD~1
+   gsd-atlas history find parseConfig --at HEAD~1
    ```
 
    The answer is the code as of that commit. It is read from git objects alone, nothing is written to the index, and no remote is contacted.
@@ -22,7 +22,7 @@ This guide answers a symbol question as the code was at an earlier revision, wit
 Add `--path` with the repo-relative path of the file as it is in that commit:
 
 ```sh
-node /path/to/gsd-atlas/dist/bin/gsd-atlas.js history find JobQueue --at 3d72fc0 --path src/queue.ts
+gsd-atlas history find JobQueue --at 3d72fc0 --path src/queue.ts
 ```
 
 If the path is not a source file of that commit, the answer is empty and a hint says so. A path that leaves the repository (`..`) is refused with `invalid_args` and exit 1.
