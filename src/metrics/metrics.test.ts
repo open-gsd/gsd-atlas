@@ -9,8 +9,17 @@ import type { Db, DriverModule, DriverName } from '../sqlite/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import type { TempDir } from '../test-kit/index.ts';
 import { createNoopMetrics, openMetrics } from './index.ts';
-import type { AnswerEvent, Metrics, MetricsEvent, MetricsOptions, MetricsRange, Migration } from './index.ts';
-import { MIGRATIONS } from './migrations.ts';
+import type {
+  AnswerEvent,
+  FindingOutcome,
+  Metrics,
+  MetricsEvent,
+  MetricsOptions,
+  MetricsRange,
+  Migration,
+  RuleFamily,
+} from './index.ts';
+import { MIGRATIONS, migrate } from './migrations.ts';
 import {
   COUNTER_METRICS,
   DIM_NONE,
@@ -25,12 +34,22 @@ import {
   TOOL_NAMES,
   bucketLabels,
 } from './types.ts';
+import * as vocabulary from './types.ts';
 import { validateEvent } from './validate.ts';
 
 const DRIVERS: readonly DriverName[] = ['node:sqlite', 'better-sqlite3'];
 
 const START = Date.UTC(2026, 9, 16, 10, 30, 0);
 const ALL: MetricsRange = { since: 0, until: Number.MAX_SAFE_INTEGER };
+
+/** The `rules` part of a report over nothing. */
+const NO_RULES = {
+  verdicts: {},
+  findings: {},
+  unchecked: {},
+  shadow: { agreed: 0, disagreed: 0 },
+  grilling: { lookup: 0, question: 0 },
+};
 
 function answer(over: Partial<AnswerEvent> = {}): AnswerEvent {
   return {
@@ -168,6 +187,142 @@ describe('the tool list has the seventh tool (plan 03-26, QRY-07)', () => {
   });
 });
 
+/** The closed lists of plan 05-06, spelled out so that a member cannot be added or renamed unnoticed. */
+const MOMENTS = ['before_edit', 'after_command', 'stop', 'commit', 'ci', 'asked'] as const;
+const VERDICTS = ['proceed', 'redirect', 'escalate'] as const;
+const FAMILIES = [
+  'api_availability',
+  'experimental_api',
+  'deprecated_api',
+  'required_reason_api',
+  'protected_files',
+  'unreviewed_approval',
+  'authored',
+  'shared',
+] as const;
+const OUTCOMES = [
+  'followed_first_time',
+  'followed_after_redirect',
+  'reached_commit',
+  'person_allowed',
+  'rule_lowered',
+  'advice_committed_unchanged',
+] as const;
+const UNCHECKED = [
+  'sdk_facts_missing',
+  'typescript_facts_missing',
+  'engines_range_missing',
+  'catalog_unavailable',
+  'language_not_supported',
+  'parse_failed',
+  'file_too_large',
+  'full_lane_only',
+  'linter_disabled',
+  'linter_not_installed',
+  'linter_config_error',
+  'linter_config_not_committed',
+  'linter_timeout',
+  'linter_parse_error',
+  'shared_rules_unreadable',
+  'user_config_ignored',
+  'rule_unreadable',
+] as const;
+
+/** One valid event of each new kind. */
+const VERDICT = { kind: 'verdict', moment: 'before_edit', verdict: 'redirect', unchecked: ['parse_failed'] } as const;
+const FINDING = { kind: 'finding', family: 'experimental_api', outcome: 'reached_commit', count: 2 } as const;
+const SHADOW = { kind: 'shadow', agreed: false } as const;
+const GRILLING = { kind: 'grilling', answered_by: 'lookup' } as const;
+
+/** Planted in refused events: none of these may reach a reason or the database. */
+const PLANTED_PATH = 'secret-path-marker/src/private.ts';
+const PLANTED_RULE = 'okf/atlas/rules/secret-rule-marker';
+
+/** Events that hold something outside the closed vocabulary. */
+const REFUSED_RULE_EVENTS: ReadonlyArray<readonly [string, unknown]> = [
+  ['a path on a verdict', { ...VERDICT, path: PLANTED_PATH }],
+  ['a symbol on a verdict', { ...VERDICT, symbol: 'secretName' }],
+  ['a rule id on a finding', { ...FINDING, rule_id: PLANTED_RULE }],
+  ['a caller-supplied at on a finding', { ...FINDING, at: 5 }],
+  ['a path on a shadow count', { ...SHADOW, path: PLANTED_PATH }],
+  ['a prompt on a grilling count', { ...GRILLING, prompt: 'secret prompt' }],
+  ['an authored rule id as a family', { ...FINDING, family: PLANTED_RULE }],
+  ['a built-in rule id as a family', { ...FINDING, family: 'atlas/experimental-api' }],
+  ['a family named like an object member', { ...FINDING, family: 'constructor' }],
+  ['an unknown outcome', { ...FINDING, outcome: 'secret outcome' }],
+  ['a negative count', { ...FINDING, count: -1 }],
+  ['a fractional count', { ...FINDING, count: 1.5 }],
+  ['a count that is not a number', { ...FINDING, count: Number.NaN }],
+  ['an infinite count', { ...FINDING, count: Number.POSITIVE_INFINITY }],
+  ['a count past the safe integers', { ...FINDING, count: Number.MAX_SAFE_INTEGER + 1 }],
+  ['a count written as text', { ...FINDING, count: '2' }],
+  ['an unknown moment', { ...VERDICT, moment: 'before' }],
+  ['a verdict in another case', { ...VERDICT, verdict: 'Redirect' }],
+  ['a verdict with a trailing space', { ...VERDICT, verdict: 'redirect ' }],
+  ['an unknown reason', { ...VERDICT, unchecked: ['secret reason'] }],
+  ['a path as a reason', { ...VERDICT, unchecked: ['parse_failed', PLANTED_PATH] }],
+  ['a reason with its rule beside it', { ...VERDICT, unchecked: [{ rule_id: PLANTED_RULE, reason: 'parse_failed' }] }],
+  ['reasons that are not a list', { ...VERDICT, unchecked: 'parse_failed' }],
+  ['a list with a hole', { ...VERDICT, unchecked: new Array(1) }],
+  ['a shadow result that is not a boolean', { ...SHADOW, agreed: 'yes' }],
+  ['an unknown grilling answer', { ...GRILLING, answered_by: 'guess' }],
+  ['a verdict without its list', { kind: 'verdict', moment: 'commit', verdict: 'proceed' }],
+  ['a finding without a count', { kind: 'finding', family: 'authored', outcome: 'person_allowed' }],
+];
+
+describe('rule events: the closed vocabulary (plan 05-06)', () => {
+  it('the lists of moments, verdicts, families, outcomes and unchecked reasons are exact', () => {
+    assert.deepStrictEqual([...vocabulary.VERDICT_MOMENTS], [...MOMENTS]);
+    assert.deepStrictEqual([...vocabulary.VERDICT_KINDS], [...VERDICTS]);
+    assert.deepStrictEqual([...vocabulary.RULE_FAMILIES], [...FAMILIES]);
+    assert.deepStrictEqual([...vocabulary.FINDING_OUTCOMES], [...OUTCOMES]);
+    assert.deepStrictEqual([...vocabulary.UNCHECKED_CODES], [...UNCHECKED]);
+  });
+
+  it('every member of the lists is accepted and returned as a copy', () => {
+    const events: unknown[] = [
+      ...MOMENTS.flatMap((moment) => VERDICTS.map((verdict) => ({ kind: 'verdict', moment, verdict, unchecked: [] }))),
+      ...FAMILIES.flatMap((family) => OUTCOMES.map((outcome) => ({ kind: 'finding', family, outcome, count: 3 }))),
+      { kind: 'verdict', moment: 'ci', verdict: 'escalate', unchecked: [...UNCHECKED] },
+      { ...FINDING, count: 0 },
+      SHADOW,
+      { ...SHADOW, agreed: true },
+      GRILLING,
+      { ...GRILLING, answered_by: 'question' },
+    ];
+    for (const event of events) {
+      assert.deepStrictEqual(validateEvent(event), { ok: true, event }, JSON.stringify(event));
+    }
+    const unchecked = ['parse_failed'];
+    const result = validateEvent({ ...VERDICT, unchecked });
+    unchecked.push('file_too_large');
+    assert.deepStrictEqual(result, { ok: true, event: { ...VERDICT, unchecked: ['parse_failed'] } });
+  });
+
+  it('two rules unchecked for one reason stay two entries', () => {
+    const event = { ...VERDICT, unchecked: ['linter_not_installed', 'linter_not_installed'] };
+    assert.deepStrictEqual(validateEvent(event), { ok: true, event });
+  });
+
+  it('a verdict event with a path is refused', () => {
+    assert.equal(validateEvent(VERDICT).ok, true, 'the same event without the path is accepted');
+    for (const extra of [{ path: PLANTED_PATH }, { symbol: 'secretName' }, { rule_id: PLANTED_RULE }, { at: 5 }]) {
+      assert.deepStrictEqual(validateEvent({ ...VERDICT, ...extra }), { ok: false, reason: 'unexpected_key' });
+    }
+  });
+
+  for (const [name, value] of REFUSED_RULE_EVENTS) {
+    it(`refused: ${name}`, () => {
+      const result = validateEvent(value);
+      assert.equal(result.ok, false);
+      if (!result.ok) {
+        assert.notEqual(result.reason, 'unreadable', 'refused by a check, not by a thrown error');
+        assert.doesNotMatch(result.reason, /secret|private|constructor/, 'a reason never echoes the input');
+      }
+    });
+  }
+});
+
 describe('rating closed vocabulary: constants', () => {
   it('the scopes and values are the closed lists, and the features are the tool names plus skill, build and init', () => {
     assert.deepStrictEqual([...RATING_SCOPES], ['answer', 'feature', 'session']);
@@ -199,6 +354,15 @@ describe('noop metrics', () => {
     assert.equal(report.tokens.label, 'estimate');
     assert.equal(report.freshness.p50UpperBoundMs, null);
     await metrics.close();
+    await metrics.close();
+  });
+
+  it('noop takes rule events and reports zero rule counts in the same shape', async () => {
+    const metrics: Metrics = createNoopMetrics();
+    assert.equal(metrics.record({ kind: 'verdict', moment: 'commit', verdict: 'redirect', unchecked: ['parse_failed'] }), undefined);
+    assert.equal(metrics.record({ kind: 'finding', family: 'authored', outcome: 'reached_commit', count: 1 }), undefined);
+    await metrics.flush();
+    assert.deepStrictEqual((await metrics.report(ALL)).rules, NO_RULES);
     await metrics.close();
   });
 });
@@ -238,24 +402,24 @@ for (const driver of DRIVERS) {
     const total = (file: string, metric: string): Promise<number> =>
       peek(file, (db) => Number(db.prepare('select coalesce(sum(value), 0) as v from counters where metric = ?').get(metric)?.v));
 
-    it('creates metrics.db, applies every migration and sets user_version 2; reopening applies nothing', async () => {
+    it('creates metrics.db, applies every migration and sets user_version 3; reopening applies nothing', async () => {
       const { file, open } = fixture();
       const first = await open();
       assert.equal(first.status().recording, true);
       await first.close();
-      assert.equal(await peek(file, (db) => db.pragma('user_version')), 2);
+      assert.equal(await peek(file, (db) => db.pragma('user_version')), 3);
       const tables = await peek(file, (db) =>
         db
           .prepare(`select name from sqlite_master where type = 'table' order by name`)
           .all()
           .map((row) => row.name),
       );
-      assert.deepStrictEqual(tables, ['counters', 'gauges', 'meta', 'ratings']);
+      assert.deepStrictEqual(tables, ['counters', 'gauges', 'meta', 'ratings', 'rule_counts']);
 
       const second = await open();
       assert.equal(second.status().recording, true);
       await second.close();
-      assert.equal(await peek(file, (db) => db.pragma('user_version')), 2);
+      assert.equal(await peek(file, (db) => db.pragma('user_version')), 3);
     });
 
     it('migration 2: applies on a version 1 database, keeps its counters, creates the ratings table and an index on at', async () => {
@@ -270,11 +434,11 @@ for (const driver of DRIVERS) {
         'a version 1 database has no ratings table',
       );
 
-      const v2 = await open();
-      assert.equal(v2.status().recording, true);
-      assert.equal((await v2.report(ALL)).answers.total, 1, 'the version 1 counters are kept');
-      await v2.close();
-      assert.equal(await peek(file, (db) => db.pragma('user_version')), 2);
+      const latest = await open();
+      assert.equal(latest.status().recording, true);
+      assert.equal((await latest.report(ALL)).answers.total, 1, 'the version 1 counters are kept');
+      await latest.close();
+      assert.equal(await peek(file, (db) => db.pragma('user_version')), 3);
       assert.equal(await total(file, 'answers_results'), 9);
       assert.deepStrictEqual(
         await peek(file, (db) =>
@@ -297,7 +461,108 @@ for (const driver of DRIVERS) {
       );
     });
 
-    it('migration 2: a database already at version 2 is untouched, and a version 3 database is reported newer_schema as before', async () => {
+    it('migration 3 keeps the ratings', async () => {
+      const { file, open } = fixture();
+      const v2 = await open({ migrations: MIGRATIONS.slice(0, 2) });
+      v2.record(answer({ results: 9 }));
+      v2.record({ kind: 'rating', scope: 'feature', value: 'up', feature: 'code_find' });
+      v2.record({ kind: 'rating', scope: 'answer', value: 'down', answerId: 'a_0123456789abcdef' });
+      v2.record({ kind: 'index_health', files: 4, errorFiles: 0, staleFiles: 1, sizeBytes: 64 });
+      await v2.close();
+      assert.equal(await peek(file, (db) => db.pragma('user_version')), 2);
+      const ratings = (): Promise<unknown[]> =>
+        peek(file, (db) =>
+          db
+            .prepare('select at, scope, value, answer_id, feature, session_id from ratings order by rowid')
+            .all()
+            .map((row) => ({ ...row })),
+        );
+      const before = await ratings();
+      assert.equal(before.length, 2);
+
+      const latest = await open();
+      assert.equal(latest.status().recording, true);
+      const report = await latest.report(ALL);
+      assert.equal(report.answers.total, 1, 'the counters are kept');
+      assert.equal(report.indexHealth?.files, 4, 'the gauges are kept');
+      assert.deepStrictEqual(report.rules, NO_RULES, 'an upgraded file has no rule counts yet');
+      latest.record({ kind: 'verdict', moment: 'ci', verdict: 'proceed', unchecked: [] });
+      assert.deepStrictEqual((await latest.report(ALL)).rules.verdicts, { ci: { proceed: 1 } }, 'and takes them');
+      await latest.close();
+      assert.equal(await peek(file, (db) => db.pragma('user_version')), 3);
+      assert.deepStrictEqual(await ratings(), before);
+      assert.equal(await total(file, 'answers_results'), 9);
+      assert.deepStrictEqual(
+        await peek(file, (db) =>
+          db
+            .prepare(`select name from pragma_table_info('rule_counts') order by cid`)
+            .all()
+            .map((row) => row.name),
+        ),
+        ['grain', 'bucket', 'metric', 'a', 'b', 'value'],
+      );
+    });
+
+    it('migration 3: the table takes the five rule metrics and refuses any other', async () => {
+      const { file, open } = fixture();
+      await (await open()).close();
+      const db = await openDatabase(file, { driver, timeoutMs: 1000 });
+      try {
+        const insert = db.prepare('insert into rule_counts (grain, bucket, metric, a, b, value) values (?, ?, ?, ?, ?, ?)');
+        assert.deepStrictEqual([...vocabulary.RULE_METRICS], ['verdicts', 'findings', 'unchecked', 'shadow', 'grilling']);
+        for (const metric of vocabulary.RULE_METRICS) assert.doesNotThrow(() => insert.run('hour', '2026-10-16T10', metric, 'x', '-', 1));
+        assert.throws(() => insert.run('hour', '2026-10-16T10', 'paths', 'x', '-', 1));
+        assert.throws(() => insert.run('week', '2026-10-16', 'verdicts', 'x', '-', 1));
+      } finally {
+        db.close();
+      }
+    });
+
+    it('a migration that another process applied first is not applied again', async () => {
+      const { file, open } = fixture();
+      await (await open({ migrations: MIGRATIONS.slice(0, 2) })).close();
+      const first = await openDatabase(file, { driver, timeoutMs: 1000 });
+      const second = await openDatabase(file, { driver, timeoutMs: 1000 });
+      try {
+        // The other process upgrades after this one read the version and before its transaction begins.
+        let raced = false;
+        const late: Db = {
+          driver: first.driver,
+          path: first.path,
+          sqliteVersion: first.sqliteVersion,
+          exec: (sql) => first.exec(sql),
+          prepare: (sql) => first.prepare(sql),
+          pragma: (name, value) => first.pragma(name, value),
+          transaction: (fn) => {
+            if (!raced) {
+              raced = true;
+              assert.deepStrictEqual(migrate(second), { ok: true, version: 3 });
+            }
+            return first.transaction(fn);
+          },
+          savepoint: (name, fn) => first.savepoint(name, fn),
+          close: () => first.close(),
+        };
+        assert.deepStrictEqual(migrate(late), { ok: true, version: 3 });
+        assert.equal(raced, true);
+      } finally {
+        first.close();
+        second.close();
+      }
+    });
+
+    it('a refused rule event is counted as rejected and stores nothing', async () => {
+      const { file, open } = fixture();
+      const metrics = await open();
+      for (const [, event] of REFUSED_RULE_EVENTS) assert.equal(metrics.record(event as MetricsEvent), undefined);
+      assert.equal(metrics.status().rejected, REFUSED_RULE_EVENTS.length);
+      assert.equal(metrics.status().queued, 0);
+      await metrics.flush();
+      assert.equal(await peek(file, (db) => db.prepare('select count(*) as n from rule_counts').get()?.n), 0);
+      assert.equal(await total(file, 'rejected_events'), REFUSED_RULE_EVENTS.length);
+    });
+
+    it('a database already at the latest version is untouched, and a version 4 database is left alone with newer_schema', async () => {
       const { file, open } = fixture();
       const first = await open();
       first.record({ kind: 'rating', scope: 'feature', value: 'up', feature: 'code_find' });
@@ -305,18 +570,18 @@ for (const driver of DRIVERS) {
       const again = await open();
       assert.equal(again.status().recording, true);
       await again.close();
-      assert.equal(await peek(file, (db) => db.pragma('user_version')), 2);
+      assert.equal(await peek(file, (db) => db.pragma('user_version')), 3);
       assert.equal(await peek(file, (db) => db.prepare('select count(*) as n from ratings').get()?.n), 1, 'reopening keeps the rating');
 
       const future = await openDatabase(file, { driver, timeoutMs: 1000 });
-      future.pragma('user_version', 3);
+      future.pragma('user_version', 4);
       future.close();
       const newer = await open();
       assert.equal(newer.status().recording, false);
       assert.equal(newer.status().reason, 'newer_schema');
       assert.doesNotThrow(() => newer.record({ kind: 'rating', scope: 'feature', value: 'up', feature: 'code_find' }));
       await newer.close();
-      assert.equal(await peek(file, (db) => db.pragma('user_version')), 3);
+      assert.equal(await peek(file, (db) => db.pragma('user_version')), 4);
       assert.equal(await peek(file, (db) => db.prepare('select count(*) as n from ratings').get()?.n), 1, 'a newer database is left alone');
     });
 
@@ -436,31 +701,31 @@ for (const driver of DRIVERS) {
       assert.equal(report.answers.latency.count, 1);
     });
 
-    it('upgrades a version 2 database to an injected version 3 and keeps the earlier data', async () => {
+    it('upgrades a latest database to an injected later version and keeps the earlier data', async () => {
       const { file, open } = fixture();
-      const v2 = await open();
-      v2.record(answer({ results: 9 }));
-      v2.record({ kind: 'rating', scope: 'feature', value: 'up', feature: 'code_find' });
-      await v2.close();
+      const current = await open();
+      current.record(answer({ results: 9 }));
+      current.record({ kind: 'rating', scope: 'feature', value: 'up', feature: 'code_find' });
+      await current.close();
 
       let ran = 0;
       const migrations: readonly Migration[] = [
         ...MIGRATIONS,
         {
-          version: 3,
+          version: 4,
           up(db) {
             ran += 1;
             db.exec('create table extra (n integer not null)');
           },
         },
       ];
-      const v3 = await open({ migrations });
-      assert.equal(v3.status().recording, true);
+      const later = await open({ migrations });
+      assert.equal(later.status().recording, true);
       assert.equal(ran, 1);
-      const report = await v3.report(ALL);
+      const report = await later.report(ALL);
       assert.equal(report.answers.total, 1);
-      await v3.close();
-      assert.equal(await peek(file, (db) => db.pragma('user_version')), 3);
+      await later.close();
+      assert.equal(await peek(file, (db) => db.pragma('user_version')), 4);
       assert.equal(
         await peek(file, (db) => db.prepare(`select count(*) as n from sqlite_master where name = 'extra'`).get()?.n),
         1,
@@ -469,7 +734,7 @@ for (const driver of DRIVERS) {
 
       const again = await open({ migrations });
       await again.close();
-      assert.equal(ran, 1, 'a database already at version 3 applies nothing');
+      assert.equal(ran, 1, 'a database already at that version applies nothing');
     });
 
     it('opens a database newer than the code as disabled with reason newer_schema and no exception', async () => {
@@ -481,7 +746,7 @@ for (const driver of DRIVERS) {
 
       const migrations: readonly Migration[] = [
         ...MIGRATIONS,
-        { version: 3, up: (d) => d.exec('create table extra (n integer not null)') },
+        { version: 4, up: (d) => d.exec('create table extra (n integer not null)') },
       ];
       const metrics = await open({ migrations });
       assert.equal(metrics.status().recording, false);
@@ -820,10 +1085,176 @@ for (const driver of DRIVERS) {
       assert.equal(metrics.status().queued, 0, 'the queue is dropped too');
       assert.deepStrictEqual(await counterRows(file), []);
       assert.equal(await peek(file, (db) => db.prepare('select count(*) as n from gauges').get()?.n), 0);
-      assert.equal(await peek(file, (db) => db.pragma('user_version')), 2);
+      assert.equal(await peek(file, (db) => db.pragma('user_version')), 3);
       assert.equal(metrics.status().recording, true);
       metrics.record(answer());
       assert.equal((await metrics.report(ALL)).answers.total, 1, 'recording continues after a reset');
+    });
+
+    const ruleRows = (file: string): Promise<string[]> =>
+      peek(file, (db) =>
+        db
+          .prepare('select grain, bucket, metric, a, b, value from rule_counts order by grain, bucket, metric, a, b')
+          .all()
+          .map((r) => `${String(r.grain)}|${String(r.bucket)}|${String(r.metric)}|${String(r.a)}|${String(r.b)}|${String(r.value)}`),
+      );
+
+    const finding = (family: RuleFamily, outcome: FindingOutcome, count: number): MetricsEvent => ({
+      kind: 'finding',
+      family,
+      outcome,
+      count,
+    });
+
+    /** Some of every kind of rule count, and what a report says about them. */
+    function recordRules(metrics: Metrics): void {
+      for (let i = 0; i < 3; i += 1) metrics.record({ kind: 'verdict', moment: 'before_edit', verdict: 'redirect', unchecked: [] });
+      metrics.record({ kind: 'verdict', moment: 'before_edit', verdict: 'escalate', unchecked: ['parse_failed'] });
+      metrics.record({
+        kind: 'verdict',
+        moment: 'commit',
+        verdict: 'proceed',
+        unchecked: ['linter_not_installed', 'linter_not_installed', 'parse_failed'],
+      });
+      metrics.record(finding('api_availability', 'reached_commit', 2));
+      metrics.record(finding('api_availability', 'reached_commit', 1));
+      metrics.record(finding('authored', 'followed_first_time', 5));
+      metrics.record(finding('shared', 'followed_first_time', 0));
+      metrics.record({ kind: 'shadow', agreed: true });
+      metrics.record({ kind: 'shadow', agreed: false });
+      metrics.record({ kind: 'shadow', agreed: false });
+      metrics.record({ kind: 'grilling', answered_by: 'lookup' });
+      metrics.record({ kind: 'grilling', answered_by: 'lookup' });
+      metrics.record({ kind: 'grilling', answered_by: 'question' });
+    }
+
+    const RECORDED_RULES = {
+      verdicts: { before_edit: { redirect: 3, escalate: 1 }, commit: { proceed: 1 } },
+      findings: { api_availability: { reached_commit: 3 }, authored: { followed_first_time: 5 } },
+      unchecked: { parse_failed: 2, linter_not_installed: 2 },
+      shadow: { agreed: 1, disagreed: 2 },
+      grilling: { lookup: 2, question: 1 },
+    };
+
+    it('rule counts are read back by moment and verdict, family and outcome, reason, shadow and grilling', async () => {
+      const { file, open } = fixture();
+      const metrics = await open();
+      recordRules(metrics);
+      await metrics.flush();
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, RECORDED_RULES);
+      assert.equal((await ruleRows(file)).length, 11, 'one row for each count, and none for a count of zero');
+      assert.deepStrictEqual(await counterRows(file), [], 'rule counts are not in the counters table');
+
+      recordRules(metrics);
+      const twice = (await metrics.report(ALL)).rules;
+      assert.deepStrictEqual(twice.verdicts.before_edit, { redirect: 6, escalate: 2 }, 'a later batch adds to the rows');
+    });
+
+    it('rule counts survive the rollup', async () => {
+      const { file, clock, open } = fixture();
+      const metrics = await open();
+      recordRules(metrics);
+      await metrics.flush();
+      await clock.advance(5 * 3_600_000);
+      metrics.record({ kind: 'verdict', moment: 'commit', verdict: 'proceed', unchecked: [] });
+      const before = (await metrics.report(ALL)).rules;
+      assert.deepStrictEqual(before, { ...RECORDED_RULES, verdicts: { ...RECORDED_RULES.verdicts, commit: { proceed: 2 } } });
+
+      await clock.advance(8 * 86_400_000);
+      await metrics.rollup();
+      const rows = await ruleRows(file);
+      assert.ok(rows.includes('day|2026-10-16|verdicts|commit|proceed|2'), 'two hours merged into one day row');
+      assert.equal(rows.filter((r) => r.startsWith('hour|')).length, 0, 'merged hourly rows are deleted');
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, before);
+      assert.equal(
+        await peek(file, (db) => db.prepare(`select value from meta where key = 'last_rollup_at'`).get()?.value),
+        clock.now(),
+        'a rollup of rule counts alone is noted',
+      );
+      await metrics.rollup();
+      assert.deepStrictEqual(await ruleRows(file), rows, 'a second run changes nothing');
+
+      await clock.advance(31 * 86_400_000);
+      await metrics.rollup();
+      assert.deepStrictEqual(await ruleRows(file), [], 'day rows older than 30 days are deleted');
+    });
+
+    it('followed at once and followed after a redirect are read back separately', async () => {
+      const { open } = fixture();
+      const metrics = await open();
+      metrics.record(finding('experimental_api', 'followed_first_time', 3));
+      metrics.record(finding('experimental_api', 'followed_after_redirect', 1));
+      assert.deepStrictEqual((await metrics.report(ALL)).rules.findings, {
+        experimental_api: { followed_first_time: 3, followed_after_redirect: 1 },
+      });
+    });
+
+    it('allowed by a person and committed unchanged are two counts', async () => {
+      const { open } = fixture();
+      const metrics = await open();
+      metrics.record(finding('deprecated_api', 'person_allowed', 1));
+      metrics.record(finding('deprecated_api', 'rule_lowered', 2));
+      metrics.record(finding('deprecated_api', 'advice_committed_unchanged', 4));
+      assert.deepStrictEqual((await metrics.report(ALL)).rules.findings, {
+        deprecated_api: { person_allowed: 1, rule_lowered: 2, advice_committed_unchanged: 4 },
+      });
+    });
+
+    it('a verdict with an empty unchecked list records the verdict and no reason', async () => {
+      const { open } = fixture();
+      const metrics = await open();
+      metrics.record({ kind: 'verdict', moment: 'stop', verdict: 'proceed', unchecked: [] });
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, { ...NO_RULES, verdicts: { stop: { proceed: 1 } } });
+    });
+
+    it('a report over an empty database has no rule counts', async () => {
+      const { open } = fixture();
+      assert.deepStrictEqual((await (await open()).report(ALL)).rules, NO_RULES);
+      assert.deepStrictEqual((await createNoopMetrics().report(ALL)).rules, NO_RULES);
+    });
+
+    it('a report range includes the hour and day rule buckets that overlap it and no others', async () => {
+      const { clock, open } = fixture();
+      const metrics = await open();
+      metrics.record({ kind: 'verdict', moment: 'asked', verdict: 'proceed', unchecked: [] });
+      await clock.advance(3 * 3_600_000);
+      metrics.record({ kind: 'verdict', moment: 'asked', verdict: 'proceed', unchecked: [] });
+      await metrics.flush();
+      const asked = async (since: number, until: number): Promise<number> =>
+        (await metrics.report({ since, until })).rules.verdicts.asked?.proceed ?? 0;
+      assert.equal(await asked(START, START), 1);
+      assert.equal(await asked(START + 3_600_000, START + 2 * 3_600_000), 0);
+      assert.equal(await asked(START, START + 3 * 3_600_000), 2);
+    });
+
+    it('reset clears the rule counts', async () => {
+      const { file, open } = fixture();
+      const metrics = await open();
+      recordRules(metrics);
+      await metrics.flush();
+      assert.ok((await ruleRows(file)).length > 0);
+      recordRules(metrics);
+      await metrics.reset();
+      assert.deepStrictEqual(await ruleRows(file), []);
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, NO_RULES);
+    });
+
+    it('rule counts that cannot be written or read give zeros and never a throw', async () => {
+      const { file, open } = fixture();
+      const control = { fail: false };
+      const metrics = await open({ driver: flaky(await loadDriver(driver), control) });
+      control.fail = true;
+      assert.doesNotThrow(() => recordRules(metrics));
+      await assert.doesNotReject(metrics.rollup());
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, NO_RULES);
+      assert.ok(metrics.status().writeFailures >= 1);
+      assert.equal(metrics.status().recording, true);
+
+      control.fail = false;
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, RECORDED_RULES, 'what waited is written once');
+      await metrics.close();
+      assert.deepStrictEqual((await metrics.report(ALL)).rules, NO_RULES, 'a closed instance reads nothing');
+      assert.ok((await ruleRows(file)).length > 0);
     });
 
     it('privacy: every string stored is a member of the closed vocabulary, and a path key leaves the dump unchanged', async () => {
@@ -836,10 +1267,29 @@ for (const driver of DRIVERS) {
       for (const lagMs of [...LAG_BUCKETS_MS, 99_999]) metrics.record({ kind: 'freshness', lagMs });
       metrics.record({ kind: 'index_health', files: 3, errorFiles: 1, staleFiles: 1, sizeBytes: 10 });
       metrics.record({ kind: 'nope' } as unknown as MetricsEvent);
+      for (const moment of MOMENTS) {
+        for (const verdict of VERDICTS) metrics.record({ kind: 'verdict', moment, verdict, unchecked: [...UNCHECKED] });
+      }
+      for (const family of FAMILIES) {
+        for (const outcome of OUTCOMES) metrics.record(finding(family, outcome, 1));
+      }
+      metrics.record({ kind: 'shadow', agreed: true });
+      metrics.record({ kind: 'shadow', agreed: false });
+      metrics.record({ kind: 'grilling', answered_by: 'lookup' });
+      metrics.record({ kind: 'grilling', answered_by: 'question' });
       await metrics.flush();
       await metrics.rollup();
 
       const allowed = new Set<string>([
+        ...vocabulary.RULE_METRICS,
+        ...MOMENTS,
+        ...VERDICTS,
+        ...FAMILIES,
+        ...OUTCOMES,
+        ...UNCHECKED,
+        ...vocabulary.GRILLING_ANSWERS,
+        'agreed',
+        'disagreed',
         ...GRAINS,
         ...COUNTER_METRICS,
         ...GAUGE_METRICS,
@@ -854,7 +1304,7 @@ for (const driver of DRIVERS) {
       const stored = (): Promise<string[]> =>
         peek(file, (db) => {
           const out = new Set<string>();
-          for (const table of ['counters', 'gauges', 'meta']) {
+          for (const table of ['counters', 'gauges', 'meta', 'rule_counts']) {
             for (const row of db.prepare(`select * from ${table}`).all()) {
               for (const value of Object.values(row)) if (typeof value === 'string') out.add(value);
             }
@@ -871,12 +1321,16 @@ for (const driver of DRIVERS) {
       metrics.record({ ...answer(), path: marker } as unknown as MetricsEvent);
       metrics.record({ ...answer(), symbol: marker } as unknown as MetricsEvent);
       metrics.record({ kind: 'freshness', lagMs: 1, repo: marker } as unknown as MetricsEvent);
+      for (const [, event] of REFUSED_RULE_EVENTS) metrics.record(event as MetricsEvent);
       await metrics.flush();
       assert.deepStrictEqual(await stored(), before);
       for (const suffix of ['', '-wal']) {
         const candidate = `${file}${suffix}`;
         if (fs.existsSync(candidate)) {
-          assert.ok(!fs.readFileSync(candidate).includes(marker), `${candidate} must not contain the marker`);
+          const bytes = fs.readFileSync(candidate);
+          for (const planted of [marker, PLANTED_PATH, PLANTED_RULE]) {
+            assert.ok(!bytes.includes(planted), `${candidate} must not contain ${planted}`);
+          }
         }
       }
     });

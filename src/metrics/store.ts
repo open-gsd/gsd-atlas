@@ -10,7 +10,9 @@ import { DIM_NONE, LAG_BUCKETS_MS, LATENCY_BUCKETS_MS, METRICS_DEFAULTS, bucketL
 import type {
   AnswerEvent,
   CounterMetric,
+  FindingEvent,
   GaugeMetric,
+  GrillingEvent,
   IndexHealthEvent,
   Metrics,
   MetricsDeps,
@@ -18,6 +20,9 @@ import type {
   MetricsOptions,
   MetricsReport,
   RatingEvent,
+  RuleMetric,
+  ShadowEvent,
+  VerdictEvent,
 } from './types.ts';
 import { validateEvent } from './validate.ts';
 
@@ -82,6 +87,26 @@ function healthGauges(event: IndexHealthEvent): ReadonlyArray<readonly [GaugeMet
   ];
 }
 
+/** One increment of a row of `rule_counts`: the metric, its two dimensions (`DIM_NONE` for none) and the amount. */
+type RuleDelta = readonly [RuleMetric, string, string, number];
+
+/** Rule count increments for one event. A count of zero makes no row. */
+function ruleDeltas(event: VerdictEvent | FindingEvent | ShadowEvent | GrillingEvent): RuleDelta[] {
+  switch (event.kind) {
+    case 'verdict':
+      return [
+        ['verdicts', event.moment, event.verdict, 1],
+        ...event.unchecked.map((reason): RuleDelta => ['unchecked', reason, DIM_NONE, 1]),
+      ];
+    case 'finding':
+      return event.count === 0 ? [] : [['findings', event.family, event.outcome, event.count]];
+    case 'shadow':
+      return [['shadow', event.agreed ? 'agreed' : 'disagreed', DIM_NONE, 1]];
+    case 'grilling':
+      return [['grilling', event.answered_by, DIM_NONE, 1]];
+  }
+}
+
 interface Pending {
   readonly dropped: number;
   readonly rejected: number;
@@ -96,6 +121,13 @@ function writeBatch(db: Db, batch: readonly Queued[], pending: Pending, now: num
     if (entry === undefined) sums.set(key, { bucket, metric, dim, delta });
     else entry.delta += delta;
   };
+  const ruleSums = new Map<string, { bucket: string; metric: RuleMetric; a: string; b: string; delta: number }>();
+  const addRule = (bucket: string, [metric, a, b, delta]: RuleDelta): void => {
+    const key = `${bucket}\n${metric}\n${a}\n${b}`;
+    const entry = ruleSums.get(key);
+    if (entry === undefined) ruleSums.set(key, { bucket, metric, a, b, delta });
+    else entry.delta += delta;
+  };
   const gauges = new Map<GaugeMetric, { value: number; at: number }>();
   // Ratings are rows, not counters: each one is inserted as it came, never coalesced with another (plan 03-17).
   const ratings: Array<{ readonly event: RatingEvent; readonly at: number }> = [];
@@ -106,9 +138,11 @@ function writeBatch(db: Db, batch: readonly Queued[], pending: Pending, now: num
       add(hourBucket(at), ['freshness_lag_ms_bucket', bucketLabelFor(LAG_BUCKETS_MS, event.lagMs), 1]);
     } else if (event.kind === 'rating') {
       ratings.push({ event, at });
-    } else {
+    } else if (event.kind === 'index_health') {
       // Batch order is arrival order, so the last event of a batch is the newest.
       for (const [metric, value] of healthGauges(event)) gauges.set(metric, { value, at });
+    } else {
+      for (const delta of ruleDeltas(event)) addRule(hourBucket(at), delta);
     }
   }
   if (pending.dropped > 0) add(hourBucket(now), ['dropped_events', DIM_NONE, pending.dropped]);
@@ -119,6 +153,13 @@ function writeBatch(db: Db, batch: readonly Queued[], pending: Pending, now: num
        on conflict (grain, bucket, metric, dim) do update set value = value + excluded.value`,
     );
     for (const { bucket, metric, dim, delta } of sums.values()) upsert.run(bucket, metric, dim, delta);
+    if (ruleSums.size > 0) {
+      const upsertRule = db.prepare(
+        `insert into rule_counts (grain, bucket, metric, a, b, value) values ('hour', ?, ?, ?, ?, ?)
+         on conflict (grain, bucket, metric, a, b) do update set value = value + excluded.value`,
+      );
+      for (const { bucket, metric, a, b, delta } of ruleSums.values()) upsertRule.run(bucket, metric, a, b, delta);
+    }
     // Latest wins: a requeued older batch never overwrites newer gauges.
     const setGauge = db.prepare(
       `insert into gauges (metric, value, at) values (?, ?, ?)
@@ -258,6 +299,7 @@ function createRecorder(db: Db, deps: MetricsDeps, options: Resolved): Metrics {
         db.transaction(() => {
           db.exec('delete from counters');
           db.exec('delete from gauges');
+          db.exec('delete from rule_counts');
         });
       }, undefined);
     },
