@@ -35,6 +35,8 @@ const FACTS: FactsPort = {
   api: () => null,
   isNodeModule: () => false,
   isGlobal: () => false,
+  // An installed compiler that marks nothing, so that no rule is unchecked for want of its facts.
+  types: { sdks: ['typescript:0.0.0'], deprecated: () => null },
 };
 
 const GENERATED = 'generated: {by: "agent:claude-code", at: "2026-12-20T08:00:00Z"}\n';
