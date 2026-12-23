@@ -93,6 +93,44 @@ const REFS = `
 (MISSING) @error.node
 `;
 
+/**
+ * What can stand between a use and a test of it: the tests, the parts they guard and what cuts a guard off. A part that
+ * stands after one of any depth is matched from the token before it, or joined to its node by where it ends.
+ */
+const GUARDS = `
+(unary_expression operator: "!" argument: (_) @not.argument) @not.node
+
+(unary_expression operator: "typeof" argument: (_) @typeof.argument) @typeof.node
+
+(binary_expression left: (_) @binary.left) @binary.node
+
+["&&" "||" "??" "in"] @logic.token
+
+(["&&" "||" "??" "in" ":"] . (_) @after.token)
+
+(["&&" "||" "??" "in" ":"] . (comment)+ . (_) @after.token)
+
+(if_statement condition: (_) @if.test) @if.node
+
+(if_statement consequence: (_) @if.then) @if.node
+
+(else_clause (_) @else.body) @else.node
+
+(ternary_expression condition: (_) @ternary.test) @ternary.node
+
+[(return_statement) (throw_statement) (continue_statement) (break_statement)] @exit.node
+
+([(return_statement) (throw_statement) (continue_statement) (break_statement)] . "}" @exit.close)
+
+([(return_statement) (throw_statement) (continue_statement) (break_statement)] . (comment)+ . "}" @exit.close)
+
+[(program) (statement_block) (switch_case) (switch_default)] @block.node
+
+[(for_statement) (for_in_statement) (while_statement) (do_statement) (with_statement) (labeled_statement)] @holder.node
+
+[(function_declaration) (generator_function_declaration)] @barrier.node
+`;
+
 /** Every scope, and every place where a name is declared or given another value. */
 const TAGS = `
 [(statement_block) (for_statement) (for_in_statement) (switch_body) (catch_clause) (class)] @scope.block
@@ -209,6 +247,8 @@ const PLAIN_REFS = `
 (jsx_opening_element name: (identifier) @tag.name)
 
 (jsx_self_closing_element name: (identifier) @tag.name)
+
+((optional_chain) @optional.chain . (arguments))
 `;
 
 /** The wrappers that leave a value what it was, and the places that hold types, where no name is a use. */
@@ -232,6 +272,8 @@ const TYPED_REFS = `
 (as_expression . (_) @wrap.inner) @wrap.node
 
 (satisfies_expression . (_) @wrap.inner) @wrap.node
+
+("?." @optional.chain . (arguments))
 `;
 
 export interface UseQueries {
@@ -241,8 +283,8 @@ export interface UseQueries {
 }
 
 export const USE_QUERIES: { readonly javascript: UseQueries; readonly typescript: UseQueries } = {
-  javascript: { tags: TAGS + PLAIN_TAGS, refs: REFS + PLAIN_REFS, imports: IMPORTS },
-  typescript: { tags: TAGS + TYPED_TAGS, refs: REFS + TYPED_REFS, imports: IMPORTS + TYPED_IMPORTS },
+  javascript: { tags: TAGS + PLAIN_TAGS, refs: REFS + PLAIN_REFS + GUARDS, imports: IMPORTS },
+  typescript: { tags: TAGS + TYPED_TAGS, refs: REFS + TYPED_REFS + GUARDS, imports: IMPORTS + TYPED_IMPORTS },
 };
 
 /** The captures of one match, by name. */

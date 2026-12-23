@@ -214,6 +214,22 @@ test('a shadowed name in the test does not guard', async () => {
   }
 });
 
+test('deeply nested tests are read as fast as any code', async () => {
+  // A pattern that waits for a part behind a deep one, and a list that is walked for every node, both cost the square
+  // of the depth: many seconds at these sizes, not a moment.
+  const deep = 20_000;
+  const shapes = [
+    [`widgets.spin${' && widgets.spin'.repeat(deep)};`, 'an && chain'],
+    [`${'('.repeat(deep)}x${' ? y : z)'.repeat(deep)}; widgets.spin();`, 'conditionals nested in the test'],
+    [`${'x ? y : '.repeat(deep)}widgets.spin();`, 'conditionals nested in the alternative'],
+    [`${'x ? '.repeat(deep)}widgets.spin()${' : y'.repeat(deep)};`, 'conditionals nested in the consequence'],
+    [`${'if (widgets.spin) { '.repeat(deep)}widgets.spin();${' }'.repeat(deep)}`, 'nested if blocks'],
+  ] as const;
+  const started = performance.now();
+  for (const [code, shape] of shapes) assert.ok((await guards(`${NS}${code}`)).length > 0, shape);
+  assert.ok(performance.now() - started < 12_000);
+});
+
 /** One case that the form does not cover, for each published form. */
 const NEAR_MISSES: Readonly<Record<string, string>> = {
   type_function: "if (typeof widgets.spin === 'object') widgets.spin();",

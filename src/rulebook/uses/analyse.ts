@@ -19,7 +19,8 @@ import type { Capture, GrammarEngine, GrammarRunResult, LoadedGrammar } from '..
 import { readManifest, readModuleInputs } from '../../lang/index.ts';
 import { bindingsOf, innermost, intervalOf, nodeOf, position } from './bindings.ts';
 import type { Bindings, Interval } from './bindings.ts';
-import type { Guard } from './guards.ts';
+import { conditionsOf, guardOf } from './guards.ts';
+import type { Expressions, Guard } from './guards.ts';
 import { matchesOf, USE_QUERIES } from './queries.ts';
 import type { Match, UseQueries } from './queries.ts';
 
@@ -517,6 +518,24 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
   return uses;
 }
 
+/** How an expression reads, for the tests of it: resolved as the uses are. */
+function expressionsOf(syntax: Syntax, bindings: Bindings, environment: Environment): Expressions {
+  return {
+    unwrap: (node) => syntax.unwrap(node),
+    apiOf(node, more = []) {
+      const { root, members } = referent(syntax, node);
+      const taken = [...members, ...more];
+      const written = syntax.names.get(root);
+      if (taken.length === 0 && written !== undefined && bindings.resolve(written.text, written.span) === undefined) {
+        const global = !NOT_A_USE.has(written.text) && environment.isGlobal?.(written.text) === true;
+        return global ? { key: `global#${written.text}`, bare: true } : undefined;
+      }
+      const key = sourceOf(syntax, bindings, root, environment)?.keys(taken).at(-1)?.key;
+      return key === undefined ? undefined : { key, bare: false };
+    },
+  };
+}
+
 const byPlace = (a: ApiUse, b: ApiUse): number => a.span.startLine - b.span.startLine || a.span.startColumn - b.span.startColumn;
 
 function usesOf(captures: readonly Capture[], environment: Environment): ApiUse[] {
@@ -527,7 +546,14 @@ function usesOf(captures: readonly Capture[], environment: Environment): ApiUse[
   // Before the members: a global stands before the member that is taken of it.
   if (environment.isGlobal !== undefined) found.push(...globalUses(syntax, bindings, environment.isGlobal.bind(environment)));
   found.push(...expressionUses(syntax, bindings, environment));
-  return found.map((use): ApiUse => ({ static_import: false, ...use, in_error: syntax.broken(use.span), guard: null })).sort(byPlace);
+  // Read last, when every load has given its names their meaning. A static import needs no test read for it.
+  const conditions = found.every((use) => use.static_import === true) ? undefined : conditionsOf(matches, expressionsOf(syntax, bindings, environment));
+  return found
+    .map((use): ApiUse => {
+      const full = { static_import: false, ...use, in_error: syntax.broken(use.span) };
+      return { ...full, guard: conditions === undefined ? null : guardOf(full, conditions) };
+    })
+    .sort(byPlace);
 }
 
 export function createUseAnalyser(options: { readonly engine: GrammarEngine; readonly moduleDirs: readonly string[] }): UseAnalyser {
