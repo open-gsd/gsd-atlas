@@ -84,13 +84,25 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
     commitIds.push(parent === undefined ? own : createHash('sha1').update(`${parent}\n${own}`).digest('hex'));
   });
   const rootCommit = hasCommits ? (commitIds[0] ?? null) : null;
-  const allBlobs = new Set(history.flatMap((files) => Object.values(files).map((content) => blobId(content))));
+  /** Every commit: the history first, at its own indexes, then the side branches. `parent` is an index into this list. */
+  const all = history.map((files, i) => ({ id: commitIds[i] ?? '', files, parent: i === 0 ? null : i - 1 }));
+  const heads = new Map<string, number>([['main', history.length - 1]]);
+  for (const [name, branch] of Object.entries(world.branches ?? {})) {
+    let parent = branch.from;
+    for (const files of branch.commits) {
+      const above = parent === null ? name : (all[parent]?.id ?? '');
+      all.push({ id: createHash('sha1').update(`${above}\n${commitId(files)}`).digest('hex'), files, parent });
+      parent = all.length - 1;
+    }
+    if (parent !== null) heads.set(name, parent);
+  }
+  const allBlobs = new Set(all.flatMap((commit) => Object.values(commit.files).map((content) => blobId(content))));
   const staged = world.staged ?? {};
   const stagedContents = Object.values(staged).filter((content) => content !== null);
   const committedBlobs = new Set([...committedPaths.map((rel) => blobId(committed[rel] ?? '')), ...allBlobs, ...stagedContents.map(blobId)]);
   /** Every blob the object database would hold, by id: each commit's files and what is staged. */
-  const contentOf = new Map([...history.flatMap((files) => Object.values(files)), ...stagedContents].map((content) => [blobId(content), content]));
-  /** The index in `history` that `rev` names (`HEAD`, `HEAD~N` or a full commit id), or null. */
+  const contentOf = new Map([...all.flatMap((commit) => Object.values(commit.files)), ...stagedContents].map((content) => [blobId(content), content]));
+  /** The index in `all` that `rev` names (`HEAD`, `HEAD~N`, a branch or a full commit id), or null. */
   const commitIndex = (rev: string): number | null => {
     if (!hasCommits) return null;
     const last = history.length - 1;
@@ -100,7 +112,9 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
       const at = last - Number(back[1]);
       return at >= 0 ? at : null;
     }
-    const at = commitIds.indexOf(rev);
+    const branch = heads.get(rev);
+    if (branch !== undefined) return branch;
+    const at = all.findIndex((commit) => commit.id === rev);
     return at === -1 ? null : at;
   };
   const isLast = (index: number): boolean => index === history.length - 1;
@@ -304,7 +318,7 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
     },
 
     hasObject(hash: string): Promise<boolean> {
-      return Promise.resolve(isObjectId(hash) && (committedBlobs.has(hash) || commitIds.includes(hash)));
+      return Promise.resolve(isObjectId(hash) && (committedBlobs.has(hash) || all.some((commit) => commit.id === hash)));
     },
 
     // async so that invalid arguments reject, exactly as the real tree's read does.
@@ -315,7 +329,7 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
         throw new SourceTreeError('invalid_argument', `maxBytes must be a non-negative integer, got ${String(cap)}`);
       }
       const index = commitIndex(commit);
-      const files = index === null ? undefined : history[index];
+      const files = index === null ? undefined : all[index]?.files;
       if (files === undefined || !Object.hasOwn(files, relPath)) return null;
       const bytes = encoder.encode(files[relPath] ?? '');
       if (bytes.length > cap) {
@@ -327,13 +341,32 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
     async resolveCommit(rev: string): Promise<string | null> {
       assertRevision(rev);
       const index = commitIndex(rev);
-      return index === null ? null : (commitIds[index] ?? null);
+      return index === null ? null : (all[index]?.id ?? null);
+    },
+
+    // async so that invalid arguments reject, exactly as the real tree's does.
+    async mergeBase(a: string, b: string): Promise<string | null> {
+      if (!isObjectId(a) || !isObjectId(b)) throw new SourceTreeError('invalid_argument', 'a merge base is asked of two full commit ids');
+      /** The commit and its ancestors, nearest first. */
+      const line = (id: string): string[] => {
+        const ids: string[] = [];
+        let at: number | null = all.findIndex((commit) => commit.id === id);
+        if (at === -1) throw new SourceTreeError('git_failed', 'git merge-base failed: not a commit of this repository');
+        while (at !== null) {
+          const commit: (typeof all)[number] | undefined = all[at];
+          ids.push(commit?.id ?? '');
+          at = commit?.parent ?? null;
+        }
+        return ids;
+      };
+      const ofA = new Set(line(a));
+      return line(b).find((id) => ofA.has(id)) ?? null;
     },
 
     async listTree(commit: string): Promise<ListTreeResult> {
       assertReadArguments(commit, 'x');
       const index = commitIndex(commit);
-      const files = index === null ? undefined : history[index];
+      const files = index === null ? undefined : all[index]?.files;
       if (index === null || files === undefined) throw notFound(commit);
       const entries: TreeEntry[] = [];
       const diagnostics: Diagnostic[] = [];
@@ -367,7 +400,7 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
       }
       if (asked.length === 0) return { blobs, diagnostics };
       const index = commitIndex(commit);
-      const files = index === null ? undefined : history[index];
+      const files = index === null ? undefined : all[index]?.files;
       if (index === null || files === undefined) throw notFound(commit);
       for (const rel of asked) {
         const mode = isLast(index) ? modes[rel] : undefined;

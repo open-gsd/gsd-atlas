@@ -98,6 +98,7 @@ export function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
     readMany: (commit, paths, options) => tree.readMany(commit, paths, options),
     listStaged: (worktree, options) => tree.listStaged(worktree, options),
     readBlobs: (blobs, options) => tree.readBlobs(blobs, options),
+    mergeBase: (a, b) => tree.mergeBase(a, b),
   });
 }
 

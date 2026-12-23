@@ -330,6 +330,14 @@ export interface SourceTree {
    */
   listStaged(worktree: string, options?: { readonly indexFile?: string }): Promise<StagedListing>;
   /**
+   * The commit two full commit ids last had in common, from one `git merge-base` run: where a branch started from, so a
+   * comparison with it names only what the branch added. An ancestor of the other is its own answer; unrelated histories
+   * (or a shallow clone that cuts before the split) give null. Where histories crossed and there are several, git's first.
+   * Anything but 40 or 64 lowercase hex characters throws `invalid_argument` before git starts; a commit that is not
+   * in the repository is `git_failed`.
+   */
+  mergeBase(a: string, b: string): Promise<string | null>;
+  /**
    * The bytes of blobs by id, keyed by the id, read as {@link SourceTree.readMany} reads them: sizes first, then only
    * the blobs at or under `options.maxBlobBytes` (default 2 MiB). An id that names no blob is null; a blob over the cap
    * is null with `source_too_large` and the id as subject. No git at all for an empty list. An id that is not 40 or 64

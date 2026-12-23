@@ -524,6 +524,19 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
     return isObjectId(id) ? id : null;
   }
 
+  async function mergeBase(a: string, b: string): Promise<string | null> {
+    if (!isObjectId(a) || !isObjectId(b)) throw new SourceTreeError('invalid_argument', 'a merge base is asked of two full commit ids');
+    const result = await runner.run(spec(['merge-base', a, b], repoDir, { timeoutMs: GIT_TIMEOUT_MS }), ctx);
+    const answer = decoder.decode(result.stdout).trim();
+    // Exit 1 with nothing printed is git's "no common commit".
+    if (result.exitCode === 1 && answer === '' && result.denied === undefined && !result.timedOut) return null;
+    if (!result.ok || !isObjectId(answer)) {
+      const why = result.denied?.message ?? result.spawnError?.message ?? (decoder.decode(result.stderr).trim() || `exit ${String(result.exitCode)}`);
+      throw new SourceTreeError('git_failed', `git merge-base failed: ${why}`);
+    }
+    return answer;
+  }
+
   async function listTree(commit: string): Promise<ListTreeResult> {
     assertReadArguments(commit, 'x');
     const result = await runner.run(
@@ -762,6 +775,7 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
     readMany,
     listStaged,
     readBlobs,
+    mergeBase,
   };
 }
 
