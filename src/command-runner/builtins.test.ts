@@ -6,7 +6,9 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import * as builtins from './builtins.ts';
 import { compilerWorkerShape, HOST_LAUNCHER_ID, hostLauncherShape, matchShape } from './builtins.ts';
+import * as surface from './index.ts';
 import { createRealRunner, createRecordingRunner, decide } from './index.ts';
 import type { CommandSpec } from './index.ts';
 import type { BuiltinShape } from './spec.ts';
@@ -238,6 +240,64 @@ describe('decide with the compiler worker shape', () => {
     assert.equal(decide(good(), CTX, undefined, [other]).allowed, false);
     assert.equal(decide(good(), CTX, undefined, SHAPES).allowed, true);
     assert.equal(decide(good(), CTX, undefined, undefined).allowed, false);
+  });
+});
+
+const LINTER = path.join(import.meta.dirname, '__fixtures__', 'echo-worker.mjs');
+const linterShape = (): BuiltinShape => builtins.eslintWorkerShape({ execPath: process.execPath, workerPath: LINTER });
+/** The one spec the linter worker shape accepts. */
+const linterSpec: CommandSpec = { executable: process.execPath, args: [LINTER], builtinId: 'eslint-worker', env: { GSD_ATLAS_WORKER: '1' } };
+
+describe('eslintWorkerShape (the linter worker built-in)', () => {
+  it('has the id eslint-worker, the worker path as its only argument and one env key', () => {
+    assert.equal(typeof builtins.eslintWorkerShape, 'function');
+    assert.equal(surface.eslintWorkerShape, builtins.eslintWorkerShape);
+    assert.equal(surface.ESLINT_WORKER_ID, 'eslint-worker');
+    assert.deepEqual(linterShape(), {
+      id: 'eslint-worker',
+      executable: process.execPath,
+      args: [{ literal: LINTER }],
+      env: { GSD_ATLAS_WORKER: '^1$' },
+    });
+  });
+
+  it('refuses an empty executable, and a worker path that is relative or empty', () => {
+    assert.equal(typeof builtins.eslintWorkerShape, 'function');
+    assert.throws(() => builtins.eslintWorkerShape({ execPath: '', workerPath: LINTER }), TypeError);
+    for (const workerPath of ['', 'worker.js', './worker.js', '../worker.js']) {
+      assert.throws(() => builtins.eslintWorkerShape({ execPath: process.execPath, workerPath }), TypeError, workerPath);
+    }
+  });
+
+  it('allows Node, the worker file and GSD_ATLAS_WORKER=1', () => {
+    const decision = decide(linterSpec, CTX, undefined, [SHAPE, linterShape()]);
+    assert.deepEqual(decision, { allowed: true, via: 'builtin', builtinId: 'eslint-worker' });
+  });
+
+  it('refuses any other command line', () => {
+    const shapes = [SHAPE, linterShape()];
+    const others: Record<string, Partial<CommandSpec>> = {
+      'one more argument': { args: [LINTER, '--inspect'] },
+      'a flag before the worker': { args: ['--max-old-space-size=256', LINTER] },
+      'no argument': { args: [] },
+      'another worker path': { args: [`${LINTER}x`] },
+      'a relative worker path': { args: [path.relative(process.cwd(), LINTER)] },
+      'another executable': { executable: path.join(path.dirname(process.execPath), 'other-node') },
+      'the bare name node': { executable: 'node' },
+      'another environment key': { env: { GSD_ATLAS_WORKER: '1', NODE_OPTIONS: '--no-warnings' } },
+      'another value of the marker': { env: { GSD_ATLAS_WORKER: '0' } },
+      'no builtin id': { builtinId: undefined },
+      'the compiler worker id': { builtinId: 'typescript-resolver' },
+    };
+    for (const [name, change] of Object.entries(others)) {
+      deniedBy({ ...linterSpec, ...change }, shapes);
+      assert.equal(matchShape(linterShape(), { ...linterSpec, ...change }), false, name);
+    }
+  });
+
+  it('is not one of the built-ins run() allows unless the composition root injects it', () => {
+    deniedBy(linterSpec, 'none-passed');
+    deniedBy(linterSpec, [SHAPE]);
   });
 });
 
