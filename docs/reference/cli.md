@@ -295,6 +295,16 @@ Refusal reasons (action `refused`, diagnostic `config_refused`, exit 2, file lef
 
 After a registration that is not a dry run and has no refusal, `init` prints `gsd-atlas: to index <repo>, run `gsd-atlas build` inside it` on stderr when a git repository is found above the working directory and has no index.
 
+### gsd-atlas hook
+
+The command an agent's hook runs, not one to type. `hook session-start` answers Claude Code's SessionStart hook and `hook pre-compact` its PreCompact hook. Neither takes an option. `init` does not register them yet.
+
+- It reads the hook payload as JSON on standard input, starts the resident host when none serves, and waits at most 3 seconds.
+- `session-start` prints one JSON object whose `hookSpecificOutput.additionalContext` holds the profile status, the open findings and checklist items and the intent tool names. `pre-compact` prints the same context as plain text.
+- When the host can not be reached, does not answer in time or answers with something unreadable, the text says that Atlas is unreachable, that nothing is checked and that edits are not blocked. The outage is recorded in `outage.log` in the host directory, and the next session context says that Atlas was unreachable.
+- It always exits 0. A payload it can not read, or a directory that is not in a git repository, prints nothing on standard output.
+- Its requests carry origin `hook`, which can not confirm a profile or approve a command.
+
 ### gsd-atlas allow
 
 ```

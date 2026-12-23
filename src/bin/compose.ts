@@ -132,7 +132,8 @@ export function composeHost(options: ComposeOptions): Composed {
     userRunner: (user) => wrap(makeRunner({ env: options.env, permissions: user, origin: 'cli' })),
   };
   const host = createHost({
-    ...(options.resident === true ? resident : {}),
+    // The resident host alone takes the outage log, so that what it takes reaches a session.
+    ...(options.resident === true ? { ...resident, outageLog: residentHostPaths(options.env, home) } : {}),
     ...(options.hookPort === undefined ? {} : { hookPort: options.hookPort }),
     roots,
     engine,

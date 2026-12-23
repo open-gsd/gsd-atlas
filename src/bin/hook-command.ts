@@ -13,8 +13,9 @@ import { preCompactOutput, sessionStartOutput, toTellEvent } from '../hook-adapt
 import type { ClaudeCodeEventName, SessionOutputInput } from '../hook-adapters/index.ts';
 import { HOOK_COMMAND_TIMEOUT_MS, PROTOCOL_VERSION, verdictSchema } from '../host-client/index.ts';
 import type { Envelope, TellEvent } from '../host-client/index.ts';
-import { HOOK_MAX_BODY_BYTES } from '../host-transport/index.ts';
-import { composeSocketClient } from './compose.ts';
+import { HOOK_MAX_BODY_BYTES, appendOutage } from '../host-transport/index.ts';
+import type { OutageReason } from '../host-transport/index.ts';
+import { composeSocketClient, residentHostPaths } from './compose.ts';
 
 export interface HookCommandDeps {
   /** The words after `hook`, as typed. */
@@ -92,6 +93,11 @@ export async function runHookCommand(deps: HookCommandDeps): Promise<number> {
   const print = (input: SessionOutputInput): void => {
     deps.stdout.write(`${hook.print(input)}\n`);
   };
+  /** Say that Atlas is unreachable. `record` is the outage to log, when no client has logged it. */
+  const unreachable = (why: string, record?: OutageReason): void => {
+    if (record !== undefined) appendOutage(residentHostPaths(deps.env, deps.home), { surface: 'hook', reason: record });
+    print({ unreachable: why });
+  };
 
   try {
     const payload = await Promise.race([readPayload(deps.stdin), expired]);
@@ -102,14 +108,22 @@ export async function runHookCommand(deps: HookCommandDeps): Promise<number> {
     }
     const answer = await Promise.race([tell(deps, event), expired]);
     if (answer === TIMED_OUT) {
-      print({ unreachable: 'timeout' });
+      // The client is still waiting, so only this command knows.
+      unreachable('timeout', 'timeout');
       return 0;
     }
     const verdict = answer.ok ? verdictSchema.safeParse(answer.data) : undefined;
-    if (verdict?.success === true) print(verdict.data);
-    else print({ unreachable: answer.diagnostics[0]?.code ?? 'bad_response' });
+    if (verdict?.success === true) {
+      print(verdict.data);
+      return 0;
+    }
+    const code = answer.ok ? undefined : answer.diagnostics[0]?.code;
+    // A session outside a repository has nothing to be told, and Atlas did not fail.
+    if (code === 'unknown_worktree') return 0;
+    // The socket client has already logged a host it could not reach.
+    unreachable(code ?? 'bad_response', code === 'host_unreachable' ? undefined : 'bad_response');
   } catch {
-    print({ unreachable: 'internal_error' });
+    unreachable('internal_error');
   } finally {
     cancel();
   }

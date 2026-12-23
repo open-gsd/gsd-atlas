@@ -12,6 +12,7 @@ import type { EventSource, Indexer, IndexerDeps, ModuleHost } from '../indexer/i
 import type { Roots } from '../lang/index.ts';
 import type { PreciseTier, TypeScriptTierTuning } from '../precise-resolver/index.ts';
 import type { Tenant, TenantDeps, TenantTuning } from '../tenant/index.ts';
+import type { OutageLog } from '../host-transport/index.ts';
 
 /**
  * The user-level configuration (trust-boundaries ADR): it comes from `<userDir>/config.json` and the environment
@@ -96,6 +97,8 @@ export interface HostOptions {
    * with the same list), else a real runner.
    */
   readonly userRunner?: (permissions: UserPermissions) => CommandRunner;
+  /** The outage log the Guide tells a session about, and clears. Set by the resident host alone. */
+  readonly outageLog?: OutageLog;
   /** Where the hook route of the process that composed this Host stands, asked when `status` is. Default: `off`. */
   readonly hookPort?: () => HookPortState;
   /** The transport reports name. Default: `in-process` for a `cli` Host, `stdio` for another. */

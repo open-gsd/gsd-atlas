@@ -12,6 +12,8 @@ import { DEGRADED_CODES, okEnvelope } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
 import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
 import type { AskBackend, AskRequest, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
+import { takeOutages } from '../host-transport/index.ts';
+import type { OutageLog, OutageReason } from '../host-transport/index.ts';
 import { buildRequest, errorEnvelope } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
 import { projectFs } from './profile.ts';
@@ -47,13 +49,23 @@ export interface ComposeGuideOptions {
   resolveRepo(directory: string): Promise<Resolved | null>;
   /** Brings `paths` (worktree-relative) up to date as far as it can. It never creates a store. */
   freshness(repo: Resolved, paths: readonly string[]): Promise<'fresh' | 'stale'>;
-  /** The note that Atlas was unreachable, when there is one to give. */
-  readonly outageNote?: (() => string | undefined) | undefined;
+  /** The outage log this Host takes and tells the next session about. Only the resident host has one. */
+  readonly outageLog?: OutageLog | undefined;
+}
+
+/** The outages a Host has taken in its life, for `status`. */
+export interface OutageCounts {
+  readonly count: number;
+  readonly last_reason: OutageReason | null;
+  readonly last_at: string | null;
+  /** The start of the latest window in which no host was running. */
+  readonly since: string | null;
 }
 
 export interface HostGuide {
   ask(request: Request, context: RequestContext): Promise<Envelope>;
   tell(request: Request): Promise<Envelope>;
+  outageCounts(): OutageCounts;
   close(): Promise<void>;
 }
 
@@ -235,9 +247,26 @@ function keptResolver(resolveRepo: ComposeGuideOptions['resolveRepo']): ComposeG
 }
 
 export function composeGuide(options: ComposeGuideOptions): HostGuide {
-  const { stateDir, clock } = options;
+  const { stateDir, clock, outageLog: log } = options;
   let opening: Promise<Ledger> | undefined;
   let closed = false;
+  let outages: OutageCounts = { count: 0, last_reason: null, last_at: null, since: null };
+
+  /**
+   * The Guide's outage port: takes the log, so each outage is told once. A line that names a window is a host's word
+   * about its predecessor; a client may have logged a failure after it, so the window is not only read from the last.
+   * It never throws, as `takeOutages` does not.
+   */
+  function outageNote(log: OutageLog): string | undefined {
+    const taken = takeOutages(log);
+    const last = taken.at(-1);
+    if (last === undefined) return undefined;
+    const down = taken.findLast((each) => each.since !== undefined);
+    outages = { count: outages.count + taken.length, last_reason: last.reason, last_at: last.at, since: down?.since ?? outages.since };
+    const times = `${String(taken.length)} ${taken.length === 1 ? 'time' : 'times'}`;
+    const note = `Atlas was unreachable ${times} (last: ${last.reason}, ${last.at})`;
+    return down === undefined ? note : `${note}; it was not running from ${String(down.since)} to ${down.at}, and edits then were not checked`;
+  }
 
   /** The ledger, opened by the first request. A failed open is tried again by the next one. */
   async function ledgerNow(): Promise<Ledger | undefined> {
@@ -261,7 +290,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       ...(repo === undefined
         ? {}
         : { staleness: (paths: readonly string[], directory: string) => options.freshness(repo, fromRoot(repo, directory, paths)) }),
-      ...(options.outageNote === undefined ? {} : { outageNote: options.outageNote }),
+      ...(log === undefined ? {} : { outageNote: () => outageNote(log) }),
     });
   }
 
@@ -293,6 +322,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const backends = { how: codeBackend('code_context', query), impact: codeBackend('code_impact', query) };
       return guideFor(ledger, repo, await profileOf(repo), backends).ask({ ...parsed.data, worktree: repo.worktree });
     },
+
+    outageCounts: () => outages,
 
     async close() {
       closed = true;

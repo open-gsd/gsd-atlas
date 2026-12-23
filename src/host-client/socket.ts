@@ -8,8 +8,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { systemClock } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
-import { connectOrElect, isOwnDirectory, readToken, sayHello } from '../host-transport/index.ts';
-import type { HostPaths } from '../host-transport/index.ts';
+import { appendOutage, connectOrElect, isOwnDirectory, readToken, sayHello } from '../host-transport/index.ts';
+import type { HostPaths, OutageReason } from '../host-transport/index.ts';
 import { errorEnvelope } from '../query/index.ts';
 import type { HostClient } from './index.ts';
 
@@ -55,6 +55,16 @@ interface Reply {
 }
 
 const coded = (code: string, message: string): Error => Object.assign(new Error(message), { code });
+
+/** A host that could not be started, told apart from one that was running and could not be asked. */
+class StartFailed extends Error {}
+
+/** Why a request got no answer, for the outage log. */
+function outageOf(error: unknown): OutageReason {
+  if (error instanceof StartFailed) return 'start_failed';
+  // A reply that is not JSON.
+  return error instanceof SyntaxError ? 'bad_response' : 'connect_failed';
+}
 
 /** POST to the host socket with the client token. The token goes only to a socket in a directory this user owns. */
 function post(paths: HostPaths, route: string, headers: Readonly<Record<string, string>>, body: string): Promise<Reply> {
@@ -132,7 +142,7 @@ export function createSocketHostClient(options: SocketHostClientOptions): HostCl
     }));
 
   /** Join the host that serves; when nobody does, launch one and wait until it answers. */
-  async function startHost(): Promise<void> {
+  async function joinOrLaunch(): Promise<void> {
     const connection = await connect(paths, { version: build, clock, random, tries: ELECT_TRIES });
     if (connection.role === 'client') return;
     if (connection.role === 'unreachable') throw new Error(connection.reason);
@@ -149,6 +159,11 @@ export function createSocketHostClient(options: SocketHostClientOptions): HostCl
     }
     throw new Error('the resident host was launched and did not answer');
   }
+
+  const startHost = (): Promise<void> =>
+    joinOrLaunch().catch((error: unknown) => {
+      throw new StartFailed(error instanceof Error ? error.message : String(error));
+    });
 
   /** Have a host of another build finish its requests and exit, so that this build's takes its place. */
   async function replaceOtherBuild(): Promise<void> {
@@ -185,6 +200,7 @@ export function createSocketHostClient(options: SocketHostClientOptions): HostCl
         }
         return envelopeOf(reply);
       } catch (error) {
+        appendOutage(paths, { surface: options.origin, reason: outageOf(error) });
         const cause = error instanceof Error ? error.message : String(error);
         return errorEnvelope('host_unreachable', `The resident gsd-atlas host could not be reached: ${cause}`);
       }
