@@ -37,7 +37,6 @@ const registeredNode = stableNodePath({
   version: process.versions.node,
   platform: process.platform,
   env: process.env,
-  cwd,
   temporary: [os.tmpdir(), '/tmp', '/run/user', process.env['TMPDIR'], process.env['XDG_RUNTIME_DIR']].filter((folder) => folder !== undefined),
 });
 

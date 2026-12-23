@@ -12,7 +12,7 @@ This guide checks the index of a repository you have built, and tidies it. Run t
 
    | Reason | What it means and what to do |
    | --- | --- |
-   | `follower` | This process does not hold the writer lease, so it answers read-only. That is expected while another process, such as an agent's server, holds it. Index and maintenance commands need the lease; see [If `maintain` returns `lease_held`](#if-maintain-returns-lease_held). |
+   | `follower` | The process that answered does not hold the writer lease, so it answers read-only. Normally the resident host holds it and serves your commands and your agents alike, so this means that another process has it. Index and maintenance commands need the lease; see [If `maintain` returns `lease_held`](#if-maintain-returns-lease_held). |
    | `rebuilding` | A corrupt store was found, moved aside and rebuilt (`data.store.rebuilt` is `true`). Answers are served while it settles; ask again afterwards. |
    | `reconciling` | The index is catching up with the working tree after start-up. Ask again in a moment. |
    | `stale_files` | A worktree has paths the index has not caught up with yet. Run `gsd-atlas maintain reconcile`, or name the changed paths with `--fresh` when you ask. |
@@ -42,11 +42,11 @@ This guide checks the index of a repository you have built, and tidies it. Run t
    gsd-atlas maintain compact --full
    ```
 
-   A full compaction cannot be interrupted once it has started. A running server compacts by itself after a quiet period, so an explicit full compaction is rarely needed (see [why compaction waits for idle](../explanation/how-freshness-and-the-writer-lease-work.md#why-does-compaction-wait-for-idle)).
+   A full compaction cannot be interrupted once it has started. The resident host compacts by itself after a quiet period, so an explicit full compaction is rarely needed (see [why compaction waits for idle](../explanation/how-freshness-and-the-writer-lease-work.md#why-does-compaction-wait-for-idle)).
 
 ## If `maintain` returns `lease_held`
 
-Another process holds the writer lease for the repository, usually an agent's server. The answer names its process id, and the command ends with exit 3. Every task except `resolve` needs the lease, and there is no way to hand the task to the process that holds it. End that session, run `gsd-atlas maintain` again, then start the agent again. See [the writer lease](../explanation/how-freshness-and-the-writer-lease-work.md#what-is-the-writer-lease-and-why-do-followers-exist) for why.
+An open agent session is not the reason: the resident host holds the writer lease and runs the task for you while agents work. Another process than your resident host has the lease. It can be the MCP server of an earlier gsd-atlas version that ran its own host, or a second resident host, started with another `XDG_CACHE_HOME` or by another major version. The answer names its process id, and the command ends with exit 3. Every task except `resolve` needs the lease, and there is no way to hand the task to the process that holds it. End that process, or the agent session that started it, and run `gsd-atlas maintain` again. It can take up to 30 seconds until your resident host has the lease. See [the writer lease](../explanation/how-freshness-and-the-writer-lease-work.md#what-is-the-writer-lease-and-why-do-followers-exist) for why.
 
 ## If `maintain` returns `not_indexed`
 
