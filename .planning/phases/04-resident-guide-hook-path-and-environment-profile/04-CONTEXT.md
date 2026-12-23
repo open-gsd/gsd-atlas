@@ -50,6 +50,7 @@ The team was shown all thirteen choices, each with a recommended pick, and the t
 - **D-16 [informational]:** The hook port is random per user, from 20000 to 32767, saved as `host.hookPort`. This replaces the port 46375 in D-12. A setting for an allowed range comes after the MVP (pending to-do).
 - **D-17 [informational]:** Xcode's Claude Agent gets the MCP server only on request, with `init --agent xcode-claude`.
 - **D-18 [informational]:** Threat T-04-57 (another local account listening on the hook port while no host runs) is accepted for the alpha. See R-04-04 in 04-SECURITY.md.
+- **D-28 [informational]:** `status`, `health` and `atlas_status` show the profile, the host and the outages on a repository without an index too. The team answered "Fix now"; commit 6f4a63a did it.
 
 ### Decided on the verification gaps (2026-12-23, after 04-VERIFICATION.md)
 The accepted differences (D-22 to D-25) are also `overrides` in 04-VERIFICATION.md, where the verifier reads them.
