@@ -1,4 +1,8 @@
-/** The Rulebook (ADR 30 and ADR 32, both Proposed): the environment profile now, rules later. */
+/** The Rulebook (ADR 30 and ADR 32, both Proposed): the environment profile, and the first built-in rule. */
+export { judge, RULE_IDS } from './judge.ts';
+export type { FileChange, Finding, JudgeDeps, JudgeInput, Judgement, RuleId, Unchecked, UncheckedReason } from './judge.ts';
+export { createUseAnalyser } from './uses/analyse.ts';
+export type { AnalyseInput, Analysis, ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
 export { isCurrentHumanVerification, parseConcept, renderConcept } from './okf/frontmatter.ts';
 export type { Concept, ConceptError } from './okf/frontmatter.ts';
 export { buildProfileConcept, PROFILE_CONCEPT_PATH, PROFILE_CONCEPT_TYPE } from './profile/concept.ts';

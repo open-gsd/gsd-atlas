@@ -1,13 +1,14 @@
 /**
- * `tell`: something happened, so what now? (ADR 31 decisions 1, 3, 4 and 13, Proposed). No rules exist yet, so there is
- * nothing to block with and every verdict is `proceed`, with the reason in `degraded`.
+ * `tell`: something happened, so what now? (ADR 31 decisions 1, 3, 4 and 13, Proposed). An edit or a write that breaks a
+ * rule under a confirmed profile is redirected to the approved way; every other verdict is `proceed`, with what was not
+ * checked in `degraded`.
  */
 import type { z } from 'zod';
 
 import { diagnostic, failEnvelope, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Envelope } from '../facts/index.ts';
 import { renderSessionContext } from './context.ts';
-import type { GuideDeps } from './guide.ts';
+import type { GuideDeps, Judged } from './guide.ts';
 import { eventKey } from './ledger.ts';
 import { BUILT_INTENTS, INTENTS, tellEventSchema } from './schema.ts';
 import type { EventKind, Intent, TellEvent } from './schema.ts';
@@ -49,14 +50,30 @@ async function isStale(deps: GuideDeps, event: TellEvent): Promise<boolean> {
   }
 }
 
-function decide(deps: GuideDeps, event: TellEvent, stale: boolean): Verdict {
+/** What the rules say about the event. Only an edit or a write is judged, and a judge that fails blocks nothing. */
+async function judged(deps: GuideDeps, event: TellEvent): Promise<Judged | undefined> {
+  if (event.kind !== 'before_action' || (event.action !== 'edit' && event.action !== 'write')) return undefined;
+  try {
+    return await deps.judge?.(event);
+  } catch {
+    return undefined;
+  }
+}
+
+function decide(deps: GuideDeps, event: TellEvent, stale: boolean, rules: Judged | undefined): Verdict {
   const { status, advising_only } = deps.profileStatus(event.session.worktree);
   const profile = { status, advising_only };
-  const degraded: DegradedCode[] = ['no_rules'];
+  const broken = advising_only ? undefined : rules?.breaks[0];
+  if (broken !== undefined) {
+    return { kind: 'redirect', rule: broken.rule, approved_way: broken.approved_way, facts: [...broken.facts], profile };
+  }
+  const degraded: DegradedCode[] = [];
+  if (rules === undefined || rules.checked.length === 0) degraded.push('no_rules');
   if (stale) degraded.push('stale');
   if (NOT_BUILT.has(event.kind)) degraded.push('not_built');
   if (status === 'unconfirmed') degraded.push('profile_unconfirmed');
-  if (!WITH_CONTEXT.has(event.kind)) return { kind: 'proceed', degraded, profile };
+  const told = degraded.length === 0 ? {} : { degraded };
+  if (!WITH_CONTEXT.has(event.kind)) return { kind: 'proceed', ...told, profile };
   // There are no findings or checklists yet.
   const context = renderSessionContext({
     profile,
@@ -66,7 +83,7 @@ function decide(deps: GuideDeps, event: TellEvent, stale: boolean): Verdict {
     notBuilt: intentTools(false),
     outage: deps.outageNote?.(),
   });
-  return { kind: 'proceed', context, degraded, profile };
+  return { kind: 'proceed', context, ...told, profile };
 }
 
 export async function tell(deps: GuideDeps, input: TellEvent): Promise<Envelope<Verdict>> {
@@ -82,12 +99,12 @@ export async function tell(deps: GuideDeps, input: TellEvent): Promise<Envelope<
   const key = eventKey(event, deps.repositoryOf?.(worktree) ?? worktree);
   const known = deps.ledger.get(key);
   if (known !== undefined) return reply(known);
-  const stale = await isStale(deps, event);
+  const [stale, rules] = await Promise.all([isStale(deps, event), judged(deps, event)]);
   // The same event may have been decided during that wait. Nothing from here to `put` waits, so one event is decided,
   // and its outage note read, once.
   const meanwhile = deps.ledger.get(key);
   if (meanwhile !== undefined) return reply(meanwhile);
-  const verdict = decide(deps, event, stale);
+  const verdict = decide(deps, event, stale, rules);
   deps.ledger.put(key, verdict);
   return reply(deps.ledger.get(key) ?? verdict);
 }
