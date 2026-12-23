@@ -157,3 +157,23 @@ test('hostile input gives a result and never throws', () => {
   const rows = rowsOf(nodeDocument({ modules: [page('widgets', { methods: [method('`constructor.toString()`'), property('`__proto__`')] })] }));
   assert.equal(rowAt(rows, 'node:widgets#constructor#toString').kind, 'instance-method');
 });
+
+test('only a class is placed in another module by the module name it is written on', () => {
+  // `gadgets.tick` on the widgets page may be a variable that happens to be named like the module.
+  const widgets = page('widgets', { methods: [method('`gadgets.tick()`')], classes: [klass('Class: `gadgets.Cog`')] });
+  const rows = rowsOf(nodeDocument({ modules: [widgets, page('gadgets')] }));
+  assert.equal(rowAt(rows, 'node:widgets#gadgets#tick').kind, 'instance-method');
+  assert.equal(rowAt(rows, 'node:gadgets#Cog').kind, 'class');
+});
+
+test('a bare member of a section of the global page named after an object belongs to that object', () => {
+  const globals = {
+    type: 'misc',
+    textRaw: 'Global objects',
+    source: 'doc/api/globals.md',
+    miscs: [{ type: 'misc', textRaw: '`cogbox`', properties: [property('`teeth` Type: {number}')] }],
+  };
+  const rows = rowsOf(nodeDocument({ miscs: [globals] }));
+  assert.equal(rowAt(rows, 'global#cogbox#teeth').kind, 'instance-property');
+  assert.equal(rows.get('global#teeth'), undefined);
+});

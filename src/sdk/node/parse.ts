@@ -1,11 +1,16 @@
 /**
- * One page of Node's API data as catalog rows (SDK-01; ADR 33, Proposed). The document is downloaded, so it is untrusted:
- * its shape is checked, only its own keys are read, a name that is not an identifier is left out, and nothing is
- * evaluated. Only a page's modules and their methods are read so far.
+ * Node's API data as catalog rows (SDK-01; ADR 33, Proposed): one row for every API of a whole document, or of one page
+ * of it, under the key that code imports it by. The document is downloaded, so it is untrusted: its shape is checked,
+ * only its own keys are read, a heading that names no plain member gives no row, the walk has a depth limit, and nothing
+ * is evaluated.
+ *
+ * Keys are `node:<module>`, `node:<module>#<Member.path>`, `global#<name>` and `node:process#<name>`. A member no import
+ * can reach (an instance member or an event) has a second `#`, which no import produces.
  */
 import { createHash } from 'node:crypto';
 
 import type { SdkRecord, SdkSymbolRow } from '../../fact-store/index.ts';
+import { ownerOf, pageOf } from './owners.ts';
 
 export interface ParseNodeApiOptions {
   /** The Node version the document is of, with or without a leading `v`. */
@@ -15,13 +20,27 @@ export interface ParseNodeApiOptions {
   readonly readAt: string;
 }
 
-export type NodeApiError = 'invalid_version' | 'not_a_document' | 'not_a_module_page';
+export type NodeApiError = 'invalid_version' | 'not_a_document' | 'no_apis';
 
-export type ParsedNodeApi = { readonly sdk: SdkRecord; readonly symbols: readonly SdkSymbolRow[] } | { readonly error: NodeApiError };
+export type ParsedNodeApi =
+  | {
+      readonly sdk: SdkRecord;
+      /** Sorted by key, one row each. */
+      readonly symbols: readonly SdkSymbolRow[];
+      /** The headings that gave no row: options, error codes, prose sections and members without a plain name. */
+      readonly skipped: number;
+    }
+  | { readonly error: NodeApiError };
 
 const VERSION = /^v?(\d+\.\d+\.\d+)$/;
-const MODULE_NAME = /^[A-Za-z][A-Za-z0-9_]*(?:\/[A-Za-z0-9_]+)*$/;
 const MEMBER_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const EVENT_NAME = /^[A-Za-z0-9_$.:-]+$/;
+/** A heading that names an API starts with it, after at most one of these labels. */
+const HEADING = /^(?:Class: |Static method: |Event: )?`([^`]+)`/;
+const SOURCE = /^doc\/api\/([A-Za-z0-9_.-]+)\.md$/;
+const MAX_NAME_LENGTH = 200;
+/** Real documents nest about five levels. */
+const MAX_DEPTH = 32;
 
 type Entry = Readonly<Record<string, unknown>>;
 
@@ -36,6 +55,7 @@ const textOf = (entry: Entry, name: string): string | null => {
   const value = own(entry, name);
   return typeof value === 'string' && value !== '' ? value : null;
 };
+const stemOf = (entry: Entry): string | undefined => SOURCE.exec(textOf(entry, 'source') ?? '')?.[1];
 
 /** Stability levels run from 0 to 3, with sub-levels such as 1.1. */
 function stabilityOf(entry: Entry): string | null {
@@ -51,27 +71,217 @@ function addedOf(entry: Entry): readonly string[] {
   return (Array.isArray(added) ? added : [added]).flatMap((value) => (typeof value === 'string' ? (VERSION.exec(value)?.[1] ?? []) : []));
 }
 
-function rowOf(
-  entry: Entry,
-  key: string,
-  kind: string,
-  page: { readonly stability: string | null; readonly sourceUrl: string },
-): SdkSymbolRow {
-  const mine = stabilityOf(entry);
-  return {
-    key,
-    kind,
-    declaration: textOf(entry, 'textRaw'),
-    stability: mine ?? page.stability,
-    stabilityFrom: mine !== null ? 'own' : page.stability === null ? null : 'page',
-    note: textOf(entry, 'stabilityText'),
-    replacement: null,
-    added: addedOf(entry),
-    deprecated: [],
-    removed: [],
-    sourceUrl: page.sourceUrl,
-    privacyReason: null,
+/** The code span a heading starts with, or undefined when it names no API. */
+const headingCode = (entry: Entry): string | undefined => HEADING.exec(textOf(entry, 'textRaw') ?? '')?.[1];
+
+/** The dotted name at the start of a heading's code, or undefined when a part of it is no identifier. */
+function dottedName(entry: Entry): readonly string[] | undefined {
+  const name = headingCode(entry)?.split(/[(\s=]/, 1)[0] ?? '';
+  if (name === '' || name.length > MAX_NAME_LENGTH) return undefined;
+  const parts = name.split('.');
+  return parts.every((part) => MEMBER_NAME.test(part)) ? parts : undefined;
+}
+
+function eventName(entry: Entry): string | undefined {
+  const name = headingCode(entry)?.replace(/^'(.*)'$/, '$1');
+  return name !== undefined && name.length <= MAX_NAME_LENGTH && EVENT_NAME.test(name) ? name : undefined;
+}
+
+interface Context {
+  /** The page that documents the entry. */
+  readonly stem: string;
+  /** What the unimportable keys of this page start with. */
+  readonly pageKey: string;
+  readonly pageStability: string | null;
+  readonly inClass?: { readonly name: string; readonly key: string };
+  /** The object a section of the global page is named after: its bare members are members of that object. */
+  readonly object?: string;
+  readonly depth: number;
+}
+
+const pageKeyOf = (stem: string): string => {
+  const about = pageOf(stem);
+  if ('global' in about) return 'global';
+  return `node:${'specifier' in about ? about.specifier : stem}`;
+};
+
+type MemberList = 'methods' | 'properties' | 'events' | 'classMethods';
+const KINDS: Readonly<Record<MemberList, string>> = { methods: 'method', properties: 'property', events: 'event', classMethods: 'method' };
+
+interface Walked {
+  readonly rows: ReadonlyMap<string, readonly SdkSymbolRow[]>;
+  readonly skipped: number;
+}
+
+/** Every entry of the document, as candidate rows by key. */
+function walk(document: Entry, sourceUrl: string): Walked {
+  const rows = new Map<string, SdkSymbolRow[]>();
+  /** The page level of each module that only the members of another module's page name, such as `<module>/promises`. */
+  const derived = new Map<string, string | null>();
+  let skipped = 0;
+  const documentStem = stemOf(document);
+
+  const pages = [...listOf(document, 'modules'), ...listOf(document, 'globals'), ...listOf(document, 'miscs')];
+  const stemOfPage = (entry: Entry): string | undefined => stemOf(entry) ?? documentStem ?? textOf(entry, 'name') ?? undefined;
+  /** The modules with a page of their own in this document: a class's heading may name one of them from another page. */
+  const modules = new Set(
+    pages.flatMap((value) => {
+      const entry = entryOf(value);
+      const stem = entry === undefined ? undefined : stemOfPage(entry);
+      const about = stem === undefined ? undefined : pageOf(stem);
+      return about !== undefined && 'specifier' in about ? [about.specifier] : [];
+    }),
+  );
+
+  function add(key: string, kind: string, entry: Entry, stability: { readonly inherited: string | null }): void {
+    const mine = stabilityOf(entry);
+    const row: SdkSymbolRow = {
+      key,
+      kind,
+      declaration: textOf(entry, 'textRaw'),
+      stability: mine ?? stability.inherited,
+      stabilityFrom: mine !== null ? 'own' : stability.inherited === null ? null : 'page',
+      note: textOf(entry, 'stabilityText'),
+      replacement: null,
+      added: addedOf(entry),
+      deprecated: [],
+      removed: [],
+      sourceUrl,
+      privacyReason: null,
+    };
+    const known = rows.get(key);
+    if (known === undefined) rows.set(key, [row]);
+    else known.push(row);
+  }
+
+  /** The key of a name written on a page outside a class, and the module it is imported from. */
+  function ownedKey(parts: readonly string[], context: Context, isClass: boolean): { readonly key: string; readonly specifier?: string } {
+    const receiver = parts.length > 1 ? (parts[0] as string) : (context.object ?? '');
+    const path = parts.length > 1 ? parts.slice(1).join('.') : (parts[0] as string);
+    let owner = ownerOf(receiver, context.stem);
+    if (isClass && 'instance' in owner && modules.has(receiver)) owner = { specifier: receiver };
+    if ('global' in owner) return { key: `global#${path}` };
+    if ('instance' in owner) return { key: `${context.pageKey}#${receiver === '' ? context.stem : receiver}#${path}` };
+    const inside = owner.path === undefined ? '' : `${owner.path}.`;
+    return { key: `node:${owner.specifier}#${inside}${path}`, specifier: owner.specifier };
+  }
+
+  function outside(parts: readonly string[], context: Context, isClass = false): string {
+    const { key, specifier } = ownedKey(parts, context, isClass);
+    if (specifier !== undefined && !derived.has(specifier)) derived.set(specifier, context.pageStability);
+    return key;
+  }
+
+  function member(value: unknown, list: MemberList, context: Context): void {
+    const entry = entryOf(value);
+    const { inClass } = context;
+    if (entry !== undefined && list === 'events') {
+      const name = eventName(entry);
+      if (name !== undefined) {
+        add(`${inClass?.key ?? context.pageKey}#event#${name}`, 'event', entry, { inherited: context.pageStability });
+        return;
+      }
+    }
+    const parts = entry === undefined || list === 'events' ? undefined : dottedName(entry);
+    if (entry === undefined || parts === undefined) {
+      skipped += 1;
+      return;
+    }
+    let key: string;
+    let kind = KINDS[list];
+    if (inClass === undefined) {
+      key = outside(parts, context);
+      if (key.indexOf('#') !== key.lastIndexOf('#')) kind = `instance-${kind}`;
+    } else {
+      // A member written on the class's own name, or listed as static, is reached through the imported class.
+      const onClass = parts.length > 1 && parts[0] === inClass.name;
+      const rest = parts.length > 1 ? parts.slice(1).join('.') : (parts[0] as string);
+      if (list === 'classMethods' || onClass) key = `${inClass.key}.${rest}`;
+      else {
+        key = `${inClass.key}#${rest}`;
+        kind = `instance-${kind}`;
+      }
+    }
+    add(key, kind, entry, { inherited: context.pageStability });
+  }
+
+  function classEntry(value: unknown, context: Context): void {
+    const entry = entryOf(value);
+    const parts = entry === undefined ? undefined : dottedName(entry);
+    if (entry === undefined || parts === undefined) {
+      skipped += 1;
+      return;
+    }
+    const key = outside(parts, context, true);
+    add(key, 'class', entry, { inherited: context.pageStability });
+    children(entry, { ...context, inClass: { name: parts.at(-1) as string, key }, depth: context.depth + 1 });
+  }
+
+  function children(container: Entry, context: Context): void {
+    if (context.depth > MAX_DEPTH) {
+      skipped += 1;
+      return;
+    }
+    for (const list of ['modules', 'miscs', 'globals']) {
+      for (const value of listOf(container, list)) {
+        skipped += 1;
+        const nested = entryOf(value);
+        if (nested === undefined) continue;
+        const object = 'global' in pageOf(context.stem) ? /^`([A-Za-z_$][A-Za-z0-9_$]*)`$/.exec(textOf(nested, 'textRaw') ?? '')?.[1] : undefined;
+        children(nested, { ...context, ...(object === undefined ? {} : { object }), depth: context.depth + 1 });
+      }
+    }
+    for (const value of listOf(container, 'classes')) classEntry(value, context);
+    for (const list of ['methods', 'properties', 'events'] as const) for (const value of listOf(container, list)) member(value, list, context);
+    if (context.inClass === undefined) return;
+    for (const value of listOf(container, 'classMethods')) member(value, 'classMethods', context);
+    // A constructor is the class, which has its row.
+    skipped += listOf(container, 'ctors').length;
+  }
+
+  for (const value of pages) {
+    const entry = entryOf(value);
+    const stem = entry === undefined ? undefined : stemOfPage(entry);
+    if (entry === undefined || stem === undefined) {
+      skipped += 1;
+      continue;
+    }
+    const about = pageOf(stem);
+    const type = own(entry, 'type');
+    if ('specifier' in about && !about.secondary && (type === 'module' || type === 'global')) {
+      add(`node:${about.specifier}`, 'module', entry, { inherited: null });
+    } else skipped += 1;
+    children(entry, { stem, pageKey: pageKeyOf(stem), pageStability: stabilityOf(entry), depth: 0 });
+  }
+
+  // The document's own lists hold members of pages that have no entry there, such as the global object's.
+  const loose = (entry: unknown): Context | undefined => {
+    const record = entryOf(entry);
+    const stem = record === undefined ? undefined : (stemOf(record) ?? documentStem);
+    return stem === undefined ? undefined : { stem, pageKey: pageKeyOf(stem), pageStability: null, depth: 0 };
   };
+  for (const value of listOf(document, 'classes')) {
+    const context = loose(value);
+    if (context === undefined) skipped += 1;
+    else classEntry(value, context);
+  }
+  for (const list of ['methods', 'properties', 'events'] as const) {
+    for (const value of listOf(document, list)) {
+      const context = loose(value);
+      if (context === undefined) skipped += 1;
+      else member(value, list, context);
+    }
+  }
+
+  for (const [specifier, pageStability] of derived) {
+    if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { inherited: pageStability });
+  }
+  return { rows, skipped };
+}
+
+/** One row of the entries that name one API: the entry that says when it was added decides which page it is of. */
+function merged(candidates: readonly SdkSymbolRow[]): SdkSymbolRow {
+  return candidates.find((row) => row.added.length > 0) ?? (candidates[0] as SdkSymbolRow);
 }
 
 export function parseNodeApi(json: unknown, { version: given, sourceUrl, readAt }: ParseNodeApiOptions): ParsedNodeApi {
@@ -79,37 +289,22 @@ export function parseNodeApi(json: unknown, { version: given, sourceUrl, readAt 
   if (version === undefined) return { error: 'invalid_version' };
   const document = entryOf(json);
   if (document === undefined) return { error: 'not_a_document' };
-  if (own(document, 'type') !== 'module') return { error: 'not_a_module_page' };
 
-  const symbols: SdkSymbolRow[] = [];
-  for (const value of listOf(document, 'modules')) {
-    const module = entryOf(value);
-    const name = module === undefined ? null : textOf(module, 'name');
-    if (module === undefined || name === null || !MODULE_NAME.test(name) || own(module, 'type') !== 'module') continue;
-    const page = { stability: stabilityOf(module), sourceUrl };
-    symbols.push(rowOf(module, `node:${name}`, 'module', { stability: null, sourceUrl }));
-    for (const listed of listOf(module, 'methods')) {
-      const method = entryOf(listed);
-      const member = method === undefined ? null : textOf(method, 'name');
-      if (method === undefined || member === null || !MEMBER_NAME.test(member)) continue;
-      symbols.push(rowOf(method, `node:${name}#${member}`, 'method', page));
-    }
+  const { rows, skipped } = walk(document, sourceUrl);
+  if (rows.size === 0) return { error: 'no_apis' };
+  const symbols = [...rows.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, candidates]) => merged(candidates));
+
+  let contentSha256: string;
+  try {
+    // The hash of the parsed document; a caller that has the downloaded bytes puts theirs in its place.
+    contentSha256 = createHash('sha256').update(JSON.stringify(document)).digest('hex');
+  } catch {
+    // Nested deeper than it can be written again.
+    return { error: 'not_a_document' };
   }
-  if (symbols.length === 0) return { error: 'not_a_module_page' };
-
   return {
-    sdk: {
-      id: `node:${version}`,
-      platform: 'node',
-      version,
-      build: null,
-      variant: null,
-      sourceUrl,
-      readAt,
-      etag: null,
-      // The hash of the parsed document; a caller that has the downloaded bytes puts theirs in its place.
-      contentSha256: createHash('sha256').update(JSON.stringify(document)).digest('hex'),
-    },
+    sdk: { id: `node:${version}`, platform: 'node', version, build: null, variant: null, sourceUrl, readAt, etag: null, contentSha256 },
     symbols,
+    skipped,
   };
 }
