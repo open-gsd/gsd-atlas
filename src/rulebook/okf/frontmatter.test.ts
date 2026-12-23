@@ -36,3 +36,15 @@ test('text that is not a concept is an error, never a throw', () => {
     assert.ok('error' in rulebook.parseConcept(text), JSON.stringify(text.slice(0, 40)));
   }
 });
+
+test('a human verification is current from the time the concept was generated', () => {
+  assert.equal(typeof rulebook.isCurrentHumanVerification, 'function', 'rulebook exports isCurrentHumanVerification');
+  const generated = { at: '2026-12-22T12:00:00Z' };
+  const current = (verified: unknown): boolean => rulebook.isCurrentHumanVerification({ generated, verified });
+  assert.equal(current([{ by: 'human:a', at: '2026-12-22T12:00:00Z' }]), true);
+  assert.equal(current([{ by: 'human:a', at: '2026-12-21T12:00:00Z' }, { by: 'human:b', at: '2026-12-23T00:00:00Z' }]), true);
+  for (const verified of [undefined, 'human:a', [null], [{ by: 'human:', at: generated.at }], [{ by: 'team:a', at: generated.at }], [{ by: 'human:a', at: '2026-12-22T11:59:59Z' }]]) {
+    assert.equal(current(verified), false, JSON.stringify(verified));
+  }
+  assert.equal(rulebook.isCurrentHumanVerification({ verified: [{ by: 'human:a', at: generated.at }] }), false);
+});
