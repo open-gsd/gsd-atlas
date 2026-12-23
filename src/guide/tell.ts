@@ -9,8 +9,8 @@ import type { DegradedCode, Envelope } from '../facts/index.ts';
 import { renderSessionContext } from './context.ts';
 import type { GuideDeps } from './guide.ts';
 import { eventKey } from './ledger.ts';
-import { INTENT_TOOL_NAMES, tellEventSchema } from './schema.ts';
-import type { EventKind, TellEvent } from './schema.ts';
+import { BUILT_INTENTS, INTENTS, tellEventSchema } from './schema.ts';
+import type { EventKind, Intent, TellEvent } from './schema.ts';
 import type { Verdict } from './verdict.ts';
 
 const VERDICT_REPLY_SCHEMA = 'gsd-atlas.verdict/1';
@@ -20,6 +20,12 @@ const ERROR_SCHEMA = 'gsd-atlas.error/1';
 const NOT_BUILT: ReadonlySet<EventKind> = new Set(['grilling_answer', 'decision', 'external_event']);
 /** The events whose verdict carries the session context (GUIDE-14). */
 const WITH_CONTEXT: ReadonlySet<EventKind> = new Set(['session_start', 'before_compaction']);
+
+/** The question tools of the intents that are built, or of those that are not. */
+function intentTools(built: boolean): string[] {
+  const answered: ReadonlySet<Intent> = new Set(BUILT_INTENTS);
+  return INTENTS.filter((intent) => answered.has(intent) === built).map((intent) => `atlas_${intent}`);
+}
 
 /** The refusal of a malformed input. It names the field and the rule it breaks, if given, never what the caller sent. */
 export function badRequest<T>(what: string, error: z.ZodError, rule?: string): Envelope<T> {
@@ -56,7 +62,8 @@ function decide(deps: GuideDeps, event: TellEvent, stale: boolean): Verdict {
     profile,
     openFindings: [],
     openChecklist: [],
-    intents: INTENT_TOOL_NAMES,
+    intents: intentTools(true),
+    notBuilt: intentTools(false),
     outage: deps.outageNote?.(),
   });
   return { kind: 'proceed', context, degraded, profile };
