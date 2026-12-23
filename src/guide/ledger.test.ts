@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Worker } from 'node:worker_threads';
 
 import { openDatabase } from '../sqlite/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
@@ -62,7 +64,7 @@ for (const [what, other] of others) {
   });
 }
 
-test('verdicts are numbered in order, across reopening, under schema version 2', async (t) => {
+test('verdicts are numbered in order, across reopening, under schema version 3', async (t) => {
   const { file, open, dir } = setup(t);
   const one = await open();
   one.put(key('e_1'), first);
@@ -73,7 +75,7 @@ test('verdicts are numbered in order, across reopening, under schema version 2',
   two.close();
 
   const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  assert.equal(db.pragma('user_version'), 2);
+  assert.equal(db.pragma('user_version'), 3);
   assert.deepEqual(
     db.prepare('SELECT id, kind, recorded_seq FROM verdicts ORDER BY recorded_seq').all(),
     [
@@ -84,22 +86,24 @@ test('verdicts are numbered in order, across reopening, under schema version 2',
   );
 });
 
-test('a ledger of an earlier build, keyed by the event id alone, opens and answers nothing from it', async (t) => {
-  const { file, open, dir } = setup(t);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  db.exec('CREATE TABLE verdicts (id TEXT PRIMARY KEY, kind TEXT NOT NULL, verdict TEXT NOT NULL, recorded_seq INTEGER NOT NULL)');
-  db.exec('CREATE INDEX verdicts_recorded_seq ON verdicts (recorded_seq)');
-  db.prepare('INSERT INTO verdicts (id, kind, verdict, recorded_seq) VALUES (?, ?, ?, 1)').run('e_1', 'stop', JSON.stringify(second));
-  db.pragma('user_version', 1);
-  db.close();
+for (const version of [0, 1]) {
+  test(`a ledger of an earlier build, keyed by the event id alone, at version ${String(version)}, opens and answers nothing from it`, async (t) => {
+    const { file, open, dir } = setup(t);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+    db.exec('CREATE TABLE verdicts (id TEXT PRIMARY KEY, kind TEXT NOT NULL, verdict TEXT NOT NULL, recorded_seq INTEGER NOT NULL)');
+    db.exec('CREATE INDEX verdicts_recorded_seq ON verdicts (recorded_seq)');
+    db.prepare('INSERT INTO verdicts (id, kind, verdict, recorded_seq) VALUES (?, ?, ?, 1)').run('e_1', 'stop', JSON.stringify(second));
+    db.pragma('user_version', version);
+    db.close();
 
-  const ledger = await open();
-  assert.equal(ledger.get(key('e_1')), undefined, 'nothing says which repository that verdict was for');
-  ledger.put(key('e_1'), first);
-  ledger.close();
-  assert.deepEqual((await open()).get(key('e_1')), first);
-});
+    const ledger = await open();
+    assert.equal(ledger.get(key('e_1')), undefined, 'nothing says which repository that verdict was for');
+    ledger.put(key('e_1'), first);
+    ledger.close();
+    assert.deepEqual((await open()).get(key('e_1')), first);
+  });
+}
 
 test('consulted marks are kept in memory only', async (t) => {
   const { open } = setup(t);
@@ -119,9 +123,14 @@ test('a ledger written by a newer Atlas is refused, not changed', async (t) => {
   const { open, file, dir } = setup(t);
   (await open()).close();
   const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  db.pragma('user_version', 3);
+  db.pragma('user_version', 4);
+  const layout = db.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all();
   db.close();
   await assert.rejects(openLedger({ file, clock: new FakeClock() }), /newer/);
+
+  const after = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+  assert.equal(after.pragma('user_version'), 4);
+  assert.deepEqual(after.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all(), layout);
 });
 
 test('closing twice does nothing the second time', async (t) => {
@@ -130,4 +139,191 @@ test('closing twice does nothing the second time', async (t) => {
   assert.doesNotThrow(() => {
     ledger.close();
   });
+});
+
+/** The statements the version before made its file with, kept literal: the upgrade must read what is on disk now. */
+const VERSION_2 = [
+  `CREATE TABLE verdicts (repository TEXT NOT NULL, session_id TEXT NOT NULL, agent_id TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
+    verdict TEXT NOT NULL, recorded_seq INTEGER NOT NULL, PRIMARY KEY (repository, session_id, agent_id, kind, id))`,
+  'CREATE INDEX verdicts_recorded_seq ON verdicts (recorded_seq)',
+];
+
+/** A version 2 file with two verdicts, one of the session's own agent and one of a subagent. `db` is still open. */
+async function version2(t: TestContext) {
+  const world = setup(t);
+  fs.mkdirSync(path.dirname(world.file), { recursive: true });
+  const db = world.dir.adopt(await openDatabase(world.file, { timeoutMs: 1000 }));
+  for (const statement of VERSION_2) db.exec(statement);
+  const insert = db.prepare(
+    'INSERT INTO verdicts (repository, session_id, agent_id, kind, id, verdict, recorded_seq) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  );
+  insert.run('/repo', 's1', '', 'stop', 'e_1', JSON.stringify(first), 1);
+  insert.run('/repo', 's1', 'a1', 'decision', 'e_2', JSON.stringify(second), 2);
+  db.pragma('user_version', 2);
+  return { ...world, db };
+}
+
+const subagents = key('e_2', { agentId: 'a1', kind: 'decision' });
+
+test('a version 2 ledger keeps its verdicts', async (t) => {
+  const { db, open, dir, file } = await version2(t);
+  db.close();
+  const ledger = await open();
+  assert.deepEqual([ledger.get(key('e_1')), ledger.get(subagents)], [first, second]);
+  ledger.put(key('e_1'), second);
+  assert.deepEqual(ledger.get(key('e_1')), first, 'a replayed event keeps its first answer');
+  ledger.put(key('e_3'), second);
+  ledger.close();
+
+  const after = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+  assert.equal(after.pragma('user_version'), 3);
+  assert.deepEqual(after.prepare('SELECT id, recorded_seq FROM verdicts ORDER BY recorded_seq').all(), [
+    { id: 'e_1', recorded_seq: 1 },
+    { id: 'e_2', recorded_seq: 2 },
+    { id: 'e_3', recorded_seq: 3 },
+  ]);
+});
+
+/** Opens the ledger in a thread of its own, so two opens can wait for one write lock at the same time. */
+const OPENER = `
+const { parentPort, workerData } = require('node:worker_threads');
+(async () => {
+  const { openLedger } = await import(workerData.module);
+  parentPort.postMessage('ready');
+  try {
+    const ledger = await openLedger({ file: workerData.file, clock: { now: () => 0 } });
+    const kept = ledger.get(workerData.key);
+    ledger.close();
+    parentPort.postMessage({ kept });
+  } catch (error) {
+    parentPort.postMessage({ failed: String(error) });
+  }
+})();
+`;
+
+function opener(t: TestContext, file: string) {
+  const worker = new Worker(OPENER, {
+    eval: true,
+    workerData: { module: new URL('./ledger.ts', import.meta.url).href, file, key: key('e_1') },
+  });
+  t.after(async () => {
+    await worker.terminate();
+  });
+  let ready: () => void = () => {};
+  let done: (result: unknown) => void = () => {};
+  const isReady = new Promise<void>((resolve, reject) => {
+    ready = resolve;
+    worker.once('error', reject);
+  });
+  const result = new Promise<unknown>((resolve, reject) => {
+    done = resolve;
+    worker.once('error', reject);
+  });
+  worker.on('message', (message: unknown) => {
+    if (message === 'ready') ready();
+    else done(message);
+  });
+  return { isReady, result };
+}
+
+test('a version 2 ledger opened by two at once is upgraded once', async (t) => {
+  const { db, file } = await version2(t);
+  // Both read version 2 and then wait here, so the one that goes second must read the version again.
+  db.exec('BEGIN IMMEDIATE');
+  const two = [opener(t, file), opener(t, file)];
+  await Promise.all(two.map(({ isReady }) => isReady));
+  await sleep(500);
+  db.exec('COMMIT');
+
+  assert.deepEqual(await Promise.all(two.map(({ result }) => result)), [{ kept: first }, { kept: first }]);
+  assert.equal(db.pragma('user_version'), 3);
+});
+
+test('an upgrade that fails leaves the version 2 ledger as it was', async (t) => {
+  const { db, file } = await version2(t);
+  // Stands in for any failure part of the way through: one of the new tables cannot be made.
+  db.exec('CREATE TABLE notices (unrelated TEXT)');
+  await assert.rejects(openLedger({ file, clock: new FakeClock() }), /notices/);
+  assert.equal(db.pragma('user_version'), 2);
+  assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all(), [
+    { name: 'notices' },
+    { name: 'verdicts' },
+  ]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS kept FROM verdicts').get()?.kept, 2);
+});
+
+const RULE = 'atlas/experimental-api';
+const redirect = (target: string, rule = RULE) => ({ rule, target });
+
+test('a redirect counts for its target and for its rule', async (t) => {
+  const ledger = await setup(t).open();
+  const counts = (target: string, rule = RULE) => ledger.repeats('/repo', 's1', rule, target);
+  assert.deepEqual(counts('src/a.ts'), { target: 0, rule: 0 });
+
+  ledger.settle(key('e_1'), first, [redirect('src/a.ts')]);
+  assert.deepEqual(ledger.get(key('e_1')), first);
+  assert.deepEqual(counts('src/a.ts'), { target: 1, rule: 1 });
+
+  ledger.settle(key('e_2'), first, [redirect('src/b.ts')]);
+  assert.deepEqual(counts('src/b.ts'), { target: 1, rule: 2 });
+
+  ledger.settle(key('e_3'), first, [redirect('src/a.ts'), redirect('src/a.ts', 'atlas/deprecated-api')]);
+  assert.deepEqual(counts('src/a.ts'), { target: 2, rule: 3 });
+  assert.deepEqual(counts('src/a.ts', 'atlas/deprecated-api'), { target: 1, rule: 1 });
+});
+
+test('one event counts a rule and target once, however many breaks name them', async (t) => {
+  const ledger = await setup(t).open();
+  ledger.settle(key('e_1'), first, [redirect('src/a.ts'), redirect('src/a.ts')]);
+  assert.deepEqual(ledger.repeats('/repo', 's1', RULE, 'src/a.ts'), { target: 1, rule: 1 });
+});
+
+test('repeats survive a reopen', async (t) => {
+  const { open } = setup(t);
+  const one = await open();
+  one.settle(key('e_1'), first, [redirect('src/a.ts')]);
+  one.settle(key('e_2'), first, [redirect('src/a.ts'), redirect('src/b.ts')]);
+  const before = one.repeats('/repo', 's1', RULE, 'src/a.ts');
+  one.close();
+  const two = await open();
+  assert.deepEqual(before, { target: 2, rule: 3 });
+  assert.deepEqual(two.repeats('/repo', 's1', RULE, 'src/a.ts'), before);
+});
+
+test('a replayed event is not counted', async (t) => {
+  const { open } = setup(t);
+  const one = await open();
+  one.settle(key('e_1'), first, [redirect('src/a.ts')]);
+  one.settle(key('e_1'), second, [redirect('src/a.ts'), redirect('src/b.ts')]);
+  one.put(key('e_2'), first);
+  one.settle(key('e_2'), second, [redirect('src/a.ts')]);
+  one.close();
+  const two = await open();
+  two.settle(key('e_1'), second, [redirect('src/a.ts')]);
+  assert.deepEqual([two.get(key('e_1')), two.get(key('e_2'))], [first, first]);
+  assert.deepEqual(two.repeats('/repo', 's1', RULE, 'src/a.ts'), { target: 1, rule: 1 });
+});
+
+test('a subagent adds to its session count; another session or repository does not', async (t) => {
+  const ledger = await setup(t).open();
+  ledger.settle(key('e_1'), first, [redirect('src/a.ts')]);
+  ledger.settle(key('e_1', { agentId: 'a1' }), first, [redirect('src/a.ts')]);
+  ledger.settle(key('e_1', { sessionId: 's2' }), first, [redirect('src/a.ts')]);
+  ledger.settle(key('e_1', { repository: '/other' }), first, [redirect('src/a.ts')]);
+  assert.deepEqual(ledger.repeats('/repo', 's1', RULE, 'src/a.ts'), { target: 2, rule: 2 });
+  assert.deepEqual(ledger.repeats('/repo', 's2', RULE, 'src/a.ts'), { target: 1, rule: 1 });
+  assert.deepEqual(ledger.repeats('/other', 's1', RULE, 'src/a.ts'), { target: 1, rule: 1 });
+});
+
+test('a verdict and its counts are written together', async (t) => {
+  const { open, file, dir } = setup(t);
+  const ledger = await open();
+  const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+  db.exec("CREATE TRIGGER cut BEFORE INSERT ON redirects WHEN NEW.target = 'src/b.ts' BEGIN SELECT RAISE(ABORT, 'cut'); END");
+
+  assert.throws(() => {
+    ledger.settle(key('e_1'), first, [redirect('src/a.ts'), redirect('src/b.ts')]);
+  }, /cut/);
+  assert.equal(ledger.get(key('e_1')), undefined);
+  assert.deepEqual(ledger.repeats('/repo', 's1', RULE, 'src/a.ts'), { target: 0, rule: 0 });
 });
