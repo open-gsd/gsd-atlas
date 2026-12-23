@@ -193,6 +193,18 @@ gsd-atlas ask <how|impact|history|check|plan|review> [--question <text>] [--symb
 - Result schema: `gsd-atlas.answer/1`. The arguments and the fields of `data` are in [the MCP reference](mcp.md#the-intent-tools).
 - Errors: `not_indexed`, `not_a_repo`, `unknown_worktree`, `bad_cursor`, `ledger_unavailable`, `host_unreachable`.
 
+### gsd-atlas tell
+
+```
+gsd-atlas tell --event <file | ->
+```
+
+- Tells the Guide one event and prints the envelope of the `atlas_tell` MCP tool.
+- Options: `--event`, required: a file that holds the event as JSON, or `-` to read it from standard input. A relative path is read from the working directory.
+- The event's fields are in [the MCP reference](mcp.md#atlas_tell). No more than 1 MiB is read. An unreadable file, text that is not JSON or a value that is not an event is a usage error (exit 1).
+- Result schema: `gsd-atlas.verdict/1`.
+- Errors: `unknown_worktree`, `ledger_unavailable`, `host_unreachable`.
+
 ### gsd-atlas history
 
 ```

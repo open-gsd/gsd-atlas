@@ -32,6 +32,7 @@ export const FLAGS = {
   question: { type: 'string' },
   symbol: { type: 'string', multiple: true },
   cursor: { type: 'string' },
+  event: { type: 'string' },
   at: { type: 'string' },
   depth: { type: 'string' },
   full: { type: 'boolean' },
@@ -186,6 +187,13 @@ export const COMMANDS: readonly Command[] = [
     positional: 'intent',
     flags: [...SELECTION, 'question', 'symbol', 'path', 'budget', 'cursor'],
     usage: `gsd-atlas ask <${ASK_INTENTS.join('|')}> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--repo <dir>] [--cwd <dir>]   (ask the Guide: the atlas_<intent> tool)`,
+  },
+  {
+    name: 'tell',
+    kind: 'guide',
+    positional: 'none',
+    flags: ['event'],
+    usage: 'gsd-atlas tell --event <file | ->   (tell the Guide an event, as JSON from a file or standard input, and print its verdict: the atlas_tell tool)',
   },
   {
     name: 'build',
@@ -471,9 +479,19 @@ function validateGuide(input: Record<string, unknown>): InputResult {
   return checked.success ? { ok: true, input: { ...asked, intent } } : refuse(invalid(checked.error));
 }
 
+/** `tell`'s input, the event it read, checked against the schema the MCP server publishes for atlas_tell. */
+export function tellInput(event: unknown): InputResult {
+  const definition = GUIDE_TOOLS.find((tool) => tool.intent === 'tell');
+  if (definition === undefined) return refuse('tell has no tool definition');
+  const checked = definition.inputSchema.safeParse(event);
+  // The event is sent as it was read, not as the schema rebuilt it: an MCP call's arguments are not rewritten either.
+  return checked.success ? { ok: true, input: event as Record<string, unknown> } : refuse(invalid(checked.error));
+}
+
 /** The Request a command sends for `input`. A tool or Guide command uses the builder the MCP adapter uses. */
 export function requestFor(command: Command, input: Record<string, unknown>): Request {
   if (command.kind === 'tool' && command.tool !== undefined) return buildRequest(command.tool, input);
+  if (command.name === 'tell') return buildGuideRequest('atlas_tell', input);
   if (command.kind === 'guide') {
     const { intent, ...asked } = input;
     return buildGuideRequest(`atlas_${String(intent)}` as GuideToolName, asked);

@@ -21,6 +21,7 @@ export {
   DEFAULT_HOOK_PORT,
   HOOK_COMMAND_TIMEOUT_MS,
   HOOK_TOKEN_FILE,
+  MAX_BODY_BYTES,
   ensureTokens,
   hostPaths,
   rotateHookToken,
