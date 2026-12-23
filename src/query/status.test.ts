@@ -384,8 +384,17 @@ describe('status: the resident host part', () => {
     const guide = await guideOf(h, resident(h, { profile: 'changed', advising_only: false, difference }));
     assert.deepEqual(guide.difference, difference);
     assert.equal(guideLines(guide)[0], 'profile changed since a person confirmed it, and the confirmed one applies: node_floor >=20 -> >=22');
-    assert.match(guideLines({ ...guide, difference: [] })[0] ?? '', /an input file changed and no field did$/);
     assert.equal(guideLines({ ...guide, profile: 'confirmed', difference: [] })[0], 'profile confirmed');
+  });
+
+  it('shows a declared range that is the only difference, with both values', async (t) => {
+    const h = await world(t);
+    const difference = [{ field: 'typescript_declared', confirmed: '^6.0.3', proposed: '^7.0.0' }];
+    const guide = await guideOf(h, resident(h, { profile: 'changed', advising_only: false, difference }));
+    assert.equal(
+      guideLines(guide)[0],
+      'profile changed since a person confirmed it, and the confirmed one applies: typescript_declared ^6.0.3 -> ^7.0.0',
+    );
   });
 
   it('says when the hook port is in use', async (t) => {

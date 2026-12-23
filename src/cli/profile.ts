@@ -149,7 +149,7 @@ function statusLines({ status, reason }: Status): string[] {
   if (status === 'confirmed') return ['Status: confirmed'];
   if (status === 'changed') {
     return [
-      'Status: changed - a file the profile was read from has changed since a person confirmed it; the confirmed profile applies until a person confirms again',
+      'Status: changed - a value the profile was read from has changed since a person confirmed it; the confirmed profile applies until a person confirms again',
     ];
   }
   const why = reason === undefined || reason === 'no_concept' ? [] : [`  reason: ${oneLine(reason)}`];

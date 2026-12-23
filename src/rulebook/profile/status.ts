@@ -7,15 +7,15 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { ProjectFs } from '../../project-model/index.ts';
 import { isCurrentHumanVerification, parseConcept } from '../okf/frontmatter.ts';
-import { conceptPathIn, contentHash, PROFILE_CONCEPT_TYPE, profileOf, valuesOf } from './concept.ts';
-import type { AtlasProfile, ProfileEdits } from './concept.ts';
+import { conceptPathIn, contentHash, PROFILE_CONCEPT_TYPE, profileOf, sourceValues, valuesOf } from './concept.ts';
+import type { AtlasProfile, ProfileEdits, ProfileValueName } from './concept.ts';
 import { proposeProfile } from './propose.ts';
-import type { ProfileFieldName, ProfileProposal } from './types.ts';
+import type { ProfileProposal } from './types.ts';
 
 export type ProfileUnconfirmedReason = 'no_concept' | 'unreadable' | 'no_current_human_verification' | 'edited_after_confirmation';
 
 export interface ProfileDifference {
-  readonly field: ProfileFieldName;
+  readonly field: ProfileValueName;
   readonly confirmed: string | readonly string[] | null;
   readonly proposed: string | readonly string[] | null;
 }
@@ -32,7 +32,7 @@ export type ProfileReading =
       readonly advising_only: false;
       readonly reason: 'inputs_changed';
       readonly profile: AtlasProfile;
-      /** Empty when an input file changed and no field did. */
+      /** What confirming again would change, values a person edited included. Never empty. */
       readonly difference: readonly ProfileDifference[];
     };
 
@@ -92,9 +92,22 @@ export function readConfirmed(frontmatter: Readonly<Record<string, unknown>>): C
 export function profileDifference(confirmed: AtlasProfile, proposal: ProfileProposal, edits: ProfileEdits = {}): readonly ProfileDifference[] {
   const before = valuesOf(confirmed);
   const after = valuesOf(profileOf(proposal, edits));
-  return (Object.keys(after) as ProfileFieldName[])
+  return (Object.keys(after) as ProfileValueName[])
     .filter((field) => !isDeepStrictEqual(before[field], after[field]))
     .map((field) => ({ field, confirmed: before[field], proposed: after[field] }));
+}
+
+/**
+ * Whether a value read from the files moved since the confirmation, to something other than what was confirmed (D-27).
+ * A value a person edited differs from its source from the start, so it counts only once that source moves.
+ */
+function movedFromConfirmed(confirmed: AtlasProfile, proposal: ProfileProposal): boolean {
+  const held = valuesOf(confirmed);
+  const then = sourceValues(confirmed.evidence);
+  const now = sourceValues(profileOf(proposal, {}).evidence);
+  return (Object.keys(now) as (keyof typeof now)[]).some(
+    (name) => !isDeepStrictEqual(then[name], now[name]) && !isDeepStrictEqual(held[name], now[name]),
+  );
 }
 
 const unconfirmed = (reason: ProfileUnconfirmedReason): ProfileReading => ({ status: 'unconfirmed', advising_only: true, reason });
@@ -109,6 +122,9 @@ export async function readProfileStatus(deps: { readonly fs: ProjectFs; readonly
   if (!confirmed.ok) return unconfirmed(confirmed.reason);
   const { profile } = confirmed;
   const proposal = await proposeProfile({ fs: deps.fs, root: deps.root });
-  if (proposal.inputs_sha256 === confirmed.inputsSha256) return { status: 'confirmed', advising_only: false, profile };
+  // Equal inputs mean that nothing moved. Unequal ones may still give the same values: an edit elsewhere in a file.
+  if (proposal.inputs_sha256 === confirmed.inputsSha256 || !movedFromConfirmed(profile, proposal)) {
+    return { status: 'confirmed', advising_only: false, profile };
+  }
   return { status: 'changed', advising_only: false, reason: 'inputs_changed', profile, difference: profileDifference(profile, proposal) };
 }
