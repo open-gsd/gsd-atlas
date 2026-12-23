@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
+import { HOOK_TOKEN_FILE, hostPaths } from '../host-client/index.ts';
 import type { Envelope, HostClient } from '../host-client/index.ts';
 import { makeTempDir, realPath } from '../test-kit/index.ts';
 import type { TempDir } from '../test-kit/index.ts';
+import { HOOK_PORT_RANGE, pickHookPort } from './init-port.ts';
+import type { ClaudeInstall } from './init.ts';
 import { runCli } from './index.ts';
 
 const NODE = '/opt/node/bin/node';
@@ -45,6 +49,8 @@ interface RunOptions {
   readonly afterTemp?: (file: string) => void | Promise<void>;
   /** TEST ONLY: replaces the final rename, so a test can script the error the operating system gives. */
   readonly renameFile?: (from: string, to: string) => Promise<void>;
+  /** What the bin supplies for installing Atlas into Claude Code. Absent: init changes only the MCP entries. */
+  readonly claude?: ClaudeInstall;
 }
 
 interface Rig {
@@ -125,6 +131,7 @@ function makeRig(): Rig {
                 ...(options.beforeWrite === undefined ? {} : { beforeWrite: options.beforeWrite }),
                 ...(options.afterTemp === undefined ? {} : { afterTemp: options.afterTemp }),
                 ...(options.renameFile === undefined ? {} : { renameFile: options.renameFile }),
+                ...(options.claude === undefined ? {} : { claude: () => options.claude as ClaudeInstall }),
               },
             }),
       };
@@ -1480,5 +1487,224 @@ describe('gsd-atlas init host detection and the agent filter', () => {
     );
     assert.equal(fs.readFileSync(claude, 'utf8'), '{ not json');
     assert.deepEqual(JSON.parse(fs.readFileSync(cursor, 'utf8')).mcpServers['gsd-atlas'], CURSOR_ENTRY);
+  });
+});
+
+describe('gsd-atlas init --remove', () => {
+  it('writes the MCP entry and the skills where ~/.claude exists, and --remove takes out only what is Atlas\'s', async () => {
+    const rig = makeRig();
+    const file = seedClaude(rig);
+    fs.mkdirSync(path.join(rig.home, '.claude'));
+    const claude = claudeInstall(rig);
+    const installed = await rig.run(['init', '--agent', 'claude'], { claude });
+    assert.equal(installed.code, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers['gsd-atlas'], CLAUDE_ENTRY);
+    assert.deepEqual(fs.readdirSync(path.join(rig.home, '.claude', 'skills')).sort(), ['gsd-atlas', 'gsd-atlas-module-author']);
+
+    const removed = await rig.run(['init', '--agent', 'claude', '--remove'], { claude });
+
+    assert.equal(removed.code, 0);
+    assert.deepEqual(removed.envelope().data.hosts.map((host) => host.action), ['removed']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), ORIGINAL_CONFIG);
+    assert.deepEqual(fs.readdirSync(path.join(rig.home, '.claude', 'skills')), []);
+  });
+
+  it('takes the Atlas entry out of the Cursor and Codex files and keeps everything else', async () => {
+    const rig = makeRig();
+    const cursor = seed(rig, '.cursor/mcp.json', '{\n  "mcpServers": {\n    "other": {\n      "command": "o"\n    }\n  }\n}\n');
+    const toml = 'model = "o3"\n\n[mcp_servers.other]\ncommand = "o"\n';
+    const codex = seed(rig, '.codex/config.toml', toml);
+    const cursorBytes = fs.readFileSync(cursor);
+    await rig.run(['init']);
+
+    const removed = await rig.run(['init', '--remove']);
+
+    assert.equal(removed.code, 0);
+    assert.deepEqual(removed.envelope().data.hosts.map((host) => [host.agent, host.action]), [['claude', 'skipped'], ['cursor', 'removed'], ['codex', 'removed']]);
+    assert.deepEqual(fs.readFileSync(cursor), cursorBytes);
+    assert.equal(fs.readFileSync(codex, 'utf8'), toml);
+  });
+
+  it('removes our Codex table with its sub-tables and leaves the table that follows, comments included', async () => {
+    const rig = makeRig();
+    const codex = seed(
+      rig,
+      '.codex/config.toml',
+      '[mcp_servers.gsd-atlas]\ncommand = "n"\nargs = ["e"]\n\n[mcp_servers.gsd-atlas.env]\nA = "1"\n\n# about theirs\n[mcp_servers.other]\ncommand = "o"\n',
+    );
+
+    const removed = await rig.run(['init', '--agent', 'codex', '--remove']);
+
+    assert.equal(removed.code, 0);
+    assert.equal(fs.readFileSync(codex, 'utf8'), '# about theirs\n[mcp_servers.other]\ncommand = "o"\n');
+  });
+
+  it('changes nothing where Atlas was never registered, and refuses a file that does not parse', async () => {
+    const rig = makeRig();
+    const file = seedClaude(rig);
+    const original = fs.readFileSync(file);
+
+    const nothing = await rig.run(['init', '--remove']);
+
+    assert.equal(nothing.code, 0);
+    assert.deepEqual(nothing.envelope().data.hosts.map((host) => host.action), ['unchanged', 'skipped', 'skipped']);
+    assert.deepEqual(fs.readFileSync(file), original);
+
+    fs.writeFileSync(file, '{ not json');
+    const refused = await rig.run(['init', '--agent', 'claude', '--remove']);
+    assert.equal(refused.code, 2);
+    assert.equal(fs.readFileSync(file, 'utf8'), '{ not json');
+  });
+});
+
+/** What the bin supplies for Claude Code, with everything it writes to beside the rig's home. */
+function claudeInstall(rig: Rig, overrides: Partial<ClaudeInstall> = {}): ClaudeInstall {
+  const base = path.dirname(rig.home);
+  return {
+    skillsDir: path.resolve(import.meta.dirname, '..', '..', 'skills'),
+    cliEntry: '/opt/gsd-atlas/dist/bin/gsd-atlas.js',
+    userDir: path.join(base, 'user'),
+    hostPaths: hostPaths({ cacheRoot: path.join(base, 'cache'), majorVersion: 0, platform: process.platform, tmpDir: '/tmp' }),
+    pickPort: async () => 21000,
+    ...overrides,
+  };
+}
+
+describe('gsd-atlas init and the hook port', { skip: process.platform === 'win32' }, () => {
+  const ARGS = ['init', '--agent', 'claude'];
+  const PERMISSIONS = { allow: [] };
+
+  function setup(overrides: Partial<ClaudeInstall> = {}): { rig: Rig; claude: ClaudeInstall; config: string; settings: string } {
+    const rig = makeRig();
+    fs.mkdirSync(path.join(rig.home, '.claude'));
+    const claude = claudeInstall(rig, overrides);
+    return { rig, claude, config: path.join(claude.userDir, 'config.json'), settings: path.join(rig.home, '.claude', 'settings.json') };
+  }
+
+  const savedPort = (config: string): unknown => (JSON.parse(fs.readFileSync(config, 'utf8')) as { host?: { hookPort?: unknown } }).host?.hookPort;
+  const urlOf = (settings: string): string | undefined =>
+    (JSON.parse(fs.readFileSync(settings, 'utf8')) as { hooks?: { PreToolUse?: Array<{ hooks: Array<{ url?: string }> }> } }).hooks?.PreToolUse?.[0]?.hooks[0]?.url;
+  const url = (port: number): string => `http://127.0.0.1:${String(port)}/hooks/claude-code/pre-tool-use`;
+  const writeConfig = (claude: ClaudeInstall, value: unknown): void => {
+    fs.mkdirSync(claude.userDir, { recursive: true });
+    fs.writeFileSync(path.join(claude.userDir, 'config.json'), JSON.stringify(value));
+  };
+  const noPick = async (): Promise<number> => assert.fail('the saved or given port is used');
+
+  /** A port something listens on, and one nothing does. */
+  async function ports(): Promise<{ taken: number; free: number; close(): Promise<void> }> {
+    const listen = async (): Promise<net.Server> => {
+      const server = net.createServer();
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      return server;
+    };
+    const close = (server: net.Server): Promise<void> => new Promise((resolve) => server.close(() => resolve()));
+    const taken = await listen();
+    const other = await listen();
+    const free = (other.address() as net.AddressInfo).port;
+    await close(other);
+    return { taken: (taken.address() as net.AddressInfo).port, free, close: () => close(taken) };
+  }
+
+  it('hook port has one source', async () => {
+    // No configuration: the saved port is the one the picker chose, and the URL carries it.
+    const fresh = setup();
+    await fresh.rig.run(ARGS, { claude: fresh.claude });
+    assert.equal(savedPort(fresh.config), 21000);
+    assert.equal(urlOf(fresh.settings), url(21000));
+
+    // A configured port is used, and the rest of the file stays.
+    const set = setup({ pickPort: noPick });
+    writeConfig(set.claude, { permissions: PERMISSIONS, host: { hookPort: 47001 } });
+    await set.rig.run(ARGS, { claude: set.claude });
+    assert.equal(savedPort(set.config), 47001);
+    assert.equal(urlOf(set.settings), url(47001));
+    assert.deepEqual((JSON.parse(fs.readFileSync(set.config, 'utf8')) as { permissions: unknown }).permissions, PERMISSIONS);
+
+    // --hook-port changes both.
+    const moved = await set.rig.run([...ARGS, '--hook-port', '47002'], { claude: set.claude });
+    assert.equal(moved.code, 0);
+    assert.equal(savedPort(set.config), 47002);
+    assert.equal(urlOf(set.settings), url(47002));
+
+    // --remove takes both out.
+    await set.rig.run([...ARGS, '--remove'], { claude: set.claude });
+    assert.equal(savedPort(set.config), undefined);
+    assert.equal(urlOf(set.settings), undefined);
+    assert.deepEqual((JSON.parse(fs.readFileSync(set.config, 'utf8')) as { permissions: unknown }).permissions, PERMISSIONS);
+  });
+
+  it('a second run keeps the saved port and changes nothing', async () => {
+    const first = setup();
+    await first.rig.run(ARGS, { claude: first.claude });
+    const before = [fs.readFileSync(first.config), fs.readFileSync(first.settings)];
+
+    const again = await first.rig.run(ARGS, { claude: { ...first.claude, pickPort: noPick } });
+
+    assert.equal(again.code, 0);
+    assert.deepEqual([fs.readFileSync(first.config), fs.readFileSync(first.settings)], before);
+  });
+
+  it('passes over a taken port', async () => {
+    const found = await ports();
+    try {
+      const drawn = [found.taken, found.free];
+      const at = setup({ pickPort: () => pickHookPort({ draw: () => drawn.shift() as number }) });
+      await at.rig.run(ARGS, { claude: at.claude });
+      assert.equal(savedPort(at.config), found.free);
+      assert.equal(urlOf(at.settings), url(found.free));
+    } finally {
+      await found.close();
+    }
+  });
+
+  it('refuses, writing nothing, when no port is free', async () => {
+    const found = await ports();
+    try {
+      let tries = 0;
+      const at = setup({ pickPort: () => pickHookPort({ draw: () => ((tries += 1), found.taken) }) });
+      const file = seedClaude(at.rig);
+      const original = fs.readFileSync(file);
+
+      const done = await at.rig.run(ARGS, { claude: at.claude });
+
+      assert.equal(done.code, 2);
+      assert.match(done.stderr.join(''), /no_free_hook_port/);
+      assert.ok(tries > 1 && tries <= 100, `the tries are bounded: ${String(tries)}`);
+      assert.deepEqual(fs.readFileSync(file), original);
+      assert.ok(!fs.existsSync(at.settings));
+      assert.ok(!fs.existsSync(at.claude.userDir));
+      assert.ok(!fs.existsSync(path.join(at.claude.hostPaths.dir, HOOK_TOKEN_FILE)));
+      assert.ok(!fs.existsSync(path.join(at.rig.home, '.claude', 'skills')));
+    } finally {
+      await found.close();
+    }
+  });
+
+  it('draws from a range below the ports outgoing connections use', async () => {
+    assert.ok(HOOK_PORT_RANGE.from >= 1024 && HOOK_PORT_RANGE.below <= 32_768);
+    const seen = new Set<number>();
+    for (let n = 0; n < 200; n += 1) {
+      const port = (await pickHookPort({ isFree: async () => true })) as number;
+      assert.ok(port >= HOOK_PORT_RANGE.from && port < HOOK_PORT_RANGE.below, String(port));
+      seen.add(port);
+    }
+    assert.ok(seen.size > 100, 'the port is random');
+  });
+
+  it('rejects a port that the configuration cannot hold, and --remove with an install flag', async () => {
+    const at = setup();
+    for (const args of [['--hook-port', '80'], ['--hook-port', '70000'], ['--hook-port', 'abc'], ['--hook-port', '21000.5'], ['--remove', '--hook-port', '21000'], ['--remove', '--rotate-hook-token']]) {
+      const done = await at.rig.run([...ARGS, ...args], { claude: at.claude });
+      assert.equal(done.code, 1, args.join(' '));
+      assert.deepEqual(done.stdout, [], args.join(' '));
+    }
+    for (const flags of [['--hook-port', '21000'], ['--rotate-hook-token']]) {
+      const done = await at.rig.run(['init', '--agent', 'cursor', ...flags], { claude: at.claude });
+      assert.equal(done.code, 1, flags.join(' '));
+      assert.match(done.stderr.join(''), /apply only to --agent claude/);
+    }
+    assert.ok(!fs.existsSync(at.settings));
+    assert.ok(!fs.existsSync(at.claude.userDir));
   });
 });

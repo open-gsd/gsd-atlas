@@ -82,6 +82,9 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | `--since` | count and unit | `status` | Pattern `[1-9][0-9]{0,3}` followed by `m`, `h` or `d` (for example `30m`, `12h`, `7d`). Default `7d`. |
 | `--agent` | `claude`, `cursor` or `codex` | `init` | Repeatable. Default: all three. |
 | `--dry-run` | none | `init` | Report what would happen and write nothing. |
+| `--remove` | none | `init` | Take out what `init` put there, and nothing else. |
+| `--hook-port` | port from 1024 to 65535 | `init` | Save this port for Claude Code's hooks. Default: the saved `host.hookPort`, else a free port chosen at random. |
+| `--rotate-hook-token` | none | `init` | Replace the token Claude Code's hooks send. |
 
 ### Reports and approvals
 
@@ -298,13 +301,13 @@ gsd-atlas rate up|meh|down [--session | --feature <name> | --last] [--repo <dir>
 ### gsd-atlas init
 
 ```
-gsd-atlas init [--agent claude|cursor|codex] [--dry-run]
+gsd-atlas init [--agent claude|cursor|codex] [--dry-run] [--remove] [--hook-port <n>] [--rotate-hook-token]
 ```
 
-- Options: `--agent`, `--dry-run`. Takes no arguments.
-- Result schema: `gsd-atlas.init/1`. `data`: `dryRun` and `hosts[]`, one per selected agent, each with `agent`, `file`, `action` and, when there is one, `reason`.
-- Per-host actions: `created`, `updated`, `unchanged`, `skipped`, `refused`.
-- It edits user-scope files under the home directory and starts no program. The command it registers is the absolute path of the Node executable with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. `init` writes the three host files in the table below and nothing else; it copies no skills.
+- Options: `--agent`, `--dry-run`, `--remove`, `--hook-port`, `--rotate-hook-token`. Takes no arguments. `--remove` takes neither `--hook-port` nor `--rotate-hook-token`.
+- Result schema: `gsd-atlas.init/1`. `data`: `dryRun`, `hosts[]` and `files[]`. `hosts[]` has one entry per selected agent for its MCP entry, each with `agent`, `file`, `action` and, when there is one, `reason`. `files[]` has one entry for each other file of Claude Code that `init` handles, with `agent`, `file`, `action`, `change` (what the action does) and, when there is one, `reason`.
+- Actions: `created`, `updated`, `unchanged`, `removed`, `skipped`, `refused`.
+- It edits user-scope files under the home directory and starts no program. The command it registers is the absolute path of the Node executable with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. The three host files in the table below hold the MCP entry. Claude Code also gets [hooks](#hooks-for-claude-code) and [skills](#skills-for-claude-code).
 - The first time it changes an existing file it saves the original beside it as `<file>.gsd-atlas-backup`. A write replaces the file atomically and keeps its byte-order mark, line endings and permission bits.
 
 | Agent | File | Detected when | `init` creates the file | Entry |
@@ -313,7 +316,7 @@ gsd-atlas init [--agent claude|cursor|codex] [--dry-run]
 | `cursor` | `~/.cursor/mcp.json` | the file or the `~/.cursor` folder exists | yes | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
 | `codex` | `~/.codex/config.toml` | the file or the `~/.codex` folder exists | yes | table `[mcp_servers.gsd-atlas]` with `command` and `args` |
 
-Skipped reasons: `not_detected` (neither the file nor the folder exists); `config_not_found` (only the folder exists and the host creates its own file; a manual command is printed on stderr).
+Skipped reasons: `not_detected` (neither the file nor the folder exists); `config_not_found` (only the folder exists and the host creates its own file; a manual command is printed on stderr); `not_registered` (with `--remove`, there is no file to take the entry out of).
 
 Refusal reasons (action `refused`, diagnostic `config_refused`, exit 2, file left untouched):
 
@@ -327,11 +330,45 @@ Refusal reasons (action `refused`, diagnostic `config_refused`, exit 2, file lef
 
 `launch_command_invalid` (exit 2, no hosts listed) is reported when the Node executable or the server entry is not an absolute path.
 
+#### Hooks for Claude Code
+
+Where the `~/.claude` folder exists and `claude` is selected, `init` adds three entries to `~/.claude/settings.json` and keeps every other entry, including other tools' hooks:
+
+| Event | Matcher | Type | What it calls | Timeout |
+| --- | --- | --- | --- | --- |
+| `PreToolUse` | `Write\|Edit\|MultiEdit` | `http` | `http://127.0.0.1:<port>/hooks/claude-code/pre-tool-use` on the resident host | 2 s |
+| `SessionStart` | none | `command` | `gsd-atlas hook session-start`, by absolute path | 5 s |
+| `PreCompact` | none | `command` | `gsd-atlas hook pre-compact`, by absolute path | 5 s |
+
+No entry sets `onFailure`, so a hook that fails or gets no answer does not stop an edit. A second run changes nothing. Run `init` again after moving Node or gsd-atlas.
+
+- **Token.** The `PreToolUse` entry holds a token that reaches only the hook route: it gives no access to the index or to commands. Because the token is written into `settings.json`, `init` takes the group's and other users' permissions off that file and keeps no backup of a copy that holds Atlas's hooks. Do not publish or sync the file without removing the token. `--rotate-hook-token` replaces it; a running host accepts the new one and refuses the old one at once.
+- **Port.** Each user gets a port of their own, saved as `host.hookPort` in the [configuration file](#environment-and-user-configuration). A new port is chosen at random from 20000 to 32767. A random port is harder to guess, not secret: while the host runs, another account on the same computer can find the port, and once the host stops it can listen there, receive the token and the proposed edits, and answer as Atlas.
+- **A changed port.** The host reads the port when it starts, so `init` asks a running host to stop after it changes the port. `init` starts no host for this. Until a session starts, a compaction or a `gsd-atlas` command starts one again, edits are not checked.
+- **Same environment.** The terminal that runs `init` and Claude Code must agree on `GSD_ATLAS_USER_DIR` and `XDG_CACHE_HOME`, or the hooks find another configuration or another token.
+- **Windows is not supported.** The resident host has no transport on Windows yet, so `init` there installs the skills and no hooks, and reports `settings.json` as `skipped` with `unsupported_platform`.
+
+`init` checks these files before it writes anything of Claude Code. When one is refused, nothing of Claude Code is changed, its host entry reports `skipped` with `another_claude_file_refused`, and the run exits 2:
+
+- `settings.json` that is not valid JSON, or whose `hooks` or one of its three events has another shape;
+- `settings_in_repository`: a symbolic link leads `settings.json` into a git repository, where the token could be committed;
+- a `config.json` that Atlas cannot read, or a `GSD_ATLAS_USER_DIR` that is not an absolute path;
+- `no_free_hook_port`: no free port was found; give one with `--hook-port`;
+- `hook.token` in the host folder that does not hold a token.
+
+#### Skills for Claude Code
+
+Where the `~/.claude` folder exists and `claude` is selected, `init` copies the package's two skills to `~/.claude/skills/gsd-atlas/` and `~/.claude/skills/gsd-atlas-module-author/`. It replaces only those two folders, and leaves one that is a symbolic link as it is. A refusal of `~/.claude.json` stops the skills and the hooks too.
+
+#### Removing
+
+`init --remove` takes the `gsd-atlas` entry out of each selected host's file (in a Codex file, the table and its sub-tables), takes Atlas's three hook entries out of `~/.claude/settings.json`, deletes the two skill folders and takes `host.hookPort` out of the configuration file, so a later install chooses a new port. A running host is asked to stop. Every other entry stays. It can be combined with `--agent` and `--dry-run`.
+
 After a registration that is not a dry run and has no refusal, `init` prints `gsd-atlas: to index <repo>, run `gsd-atlas build` inside it` on stderr when a git repository is found above the working directory and has no index.
 
 ### gsd-atlas hook
 
-The command an agent's hook runs, not one to type. `hook session-start` answers Claude Code's SessionStart hook and `hook pre-compact` its PreCompact hook. Neither takes an option. `init` does not register them yet.
+The command an agent's hook runs, not one to type. `hook session-start` answers Claude Code's SessionStart hook and `hook pre-compact` its PreCompact hook. Neither takes an option. [`init`](#hooks-for-claude-code) registers them.
 
 - It reads the hook payload as JSON on standard input, starts the resident host when none serves, and waits at most 3 seconds.
 - `session-start` prints one JSON object whose `hookSpecificOutput.additionalContext` holds the profile status, the open findings and checklist items and the intent tool names. `pre-compact` prints the same context as plain text.
@@ -611,6 +648,7 @@ The configuration file is `<user-dir>/config.json`, read only from there and nev
 | `indexer.maxWaitMs` | positive whole number | Longest a changed path waits before indexing; not below `debounceMs`. Default 500. |
 | `gc.graceMs` | whole number, 0 or more | How long a retired file version is kept when git does not have its blob. Default 24 hours. |
 | `permissions.allow` | array of `{ repo, executable, argsPrefix?, sha256? }` | Commands the command runner may start beyond its built-in read-only git rule. `repo` is an absolute path. `sha256` binds the entry to one exact command (executable, arguments and working directory); `gsd-atlas allow` writes entries of the form `{ repo, executable, sha256 }`. |
+| `host.hookPort` | whole number from 1024 to 65535 | The port the resident host serves agent hooks on, read when it starts. `gsd-atlas init` writes it; without it the host listens on 46375. |
 | `providers.disabled` | array of strings | Ids of built-in providers to turn off. `typescript` turns off the compiler (precise) tier. An id nobody knows is accepted and has no effect. |
 
 A file that is larger than the cap, cannot be read, is not valid JSON or has a wrong key or value is ignored whole. Stderr then carries `gsd-atlas: warning user_config_ignored: The user configuration file was ignored: <reason>. Defaults are in effect.`

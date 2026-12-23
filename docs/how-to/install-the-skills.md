@@ -1,6 +1,6 @@
 # How to install the gsd-atlas skills
 
-This guide gives your agent the Agent Skills that ship with gsd-atlas. It assumes a clone of gsd-atlas or an installed package, and Claude Code. `gsd-atlas init` registers the MCP server and copies no skills, so installing a skill is a step of its own.
+This guide gives your agent the Agent Skills that ship with gsd-atlas. It assumes a clone of gsd-atlas or an installed package, and Claude Code. `gsd-atlas init` copies both skills for Claude Code where the `~/.claude` folder exists, so the steps below are for installing one by hand, for example into one project.
 
 The skills in the package:
 

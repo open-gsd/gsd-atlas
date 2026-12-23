@@ -122,6 +122,21 @@ function envelopeOf(reply: Reply): Envelope {
   return errorEnvelope(code, message);
 }
 
+/**
+ * Have the resident host, if one is serving, finish its requests and exit. Nothing is started. `init` uses it after it
+ * changed a setting a running host reads only when it starts.
+ */
+export async function drainResidentHost(paths: HostPaths): Promise<'not_running' | 'draining' | 'failed'> {
+  if ((await sayHello(paths)) === undefined) return 'not_running';
+  try {
+    const reply = await post(paths, '/v1/drain', { 'x-atlas-origin': 'cli' }, '');
+    // 503: it is already stopping.
+    return reply.status === 200 || reply.status === 503 ? 'draining' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
 export function createSocketHostClient(options: SocketHostClientOptions): HostClient {
   const { paths, build, cwd } = options;
   const clock = options.clock ?? systemClock;

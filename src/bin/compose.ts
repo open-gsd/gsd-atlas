@@ -93,15 +93,23 @@ export interface Composed {
 }
 
 /**
- * Repo root and npm root are the working directory; the user dir is `GSD_ATLAS_USER_DIR` or
- * `<home>/.config/gsd-atlas`; the built-in dir is `<package root>/modules` when it exists.
+ * The Atlas user directory as configured: `GSD_ATLAS_USER_DIR` as it was given, else `<home>/.config/gsd-atlas`. The
+ * host resolves it; `init` refuses a relative one, so that it never writes under the working directory.
+ */
+export function userDirOf(env: Readonly<Record<string, string | undefined>>, home: string): string {
+  const fromEnv = env['GSD_ATLAS_USER_DIR'];
+  return fromEnv !== undefined && fromEnv !== '' ? fromEnv : path.join(home, '.config', 'gsd-atlas');
+}
+
+/**
+ * Repo root and npm root are the working directory; the user dir is that of {@link userDirOf};
+ * the built-in dir is `<package root>/modules` when it exists.
  */
 function defaultRoots(options: ComposeOptions, home: string): Roots {
-  const fromEnv = options.env['GSD_ATLAS_USER_DIR'];
   const builtin = path.join(PACKAGE_ROOT, 'modules');
   return {
     repoRoot: options.cwd,
-    userDir: fromEnv !== undefined && fromEnv !== '' ? path.resolve(fromEnv) : path.join(home, '.config', 'gsd-atlas'),
+    userDir: path.resolve(userDirOf(options.env, home)),
     builtinDir: existsSync(builtin) ? builtin : null,
     npmRoots: [options.cwd],
   };

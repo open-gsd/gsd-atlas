@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { runCli } from '../cli/index.ts';
 import { runCliMain } from './cli-main.ts';
-import { composeCliClient, readVersion } from './compose.ts';
+import { PACKAGE_ROOT, composeCliClient, readVersion, residentHostPaths, userDirOf } from './compose.ts';
 import { installShutdownHandlers } from './shutdown.ts';
 
 const cwd = process.cwd();
@@ -69,6 +69,12 @@ process.exitCode = await runCliMain({
     platform: process.platform,
     env: process.env,
     mcp: { command: process.execPath, args: [mcpEntry] },
+    claude: () => ({
+      skillsDir: path.join(PACKAGE_ROOT, 'skills'),
+      cliEntry: binFile,
+      userDir: userDirOf(process.env, os.homedir()),
+      hostPaths: residentHostPaths(process.env, os.homedir()),
+    }),
   },
   installShutdown: (dispose) => {
     installShutdownHandlers({ process, dispose, exit: (code) => process.exit(code) });

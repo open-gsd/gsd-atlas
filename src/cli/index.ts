@@ -155,12 +155,39 @@ async function init(io: CliIo, values: FlagValues): Promise<number> {
     }
     wanted.add(agent);
   }
+  const remove = values.remove === true;
+  const rotateHookToken = values['rotate-hook-token'] === true;
+  const given = values['hook-port'];
+  let hookPort: number | undefined;
+  if (typeof given === 'string') {
+    hookPort = /^\d+$/.test(given) ? Number(given) : Number.NaN;
+    // The range the user configuration accepts.
+    if (!(hookPort >= 1024 && hookPort <= 65535)) {
+      return usageError(io, '--hook-port needs a port from 1024 to 65535');
+    }
+  }
+  if (remove && (hookPort !== undefined || rotateHookToken)) {
+    return usageError(io, '--remove takes neither --hook-port nor --rotate-hook-token');
+  }
+  // Both belong to Claude Code's hooks, so a selection without it would drop them without a word.
+  if ((hookPort !== undefined || rotateHookToken) && wanted.size > 0 && !wanted.has('claude')) {
+    return usageError(io, '--hook-port and --rotate-hook-token apply only to --agent claude');
+  }
   if (io.init === undefined) {
     io.stderr.write('gsd-atlas: error init_unavailable: init is not available in this build\n');
     return EXIT_FAILURE;
   }
   const environment: InitEnvironment = { ...io.init, indexState: io.init.indexState ?? ((cwd) => askIndexState(io.client, cwd)) };
-  const result = await runInit({ dryRun: values['dry-run'] === true, agents: wanted.size === 0 ? 'all' : [...wanted] }, environment);
+  const result = await runInit(
+    {
+      dryRun: values['dry-run'] === true,
+      agents: wanted.size === 0 ? 'all' : [...wanted],
+      remove,
+      rotateHookToken,
+      ...(hookPort === undefined ? {} : { hookPort }),
+    },
+    environment,
+  );
   io.stdout.write(`${JSON.stringify(result.envelope)}\n`);
   for (const line of result.stderrLines) {
     io.stderr.write(`${line}\n`);
@@ -250,7 +277,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   switch (command.kind) {
     case 'init':
       if (rest.length > 0) {
-        return usageError(io, 'init takes no arguments, only --agent and --dry-run');
+        return usageError(io, 'init takes no arguments, only --agent, --dry-run, --remove, --hook-port and --rotate-hook-token');
       }
       return init(io, values);
     case 'allow': {
