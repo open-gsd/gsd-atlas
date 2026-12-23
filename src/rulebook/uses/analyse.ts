@@ -19,6 +19,7 @@ import type { Capture, GrammarEngine, GrammarRunResult, LoadedGrammar } from '..
 import { readManifest, readModuleInputs } from '../../lang/index.ts';
 import { bindingsOf, innermost, intervalOf, nodeOf, position } from './bindings.ts';
 import type { Bindings, Interval } from './bindings.ts';
+import type { Guard } from './guards.ts';
 import { matchesOf, USE_QUERIES } from './queries.ts';
 import type { Match, UseQueries } from './queries.ts';
 
@@ -47,6 +48,8 @@ export interface ApiUse {
   readonly in_error: boolean;
   /** An `import` or `export … from` statement, resolved before any code runs. */
   readonly static_import: boolean;
+  /** What protects the use from a Node that lacks the API, or null. A guard excuses nothing but a missing API. */
+  readonly guard: Guard | null;
 }
 
 /** Why a text could not be read. Each is a reason the judge may give for an unchecked rule. */
@@ -320,7 +323,7 @@ function takenBy(syntax: Syntax, pattern: string, from: readonly string[]): { re
   return taken;
 }
 
-type Found = Omit<ApiUse, 'in_error' | 'static_import'> & { readonly static_import?: boolean };
+type Found = Omit<ApiUse, 'in_error' | 'static_import' | 'guard'> & { readonly static_import?: boolean };
 
 /** The uses of the `import` and `export … from` statements. What an import binds is told to `bindings`. */
 function statementUses(matches: readonly Match[], bindings: Bindings, isNodeModule: AnalyseInput['isNodeModule']): Found[] {
@@ -524,7 +527,7 @@ function usesOf(captures: readonly Capture[], environment: Environment): ApiUse[
   // Before the members: a global stands before the member that is taken of it.
   if (environment.isGlobal !== undefined) found.push(...globalUses(syntax, bindings, environment.isGlobal.bind(environment)));
   found.push(...expressionUses(syntax, bindings, environment));
-  return found.map((use): ApiUse => ({ static_import: false, ...use, in_error: syntax.broken(use.span) })).sort(byPlace);
+  return found.map((use): ApiUse => ({ static_import: false, ...use, in_error: syntax.broken(use.span), guard: null })).sort(byPlace);
 }
 
 export function createUseAnalyser(options: { readonly engine: GrammarEngine; readonly moduleDirs: readonly string[] }): UseAnalyser {
