@@ -96,7 +96,8 @@ test('a specifier that is not a literal proves nothing', async () => {
       ['require(`node:widgets`);', []],
       ["const name = 'node:widgets'; await import(name);", []],
       ['await import(`node:widgets`);', []],
-      ["require.resolve('node:widgets');", []],
+      // It loads nothing. What it uses is a member of the loader, a global where the file declares no `require`.
+      ["require.resolve('node:widgets');", [['global#require.resolve', 'member']]],
       ["import('node:widgets');", []],
     ],
     EVERY,
@@ -417,6 +418,21 @@ test('files read at the same time do not affect each other', async () => {
   } finally {
     await fresh.dispose();
   }
+});
+
+test('a long chain and a deep nest are read as fast as any code', async () => {
+  // A pattern that stays open all the way down costs the square of the depth: many seconds at these sizes, not a moment.
+  // The sizes keep the tree under 65,535 levels, past which the parsing library's own queries slow down.
+  const shapes = [
+    [`ns${'.a'.repeat(30_000)};`, 'a member chain'],
+    [`ns${'!.a'.repeat(30_000)};`, 'a chain of assertions'],
+    [`${'('.repeat(30_000)}ns${')'.repeat(30_000)}.a;`, 'nested parentheses'],
+  ] as const;
+  const started = performance.now();
+  for (const [code, shape] of shapes) assert.equal((await usesOf(`${NS}${code}`)).length, 2, shape);
+  assert.ok(performance.now() - started < 8_000);
+  const commented = `${NS}(/* why */ ns).spin();\n(ns /* why */).spin();`;
+  await check([[commented, [['node:widgets', 'module_import'], member('spin'), member('spin')]]], EVERY);
 });
 
 test('a use in a large file of many scopes is still found', async () => {

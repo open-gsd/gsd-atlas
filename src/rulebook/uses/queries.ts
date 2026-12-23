@@ -5,6 +5,10 @@
  *
  * A capture is named `<what>.<part>`. The parts of one match belong together; they are never paired by the nesting of
  * their spans.
+ *
+ * No pattern here may wait for a child that stands after one of any depth. The engine would keep that match open all the
+ * way down, so a long chain such as `a.b.c.…` would cost the square of its length. That is why a member's object, its
+ * property and its literal index are matched one by one, and joined by where they end.
  */
 import type { Capture } from '../../grammar-engine/index.ts';
 
@@ -47,9 +51,13 @@ const TYPED_IMPORTS = `
 
 /** The expressions that can name an API: a load of a module, a member of something, and what takes it apart. */
 const REFS = `
-(member_expression object: (_) @member.object property: (_) @member.property) @member.node
+(member_expression object: (_) @member.object) @member.node
 
-(subscript_expression object: (_) @member.object index: (string) @member.string) @member.node
+(subscript_expression object: (_) @member.object) @member.node
+
+[(property_identifier) (private_property_identifier)] @property.name
+
+("[" . (string) @index.string . "]" @index.close)
 
 (call_expression
   function: (identifier) @require.name
@@ -60,7 +68,9 @@ const REFS = `
 
 (await_expression (_) @await.inner) @await.node
 
-(parenthesized_expression (_) @wrap.inner) @wrap.node
+(parenthesized_expression . (_) @wrap.inner) @wrap.node
+
+(parenthesized_expression . (comment) . (_) @wrap.inner) @wrap.node
 
 (variable_declarator name: (_) @declarator.name value: (_) @declarator.value)
 
@@ -72,7 +82,15 @@ const REFS = `
 
 (assignment_pattern left: (_) @default.left) @default.node
 
-(identifier) @name.node
+[(identifier) (shorthand_property_identifier)] @name.node
+
+(assignment_expression left: (_) @written.node)
+
+[(import_statement) (export_clause) (namespace_export)] @ignored.names
+
+(ERROR) @error.node
+
+(MISSING) @error.node
 `;
 
 /** Every scope, and every place where a name is declared or given another value. */
@@ -184,9 +202,13 @@ const TYPED_TAGS = `
 (optional_parameter pattern: (identifier) @leaf.name)
 `;
 
-/** A closing tag names what its opening tag named already. */
+/** A closing tag names what its opening tag named already, and a small-letter tag names no binding. */
 const PLAIN_REFS = `
 (jsx_closing_element) @ignored.jsx
+
+(jsx_opening_element name: (identifier) @tag.name)
+
+(jsx_self_closing_element name: (identifier) @tag.name)
 `;
 
 /** The wrappers that leave a value what it was, and the places that hold types, where no name is a use. */
@@ -198,9 +220,14 @@ const TYPED_REFS = `
   (type_parameters)
   (type_alias_declaration)
   (interface_declaration)
+  (implements_clause)
+  (nested_type_identifier)
+  (nested_identifier)
 ] @ignored.type
 
-(non_null_expression (_) @wrap.inner) @wrap.node
+(non_null_expression . (_) @wrap.inner) @wrap.node
+
+(non_null_expression . (comment) . (_) @wrap.inner) @wrap.node
 
 (as_expression . (_) @wrap.inner) @wrap.node
 

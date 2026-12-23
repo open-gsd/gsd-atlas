@@ -1,8 +1,11 @@
 /**
  * Which APIs a file's text uses, as far as the text alone proves it (RULE-05, D-01). Every module is read, Node's and any
- * other: an import, a re-export, a `require`, an awaited import with a literal name, and a member of a name those bind,
- * while nothing shadows it. A computed member, a name handed on and a method on a value of unknown type give nothing: a
- * member is never matched by its name alone.
+ * other: an import, a re-export, a `require`, an awaited import with a literal name, a member of a name those bind while
+ * nothing shadows it, and a global the environment has that the file declares nowhere. A computed member, a name handed
+ * on and a method on a value of unknown type give nothing: a member is never matched by its name alone.
+ *
+ * Code that does not parse is `unchecked`, and what could be read of it still comes back, with the uses that stand in
+ * broken code marked.
  *
  * The grammars are those of the language modules the caller names, which are Atlas's own built-in ones: a repository or
  * an npm module must not decide a block. They are loaded with the Rulebook's own queries, and the engine checks each
@@ -22,6 +25,15 @@ import type { Match, UseQueries } from './queries.ts';
 /** A declaration file holds types only, so nothing in it is a use. */
 const DECLARATION_FILE = /\.d\.[cm]?ts$/i;
 
+/** The largest text that is read, in UTF-8 bytes. */
+export const USE_MAX_BYTES = GRAMMAR_LIMITS.sourceBytes;
+
+/**
+ * Names that are no use of an API by themselves: the two names of the global object, the loader, and `process`, whose
+ * members are those of `node:process`.
+ */
+const NOT_A_USE = new Set(['globalThis', 'global', 'require', 'process']);
+
 export type UseForm = 'named_import' | 'reexport' | 'module_import' | 'member' | 'require' | 'dynamic_import' | 'global';
 
 export interface ApiUse {
@@ -40,7 +52,8 @@ export interface ApiUse {
 /** Why a text could not be read. Each is a reason the judge may give for an unchecked rule. */
 export type UnanalysedReason = 'language_not_supported' | 'parse_failed' | 'file_too_large';
 
-export type Analysis = { readonly uses: readonly ApiUse[] } | { readonly unchecked: UnanalysedReason };
+/** `uses` beside a reason: what could still be read of a text that does not parse. */
+export type Analysis = { readonly uses: readonly ApiUse[] } | { readonly unchecked: UnanalysedReason; readonly uses?: readonly ApiUse[] };
 
 export interface AnalyseInput {
   /** The file's path, for its extension. */
@@ -48,7 +61,12 @@ export interface AnalyseInput {
   readonly content: string;
   /** Whether a specifier, as written, names a module of Node. */
   isNodeModule(specifier: string): boolean;
+  /** Whether the environment has a global of this name. Absent: no global is read. */
+  isGlobal?(name: string): boolean;
 }
+
+/** What the caller knows about the environment. */
+type Environment = Pick<AnalyseInput, 'isNodeModule' | 'isGlobal'>;
 
 export interface UseAnalyser {
   /** Never rejects: what cannot be read is `unchecked`. */
@@ -61,6 +79,9 @@ export interface UseAnalyser {
 const unquote = (text: string): string => (/^(['"]).*\1$/s.test(text) ? text.slice(1, -1) : text);
 
 const at = (capture: Capture): string => nodeOf(capture.span);
+
+/** Where a node ends. A member ends with its property, or with the bracket after its index. */
+const endOf = ({ span }: Capture): string => `${String(span.endLine)}:${String(span.endColumn)}`;
 
 /** The key of `members` of the module `specifier`. */
 function apiKey(specifier: string, members: readonly string[], isNodeModule: AnalyseInput['isNodeModule']): string {
@@ -108,16 +129,46 @@ interface Syntax {
   /** In the order they stand in the file. */
   readonly declarators: readonly { readonly name: Capture; readonly value: string }[];
   readonly patterns: ReadonlyMap<string, readonly Entry[]>;
+  /** The nodes that are given a value by `=`, and the names of small-letter tags: none of them is read as a global. */
+  readonly unread: ReadonlySet<string>;
   /** The node inside the wrappers that leave its value what it was. */
   unwrap(node: string): string;
-  /** Whether a node stands where no name is a use: in a type, or in a closing tag. */
+  /** Whether a node stands where no name is a use: in a type, an import, an export list or a closing tag. */
   ignored(span: Span): boolean;
+  /** Whether a node touches code that does not parse. */
+  broken(span: Span): boolean;
+}
+
+/** Whether a part of the file touches one of `intervals`. */
+function touching(intervals: readonly Interval[]): (span: Span) => boolean {
+  const merged: { start: number; end: number }[] = [];
+  for (const { start, end } of [...intervals].sort((a, b) => a.start - b.start)) {
+    const last = merged.at(-1);
+    if (last !== undefined && start <= last.end) last.end = Math.max(last.end, end);
+    else merged.push({ start, end });
+  }
+  return (span) => {
+    const { start, end } = intervalOf(span);
+    // The first one that does not end before the part begins.
+    let low = 0;
+    let high = merged.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((merged[middle] as Interval).end < start) low = middle + 1;
+      else high = middle;
+    }
+    const found = merged[low];
+    return found !== undefined && found.start <= end;
+  };
 }
 
 function syntaxOf(matches: readonly Match[]): Syntax {
   const wraps = new Map<string, string>();
   const defaults = new Map<string, Capture>();
   const members = new Map<string, Member>();
+  const objects: { readonly member: Capture; readonly object: Capture }[] = [];
+  /** The literal names that end a member, by where the member ends. */
+  const ending = new Map<string, string>();
   const names = new Map<string, Capture>();
   const loads = new Map<string, Load>();
   const dynamics = new Map<string, string>();
@@ -125,8 +176,10 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const declarators: { name: Capture; value: string }[] = [];
   const entries: { readonly pattern: string; readonly name: string; readonly value: Capture }[] = [];
   const regions: Interval[] = [];
+  const unread = new Set<string>();
+  const errors: Interval[] = [];
 
-  const unwrap = (node: string): string => {
+  const unwrap =(node: string): string => {
     let current = node;
     for (let inner = wraps.get(current); inner !== undefined; inner = wraps.get(current)) current = inner;
     return current;
@@ -135,9 +188,17 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   for (const match of matches) {
     const member = match.get('member.node');
     if (member !== undefined) {
-      const index = match.get('member.string');
-      const name = index === undefined ? (match.get('member.property') as Capture).text : unquote(index.text);
-      if (name !== '') members.set(at(member), { object: at(match.get('member.object') as Capture), name, span: member.span });
+      objects.push({ member, object: match.get('member.object') as Capture });
+      continue;
+    }
+    const property = match.get('property.name');
+    if (property !== undefined) {
+      ending.set(endOf(property), property.text);
+      continue;
+    }
+    const index = match.get('index.string');
+    if (index !== undefined) {
+      ending.set(endOf(match.get('index.close') as Capture), unquote(index.text));
       continue;
     }
     const plain = match.get('name.node');
@@ -188,8 +249,29 @@ function syntaxOf(matches: readonly Match[]): Syntax {
       defaults.set(at(defaulted), match.get('default.left') as Capture);
       continue;
     }
-    const region = match.get('ignored.type') ?? match.get('ignored.jsx');
-    if (region !== undefined) regions.push(intervalOf(region.span));
+    const region = match.get('ignored.type') ?? match.get('ignored.jsx') ?? match.get('ignored.names');
+    if (region !== undefined) {
+      regions.push(intervalOf(region.span));
+      continue;
+    }
+    const written = match.get('written.node');
+    if (written !== undefined) {
+      unread.add(at(written));
+      continue;
+    }
+    const tag = match.get('tag.name');
+    if (tag !== undefined) {
+      if (/^\p{Ll}/u.test(tag.text)) unread.add(at(tag));
+      continue;
+    }
+    const error = match.get('error.node');
+    if (error !== undefined) errors.push(intervalOf(error.span));
+  }
+
+  // A computed member ends with no literal name, so it is none that can be followed.
+  for (const { member, object } of objects) {
+    const name = ending.get(endOf(member));
+    if (name !== undefined && name !== '') members.set(at(member), { object: at(object), name, span: member.span });
   }
 
   for (const { node, inner } of awaits) {
@@ -210,7 +292,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const region = innermost(regions);
   const ignored = (span: Span): boolean => region(position(span.startLine, span.startColumn)) !== undefined;
 
-  return { loads, members, names, declarators, patterns, unwrap, ignored };
+  return { loads, members, names, declarators, patterns, unread, unwrap, ignored, broken: touching(errors) };
 }
 
 /** What an expression reads: the members it takes, and of what. */
@@ -299,28 +381,77 @@ function statementUses(matches: readonly Match[], bindings: Bindings, isNodeModu
   return uses;
 }
 
-/** What the root of an expression stands for: a load, or a name that was bound to a module. */
+/** One key that an expression names, and how it uses it. */
+interface Named {
+  readonly key: string;
+  readonly form: UseForm;
+}
+
+/** What the root of an expression stands for: a load, a name that was bound to a module, or a global. */
 interface Source {
-  readonly specifier: string;
-  readonly members: readonly string[];
-  readonly form: 'require' | 'dynamic_import' | 'member';
-  /** The load's node, when the root is one. */
-  readonly load: string | null;
+  /** The load and its node, when the root is one. Only a load gives the name it is assigned to a meaning. */
+  readonly load: (Load & { readonly node: string }) | null;
   /** The name, when the root is one. */
   readonly name: string | null;
+  /** The root is the global object itself. */
+  readonly globalObject: boolean;
+  /** What taking `members` of it uses. */
+  keys(members: readonly string[]): readonly Named[];
 }
 
-function sourceOf(syntax: Syntax, bindings: Bindings, root: string): Source | undefined {
+/** The members of a global, by name: the global itself is a use already, where its name stands. */
+function membersOfGlobal(name: string, members: readonly string[]): Named[] {
+  return members.length === 0 ? [] : [{ key: `global#${name}.${members.join('.')}`, form: 'member' }];
+}
+
+function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment: Environment): Source | undefined {
+  const { isNodeModule, isGlobal } = environment;
+  const module =
+    (specifier: string, base: readonly string[], form: UseForm) =>
+    (members: readonly string[]): readonly Named[] => [{ key: apiKey(specifier, [...base, ...members], isNodeModule), form }];
   const load = syntax.loads.get(root);
-  if (load !== undefined) return { specifier: load.specifier, members: [], form: load.form, load: root, name: null };
-  const name = syntax.names.get(root);
-  if (name === undefined) return undefined;
-  const target = bindings.resolve(name.text, name.span);
-  return target === undefined || target === null ? undefined : { ...target, form: 'member', load: null, name: name.text };
+  if (load !== undefined) {
+    return { load: { ...load, node: root }, name: null, globalObject: false, keys: module(load.specifier, [], load.form) };
+  }
+
+  const written = syntax.names.get(root);
+  if (written === undefined) return undefined;
+  const name = written.text;
+  const named = { load: null, name, globalObject: false };
+  const target = bindings.resolve(name, written.span);
+  if (target === null) return undefined;
+  if (target !== undefined) return { ...named, keys: module(target.specifier, target.members, 'member') };
+
+  const ofProcess = (members: readonly string[]): readonly Named[] =>
+    members.length > 0 && isNodeModule('node:process') ? module('node:process', [], 'global')(members) : [];
+  if (name === 'process') return { ...named, keys: ofProcess };
+  if (name === 'globalThis' || name === 'global') {
+    return {
+      ...named,
+      globalObject: true,
+      keys([first, ...rest]) {
+        if (first === 'process') return ofProcess(rest);
+        if (first === undefined || isGlobal?.(first) !== true) return [];
+        return [{ key: `global#${first}`, form: 'global' }, ...membersOfGlobal(first, rest)];
+      },
+    };
+  }
+  return isGlobal?.(name) === true ? { ...named, keys: (members) => membersOfGlobal(name, members) } : undefined;
 }
 
-/** The uses of what `require` and an awaited `import()` load, and of the members of every bound name. */
-function expressionUses(syntax: Syntax, bindings: Bindings, isNodeModule: AnalyseInput['isNodeModule']): Found[] {
+/** The globals that stand by their own name. */
+function globalUses(syntax: Syntax, bindings: Bindings, isGlobal: NonNullable<AnalyseInput['isGlobal']>): Found[] {
+  const uses: Found[] = [];
+  for (const [node, { text, span }] of syntax.names) {
+    if (NOT_A_USE.has(text) || !isGlobal(text) || syntax.unread.has(node) || syntax.ignored(span)) continue;
+    // Declared anywhere around it, the name is the file's own.
+    if (bindings.resolve(text, span) === undefined) uses.push({ key: `global#${text}`, form: 'global', span, expression: text });
+  }
+  return uses;
+}
+
+/** The uses of what `require` and an awaited `import()` load, and of the members of every bound or global name. */
+function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environment): Found[] {
   // A `require` the file declares itself is not the loader.
   for (const [node, load] of syntax.loads) {
     if (load.form === 'require' && bindings.resolve('require', load.span) !== undefined) syntax.loads.delete(node);
@@ -337,24 +468,24 @@ function expressionUses(syntax: Syntax, bindings: Bindings, isNodeModule: Analys
   for (const { name, value } of syntax.declarators) {
     const pattern = at(name);
     const { root, members } = referent(syntax, value);
-    const source = sourceOf(syntax, bindings, root);
+    const source = sourceOf(syntax, bindings, root, environment);
     if (source === undefined) continue;
-    const from = [...source.members, ...members];
+    const { load } = source;
     if (!syntax.patterns.has(pattern)) {
       // A load gives its name a meaning. Another name for a bound one does not.
-      if (source.load !== null && !/^[{[]/.test(name.text) && name.text !== '') {
-        bindings.bind(name.span, { specifier: source.specifier, members: from });
+      if (load !== null && !/^[{[]/.test(name.text) && name.text !== '') {
+        bindings.bind(name.span, { specifier: load.specifier, members });
         if (members.length === 0) named.set(root, name.text);
       }
       continue;
     }
-    const taken = takenBy(syntax, pattern, from);
+    const taken = takenBy(syntax, pattern, members);
     for (const { path: names, entry } of taken) {
-      uses.push({ key: apiKey(source.specifier, names, isNodeModule), form: source.form, span: entry.span, expression: entry.local?.text ?? null });
-      if (source.load !== null && entry.local !== null) bindings.bind(entry.local.span, { specifier: source.specifier, members: names });
+      for (const each of source.keys(names)) uses.push({ ...each, span: entry.span, expression: entry.local?.text ?? null });
+      if (load !== null && entry.local !== null) bindings.bind(entry.local.span, { specifier: load.specifier, members: names });
     }
     if (taken.length > 0) {
-      if (source.load !== null) read.add(source.load);
+      if (load !== null) read.add(load.node);
       apart.add(syntax.unwrap(value));
     }
   }
@@ -365,17 +496,19 @@ function expressionUses(syntax: Syntax, bindings: Bindings, isNodeModule: Analys
     // Only the outermost member of a chain names the API.
     if (inner.has(node) || syntax.ignored(member.span)) continue;
     const { root, members } = referent(syntax, node);
-    const source = sourceOf(syntax, bindings, root);
+    const source = sourceOf(syntax, bindings, root, environment);
     if (source === undefined) continue;
-    if (source.load !== null) read.add(source.load);
-    if (apart.has(node)) continue;
+    if (source.load !== null) read.add(source.load.node);
+    // `globalThis.name = …` gives the global a value, which is no use of it.
+    if (apart.has(node) || (source.globalObject && members.length === 1 && syntax.unread.has(node))) continue;
     const expression = source.name === null ? null : [source.name, ...members].join('.');
-    uses.push({ key: apiKey(source.specifier, [...source.members, ...members], isNodeModule), form: source.form, span: member.span, expression });
+    for (const each of source.keys(members)) uses.push({ ...each, span: member.span, expression });
   }
 
   for (const [node, load] of syntax.loads) {
     if (!read.has(node)) {
-      uses.push({ key: apiKey(load.specifier, [], isNodeModule), form: load.form, span: load.span, expression: named.get(node) ?? null });
+      const key = apiKey(load.specifier, [], environment.isNodeModule);
+      uses.push({ key, form: load.form, span: load.span, expression: named.get(node) ?? null });
     }
   }
   return uses;
@@ -383,12 +516,15 @@ function expressionUses(syntax: Syntax, bindings: Bindings, isNodeModule: Analys
 
 const byPlace = (a: ApiUse, b: ApiUse): number => a.span.startLine - b.span.startLine || a.span.startColumn - b.span.startColumn;
 
-function usesOf(captures: readonly Capture[], isNodeModule: AnalyseInput['isNodeModule']): ApiUse[] {
+function usesOf(captures: readonly Capture[], environment: Environment): ApiUse[] {
   const matches = matchesOf(captures);
   const bindings = bindingsOf(captures);
   const syntax = syntaxOf(matches);
-  const found = [...statementUses(matches, bindings, isNodeModule), ...expressionUses(syntax, bindings, isNodeModule)];
-  return found.map((use): ApiUse => ({ static_import: false, ...use, in_error: false })).sort(byPlace);
+  const found = statementUses(matches, bindings, environment.isNodeModule);
+  // Before the members: a global stands before the member that is taken of it.
+  if (environment.isGlobal !== undefined) found.push(...globalUses(syntax, bindings, environment.isGlobal.bind(environment)));
+  found.push(...expressionUses(syntax, bindings, environment));
+  return found.map((use): ApiUse => ({ static_import: false, ...use, in_error: syntax.broken(use.span) })).sort(byPlace);
 }
 
 export function createUseAnalyser(options: { readonly engine: GrammarEngine; readonly moduleDirs: readonly string[] }): UseAnalyser {
@@ -429,20 +565,20 @@ export function createUseAnalyser(options: { readonly engine: GrammarEngine; rea
   }
 
   return {
-    async analyse({ path: file, content, isNodeModule }) {
-      const reader = extensions().get(path.posix.extname(file).toLowerCase());
+    async analyse(input) {
+      const reader = extensions().get(path.posix.extname(input.path).toLowerCase());
       if (reader === undefined) return { unchecked: 'language_not_supported' };
-      if (Buffer.byteLength(content) > GRAMMAR_LIMITS.sourceBytes) return { unchecked: 'file_too_large' };
-      if (DECLARATION_FILE.test(file)) return { uses: [] };
-      let run: GrammarRunResult;
+      if (Buffer.byteLength(input.content) > USE_MAX_BYTES) return { unchecked: 'file_too_large' };
+      if (DECLARATION_FILE.test(input.path)) return { uses: [] };
       try {
-        run = await (await loaded(reader)).run(content);
+        const run: GrammarRunResult = await (await loaded(reader)).run(input.content);
+        const uses = usesOf(run.captures, input);
+        // A text the parser had to guess at is not read through.
+        return run.errorBytes > 0 || run.missingNodes > 0 ? { unchecked: 'parse_failed', uses } : { uses };
       } catch {
+        // Over the parse deadline or the match limit, or a grammar that does not load.
         return { unchecked: 'parse_failed' };
       }
-      // What the parser had to guess at proves nothing.
-      if (run.errorBytes > 0 || run.missingNodes > 0) return { unchecked: 'parse_failed' };
-      return { uses: usesOf(run.captures, isNodeModule) };
     },
 
     async dispose() {
