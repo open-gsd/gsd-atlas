@@ -224,4 +224,25 @@ describe('the resident host behind gsd-atlas-mcp', { skip: process.platform === 
     assert.deepEqual(resultPaths(found.envelope), ['c.toy']);
     await shim.client.shutdown();
   });
+
+  it('stdio client keeps working across a host restart between two calls', async (t) => {
+    const world = await makeWorld(t);
+    const shim = world.start();
+    await shim.client.handshake();
+    const before = await shim.client.callTool('code_find', { name: 'load', repo: world.repo.dir });
+    assert.equal(before.envelope.ok, true, JSON.stringify(before.envelope.diagnostics));
+    const first = await world.host();
+    assert.ok(first !== undefined, 'the first call was served by a host');
+
+    process.kill(first.pid, 'SIGKILL');
+    await pollUntil(CEILING_MS, 'the killed host to be gone', () => !alive(first.pid));
+
+    const after = await shim.client.callTool('code_find', { name: 'load', repo: world.repo.dir });
+    assert.equal(after.envelope.ok, true, JSON.stringify(after.envelope.diagnostics));
+    assert.deepEqual(resultPaths(after.envelope), resultPaths(before.envelope));
+    const second = await world.host();
+    assert.ok(second !== undefined, 'a new host serves the socket');
+    assert.notEqual(second.pid, first.pid);
+    await shim.client.shutdown();
+  });
 });
