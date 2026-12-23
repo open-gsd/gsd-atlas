@@ -30,6 +30,7 @@ import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import { CLI_BIN } from './test-helpers/fixture-repo.ts';
 import { startMcp } from './test-helpers/mcp-client.ts';
 import type { Envelope, McpClient } from './test-helpers/mcp-client.ts';
+import { blockTestDownloads } from './test-helpers/no-downloads.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
 import { untilSettled } from './test-helpers/settle.ts';
 
@@ -80,6 +81,7 @@ async function makeWorld(t: TestContext): Promise<World> {
   };
   const port = await freePort();
   writeHookPortSetting(userDir, port);
+  blockTestDownloads(userDir);
   const paths = residentHostPaths({ ...process.env, ...env }, home);
   let server: McpClient | undefined;
   let ledger: Awaited<ReturnType<typeof openLedger>> | undefined;

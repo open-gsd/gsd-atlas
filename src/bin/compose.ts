@@ -86,6 +86,10 @@ export interface ComposeOptions {
    * that may use them, and reports the socket as its transport. The resident host sets it. Default false.
    */
   readonly resident?: boolean;
+  /** What Node's API data is downloaded through. The entry points pass the process's `fetch`; absent, nothing is. */
+  readonly fetch?: HostOptions['fetch'];
+  /** This process stays, so it loads ahead and rechecks Node's data. Only the resident host sets it. Default false. */
+  readonly background?: boolean;
 }
 
 export interface Composed {
@@ -173,6 +177,8 @@ export function composeHost(options: ComposeOptions): Composed {
     ...(options.tierHook === undefined ? {} : { tierHook: options.tierHook }),
     ...(options.tuning === undefined ? {} : { tuning: options.tuning }),
     ...(options.npmRootsPerRepo === undefined ? {} : { npmRootsPerRepo: options.npmRootsPerRepo }),
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    ...(options.background === undefined ? {} : { background: options.background }),
   });
   const client = createInProcessHostClient({ roots, engine, host });
 

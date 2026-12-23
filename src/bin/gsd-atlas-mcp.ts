@@ -47,7 +47,7 @@ if (!flags.ok) {
   const client: HostClient = {
     async handle(request) {
       composed ??= inProcess
-        ? composeHost({ cwd, env: process.env, stderr: process.stderr, origin: 'mcp', allowBuild })
+        ? composeHost({ cwd, env: process.env, stderr: process.stderr, origin: 'mcp', allowBuild, fetch: globalThis.fetch })
         : composeSocketClient({ cwd, env: process.env, origin: 'mcp', allowBuild });
       return composed.client.handle(request);
     },

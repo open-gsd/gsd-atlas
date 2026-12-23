@@ -53,6 +53,7 @@ import { classFor, firstProblem, isAdmissionOnly, isRepoKind, parseRepoArgs, res
 import type { RepoArgs, RepoKind, Resolved, Selection } from './route.ts';
 import { composeRulebook } from './rulebook.ts';
 import type { Host, HostOptions, RequestContext } from './types.ts';
+import { boundedByStart, loadJudgingGrammars, shareLoads } from './warm.ts';
 
 const ignore = (): void => {};
 
@@ -726,12 +727,13 @@ export function createHost(options: HostOptions): Host {
   }
 
   // Node's data for the rules: who may start a download, and when. Without `options.fetch` nothing is ever requested.
+  const background = options.background === true;
   const facts = createFactsKeeper({
     catalog: { file: catalogFile(cacheRoot) },
     clock,
     disabled: disabledProviders.includes(NODE_DATA_PROVIDER),
     fetch: options.fetch,
-    background: options.background === true,
+    background,
   });
 
   /** The facts a confirmed profile needs are built if the catalog lacks them. It starts the work and does not wait. */
@@ -761,11 +763,22 @@ export function createHost(options: HostOptions): Host {
   }
 
   // The rules an edit or a write is judged by. The SDK catalog is opened by the first one.
-  const rulebook = composeRulebook({ engine: options.engine, roots: options.roots, catalogFile: catalogFile(cacheRoot), clock });
+  // A process that stays loads the judging grammars at its start, and the Rulebook gets those same loads.
+  const engine = background ? shareLoads(options.engine) : options.engine;
+  const rulebook = composeRulebook({ engine, roots: options.roots, catalogFile: catalogFile(cacheRoot), clock });
+
+  let warming: Promise<void> | undefined;
+  /** What the catalog holds, and in a process that stays the grammars and the recheck. One load for every caller. */
+  function warm(): Promise<void> {
+    if (closed) return Promise.resolve();
+    warming ??= Promise.allSettled([facts.warm(), background ? loadJudgingGrammars(engine, options.roots) : undefined]).then(ignore);
+    return warming;
+  }
 
   // `ask` and `tell` (ADR 31): one Guide for every surface. Its ledger is opened by the first of them.
   const guide = composeGuide({
-    rulebook,
+    // Where nothing is loaded ahead, the first edit loads what it needs and waits for it.
+    rulebook: background ? boundedByStart(rulebook, warm, clock) : rulebook,
     stateDir: options.stateDir,
     clock,
     cwd: hostCwd,
@@ -883,6 +896,8 @@ export function createHost(options: HostOptions): Host {
     },
 
     closeTenant,
+
+    warm,
 
     async close(): Promise<void> {
       closed = true;

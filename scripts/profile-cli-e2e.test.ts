@@ -16,6 +16,7 @@ import { createSocketHostClient } from '../src/host-client/index.ts';
 import { PROFILE_EDITABLE_FIELDS } from '../src/rulebook/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import { pinTestHookPort } from './test-helpers/hook-port.ts';
+import { blockTestDownloads } from './test-helpers/no-downloads.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const BIN = path.resolve(import.meta.dirname, '..', 'src', 'bin', 'gsd-atlas.ts');
@@ -46,6 +47,7 @@ async function world(t: TestContext): Promise<World> {
   const home = repo.envOverlay['HOME'] as string;
   const env = { ...repo.envOverlay, XDG_STATE_HOME: path.join(home, '.local', 'state'), GSD_ATLAS_USER_DIR: user.path };
   pinTestHookPort(env);
+  blockTestDownloads(user.path);
   t.after(async () => {
     await stopResidentHost(env);
     user.cleanup();

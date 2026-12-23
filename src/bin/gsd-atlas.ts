@@ -65,7 +65,7 @@ if (hook) process.stdout.on('error', () => {});
 process.exitCode = await runCliMain({
   argv,
   stdin: process.stdin,
-  compose: () => composeCliClient({ cwd, env: process.env, stderr: process.stderr }),
+  compose: () => composeCliClient({ cwd, env: process.env, stderr: process.stderr, fetch: globalThis.fetch }),
   runCli,
   version: readVersion,
   stdout: process.stdout,
