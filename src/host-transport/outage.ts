@@ -118,6 +118,15 @@ export function takeOutages(paths: OutageLog): Outage[] {
   } catch {
     return [];
   } finally {
-    fs.rmSync(taken, { force: true });
+    discard(taken);
+  }
+}
+
+/** Remove what was taken, a directory someone put where the log belongs included. It never throws. */
+function discard(file: string): void {
+  try {
+    fs.rmSync(file, { recursive: true, force: true });
+  } catch {
+    // Left behind under a name nothing reads.
   }
 }

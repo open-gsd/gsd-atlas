@@ -112,12 +112,14 @@ export async function runHookCommand(deps: HookCommandDeps): Promise<number> {
       unreachable('timeout', 'timeout');
       return 0;
     }
-    const verdict = answer.ok ? verdictSchema.safeParse(answer.data) : undefined;
+    // The reply is whatever answered on the socket, so it may not be an envelope at all.
+    const reply = answer as Partial<Envelope> | null;
+    const verdict = reply?.ok === true ? verdictSchema.safeParse(reply.data) : undefined;
     if (verdict?.success === true) {
       print(verdict.data);
       return 0;
     }
-    const code = answer.ok ? undefined : answer.diagnostics[0]?.code;
+    const code = reply?.diagnostics?.[0]?.code;
     // A session outside a repository has nothing to be told, and Atlas did not fail.
     if (code === 'unknown_worktree') return 0;
     // The socket client has already logged a host it could not reach.
