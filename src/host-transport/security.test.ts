@@ -250,12 +250,14 @@ describe('host files', { skip }, () => {
           fs.writeFileSync(paths[name], text, { mode: 0o644 });
           ensureTokens(paths);
           assert.equal(fs.readFileSync(paths[name], 'utf8') === text, true, 'a process that is not the host replaces nothing');
+          fs.chmodSync(paths[other], 0o644);
 
           const server = await serveHostSocket({ paths, build: 'test', protocol: PROTOCOL_VERSION, onDrain: () => {}, handle: async () => okEnvelope('test/pong@1', {}) });
           try {
             assert.ok(readToken(paths[name]) !== undefined, `${name} holding ${JSON.stringify(text)}`);
             assert.equal(mode(paths[name]), 0o600);
             assert.ok(readToken(paths[other]) === kept);
+            assert.equal(mode(paths[other]), 0o600);
             assert.equal((await sayHello(paths))?.build, 'test');
             assert.deepStrictEqual(fs.readdirSync(paths.dir).sort(), ['client.token', 'hook.token', 'host.sock'], 'no temp file is left');
           } finally {

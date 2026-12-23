@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { Envelope, Request } from '../facts/index.ts';
 import { HEADERS_TIMEOUT_MS, MAX_BODY_BYTES, REQUEST_TIMEOUT_MS } from './defaults.ts';
 import type { HostPaths } from './paths.ts';
-import { ensurePrivateDir, ensureTokens, readToken, tokensEqual } from './tokens.ts';
+import { ensurePrivateDir, ensureTokens, readToken, repairTokens, tokensEqual } from './tokens.ts';
 
 /** Who a request says it comes from. */
 export type TransportOrigin = 'cli' | 'mcp' | 'hook';
@@ -102,6 +102,7 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
   const headersMs = options.timeouts?.headersMs ?? HEADERS_TIMEOUT_MS;
   const requestMs = options.timeouts?.requestMs ?? REQUEST_TIMEOUT_MS;
   ensureTokens(paths);
+  repairTokens(paths);
   ensurePrivateDir(path.dirname(paths.socket));
 
   /** Each open connection with the number of its requests that have no finished response. */

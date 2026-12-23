@@ -25,7 +25,7 @@ import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope, Request } from '../facts/index.ts';
 import { createClaudeCodeHookHandler } from '../hook-adapters/index.ts';
 import type { HostClient } from '../host-client/index.ts';
-import { appendOutage, connectOrElect, recordHostStart, serveHookRoute, serveHostSocket } from '../host-transport/index.ts';
+import { appendOutage, connectOrElect, recordHostStart, repairTokens, serveHookRoute, serveHostSocket } from '../host-transport/index.ts';
 import type { HostExitReason } from '../host-transport/index.ts';
 import { HOST_DEFAULTS, TELL_KIND, hookPortOf } from '../host/index.ts';
 import type { HookPortState, RequestContext } from '../host/index.ts';
@@ -143,6 +143,15 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     idleMs: HOST_DEFAULTS.idleEvictMs,
     checkMs: LIFETIME_CHECK_MS,
     files: [paths.lease, paths.socket],
+    // The host reads its tokens for each request, so a file damaged while it runs would shut every client out for as
+    // long as hooks or requests keep it from ending.
+    tend: () => {
+      try {
+        repairTokens(paths);
+      } catch {
+        // It can not be written now. The next look tries again.
+      }
+    },
     // Deleted files end it the way idleness does: nothing handed over, and no person asked it to drain.
     expire: () => end('idle'),
   });

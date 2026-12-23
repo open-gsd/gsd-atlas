@@ -14,6 +14,8 @@ export interface HostLifetimeOptions {
   readonly checkMs: number;
   /** The files that make this host reachable, as they are now: its lease and its socket. */
   readonly files: readonly string[];
+  /** Called at each look the host survives, to keep what it needs in order. It must not throw. */
+  readonly tend?: () => void;
   /** Called once, when the host should end. */
   readonly expire: () => void;
 }
@@ -49,6 +51,7 @@ export function watchHostLifetime(options: HostLifetimeOptions): HostLifetime {
       expire();
       return;
     }
+    options.tend?.();
     arm();
   }
 
