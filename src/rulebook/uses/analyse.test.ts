@@ -144,3 +144,146 @@ test('the path of a file never changes the answer', async () => {
 test('a declaration file holds no use', async () => {
   assert.deepEqual(await usesOf("import { spin } from 'node:widgets';", 'src/x.d.ts'), []);
 });
+
+const NS = "import * as ns from 'node:widgets';\n";
+const IMPORTED = ['node:widgets', 'module_import'] as const;
+const member = (name: string): readonly [string, ApiUse['form']] => [`node:widgets#${name}`, 'member'];
+
+test('a member of an imported name is a use', async () => {
+  await check(
+    [
+      [`${NS}ns.spin();\nns.Gear.make();`, [IMPORTED, member('spin'), member('Gear.make')]],
+      ["import widgets from 'widgets';\nwidgets.spin();", [IMPORTED, member('spin')]],
+      ["const ns = require('node:widgets');\nns.spin();\nns.Gear.make();", [['node:widgets', 'require'], member('spin'), member('Gear.make')]],
+      [`${NS}ns?.spin();\nns?.Gear?.make();`, [IMPORTED, member('spin'), member('Gear.make')]],
+      [`${NS}ns['spin']();\nns?.['Gear'].make();`, [IMPORTED, member('spin'), member('Gear.make')]],
+      [`${NS}(ns).spin();\n(ns /* all of it */).turn();`, [IMPORTED, member('spin'), member('turn')]],
+      [`${NS}ns.spin().then(go);\nns.Gear[which]();`, [IMPORTED, member('spin'), member('Gear')]],
+      [`${NS}const mine = { turn: ns.spin };\nns.speed = 2;`, [IMPORTED, member('spin'), member('speed')]],
+      [`${NS}const { spin, Gear: { make } } = ns;`, [IMPORTED, member('spin'), member('Gear.make')]],
+      ["import { Gear } from 'node:widgets';\nGear.make();", [['node:widgets#Gear', 'named_import'], member('Gear.make')]],
+      [
+        "import { promises } from 'node:widgets';\npromises.spin();",
+        [['node:widgets#promises', 'named_import'], ['node:widgets/promises#spin', 'member']],
+      ],
+      [`${NS}ns.promises.spin();`, [IMPORTED, ['node:widgets/promises#spin', 'member']]],
+      [`${NS}ns.default.spin();`, [IMPORTED, member('spin')]],
+      ["const w = await import('node:widgets');\nw.spin();", [['node:widgets', 'dynamic_import'], member('spin')]],
+      ["const d = (await import('widgets')).default;\nd.spin();", [['node:widgets', 'dynamic_import'], member('spin')]],
+      ["const Gear = require('widgets').Gear;\nGear.make();", [['node:widgets#Gear', 'require'], member('Gear.make')]],
+      ["const { Gear } = require('widgets');\nGear.make();", [['node:widgets#Gear', 'require'], member('Gear.make')]],
+      ["import * as gears from 'acme-gears';\ngears.turn();", [['acme-gears', 'module_import'], ['acme-gears#turn', 'member']]],
+    ],
+    EVERY,
+  );
+  await check(
+    [
+      [`${NS}(ns as any).spin();\nns!.turn();\n(ns satisfies object).Gear.make();`, [IMPORTED, member('spin'), member('turn'), member('Gear.make')]],
+      ["import ns = require('node:widgets');\nns.spin();", [['node:widgets', 'require'], member('spin')]],
+      [`${NS}class Big extends ns.Gear {}`, [IMPORTED, member('Gear')]],
+    ],
+    TYPESCRIPT,
+  );
+  const [, spun] = await usesOf(`${NS}ns?.['spin']();`);
+  assert.equal(spun?.expression, 'ns.spin');
+  assert.equal(spun?.static_import, false);
+  assert.deepEqual(spun?.span, { startLine: 1, startColumn: 0, endLine: 1, endColumn: 12 });
+});
+
+test('a shadowed name is not the import', async () => {
+  /** `inside` shadows `ns` around one member use, and `ns.turn()` after it is still the import's. */
+  const shadowed = [
+    'function f(ns) { ns.spin(); }',
+    'function f(a, { ns }) { ns.spin(); }',
+    'function f(...ns) { ns.spin(); }',
+    'function f(ns = 1) { ns.spin(); }',
+    'const f = (ns) => ns.spin();',
+    'const f = ns => ns.spin();',
+    'const f = ([ns]) => { ns.spin(); };',
+    'const o = { run(ns) { ns.spin(); } };',
+    'function f() { const ns = other(); ns.spin(); }',
+    'function f() { let { a: ns } = other(); ns.spin(); }',
+    'function f() { var [ns] = other(); ns.spin(); }',
+    'function f() { ns.spin(); if (go) { var ns = 1; } }',
+    '{ const ns = other(); ns.spin(); }',
+    'function f() { function ns() {} ns.spin(); }',
+    'function f() { class ns {} ns.spin(); }',
+    'const f = function ns() { ns.spin(); };',
+    'const f = class ns { run() { ns.spin(); } };',
+    'try { go(); } catch (ns) { ns.spin(); }',
+    'for (const ns of list) ns.spin();',
+    'for (const ns in list) { ns.spin(); }',
+    'for (let ns = first(); ns; ns = next()) { ns.spin(); }',
+    'switch (go) { case 1: const ns = other(); ns.spin(); }',
+  ];
+  await check(
+    shadowed.map((inside) => [`${NS}${inside}\nns.turn();`, [IMPORTED, member('turn')]]),
+    EVERY,
+  );
+  await check(
+    [
+      ['function f(ns?: Thing) { ns.spin(); }\nns.turn();', [member('turn')]],
+      ['namespace Mine { export const a = 1; const ns = other(); ns.spin(); }\nns.turn();', [member('turn')]],
+      ['function f() { enum ns { a } ns.spin(); }\nns.turn();', [member('turn')]],
+      // A parameter of a type shadows nothing outside that type.
+      ['let back: (ns: number) => void;\nns.spin();', [member('spin')]],
+      ['function over(ns: string): void;\nns.spin();', [member('spin')]],
+    ].map(([code, expected]) => [`${NS}${code as string}`, [IMPORTED, ...(expected as Expected)]]),
+    TYPESCRIPT,
+  );
+  await check(
+    [
+      // A default value is read where the parameter is not yet shadowing anything of that name.
+      [`${NS}function f(x = ns.spin()) {}`, [IMPORTED, member('spin')]],
+      // A `require` of the file's own is not the loader.
+      ["function require(name) { return name; }\nrequire('node:widgets').spin();", []],
+      ["function f(require) { const { spin } = require('node:widgets'); }", []],
+      // A name that is given another value is no longer proof.
+      ["let w = require('node:widgets');\nw = other();\nw.spin();", [['node:widgets', 'require']]],
+      ["var w = require('node:widgets');\nvar w = other();\nw.spin();", [['node:widgets', 'require']]],
+      ["let w = require('node:widgets');\n[w] = other();\nw.spin();", [['node:widgets', 'require']]],
+      ["let w = require('node:widgets');\nfor (w of list) w.spin();", [['node:widgets', 'require']]],
+    ],
+    EVERY,
+  );
+});
+
+test('a computed member proves nothing', async () => {
+  await check(
+    [
+      [`${NS}ns[name]();`, [IMPORTED]],
+      [`${NS}ns[\`spin\`]();`, [IMPORTED]],
+      [`${NS}const other = ns;\nother.spin();`, [IMPORTED]],
+      [`${NS}const { ...rest } = ns;\nrest.spin();`, [IMPORTED]],
+      [`${NS}const mine = { ...ns };\nmine.spin();`, [IMPORTED]],
+      [`${NS}use(ns);`, [IMPORTED]],
+      [`${NS}value.spin();\nmake().spin();\nthis.ns.spin();`, [IMPORTED]],
+      ["require('node:widgets')[name]();", [['node:widgets', 'require']]],
+      ["import { spin } from 'node:widgets';\nspin();\nspin();", [['node:widgets#spin', 'named_import']]],
+    ],
+    EVERY,
+  );
+});
+
+test('a name in a type position is not a use', async () => {
+  await check(
+    [
+      [`${NS}let turn: typeof ns.spin;`, [IMPORTED]],
+      [`${NS}type Turn = typeof ns.spin;\nlet g: ns.Gear;`, [IMPORTED]],
+      [`${NS}interface Turns { [ns.key]: string }`, [IMPORTED]],
+      [`${NS}const x = y as typeof ns.spin;`, [IMPORTED]],
+      [`${NS}list<typeof ns.spin>();`, [IMPORTED]],
+      [`${NS}class Big implements ns.Gear {}`, [IMPORTED]],
+    ],
+    TYPESCRIPT,
+  );
+});
+
+test('a use in a large file of many scopes is still found', async () => {
+  const many = Array.from({ length: 4000 }, (_, at) => `function f${String(at)}(ns) { if (ns) { const a = ns.spin(); } }`).join('\n');
+  const uses = await usesOf(`${NS}${many}\nns.turn();`);
+  assert.deepEqual(
+    uses.map((use) => use.key),
+    ['node:widgets', 'node:widgets#turn'],
+  );
+});
