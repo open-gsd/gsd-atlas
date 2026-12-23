@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 import { PROTOCOL_VERSION, eventId, verdictSchema } from '../host-client/index.ts';
-import type { HostClient, ProfileStatus, Session, TellEvent, Verdict } from '../host-client/index.ts';
+import type { FileChangeInput, HostClient, ProfileStatus, Session, TellEvent, Verdict } from '../host-client/index.ts';
 import type { ClaudeHookOutput } from './claude-code-output.ts';
 
 export const CLAUDE_CODE_SURFACE = 'claude-code';
@@ -20,24 +20,105 @@ export type ClaudeCodeEventName = 'PreToolUse' | 'SessionStart' | 'PreCompact';
 const text = z.string().min(1);
 /** Loose objects: Claude Code adds fields over time, and Atlas reads only these. */
 const common = { session_id: text, cwd: text.refine((value) => path.isAbsolute(value)), agent_id: z.string().optional() };
+/**
+ * The write tools of Xcode's MCP server, under whatever name it was added. Their field names are not confirmed: they are
+ * tried on a Mac in Phase 9, and a payload that names them another way goes unjudged.
+ */
+const XCODE_WRITE_TOOL = /^mcp__.+__Xcode(Write|Update|MV|RM)$/;
 const preToolUse = z.looseObject({
   ...common,
   hook_event_name: z.literal('PreToolUse'),
-  tool_name: z.enum(['Write', 'Edit', 'MultiEdit']),
+  tool_name: z.union([z.enum(['Write', 'Edit', 'MultiEdit']), z.string().regex(XCODE_WRITE_TOOL)]),
   tool_use_id: z.string().optional(),
-  tool_input: z.looseObject({
-    file_path: text,
-    content: z.string().optional(),
-    new_string: z.string().optional(),
-    edits: z.array(z.looseObject({ new_string: z.string() })).optional(),
-  }),
+  /** Loose: each tool has its own fields, and only the ones named below are read. */
+  tool_input: z.looseObject({}),
 });
 const sessionStart = z.looseObject({ ...common, hook_event_name: z.literal('SessionStart'), source: z.string().optional() });
 const preCompact = z.looseObject({ ...common, hook_event_name: z.literal('PreCompact'), trigger: z.string().optional() });
 
-/** The text a Write, Edit or MultiEdit would put in the file. */
-function proposedContent(input: z.infer<typeof preToolUse>['tool_input']): string | undefined {
-  return input.content ?? input.new_string ?? input.edits?.map((edit) => edit.new_string).join('\n');
+type ToolInput = Readonly<Record<string, unknown>>;
+type TextEdit = NonNullable<FileChangeInput['edits']>[number];
+/** What a tool call does to files, as its event says it. */
+type Described = Pick<TellEvent, 'paths' | 'proposed_content' | 'changes'> & { readonly action: 'write' | 'edit' };
+
+const PATH_FIELDS = ['file_path', 'filePath', 'path'] as const;
+
+/** The first of `names` that holds a text. */
+function textOf(input: ToolInput, ...names: readonly string[]): string | undefined {
+  for (const name of names) {
+    const value = input[name];
+    if (typeof value === 'string') return value;
+  }
+  return undefined;
+}
+
+/** A path the tool names, from the session's directory. Undefined: it names none, or the directory itself. */
+function fileOf(cwd: string, input: ToolInput, ...names: readonly string[]): string | undefined {
+  const named = textOf(input, ...names);
+  if (named === undefined || named === '') return undefined;
+  const file = path.relative(cwd, path.resolve(cwd, named));
+  return file === '' ? undefined : file;
+}
+
+/** One replacement, or undefined without both its texts. An empty old text is how a tool creates a file. */
+function replacementOf(input: unknown): TextEdit | undefined {
+  if (typeof input !== 'object' || input === null) return undefined;
+  const fields = input as ToolInput;
+  const old_text = textOf(fields, 'old_string', 'oldString', 'old_text', 'oldText');
+  const new_text = textOf(fields, 'new_string', 'newString', 'new_text', 'newText');
+  if (old_text === undefined || new_text === undefined) return undefined;
+  const all = fields['replace_all'] ?? fields['replaceAll'];
+  return { old_text, new_text, ...(typeof all === 'boolean' ? { replace_all: all } : {}) };
+}
+
+function writing(file: string, content: string | undefined): Described {
+  return { action: 'write', paths: [file], ...(content === undefined ? {} : { proposed_content: content }) };
+}
+
+/**
+ * The replacements a call makes in one file. A change can not carry an empty old text, so a first replacement that
+ * creates the file becomes a write. One that can not be read leaves the event without changes, which is not judged.
+ */
+function editing(file: string, replacements: readonly (TextEdit | undefined)[]): Described {
+  const unread: Described = { action: 'edit', paths: [file] };
+  const edits = replacements.filter((each) => each !== undefined);
+  const [first, ...rest] = edits;
+  if (first === undefined || edits.length !== replacements.length) return unread;
+  const created = first.old_text === '' ? first.new_text : undefined;
+  const after = created === undefined ? edits : rest;
+  if (after.some((each) => each.old_text === '')) return unread;
+  if (created === undefined) return { ...unread, changes: [{ path: file, operation: 'edit', edits: after }] };
+  if (after.length === 0) return writing(file, created);
+  return {
+    action: 'write',
+    paths: [file],
+    changes: [
+      { path: file, operation: 'write', content: created },
+      { path: file, operation: 'edit', edits: after },
+    ],
+  };
+}
+
+/** What a call of `tool` does, or undefined when it names no file. */
+function describedBy(tool: string, cwd: string, input: ToolInput): Described | undefined {
+  const xcode = XCODE_WRITE_TOOL.exec(tool)?.[1];
+  if (xcode === 'MV') {
+    const from = fileOf(cwd, input, 'sourcePath', 'source_path', ...PATH_FIELDS);
+    const to = fileOf(cwd, input, 'destinationPath', 'destination_path', 'destination', 'to');
+    if (from === undefined || to === undefined) return undefined;
+    return { action: 'edit', paths: [from, to], changes: [{ path: from, operation: 'move', to }] };
+  }
+  const file = fileOf(cwd, input, ...(xcode === undefined ? (['file_path'] as const) : PATH_FIELDS));
+  if (file === undefined) return undefined;
+  if (xcode === 'RM') return { action: 'edit', paths: [file], changes: [{ path: file, operation: 'delete' }] };
+  if (tool === 'Write') return writing(file, textOf(input, 'content'));
+  if (tool === 'Edit') return editing(file, [replacementOf(input)]);
+  if (tool === 'MultiEdit') return editing(file, Array.isArray(input['edits']) ? input['edits'].map(replacementOf) : []);
+  // An Xcode write or update, told apart by the texts it carries and not by its name.
+  const replacement = replacementOf(input);
+  if (replacement !== undefined) return editing(file, [replacement]);
+  const content = textOf(input, 'content');
+  return content === undefined && xcode === 'Update' ? editing(file, []) : writing(file, content);
 }
 
 /**
@@ -83,16 +164,8 @@ export function toTellEvent(eventName: ClaudeCodeEventName, payload: unknown): T
   }
   const input = preToolUse.safeParse(payload).data;
   if (input === undefined) return undefined;
-  const file = path.relative(input.cwd, path.resolve(input.cwd, input.tool_input.file_path));
-  if (file === '') return undefined;
-  const content = proposedContent(input.tool_input);
-  return {
-    ...identity(eventName, input, payload, { toolUseId: input.tool_use_id }),
-    kind: 'before_action',
-    action: input.tool_name === 'Write' ? 'write' : 'edit',
-    paths: [file],
-    ...(content === undefined ? {} : { proposed_content: content }),
-  };
+  const described = describedBy(input.tool_name, input.cwd, input.tool_input);
+  return described && { ...identity(eventName, input, payload, { toolUseId: input.tool_use_id }), kind: 'before_action', ...described };
 }
 
 /** Claude Code takes at most 10,000 characters of hook output as context, so every output stays under that. */
