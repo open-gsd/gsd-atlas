@@ -507,7 +507,7 @@ test('installed tarball runs the bins', async () => {
   );
   assert.equal(loaded.exitCode, 0, `@parcel/watcher and @modelcontextprotocol/server must load from the installed tree:\n${loaded.stderr}`);
 
-  // The installed MCP bin serves a real stdio session: initialize, then tools/list with the seven tools, and it
+  // The installed MCP bin serves a real stdio session: initialize, then tools/list with the fourteen tools, and it
   // exits 0 when input ends. It does so with an empty user directory and no repository.
   const server = new McpProcess(mcpBin, prefix, { GSD_ATLAS_USER_DIR: empty('empty user for mcp') });
   try {
@@ -516,10 +516,13 @@ test('installed tarball runs the bins', async () => {
     const tools = await server.listTools();
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
-      ['atlas_status', 'code_context', 'code_explain', 'code_find', 'code_impact', 'code_refs', 'lang_list'],
-      'the installed bin lists exactly seven tools',
+      [
+        ...['atlas_check', 'atlas_history', 'atlas_how', 'atlas_impact', 'atlas_plan', 'atlas_review', 'atlas_status', 'atlas_tell'],
+        ...['code_context', 'code_explain', 'code_find', 'code_impact', 'code_refs', 'lang_list'],
+      ],
+      'the installed bin lists exactly fourteen tools',
     );
-    assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint === true));
+    for (const tool of tools) assert.equal(tool.annotations?.readOnlyHint, tool.name !== 'atlas_tell', `${tool.name}: only tell records anything`);
     const exit = await server.shutdown();
     assert.equal(exit.exitCode, 0, stderrOf(exit));
     for (const line of server.lines) assert.doesNotThrow(() => JSON.parse(line), `stdout carries only JSON: ${line}`);

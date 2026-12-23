@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { PROTOCOL_VERSION, TOOLS, buildRequest } from '../host-client/index.ts';
+import { PROTOCOL_VERSION, TOOLS, buildGuideRequest, buildRequest } from '../host-client/index.ts';
 import type { Envelope, HostClient, Request } from '../host-client/index.ts';
 import { runCli } from './index.ts';
 
@@ -19,7 +21,8 @@ const SUB = path.join(REPO, 'src');
 
 const okReply = (schema: string): Envelope => ({ schema, ok: true, data: {}, diagnostics: [] });
 
-function harness(reply: Envelope): Harness {
+/** `stdin` is what `--event -` reads; the default stream is never read by a test. */
+function harness(reply: Envelope, stdin = ''): Harness {
   const requests: Request[] = [];
   const stdout: string[] = [];
   const stderr: string[] = [];
@@ -40,6 +43,9 @@ function harness(reply: Envelope): Harness {
         stdout: { write: (text) => stdout.push(text) },
         stderr: { write: (text) => stderr.push(text) },
         cwd: WORK,
+        stdin: (async function* () {
+          yield Buffer.from(stdin);
+        })(),
       }),
   };
 }
@@ -390,6 +396,75 @@ describe('usage text', () => {
     const text = h.stdout.join('');
     for (const word of ['find', 'refs', 'context', 'impact', 'health', 'build', 'maintain', 'status', 'init', 'lang list', 'lang test', '--since', '--full', '--depth', '--path']) {
       assert.ok(text.includes(word), word);
+    }
+  });
+});
+
+describe('ask: the CLI twin of the intent tools', () => {
+  it('sends the request buildGuideRequest builds, with --repo as the worktree', async () => {
+    const h = harness(okReply('gsd-atlas.answer/1'));
+    const argv = ['ask', 'impact', '--question', 'why', '--symbol', 'a', '--symbol', 'b', '--path', 'x.ts', '--path', 'y.ts', '--budget', '900', '--cursor', 'cur', '--repo', REPO, '--cwd', SUB];
+    assert.equal(await h.run(argv), 0);
+    assert.deepEqual(h.requests, [
+      buildGuideRequest('atlas_impact', { question: 'why', symbols: ['a', 'b'], paths: ['x.ts', 'y.ts'], budget_tokens: 900, cursor: 'cur', worktree: REPO }),
+    ]);
+    const near = harness(okReply('gsd-atlas.answer/1'));
+    assert.equal(await near.run(['ask', 'how', '--cwd', SUB]), 0);
+    assert.deepEqual(near.requests, [buildGuideRequest('atlas_how', { worktree: SUB })]);
+  });
+
+  it('a missing, unknown or second intent, a bad budget and a flag ask does not take are usage errors', async () => {
+    for (const argv of [['ask'], ['ask', 'tell'], ['ask', 'guess'], ['ask', 'how', 'impact'], ['ask', 'how', '--budget', '0'], ['ask', 'how', '--limit', '3']]) {
+      const h = harness(okReply('gsd-atlas.x/1'));
+      assert.equal(await h.run(argv), 1, `argv ${JSON.stringify(argv)}`);
+      assert.deepEqual(h.requests, []);
+    }
+  });
+});
+
+describe('tell: the CLI twin of atlas_tell', () => {
+  const EVENT = { id: 'e1', kind: 'decision', session: { surface: 'cli', session_id: 's1', caller: 'person', worktree: REPO } };
+
+  it('--event - sends the event read from standard input', async () => {
+    const h = harness(okReply('gsd-atlas.verdict/1'), JSON.stringify(EVENT));
+    assert.equal(await h.run(['tell', '--event', '-']), 0);
+    assert.deepEqual(h.requests, [buildGuideRequest('atlas_tell', EVENT)]);
+    assert.equal(h.stdout.length, 1);
+  });
+
+  it('--event <file> sends the event in that file, a relative path being read from the working directory', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-tell-'));
+    try {
+      const file = path.join(dir, 'event.json');
+      fs.writeFileSync(file, JSON.stringify(EVENT));
+      for (const given of [file, path.relative(WORK, file)]) {
+        const h = harness(okReply('gsd-atlas.verdict/1'));
+        assert.equal(await h.run(['tell', '--event', given]), 0, h.stderr.join(''));
+        assert.deepEqual(h.requests, [buildGuideRequest('atlas_tell', EVENT)]);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('no --event, an unreadable file, text that is not JSON, a value that is not an event and too much input are usage errors that quote none of the input', async () => {
+    const secret = 'do-not-repeat-me';
+    const cases: ReadonlyArray<readonly [readonly string[], string, RegExp]> = [
+      [['tell'], '', /needs --event/],
+      [['tell', 'extra', '--event', '-'], JSON.stringify(EVENT), /takes no arguments/],
+      [['tell', '--event', path.join(WORK, 'absent.json')], '', /could not be read/],
+      [['tell', '--event', '-'], `{ ${secret}`, /not JSON/],
+      [['tell', '--event', '-'], JSON.stringify({ ...EVENT, [secret]: 1 }), /invalid arguments/],
+      [['tell', '--event', '-'], JSON.stringify([EVENT]), /invalid arguments/],
+      [['tell', '--event', '-'], ' '.repeat(1024 * 1024 + 1), /larger than/],
+    ];
+    for (const [argv, stdin, reason] of cases) {
+      const h = harness(okReply('gsd-atlas.x/1'), stdin);
+      assert.equal(await h.run(argv), 1, `argv ${JSON.stringify(argv)}`);
+      assert.deepEqual(h.requests, []);
+      const first = h.stderr.join('').split('\n')[0] ?? '';
+      assert.match(first, reason);
+      if (!first.includes('invalid arguments')) assert.ok(!first.includes(secret), first);
     }
   });
 });

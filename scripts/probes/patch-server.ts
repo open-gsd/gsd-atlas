@@ -30,13 +30,13 @@ export function patchServerSource(source: string, options: PatchOptions): string
   let out = source;
   if (options.instructions === false) out = replaceOnce(out, 'options.instructions ?? SERVER_INSTRUCTIONS', 'undefined');
   if (options.tools !== undefined) {
-    out = replaceOnce(out, 'for (const tool of TOOLS) {', `for (const tool of TOOLS.filter((t) => new Set(${JSON.stringify([...options.tools])}).has(t.name))) {`);
+    out = replaceOnce(out, 'for (const tool of REGISTERED) {', `for (const tool of REGISTERED.filter((t) => new Set(${JSON.stringify([...options.tools])}).has(t.name))) {`);
   }
   if (options.budgetTokens !== undefined) {
     out = replaceOnce(
       out,
-      'buildRequest(tool.name, asRecord(args))',
-      `buildRequest(tool.name, ${JSON.stringify(CODE_TOOLS)}.includes(tool.name) ? { budget_tokens: ${String(options.budgetTokens)}, ...asRecord(args) } : asRecord(args))`,
+      'tool.request(asRecord(args))',
+      `tool.request(${JSON.stringify(CODE_TOOLS)}.includes(tool.name) ? { budget_tokens: ${String(options.budgetTokens)}, ...asRecord(args) } : asRecord(args))`,
     );
   }
   if (options.shortDescriptions === true) {

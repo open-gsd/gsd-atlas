@@ -8,10 +8,11 @@
  * Exit codes (src/cli/exit.ts): 0 ok; 1 usage error, invalid arguments, or a target that is neither a module folder
  * nor a known module id; 2 any other failure; 3 the writer lease is held by another process or the host is busy.
  */
+import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { INDEX_STATE_SCHEMA, PROTOCOL_VERSION } from '../host-client/index.ts';
+import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION } from '../host-client/index.ts';
 import type { Envelope, HostClient, IndexStateData, Request } from '../host-client/index.ts';
 import { runAllow } from './allow.ts';
 import { runBug } from './bug.ts';
@@ -23,8 +24,8 @@ import { AGENT_IDS } from './init-targets.ts';
 import type { AgentId } from './init-targets.ts';
 import { parseProfileEdits, runProfile, runProfileConfirm } from './profile.ts';
 import { oneLine, printEnvelope, ratedLine } from './text.ts';
-import { COMMANDS, FLAGS, inputFromFlags, requestFor, resolveCommand, unusedFlag } from './tool-commands.ts';
-import type { FlagValues } from './tool-commands.ts';
+import { COMMANDS, FLAGS, inputFromFlags, requestFor, resolveCommand, tellInput, unusedFlag } from './tool-commands.ts';
+import type { Command, FlagValues } from './tool-commands.ts';
 
 export { INIT_SCHEMA };
 
@@ -46,6 +47,8 @@ export interface CliIo {
   readonly stdoutIsTTY?: boolean;
   /** Asks one question on the terminal and resolves to the line typed. Only `allow`, `diagnostics`, `bug` and `profile confirm` ask. */
   readonly prompt?: (question: string) => Promise<string>;
+  /** What `tell --event -` reads. Default: this process's standard input. */
+  readonly stdin?: AsyncIterable<string | Uint8Array>;
 }
 
 const USAGE = [
@@ -163,6 +166,44 @@ async function init(io: CliIo, values: FlagValues): Promise<number> {
     io.stderr.write(`${line}\n`);
   }
   return result.exitCode;
+}
+
+/**
+ * The text of `tell`'s event: standard input for `-`, else the file, a relative one read from the working directory. No
+ * more is read than the host accepts in one request.
+ */
+async function readEvent(io: CliIo, source: string): Promise<{ readonly text: string } | { readonly refused: string }> {
+  const stream: AsyncIterable<string | Uint8Array> =
+    source === '-' ? (io.stdin ?? process.stdin) : createReadStream(path.resolve(io.cwd ?? '.', source));
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of stream) {
+      const bytes = Buffer.from(chunk);
+      size += bytes.length;
+      if (size > MAX_BODY_BYTES) return { refused: `the event is larger than ${String(MAX_BODY_BYTES)} bytes` };
+      chunks.push(bytes);
+    }
+  } catch (error) {
+    return { refused: `the event could not be read: ${reasonOf(error)}` };
+  }
+  return { text: Buffer.concat(chunks).toString('utf8') };
+}
+
+/** `gsd-atlas tell --event <file | ->`: read one event, check it and send it. No reason repeats the text it read. */
+async function tell(io: CliIo, command: Command, values: FlagValues): Promise<number> {
+  const source = values.event;
+  if (typeof source !== 'string' || source === '') return usageError(io, 'tell needs --event <file>, or --event - for standard input');
+  const read = await readEvent(io, source);
+  if ('refused' in read) return usageError(io, read.refused);
+  let event: unknown;
+  try {
+    event = JSON.parse(read.text);
+  } catch {
+    return usageError(io, 'the event is not JSON');
+  }
+  const input = tellInput(event);
+  return input.ok ? send(io, requestFor(command, input.input)) : usageError(io, input.message);
 }
 
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
@@ -296,6 +337,13 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         },
         (message) => usageError(io, message),
       );
+    }
+    case 'guide': {
+      if (command.name === 'tell') {
+        return rest.length > 0 ? usageError(io, 'tell takes no arguments, only --event') : tell(io, command, values);
+      }
+      const input = inputFromFlags(command, values, rest, { cwd: io.cwd ?? path.resolve('.') });
+      return input.ok ? send(io, requestFor(command, input.input)) : usageError(io, input.message);
     }
     case 'lang': {
       const roots = rootsFrom(values as RootFlags);
