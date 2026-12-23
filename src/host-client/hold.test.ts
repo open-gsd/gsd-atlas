@@ -49,8 +49,8 @@ interface Raw {
 interface World {
   readonly root: string;
   readonly paths: HostPaths;
-  /** Start a hold that is stopped in cleanup. */
-  hold(): { stop(): void };
+  /** Start a hold that is stopped in cleanup. It asks again after `RETRY_MS` unless `options` say otherwise. */
+  hold(options?: { readonly retryMs?: number }): { stop(): void };
   /** Serve the socket as the resident host does. */
   serve(): Promise<Holds>;
   /**
@@ -72,8 +72,8 @@ function makeWorld(t: TestContext): World {
   return {
     root: tmp.path,
     paths,
-    hold() {
-      const hold = holdResidentHost({ paths, retryMs: RETRY_MS });
+    hold(options = { retryMs: RETRY_MS }) {
+      const hold = holdResidentHost({ paths, ...options });
       stops.push(() => hold.stop());
       return hold;
     },
@@ -153,6 +153,27 @@ describe('holding the resident host', () => {
     // The fourth was answered 200 and stays open, so no other follows it.
     await pause(SEVERAL_RETRIES_MS);
     assert.deepEqual(host.asked, Array.from({ length: 4 }, () => holdRequest(w.paths)));
+  });
+
+  it('leaves its pause between two requests', { skip: SKIP }, async (t) => {
+    const w = makeWorld(t);
+    const host = await w.serveRaw(Array.from({ length: 1_000 }, () => 404));
+    const retryMs = 200;
+    const from = performance.now();
+    w.hold({ retryMs });
+    await pollUntil(CEILING_MS, 'four requests', () => host.asked.length >= 4);
+    // A busy machine makes the pauses longer, never shorter, so only the lower bound is checked. The tenth is for the timer's rounding.
+    const took = performance.now() - from;
+    assert.ok(took >= 3 * retryMs * 0.9, `four requests, so three pauses, took ${String(took)} ms`);
+  });
+
+  it('without a pause given, does not ask again soon', { skip: SKIP }, async (t) => {
+    const w = makeWorld(t);
+    const host = await w.serveRaw(Array.from({ length: 1_000 }, () => 404));
+    w.hold({});
+    await pollUntil(CEILING_MS, 'a refused request', () => host.asked.length >= 1);
+    await pause(SEVERAL_RETRIES_MS);
+    assert.equal(host.asked.length, 1);
   });
 
   it('stop() closes the connection, and nothing is asked afterwards', { skip: SKIP }, async (t) => {
