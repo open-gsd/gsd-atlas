@@ -9,7 +9,7 @@ import type { z } from 'zod';
 
 import { PROTOCOL_VERSION } from '../facts/index.ts';
 import type { Request } from '../facts/index.ts';
-import { INTENTS, TELL_TOOL_NAME, askRequestSchema, tellEventSchema } from './schema.ts';
+import { INTENTS, TELL_TOOL_NAME, askRequestSchema, tellToolInputSchema } from './schema.ts';
 import type { Intent } from './schema.ts';
 
 export type GuideToolName = `atlas_${Intent}` | typeof TELL_TOOL_NAME;
@@ -20,7 +20,7 @@ export interface GuideTool {
   readonly intent: Intent | 'tell';
   readonly title: string;
   readonly description: string;
-  /** A strict object schema, or a union of them: unknown keys are refused. */
+  /** One strict object schema, never a union: unknown keys are refused. */
   readonly inputSchema: z.ZodType;
   /** False only for tell, which the session ledger records. */
   readonly readOnlyHint: boolean;
@@ -64,8 +64,8 @@ export const GUIDE_TOOLS: readonly GuideTool[] = [
     intent: 'tell',
     title: 'Tell Atlas what happens',
     description:
-      'Tell Atlas about an event: before or after an action such as an edit or a commit, a decision, or the start or end of a session. The reply is the verdict on that event. An event id is decided once in a session: sending it again returns the first verdict, so give each new event a new id.',
-    inputSchema: tellEventSchema,
+      'Tell Atlas about an event: before or after an action such as an edit or a commit, a decision, or the start or end of a session. A before_action or after_action event must name its action. The reply is the verdict on that event. An event id is decided once in a session: sending it again returns the first verdict, so give each new event a new id.',
+    inputSchema: tellToolInputSchema,
     readOnlyHint: false,
   },
 ];

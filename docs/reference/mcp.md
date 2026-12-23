@@ -92,7 +92,7 @@ Tells the Guide that something happened and returns its verdict. The arguments a
 | --- | --- | --- | --- |
 | `id` | string | yes | The event's id. An id is decided once for a repository, session, agent and `kind`: a repeat returns the first verdict, whichever surface sends it. |
 | `kind` | string | yes | `session_start`, `session_end`, `before_compaction`, `stop`, `before_action`, `after_action`, `grilling_answer`, `decision` or `external_event`. |
-| `action` | string | for `before_action` and `after_action` | `edit`, `write`, `search`, `command`, `commit`, `push` or `pull_request`. |
+| `action` | string | for `before_action` and `after_action` | `edit`, `write`, `search`, `command`, `commit`, `push` or `pull_request`. The tool's schema lists it as optional, because a plain object schema cannot make one field depend on another; an event that needs it and has none is refused with `bad_request`. |
 | `session` | object | yes | `surface`, `session_id`, `agent_id` (optional), `caller` (`agent` or `person`) and `worktree` (an absolute directory inside the repository). |
 | `paths` | array of string | no | The files the event is about. |
 | `proposed_content` | string | no | The content an edit or write is about to make. |

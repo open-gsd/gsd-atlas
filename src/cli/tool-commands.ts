@@ -11,7 +11,7 @@
  */
 import path from 'node:path';
 
-import { ANSWER_ID_PATTERN, GUIDE_TOOLS, PROTOCOL_VERSION, RATING_FEATURES, RATING_VALUES, TOOLS, buildGuideRequest, buildRequest } from '../host-client/index.ts';
+import { ANSWER_ID_PATTERN, GUIDE_TOOLS, PROTOCOL_VERSION, RATING_FEATURES, RATING_VALUES, TOOLS, buildGuideRequest, buildRequest, tellEventSchema } from '../host-client/index.ts';
 import type { GuideToolName, Request, ToolName } from '../host-client/index.ts';
 
 /**
@@ -502,11 +502,9 @@ function validateGuide(input: Record<string, unknown>): InputResult {
   return checked.success ? { ok: true, input: { ...asked, intent } } : refuse(invalid(checked.error));
 }
 
-/** `tell`'s input, the event it read, checked against the schema the MCP server publishes for atlas_tell. */
+/** `tell`'s input, the event it read, checked against the event schema, as the host checks it. */
 export function tellInput(event: unknown): InputResult {
-  const definition = GUIDE_TOOLS.find((tool) => tool.intent === 'tell');
-  if (definition === undefined) return refuse('tell has no tool definition');
-  const checked = definition.inputSchema.safeParse(event);
+  const checked = tellEventSchema.safeParse(event);
   // The event is sent as it was read, not as the schema rebuilt it: an MCP call's arguments are not rewritten either.
   return checked.success ? { ok: true, input: event as Record<string, unknown> } : refuse(invalid(checked.error));
 }

@@ -21,10 +21,10 @@ const NOT_BUILT: ReadonlySet<EventKind> = new Set(['grilling_answer', 'decision'
 /** The events whose verdict carries the session context (GUIDE-14). */
 const WITH_CONTEXT: ReadonlySet<EventKind> = new Set(['session_start', 'before_compaction']);
 
-/** The refusal of a malformed input. It names the field, never what the caller sent. */
-export function badRequest<T>(what: string, error: z.ZodError): Envelope<T> {
+/** The refusal of a malformed input. It names the field and the rule it breaks, if given, never what the caller sent. */
+export function badRequest<T>(what: string, error: z.ZodError, rule?: string): Envelope<T> {
   const where = error.issues[0]?.path.join('.') ?? '';
-  const message = `not a valid ${what}${where === '' ? '' : `: see ${where}`}`;
+  const message = `not a valid ${what}${where === '' ? '' : `: see ${where}`}${rule === undefined ? '' : ` (${rule})`}`;
   return failEnvelope(ERROR_SCHEMA, [diagnostic('bad_request', 'error', message)]);
 }
 
@@ -64,7 +64,11 @@ function decide(deps: GuideDeps, event: TellEvent, stale: boolean): Verdict {
 
 export async function tell(deps: GuideDeps, input: TellEvent): Promise<Envelope<Verdict>> {
   const parsed = tellEventSchema.safeParse(input);
-  if (!parsed.success) return badRequest('event', parsed.error);
+  if (!parsed.success) {
+    // The published tool schema cannot say this, so the refusal does.
+    const noAction = parsed.error.issues[0]?.path[0] === 'action' && input.action === undefined;
+    return badRequest('event', parsed.error, noAction ? 'before_action and after_action need one' : undefined);
+  }
   const event = parsed.data;
 
   const { worktree } = event.session;
