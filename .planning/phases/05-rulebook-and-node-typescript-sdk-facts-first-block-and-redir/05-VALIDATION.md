@@ -1,0 +1,93 @@
+---
+phase: "05"
+slug: "rulebook-and-node-typescript-sdk-facts-first-block-and-redir"
+status: draft
+nyquist_compliant: false
+wave_0_complete: false
+created: "2026-12-23"
+---
+
+# Phase 05 — Validation Strategy
+
+> Per-phase validation contract for feedback sampling during execution. Derived from the Validation Architecture section of 05-RESEARCH.md.
+
+---
+
+## Test Infrastructure
+
+| Property | Value |
+|----------|-------|
+| **Framework** | `node:test` |
+| **Config file** | none (`package.json` script) |
+| **Quick run command** | `node --test <touched test file>` |
+| **Module run command** | `node --test "src/<module>/**/*.test.ts"` |
+| **Static checks** | `npm run lint && npm run typecheck && npm run schema:check` |
+| **Full suite command** | `npm test` (rebuilds `dist/`, needs the network, one run at a time per checkout) |
+| **Estimated runtime** | not measured |
+
+---
+
+## Sampling Rate
+
+- **After every task commit:** the touched test file
+- **After every plan wave:** the touched modules' tests and the static checks
+- **Before `/gsd-verify-work`:** the full suite once, green. The project rules ask for one full run at the end, not one per wave.
+- **Max feedback latency:** one test file per task
+
+---
+
+## Per-Requirement Verification Map
+
+Test files are targets from research. Each plan's own `<automated>` command is the one to run.
+
+| Requirement | Behaviour | Test Type | Test Target | File Exists | Status |
+|-------------|-----------|-----------|-------------|-------------|--------|
+| SDK-01, PROF-06 | stability inheritance, back-port union, ranges, guards, replacement filtering | unit | `src/sdk/node/*.test.ts`, `src/rulebook/uses/*.test.ts` | ❌ W0 | ⬜ pending |
+| SDK-01 | conditional refetch, fixed host, size and time limits (fake fetch) | unit | `src/sdk/node/fetch.test.ts` | ❌ W0 | ⬜ pending |
+| SDK-02 | both TypeScript lib layouts and `@types` | unit | `src/sdk/typescript/*.test.ts` | ❌ W0 | ⬜ pending |
+| SDK-03, FOUND-06, RULE-16 | typed tables and lookup on both SQLite drivers; a vanished source marks rules stale | contract | `src/fact-store/*.test.ts` | extend | ⬜ pending |
+| SDK-07 | no SDK content in the package or tracked files | integration | `scripts/package.test.ts` and a tracked-file test | extend | ⬜ pending |
+| RULE-01, 05, 06, 08 | proven, new, old and unknown classification; no process in `fast` | unit | `src/rulebook/judge.test.ts` | ❌ W0 | ⬜ pending |
+| RULE-02, 03, 04, 07, 15 | bundle load, unreadable-file report, class, precedence | unit | `src/rulebook/bundle/*.test.ts` | ❌ W0 | ⬜ pending |
+| RULE-11, 12, 13, 14 | approval, refusal of agents, drafts, lifecycle writes | unit, e2e | `src/rulebook/apply.test.ts`, `scripts/rules-e2e.test.ts` | ❌ W0 | ⬜ pending |
+| RULE-08 (linter) | missing linter, config error, timeout, base lint | integration | `src/command-runner/*.test.ts` | ❌ W0 | ⬜ pending |
+| GUIDE-05, 06 | deny, retry passes, reads allowed, Xcode payload | unit, e2e | `src/hook-adapters/claude-code.test.ts`, `scripts/host-hook-e2e.test.ts` | extend | ⬜ pending |
+| GUIDE-08 | third attempt escalates, survives a restart, replay not counted | unit, e2e | `src/guide/ledger.test.ts` | extend | ⬜ pending |
+| GUIDE-09 | shell write caught, failed command too, other sessions' changes listed | e2e | `scripts/diff-check-e2e.test.ts` | ❌ W0 | ⬜ pending |
+| GUIDE-13, COORD-08 | staged and base checks, exit codes, `unchecked` count, same verdict as the hooks | e2e | `scripts/check-e2e.test.ts`, `scripts/verdict-parity.test.ts` | new, extend | ⬜ pending |
+| INTG-01 | patch parse and apply, same deny shape, trust message | unit, e2e | `src/hook-adapters/codex.test.ts` | ❌ W0 | ⬜ pending |
+| MEAS-01 | migration 3, no free text accepted | unit | `src/metrics/metrics.test.ts` | extend | ⬜ pending |
+
+*Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
+
+---
+
+## Wave 0 Requirements
+
+- [ ] Synthetic Node data fixtures with invented API names: sub-levels, back-ports, anomalous lists, lifted page stability, `name: "Type"`
+- [ ] Sample repository builder with a profile, rules, exceptions and a business folder
+- [ ] Injectable fetch and clock for the catalog
+- [ ] Hand-written hook payloads for the new Claude Code events and for Codex
+- [ ] Not-required CI job for D-42, with `scripts/ci-config.test.ts` updated beside it
+
+---
+
+## Manual-Only Verifications
+
+| Behavior | Requirement | Why Manual | Test Instructions |
+|----------|-------------|------------|-------------------|
+| First block and compliant retry in a real session | GUIDE-05, INTG-01 | needs live agent hosts and the Codex trust step | D-44: one short session each in Claude Code and Codex, in the fresh temporary gsd-core clone of D-41 |
+| Shell write caught after the command and at Stop | GUIDE-09 | live hosts decide how hook output is shown (research A3, A4) | same sessions |
+| Profile of gsd-atlas confirmed | D-45 | only a person may confirm | a person runs `gsd-atlas profile confirm` |
+
+---
+
+## Validation Sign-Off
+
+- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
+- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
+- [ ] Wave 0 covers all MISSING references
+- [ ] No watch-mode flags
+- [ ] `nyquist_compliant: true` set in frontmatter
+
+**Approval:** pending
