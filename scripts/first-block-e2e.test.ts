@@ -111,6 +111,8 @@ interface World {
   readonly home: string;
   readonly userDir: string;
   readonly catalog: string;
+  /** Close the host and serve again from the same directories, as after a restart. */
+  restart(): Promise<void>;
 }
 
 interface WorldOptions {
@@ -148,18 +150,22 @@ async function world(t: TestContext, { confirm = true, facts = true }: WorldOpti
 
   const parses: Parses = { count: 0, run: (real) => real() };
   let recorder: RecordingRunner | undefined;
-  const started = await serveResidentHost({
-    env,
-    home,
-    cwd: repo.dir,
-    stderr: { write: () => true },
-    wrapRunner: (built) => (recorder = createRecordingRunner({ delegate: built })),
-    wrapEngine: counted(parses),
-    onStopped: () => {},
-  });
-  assert.ok(started.role === 'serving', `the host serves: ${started.role}`);
+  const serve = async () => {
+    const started = await serveResidentHost({
+      env,
+      home,
+      cwd: repo.dir,
+      stderr: { write: () => true },
+      wrapRunner: (built) => (recorder = createRecordingRunner({ delegate: built })),
+      wrapEngine: counted(parses),
+      onStopped: () => {},
+    });
+    assert.ok(started.role === 'serving', `the host serves: ${started.role}`);
+    return started;
+  };
+  let host = await serve();
   t.after(async () => {
-    await started.stop();
+    await host.stop();
     user.cleanup();
     repo.cleanup();
   });
@@ -190,11 +196,22 @@ async function world(t: TestContext, { confirm = true, facts = true }: WorldOpti
     catalog.close();
   }
 
+  // The session's first event resolves the repository, which asks git. Judging the hook calls after it starts nothing.
+  const greet = async (): Promise<void> => {
+    const event = toTellEvent('SessionStart', payload({ repo: repo.dir }, 'session-start-startup.json'));
+    assert.ok(event !== undefined);
+    assert.equal((await ask(client, 'tell', event)).ok, true);
+    recorder?.reset();
+  };
   const made: World = {
     repo: repo.dir,
     paths,
     port,
-    recorder,
+    /** That of the host serving now. */
+    get recorder() {
+      assert.ok(recorder !== undefined);
+      return recorder;
+    },
     client,
     parses,
     env,
@@ -202,12 +219,13 @@ async function world(t: TestContext, { confirm = true, facts = true }: WorldOpti
     home,
     userDir: user.path,
     catalog: file,
+    async restart() {
+      await host.stop();
+      host = await serve();
+      await greet();
+    },
   };
-  // The session's first event resolves the repository, which asks git. Judging the hook calls after it starts nothing.
-  const event = toTellEvent('SessionStart', payload(made, 'session-start-startup.json'));
-  assert.ok(event !== undefined);
-  assert.equal((await ask(client, 'tell', event)).ok, true);
-  recorder.reset();
+  await greet();
   return made;
 }
 
@@ -226,25 +244,34 @@ let calls = 0;
 /** Each tool call has its own id; with a repeated one the stored verdict answers. */
 const nextId = (): string => `toolu_demo_write_${String((calls += 1))}`;
 
-/** The Write fixture, with `content` for `file`, as the tool call `id`. */
-function writeBody(made: World, content: string, id: string, file: string): Record<string, unknown> {
+/** The Write fixture made the call of `tool` with `input`, as the tool call `id`. */
+function toolBody(made: World, tool: string, input: Record<string, unknown>, id: string): Record<string, unknown> {
   const body = payload(made, 'pre-tool-use-write.json');
-  body['tool_input'] = { file_path: path.join(made.repo, file), content };
+  body['tool_name'] = tool;
+  body['tool_input'] = input;
   body['tool_use_id'] = id;
   return body;
 }
 
-/** Post a Write to the hook route and give back the body of the answer. */
-async function post(made: World, content: string, { id = nextId(), file = 'src/farewell.ts' } = {}): Promise<string> {
+/** The Write fixture, with `content` for `file`, as the tool call `id`. */
+const writeBody = (made: World, content: string, id: string, file: string): Record<string, unknown> =>
+  toolBody(made, 'Write', { file_path: path.join(made.repo, file), content }, id);
+
+/** Post a payload to the hook route and give back the body of the answer. */
+async function send(made: World, body: Record<string, unknown>): Promise<string> {
   const reply = await fetch(`http://127.0.0.1:${String(made.port)}/hooks/claude-code/pre-tool-use`, {
     method: 'POST',
     headers: { authorization: `Bearer ${readToken(made.paths.hookToken) ?? ''}`, 'content-type': 'application/json' },
-    body: JSON.stringify(writeBody(made, content, id, file)),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(20_000),
   });
   assert.equal(reply.status, 200);
   return reply.text();
 }
+
+/** Post a Write to the hook route and give back the body of the answer. */
+const post = (made: World, content: string, { id = nextId(), file = 'src/farewell.ts' } = {}): Promise<string> =>
+  send(made, writeBody(made, content, id, file));
 
 /** What an answer says. Every answer is checked never to allow. */
 function outputOf(body: string): Output {
@@ -260,7 +287,7 @@ async function write(made: World, content: string, file = 'src/farewell.ts'): Pr
 }
 
 /** What `judgeEvent` of the same composition says about a Write, asked by the test. */
-async function judgedBy(made: World, content: string) {
+async function judgedBy(made: World, content: string, file = 'src/farewell.ts') {
   const runner = createRealRunner({ decide: allowAll });
   const repo = await resolveRepository({ repo: made.repo }, made.repo, (repoDir) =>
     createSourceTree({ runner, repoDir, envOverlay: made.envOverlay }),
@@ -270,7 +297,7 @@ async function judgedBy(made: World, content: string) {
   const roots = { repoRoot: made.repo, userDir: made.userDir, builtinDir: path.join(PACKAGE_ROOT, 'modules'), npmRoots: [] };
   const rulebook = composeRulebook({ engine, roots, catalogFile: made.catalog });
   try {
-    const event = toTellEvent('PreToolUse', writeBody(made, content, nextId(), 'src/farewell.ts'));
+    const event = toTellEvent('PreToolUse', writeBody(made, content, nextId(), file));
     assert.ok(event !== undefined);
     const judged = await rulebook.judgeEvent(repo, event, await readProfileStatus({ fs: projectFs(repo), root: '' }));
     assert.ok(judged !== undefined);
@@ -475,5 +502,142 @@ test('two calls at the same time each get their own verdict', async (t) => {
   assert.equal(outputOf(clean).permissionDecision, undefined);
   assert.equal(await verdictsOf(made, denied), 1);
   assert.equal(await verdictsOf(made, passed), 1);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+const KEY = 'node:widgets#frobnicate';
+/** An experimental import and an unrelated line, as a file may hold them. */
+const HELD = `${WITH_IMPORT}export const more = 1;\n`;
+
+function put(made: World, file: string, content: string): string {
+  const full = path.join(made.repo, file);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content);
+  return full;
+}
+
+/** What an answer to the call of `tool` with `input` says. */
+const call = async (made: World, tool: string, input: Record<string, unknown>): Promise<Output> =>
+  outputOf(await send(made, toolBody(made, tool, input, nextId())));
+
+const editOf = (made: World, file: string, old_string: string, new_string: string): Promise<Output> =>
+  call(made, 'Edit', { file_path: path.join(made.repo, file), old_string, new_string });
+
+const times = (text: string, part: string): number => text.split(part).length - 1;
+
+test('an Edit is judged on the whole file', async (t) => {
+  const made = await world(t);
+  put(made, 'src/plain.ts', PLAIN);
+  put(made, 'src/held.ts', HELD);
+
+  const added = await editOf(made, 'src/plain.ts', PLAIN, WITH_IMPORT);
+  assert.equal(added.permissionDecision, 'deny');
+  const reason = added.permissionDecisionReason ?? '';
+  assert.ok(reason.includes(`Where: src/plain.ts (${KEY})`), reason);
+  // The compliant retry passes, and so does another line of a file that holds the import already (D-02).
+  assert.equal((await editOf(made, 'src/plain.ts', "'bye'", "'goodbye'")).permissionDecision, undefined);
+  assert.equal((await editOf(made, 'src/held.ts', 'more = 1', 'more = 2')).permissionDecision, undefined);
+  // A second use of what the file already holds is one more.
+  const second = await editOf(made, 'src/held.ts', 'export const more = 1;', "import { frobnicate as again } from 'node:widgets';\nexport const more = again();");
+  assert.equal(second.permissionDecision, 'deny');
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('an Edit that does not fit the file is not judged', async (t) => {
+  const made = await world(t);
+  put(made, 'src/held.ts', HELD);
+
+  assert.equal((await editOf(made, 'src/held.ts', 'no such text', WITH_IMPORT)).permissionDecision, undefined);
+  assert.equal((await editOf(made, 'src/absent.ts', PLAIN, WITH_IMPORT)).permissionDecision, undefined);
+  assert.equal(made.parses.count, 0);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('a MultiEdit is denied once for all of its edits', async (t) => {
+  const made = await world(t);
+  const file_path = put(made, 'src/plain.ts', `${PLAIN}export const more = 1;\n`);
+  const breaking = { old_string: PLAIN, new_string: WITH_IMPORT };
+  const harmless = { old_string: 'more = 1', new_string: 'more = 2' };
+
+  const output = await call(made, 'MultiEdit', { file_path, edits: [breaking, harmless] });
+  assert.equal(output.permissionDecision, 'deny');
+  assert.equal(times(output.permissionDecisionReason ?? '', 'Approved way:'), 1, output.permissionDecisionReason);
+  assert.equal((await call(made, 'MultiEdit', { file_path, edits: [harmless] })).permissionDecision, undefined);
+  // An Edit that creates a file is judged, and so are the edits that follow in the same call.
+  const created = path.join(made.repo, 'src', 'created.ts');
+  assert.equal((await call(made, 'Edit', { file_path: created, old_string: '', new_string: WITH_IMPORT })).permissionDecision, 'deny');
+  const two = [{ old_string: '', new_string: PLAIN }, breaking];
+  assert.equal((await call(made, 'MultiEdit', { file_path: path.join(made.repo, 'src', 'two.ts'), edits: two })).permissionDecision, 'deny');
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test("Xcode's write tools are judged like file edits", async (t) => {
+  const made = await world(t);
+  const filePath = put(made, 'src/plain.ts', PLAIN);
+  put(made, 'src/held.ts', HELD);
+
+  assert.equal((await call(made, 'mcp__xcode__XcodeWrite', { filePath, content: WITH_IMPORT })).permissionDecision, 'deny');
+  assert.equal((await call(made, 'mcp__xcode__XcodeWrite', { filePath, content: PLAIN })).permissionDecision, undefined);
+  const update = { filePath, oldString: PLAIN, newString: WITH_IMPORT };
+  assert.equal((await call(made, 'mcp__plugin_demo_xcode__XcodeUpdate', update)).permissionDecision, 'deny');
+  assert.equal((await call(made, 'mcp__xcode__XcodeUpdate', { ...update, newString: "export const farewell = 'so long';\n" })).permissionDecision, undefined);
+  // A move takes the uses a file holds with it and adds none; a removal adds none either.
+  assert.equal((await call(made, 'mcp__xcode__XcodeMV', { sourcePath: 'src/held.ts', destinationPath: 'src/moved.ts' })).permissionDecision, undefined);
+  assert.equal((await call(made, 'mcp__xcode__XcodeRM', { path: 'src/held.ts' })).permissionDecision, undefined);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('a read is never blocked', async (t) => {
+  const made = await world(t);
+  const file_path = put(made, 'src/held.ts', HELD);
+
+  for (const [tool, input] of [['Read', { file_path }], ['mcp__xcode__XcodeRead', { filePath: file_path }]] as const) {
+    assert.equal(await send(made, toolBody(made, tool, input, nextId())), '', tool);
+  }
+  assert.equal(made.parses.count, 0);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('a path outside the worktree is neither read nor judged', async (t) => {
+  const made = await world(t);
+  const outside = makeTempDir();
+  t.after(() => outside.cleanup());
+  const file = path.join(outside.path, 'outside.ts');
+  fs.writeFileSync(file, PLAIN);
+
+  assert.equal((await call(made, 'Write', { file_path: file, content: WITH_IMPORT })).permissionDecision, undefined);
+  assert.equal((await call(made, 'Edit', { file_path: file, old_string: PLAIN, new_string: WITH_IMPORT })).permissionDecision, undefined);
+  assert.equal((await call(made, 'mcp__xcode__XcodeMV', { sourcePath: file, destinationPath: 'src/in.ts' })).permissionDecision, undefined);
+  assert.equal(made.parses.count, 0);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('a file too large to read is not judged and says so', async (t) => {
+  const made = await world(t);
+  const file_path = put(made, 'src/large.ts', `${PLAIN}${'// filler\n'.repeat(250_000)}`);
+
+  const output = await call(made, 'Write', { file_path, content: WITH_IMPORT });
+  assert.equal(output.permissionDecision, undefined);
+  assert.ok(output.additionalContext?.includes('Not checked: atlas/experimental-api (file_too_large).'), output.additionalContext);
+  const judged = await judgedBy(made, WITH_IMPORT, 'src/large.ts');
+  assert.deepEqual(judged.unchecked, notChecked('file_too_large'));
+  assert.deepEqual([judged.breaks, judged.advice, judged.checked], [[], [], []]);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('the third attempt escalates after a restart', async (t) => {
+  const made = await world(t);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const reason = (await write(made, WITH_IMPORT)).permissionDecisionReason ?? '';
+    assert.ok(reason.startsWith('Atlas blocked this change.\n'), reason);
+  }
+  assert.deepEqual(made.recorder.starts, []);
+  await made.restart();
+
+  const third = await write(made, WITH_IMPORT);
+  assert.equal(third.permissionDecision, 'deny');
+  const reason = third.permissionDecisionReason ?? '';
+  assert.ok(reason.startsWith('Stop this change.'), reason);
+  assert.ok(reason.endsWith(`\ngsd-atlas rules allow atlas/experimental-api '${KEY}'`), reason);
   assert.deepEqual(made.recorder.starts, []);
 });
