@@ -160,7 +160,10 @@ async function init(io: CliIo, values: FlagValues): Promise<number> {
     return EXIT_FAILURE;
   }
   const environment: InitEnvironment = { ...io.init, indexState: io.init.indexState ?? ((cwd) => askIndexState(io.client, cwd)) };
-  const result = await runInit({ dryRun: values['dry-run'] === true, agents: wanted.size === 0 ? 'all' : [...wanted] }, environment);
+  const result = await runInit(
+    { dryRun: values['dry-run'] === true, agents: wanted.size === 0 ? 'all' : [...wanted], remove: values.remove === true },
+    environment,
+  );
   io.stdout.write(`${JSON.stringify(result.envelope)}\n`);
   for (const line of result.stderrLines) {
     io.stderr.write(`${line}\n`);
@@ -250,7 +253,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   switch (command.kind) {
     case 'init':
       if (rest.length > 0) {
-        return usageError(io, 'init takes no arguments, only --agent and --dry-run');
+        return usageError(io, 'init takes no arguments, only --agent, --dry-run and --remove');
       }
       return init(io, values);
     case 'allow': {

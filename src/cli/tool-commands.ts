@@ -39,6 +39,7 @@ export const FLAGS = {
   since: { type: 'string' },
   agent: { type: 'string', multiple: true },
   'dry-run': { type: 'boolean' },
+  remove: { type: 'boolean' },
   workdir: { type: 'string' },
   module: { type: 'string' },
   'repo-root': { type: 'string' },
@@ -234,8 +235,8 @@ export const COMMANDS: readonly Command[] = [
     name: 'init',
     kind: 'init',
     positional: 'none',
-    flags: ['agent', 'dry-run'],
-    usage: 'gsd-atlas init [--agent claude|cursor|codex] [--dry-run]',
+    flags: ['agent', 'dry-run', 'remove'],
+    usage: 'gsd-atlas init [--agent claude|cursor|codex] [--dry-run] [--remove]',
   },
   {
     name: 'allow',

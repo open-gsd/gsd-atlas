@@ -82,6 +82,7 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | `--since` | count and unit | `status` | Pattern `[1-9][0-9]{0,3}` followed by `m`, `h` or `d` (for example `30m`, `12h`, `7d`). Default `7d`. |
 | `--agent` | `claude`, `cursor` or `codex` | `init` | Repeatable. Default: all three. |
 | `--dry-run` | none | `init` | Report what would happen and write nothing. |
+| `--remove` | none | `init` | Take out what `init` put there, and nothing else. |
 
 ### Reports and approvals
 
@@ -298,13 +299,13 @@ gsd-atlas rate up|meh|down [--session | --feature <name> | --last] [--repo <dir>
 ### gsd-atlas init
 
 ```
-gsd-atlas init [--agent claude|cursor|codex] [--dry-run]
+gsd-atlas init [--agent claude|cursor|codex] [--dry-run] [--remove]
 ```
 
-- Options: `--agent`, `--dry-run`. Takes no arguments.
-- Result schema: `gsd-atlas.init/1`. `data`: `dryRun` and `hosts[]`, one per selected agent, each with `agent`, `file`, `action` and, when there is one, `reason`.
-- Per-host actions: `created`, `updated`, `unchanged`, `skipped`, `refused`.
-- It edits user-scope files under the home directory and starts no program. The command it registers is the absolute path of the Node executable with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. `init` writes the three host files in the table below and nothing else; it copies no skills.
+- Options: `--agent`, `--dry-run`, `--remove`. Takes no arguments.
+- Result schema: `gsd-atlas.init/1`. `data`: `dryRun`, `hosts[]` and `files[]`. `hosts[]` has one entry per selected agent for its MCP entry, each with `agent`, `file`, `action` and, when there is one, `reason`. `files[]` has one entry for each other file of Claude Code that `init` handles, with `agent`, `file`, `action`, `change` (what the action does) and, when there is one, `reason`.
+- Actions: `created`, `updated`, `unchanged`, `removed`, `skipped`, `refused`.
+- It edits user-scope files under the home directory and starts no program. The command it registers is the absolute path of the Node executable with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. The three host files in the table below hold the MCP entry. Claude Code also gets [skills](#skills-for-claude-code).
 - The first time it changes an existing file it saves the original beside it as `<file>.gsd-atlas-backup`. A write replaces the file atomically and keeps its byte-order mark, line endings and permission bits.
 
 | Agent | File | Detected when | `init` creates the file | Entry |
@@ -313,7 +314,7 @@ gsd-atlas init [--agent claude|cursor|codex] [--dry-run]
 | `cursor` | `~/.cursor/mcp.json` | the file or the `~/.cursor` folder exists | yes | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
 | `codex` | `~/.codex/config.toml` | the file or the `~/.codex` folder exists | yes | table `[mcp_servers.gsd-atlas]` with `command` and `args` |
 
-Skipped reasons: `not_detected` (neither the file nor the folder exists); `config_not_found` (only the folder exists and the host creates its own file; a manual command is printed on stderr).
+Skipped reasons: `not_detected` (neither the file nor the folder exists); `config_not_found` (only the folder exists and the host creates its own file; a manual command is printed on stderr); `not_registered` (with `--remove`, there is no file to take the entry out of).
 
 Refusal reasons (action `refused`, diagnostic `config_refused`, exit 2, file left untouched):
 
@@ -326,6 +327,14 @@ Refusal reasons (action `refused`, diagnostic `config_refused`, exit 2, file lef
 - `config_changed_during_init`: the file changed while `init` was running; nothing was written.
 
 `launch_command_invalid` (exit 2, no hosts listed) is reported when the Node executable or the server entry is not an absolute path.
+
+#### Skills for Claude Code
+
+Where the `~/.claude` folder exists and `claude` is selected, `init` copies the package's two skills to `~/.claude/skills/gsd-atlas/` and `~/.claude/skills/gsd-atlas-module-author/`. It replaces only those two folders, and leaves one that is a symbolic link as it is. A refusal of `~/.claude.json` stops this too.
+
+#### Removing
+
+`init --remove` takes the `gsd-atlas` entry out of each selected host's file (in a Codex file, the table and its sub-tables) and deletes the two skill folders. Every other entry stays. It can be combined with `--agent` and `--dry-run`.
 
 After a registration that is not a dry run and has no refusal, `init` prints `gsd-atlas: to index <repo>, run `gsd-atlas build` inside it` on stderr when a git repository is found above the working directory and has no index.
 

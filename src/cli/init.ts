@@ -1,5 +1,6 @@
 /**
- * `gsd-atlas init`: register the stdio MCP server at user scope for each detected agent host.
+ * `gsd-atlas init`: register the stdio MCP server at user scope for each detected agent host, and install Atlas's skills
+ * for Claude Code. `--remove` takes out what init put there, and nothing else.
  *
  * Safety rules (HST-04, trust-boundaries ADR): every path comes from the injected home directory,
  * never from the working directory, so nothing is ever written into a repository; a config file that
@@ -12,9 +13,10 @@ import path from 'node:path';
 
 import type { Diagnostic } from '../host-client/index.ts';
 import { ConfigChangedError, ConfigInUseError, detectHomeFile, readUserFile, writeUserFile } from './init-files.ts';
-import type { UserFile } from './init-files.ts';
+import type { UserFile, WriteOptions } from './init-files.ts';
+import { installSkills, removeSkills } from './init-skills.ts';
 import { TARGETS } from './init-targets.ts';
-import type { AgentId, McpLaunch, Target } from './init-targets.ts';
+import type { AgentId, McpLaunch, RenderResult, Target } from './init-targets.ts';
 
 export const INIT_SCHEMA = 'gsd-atlas.init/1';
 
@@ -24,6 +26,12 @@ export type IndexState =
   | { readonly kind: 'not_indexed'; readonly repo: string }
   | { readonly kind: 'unknown' };
 
+/** What installing Atlas into Claude Code needs besides the MCP launch command. The bin supplies it. */
+export interface ClaudeInstall {
+  /** The package's `skills` folder. */
+  readonly skillsDir: string;
+}
+
 /** Everything init needs from the outside world. `env` is carried for the bin and not read by init yet. */
 export interface InitEnvironment {
   readonly home: string;
@@ -32,6 +40,8 @@ export interface InitEnvironment {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The launch command to register: the node executable and the absolute path of the gsd-atlas-mcp entry. */
   readonly mcp: McpLaunch;
+  /** Read only when Claude Code is to be changed. Absent: init changes only the MCP entries. */
+  readonly claude?: () => ClaudeInstall;
   /**
    * Asks the Host whether the repository around `cwd` has an index. Supplied by the CLI from its HostClient; init
    * never launches a program, and it calls this only when it registered something, it is not a dry run and a `.git`
@@ -49,9 +59,11 @@ export interface InitEnvironment {
 export interface InitOptions {
   readonly dryRun: boolean;
   readonly agents: readonly AgentId[] | 'all';
+  /** Take out what init put there. Default false. */
+  readonly remove?: boolean;
 }
 
-export type InitAction = 'created' | 'updated' | 'unchanged' | 'skipped' | 'refused';
+export type InitAction = 'created' | 'updated' | 'unchanged' | 'removed' | 'skipped' | 'refused';
 
 export interface InitHostResult {
   readonly agent: AgentId;
@@ -60,11 +72,21 @@ export interface InitHostResult {
   readonly reason?: string;
 }
 
+/** A file of Claude Code, besides the MCP entry's, that init wrote, would write or could not. */
+export interface InitFileResult {
+  readonly agent: AgentId;
+  readonly file: string;
+  readonly action: InitAction;
+  /** What the action did to the file, or would do. */
+  readonly change: string;
+  readonly reason?: string;
+}
+
 /** The init envelope. `data` is always present (unlike a host Envelope) because a refusal still lists every host. */
 export interface InitEnvelope {
   readonly schema: typeof INIT_SCHEMA;
   readonly ok: boolean;
-  readonly data: { readonly dryRun: boolean; readonly hosts: readonly InitHostResult[] };
+  readonly data: { readonly dryRun: boolean; readonly hosts: readonly InitHostResult[]; readonly files: readonly InitFileResult[] };
   readonly diagnostics: readonly Diagnostic[];
 }
 
@@ -100,8 +122,39 @@ interface HostOutcome {
   readonly stderr: readonly string[];
 }
 
-async function registerWith(target: Target, dryRun: boolean, env: InitEnvironment): Promise<HostOutcome> {
+/** Write `text` over what init read. Returns why nothing was written, or null. */
+async function writeConfig(
+  file: string,
+  text: string,
+  existing: UserFile | null,
+  env: InitEnvironment,
+  extra: Partial<WriteOptions> = {},
+): Promise<string | null> {
+  try {
+    await env.beforeWrite?.(file);
+    await writeUserFile(file, text, {
+      bom: existing?.bom ?? false,
+      expected: existing === null ? { absent: true } : { digest: existing.digest },
+      ...(env.afterTemp === undefined ? {} : { afterTemp: env.afterTemp }),
+      ...(env.renameFile === undefined ? {} : { renameFile: env.renameFile }),
+      ...extra,
+    });
+    return null;
+  } catch (error) {
+    if (error instanceof ConfigChangedError) {
+      return 'config_changed_during_init: the file changed while init was running, so nothing was written; run init again';
+    }
+    if (error instanceof ConfigInUseError) {
+      return `config_in_use: the config file could not be replaced because another process holds it open, or its folder is not writable (${error.errno}); nothing was changed; close the program that uses it and run init again`;
+    }
+    return `could not write the file: ${reasonOf(error)}`;
+  }
+}
+
+/** Register the MCP server with one host, or with `remove` take its entry out. */
+async function registerWith(target: Target, options: InitOptions, env: InitEnvironment): Promise<HostOutcome> {
   const file = target.file(env.home);
+  const remove = options.remove === true;
   const done = (action: InitAction, reason?: string, stderr: readonly string[] = []): HostOutcome => ({
     result: { agent: target.agent, file, action, ...(reason === undefined ? {} : { reason }) },
     stderr,
@@ -124,6 +177,8 @@ async function registerWith(target: Target, dryRun: boolean, env: InitEnvironmen
         return refuse(read.reason);
       }
       existing = read.file;
+    } else if (remove) {
+      return done('skipped', 'not_registered');
     } else if (!target.createsFile) {
       const lines = [`gsd-atlas: init ${target.agent}: ${file} was not found; the host creates it itself, so register by hand with:`];
       if (target.manualCommand !== undefined) {
@@ -135,33 +190,28 @@ async function registerWith(target: Target, dryRun: boolean, env: InitEnvironmen
     return refuse(`could not read the file: ${reasonOf(error)}`);
   }
 
-  const rendered = target.render(existing, env.mcp);
+  let rendered: RenderResult;
+  if (!remove) {
+    rendered = target.render(existing, env.mcp);
+  } else if (existing !== null) {
+    rendered = target.remove(existing);
+  } else {
+    return done('skipped', 'not_registered');
+  }
   if (rendered.kind === 'refused') {
     return refuse(rendered.reason);
   }
   if (!rendered.changed) {
     return done('unchanged');
   }
-  if (!dryRun) {
-    try {
-      await env.beforeWrite?.(file);
-      await writeUserFile(file, rendered.text, {
-        bom: existing?.bom ?? false,
-        expected: existing === null ? { absent: true } : { digest: existing.digest },
-        ...(env.afterTemp === undefined ? {} : { afterTemp: env.afterTemp }),
-        ...(env.renameFile === undefined ? {} : { renameFile: env.renameFile }),
-      });
-    } catch (error) {
-      if (error instanceof ConfigChangedError) {
-        return refuse('config_changed_during_init: the file changed while init was running, so nothing was written; run init again');
-      }
-      if (error instanceof ConfigInUseError) {
-        return refuse(
-          `config_in_use: the config file could not be replaced because another process holds it open, or its folder is not writable (${error.errno}); nothing was changed; close the program that uses it and run init again`,
-        );
-      }
-      return refuse(`could not write the file: ${reasonOf(error)}`);
+  if (!options.dryRun) {
+    const refusal = await writeConfig(file, rendered.text, existing, env);
+    if (refusal !== null) {
+      return refuse(refusal);
     }
+  }
+  if (remove) {
+    return done('removed');
   }
   return done(existing === null ? 'created' : 'updated');
 }
@@ -243,6 +293,52 @@ async function repoWithoutIndex(env: InitEnvironment): Promise<string | null> {
   return (await detectHomeFile(path.join(common, 'gsd-atlas'))) === 'missing' ? found.dir : null;
 }
 
+interface ClaudeOutcome {
+  readonly files: readonly InitFileResult[];
+  readonly stderr: readonly string[];
+  readonly diagnostics: readonly Diagnostic[];
+}
+
+/** One `refused` line and diagnostic for each file that was refused. */
+function reportRefused(files: readonly InitFileResult[]): Pick<ClaudeOutcome, 'stderr' | 'diagnostics'> {
+  const refused = files.filter((each) => each.action === 'refused');
+  return {
+    stderr: refused.map((each) => `gsd-atlas: init ${each.agent}: refused ${each.file}: ${each.reason ?? 'refused'}`),
+    diagnostics: refused.map((each) => ({
+      code: 'config_refused',
+      severity: 'error',
+      message: `${each.agent}: ${each.reason ?? 'refused'}`,
+      subject: each.file,
+    })),
+  };
+}
+
+/**
+ * What Claude Code gets besides the MCP entry. It is installed only where `~/.claude/` exists, and removed wherever it
+ * is found.
+ */
+async function changeClaude(options: InitOptions, env: InitEnvironment): Promise<ClaudeOutcome> {
+  const none: ClaudeOutcome = { files: [], stderr: [], diagnostics: [] };
+  if (env.claude === undefined) {
+    return none;
+  }
+  const remove = options.remove === true;
+  if (!remove && (await detectHomeFile(path.join(env.home, '.claude'))) !== 'directory') {
+    return none;
+  }
+  const install = env.claude();
+  const where = { home: env.home, target: 'claude' as const, dryRun: options.dryRun };
+  const skills = remove ? await removeSkills(where) : await installSkills({ ...where, sourceDir: install.skillsDir });
+  const files: InitFileResult[] = skills.map((skill) => ({
+    agent: 'claude',
+    file: skill.file,
+    action: skill.action,
+    change: remove ? 'removed the skill folder' : 'installed the skill folder',
+    ...(skill.reason === undefined ? {} : { reason: skill.reason }),
+  }));
+  return { files, ...reportRefused(files) };
+}
+
 export async function runInit(options: InitOptions, env: InitEnvironment): Promise<InitResult> {
   const problem = launchProblem(env);
   if (problem !== null) {
@@ -250,7 +346,7 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
       envelope: {
         schema: INIT_SCHEMA,
         ok: false,
-        data: { dryRun: options.dryRun, hosts: [] },
+        data: { dryRun: options.dryRun, hosts: [], files: [] },
         diagnostics: [{ code: 'launch_command_invalid', severity: 'error', message: problem, subject: 'mcp' }],
       },
       exitCode: EXIT_FAILURE,
@@ -260,10 +356,11 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
 
   const selected = TARGETS.filter((target) => options.agents === 'all' || options.agents.includes(target.agent));
   const hosts: InitHostResult[] = [];
+  const files: InitFileResult[] = [];
   const stderrLines: string[] = [];
   const diagnostics: Diagnostic[] = [];
   for (const target of selected) {
-    const outcome = await registerWith(target, options.dryRun, env);
+    const outcome = await registerWith(target, options, env);
     hosts.push(outcome.result);
     stderrLines.push(...outcome.stderr);
     if (outcome.result.action === 'refused') {
@@ -273,15 +370,20 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
         message: `${target.agent}: ${outcome.result.reason ?? 'refused'}`,
         subject: outcome.result.file,
       });
+    } else if (target.agent === 'claude') {
+      const claude = await changeClaude(options, env);
+      files.push(...claude.files);
+      stderrLines.push(...claude.stderr);
+      diagnostics.push(...claude.diagnostics);
     }
   }
 
-  const refused = hosts.some((host) => host.action === 'refused');
+  const refused = [...hosts, ...files].some((each) => each.action === 'refused');
   if (hosts.length > 0 && hosts.every((host) => host.reason === 'not_detected')) {
     stderrLines.push(`gsd-atlas: init: no agent host was found under ${env.home}`);
   }
   const registered = hosts.some((host) => host.action === 'created' || host.action === 'updated' || host.action === 'unchanged');
-  if (registered && !refused && !options.dryRun) {
+  if (registered && !refused && !options.dryRun && options.remove !== true) {
     const repo = await repoWithoutIndex(env);
     if (repo !== null) {
       stderrLines.push(`gsd-atlas: to index ${repo}, run \`gsd-atlas build\` inside it`);
@@ -290,7 +392,7 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
 
   const exitCode = refused ? EXIT_FAILURE : EXIT_OK;
   return {
-    envelope: { schema: INIT_SCHEMA, ok: exitCode === EXIT_OK, data: { dryRun: options.dryRun, hosts }, diagnostics },
+    envelope: { schema: INIT_SCHEMA, ok: exitCode === EXIT_OK, data: { dryRun: options.dryRun, hosts, files }, diagnostics },
     exitCode,
     stderrLines,
   };
