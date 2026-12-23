@@ -296,7 +296,13 @@ describe('precise refs over the real stdio server (D-07)', () => {
       assert.equal((await warm.close()).exitCode, 0, warm.stderrText());
       await fixture.stopHost();
       // Two fresh processes of the same role now answer the same question from the same store.
-      const cli = await fixture.cli(['refs', 'compute', '--repo', fixture.dir, '--path', 'src/lib.cts']);
+      const ask = () => fixture.cli(['refs', 'compute', '--repo', fixture.dir, '--path', 'src/lib.cts']);
+      let cli = await ask();
+      // An answer given during the start-up Reconcile says `reconciling`, so the two answers are compared after it.
+      for (let tries = 0; tries < 60 && cli.envelope.degraded?.includes('reconciling'); tries += 1) {
+        await sleep(250);
+        cli = await ask();
+      }
       assert.equal(cli.code, 0, cli.stderr);
       const server = fixture.mcp();
       await server.initialize();

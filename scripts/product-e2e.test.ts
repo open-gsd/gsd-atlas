@@ -117,6 +117,9 @@ describe('two sessions on one repository (STO-08, HST-01)', () => {
       const server = fixture.mcp({ env: fixture.apart });
       await server.initialize();
       // The first call opens the tenant: the server takes the writer lease and starts its watcher.
+      assert.equal((await find(server, { name: 'parse', repo: fixture.dir })).ok, true);
+      // An answer given during the start-up Reconcile says `reconciling`, so the two answers are compared after it.
+      await untilSettled(server, fixture.dir);
       const lead = await server.callTool('code_find', { name: 'parse', repo: fixture.dir });
       assert.equal(lead.envelope.ok, true);
       assert.ok(!(lead.envelope.degraded ?? []).includes('follower'), `the leader is not a follower: ${JSON.stringify(lead.envelope.degraded)}`);
