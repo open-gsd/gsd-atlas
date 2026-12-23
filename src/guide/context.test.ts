@@ -3,13 +3,13 @@ import { test } from 'node:test';
 
 import { CONTEXT_MAX_CHARS, renderSessionContext } from './context.ts';
 import type { SessionContext } from './context.ts';
-import { INTENT_TOOL_NAMES } from './schema.ts';
 
 const base: SessionContext = {
   profile: { status: 'confirmed', advising_only: false },
   openFindings: [],
   openChecklist: [],
-  intents: INTENT_TOOL_NAMES,
+  intents: ['atlas_how', 'atlas_impact'],
+  notBuilt: ['atlas_history', 'atlas_check', 'atlas_plan', 'atlas_review'],
 };
 
 test('the context states the profile, the open work and the tool names', () => {
@@ -18,11 +18,16 @@ test('the context states the profile, the open work and the tool names', () => {
     [
       'Atlas session context',
       'Profile: confirmed',
-      'Atlas tools: atlas_how, atlas_impact, atlas_history, atlas_check, atlas_plan, atlas_review',
+      'Atlas tools: atlas_how, atlas_impact',
+      'Not built yet: atlas_history, atlas_check, atlas_plan, atlas_review',
       'Open findings: none',
       'Open checklist items: none',
     ].join('\n'),
   );
+});
+
+test('nothing unbuilt leaves the second tool line out', () => {
+  assert.doesNotMatch(renderSessionContext({ ...base, notBuilt: [] }), /Not built/);
 });
 
 test('an unconfirmed profile says Atlas is advising only', () => {
@@ -45,6 +50,7 @@ test('a long list of findings leaves the profile and the tool names in place', (
   assert.equal(text.length, CONTEXT_MAX_CHARS);
   assert.match(text, /^Profile: confirmed$/m);
   assert.match(text, /^Atlas tools: atlas_how,/m);
+  assert.match(text, /^Not built yet: atlas_history,/m);
 });
 
 test('open findings and checklist items are listed', () => {

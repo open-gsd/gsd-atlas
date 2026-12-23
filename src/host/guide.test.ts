@@ -8,6 +8,7 @@ import type { TestContext } from 'node:test';
 import { allowAll, createRealRunner } from '../command-runner/index.ts';
 import { PROTOCOL_VERSION, okEnvelope, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
+import { INTENTS } from '../guide/index.ts';
 import { createSocketHostClient, hostPaths } from '../host-client/index.ts';
 import { serveHostSocket } from '../host-transport/index.ts';
 import type { ProjectFs } from '../project-model/index.ts';
@@ -144,6 +145,25 @@ test("tell reports the repository's profile status", async (t) => {
   assert.deepEqual(after.degraded, ['no_rules']);
   // ADR 31 decision 13: the first event was decided; its verdict does not change.
   assert.deepEqual(await send(world, 'tell', beforeEdit('event-1', dir)), first);
+});
+
+test('the session context calls a tool not built exactly when the Host answers its question with not_built', async (t) => {
+  const { world } = await guideWorld(t);
+  const dir = world.repo.dir;
+  const built: string[] = [];
+  const notBuilt: string[] = [];
+  for (const intent of INTENTS) {
+    const reply = await send(world, 'ask', { intent, worktree: dir });
+    assert.equal(reply.ok, true, intent);
+    (reply.degraded?.includes('not_built') === true ? notBuilt : built).push(`atlas_${intent}`);
+  }
+
+  const told = await send(world, 'tell', { id: 'start-1', kind: 'session_start', session: sessionIn(dir) });
+  const lines = (told.data as { readonly context: string }).context.split('\n');
+  assert.deepEqual(
+    lines.filter((line) => /^(Atlas tools|Not built yet):/.test(line)),
+    [`Atlas tools: ${built.join(', ')}`, ...(notBuilt.length === 0 ? [] : [`Not built yet: ${notBuilt.join(', ')}`])],
+  );
 });
 
 test('an id is one event per repository, whichever way the session names its directory', async (t) => {
