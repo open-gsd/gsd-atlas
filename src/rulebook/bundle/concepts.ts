@@ -3,8 +3,10 @@
  * comes from a repository or a shared folder, so a file that cannot be read is an answer that names the problem and the
  * key, never a throw and never the file's text. Nothing here reads or writes a file.
  */
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { parseConcept } from '../okf/frontmatter.ts';
+import { isCurrentHumanVerification, parseConcept } from '../okf/frontmatter.ts';
+import { canonical } from '../profile/concept.ts';
 
 /** The `type` of each concept Atlas keeps in a bundle. */
 export const CONCEPT_TYPES = {
@@ -284,8 +286,44 @@ export function readLoweringConcept(id: string, source: string): ConceptResult<L
   return { ok: true, value: { ...opened.value, rule: keys.value.rule, reason } };
 }
 
+/** `by` and `at` are those of the latest current verification by a person. */
 export type Approval = { readonly state: 'approved'; readonly by: string; readonly at: string } | { readonly state: 'none' } | { readonly state: 'outdated' };
 
-export const conceptHash = (_frontmatter: Readonly<Record<string, unknown>>, _body: string): string => '';
+/** What may be added to an approved concept without changing what was approved: verifications and Atlas's own keys. */
+const isNotContent = (key: string): boolean => key === 'verified' || key === 'x-atlas-approval' || key.startsWith('x-atlas-lifecycle');
 
-export const approvalOf = (_concept: { readonly frontmatter: Readonly<Record<string, unknown>>; readonly body: string }): Approval => ({ state: 'none' });
+/**
+ * The hash an approval records: every other key, in the canonical form of the profile concept, and the body as written.
+ * It shows a change; it is not a signature, and whoever can write the file can compute it (D-26).
+ */
+export function conceptHash(frontmatter: Readonly<Record<string, unknown>>, body: string): string {
+  const content = Object.fromEntries(Object.entries(frontmatter).filter(([key]) => !isNotContent(key)));
+  return createHash('sha256').update(canonical([content, body]), 'utf8').digest('hex');
+}
+
+/**
+ * Whether a person's approval of this content stands. It does for a `stable` concept with a current verification by a
+ * person, when the recorded hash is the content's. An approval written by hand records none (D-25). A recorded hash
+ * that differs, or that cannot be read, is `outdated`.
+ */
+export function approvalOf(concept: Pick<ConceptBase, 'frontmatter' | 'body'>): Approval {
+  const { frontmatter } = concept;
+  let hash: string;
+  try {
+    hash = conceptHash(frontmatter, concept.body);
+  } catch {
+    // Aliases can make a structure that holds itself, which cannot be hashed.
+    return { state: 'none' };
+  }
+  const recorded = frontmatter['x-atlas-approval'];
+  if (recorded !== undefined && (!isRecord(recorded) || recorded['content-sha256'] !== hash)) return { state: 'outdated' };
+  const status = frontmatter['status'];
+  if ((status !== undefined && status !== 'stable') || !isCurrentHumanVerification(frontmatter)) return { state: 'none' };
+  const verified = frontmatter['verified'];
+  const current = (Array.isArray(verified) ? verified : [verified]).filter(
+    (entry): entry is { readonly by: string; readonly at: string } =>
+      isRecord(entry) && isCurrentHumanVerification({ generated: frontmatter['generated'], verified: entry }),
+  );
+  const [latest] = current.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return latest === undefined ? { state: 'none' } : { state: 'approved', by: latest.by, at: latest.at };
+}

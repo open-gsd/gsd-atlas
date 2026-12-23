@@ -143,7 +143,7 @@ export function sourceValues(evidence: readonly ConceptEvidence[]): Readonly<Rec
 }
 
 /** JSON with every object's keys sorted, so that layout and key order in the file do not count. */
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
   if (typeof value !== 'object' || value === null) return JSON.stringify(value) ?? 'null';
   const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
