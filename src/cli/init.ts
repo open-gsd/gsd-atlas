@@ -1,6 +1,7 @@
 /**
- * `gsd-atlas init`: register the stdio MCP server at user scope for each detected agent host, and install Atlas's hooks
- * and skills for Claude Code. `--remove` takes out what init put there, and nothing else.
+ * `gsd-atlas init`: register the stdio MCP server at user scope for each detected agent host, install Atlas's skills
+ * for the hosts whose user skill folder is known, and its hooks for Claude Code. `--remove` takes out what init put
+ * there, and nothing else.
  *
  * Safety rules (HST-04, trust-boundaries ADR): every path comes from the injected home and user directories,
  * never from the working directory, so no repository configuration is written; a config file that
@@ -62,8 +63,10 @@ export interface InitEnvironment {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The launch command to register: the node executable and the absolute path of the gsd-atlas-mcp entry. */
   readonly mcp: McpLaunch;
-  /** Read only when Claude Code is to be changed. Absent: init changes only the MCP entries. */
+  /** Read only when Claude Code is to be changed. Absent: init changes nothing of Claude Code but its MCP entry. */
   readonly claude?: () => ClaudeInstall;
+  /** The package's `skills` folder, for the hosts besides Claude Code. Absent: no skills are copied or removed for them. */
+  readonly skillsSource?: string;
   /**
    * Asks the Host whether the repository around `cwd` has an index. Supplied by the CLI from its HostClient; init
    * never launches a program, and it calls this only when it registered something, it is not a dry run and a `.git`
@@ -343,13 +346,27 @@ const HOOK_TOKEN = /^[0-9a-f]{64}$/;
 /** Stands for a token that is not made yet, or that rotation will replace, while init only renders. */
 const UNMADE_TOKEN = '0'.repeat(64);
 
-const claudeFile = (file: string, action: InitAction, change: string, reason?: string): InitFileResult => ({
-  agent: 'claude',
+const fileResult = (agent: AgentId, file: string, action: InitAction, change: string, reason?: string): InitFileResult => ({
+  agent,
   file,
   action,
   change,
   ...(reason === undefined ? {} : { reason }),
 });
+
+const claudeFile = (file: string, action: InitAction, change: string, reason?: string): InitFileResult =>
+  fileResult('claude', file, action, change, reason);
+
+/** Copy Atlas's skills into the user skill folder of `target`, or with `remove` delete them. */
+async function changeSkills(target: Target, options: InitOptions, env: InitEnvironment, sourceDir: string): Promise<InitFileResult[]> {
+  const skillsDir = target.skillsDir?.(env.home);
+  if (skillsDir === undefined) return [];
+  const where = { skillsDir, dryRun: options.dryRun };
+  const remove = options.remove === true;
+  const skills = remove ? await removeSkills(where) : await installSkills({ ...where, sourceDir });
+  const change = remove ? 'removed the skill folder' : 'installed the skill folder';
+  return skills.map((skill) => fileResult(target.agent, skill.file, skill.action, change, skill.reason));
+}
 
 /** A file of Claude Code that init will not work with. Found before anything of Claude Code is written. */
 class Refusal {
@@ -614,14 +631,13 @@ function removePort(options: InitOptions, install: ClaudeInstall, files: InitFil
 
 /** What Claude Code gets besides the MCP entry: the hooks and the skills, or with `remove` neither. */
 async function changeClaude(
+  target: Target,
   options: InitOptions,
   env: InitEnvironment,
   plan: Extract<ClaudePlan, { readonly kind: 'install' | 'remove' }>,
 ): Promise<ClaudeOutcome> {
   const files: InitFileResult[] = [];
   const stderr: string[] = [];
-  const remove = plan.kind === 'remove';
-  const where = { home: env.home, target: 'claude' as const, dryRun: options.dryRun };
   let portChanged = false;
   try {
     if (plan.kind === 'remove') {
@@ -635,10 +651,7 @@ async function changeClaude(
   } catch (error) {
     files.push(claudeFile(settingsFile(env), 'refused', 'change the Atlas hooks', `could not change the hooks: ${reasonOf(error)}`));
   }
-  const skills = remove ? await removeSkills(where) : await installSkills({ ...where, sourceDir: plan.install.skillsDir });
-  for (const skill of skills) {
-    files.push(claudeFile(skill.file, skill.action, remove ? 'removed the skill folder' : 'installed the skill folder', skill.reason));
-  }
+  files.push(...(await changeSkills(target, options, env, plan.install.skillsDir)));
   if (portChanged && !options.dryRun && env.platform !== 'win32') {
     await drainAfterPortChange(plan.install, stderr);
   }
@@ -688,14 +701,20 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
         message: `${target.agent}: ${outcome.result.reason ?? 'refused'}`,
         subject: outcome.result.file,
       });
-    } else if (plan.kind === 'none') {
-      const asked = options.hookPort !== undefined || options.rotateHookToken === true;
-      if (plan.note !== undefined && (asked || outcome.result.reason !== 'not_detected')) stderrLines.push(plan.note);
-    } else {
-      const claude = await changeClaude(options, env, plan);
+    } else if (plan.kind !== 'none') {
+      const claude = await changeClaude(target, options, env, plan);
       files.push(...claude.files);
       stderrLines.push(...claude.stderr);
       diagnostics.push(...claude.diagnostics);
+    } else if (target.agent === 'claude') {
+      const asked = options.hookPort !== undefined || options.rotateHookToken === true;
+      if (plan.note !== undefined && (asked || outcome.result.reason !== 'not_detected')) stderrLines.push(plan.note);
+    } else if (env.skillsSource !== undefined && (options.remove === true || outcome.result.reason !== 'not_detected')) {
+      const skills = await changeSkills(target, options, env, env.skillsSource);
+      const report = reportRefused(skills);
+      files.push(...skills);
+      stderrLines.push(...report.stderr);
+      diagnostics.push(...report.diagnostics);
     }
   }
 

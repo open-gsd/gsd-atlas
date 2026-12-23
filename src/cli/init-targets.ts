@@ -37,6 +37,8 @@ export interface Target {
   remove(existing: UserFile): RenderResult;
   /** The command a user can run to register by hand; only for hosts whose file init does not create. */
   manualCommand?(launch: McpLaunch, platform: NodeJS.Platform): string;
+  /** The host's user skill folder under the injected home; absent for a host whose skills init does not install. */
+  skillsDir?(home: string): string;
 }
 
 /** The key of our entry in every host's server table. */
@@ -173,6 +175,7 @@ const claude: Target = {
     ['claude', 'mcp', 'add', '--scope', 'user', SERVER_NAME, '--', launch.command, ...launch.args]
       .map((token) => shellWord(token, platform))
       .join(' '),
+  skillsDir: (home) => path.join(home, '.claude', 'skills'),
 };
 
 // Cursor and Codex file shapes were checked on 2026-10-17 against the primary documentation recorded in
@@ -678,6 +681,9 @@ const codex: Target = {
   createsFile: true,
   render: renderCodex,
   remove: removeCodex,
+  // Codex reads a user's own skills from $HOME/.agents/skills, not from ~/.codex (OpenAI, "Build skills",
+  // https://developers.openai.com/codex/skills, read 2026-12-22).
+  skillsDir: (home) => path.join(home, '.agents', 'skills'),
 };
 
 export const TARGETS: readonly Target[] = [claude, cursor, codex];

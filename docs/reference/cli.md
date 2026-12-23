@@ -305,9 +305,9 @@ gsd-atlas init [--agent claude|cursor|codex] [--dry-run] [--remove] [--hook-port
 ```
 
 - Options: `--agent`, `--dry-run`, `--remove`, `--hook-port`, `--rotate-hook-token`. Takes no arguments. `--remove` takes neither `--hook-port` nor `--rotate-hook-token`.
-- Result schema: `gsd-atlas.init/1`. `data`: `dryRun`, `hosts[]` and `files[]`. `hosts[]` has one entry per selected agent for its MCP entry, each with `agent`, `file`, `action` and, when there is one, `reason`. `files[]` has one entry for each other file of Claude Code that `init` handles, with `agent`, `file`, `action`, `change` (what the action does) and, when there is one, `reason`.
+- Result schema: `gsd-atlas.init/1`. `data`: `dryRun`, `hosts[]` and `files[]`. `hosts[]` has one entry per selected agent for its MCP entry, each with `agent`, `file`, `action` and, when there is one, `reason`. `files[]` has one entry for each other file that `init` handles (Claude Code's hooks, hook port and skills, and Codex's skills), with `agent`, `file`, `action`, `change` (what the action does) and, when there is one, `reason`.
 - Actions: `created`, `updated`, `unchanged`, `removed`, `skipped`, `refused`.
-- It edits user-scope files under the home directory and starts no program. The command it registers is the absolute path of the Node executable with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. The three host files in the table below hold the MCP entry. Claude Code also gets [hooks](#hooks-for-claude-code) and [skills](#skills-for-claude-code).
+- It edits user-scope files under the home directory and starts no program. The command it registers is the absolute path of the Node executable with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. The three host files in the table below hold the MCP entry. Claude Code also gets [hooks](#hooks-for-claude-code), and Claude Code and Codex get [skills](#skills-for-claude-code-and-codex).
 - The first time it changes an existing file it saves the original beside it as `<file>.gsd-atlas-backup`. A write replaces the file atomically and keeps its byte-order mark, line endings and permission bits.
 
 | Agent | File | Detected when | `init` creates the file | Entry |
@@ -356,13 +356,20 @@ No entry sets `onFailure`, so a hook that fails or gets no answer does not stop 
 - `no_free_hook_port`: no free port was found; give one with `--hook-port`;
 - `hook.token` in the host folder that does not hold a token.
 
-#### Skills for Claude Code
+#### Skills for Claude Code and Codex
 
-Where the `~/.claude` folder exists and `claude` is selected, `init` copies the package's two skills to `~/.claude/skills/gsd-atlas/` and `~/.claude/skills/gsd-atlas-module-author/`. It replaces only those two folders, and leaves one that is a symbolic link as it is. A refusal of `~/.claude.json` stops the skills and the hooks too.
+`init` copies the package's two skills, `gsd-atlas` and `gsd-atlas-module-author`, into each host's user skill folder. It replaces only those two folders, and leaves one that is a symbolic link as it is.
+
+| Agent | Skill folder | Copied when |
+| --- | --- | --- |
+| `claude` | `~/.claude/skills/` | `claude` is selected and the `~/.claude` folder exists |
+| `codex` | `~/.agents/skills/` | `codex` is selected and Codex is detected |
+
+`~/.agents/skills` is the user skill folder that OpenAI's [Codex documentation](https://developers.openai.com/codex/skills) names (read 2026-12-22). Other agents that read that folder see the two skills too. A refusal of a host's own file stops that host's skills (and Claude Code's hooks) too. No hooks are installed for Codex.
 
 #### Removing
 
-`init --remove` takes the `gsd-atlas` entry out of each selected host's file (in a Codex file, the table and its sub-tables), takes Atlas's three hook entries out of `~/.claude/settings.json`, deletes the two skill folders and takes `host.hookPort` out of the configuration file, so a later install chooses a new port. A running host is asked to stop. Every other entry stays. It can be combined with `--agent` and `--dry-run`.
+`init --remove` takes the `gsd-atlas` entry out of each selected host's file (in a Codex file, the table and its sub-tables), takes Atlas's three hook entries out of `~/.claude/settings.json`, deletes the two skill folders of each selected host and takes `host.hookPort` out of the configuration file, so a later install chooses a new port. A running host is asked to stop. Every other entry stays. It can be combined with `--agent` and `--dry-run`.
 
 After a registration that is not a dry run and has no refusal, `init` prints `gsd-atlas: to index <repo>, run `gsd-atlas build` inside it` on stderr when a git repository is found above the working directory and has no index.
 
