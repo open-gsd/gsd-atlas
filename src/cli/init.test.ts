@@ -14,6 +14,9 @@ import { runCli } from './index.ts';
 
 const NODE = '/opt/node/bin/node';
 const ENTRY = '/opt/gsd-atlas/dist/bin/gsd-atlas-mcp.js';
+/** The package's skills folder, which the bin supplies. */
+const SKILLS = path.resolve(import.meta.dirname, '..', '..', 'skills');
+const SKILL_NAMES = ['gsd-atlas', 'gsd-atlas-module-author'];
 
 interface InitHost {
   readonly agent: string;
@@ -25,7 +28,11 @@ interface InitHost {
 interface InitEnvelope {
   readonly schema: string;
   readonly ok: boolean;
-  readonly data: { readonly dryRun: boolean; readonly hosts: readonly InitHost[] };
+  readonly data: {
+    readonly dryRun: boolean;
+    readonly hosts: readonly InitHost[];
+    readonly files: ReadonlyArray<{ readonly agent: string; readonly file: string; readonly action: string }>;
+  };
 }
 
 interface Outcome {
@@ -128,6 +135,7 @@ function makeRig(): Rig {
                 platform: options.platform ?? process.platform,
                 env: {},
                 mcp: { command: options.command ?? NODE, args: [options.entry ?? ENTRY] },
+                skillsSource: SKILLS,
                 ...(options.beforeWrite === undefined ? {} : { beforeWrite: options.beforeWrite }),
                 ...(options.afterTemp === undefined ? {} : { afterTemp: options.afterTemp }),
                 ...(options.renameFile === undefined ? {} : { renameFile: options.renameFile }),
@@ -913,7 +921,7 @@ describe('gsd-atlas init command line', () => {
   it('lists init in the usage text', async () => {
     const rig = makeRig();
     const out = await rig.run(['--help']);
-    assert.match(out.stdout.join(''), /gsd-atlas init \[--agent claude\|cursor\|codex\] \[--dry-run\]/);
+    assert.match(out.stdout.join(''), /gsd-atlas init \[--agent claude\|cursor\|codex\|xcode-claude\] \[--dry-run\]/);
   });
 
   it('refuses a launch command that is not an absolute path, so a PATH lookup is never registered', async () => {
@@ -1706,5 +1714,62 @@ describe('gsd-atlas init and the hook port', { skip: process.platform === 'win32
     }
     assert.ok(!fs.existsSync(at.settings));
     assert.ok(!fs.existsSync(at.claude.userDir));
+  });
+});
+
+describe('gsd-atlas init and the skills of Codex', () => {
+  const skillsOf = (rig: Rig): string => path.join(rig.home, '.agents', 'skills');
+  const filesOf = (rig: Rig, out: Outcome) =>
+    out.envelope().data.files.map((each) => [each.agent, path.relative(skillsOf(rig), each.file), each.action]);
+  const expected = (action: string) => SKILL_NAMES.map((name) => ['codex', path.join(name, 'SKILL.md'), action]);
+
+  it('codex gets the skills at user scope', async () => {
+    const rig = makeRig();
+    const config = seed(rig, '.codex/config.toml', 'model = "o3"\n');
+    const theirs = seed(rig, '.agents/skills/other/SKILL.md', 'theirs\n');
+    fs.mkdirSync(path.join(rig.cwd, '.git'));
+
+    const first = await rig.run(['init', '--agent', 'codex']);
+
+    assert.equal(first.code, 0);
+    assert.deepEqual(filesOf(rig, first), expected('created'));
+    for (const name of SKILL_NAMES) {
+      assert.deepEqual(fs.readFileSync(path.join(skillsOf(rig), name, 'SKILL.md')), fs.readFileSync(path.join(SKILLS, name, 'SKILL.md')));
+    }
+    assert.ok(fs.readFileSync(config, 'utf8').includes('[mcp_servers.gsd-atlas]'));
+    assert.deepEqual(fs.readdirSync(rig.cwd), ['.git'], 'nothing is written in the repository');
+
+    const second = await rig.run(['init', '--agent', 'codex']);
+    assert.deepEqual(filesOf(rig, second), expected('unchanged'));
+
+    const removed = await rig.run(['init', '--agent', 'codex', '--remove']);
+    assert.equal(removed.code, 0);
+    assert.deepEqual(filesOf(rig, removed), expected('removed'));
+    assert.deepEqual(fs.readdirSync(skillsOf(rig)), ['other']);
+    assert.equal(fs.readFileSync(theirs, 'utf8'), 'theirs\n');
+  });
+
+  it('codex skills on a dry run are reported and not written', async () => {
+    const rig = makeRig();
+    seed(rig, '.codex/config.toml', '');
+
+    const out = await rig.run(['init', '--agent', 'codex', '--dry-run']);
+
+    assert.deepEqual(filesOf(rig, out), expected('created'));
+    assert.ok(!fs.existsSync(path.join(rig.home, '.agents')));
+  });
+
+  it('codex not detected or refused: no skills are written', async () => {
+    const absent = makeRig();
+    const none = await absent.run(['init', '--agent', 'codex']);
+    assert.deepEqual(none.envelope().data.files, []);
+    assert.ok(!fs.existsSync(path.join(absent.home, '.agents')));
+
+    const refused = makeRig();
+    seed(refused, '.codex/config.toml', 'mcp_servers = { other = { command = "x" } }\n');
+    const out = await refused.run(['init', '--agent', 'codex']);
+    assert.equal(out.code, 2);
+    assert.deepEqual(out.envelope().data.files, []);
+    assert.ok(!fs.existsSync(path.join(refused.home, '.agents')));
   });
 });

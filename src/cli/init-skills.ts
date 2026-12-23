@@ -1,7 +1,8 @@
 /**
  * Atlas's two skills in an agent host's user skill folder (INTG-06). Only the folders named in `ATLAS_SKILLS` are ever
  * written or removed; a folder of that name that is a link is left alone, because what it points at is the person's own
- * copy. Every path comes from the injected home directory. Imports node: built-ins only (adapter rule).
+ * copy. The host's skill folder is the one its `Target` names (init-targets.ts). Imports node: built-ins only (adapter
+ * rule).
  */
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -9,11 +10,6 @@ import path from 'node:path';
 
 /** The skill folders Atlas installs, as they are named under `skills/` in the package. */
 export const ATLAS_SKILLS = ['gsd-atlas', 'gsd-atlas-module-author'] as const;
-
-/** The hosts whose user skill folder init knows. */
-export type SkillTarget = 'claude';
-
-const SKILL_ROOTS: Readonly<Record<SkillTarget, readonly string[]>> = { claude: ['.claude', 'skills'] };
 
 export interface SkillResult {
   /** The skill's `SKILL.md`. */
@@ -23,8 +19,8 @@ export interface SkillResult {
 }
 
 export interface SkillOptions {
-  readonly home: string;
-  readonly target: SkillTarget;
+  /** The host's user skill folder, which holds one folder per skill. */
+  readonly skillsDir: string;
   /** Report what would happen and write nothing. */
   readonly dryRun?: boolean;
 }
@@ -88,7 +84,7 @@ async function entryAt(p: string): Promise<Awaited<ReturnType<typeof lstat>> | n
 
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-const folderOf = (options: SkillOptions, name: string): string => path.join(options.home, ...SKILL_ROOTS[options.target], name);
+const folderOf = (options: SkillOptions, name: string): string => path.join(options.skillsDir, name);
 
 async function installOne(options: SkillOptions, sourceDir: string, name: string): Promise<SkillResult> {
   const dest = folderOf(options, name);

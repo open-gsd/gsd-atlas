@@ -1,6 +1,8 @@
 /**
- * `gsd-atlas init`: register the stdio MCP server at user scope for each detected agent host, and install Atlas's hooks
- * and skills for Claude Code. `--remove` takes out what init put there, and nothing else.
+ * `gsd-atlas init`: register the stdio MCP server at user scope for each detected agent host, install Atlas's skills
+ * for the hosts whose user skill folder is known, and its hooks for Claude Code. `--remove` takes out what init put
+ * there, and nothing else. A host whose target is `onlyWhenNamed` is changed only when `--agent` names it; a run
+ * without `--agent` reads its file, to say how to ask for it or that the entry is still there, and writes nothing.
  *
  * Safety rules (HST-04, trust-boundaries ADR): every path comes from the injected home and user directories,
  * never from the working directory, so no repository configuration is written; a config file that
@@ -27,7 +29,7 @@ import { HOOK_TIMEOUTS_S, HOOK_TOKEN_ENV, holdsAtlasHooks, renderClaudeHooks } f
 import type { TokenDelivery } from './init-hooks.ts';
 import { HOOK_PORT_RANGE, pickHookPort } from './init-port.ts';
 import { installSkills, removeSkills } from './init-skills.ts';
-import { TARGETS } from './init-targets.ts';
+import { SERVER_NAME, TARGETS } from './init-targets.ts';
 import type { AgentId, McpLaunch, RenderResult, Target } from './init-targets.ts';
 
 export const INIT_SCHEMA = 'gsd-atlas.init/1';
@@ -62,8 +64,10 @@ export interface InitEnvironment {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The launch command to register: the node executable and the absolute path of the gsd-atlas-mcp entry. */
   readonly mcp: McpLaunch;
-  /** Read only when Claude Code is to be changed. Absent: init changes only the MCP entries. */
+  /** Read only when Claude Code is to be changed. Absent: init changes nothing of Claude Code but its MCP entry. */
   readonly claude?: () => ClaudeInstall;
+  /** The package's `skills` folder, for the hosts besides Claude Code. Absent: no skills are copied or removed for them. */
+  readonly skillsSource?: string;
   /**
    * Asks the Host whether the repository around `cwd` has an index. Supplied by the CLI from its HostClient; init
    * never launches a program, and it calls this only when it registered something, it is not a dry run and a `.git`
@@ -343,13 +347,27 @@ const HOOK_TOKEN = /^[0-9a-f]{64}$/;
 /** Stands for a token that is not made yet, or that rotation will replace, while init only renders. */
 const UNMADE_TOKEN = '0'.repeat(64);
 
-const claudeFile = (file: string, action: InitAction, change: string, reason?: string): InitFileResult => ({
-  agent: 'claude',
+const fileResult = (agent: AgentId, file: string, action: InitAction, change: string, reason?: string): InitFileResult => ({
+  agent,
   file,
   action,
   change,
   ...(reason === undefined ? {} : { reason }),
 });
+
+const claudeFile = (file: string, action: InitAction, change: string, reason?: string): InitFileResult =>
+  fileResult('claude', file, action, change, reason);
+
+/** Copy Atlas's skills into the user skill folder of `target`, or with `remove` delete them. */
+async function changeSkills(target: Target, options: InitOptions, env: InitEnvironment, sourceDir: string): Promise<InitFileResult[]> {
+  const skillsDir = target.skillsDir?.(env.home);
+  if (skillsDir === undefined) return [];
+  const where = { skillsDir, dryRun: options.dryRun };
+  const remove = options.remove === true;
+  const skills = remove ? await removeSkills(where) : await installSkills({ ...where, sourceDir });
+  const change = remove ? 'removed the skill folder' : 'installed the skill folder';
+  return skills.map((skill) => fileResult(target.agent, skill.file, skill.action, change, skill.reason));
+}
 
 /** A file of Claude Code that init will not work with. Found before anything of Claude Code is written. */
 class Refusal {
@@ -614,14 +632,13 @@ function removePort(options: InitOptions, install: ClaudeInstall, files: InitFil
 
 /** What Claude Code gets besides the MCP entry: the hooks and the skills, or with `remove` neither. */
 async function changeClaude(
+  target: Target,
   options: InitOptions,
   env: InitEnvironment,
   plan: Extract<ClaudePlan, { readonly kind: 'install' | 'remove' }>,
 ): Promise<ClaudeOutcome> {
   const files: InitFileResult[] = [];
   const stderr: string[] = [];
-  const remove = plan.kind === 'remove';
-  const where = { home: env.home, target: 'claude' as const, dryRun: options.dryRun };
   let portChanged = false;
   try {
     if (plan.kind === 'remove') {
@@ -635,15 +652,52 @@ async function changeClaude(
   } catch (error) {
     files.push(claudeFile(settingsFile(env), 'refused', 'change the Atlas hooks', `could not change the hooks: ${reasonOf(error)}`));
   }
-  const skills = remove ? await removeSkills(where) : await installSkills({ ...where, sourceDir: plan.install.skillsDir });
-  for (const skill of skills) {
-    files.push(claudeFile(skill.file, skill.action, remove ? 'removed the skill folder' : 'installed the skill folder', skill.reason));
-  }
+  files.push(...(await changeSkills(target, options, env, plan.install.skillsDir)));
   if (portChanged && !options.dryRun && env.platform !== 'win32') {
     await drainAfterPortChange(plan.install, stderr);
   }
   const refused = reportRefused(files);
   return { files, stderr: [...refused.stderr, ...stderr], diagnostics: refused.diagnostics };
+}
+
+/** What a person should know after init worked on a host it changes only when named. */
+function namedHostNotes(target: Target, options: InitOptions, action: InitAction): string[] {
+  if (action === 'skipped' || action === 'refused') return [];
+  const say = (text: string): string => `gsd-atlas: init ${target.agent}: ${text}`;
+  const lines = options.remove === true ? [] : [say('this follows published documentation and has not been tested in Xcode')];
+  if (!options.dryRun && action !== 'unchanged') lines.push(say('restart Xcode to load the change'));
+  return lines;
+}
+
+/**
+ * What a run without `--agent` says about a host it leaves alone: how to ask for it, or with `--remove` that the entry
+ * is still there. Null when there is nothing to say. Reads the host's file and writes nothing.
+ */
+async function leftAloneNote(target: Target, name: string, options: InitOptions, env: InitEnvironment): Promise<string | null> {
+  const file = target.file(env.home);
+  const removing = options.remove === true;
+  const say = (text: string): string => `gsd-atlas: init: ${text}`;
+  const command = `gsd-atlas init --agent ${target.agent}`;
+  const offer = removing ? null : say(`${name} was left alone; to register Atlas with it, run \`${command}\``);
+  const unchecked = removing ? say(`could not check ${file} for a ${SERVER_NAME} entry; --remove without --agent leaves ${name} alone`) : offer;
+  try {
+    const detection = await target.detect(env.home);
+    if (detection === 'none') return null;
+    if (detection === 'folder') return offer;
+    const read = await readUserFile(file);
+    if (!read.ok) return unchecked;
+    const removal = target.remove(read.file);
+    if (removal.kind === 'refused') return unchecked;
+    if (!removal.changed) return offer;
+    if (removing) {
+      return say(`${file} still holds the ${SERVER_NAME} entry, because --remove without --agent leaves ${name} alone; to take it out, run \`${command} --remove\``);
+    }
+    const rendered = target.render(read.file, env.mcp);
+    if (rendered.kind === 'ok' && !rendered.changed) return null;
+    return say(`${file} holds a ${SERVER_NAME} entry that a run without --agent does not update; run \`${command}\``);
+  } catch {
+    return unchecked;
+  }
 }
 
 export async function runInit(options: InitOptions, env: InitEnvironment): Promise<InitResult> {
@@ -661,7 +715,7 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
     };
   }
 
-  const selected = TARGETS.filter((target) => options.agents === 'all' || options.agents.includes(target.agent));
+  const selected = TARGETS.filter((target) => (options.agents === 'all' ? target.onlyWhenNamed === undefined : options.agents.includes(target.agent)));
   const hosts: InitHostResult[] = [];
   const files: InitFileResult[] = [];
   const stderrLines: string[] = [];
@@ -681,6 +735,7 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
     const outcome = await registerWith(target, options, env);
     hosts.push(outcome.result);
     stderrLines.push(...outcome.stderr);
+    if (target.onlyWhenNamed !== undefined) stderrLines.push(...namedHostNotes(target, options, outcome.result.action));
     if (outcome.result.action === 'refused') {
       diagnostics.push({
         code: 'config_refused',
@@ -688,20 +743,33 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
         message: `${target.agent}: ${outcome.result.reason ?? 'refused'}`,
         subject: outcome.result.file,
       });
-    } else if (plan.kind === 'none') {
-      const asked = options.hookPort !== undefined || options.rotateHookToken === true;
-      if (plan.note !== undefined && (asked || outcome.result.reason !== 'not_detected')) stderrLines.push(plan.note);
-    } else {
-      const claude = await changeClaude(options, env, plan);
+    } else if (plan.kind !== 'none') {
+      const claude = await changeClaude(target, options, env, plan);
       files.push(...claude.files);
       stderrLines.push(...claude.stderr);
       diagnostics.push(...claude.diagnostics);
+    } else if (target.agent === 'claude') {
+      const asked = options.hookPort !== undefined || options.rotateHookToken === true;
+      if (plan.note !== undefined && (asked || outcome.result.reason !== 'not_detected')) stderrLines.push(plan.note);
+    } else if (env.skillsSource !== undefined && (options.remove === true || outcome.result.reason !== 'not_detected')) {
+      const skills = await changeSkills(target, options, env, env.skillsSource);
+      const report = reportRefused(skills);
+      files.push(...skills);
+      stderrLines.push(...report.stderr);
+      diagnostics.push(...report.diagnostics);
     }
   }
 
   const refused = [...hosts, ...files].some((each) => each.action === 'refused');
   if (hosts.length > 0 && hosts.every((host) => host.reason === 'not_detected')) {
     stderrLines.push(`gsd-atlas: init: no agent host was found under ${env.home}`);
+  }
+  if (options.agents === 'all') {
+    for (const target of TARGETS) {
+      if (target.onlyWhenNamed === undefined) continue;
+      const note = await leftAloneNote(target, target.onlyWhenNamed, options, env);
+      if (note !== null) stderrLines.push(note);
+    }
   }
   const registered = hosts.some((host) => host.action === 'created' || host.action === 'updated' || host.action === 'unchanged');
   if (registered && !refused && !options.dryRun && options.remove !== true) {

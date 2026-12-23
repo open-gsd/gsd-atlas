@@ -238,7 +238,7 @@ export const COMMANDS: readonly Command[] = [
     kind: 'init',
     positional: 'none',
     flags: ['agent', 'dry-run', 'remove', 'hook-port', 'rotate-hook-token'],
-    usage: 'gsd-atlas init [--agent claude|cursor|codex] [--dry-run] [--remove] [--hook-port <n>] [--rotate-hook-token]',
+    usage: 'gsd-atlas init [--agent claude|cursor|codex|xcode-claude] [--dry-run] [--remove] [--hook-port <n>] [--rotate-hook-token]   (without --agent: claude, cursor and codex; xcode-claude only when named)',
   },
   {
     name: 'allow',

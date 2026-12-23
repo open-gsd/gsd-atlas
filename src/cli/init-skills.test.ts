@@ -84,8 +84,8 @@ describe('gsd-atlas init and the skills of Claude Code', () => {
     fs.mkdirSync(path.join(skills, 'other'), { recursive: true });
     fs.writeFileSync(path.join(skills, 'other', 'SKILL.md'), 'theirs\n');
 
-    const first = await installSkills({ home, target: 'claude', sourceDir: SKILLS });
-    const second = await installSkills({ home, target: 'claude', sourceDir: SKILLS });
+    const first = await installSkills({ skillsDir: skills, sourceDir: SKILLS });
+    const second = await installSkills({ skillsDir: skills, sourceDir: SKILLS });
 
     assert.deepEqual(first.map((each) => each.action), ['created', 'created']);
     assert.deepEqual(second.map((each) => each.action), ['unchanged', 'unchanged']);
@@ -95,11 +95,11 @@ describe('gsd-atlas init and the skills of Claude Code', () => {
 
   it('replaces an Atlas folder that differs, extra files included', async () => {
     const { home, skills } = world();
-    await installSkills({ home, target: 'claude', sourceDir: SKILLS });
+    await installSkills({ skillsDir: skills, sourceDir: SKILLS });
     fs.writeFileSync(path.join(skills, 'gsd-atlas', 'SKILL.md'), 'edited\n');
     fs.writeFileSync(path.join(skills, 'gsd-atlas', 'left-over.md'), 'old\n');
 
-    const again = await installSkills({ home, target: 'claude', sourceDir: SKILLS });
+    const again = await installSkills({ skillsDir: skills, sourceDir: SKILLS });
 
     assert.deepEqual(again.map((each) => each.action), ['updated', 'unchanged']);
     assert.deepEqual(fs.readdirSync(path.join(skills, 'gsd-atlas')), ['SKILL.md']);
@@ -109,7 +109,7 @@ describe('gsd-atlas init and the skills of Claude Code', () => {
   it('a dry run reports and writes nothing', async () => {
     const { home, skills } = world();
 
-    const planned = await installSkills({ home, target: 'claude', sourceDir: SKILLS, dryRun: true });
+    const planned = await installSkills({ skillsDir: skills, sourceDir: SKILLS, dryRun: true });
 
     assert.deepEqual(planned.map((each) => each.action), ['created', 'created']);
     assert.ok(!fs.existsSync(skills));
@@ -123,8 +123,8 @@ describe('gsd-atlas init and the skills of Claude Code', () => {
     fs.mkdirSync(skills, { recursive: true });
     fs.symlinkSync(own, path.join(skills, 'gsd-atlas'));
 
-    const installed = await installSkills({ home, target: 'claude', sourceDir: SKILLS });
-    const removed = await removeSkills({ home, target: 'claude' });
+    const installed = await installSkills({ skillsDir: skills, sourceDir: SKILLS });
+    const removed = await removeSkills({ skillsDir: skills });
 
     assert.deepEqual(installed.map((each) => each.action), ['skipped', 'created']);
     assert.deepEqual(removed.map((each) => each.action), ['skipped', 'removed']);

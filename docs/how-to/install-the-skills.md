@@ -1,6 +1,6 @@
 # How to install the gsd-atlas skills
 
-This guide gives your agent the Agent Skills that ship with gsd-atlas. It assumes a clone of gsd-atlas or an installed package, and Claude Code. `gsd-atlas init` copies both skills for Claude Code where the `~/.claude` folder exists, so the steps below are for installing one by hand, for example into one project.
+This guide gives your agent the Agent Skills that ship with gsd-atlas. It assumes a clone of gsd-atlas or an installed package, and Claude Code. `gsd-atlas init` copies both skills for Claude Code where the `~/.claude` folder exists, and into `~/.agents/skills` where Codex is detected, so the steps below are for installing one by hand, for example into one project.
 
 The skills in the package:
 
@@ -52,7 +52,7 @@ The skill is listed under the plugin's name, here as `gsd-atlas-local:gsd-atlas`
 
 ## If the agent is not Claude Code
 
-This guide gives no folder for other agents. The skill is a `SKILL.md` file with a name and a description in its front matter; see your agent's own documentation for where it reads skills from.
+For Codex, `gsd-atlas init` uses `~/.agents/skills/<skill name>/SKILL.md`, the user skill folder that OpenAI's [Codex documentation](https://developers.openai.com/codex/skills) names (read 2026-12-22); copy the folder there to install one by hand. This guide gives no folder for other agents. The skill is a `SKILL.md` file with a name and a description in its front matter; see your agent's own documentation for where it reads skills from.
 
 ## If you want the server too
 

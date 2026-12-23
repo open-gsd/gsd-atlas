@@ -69,6 +69,7 @@ process.exitCode = await runCliMain({
     platform: process.platform,
     env: process.env,
     mcp: { command: process.execPath, args: [mcpEntry] },
+    skillsSource: path.join(PACKAGE_ROOT, 'skills'),
     claude: () => ({
       skillsDir: path.join(PACKAGE_ROOT, 'skills'),
       cliEntry: binFile,
