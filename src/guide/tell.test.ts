@@ -327,7 +327,7 @@ async function judging(t: TestContext, over: Partial<Judged> = {}, deps: Partial
 }
 
 /** The verdict for one more attempt; `id` tells the attempts apart. */
-async function attempt(guide: Guide, id: string, over: Partial<TellEvent> = {}) {
+async function attempt(guide: Guide, id: string, over: { readonly session?: TellEvent['session']; readonly paths?: string[] } = {}) {
   const reply = await guide.tell({ ...edit, id, ...over });
   assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
   assert.equal(verdictSchema.safeParse(reply.data).success, true);
@@ -393,8 +393,7 @@ test('a first-time break beside a repeated one escalates, and the repeated one c
   await kinds(guide, ['e_1', 'e_2']);
   judgement.current = { ...judgement.current, breaks: [broken('src/b.ts', 'polish'), broken()] };
   const third = await attempt(guide, 'e_3');
-  assert.equal(third.kind, 'escalate');
-  assert.ok(third.kind !== 'proceed');
+  assert.ok(third.kind === 'escalate');
   assert.equal(third.path, 'src/a.ts');
   assert.deepEqual(
     third.more_breaks?.map((each) => each.path),
