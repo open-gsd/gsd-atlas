@@ -1,0 +1,330 @@
+/**
+ * Hand-written rules in a judgement (RULE-02, RULE-05; D-23; plan 05-22). Every rule, module, name and person here is
+ * invented, but for the Node module names that a test of the `node:` prefix needs. The real built-in grammars parse the
+ * text, and nothing else runs.
+ */
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { after, test } from 'node:test';
+
+import { createGrammarEngine } from '../grammar-engine/index.ts';
+import { authoredFindings } from './authored.ts';
+import type { ActiveRule } from './authored.ts';
+import { readRuleConcept } from './bundle/concepts.ts';
+import type { FactsPort } from './families/index.ts';
+import { judge } from './judge.ts';
+import type { FileChange, Finding, JudgeInput, Judgement } from './judge.ts';
+import { emptyRuleSet } from './precedence.ts';
+import type { RuleSet } from './precedence.ts';
+import { createUseAnalyser } from './uses/analyse.ts';
+import type { ApiUse } from './uses/analyse.ts';
+
+const MODULES = path.resolve(import.meta.dirname, '..', '..', 'modules');
+const engine = createGrammarEngine();
+const analyser = createUseAnalyser({ engine, moduleDirs: [path.join(MODULES, 'typescript'), path.join(MODULES, 'javascript')] });
+after(async () => {
+  await analyser.dispose();
+  await engine.dispose();
+});
+
+/** Facts that hold one line and no API, so that the built-in rules find nothing. */
+const FACTS: FactsPort = {
+  ready: [24],
+  needed: [24],
+  api: () => null,
+  isNodeModule: () => false,
+  isGlobal: () => false,
+};
+
+const GENERATED = 'generated: {by: "agent:claude-code", at: "2026-12-20T08:00:00Z"}\n';
+const VERIFIED = 'verified: {by: "human:owner-id", at: "2026-12-21T09:00:00Z"}\n';
+const WAY = 'x-atlas-approved-way:\n  text: Import the logger from src/log.\n';
+
+interface Written {
+  readonly scope?: 'repository' | 'shared';
+  readonly approved?: boolean;
+  readonly way?: boolean;
+  readonly more?: string;
+}
+
+/** A rule as the host would hand it in: read from its file, and enforced when a person's approval stands. */
+function rule(id: string, check: string | null, { scope = 'repository', approved = true, way = true, more = '' }: Written = {}): ActiveRule {
+  const text = [
+    '---\ntype: Governed Rule\n',
+    `title: The ${id} rule\n`,
+    check === null ? '' : `x-atlas-check: ${check}\n`,
+    way ? WAY : '',
+    GENERATED,
+    approved ? VERIFIED : '',
+    more,
+    '---\nWhy the rule is there.\n',
+  ].join('');
+  const read = readRuleConcept(id, text);
+  assert.ok(read.ok, `the rule reads: ${JSON.stringify(read)}`);
+  const concept = { ...read.value, path: `okf/atlas/rules/${id}.md` };
+  return { id, scope, concept, enforced: approved, ...(scope === 'shared' ? { bundle: 'acme-rules' } : {}) };
+}
+
+const bannedImport = (specifier: string, folders?: string): string =>
+  `{kind: banned_import, specifier: "${specifier}"${folders === undefined ? '' : `, folders: ${folders}`}}`;
+const bannedSymbol = (symbol: string): string => `{kind: banned_symbol, symbol: "${symbol}"}`;
+
+const setOf = (...rules: ActiveRule[]): RuleSet => ({ ...emptyRuleSet(), rules });
+
+const added = (code: string, file = 'src/x.ts'): FileChange => ({ path: file, before: null, after: code });
+const held = (file: string, before: string | null, after: string | null): FileChange => ({ path: file, before, after });
+
+interface Asked {
+  readonly lane?: JudgeInput['lane'];
+  readonly enforcing?: boolean;
+  readonly facts?: FactsPort | undefined;
+}
+
+const judged = (rules: RuleSet, changes: readonly FileChange[], asked: Asked = {}): Promise<Judgement> => {
+  const { lane = 'fast', enforcing = true } = asked;
+  const facts = 'facts' in asked ? asked.facts : FACTS;
+  return judge({ lane, enforcing, changes, engines: '>=24.0.0', rules, today: '2026-12-23' }, { facts, analyser });
+};
+
+/** Line numbers aside, what a finding is: its file, rule and key, and whether it was there before. */
+const placed = (findings: readonly Finding[]): string[] =>
+  findings.map(({ rule: of, key, path: file, already_there }) => `${file} ${of.id} ${key}${already_there === true ? ' (already there)' : ''}`);
+
+/** The keys a change of one file breaks. */
+const broken = async (rules: RuleSet, code: string, file = 'src/x.ts'): Promise<string[]> =>
+  (await judged(rules, [added(code, file)])).breaks.map((found) => found.key);
+
+const LOGGER = setOf(rule('logger', bannedImport('example-logger')));
+const own = (result: Judgement, key: 'checked' | 'unchecked'): string[] =>
+  key === 'checked'
+    ? result.checked.filter((id) => !id.startsWith('atlas/'))
+    : result.unchecked.filter((each) => !each.rule_id.startsWith('atlas/')).map((each) => `${each.rule_id} ${each.reason}`);
+
+test('a banned import matches the specifier exactly', async () => {
+  assert.deepEqual(await broken(LOGGER, "import { log } from 'example-logger';\n"), ['example-logger']);
+  for (const other of ['example-logger-extra', 'example-logger/sub', '@acme/example-logger', './example-logger']) {
+    assert.deepEqual(await broken(LOGGER, `import { log } from '${other}';\n`), [], other);
+  }
+});
+
+test('a trailing /* matches every path below it', async () => {
+  const rules = setOf(rule('legacy', bannedImport('@acme/legacy/*')));
+  for (const below of ['@acme/legacy/util', '@acme/legacy/deep/er']) {
+    assert.deepEqual(await broken(rules, `import '${below}';\n`), [below], below);
+  }
+  for (const other of ['@acme/legacy', '@acme/legacy-two/util', '@acme/other']) {
+    assert.deepEqual(await broken(rules, `import '${other}';\n`), [], other);
+  }
+});
+
+test('every kind of import counts, and a type-only one does not', async () => {
+  const forms = [
+    "import { log } from 'example-logger';\n",
+    "import logger from 'example-logger';\n",
+    "import * as logger from 'example-logger';\nlogger.log();\n",
+    "import 'example-logger';\n",
+    "export * from 'example-logger';\n",
+    "export { log } from 'example-logger';\n",
+    "const logger = require('example-logger');\nlogger.log();\n",
+    "require('example-logger').log();\n",
+    "const { log } = require('example-logger');\nlog();\n",
+    "import logger = require('example-logger');\n",
+    "const logger = await import('example-logger');\n",
+  ];
+  for (const code of forms) {
+    assert.deepEqual(await broken(LOGGER, code), ['example-logger'], code);
+  }
+  for (const code of ["import type { Log } from 'example-logger';\n", "export type { Log } from 'example-logger';\n", "import { type Log } from 'example-logger';\n"]) {
+    assert.deepEqual(await broken(LOGGER, code), [], code);
+  }
+});
+
+test('a Node module matches with and without its prefix', async () => {
+  for (const [specifier, written] of [['node:fs', 'fs'], ['fs', 'node:fs'], ['node:fs/*', 'fs/promises'], ['fs', 'fs']] as const) {
+    const rules = setOf(rule('files', bannedImport(specifier)));
+    const found = await broken(rules, `import * as files from '${written}';\n`);
+    assert.deepEqual(found, [written === 'fs/promises' ? 'node:fs/promises' : 'node:fs'], `${specifier} against ${written}`);
+  }
+  const symbol = setOf(rule('read', bannedSymbol('fs#readFile')));
+  assert.deepEqual(await broken(symbol, "import { readFile } from 'node:fs';\n"), ['node:fs#readFile']);
+});
+
+test('a folder name is not a prefix of another', async () => {
+  const rules = setOf(rule('app', bannedImport('example-logger', '[src/app/, lib]')));
+  const code = "import 'example-logger';\n";
+  for (const file of ['src/app/x.ts', 'src/app/deep/y.ts', 'lib/z.ts']) assert.deepEqual(await broken(rules, code, file), ['example-logger'], file);
+  for (const file of ['src/application/x.ts', 'src/x.ts', 'libs/z.ts', 'other/src/app/x.ts']) {
+    const result = await judged(rules, [added(code, file)]);
+    assert.deepEqual([result.breaks, result.advice, own(result, 'checked'), own(result, 'unchecked')], [[], [], [], []], file);
+  }
+});
+
+test('a use moved into a folder the rule names is new there', async () => {
+  const rules = setOf(rule('app', bannedImport('example-logger', '[src/app]')));
+  const code = "import 'example-logger';\n";
+  const moved = await judged(rules, [held('src/x.ts', code, null), held('src/app/x.ts', null, code)]);
+  assert.deepEqual(placed(moved.breaks), ['src/app/x.ts repo/app example-logger']);
+  const within = await judged(rules, [held('src/app/a.ts', code, null), held('src/app/b.ts', null, code)]);
+  assert.deepEqual([placed(within.breaks), placed(within.advice)], [[], ['src/app/b.ts repo/app example-logger (already there)']]);
+});
+
+test('a banned symbol matches its key, and a class key also its static members', async () => {
+  const rules = setOf(rule('gear', bannedSymbol('widgets#Gear')));
+  const NS = "import * as widgets from 'widgets';\n";
+  assert.deepEqual(await broken(rules, `${NS}new widgets.Gear();\n`), ['widgets#Gear']);
+  assert.deepEqual(await broken(rules, `${NS}widgets.Gear.make();\n`), ['widgets#Gear.make']);
+  assert.deepEqual(await broken(rules, `${NS}widgets.Gearbox.make();\nwidgets.gear();\n`), []);
+  const member = setOf(rule('make', bannedSymbol('widgets#Gear.make')));
+  assert.deepEqual(await broken(member, `${NS}new widgets.Gear();\n`), []);
+  const whole = setOf(rule('widgets', bannedSymbol('widgets')));
+  assert.deepEqual(await broken(whole, `${NS}widgets.spin();\n`), ['widgets#spin']);
+});
+
+test('a banned global is seen even where the facts do not know it', async () => {
+  const rules = setOf(rule('signal', bannedSymbol('global#FrobSignal.any')));
+  assert.deepEqual(await broken(rules, 'FrobSignal.any([]);\n'), ['global#FrobSignal.any']);
+  assert.deepEqual(await broken(rules, 'globalThis.FrobSignal.any([]);\n'), ['global#FrobSignal.any']);
+  assert.deepEqual(await broken(rules, 'const FrobSignal = { any() {} };\nFrobSignal.any();\n'), []);
+});
+
+test('a key with a second # is read and matches', () => {
+  const turn = rule('turn', bannedSymbol('widgets#Gear#turn'));
+  const use: ApiUse = {
+    key: 'widgets#Gear#turn',
+    form: 'member',
+    span: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 2 },
+    expression: null,
+    in_error: false,
+    static_import: false,
+    guard: null,
+  };
+  const [decision] = authoredFindings([use], 'src/x.ts', [turn]);
+  assert.deepEqual([...(decision?.byKey.keys() ?? [])], ['widgets#Gear#turn']);
+});
+
+test('a subpath specifier that starts with # keeps its name', async () => {
+  const rules = setOf(rule('inner', bannedImport('#internal/*')));
+  assert.deepEqual(await broken(rules, "import { gear } from '#internal/gear';\n"), ['#internal/gear']);
+});
+
+test('an unapproved rule only advises', async () => {
+  const code = "import 'example-logger';\n";
+  for (const [name, options] of [['unapproved', { approved: false }], ['no approved way', { way: false }]] as const) {
+    const result = await judged(setOf(rule('logger', bannedImport('example-logger'), options)), [added(code)]);
+    assert.deepEqual(placed(result.breaks), [], name);
+    assert.deepEqual(placed(result.advice), ['src/x.ts repo/logger example-logger'], name);
+    assert.equal(result.advice[0]?.draft, undefined, name);
+    assert.deepEqual(own(result, 'checked'), ['repo/logger'], name);
+  }
+  const unconfirmed = await judged(LOGGER, [added(code)], { enforcing: false });
+  assert.deepEqual([unconfirmed.breaks.length, placed(unconfirmed.advice)], [0, ['src/x.ts repo/logger example-logger']]);
+});
+
+test('a rule without a check gives nothing', async () => {
+  const result = await judged(setOf(rule('style', null)), [added("import 'example-logger';\n")]);
+  assert.deepEqual([result.breaks, result.advice, own(result, 'checked'), own(result, 'unchecked')], [[], [], [], []]);
+});
+
+test('only a new use blocks', async () => {
+  const code = "import 'example-logger';\n";
+  const kept = await judged(LOGGER, [held('src/x.ts', code, `${code}export const n = 1;\n`)]);
+  assert.deepEqual([placed(kept.breaks), placed(kept.advice)], [[], ['src/x.ts repo/logger example-logger (already there)']]);
+  const more = await judged(LOGGER, [held('src/x.ts', code, `${code}require('example-logger');\n`)]);
+  assert.deepEqual(placed(more.breaks), ['src/x.ts repo/logger example-logger']);
+});
+
+test('an authored finding cites the use, the rule file, the verifier and the date', async () => {
+  const sources = 'sources:\n  - https://rules.example.invalid/logging\n  - {title: The logging decision, path: docs/logging.md}\n';
+  const rules = setOf(rule('logger', bannedImport('example-logger'), { more: sources }));
+  const [found] = (await judged(rules, [added("import 'example-logger';\n")])).breaks;
+  assert.deepEqual(found?.rule, {
+    id: 'repo/logger',
+    title: 'The logger rule',
+    source: 'okf/atlas/rules/logger.md',
+    status: 'stable',
+    enforced_as: 'authored',
+    applies_to: [],
+    verified_by: 'human:owner-id',
+  });
+  assert.deepEqual(found.approved_way, { text: 'Import the logger from src/log.' });
+  assert.deepEqual(found.facts, [
+    {
+      statement: 'example-logger is imported here.',
+      citation: { source: 'okf/atlas/rules/logger.md', verified_by: 'human:owner-id', read_at: '2026-12-21' },
+    },
+    {
+      statement: 'The rule cites https://rules.example.invalid/logging.',
+      citation: { source: 'https://rules.example.invalid/logging', url: 'https://rules.example.invalid/logging' },
+    },
+    { statement: 'The rule cites docs/logging.md.', citation: { source: 'docs/logging.md' } },
+  ]);
+  assert.equal(found.allow, "gsd-atlas rules allow repo/logger 'example-logger'");
+  assert.match(found.draft ?? '', /^okf\/atlas\/drafts\/exceptions\/repo-logger-example-logger-[0-9a-f]{8}\.md$/);
+});
+
+test('a break of a shared rule names its bundle and offers no command here', async () => {
+  const rules = setOf(rule('logger', bannedImport('example-logger'), { scope: 'shared' }));
+  const [found] = (await judged(rules, [added("import 'example-logger';\n")])).breaks;
+  assert.equal(found?.rule.id, 'shared/logger');
+  assert.equal(found.rule.bundle, 'acme-rules');
+  assert.equal(
+    found.approved_way.text,
+    'Import the logger from src/log. This rule comes from the shared bundle acme-rules, so an exception for it belongs there.',
+  );
+  assert.equal(found.allow, undefined);
+  assert.equal(found.draft, undefined);
+});
+
+test('two rules that ban the same use give two breaks', async () => {
+  const rules = setOf(rule('b', bannedImport('example-logger')), rule('a', bannedSymbol('example-logger#log')), rule('logger', bannedImport('example-logger'), { scope: 'shared' }));
+  const result = await judged(rules, [added("import { log } from 'example-logger';\n")]);
+  assert.deepEqual(placed(result.breaks), [
+    'src/x.ts repo/a example-logger#log',
+    'src/x.ts repo/b example-logger',
+    'src/x.ts shared/logger example-logger',
+  ]);
+});
+
+test('a required linter rule is not judged in the fast lane', async () => {
+  const rules = setOf(rule('lint', '{kind: required_lint_rule, linter_rule: "@example/no-frob"}'));
+  const result = await judged(rules, [added('export const n = 1;\n')]);
+  assert.deepEqual(own(result, 'unchecked'), ['repo/lint full_lane_only']);
+  assert.deepEqual([result.breaks, result.advice, own(result, 'checked')], [[], [], []]);
+  const notes = await judged(rules, [added('Text.\n', 'README.md')]);
+  assert.deepEqual([notes.unchecked, notes.checked], [[], []]);
+});
+
+test('a rule that no changed file concerns is neither checked nor unchecked', async () => {
+  const code = "import 'example-logger';\n";
+  for (const changes of [[added(code, 'README.md')], [held('src/x.ts', code, null)], []]) {
+    const result = await judged(LOGGER, changes);
+    assert.deepEqual([result.breaks, result.advice, result.checked, result.unchecked], [[], [], [], []]);
+  }
+});
+
+test('hand-written rules decide without SDK facts', async () => {
+  for (const facts of [undefined, { ...FACTS, ready: [] }]) {
+    const result = await judged(LOGGER, [added("import 'example-logger';\n")], { facts });
+    assert.deepEqual(placed(result.breaks), ['src/x.ts repo/logger example-logger']);
+    assert.deepEqual(own(result, 'checked'), ['repo/logger']);
+    assert.ok(result.unchecked.some((each) => each.rule_id === 'atlas/experimental-api'));
+  }
+  const failing: FactsPort = {
+    ...FACTS,
+    api: () => {
+      throw new Error('the catalog is gone');
+    },
+  };
+  const result = await judged(LOGGER, [added("import 'example-logger';\n")], { facts: failing });
+  assert.deepEqual(placed(result.breaks), ['src/x.ts repo/logger example-logger']);
+  assert.ok(result.unchecked.every((each) => each.reason === 'catalog_unavailable'));
+  assert.equal(result.unchecked.length, 3);
+});
+
+test('a file that cannot be read leaves a hand-written rule unchecked', async () => {
+  const result = await judged(LOGGER, [added("import 'example-logger';\nconst = ;\n")]);
+  assert.deepEqual(placed(result.breaks), []);
+  assert.deepEqual(placed(result.advice), ['src/x.ts repo/logger example-logger']);
+  assert.deepEqual(own(result, 'unchecked'), ['repo/logger parse_failed']);
+  assert.deepEqual(own(result, 'checked'), []);
+});

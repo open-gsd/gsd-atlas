@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { FAMILIES } from './families/index.ts';
 import type { Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
 import { BUILTIN_FAMILIES } from './families/wording.ts';
+import type { RuleSet } from './precedence.ts';
 import type { ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
 
 export const RULE_IDS = [
@@ -36,17 +37,20 @@ export interface Finding {
     readonly id: string;
     readonly title: string;
     readonly source: string;
-    readonly status: 'stable';
-    readonly enforced_as: 'exact_fact';
+    readonly status: 'draft' | 'stable' | 'deprecated';
+    readonly enforced_as: 'exact_fact' | 'authored';
     readonly applies_to: string[];
-    readonly verified_by: string;
+    /** Absent for a hand-written rule that no person's approval stands for. */
+    readonly verified_by?: string;
+    /** The shared bundle a shared rule came from. */
+    readonly bundle?: string;
   };
   readonly key: string;
   readonly path: string;
   readonly approved_way: { readonly text: string; readonly example?: string };
   readonly facts: readonly Fact[];
-  /** The command a person would run to allow this use. */
-  readonly allow: string;
+  /** The command a person would run to allow this use. Absent for a shared rule: no command here allows it. */
+  readonly allow?: string;
   /** True: the use was there before this change, so it is advice (D-02). */
   readonly already_there?: true;
   /** Where the draft of an exception for a break goes. */
@@ -90,6 +94,10 @@ export interface JudgeInput {
   readonly changes: readonly FileChange[];
   /** The project's `engines.node` range, when it has one. */
   readonly engines: string | null;
+  /** What the repository and the shared folder add to the built-in rules. */
+  readonly rules?: RuleSet;
+  /** Today in UTC, `YYYY-MM-DD`. */
+  readonly today?: string;
 }
 
 export interface JudgeDeps {
