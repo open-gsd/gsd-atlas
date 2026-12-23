@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
-import type { Envelope, HostClient, ProfileStatus, Request, Verdict } from '../host-client/index.ts';
+import type { Envelope, HostClient, ProfileStatus, Request, TellEvent, Verdict } from '../host-client/index.ts';
 import { claudeHookOutputSchema, createClaudeCodeHookHandler, preCompactOutput, sessionStartOutput, toPreToolUseResponse, toTellEvent } from './index.ts';
 
 const fixture = (name: string): string => fs.readFileSync(new URL(`./__fixtures__/claude-code/${name}`, import.meta.url), 'utf8');
@@ -38,7 +38,7 @@ function accepted(body: string): Record<string, string> {
   return claudeHookOutputSchema.parse(JSON.parse(body)).hookSpecificOutput as Record<string, string>;
 }
 
-const PRE_TOOL_USE_FIXTURES = ['write', 'edit', 'multiedit', 'subagent', 'unknown-tool'].map((name) => `pre-tool-use-${name}.json`);
+const PRE_TOOL_USE_FIXTURES = ['write', 'edit', 'multiedit', 'subagent', 'unknown-tool', 'xcode-write', 'xcode-update'].map((name) => `pre-tool-use-${name}.json`);
 
 /** A block as the Guide would give it once it has rules. */
 const block = (kind: 'redirect' | 'escalate'): Verdict => ({
@@ -85,7 +85,13 @@ describe('the Claude Code adapter: PreToolUse', () => {
         kind: 'before_action',
         action: 'edit',
         paths: ['src/greet.ts'],
-        proposed_content: "export const greeting = 'hello';",
+        changes: [
+          {
+            path: 'src/greet.ts',
+            operation: 'edit',
+            edits: [{ old_text: "export const greeting = 'hi';", new_text: "export const greeting = 'hello';", replace_all: false }],
+          },
+        ],
         session: { surface: 'claude-code', session_id: 'session-demo-1', caller: 'agent', worktree: '/work/demo' },
       },
     );
@@ -109,7 +115,7 @@ describe('the Claude Code adapter: PreToolUse', () => {
     }
   });
 
-  it('Write and MultiEdit carry their action and proposed content', async () => {
+  it('a Write carries its proposed content and a MultiEdit its edits', async () => {
     const write = await eventFor(fixture('pre-tool-use-write.json'));
     assert.equal(write['action'], 'write');
     assert.deepEqual(write['paths'], ['src/farewell.ts']);
@@ -117,7 +123,8 @@ describe('the Claude Code adapter: PreToolUse', () => {
 
     const multi = await eventFor(fixture('pre-tool-use-multiedit.json'));
     assert.equal(multi['action'], 'edit');
-    assert.equal(multi['proposed_content'], 'const first = 2;\nconst last = 4;');
+    assert.equal(multi['proposed_content'], undefined);
+    assert.equal(write['changes'], undefined);
   });
 
   it('a subagent call has its own event id, and a repeated call has the same one', async () => {
@@ -194,6 +201,32 @@ describe('the Claude Code adapter: PreToolUse', () => {
     }
   });
 
+  it('an escalation denies with the instruction first and the allow command last', async () => {
+    const command = "gsd-atlas rules allow demo-1 'greetings'";
+    const escalated = { ...block('escalate'), escalation: { because: 'repeated' as const, instruction: 'Stop this change.', allow_command: command } };
+    const output = accepted((await preToolUse(fakeHost(() => answered(escalated)).client, fixture('pre-tool-use-edit.json'))).body);
+    const reason = String(output['permissionDecisionReason']);
+    assert.ok(reason.startsWith('Stop this change.\nApproved way:'), reason);
+    assert.ok(reason.endsWith(`\n${command}`), reason);
+  });
+
+  it('a long block stays under the limit after escaping and keeps whole breaks', () => {
+    // Every quote and line break is two characters once escaped.
+    const { kind: _kind, profile: _profile, ...one } = block('redirect') as Extract<Verdict, { kind: 'redirect' }>;
+    const quoted = { ...one, facts: [{ statement: '"'.repeat(1_500), citation: { source: 'src/greetings.ts:1' } }] };
+    const long: Verdict = { ...quoted, kind: 'redirect', more_breaks: Array.from({ length: 20 }, () => quoted), profile: CONFIRMED };
+
+    for (const body of [toPreToolUseResponse(long), sessionStartOutput(long)]) {
+      assert.ok(body.length < 10_000, String(body.length));
+      const carried = Object.values(accepted(body)).find((value) => value.includes('Atlas blocked this change.')) ?? '';
+      assert.match(carried, /more breaks are not shown\. Run `gsd-atlas ask check` to see them\./);
+      assert.doesNotMatch(carried, /\[cut\]/);
+    }
+    const compaction = preCompactOutput(long);
+    assert.ok(compaction.length <= 9_000, String(compaction.length));
+    assert.match(compaction, /more breaks are not shown/);
+  });
+
   it('every output passes the Claude Code output model', async () => {
     let bodies = 0;
     for (const name of [...PRE_TOOL_USE_FIXTURES, 'malformed.txt']) {
@@ -211,6 +244,126 @@ describe('the Claude Code adapter: PreToolUse', () => {
       bodies += 1;
     }
     assert.ok(bodies > 0);
+  });
+});
+
+/** The event of a tool call with these arguments, made in the fixtures' directory. */
+function called(tool_name: string, tool_input: Record<string, unknown>): TellEvent | undefined {
+  const base = JSON.parse(fixture('pre-tool-use-edit.json')) as Record<string, unknown>;
+  return toTellEvent('PreToolUse', { ...base, tool_name, tool_input });
+}
+
+/** What an event says it does, without its id and session. */
+function described(event: TellEvent | undefined): Record<string, unknown> {
+  assert.ok(event !== undefined, 'an event');
+  const { id: _id, session: _session, kind, ...rest } = event;
+  assert.equal(kind, 'before_action');
+  return rest;
+}
+
+const FILE = 'src/greet.ts';
+const edit = (old_text: string, new_text: string): Record<string, string> => ({ old_string: old_text, new_string: new_text });
+const edited = (...edits: readonly Record<string, unknown>[]): Record<string, unknown> => ({
+  action: 'edit',
+  paths: [FILE],
+  changes: [{ path: FILE, operation: 'edit', edits }],
+});
+
+describe('the Claude Code adapter: what an edit changes', () => {
+  it('an Edit carries its old and new text', () => {
+    const file_path = `/work/demo/${FILE}`;
+    assert.deepEqual(described(called('Edit', { file_path, ...edit('a', 'b'), replace_all: true })), edited({ old_text: 'a', new_text: 'b', replace_all: true }));
+    // An empty new text deletes, and a call that does not name the flag replaces one place.
+    assert.deepEqual(described(called('Edit', { file_path, ...edit('a', '') })), edited({ old_text: 'a', new_text: '' }));
+  });
+
+  it('a MultiEdit carries its edits in order', () => {
+    assert.deepEqual(
+      described(toTellEvent('PreToolUse', JSON.parse(fixture('pre-tool-use-multiedit.json')))),
+      edited({ old_text: 'const first = 1;', new_text: 'const first = 2;' }, { old_text: 'const last = 3;', new_text: 'const last = 4;' }),
+    );
+  });
+
+  it('an edit that lacks its old text carries no changes', () => {
+    const file_path = FILE;
+    const unread = { action: 'edit', paths: [FILE] };
+    for (const [tool, input] of [
+      ['Edit', { file_path, new_string: 'b' }],
+      ['Edit', { file_path, old_string: 'a' }],
+      ['MultiEdit', { file_path, edits: [edit('a', 'b'), { new_string: 'd' }] }],
+      ['MultiEdit', { file_path, edits: [edit('a', 'b'), edit('', 'd')] }],
+      ['MultiEdit', { file_path, edits: [] }],
+      ['MultiEdit', { file_path, edits: 'all of them' }],
+      ['mcp__xcode__XcodeUpdate', { filePath: FILE }],
+    ] as const) {
+      assert.deepEqual(described(called(tool, input)), unread, `${tool} ${JSON.stringify(input)}`);
+    }
+  });
+
+  it('an empty old text creates the file, so it is sent as a write', () => {
+    const made = { action: 'write', paths: [FILE], proposed_content: 'a\n' };
+    assert.deepEqual(described(called('Edit', { file_path: FILE, ...edit('', 'a\n') })), made);
+    assert.deepEqual(described(called('MultiEdit', { file_path: FILE, edits: [edit('', 'a\n')] })), made);
+    assert.deepEqual(described(called('MultiEdit', { file_path: FILE, edits: [edit('', 'a\n'), edit('a', 'b')] })), {
+      action: 'write',
+      paths: [FILE],
+      changes: [
+        { path: FILE, operation: 'write', content: 'a\n' },
+        { path: FILE, operation: 'edit', edits: [{ old_text: 'a', new_text: 'b' }] },
+      ],
+    });
+  });
+
+  it('an Xcode write is an edit', () => {
+    assert.deepEqual(described(toTellEvent('PreToolUse', JSON.parse(fixture('pre-tool-use-xcode-write.json')))), {
+      action: 'write',
+      paths: ['src/farewell.ts'],
+      proposed_content: "export const farewell = 'bye';\n",
+    });
+    assert.deepEqual(
+      described(toTellEvent('PreToolUse', JSON.parse(fixture('pre-tool-use-xcode-update.json')))),
+      edited({ old_text: "export const greeting = 'hi';", new_text: "export const greeting = 'hello';", replace_all: true }),
+    );
+    for (const name of ['file_path', 'filePath', 'path']) {
+      assert.deepEqual(described(called('mcp__xcode__XcodeWrite', { [name]: FILE, content: 'x' })), { action: 'write', paths: [FILE], proposed_content: 'x' });
+      assert.deepEqual(described(called('mcp__xcode__XcodeUpdate', { [name]: FILE, ...edit('a', 'b'), replace_all: false })), edited({ old_text: 'a', new_text: 'b', replace_all: false }));
+      assert.deepEqual(described(called('mcp__xcode__XcodeUpdate', { [name]: FILE, oldString: 'a', newString: 'b' })), edited({ old_text: 'a', new_text: 'b' }));
+    }
+  });
+
+  it('an Xcode move and remove are a move and a delete', () => {
+    const to = 'src/hello.ts';
+    for (const input of [{ sourcePath: FILE, destinationPath: to }, { source_path: FILE, destination_path: to }, { path: FILE, destination: to }]) {
+      assert.deepEqual(described(called('mcp__xcode__XcodeMV', input)), {
+        action: 'edit',
+        paths: [FILE, to],
+        changes: [{ path: FILE, operation: 'move', to }],
+      });
+    }
+    assert.deepEqual(described(called('mcp__xcode__XcodeRM', { path: FILE })), { action: 'edit', paths: [FILE], changes: [{ path: FILE, operation: 'delete' }] });
+  });
+
+  it('an Xcode payload without a path gives no event and counts as malformed', async () => {
+    const { client, requests } = proceeding(UNCONFIRMED);
+    let malformed = 0;
+    const handler = createClaudeCodeHookHandler(client, { onMalformed: () => void (malformed += 1) });
+    const base = JSON.parse(fixture('pre-tool-use-xcode-write.json')) as Record<string, unknown>;
+    const bad = [
+      { ...base, tool_input: { content: 'x' } },
+      { ...base, tool_input: { filePath: '', content: 'x' } },
+      { ...base, tool_input: { filePath: 7, content: 'x' } },
+      { ...base, tool_name: 'mcp__xcode__XcodeMV', tool_input: { sourcePath: FILE } },
+      { ...base, tool_name: 'mcp__xcode__XcodeMV', tool_input: { destinationPath: FILE } },
+      { ...base, tool_name: 'mcp__xcode__XcodeRM', tool_input: {} },
+    ];
+    for (const body of bad) assert.deepEqual(await handler.handle('claude-code', 'pre-tool-use', JSON.stringify(body)), { status: 200, body: '' });
+    assert.deepEqual([requests.length, malformed], [0, bad.length]);
+  });
+
+  it('a read, a search and an unknown tool give no event', () => {
+    for (const tool of ['Read', 'Grep', 'mcp__xcode__XcodeRead', 'mcp__xcode__XcodeWriteAll', 'XcodeWrite', 'mcp__XcodeWrite']) {
+      assert.equal(called(tool, { file_path: FILE, filePath: FILE, content: 'x' }), undefined, tool);
+    }
   });
 });
 
