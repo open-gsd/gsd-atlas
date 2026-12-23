@@ -172,6 +172,7 @@ function sdkTables(db: Db) {
     `SELECT DISTINCT s.key AS key FROM sdk_symbols s JOIN sdks d ON d.id = s.sdk
       WHERE d.platform = ? AND s.kind = 'module' ORDER BY s.key`,
   );
+  const countSymbols = db.prepare('SELECT count(*) AS n FROM sdk_symbols WHERE sdk = ?');
   const removeRecord = db.prepare('DELETE FROM sdks WHERE id = ?');
   const removeSymbols = db.prepare('DELETE FROM sdk_symbols WHERE sdk = ?');
   const removeAvailability = db.prepare('DELETE FROM sdk_availability WHERE sdk = ?');
@@ -242,7 +243,7 @@ function sdkTables(db: Db) {
     removeSdk: (sdkId) => db.transaction(() => drop(sdkId)),
     sdks,
     symbol: (sdkId, key) => atOneMoment(db, () => readSymbol(sdkId, key)),
-    symbolCount: (_sdkId) => 0,
+    symbolCount: (sdkId) => Number(countSymbols.get(sdkId)?.n ?? 0),
     symbolAcross: (platform, key) => atOneMoment(db, () => sdks(platform).map((sdk) => ({ sdk, symbol: readSymbol(sdk.id, key) }))),
     modules: (platform) => moduleKeys.all(platform).map((row) => String(row.key).replace(/^node:/, '')),
   } satisfies Partial<Catalog>;

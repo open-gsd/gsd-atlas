@@ -163,7 +163,7 @@ test('one failed line does not stop the others', async () => {
   assert.deepEqual(catalog.source(urlOf('25.2.0')), { url: urlOf('25.2.0'), etag: null, readAt: null, sha256: null, lastFailure: 'status' });
 });
 
-test('a failed line keeps its earlier facts and is tried again', async () => {
+test('a failed line keeps its earlier facts', async () => {
   await build();
   site.releases = ['24.1.0', '25.3.0', '26.0.0'];
   site.answers.set(urlOf('25.3.0'), () => Promise.reject(new TypeError('fetch failed')));
