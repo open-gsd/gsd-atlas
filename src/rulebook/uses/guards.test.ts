@@ -99,7 +99,8 @@ test('an && chain guards what stands to the right of the test', async () => {
     ["typeof widgets.spin === 'function' && widgets.spin();", [P, P]],
     ['if (ready && widgets.spin) widgets.spin();', [P, P]],
     ["if (ready && 'spin' in widgets && also) { widgets.spin(); }", [P]],
-    ['widgets.spin() && widgets.spin;', [null, null]],
+    // The test is to the right of the first use. What stands to its left calls the API, which Atlas reads as no test.
+    ['widgets.spin() && widgets.spin;', [null, 'unread']],
   ]);
 });
 
@@ -262,7 +263,7 @@ test('a version test that cannot be read is unread', async () => {
 test('a test stored in a variable, and destructured version numbers, are unread', async () => {
   await check([
     ["const has = typeof widgets.spin === 'function';\nif (has) widgets.spin();", [P, U]],
-    ['const has = widgets.spin;\nif (!has) {} else widgets.spin();', [null, U]],
+    ['const has = widgets.spin;\nif (!has) {} else widgets.spin();', [U, U]],
     ["const [major] = process.versions.node.split('.').map(Number);\nif (major >= 25) widgets.spin();", [U]],
     ["const full = process.versions.node;\nconst first = full.split('.')[0];\nif (first >= 25) widgets.spin();", [U]],
     ['const { node } = process.versions;\nif (node > oldest) widgets.spin();', [U]],
@@ -325,6 +326,43 @@ test('no condition around the use gives no guard', async () => {
     ["if (process.platform === 'linux') widgets.spin();", [null]],
     ['const enabled = settings.turn;\nif (enabled) widgets.spin();', [null]],
     ['ready && widgets.spin();', [null]],
+    // Another member of the module, called or kept, is about that member.
+    ['if (widgets.turn()) widgets.spin();', [null]],
+    ['if (widgets.turn.length > 0) widgets.spin();', [null]],
+    ["const turned = widgets['turn']();\nif (turned) widgets.spin();", [null]],
+  ]);
+});
+
+test('a read made for a test that Atlas does not read is unread, not a use without a guard', async () => {
+  await check([
+    ['if (widgets.spin !== undefined) widgets.spin();', [U, U]],
+    ['if (widgets.spin == null) {} else widgets.spin();', [U, U]],
+    ['if (undefined !== widgets.spin) widgets.spin();', [U, U]],
+    ['if (isFunction(widgets.spin)) widgets.spin();', [U, U]],
+    ['if (check(other, widgets.spin)) widgets.spin();', [U, U]],
+    ['const { spin } = widgets;\nif (spin) spin();', [U]],
+    ['const { spin: turn } = widgets;\nif (turn) turn();', [U]],
+    ["const has = widgets.spin;\nif (typeof has === 'function') has();", [U]],
+    ['const has = widgets.spin;\nif (!has) {}', [U]],
+  ]);
+  await check([["const { spin } = require('node:widgets');\nif (spin) spin();", [U]]], ['.ts', '.cjs'], '');
+  // None of these reads is made to test the member.
+  await check([
+    ['run(widgets.spin);', [null]],
+    ['const { spin } = widgets;\nspin();', [null]],
+    ['const has = widgets.spin;\nrun(has);', [null]],
+    ['const size = widgets.spin;\nif (count > size) done();', [null]],
+    ['const made = widgets.spin();\nif (made) done();', [null]],
+    ['if (check(widgets.spin())) done();', [null]],
+    ['if (widgets.spin(other.turn)) done();', [null]],
+  ]);
+});
+
+test('the module itself in a test is unread', async () => {
+  await check([
+    ['if (widgets) widgets.spin();', [U]],
+    ['if (check(widgets)) widgets.spin();', [U]],
+    ['if (Object.keys(widgets).length) widgets.spin();', [U]],
   ]);
 });
 
@@ -360,7 +398,6 @@ test('a require destructuring and a load inside a guard are guarded, and the mem
     ['.ts', '.cjs'],
     '',
   );
-  await check([["const { spin } = require('node:widgets');\nif (spin) spin();", [null]]], ['.cjs'], '');
 });
 
 test('a static named import has no guard whatever surrounds its uses', async () => {

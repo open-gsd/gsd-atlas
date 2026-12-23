@@ -533,6 +533,8 @@ function expressionsOf(syntax: Syntax, bindings: Bindings, environment: Environm
       const key = sourceOf(syntax, bindings, root, environment)?.keys(taken).at(-1)?.key;
       return key === undefined ? undefined : { key, bare: false };
     },
+    resolve: (name, place) => bindings.resolve(name, place),
+    keyOf: (specifier, members) => apiKey(specifier, members, environment.isNodeModule),
   };
 }
 

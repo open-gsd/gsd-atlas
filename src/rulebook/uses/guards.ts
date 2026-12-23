@@ -3,14 +3,20 @@
  * before it, that keeps a Node without the API away from it. Only the published forms count, and only where the test is
  * of the same API as the use, resolved through the same bindings. A guard excuses nothing but a missing API.
  *
+ * A condition or a `try` that could be about the API, but is none of those forms, is `unread`: it is advice, because
+ * Atlas cannot tell. It could be about the API when it mentions the API's name, a name bound to its module or a version
+ * of the process, or a name declared from one of these.
+ *
  * Every construct of the file is read once, and leaves behind the parts of the file it guards. A use is then looked up in
  * them by where it stands, so deep nesting is not walked again for each use. A part never reaches into a function that is
  * declared inside it: a declaration is hoisted and can be called from elsewhere.
  */
+import { minVersion, valid, validRange } from 'semver';
+
 import type { Span } from '../../facts/index.ts';
 import type { ApiUse } from './analyse.ts';
 import { innermost, intervalOf, nodeOf, position } from './bindings.ts';
-import type { Interval } from './bindings.ts';
+import type { Interval, Target } from './bindings.ts';
 import type { Match } from './queries.ts';
 
 /** What protects a use from a Node that lacks its API. */
@@ -26,11 +32,37 @@ export const GUARD_FORMS: readonly { readonly id: string; readonly title: string
   { id: 'conditional', title: 'A conditional expression', example: 'const done = widgets.spin ? widgets.spin() : undefined;' },
   { id: 'optional_call', title: 'An optional call', example: 'widgets.spin?.();' },
   { id: 'early_exit', title: 'An early exit before the use, in the same block', example: 'function run() {\n  if (!widgets.spin) return;\n  widgets.spin();\n}' },
+  {
+    id: 'version_gte',
+    title: '`semver.gte` of the running Node version',
+    example: "if (semver.gte(process.versions.node, '24.9.0')) widgets.spin();",
+  },
+  {
+    id: 'version_satisfies',
+    title: '`semver.satisfies` of the running Node version',
+    example: "if (semver.satisfies(process.versions.node, '>=24.9.0')) widgets.spin();",
+  },
+  {
+    id: 'version_major',
+    title: 'A comparison of the major version number',
+    example: "if (Number(process.versions.node.split('.')[0]) >= 25) widgets.spin();",
+  },
 ];
 
+/** A longer range than this, or one with more alternatives, is not combined any further. */
+const MAX_COMBINED = 256;
+const MAX_ALTERNATIVES = 16;
+
 /** The versions that are both in `engines` and let through by a guard's `range`, or null. */
-export function guardedRange(_engines: string, _range: string): string | null {
-  return null;
+export function guardedRange(engines: string, range: string): string | null {
+  const left = validRange(engines);
+  const right = validRange(range);
+  if (left === null || right === null) return null;
+  const both = left
+    .split('||')
+    .flatMap((each) => right.split('||').map((other) => `${each} ${other}`))
+    .filter((each) => minVersion(each) !== null);
+  return both.length === 0 ? null : both.join('||');
 }
 
 /** How the analyser reads an expression, so that a test and a use are resolved through the same bindings. */
@@ -42,6 +74,10 @@ export interface Expressions {
    * cannot be read at all where it is missing. Undefined when it names no API.
    */
   apiOf(node: string, members?: readonly string[]): { readonly key: string; readonly bare: boolean } | undefined;
+  /** What a name means at `at`, as `Bindings.resolve` says it. */
+  resolve(name: string, at: Span): Target | null | undefined;
+  /** The key of `members` of the module `specifier`. */
+  keyOf(specifier: string, members: readonly string[]): string;
 }
 
 /** What the tests of one file guard. */
@@ -50,6 +86,10 @@ export interface Conditions {
   readonly probes: ReadonlyMap<string, string>;
   /** Whether a part of the file guarded for `key` holds the place. */
   present(key: string, at: number): boolean;
+  /** The versions that reach the place, or undefined where no version test guards it. */
+  range(at: number): string | undefined;
+  /** Whether a test or a `try` that could be about `key`, and cannot be read, stands around the use at `node`. */
+  unread(node: string, key: string, at: number): boolean;
 }
 
 /** One side of a test, and whether the test says anything about it on the way taken. */
@@ -61,16 +101,40 @@ interface Leaf {
   readonly sure: boolean;
 }
 
+/**
+ * What a leaf proves when it has the value `when`. A `bare` global is one read by its own name, which proves nothing: the
+ * test itself fails where the global is missing.
+ */
+type Fact = { readonly when: boolean } & ({ readonly key: string; readonly bare?: boolean } | { readonly range: string });
+
 interface Part {
   readonly test?: string;
   readonly then?: string;
   readonly alternative?: string;
 }
 
-const intervalOfNode = (node: string): Interval => {
+interface VersionRegion extends Interval {
+  readonly own: string;
+  /** With the ranges of the regions around it. */
+  range: string;
+}
+
+/** A name, a property or a string, by where it starts. */
+interface Token {
+  readonly at: number;
+  readonly span: Span;
+  readonly text: string;
+  readonly name: boolean;
+}
+
+const spanOfNode = (node: string): Span => {
   const [startLine, startColumn, endLine, endColumn] = node.split(':').map(Number) as [number, number, number, number];
-  return { start: position(startLine, startColumn), end: position(endLine, endColumn) };
+  return { startLine, startColumn, endLine, endColumn };
 };
+
+const intervalOfNode = (node: string): Interval => intervalOf(spanOfNode(node));
+
+const unquote = (text: string): string => (/^(['"]).*\1$/s.test(text) ? text.slice(1, -1) : text);
 
 /** What the matches say about the tests of one file. */
 function syntaxOfTests(matches: readonly Match[]) {
@@ -78,13 +142,18 @@ function syntaxOfTests(matches: readonly Match[]) {
   const typeofs = new Map<string, string>();
   /** The left side of every binary node. */
   const binaries = new Map<string, string>();
+  /** The text of every binary node and call. */
   const texts = new Map<string, string>();
-  const tokens: (Interval & { readonly text: string })[] = [];
+  const operatorTokens: (Interval & { readonly text: string })[] = [];
   /** The nodes that follow an operator or a `:`, by where they end. */
   const followers = new Map<number, string[]>();
   const ifs = new Map<string, Part>();
   /** The test of every conditional expression. */
   const ternaries = new Map<string, string>();
+  /** The test of every loop and `switch`, which are read by what they mention only. */
+  const loops = new Map<string, string>();
+  const tries = new Map<string, string>();
+  const catches: Interval[] = [];
   const elses: { readonly node: string; readonly body: string }[] = [];
   const exits = new Set<string>();
   /** Where the blocks end whose last statement leaves them. */
@@ -96,24 +165,42 @@ function syntaxOfTests(matches: readonly Match[]) {
   const optionals: number[] = [];
   /** Names and members, by where they end: the one that starts first is the whole expression that ends there. */
   const endings = new Map<number, string>();
+  const tokens: Token[] = [];
+  /** What each member is taken of, and where the literal names that can end a member end. */
+  const members: { readonly object: string; readonly end: number }[] = [];
+  const named = new Set<number>();
+  const identifiers = new Map<string, string>();
+  const calls = new Set<string>();
+  /** The members that are written as an argument, or just inside parentheses. */
+  const passed: string[] = [];
+  /** The names a declarator's pattern declares, and what each is declared from. */
+  const declarators: { readonly pattern: string; readonly value: string }[] = [];
+  const declared: { readonly name: string; readonly from: Interval }[] = [];
+  const leafNames: { readonly name: string; readonly at: number }[] = [];
 
   const ending = (span: Span): void => {
     const { start, end } = intervalOf(span);
     const known = endings.get(end);
     if (known === undefined || intervalOfNode(known).start > start) endings.set(end, nodeOf(span));
   };
+  const token = (span: Span, text: string, name: boolean): void => void tokens.push({ at: intervalOf(span).start, span, text, name });
   const part = (node: string, found: Part): void => void ifs.set(node, { ...ifs.get(node), ...found });
 
   for (const match of matches) {
     for (const [name, capture] of match) {
       const node = nodeOf(capture.span);
-      const of = (other: string): string => nodeOf((match.get(other) as { readonly span: Span }).span);
+      const other = (of: string): { readonly span: Span; readonly text: string } => match.get(of) as { span: Span; text: string };
+      const of = (part_: string): string => nodeOf(other(part_).span);
       if (name === 'not.node') nots.set(node, of('not.argument'));
       else if (name === 'typeof.node') typeofs.set(node, of('typeof.argument'));
       else if (name === 'binary.node') {
         binaries.set(node, of('binary.left'));
         texts.set(node, capture.text);
-      } else if (name === 'logic.token') tokens.push({ ...intervalOf(capture.span), text: capture.text });
+      } else if (name === 'call.node') {
+        texts.set(node, capture.text);
+        calls.add(node);
+      } else if (name === 'argument.node') passed.push(node);
+      else if (name === 'logic.token') operatorTokens.push({ ...intervalOf(capture.span), text: capture.text });
       else if (name === 'after.token') {
         const { end } = intervalOf(capture.span);
         const list = followers.get(end) ?? [];
@@ -123,19 +210,58 @@ function syntaxOfTests(matches: readonly Match[]) {
       else if (name === 'if.then') part(of('if.node'), { then: node });
       else if (name === 'else.body') elses.push({ node: of('else.node'), body: node });
       else if (name === 'ternary.test') ternaries.set(of('ternary.node'), node);
+      else if (name === 'loop.test') loops.set(of('loop.node'), node);
+      else if (name === 'try.body') tries.set(of('try.node'), node);
+      else if (name === 'catch.node') catches.push(intervalOf(capture.span));
       else if (name === 'exit.node') exits.add(node);
       else if (name === 'exit.close') leaving.add(intervalOf(capture.span).end);
       else if (name === 'block.node') blocks.push(node);
       else if (name === 'holder.node') holders.push(node);
       else if (name === 'barrier.node') barriers.push(intervalOf(capture.span));
       else if (name === 'optional.chain') optionals.push(intervalOf(capture.span).start);
-      else if (name === 'name.node' || name === 'member.node') ending(capture.span);
+      else if (name === 'member.node') {
+        ending(capture.span);
+        members.push({ object: of('member.object'), end: intervalOf(capture.span).end });
+      } else if (name === 'name.node') {
+        ending(capture.span);
+        token(capture.span, capture.text, true);
+        identifiers.set(node, capture.text);
+      } else if (name === 'property.name') {
+        token(capture.span, capture.text, false);
+        named.add(intervalOf(capture.span).end);
+      } else if (name === 'index.close') named.add(intervalOf(capture.span).end);
+      else if (name === 'string.node') token(capture.span, unquote(capture.text), false);
+      else if (name === 'declarator.value') declarators.push({ pattern: of('declarator.name'), value: node });
+      else if (name === 'declare.node') declared.push({ name: other('declare.name').text, from: intervalOf(capture.span) });
+      else if (name === 'leaf.name') leafNames.push({ name: capture.text, at: intervalOf(capture.span).start });
     }
   }
-  tokens.sort((a, b) => a.start - b.start);
+  operatorTokens.sort((a, b) => a.start - b.start);
+  tokens.sort((a, b) => a.at - b.at);
   // Nested parts end at one place, so each list is searched and not walked.
   for (const parts of followers.values()) parts.sort((a, b) => intervalOfNode(a).start - intervalOfNode(b).start);
-  return { nots, typeofs, binaries, texts, tokens, followers, ifs, ternaries, elses, exits, leaving, blocks, holders, barriers, optionals, endings };
+  leafNames.sort((a, b) => a.at - b.at);
+  passed.sort((a, b) => intervalOfNode(a).start - intervalOfNode(b).start);
+  /** What a member with a literal name is taken of. */
+  const reached = new Set(members.filter(({ end }) => named.has(end)).map(({ object }) => object));
+  return {
+    nots, typeofs, binaries, texts, operatorTokens, followers, ifs, ternaries, loops, tries, catches, elses, exits, leaving,
+    blocks, holders, barriers, optionals, endings, tokens, reached, identifiers, calls, passed, declarators, declared, leafNames,
+  }; // prettier-ignore
+}
+
+/** The names that stand in the pattern of a declarator. */
+function namesIn({ identifiers, leafNames }: Tests, pattern: string): string[] {
+  const own = identifiers.get(pattern);
+  if (own !== undefined) return [own];
+  const { start, end } = intervalOfNode(pattern);
+  const names: string[] = [];
+  for (let at = firstFrom(leafNames.length, (i) => (leafNames[i] as { at: number }).at, start); names.length < MAX_MENTIONS; at += 1) {
+    const leaf = leafNames[at];
+    if (leaf === undefined || leaf.at >= end) break;
+    names.push(leaf.name);
+  }
+  return names;
 }
 
 type Tests = ReturnType<typeof syntaxOfTests>;
@@ -169,8 +295,8 @@ function lastPart({ followers }: Tests, node: string, from: number): string | un
 
 /** The operator and the right side of a binary node, when its operator is one of those that are captured. */
 function operatorOf(tests: Tests, node: string, left: string): Operator | undefined {
-  const { tokens } = tests;
-  const token = tokens[firstFrom(tokens.length, (index) => (tokens[index] as Interval).start, intervalOfNode(left).end)];
+  const { operatorTokens: found } = tests;
+  const token = found[firstFrom(found.length, (index) => (found[index] as Interval).start, intervalOfNode(left).end)];
   if (token === undefined || token.start >= intervalOfNode(node).end) return undefined;
   // A token further in belongs to another node: its right side does not end where this one does.
   const right = lastPart(tests, node, token.end);
@@ -178,13 +304,124 @@ function operatorOf(tests: Tests, node: string, left: string): Operator | undefi
 }
 
 const TYPE_TEST = /(===|!==|==|!=)\s*(['"])(function|undefined)\2$/;
+/** A comparison with nothing, which tests for presence in a form Atlas does not read. */
+const NOTHING_TEST = /(===|!==|==|!=)\s*(undefined|null)$/;
+/** The same comparison written the other way round. */
+const REVERSED_NOTHING_TEST = /^(undefined|null)\s*(===|!==|==|!=)/;
 const IN_TEST = /^(['"])([^'"\\]*)\1\s+in\b/;
+/** `gte(process.versions.node, '1.2.3')`: the callee, the process, the literal. */
+const SEMVER_TEST =
+  /^([\w$]+(?:\s*\.\s*[\w$]+)?)\s*\(\s*((?:globalThis\.)?[\w$]+)\.versions\.node\s*,\s*(['"])([^'"\\\r\n]*)\3\s*,?\s*\)$/;
+/** `Number(process.versions.node.split('.')[0]) >= 25`: the process and the major. */
+const MAJOR_TEST =
+  /^Number\s*\(\s*((?:globalThis\.)?[\w$]+)\.versions\.node\.split\(\s*(['"])\.\2\s*\)\s*\[\s*0\s*\]\s*\)\s*>=\s*(\d{1,3})$/;
+
+/** The most names, properties and strings of one test that are looked at. A longer test is unreadable either way. */
+const MAX_MENTIONS = 200;
+/** The most words of one name that are matched, and the longest member path whose parents are looked up. */
+const MAX_WORDS = 8;
+const MAX_PARENTS = 8;
+
+/** The words of a name: `isSpinSupported` is `is`, `spin`, `supported`. */
+function wordsOf(name: string): string[] {
+  const words = name.match(/\p{Lu}+(?!\p{Ll})|\p{Lu}?\p{Ll}+|\p{N}+/gu)?.map((word) => word.toLowerCase()) ?? [];
+  return words.length === 0 ? [name] : words;
+}
+
+/** A name and every run of its words, so that `hasSpinAll` mentions `spin` and `spinAll`. */
+function nameTopics(name: string): string[] {
+  const words = wordsOf(name).slice(0, MAX_WORDS);
+  return words.flatMap((_, from) => words.slice(from).map((_word, length) => `name:${words.slice(from, from + length + 1).join(' ')}`));
+}
+
+const VERSION = 'version';
+const ANY = 'any';
+const parentTopic = (key: string): string => `key:${key}`;
+
+/** The topics that a test or `try` must mention one of to be about `key`. */
+function topicsOfKey(key: string): string[] {
+  const hash = key.indexOf('#');
+  const module = hash === -1 ? key : key.slice(0, hash);
+  const name = hash === -1 ? (key.split(/[/:]/).at(-1) as string) : (key.slice(hash + 1).split('.').at(-1) as string);
+  const topics = [ANY, VERSION, parentTopic(key), `name:${wordsOf(name).join(' ')}`];
+  return module === 'global' ? topics : [...topics, `module:${module}`];
+}
+
+/** The parents of a member: `m#a.b` for `m#a.b.c`. */
+function parentsOf(key: string): string[] {
+  const hash = key.indexOf('#');
+  if (hash === -1) return [];
+  const path = key.slice(hash + 1).split('.');
+  if (path.length > MAX_PARENTS) return [];
+  return path.slice(1).map((_, length) => `${key.slice(0, hash)}#${path.slice(0, length + 1).join('.')}`);
+}
+
+/** What the tokens from one test or declaration mention, as topics. */
+function mentionsOf(tests: Tests, expressions: Expressions) {
+  const { tokens } = tests;
+  /** What a declared name was declared from. */
+  const derived = new Map<string, ReadonlySet<string>>();
+  /** The topics of each text, split once: one name is read by every test around it. */
+  const split = new Map<string, readonly string[]>();
+  function topicsOfText(text: string): readonly string[] {
+    let found = split.get(text);
+    if (found === undefined) {
+      found = nameTopics(text);
+      split.set(text, found);
+    }
+    return found;
+  }
+
+  const isProcess = (target: Target | null | undefined, name: string): boolean =>
+    target === undefined ? name === 'process' : target !== null && expressions.keyOf(target.specifier, target.members) === 'node:process';
+
+  function mentions({ start, end }: Interval): Set<string> {
+    const topics = new Set<string>();
+    let index = firstFrom(tokens.length, (at) => (tokens[at] as Token).at, start);
+    for (let seen = 0; seen < MAX_MENTIONS; seen += 1, index += 1) {
+      const token = tokens[index];
+      if (token === undefined || token.at >= end) break;
+      for (const topic of topicsOfText(token.text)) topics.add(topic);
+      const target = token.name ? expressions.resolve(token.text, token.span) : undefined;
+      const next = tokens[index + 1]?.text;
+      if ((next === 'versions' || next === 'version') && isProcess(target, token.text)) topics.add(VERSION);
+      if (!token.name) continue;
+      if (target !== undefined && target !== null) {
+        // `ns.other()` is about `other`. The module is mentioned where it stands for itself: passed on, or `ns[name]`.
+        if (!tests.reached.has(nodeOf(token.span))) topics.add(`module:${expressions.keyOf(target.specifier, [])}`);
+        if (expressions.keyOf(target.specifier, target.members).startsWith('node:process#version')) topics.add(VERSION);
+      }
+      for (const topic of derived.get(token.text) ?? []) topics.add(topic);
+    }
+    return topics;
+  }
+
+  // In file order, so that a name declared from an earlier one carries what that one was declared from.
+  const sources: { readonly names: readonly string[]; readonly from: Interval }[] = tests.declared.map(({ name, from }) => ({ names: [name], from }));
+  // The pattern counts too: in `{ spin: turn }` the value alone does not say `spin`.
+  for (const { pattern, value } of tests.declarators) {
+    sources.push({ names: namesIn(tests, pattern), from: { start: intervalOfNode(pattern).start, end: intervalOfNode(value).end } });
+  }
+  sources.sort((a, b) => a.from.start - b.from.start);
+  for (const { names, from } of sources) {
+    if (names.length === 0) continue;
+    const topics = mentions(from);
+    for (const name of names) derived.set(name, new Set([...(derived.get(name) ?? []), ...topics]));
+  }
+  return mentions;
+}
 
 export function conditionsOf(matches: readonly Match[], expressions: Expressions): Conditions {
   const tests = syntaxOfTests(matches);
-  const { unwrap, apiOf } = expressions;
+  const { unwrap, apiOf, resolve, keyOf } = expressions;
+  /** What an API is read at, and nothing more, to test it. */
   const probes = new Map<string, string>();
+  /** What an API is read at in a test that Atlas does not read, such as the left of `||`. */
+  const fallbacks = new Map<string, string>();
   const presence = new Map<string, Interval[]>();
+  const versions: VersionRegion[] = [];
+  const unread = new Map<string, Interval[]>();
+  const mentions = mentionsOf(tests, expressions);
 
   const operators = new Map<string, Operator>();
   for (const [node, left] of tests.binaries) {
@@ -193,10 +430,10 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
   }
 
   /** Say that the expression at `node` is read to be tested. `typed`: by `typeof`, which may read what is not there. */
-  function probe(node: string, typed: boolean): void {
+  function probe(node: string, typed: boolean, into: Map<string, string> = probes): void {
     const at = unwrap(node);
     const api = apiOf(at);
-    if (api !== undefined && (typed || !api.bare)) probes.set(at, api.key);
+    if (api !== undefined && (typed || !api.bare)) into.set(at, api.key);
   }
   for (const argument of tests.typeofs.values()) probe(argument, true);
 
@@ -218,8 +455,40 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     return leaves;
   }
 
-  /** The API a leaf proves to be there, and the value the leaf has when it does. */
-  function presenceOf(leaf: string): { readonly key: string; readonly when: boolean } | undefined {
+  /** Whether the name at the root of `text` is the process of Node, as a version test writes it. */
+  function isProcess(text: string, at: Span): boolean {
+    if (text === 'globalThis.process') return resolve('globalThis', at) === undefined;
+    const target = resolve(text, at);
+    return target === undefined ? text === 'process' : target !== null && keyOf(target.specifier, target.members) === 'node:process';
+  }
+
+  /** The versions a leaf lets through when it is true, when it is one of the version forms. */
+  function versionsOf(leaf: string): string | undefined {
+    const text = tests.texts.get(leaf) ?? '';
+    const at = spanOfNode(leaf);
+    const major = MAJOR_TEST.exec(text);
+    if (major !== null) {
+      const [, process_, , number] = major as unknown as [string, string, string, string];
+      return resolve('Number', at) === undefined && isProcess(process_, at) ? `>=${String(Number(number))}.0.0` : undefined;
+    }
+    const call = SEMVER_TEST.exec(text);
+    if (call === null) return undefined;
+    const [, callee, process_, , literal] = call as unknown as [string, string, string, string, string];
+    const [root, ...members] = callee.split(/\s*\.\s*/) as [string, ...string[]];
+    const target = resolve(root, at);
+    if (target === undefined || target === null || !isProcess(process_, at)) return undefined;
+    const key = keyOf(target.specifier, [...target.members, ...members]);
+    if (key === 'semver#gte') {
+      const version = valid(literal);
+      return version === null ? undefined : `>=${version}`;
+    }
+    return key === 'semver#satisfies' && literal.trim() !== '' ? (validRange(literal) ?? undefined) : undefined;
+  }
+
+  /** What a leaf proves, when it is a test Atlas reads. */
+  function factOf(leaf: string): Fact | undefined {
+    const range = versionsOf(leaf);
+    if (range !== undefined) return { when: true, range };
     const operator = operators.get(leaf);
     if (operator?.op === 'in') {
       const member = IN_TEST.exec(tests.texts.get(leaf) ?? '')?.[2];
@@ -236,39 +505,100 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
       return api === undefined ? undefined : { key: api.key, when };
     }
     const api = apiOf(leaf);
-    return api === undefined || api.bare ? undefined : { key: api.key, when: true };
+    return api === undefined ? undefined : { key: api.key, when: true, bare: api.bare };
   }
 
-  /** Read a test that guards `region` where it has the value `holds`. */
-  function guard(test: string, holds: boolean, region: Interval): void {
+  const add = (into: Map<string, Interval[]>, topic: string, region: Interval): void => {
+    const regions = into.get(topic);
+    if (regions === undefined) into.set(topic, [region]);
+    else regions.push(region);
+  };
+
+  /** The names whose presence some test is about. */
+  const testedNames = new Set<string>();
+  /** Note the reads and names that a leaf tests in a form that is not read by where it stands. */
+  function noteTested(leaf: string): void {
+    /** The members inside the leaf that stand as an argument or on the right of a comparison are read for the test. */
+    const probePassed = (): void => {
+      const { passed } = tests;
+      const { start, end } = intervalOfNode(leaf);
+      let index = firstFrom(passed.length, (at) => intervalOfNode(passed[at] as string).start, start);
+      for (let seen = 0; seen < MAX_MENTIONS; seen += 1, index += 1) {
+        const argument = passed[index];
+        if (argument === undefined || intervalOfNode(argument).start >= end) break;
+        probe(argument, false, fallbacks);
+      }
+    };
+
+    let operand: string | undefined = leaf;
+    const left = tests.binaries.get(leaf);
+    if (left !== undefined) {
+      const text = tests.texts.get(leaf) ?? '';
+      operand = TYPE_TEST.test(text) ? tests.typeofs.get(unwrap(left)) : undefined;
+      if (NOTHING_TEST.test(text)) {
+        operand = left;
+        probe(left, false, fallbacks);
+      } else if (REVERSED_NOTHING_TEST.test(text)) probePassed();
+    } else if (tests.calls.has(leaf)) probePassed();
+    const name = operand === undefined ? undefined : tests.identifiers.get(unwrap(operand));
+    if (name !== undefined) testedNames.add(name);
+  }
+
+  const mentioned = new Map<string, ReadonlySet<string>>();
+  /** A test of `region` that Atlas does not read: it may be about whatever it mentions. */
+  function unreadTest(node: string, region: Interval): void {
+    let topics = mentioned.get(node);
+    if (topics === undefined) {
+      topics = mentions(intervalOfNode(node));
+      mentioned.set(node, topics);
+    }
+    for (const topic of topics) add(unread, topic, region);
+  }
+
+  /**
+   * Read a test that guards `region` where it has the value `holds`. With `proving` false it is one that guards nothing
+   * there, such as the left of `||`, so what it would prove is unread instead.
+   */
+  function guard(test: string, holds: boolean, region: Interval, proving = true): void {
     for (const leaf of leavesOf(test, holds)) {
-      probe(leaf.node, false);
-      const fact = leaf.sure ? presenceOf(leaf.node) : undefined;
-      // A module that is missing fails where it is loaded, so only a member or a global can be tested for.
-      if (fact === undefined || fact.when !== leaf.holds || !fact.key.includes('#')) continue;
-      const regions = presence.get(fact.key) ?? [];
-      presence.set(fact.key, regions);
-      regions.push(region);
+      probe(leaf.node, false, proving ? probes : fallbacks);
+      noteTested(leaf.node);
+      const fact = factOf(leaf.node);
+      // A test of a global or of a member of Node's is read. Any other name may be a flag that says anything, and a test
+      // of a module itself says nothing about its members.
+      const read = fact !== undefined && ('range' in fact || /^(node:[^#]*#|global#)/.test(fact.key));
+      if (!read) unreadTest(leaf.node, region);
+      if (fact === undefined || !leaf.sure || fact.when !== leaf.holds) continue;
+      if ('range' in fact) {
+        if (proving) versions.push({ ...region, own: fact.range, range: fact.range });
+        else add(unread, VERSION, region);
+      } else if (fact.key.includes('#') && fact.bare !== true) {
+        // A module that is missing fails where it is loaded, so only a member or a global can be tested for.
+        if (proving) add(presence, fact.key, region);
+        else add(unread, parentTopic(fact.key), region);
+      }
     }
   }
 
-  // `a && b && c`: each side but the last guards everything to its right. A chain is read whole, once.
+  // `a && b && c`: each side but the last guards everything to its right. A chain is read whole, once. The sides of a
+  // `||` or `??` chain are read the same way, and guard nothing.
   const read = new Set<string>();
   const outermost = [...operators.keys()].map((node) => ({ node, ...intervalOfNode(node) })).sort((a, b) => a.start - b.start || b.end - a.end);
   for (const { node, end } of outermost) {
-    if (read.has(node) || operators.get(node)?.op !== '&&') continue;
+    const op = operators.get(node)?.op;
+    if (read.has(node) || op === undefined || op === 'in') continue;
     const sides: string[] = [];
     const open = [node];
     for (let next = open.pop(); next !== undefined; next = open.pop()) {
       const at = unwrap(next);
       const operator = operators.get(at);
-      if (operator?.op === '&&') {
+      if (operator?.op === op) {
         read.add(at);
         open.push(operator.right, operator.left);
       } else sides.push(at);
     }
     sides.pop();
-    for (const side of sides) guard(side, true, { start: intervalOfNode(side).end, end });
+    for (const side of sides) guard(side, op !== '||', { start: intervalOfNode(side).end, end }, op === '&&');
   }
 
   // Between the test and the alternative stands the consequence.
@@ -277,6 +607,19 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     if (alternative === undefined) continue;
     guard(test, true, { start: intervalOfNode(test).end, end: intervalOfNode(alternative).start });
     guard(test, false, intervalOfNode(alternative));
+  }
+
+  for (const [node, test] of tests.loops) {
+    const region = { start: intervalOfNode(test).end, end: intervalOfNode(node).end };
+    for (const leaf of leavesOf(test, true)) probe(leaf.node, false, fallbacks);
+    unreadTest(test, region);
+  }
+
+  // A `try` protects its body from what is missing only where something catches.
+  const tryAt = innermost([...tests.tries.keys()].map((node) => ({ node, ...intervalOfNode(node) })));
+  for (const { start } of tests.catches) {
+    const owner = tryAt(start);
+    if (owner !== undefined) add(unread, ANY, intervalOfNode(tests.tries.get(owner.node) as string));
   }
 
   // An `else` belongs to the closest `if` around it. Its body ends where it ends; a comment in it does not.
@@ -318,9 +661,20 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     if (callee !== undefined) probe(callee, false);
   }
 
+  // A member read into a name that is then tested is read for that test.
+  const declaring: Interval[] = [];
+  for (const { pattern, value } of tests.declarators) {
+    if (!namesIn(tests, pattern).some((name) => testedNames.has(name))) continue;
+    // A pattern holds the reads it makes. A plain name takes the value, which counts only when it is not called.
+    if (tests.identifiers.has(pattern)) probe(value, false, fallbacks);
+    else declaring.push(intervalOfNode(pattern));
+  }
+
   const barrierAt = innermost(tests.barriers);
+  /** No region that starts before the closest declared function around a place reaches it. */
+  const floor = (at: number): number => barrierAt(at)?.start ?? 0;
+
   const lookups = new Map<Interval[], (at: number) => Interval | undefined>();
-  /** Whether one of `regions` holds the place, with no declared function in between. */
   function holds(regions: Interval[] | undefined, at: number): boolean {
     if (regions === undefined) return false;
     let lookup = lookups.get(regions);
@@ -330,16 +684,40 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     }
     // The innermost region starts last, so where it starts before the function, all of them do.
     const found = lookup(at);
-    return found !== undefined && found.start >= (barrierAt(at)?.start ?? 0);
+    return found !== undefined && found.start >= floor(at);
   }
 
-  return { probes, present: (key, at) => holds(presence.get(key), at) };
+  // Each version region carries the ranges of those around it, so that one lookup gives them all.
+  const versionAt = innermost(versions, (region, parent) => {
+    if (parent === undefined || parent.start < floor(region.start)) return;
+    const both = guardedRange(parent.range, region.own);
+    // Past the bound, or where no version is left, the inner test stands alone, which reports more and never less.
+    if (both !== null && both.length <= MAX_COMBINED && both.split('||').length <= MAX_ALTERNATIVES) region.range = both;
+  });
+
+  return {
+    probes,
+    present: (key, at) => holds(presence.get(key), at),
+    range(at) {
+      const found = versionAt(at);
+      return found !== undefined && found.start >= floor(at) ? found.range : undefined;
+    },
+    unread(node, key, at) {
+      if (fallbacks.get(node) === key || holds(declaring, at)) return true;
+      if (topicsOfKey(key).some((topic) => holds(unread.get(topic), at))) return true;
+      // A test of the parent says nothing sure of the member, which may be newer.
+      return parentsOf(key).some((parent) => holds(presence.get(parent), at));
+    },
+  };
 }
 
 /** The guard around a use, or null. A static import fails before any test runs, so none protects it. */
 export function guardOf(use: Pick<ApiUse, 'key' | 'span' | 'static_import'>, conditions: Conditions): Guard | null {
   if (use.static_import) return null;
   const at = position(use.span.startLine, use.span.startColumn);
-  if (conditions.probes.get(nodeOf(use.span)) === use.key || conditions.present(use.key, at)) return { kind: 'presence' };
-  return null;
+  const node = nodeOf(use.span);
+  if (conditions.probes.get(node) === use.key || conditions.present(use.key, at)) return { kind: 'presence' };
+  const range = conditions.range(at);
+  if (range !== undefined) return { kind: 'version', range };
+  return conditions.unread(node, use.key, at) ? { kind: 'unread' } : null;
 }

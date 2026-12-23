@@ -118,6 +118,22 @@ const GUARDS = `
 
 (ternary_expression condition: (_) @ternary.test) @ternary.node
 
+(call_expression) @call.node
+
+(["(" "," "===" "!==" "==" "!="] . (member_expression) @argument.node)
+
+(string) @string.node
+
+[
+  (while_statement condition: (_) @loop.test)
+  (for_statement condition: (_) @loop.test)
+  (switch_statement value: (_) @loop.test)
+] @loop.node
+
+(try_statement body: (_) @try.body) @try.node
+
+(catch_clause) @catch.node
+
 [(return_statement) (throw_statement) (continue_statement) (break_statement)] @exit.node
 
 ([(return_statement) (throw_statement) (continue_statement) (break_statement)] . "}" @exit.close)
