@@ -45,6 +45,8 @@ interface RunOptions {
   readonly afterTemp?: (file: string) => void | Promise<void>;
   /** TEST ONLY: replaces the final rename, so a test can script the error the operating system gives. */
   readonly renameFile?: (from: string, to: string) => Promise<void>;
+  /** What the bin supplies for installing Atlas into Claude Code. Absent: init changes only the MCP entries. */
+  readonly skillsDir?: string;
 }
 
 interface Rig {
@@ -125,6 +127,7 @@ function makeRig(): Rig {
                 ...(options.beforeWrite === undefined ? {} : { beforeWrite: options.beforeWrite }),
                 ...(options.afterTemp === undefined ? {} : { afterTemp: options.afterTemp }),
                 ...(options.renameFile === undefined ? {} : { renameFile: options.renameFile }),
+                ...(options.skillsDir === undefined ? {} : { claude: () => ({ skillsDir: options.skillsDir as string }) }),
               },
             }),
       };
@@ -1480,5 +1483,72 @@ describe('gsd-atlas init host detection and the agent filter', () => {
     );
     assert.equal(fs.readFileSync(claude, 'utf8'), '{ not json');
     assert.deepEqual(JSON.parse(fs.readFileSync(cursor, 'utf8')).mcpServers['gsd-atlas'], CURSOR_ENTRY);
+  });
+});
+
+describe('gsd-atlas init --remove', () => {
+  it('writes the MCP entry and the skills where ~/.claude exists, and --remove takes out only what is Atlas\'s', async () => {
+    const rig = makeRig();
+    const file = seedClaude(rig);
+    fs.mkdirSync(path.join(rig.home, '.claude'));
+    const skillsDir = path.resolve(import.meta.dirname, '..', '..', 'skills');
+    const installed = await rig.run(['init', '--agent', 'claude'], { skillsDir });
+    assert.equal(installed.code, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers['gsd-atlas'], CLAUDE_ENTRY);
+    assert.deepEqual(fs.readdirSync(path.join(rig.home, '.claude', 'skills')).sort(), ['gsd-atlas', 'gsd-atlas-module-author']);
+
+    const removed = await rig.run(['init', '--agent', 'claude', '--remove'], { skillsDir });
+
+    assert.equal(removed.code, 0);
+    assert.deepEqual(removed.envelope().data.hosts.map((host) => host.action), ['removed']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), ORIGINAL_CONFIG);
+    assert.deepEqual(fs.readdirSync(path.join(rig.home, '.claude', 'skills')), []);
+  });
+
+  it('takes the Atlas entry out of the Cursor and Codex files and keeps everything else', async () => {
+    const rig = makeRig();
+    const cursor = seed(rig, '.cursor/mcp.json', '{\n  "mcpServers": {\n    "other": {\n      "command": "o"\n    }\n  }\n}\n');
+    const toml = 'model = "o3"\n\n[mcp_servers.other]\ncommand = "o"\n';
+    const codex = seed(rig, '.codex/config.toml', toml);
+    const cursorBytes = fs.readFileSync(cursor);
+    await rig.run(['init']);
+
+    const removed = await rig.run(['init', '--remove']);
+
+    assert.equal(removed.code, 0);
+    assert.deepEqual(removed.envelope().data.hosts.map((host) => [host.agent, host.action]), [['claude', 'skipped'], ['cursor', 'removed'], ['codex', 'removed']]);
+    assert.deepEqual(fs.readFileSync(cursor), cursorBytes);
+    assert.equal(fs.readFileSync(codex, 'utf8'), toml);
+  });
+
+  it('removes our Codex table with its sub-tables and leaves the table that follows, comments included', async () => {
+    const rig = makeRig();
+    const codex = seed(
+      rig,
+      '.codex/config.toml',
+      '[mcp_servers.gsd-atlas]\ncommand = "n"\nargs = ["e"]\n\n[mcp_servers.gsd-atlas.env]\nA = "1"\n\n# about theirs\n[mcp_servers.other]\ncommand = "o"\n',
+    );
+
+    const removed = await rig.run(['init', '--agent', 'codex', '--remove']);
+
+    assert.equal(removed.code, 0);
+    assert.equal(fs.readFileSync(codex, 'utf8'), '# about theirs\n[mcp_servers.other]\ncommand = "o"\n');
+  });
+
+  it('changes nothing where Atlas was never registered, and refuses a file that does not parse', async () => {
+    const rig = makeRig();
+    const file = seedClaude(rig);
+    const original = fs.readFileSync(file);
+
+    const nothing = await rig.run(['init', '--remove']);
+
+    assert.equal(nothing.code, 0);
+    assert.deepEqual(nothing.envelope().data.hosts.map((host) => host.action), ['unchanged', 'skipped', 'skipped']);
+    assert.deepEqual(fs.readFileSync(file), original);
+
+    fs.writeFileSync(file, '{ not json');
+    const refused = await rig.run(['init', '--agent', 'claude', '--remove']);
+    assert.equal(refused.code, 2);
+    assert.equal(fs.readFileSync(file, 'utf8'), '{ not json');
   });
 });
