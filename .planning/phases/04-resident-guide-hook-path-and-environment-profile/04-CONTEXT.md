@@ -56,6 +56,7 @@ The team was shown all thirteen choices, each with a recommended pick, and the t
 - **D-22:** For Phase 4 it is accepted that an agent which simulates a terminal can confirm a profile (PROF-03), and that the CLI refuses with `profile_needs_terminal` where MCP and hooks give `not_permitted`. Pull-request review of the concept and Phase 5's CI check (RULE-14) are the backstop.
 - **D-23:** Accepted for GUIDE-04: `session_start` and `before_compaction` are decided again on a repeated event id, so that they do not repeat an old outage note.
 - **D-24:** Accepted for GUIDE-15: the module-author skill stays as it is. It is process only and holds no facts or rules.
+- **D-25:** Accepted for GUIDE-02: `degraded` is left out when nothing is degraded, and `not_built` answers and answers to a question without a symbol carry no citations or watermark.
 
 </decisions>
 
@@ -82,8 +83,6 @@ None of these is answered. Do not treat a default as the team's word.
 
 1. **Where Xcode's Claude Agent reads added MCP servers, and whether it reads skills or hooks from that folder.** Still untested in a real Xcode. The MCP part is a pending human check of Phase 4; the rest moved to a later phase (D-19).
 2. **Codex inside Xcode.** No layout is on record, because the folder does not exist on the Mac that was checked. Moved to a later phase (D-19).
-3. **When `status` shows an outage.** Answered by D-20.
-4. **Answers that leave fields out (GUIDE-02).** `degraded` is omitted when it is empty, and `not_built` answers carry no citations or watermark. The verifier raised this; the team has not been asked.
 
 </open_items>
 
