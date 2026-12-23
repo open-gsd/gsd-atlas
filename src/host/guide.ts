@@ -340,7 +340,10 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       backends,
       ...(repo === undefined
         ? {}
-        : { staleness: (paths: readonly string[], directory: string) => options.freshness(repo, fromRoot(repo, directory, paths)) }),
+        : {
+            repositoryOf: () => repo.worktree,
+            staleness: (paths: readonly string[], directory: string) => options.freshness(repo, fromRoot(repo, directory, paths)),
+          }),
       ...(log === undefined ? {} : { outageNote: () => outageNote(log) }),
     });
   }

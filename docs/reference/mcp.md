@@ -90,7 +90,7 @@ Tells the Guide that something happened and returns its verdict. The arguments a
 
 | Input | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `id` | string | yes | The event's id. An id is decided once: a repeat returns the first verdict. |
+| `id` | string | yes | The event's id. An id is decided once for a repository, session, agent and `kind`: a repeat returns the first verdict, whichever surface sends it. |
 | `kind` | string | yes | `session_start`, `session_end`, `before_compaction`, `stop`, `before_action`, `after_action`, `grilling_answer`, `decision` or `external_event`. |
 | `action` | string | for `before_action` and `after_action` | `edit`, `write`, `search`, `command`, `commit`, `push` or `pull_request`. |
 | `session` | object | yes | `surface`, `session_id`, `agent_id` (optional), `caller` (`agent` or `person`) and `worktree` (an absolute directory inside the repository). |

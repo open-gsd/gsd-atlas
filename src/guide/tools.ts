@@ -64,7 +64,7 @@ export const GUIDE_TOOLS: readonly GuideTool[] = [
     intent: 'tell',
     title: 'Tell Atlas what happens',
     description:
-      'Tell Atlas about an event: before or after an action such as an edit or a commit, a decision, or the start or end of a session. The reply is the verdict on that event. An event id is decided once: sending it again returns the first verdict.',
+      'Tell Atlas about an event: before or after an action such as an edit or a commit, a decision, or the start or end of a session. The reply is the verdict on that event. An event id is decided once in a session: sending it again returns the first verdict, so give each new event a new id.',
     inputSchema: tellEventSchema,
     readOnlyHint: false,
   },

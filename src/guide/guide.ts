@@ -18,6 +18,8 @@ export interface GuideDeps {
   /** Not read yet: no Phase 4 verdict depends on the time. */
   readonly clock: Clock;
   profileStatus(worktree: string): ProfileStatus;
+  /** The root of the repository's worktree that a session's directory is in. Absent: the directory as the session named it. */
+  repositoryOf?(worktree: string): string;
   readonly backends: Partial<Record<Intent, AskBackend>>;
   /** Brings the paths up to date as far as it can, then says whether their facts are still behind. */
   staleness?(paths: readonly string[], worktree: string): Promise<'fresh' | 'stale'>;

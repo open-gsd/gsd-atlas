@@ -8,6 +8,7 @@ import { diagnostic, failEnvelope, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Envelope } from '../facts/index.ts';
 import { renderSessionContext } from './context.ts';
 import type { GuideDeps } from './guide.ts';
+import { eventKey } from './ledger.ts';
 import { INTENT_TOOL_NAMES, tellEventSchema } from './schema.ts';
 import type { EventKind, TellEvent } from './schema.ts';
 import type { Verdict } from './verdict.ts';
@@ -66,14 +67,16 @@ export async function tell(deps: GuideDeps, input: TellEvent): Promise<Envelope<
   if (!parsed.success) return badRequest('event', parsed.error);
   const event = parsed.data;
 
-  const known = deps.ledger.get(event.id);
+  const { worktree } = event.session;
+  const key = eventKey(event, deps.repositoryOf?.(worktree) ?? worktree);
+  const known = deps.ledger.get(key);
   if (known !== undefined) return reply(known);
   const stale = await isStale(deps, event);
   // The same event may have been decided during that wait. Nothing from here to `put` waits, so one event is decided,
   // and its outage note read, once.
-  const meanwhile = deps.ledger.get(event.id);
+  const meanwhile = deps.ledger.get(key);
   if (meanwhile !== undefined) return reply(meanwhile);
   const verdict = decide(deps, event, stale);
-  deps.ledger.put(event.id, event.kind, verdict);
-  return reply(deps.ledger.get(event.id) ?? verdict);
+  deps.ledger.put(key, verdict);
+  return reply(deps.ledger.get(key) ?? verdict);
 }
