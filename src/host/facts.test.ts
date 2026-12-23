@@ -550,7 +550,7 @@ const CONFIRMED = {
   profile: { 'language-levels': { typescript: { declared: null, installed: '6.0.9', target: null, lib: ['ES5'] } } },
 } as unknown as ProfileReading;
 
-const UNCONFIRMED: ProfileReading = { status: 'unconfirmed', advising_only: true, reason: 'no_profile' };
+const UNCONFIRMED: ProfileReading = { status: 'unconfirmed', advising_only: true, reason: 'no_concept' };
 
 /** The versions in SDK ids, without the hash of their content. */
 const versions = (ids: readonly string[] | null): readonly string[] => (ids ?? []).map((id) => id.replace(/~.*$/, ''));

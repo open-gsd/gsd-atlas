@@ -1,4 +1,6 @@
 /**
+ * The builds of the catalog's facts. Those of what a project installed are at the end of this file.
+ *
  * The build of the Node facts a repository's range needs (SDK-01, D-04, RULE-16; ADR 33 decisions 1, 2 and 6,
  * Proposed): the newest release of every asked line, downloaded from nodejs.org to this machine. When it runs is the
  * caller's decision.
@@ -10,11 +12,16 @@
  */
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
-import type { Catalog, SdkSymbolRow } from '../fact-store/index.ts';
+import type { Catalog, SdkRecord, SdkSymbolRow } from '../fact-store/index.ts';
 import type { Clock } from '../facts/index.ts';
+import { sdkId } from './lookup.ts';
 import { API_MAX_BYTES, API_TIMEOUT_MS, fetchNodeJson, INDEX_MAX_BYTES, INDEX_TIMEOUT_MS, NODE_HOST } from './node/fetch.ts';
 import { parseNodeApi } from './node/parse.ts';
 import { apiPath, NODE_INDEX_PATH, releasesByLine } from './node/releases.ts';
+import { createInstalledPackages } from './typescript/installed.ts';
+import type { InstalledPackages } from './typescript/installed.ts';
+import { readTypescriptLib } from './typescript/library.ts';
+import { readTypesPackages } from './typescript/types-packages.ts';
 
 export interface BuildNodeFactsOptions {
   readonly catalog: Catalog;
@@ -217,10 +224,71 @@ export interface BuildTypescriptFactsOptions {
   readonly clock: Clock;
 }
 
-export async function buildTypescriptFacts(_options: BuildTypescriptFactsOptions): Promise<BuildReport & { readonly sdks: readonly string[] }> {
-  return { built: [], kept: [], failed: [], sdks: [] };
+/** As many type packages as `readTypesPackages` reads. */
+const MAX_TYPE_PACKAGES = 200;
+
+const typePackages = (installed: InstalledPackages): readonly string[] => installed.list('@types').slice(0, MAX_TYPE_PACKAGES);
+
+/**
+ * Put one SDK of an installed package in the catalog, unless it is there. The catalog is shared by every project of the
+ * user and a project may change what it installed, so the content is part of the id: two projects share rows only when
+ * they read the same.
+ */
+function storeInstalled(
+  { catalog, clock }: BuildTypescriptFactsOptions,
+  found: Found & { readonly sdks: string[] },
+  sdk: SdkRecord,
+  symbols: readonly SdkSymbolRow[],
+): void {
+  const content = sdk.contentSha256.slice(0, 16);
+  const variant = sdk.variant === null ? content : `${sdk.variant}.${content}`;
+  const [version = sdk.version, build = null] = sdk.version.split('+');
+  const id = sdkId({ platform: sdk.platform, version, build, variant });
+  if (catalog.sdks(sdk.platform).some((held) => held.id === id)) {
+    found.kept.push(id);
+  } else {
+    catalog.replaceSdk({ ...sdk, id, variant, readAt: timeNow(clock) }, symbols);
+    found.built.push(id);
+  }
+  found.sdks.push(id);
 }
 
-export function typescriptInstall(_projectRoot: string): string {
-  return '';
+/**
+ * The facts of the compiler and the type packages a project installed (SDK-02, D-08; ADR 33, Proposed), read on this
+ * machine: no network is used and nothing is started. `sdks` are the ids that apply to these installed versions. A
+ * source that gives nothing is listed and does not stop the others.
+ */
+export async function buildTypescriptFacts(options: BuildTypescriptFactsOptions): Promise<BuildReport & { readonly sdks: readonly string[] }> {
+  const { projectRoot, lib, target } = options;
+  const installed = createInstalledPackages(projectRoot);
+  const found = { built: [] as string[], kept: [] as string[], failed: [] as { source: string; reason: string }[], sdks: [] as string[] };
+
+  const library = await readTypescriptLib({ installed, lib, target, platform: process.platform, arch: process.arch });
+  if ('missing' in library) found.failed.push({ source: 'npm:typescript', reason: library.missing });
+  else if (library.symbols.length === 0) found.failed.push({ source: library.sdk.sourceUrl, reason: 'not_readable' });
+  else storeInstalled(options, found, library.sdk, library.symbols);
+
+  for (const { sdk, symbols, unread } of await readTypesPackages({ installed })) {
+    await nextTurn();
+    if (symbols.length === 0 && unread > 0) found.failed.push({ source: sdk.sourceUrl, reason: 'not_readable' });
+    else storeInstalled(options, found, sdk, symbols);
+  }
+  // A package whose package file gives no version is left out above without a word.
+  for (const name of typePackages(installed)) {
+    if (installed.find(`@types/${name}`) === null) found.failed.push({ source: `npm:@types/${name}`, reason: 'not_readable' });
+  }
+  return found;
+}
+
+/**
+ * Which versions of the compiler and the type packages a project has installed, from their package files alone. It
+ * changes with an install, an upgrade or a removal, and no declaration is read for it.
+ */
+export function typescriptInstall(projectRoot: string): string {
+  const installed = createInstalledPackages(projectRoot);
+  const compiler = installed.find('typescript');
+  // TypeScript 7 keeps its library in a package for the platform.
+  const native = compiler === null ? null : installed.find(`@typescript/typescript-${process.platform}-${process.arch}`, compiler.dir);
+  const types = typePackages(installed).map((name) => [name, installed.find(`@types/${name}`)?.version ?? null]);
+  return JSON.stringify([compiler?.version ?? null, native?.version ?? null, types]);
 }

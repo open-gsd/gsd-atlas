@@ -9,6 +9,9 @@
  *
  * The catalog is opened for one job at a time and closed after it. It is a cache: a refresh removes a file that is
  * damaged or no database and builds a new one. A file of a newer Atlas, a busy one and one that may not be read stay.
+ *
+ * The facts of a repository's installed compiler and type packages are built here too. They are read from its own files,
+ * so the download switch does not apply to them.
  */
 import fs from 'node:fs';
 
@@ -18,7 +21,7 @@ import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
 import { effectiveRange, linesIn } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
-import { buildNodeFacts } from '../sdk/index.ts';
+import { buildNodeFacts, buildTypescriptFacts, typescriptInstall } from '../sdk/index.ts';
 import type { BuildReport } from '../sdk/index.ts';
 import type { Resolved } from './route.ts';
 
@@ -67,6 +70,15 @@ export interface FactsKeeper {
   /** Abort a running build, which leaves whole lines, and start no other. */
   close(): Promise<void>;
 }
+
+/** What was built for one worktree: what it was read from, and the ids, null until they are there. */
+interface Typed {
+  readonly stamp: string;
+  sdks: readonly string[] | null;
+}
+
+/** How many worktrees have their TypeScript facts kept: one host serves several. */
+const KEPT_WORKTREES = 64;
 
 /** What the catalog holds of Node. */
 interface View {
@@ -127,6 +139,10 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
   let warmed: Promise<void> | undefined;
   let cancelRecheck: (() => void) | undefined;
   let closed = false;
+  /** The TypeScript facts of each worktree. */
+  const types = new Map<string, Typed>();
+  /** Their builds, one after the other and beside the jobs above: none of them waits for a download. */
+  let typing: Promise<unknown> = Promise.resolve();
 
   const silent = (): boolean => closed || disabled || request === undefined;
 
@@ -244,10 +260,38 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
     void queued(drain);
   }
 
+  /**
+   * A change of an installed version, of `lib` or of `target` drops what was built for the worktree at once, so that the
+   * old version's facts are not used while the new ones are read. A build that failed waits for such a change or for a
+   * refresh.
+   */
+  function wantTypes(repo: Pick<Resolved, 'worktree'>, reading: ProfileReading): void {
+    const { worktree } = repo;
+    if (closed) return;
+    if (reading.status === 'unconfirmed') {
+      types.delete(worktree);
+      return;
+    }
+    const { lib, target } = reading.profile['language-levels'].typescript;
+    const stamp = JSON.stringify([lib, target, typescriptInstall(worktree)]);
+    if (types.get(worktree)?.stamp === stamp) return;
+    if (types.size >= KEPT_WORKTREES) types.clear();
+    const entry: Typed = { stamp, sdks: null };
+    types.set(worktree, entry);
+    typing = typing
+      .then(async () => {
+        if (closed || types.get(worktree) !== entry) return;
+        const built = await withCatalog((catalog) => buildTypescriptFacts({ catalog, projectRoot: worktree, lib, target, clock }));
+        entry.sdks = built.sdks;
+      })
+      .catch(ignore);
+  }
+
   return {
     want,
 
-    refresh: (range) => (disabled ? Promise.resolve({ off: true }) : queued(() => refreshNow(range))),
+    // A refresh may have removed a damaged catalog, so the next want reads the installed versions anew.
+    refresh: (range) => (disabled ? Promise.resolve({ off: true }) : queued(() => refreshNow(range)).finally(() => types.clear())),
 
     async ready(range) {
       if (disabled) return 'off';
@@ -268,9 +312,9 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
 
     lastReport: () => report,
 
-    wantTypes() {},
+    wantTypes,
 
-    typesOf: () => null,
+    typesOf: (repo) => types.get(repo.worktree)?.sdks ?? null,
 
     warm() {
       if (warmed === undefined) {
@@ -285,7 +329,7 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
       closed = true;
       cancelRecheck?.();
       abort.abort();
-      await tail;
+      await Promise.all([tail, typing]);
     },
   };
 }
