@@ -215,8 +215,12 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
       return;
     }
     let sent = false;
+    // Kept now: the response is detached from its connection once it has been written.
+    const connection = incoming.socket;
     const delivered = new Promise<boolean>((resolve) => {
-      response.once('close', () => resolve(sent && response.writableFinished));
+      // `writableFinished` alone is not enough: Node 24 sets it also when the write failed because the client had gone.
+      // The connection then holds the error.
+      response.once('close', () => resolve(sent && response.writableFinished && connection.errored === null));
       if (response.destroyed) resolve(false);
     });
     // An interim `102 Processing`. A client gives up on a host that is silent, and a build may take minutes.

@@ -154,11 +154,16 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
     { headersTimeout: headersMs, requestTimeout: requestMs, connectionsCheckingInterval: Math.min(1_000, requestMs) },
     (incoming, response) => {
       let accepted = false;
+      // Kept now: the response is detached from its connection once it has been written.
+      const connection = incoming.socket;
       const answered = new Promise<void>((resolve) =>
         response.on('close', () => {
           resolve();
           // A closing route ends connections itself, so what ends then says nothing about the caller.
-          if (accepted && closed === undefined && !response.writableFinished) options.onUnanswered?.();
+          // `writableFinished` alone is not enough: Node 24 sets it also when the write failed because the caller had
+          // gone. The connection then holds the error.
+          const unsent = !response.writableFinished || connection.errored !== null;
+          if (accepted && closed === undefined && unsent) options.onUnanswered?.();
         }),
       );
       const work = route(incoming, response, () => {
