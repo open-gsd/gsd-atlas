@@ -9,9 +9,11 @@ import type { TestContext } from 'node:test';
 import { PROTOCOL_VERSION } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
 import { claudeHookOutputSchema } from '../hook-adapters/index.ts';
+import { HOOK_COMMAND_TIMEOUT_MS } from '../host-client/index.ts';
 import { ensureTokens } from '../host-transport/index.ts';
 import type { HostPaths } from '../host-transport/index.ts';
-import { makeTempDir } from '../test-kit/index.ts';
+import { FakeClock, makeTempDir } from '../test-kit/index.ts';
+import { runCliMain } from './cli-main.ts';
 import { readVersion, residentHostPaths } from './compose.ts';
 import { runHookCommand } from './hook-command.ts';
 
@@ -129,4 +131,138 @@ test('the hook command declares origin hook and never allow-build', { skip: SKIP
 
   const printed = claudeHookOutputSchema.parse(JSON.parse(ran.out.join('')));
   assert.equal(printed.hookSpecificOutput.additionalContext, PROCEED.context);
+});
+
+/** The outages recorded so far, as `surface reason`. */
+function outages(world: World): string[] {
+  if (!fs.existsSync(world.paths.outageLog)) return [];
+  return fs
+    .readFileSync(world.paths.outageLog, 'utf8')
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as { surface: string; reason: string })
+    .map(({ surface, reason }) => `${surface} ${reason}`);
+}
+
+/** The context of the one JSON object a SessionStart hook printed. */
+function contextOf(out: readonly string[]): string {
+  return claudeHookOutputSchema.parse(JSON.parse(out.join(''))).hookSpecificOutput.additionalContext ?? '';
+}
+
+/** A host that receives a request and holds it: the reply is the test's to send. */
+async function holdingHost(world: World): Promise<{ readonly held: Promise<http.ServerResponse> }> {
+  let received!: (response: http.ServerResponse) => void;
+  const held = new Promise<http.ServerResponse>((resolve) => (received = resolve));
+  await world.serve(received);
+  // Wrapped, so that awaiting this does not wait for a request.
+  return { held };
+}
+
+const UNBLOCKED = /nothing is checked, and edits are not blocked/;
+const START = fixture('session-start-startup.json');
+
+test('no host can be started: the unreachable output, and one outage line', { skip: SKIP }, async (t) => {
+  const world = makeWorld(t);
+  const ran = run(world, 'session-start', START, { launch: () => Promise.reject(new Error('refused')) });
+
+  assert.equal(await ran.code, 0);
+  assert.match(contextOf(ran.out), UNBLOCKED);
+  assert.deepEqual(outages(world), ['hook start_failed']);
+});
+
+test('a host that never answers: the unreachable output at the bound, and not before', { skip: SKIP }, async (t) => {
+  const world = makeWorld(t);
+  const { held } = await holdingHost(world);
+  const clock = new FakeClock();
+
+  const ran = run(world, 'session-start', START, { clock });
+  const response = await held;
+  await clock.advance(HOOK_COMMAND_TIMEOUT_MS - 1);
+  assert.deepEqual(ran.out, []);
+  await clock.advance(1);
+  assert.equal(await ran.code, 0);
+
+  assert.match(contextOf(ran.out), UNBLOCKED);
+  assert.match(contextOf(ran.out), /\(timeout\)/);
+  assert.deepEqual(outages(world), ['hook timeout']);
+  answerWith(PROCEED)(response);
+});
+
+test('an answer that is not JSON: the unreachable output, logged once as bad_response', { skip: SKIP }, async (t) => {
+  const world = makeWorld(t);
+  await world.serve((response) => response.end('not json'));
+
+  const ran = run(world, 'session-start', START);
+  assert.equal(await ran.code, 0);
+  assert.match(contextOf(ran.out), UNBLOCKED);
+  assert.deepEqual(outages(world), ['hook bad_response']);
+});
+
+test('an answer that is not a verdict is a bad response too', { skip: SKIP }, async (t) => {
+  const world = makeWorld(t);
+  await world.serve(answerWith({ kind: 'allow' }));
+
+  const ran = run(world, 'session-start', START);
+  assert.equal(await ran.code, 0);
+  assert.match(contextOf(ran.out), UNBLOCKED);
+  assert.deepEqual(outages(world), ['hook bad_response']);
+});
+
+test('a session outside a repository is not an outage: nothing is printed', { skip: SKIP }, async (t) => {
+  const world = makeWorld(t);
+  await world.serve((response) =>
+    response.end(JSON.stringify({ schema: 'gsd-atlas.error/1', ok: false, data: null, diagnostics: [{ code: 'unknown_worktree', severity: 'error', message: 'no' }] })),
+  );
+
+  const ran = run(world, 'session-start', START);
+  assert.equal(await ran.code, 0);
+  assert.deepEqual(ran.out, []);
+  assert.deepEqual(outages(world), []);
+});
+
+test('pre-compact with no host prints plain unreachable text', { skip: SKIP }, async (t) => {
+  const world = makeWorld(t);
+  const ran = run(world, 'pre-compact', fixture('pre-compact-auto.json'));
+
+  assert.equal(await ran.code, 0);
+  assert.match(ran.out.join(''), /^Atlas was unreachable before this compaction/);
+  assert.match(ran.out.join(''), UNBLOCKED);
+});
+
+test('a payload that can not be read asks nothing and prints nothing', { skip: SKIP }, async (t) => {
+  const world = makeWorld(t);
+  for (const input of ['', 'not json', fixture('pre-tool-use-edit.json'), 'x'.repeat(2 * 1024 * 1024)]) {
+    const ran = run(world, 'session-start', input);
+    assert.equal(await ran.code, 0);
+    assert.deepEqual(ran.out, []);
+    assert.equal(ran.err.length, 1);
+  }
+  assert.deepEqual(outages(world), []);
+});
+
+test('an input that never closes ends at the bound', { skip: SKIP }, async (t) => {
+  const world = makeWorld(t);
+  const clock = new FakeClock();
+  const open: AsyncIterable<string> = { [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<string>>(() => {}) }) };
+
+  const ran = run(world, 'session-start', open, { clock });
+  await clock.advance(HOOK_COMMAND_TIMEOUT_MS);
+  assert.equal(await ran.code, 0);
+  assert.deepEqual(ran.out, []);
+});
+
+test('an unknown hook name succeeds with nothing on standard output, and composes no client', async () => {
+  const out: string[] = [];
+  const code = await runCliMain({
+    argv: ['hook', 'pre-tool-use'],
+    compose: () => assert.fail('a hook composes no CLI client'),
+    runCli: () => assert.fail('a hook does not reach the CLI adapter'),
+    version: () => '0.0.0',
+    stdout: { write: (text) => out.push(text) },
+    stderr: { write: () => true },
+    cwd: '/somewhere',
+    init: { home: '/home', cwd: '/somewhere', platform: 'linux', env: {}, mcp: { command: 'node', args: [] } },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(out, []);
 });

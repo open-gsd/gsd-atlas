@@ -8,17 +8,21 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { readVersion, residentHostPaths } from '../src/bin/compose.ts';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
+import { systemClock } from '../src/facts/index.ts';
 import { claudeHookOutputSchema, toTellEvent } from '../src/hook-adapters/index.ts';
 import { PROTOCOL_VERSION, createSocketHostClient } from '../src/host-client/index.ts';
 import type { HostClient } from '../src/host-client/index.ts';
-import { sayHello } from '../src/host-transport/index.ts';
+import { appendOutage, electHost, ensureTokens, readToken, sayHello } from '../src/host-transport/index.ts';
 import type { HostPaths } from '../src/host-transport/index.ts';
+import { composeGuide } from '../src/host/guide.ts';
+import { loadUserConfig } from '../src/host/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import { pinTestHookPort } from './test-helpers/hook-port.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
@@ -174,6 +178,120 @@ test('a session event sent again shows what changed, and a tool event replays it
   assert.doesNotMatch(context, /advising only/);
   const again = await world.client('hook').handle({ protocol: PROTOCOL_VERSION, kind: 'tell', args: edit });
   assert.deepEqual(again.data, first.data);
+});
+
+const UNBLOCKED = /nothing is checked, and edits are not blocked/;
+const SINCE = '2026-01-02T03:04:05.000Z';
+
+/** Hold the host lease, so that no host can serve until the returned release is called. */
+async function holdLease(t: TestContext, world: World): Promise<() => Promise<void>> {
+  const election = await electHost(world.paths, { version: 'test' });
+  assert.ok(election.role === 'host', 'no host holds the lease');
+  let released: Promise<void> | undefined;
+  const release = (): Promise<void> => (released ??= election.lease.release());
+  // Registered after the world's own cleanup, so the world's drain still finds the lease free.
+  t.after(release);
+  return release;
+}
+
+/** A stand-in host on the real socket: it answers hello as this build does, and `answer` replies to a request. */
+async function standIn(t: TestContext, world: World, answer: (response: http.ServerResponse) => void): Promise<() => Promise<void>> {
+  ensureTokens(world.paths);
+  fs.mkdirSync(path.dirname(world.paths.socket), { recursive: true, mode: 0o700 });
+  fs.rmSync(world.paths.socket, { force: true });
+  const server = http.createServer((request, response) => {
+    request.resume();
+    request.on('end', () => {
+      if (request.url === '/v1/hello') response.end(JSON.stringify({ protocol: PROTOCOL_VERSION, build: readVersion(), pid: process.pid }));
+      else answer(response);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(world.paths.socket, resolve));
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> =>
+    (closing ??= new Promise<void>((resolve) => {
+      server.closeAllConnections();
+      server.close(() => resolve());
+    }));
+  t.after(close);
+  return close;
+}
+
+test('stopped host: edits are not blocked and the outage shows next session', { skip: SKIP }, async (t) => {
+  const world = await makeWorld(t);
+  const start = async (): Promise<string> => contextOf(await world.hook('session-start', 'session-start-startup.json'));
+  await start();
+  const compacting = await world.hook('pre-compact', 'pre-compact-auto.json');
+  assert.equal(compacting.code, 0, compacting.stderr);
+  assert.match(compacting.stdout, /^Atlas session context\n[^{]*advising only/);
+  await stopResidentHost(world.env);
+
+  // An edit's `http` hook finds nobody on the port, which Claude Code lets pass.
+  const port = loadUserConfig(world.env['GSD_ATLAS_USER_DIR'] as string, {}).config.host?.hookPort;
+  await assert.rejects(
+    fetch(`http://127.0.0.1:${String(port)}/hooks/claude-code/pre-tool-use`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${readToken(world.paths.hookToken) ?? ''}` },
+      body: payload(world.repo, 'pre-tool-use-edit.json'),
+    }),
+  );
+
+  const release = await holdLease(t, world);
+  assert.match(await start(), UNBLOCKED);
+  const unreachable = await world.hook('pre-compact', 'pre-compact-auto.json');
+  assert.equal(unreachable.code, 0, unreachable.stderr);
+  assert.match(unreachable.stdout, /^Atlas was unreachable before this compaction/);
+  await release();
+
+  assert.match(await start(), /Atlas was unreachable 2 times \(last: timeout, \d{4}-/);
+  assert.doesNotMatch(await start(), /Atlas was unreachable/);
+});
+
+test('a hung host and a garbled host fail open, and the command ends by itself', { skip: SKIP }, async (t) => {
+  const world = await makeWorld(t);
+  const start = async (): Promise<string> => contextOf(await world.hook('session-start', 'session-start-startup.json'));
+  const release = await holdLease(t, world);
+
+  const closeHung = await standIn(t, world, () => {});
+  assert.match(await start(), UNBLOCKED);
+  await closeHung();
+  const closeGarbled = await standIn(t, world, (response) => response.end('not json'));
+  assert.match(await start(), UNBLOCKED);
+  await closeGarbled();
+  await release();
+
+  assert.match(await start(), /Atlas was unreachable 2 times \(last: bad_response, /);
+});
+
+test("a host's own outage line shows next session with its window", { skip: SKIP }, async (t) => {
+  const world = await makeWorld(t);
+  appendOutage(world.paths, { surface: 'host', reason: 'host_stopped', since: SINCE });
+
+  const context = contextOf(await world.hook('session-start', 'session-start-startup.json'));
+  assert.match(context, /Atlas was unreachable 1 time \(last: host_stopped, /);
+  assert.ok(context.includes(`it was not running from ${SINCE} to `), context);
+
+  // What the host keeps for `status`.
+  const state = makeTempDir();
+  const guide = composeGuide({
+    stateDir: state.path,
+    clock: systemClock,
+    cwd: world.repo,
+    query: () => assert.fail('a session event asks no code tool'),
+    resolveRepo: async () =>
+      ({ worktree: world.repo, identity: { rootCommit: null }, tree: { readText: async () => ({ kind: 'missing' }) } }) as never,
+    freshness: async () => 'fresh',
+    outageLog: world.paths,
+  });
+  t.after(async () => {
+    await guide.close();
+    state.cleanup();
+  });
+  assert.deepEqual(guide.outageCounts(), { count: 0, last_reason: null, last_at: null, since: null });
+  appendOutage(world.paths, { surface: 'host', reason: 'host_stopped', since: SINCE, at: SINCE });
+  const event = toTellEvent('SessionStart', JSON.parse(payload(world.repo, 'session-start-startup.json')));
+  assert.equal((await guide.tell({ protocol: PROTOCOL_VERSION, kind: 'tell', args: event })).ok, true);
+  assert.deepEqual(guide.outageCounts(), { count: 1, last_reason: 'host_stopped', last_at: SINCE, since: SINCE });
 });
 
 after(() => {

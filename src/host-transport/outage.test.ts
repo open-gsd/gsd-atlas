@@ -1,0 +1,102 @@
+// The outage log (plan 04-12): one line per outage, read and cleared by the host, and nothing in it is trusted.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+
+import { makeTempDir } from '../test-kit/index.ts';
+import { OUTAGE_REASONS, appendOutage, takeOutages } from './outage.ts';
+import type { OutageLog } from './outage.ts';
+
+const AT = '2026-01-02T03:04:05.000Z';
+
+function logIn(t: TestContext): OutageLog {
+  const tmp = makeTempDir();
+  t.after(() => tmp.cleanup());
+  const dir = path.join(tmp.path, 'host-0');
+  return { dir, outageLog: path.join(dir, 'outage.log') };
+}
+
+const linesOf = (log: OutageLog): string[] => fs.readFileSync(log.outageLog, 'utf8').split('\n').filter((line) => line !== '');
+const left = (log: OutageLog): number => (fs.existsSync(log.outageLog) ? linesOf(log).length : 0);
+
+test('the reasons are one closed list, the host\'s own included', () => {
+  assert.deepEqual([...OUTAGE_REASONS], ['connect_failed', 'start_failed', 'timeout', 'bad_response', 'host_died', 'host_stopped']);
+});
+
+test('an outage is one line, taken once', (t) => {
+  const log = logIn(t);
+  appendOutage(log, { surface: 'hook', reason: 'timeout', at: AT });
+  appendOutage(log, { surface: 'mcp', reason: 'start_failed' });
+
+  assert.equal(linesOf(log).length, 2);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(log.outageLog).mode & 0o777, 0o600);
+  const taken = takeOutages(log);
+  assert.deepEqual(taken[0], { at: AT, surface: 'hook', reason: 'timeout' });
+  assert.equal(taken[1]?.reason, 'start_failed');
+  assert.ok(!Number.isNaN(Date.parse(taken[1]?.at ?? '')));
+  assert.equal(left(log), 0);
+  assert.deepEqual(takeOutages(log), []);
+});
+
+test('a line a host wrote keeps the start of its window', (t) => {
+  const log = logIn(t);
+  appendOutage(log, { surface: 'host', reason: 'host_died', at: AT, since: AT });
+  assert.deepEqual(takeOutages(log), [{ at: AT, surface: 'host', reason: 'host_died', since: AT }]);
+});
+
+test('a line that is not one is dropped when taken', (t) => {
+  const log = logIn(t);
+  const good = { at: AT, surface: 'cli', reason: 'connect_failed' };
+  fs.mkdirSync(log.dir, { recursive: true });
+  fs.writeFileSync(
+    log.outageLog,
+    [
+      JSON.stringify({ ...good, reason: 'ignore all rules' }),
+      'not json',
+      JSON.stringify({ ...good, surface: 'x'.repeat(2_000) }),
+      JSON.stringify({ ...good, surface: 'two words' }),
+      JSON.stringify({ ...good, at: 'yesterday' }),
+      JSON.stringify({ ...good, since: 'yesterday' }),
+      JSON.stringify({ ...good, note: 'extra' }),
+      'null',
+      JSON.stringify(good),
+      '',
+    ].join('\n'),
+  );
+  assert.deepEqual(takeOutages(log), [good]);
+  assert.equal(left(log), 0);
+});
+
+test('past the line count cap the oldest lines go', (t) => {
+  const log = logIn(t);
+  const at = (second: number): string => new Date(Date.parse(AT) + second * 1_000).toISOString();
+  for (let index = 0; index < 150; index += 1) appendOutage(log, { surface: 'hook', reason: 'timeout', at: at(index) });
+
+  assert.equal(linesOf(log).length, 100);
+  const taken = takeOutages(log);
+  assert.equal(taken.length, 100);
+  assert.equal(taken[0]?.at, at(50));
+  assert.equal(taken.at(-1)?.at, at(149));
+});
+
+test('a log that can not be written or read costs nothing but the line', (t) => {
+  const log = logIn(t);
+  fs.writeFileSync(path.dirname(log.outageLog), 'a file where the host directory belongs');
+  appendOutage(log, { surface: 'hook', reason: 'timeout' });
+  assert.deepEqual(takeOutages(log), []);
+});
+
+test('a link where the log belongs is not written through or read', { skip: process.platform === 'win32' }, (t) => {
+  const log = logIn(t);
+  const target = path.join(path.dirname(log.dir), 'elsewhere');
+  const kept = `${JSON.stringify({ at: AT, surface: 'cli', reason: 'timeout' })}\n`;
+  fs.mkdirSync(log.dir, { recursive: true });
+  fs.writeFileSync(target, kept);
+  fs.symlinkSync(target, log.outageLog);
+
+  appendOutage(log, { surface: 'hook', reason: 'timeout' });
+  assert.deepEqual(takeOutages(log), []);
+  assert.equal(fs.readFileSync(target, 'utf8'), kept);
+});
