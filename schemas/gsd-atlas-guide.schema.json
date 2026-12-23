@@ -82,6 +82,13 @@
             "worktree"
           ],
           "additionalProperties": false
+        },
+        "base": {
+          "type": "string",
+          "minLength": 1
+        },
+        "include_older": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -107,6 +114,93 @@
             },
             "proposed_content": {
               "type": "string"
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "operation": {
+                    "type": "string",
+                    "enum": [
+                      "write",
+                      "edit",
+                      "delete",
+                      "move"
+                    ]
+                  },
+                  "to": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "content": {
+                    "type": "string"
+                  },
+                  "edits": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "old_text": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "new_text": {
+                          "type": "string"
+                        },
+                        "replace_all": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "old_text",
+                        "new_text"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "hunks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "context": {
+                          "type": "string"
+                        },
+                        "before": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "after": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "at_end": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "path",
+                  "operation"
+                ],
+                "additionalProperties": false
+              }
             },
             "session": {
               "type": "object",
@@ -194,6 +288,93 @@
             },
             "proposed_content": {
               "type": "string"
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "operation": {
+                    "type": "string",
+                    "enum": [
+                      "write",
+                      "edit",
+                      "delete",
+                      "move"
+                    ]
+                  },
+                  "to": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "content": {
+                    "type": "string"
+                  },
+                  "edits": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "old_text": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "new_text": {
+                          "type": "string"
+                        },
+                        "replace_all": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "old_text",
+                        "new_text"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "hunks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "context": {
+                          "type": "string"
+                        },
+                        "before": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "after": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "at_end": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "path",
+                  "operation"
+                ],
+                "additionalProperties": false
+              }
             },
             "session": {
               "type": "object",

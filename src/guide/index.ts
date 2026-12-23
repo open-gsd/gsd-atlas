@@ -20,10 +20,11 @@ export {
   INTENT_TOOL_NAMES,
   TELL_TOOL_NAME,
   askRequestSchema,
+  fileChangeSchema,
   guideJsonSchema,
   tellEventSchema,
 } from './schema.ts';
-export type { Action, AskRequest, BuiltIntent, EventKind, Intent, Session, TellEvent } from './schema.ts';
+export type { Action, AskRequest, BuiltIntent, EventKind, FileChangeInput, Intent, Session, TellEvent } from './schema.ts';
 export { GUIDE_TOOLS, buildGuideRequest } from './tools.ts';
 export type { GuideTool, GuideToolName } from './tools.ts';
 export { eventId } from './event-id.ts';
