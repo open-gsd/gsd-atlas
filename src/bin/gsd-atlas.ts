@@ -44,8 +44,14 @@ function askOnTerminal(question: string): Promise<string> {
   });
 }
 
+const argv = process.argv.slice(2);
+const hook = argv[0] === 'hook';
+// A hook whose reader has gone still ends with success.
+if (hook) process.stdout.on('error', () => {});
+
 process.exitCode = await runCliMain({
-  argv: process.argv.slice(2),
+  argv,
+  stdin: process.stdin,
   compose: () => composeCliClient({ cwd, env: process.env, stderr: process.stderr }),
   runCli,
   version: readVersion,
@@ -66,3 +72,7 @@ process.exitCode = await runCliMain({
     installShutdownHandlers({ process, dispose, exit: (code) => process.exit(code) });
   },
 });
+
+// A hook has printed all it has to say. A host that never answers, or an input that never closes, must not hold the
+// process until the agent gives the hook up and drops its output.
+if (hook) process.stdout.write('', () => process.exit(0));

@@ -118,7 +118,7 @@ export function createSocketHostClient(options: SocketHostClientOptions): HostCl
   const random = options.random ?? Math.random;
   const headers = {
     'x-atlas-origin': options.origin,
-    'x-atlas-allow-build': options.allowBuild === true ? '1' : '0',
+    ...(options.allowBuild === true ? { 'x-atlas-allow-build': '1' } : {}),
   };
 
   const connect = options.connect ?? connectOrElect;
