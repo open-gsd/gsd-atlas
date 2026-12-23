@@ -1,0 +1,144 @@
+/**
+ * The three families about Node's APIs (RULE-01, PROF-06; ADR 32 decisions 4, 5 and 7, Proposed). Each is a pure function
+ * of one use and the facts:
+ *
+ * - available in the whole `engines` range, unless a proven guard keeps the older versions away (D-07, D-03);
+ * - not experimental, at any sub-level (D-01);
+ * - not deprecated when a replacement is named; without one, and for a Legacy API, it is advice (D-05).
+ *
+ * A replacement is named as the approved way only when it passes the same three tests (PROF-06). What is not known is never
+ * a finding.
+ */
+import { availabilityOver } from '../node-range.ts';
+import type { Availability } from '../node-range.ts';
+import type { ApiUse } from '../uses/analyse.ts';
+import { guardedRange } from '../uses/guards.ts';
+import type { ApiFacts, Context, Decision, Fact, FactsPort, Family } from './index.ts';
+import { fill, WORDING } from './wording.ts';
+
+const EXPERIMENTAL = 1;
+const STABLE = 2;
+const DEPRECATED = 0;
+const LEGACY = 3;
+
+/** The level without its sub-level, or null when unknown. */
+const levelOf = ({ stability }: ApiFacts): number | null => (stability === null ? null : Math.floor(Number(stability)));
+
+/** The module of a Node key. A global has no module, so it stands for itself. */
+const moduleOf = (key: string): string => (key.startsWith('node:') ? key.replace(/#.*$/s, '') : key);
+
+/** Whether the facts hold every line the range reaches. Without one of them, nothing can be said to be missing. */
+const linesReady = ({ needed, ready }: FactsPort): boolean => needed.length > 0 && needed.every((line) => ready.includes(line));
+
+const over = ({ added, removed }: ApiFacts, engines: string): Availability => availabilityOver({ added, removed, engines });
+
+/**
+ * Whether an agent may be sent to `key`: it is known, no level speaks against it, and it is not missing where the range
+ * reaches. It asks no family, so two APIs that name each other do not go round.
+ */
+function usable(key: string, facts: FactsPort, { engines }: Context): boolean {
+  const api = facts.api(key);
+  if (api === null) return false;
+  const level = levelOf(api);
+  if (level !== null && level !== STABLE) return false;
+  // Without a range there is no target that could lack it.
+  return engines === null || (linesReady(facts) && over(api, engines).state !== 'absent');
+}
+
+const replacementOf = (api: ApiFacts, facts: FactsPort, context: Context): string | null =>
+  api.replacement !== null && usable(api.replacement, facts, context) ? api.replacement : null;
+
+function cited(statement: string, { source, version, read_at }: ApiFacts): Fact {
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(read_at)?.[0];
+  return { statement, citation: { source, url: source, read_at_version: version, ...(day === undefined ? {} : { read_at: day }) } };
+}
+
+/** What a finding about a level names: the module when the level is its page's, so that one exception covers it. */
+function levelled(key: string, api: ApiFacts): { readonly key: string; readonly subject: string } {
+  const named = api.stability_from === 'page' ? moduleOf(key) : key;
+  return { key: named, subject: named === key ? key : fill(WORDING.comesFrom, { api: key, module: named }) };
+}
+
+const MEMBER = /^[A-Za-z_$][\w$]*$/;
+
+/** A static import fails before any test runs, so its approved way is another kind of import. */
+function availableWay({ key, static_import }: ApiUse): { readonly text: string; readonly example?: string } {
+  if (!static_import) return { text: WORDING.availability };
+  const hash = key.indexOf('#');
+  if (hash === -1) return { text: WORDING.loadThenTest };
+  const member = key.slice(hash + 1);
+  const example = fill(WORDING.importThenTestExample, { module: key.slice(0, hash), member });
+  return { text: WORDING.importThenTest, ...(MEMBER.test(member) ? { example } : {}) };
+}
+
+const availability: Family = {
+  id: 'atlas/api-availability',
+  platforms: ['node'],
+
+  unchecked(facts, { engines }) {
+    if (engines === null) return 'engines_range_missing';
+    return linesReady(facts) ? null : 'sdk_facts_missing';
+  },
+
+  decide(use, facts, { engines }): Decision {
+    const api = facts.api(use.key);
+    const { guard } = use;
+    if (api === null || engines === null || guard?.kind === 'presence') return 'pass';
+    // A version test lets only some versions through; where the range allows none of them, nothing is reached.
+    const range = guard?.kind === 'version' ? guardedRange(engines, guard.range) : engines;
+    if (range === null) return 'pass';
+    const found = over(api, range);
+    if (found.state !== 'absent') return 'pass';
+    const statement = fill(api.lower_bound ? WORDING.heldFact : WORDING.missingFact, { api: use.key, lacking: found.lacking.join(', ') });
+    return {
+      found: guard?.kind === 'unread' ? 'advice' : 'break',
+      key: use.key,
+      approved_way: availableWay(use),
+      facts: [cited(statement, api)],
+    };
+  },
+};
+
+const experimental: Family = {
+  id: 'atlas/experimental-api',
+  platforms: ['node'],
+  unchecked: () => null,
+
+  decide(use, facts, context): Decision {
+    const api = facts.api(use.key);
+    if (api === null || levelOf(api) !== EXPERIMENTAL) return 'pass';
+    const { key, subject } = levelled(use.key, api);
+    const replacement = replacementOf(api, facts, context);
+    const statement = fill(WORDING.experimentalFact, { subject, stability: String(api.stability), version: api.version });
+    return {
+      found: 'break',
+      key,
+      approved_way: { text: replacement === null ? WORDING.anyWay : fill(WORDING.replacement, { replacement }) },
+      facts: [cited(statement, api)],
+    };
+  },
+};
+
+const deprecated: Family = {
+  id: 'atlas/deprecated-api',
+  platforms: ['node'],
+  unchecked: () => null,
+
+  decide(use, facts, context): Decision {
+    const api = facts.api(use.key);
+    const level = api === null ? null : levelOf(api);
+    if (api === null || (level !== DEPRECATED && level !== LEGACY)) return 'pass';
+    const { key, subject } = levelled(use.key, api);
+    const replacement = level === DEPRECATED ? replacementOf(api, facts, context) : null;
+    const statement = fill(level === DEPRECATED ? WORDING.deprecatedFact : WORDING.legacyFact, { subject, version: api.version });
+    const general = level === DEPRECATED ? WORDING.notDeprecated : WORDING.legacy;
+    return {
+      found: replacement === null ? 'advice' : 'break',
+      key,
+      approved_way: { text: replacement === null ? general : fill(WORDING.replacement, { replacement }) },
+      facts: [cited(statement, api), ...(api.note === null ? [] : [cited(fill(WORDING.noteFact, { note: api.note }), api)])],
+    };
+  },
+};
+
+export const NODE_FAMILIES: readonly Family[] = [availability, experimental, deprecated];

@@ -8,18 +8,20 @@
  * rules left unchecked, with the reason. Calls for one event share one judgement while it runs, since the Guide reads its
  * ledger before and after it waits and two calls at the same time would otherwise both judge.
  */
+import { isBuiltin } from 'node:module';
 import path from 'node:path';
 
 import { openCatalog } from '../fact-store/index.ts';
-import type { Catalog } from '../fact-store/index.ts';
+import type { Catalog, SdkRecord, SdkSymbolRow } from '../fact-store/index.ts';
 import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { eventKey } from '../guide/index.ts';
 import type { GuideDeps, TellEvent } from '../guide/index.ts';
 import { resolveModules } from '../lang/index.ts';
-import { createUseAnalyser, judge } from '../rulebook/index.ts';
-import type { FileChange, Finding, ProfileReading, UseAnalyser } from '../rulebook/index.ts';
+import { BUILTIN_FAMILIES, createUseAnalyser, judge, linesIn } from '../rulebook/index.ts';
+import type { ApiFacts, FactsPort, FileChange, Finding, ProfileReading, UseAnalyser } from '../rulebook/index.ts';
+import { stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
 import { fromRoot } from './guide.ts';
 import { projectFs } from './profile.ts';
@@ -66,8 +68,126 @@ const told = ({ rule, approved_way, facts, path: target, key, allow }: Finding):
   allow,
 });
 
-/** What is said of a file too large to read: the one built-in rule that reads a file's text could not be checked. */
-const TOO_LARGE = { rule_id: 'atlas/experimental-api', reason: 'file_too_large' } as const;
+/** What is said of a file too large to read: every built-in rule that reads a file's text could not be checked. */
+const TOO_LARGE = BUILTIN_FAMILIES.filter((family) => family.platforms.includes('node'))
+  .map((family) => ({ rule_id: family.id, reason: 'file_too_large' as const }))
+  .sort((a, b) => (a.rule_id < b.rule_id ? -1 : 1));
+
+type NodeCatalog = Pick<Catalog, 'sdks' | 'modules' | 'symbolAcross'>;
+
+/** What one Node line's document says of one key. */
+interface Documented {
+  readonly sdk: SdkRecord;
+  readonly symbol: SdkSymbolRow;
+}
+
+/** How many answers about names one port holds: the names come from repository text. */
+const KEPT_NAMES = 50_000;
+
+const majorOf = (version: string): number => Number(version.split('.', 1)[0]);
+const newestFirst = (a: SdkRecord, b: SdkRecord): number => b.version.localeCompare(a.version, 'en', { numeric: true });
+
+function kept<T>(memo: Map<string, T>, key: string, read: () => T): T {
+  const known = memo.get(key);
+  if (known !== undefined) return known;
+  if (memo.size >= KEPT_NAMES) memo.clear();
+  const value = read();
+  memo.set(key, value);
+  return value;
+}
+
+/** What holds `key`, nearest first: `m#A.b` is held by `m#A`, which is held by `m`. */
+function holdersOf(key: string): readonly string[] {
+  const holders: string[] = [];
+  for (let rest = key; ; ) {
+    const cut = Math.max(rest.lastIndexOf('#'), rest.lastIndexOf('.'));
+    rest = rest.slice(0, Math.max(cut, 0));
+    if (rest === '' || rest === 'global') return holders;
+    holders.push(rest);
+  }
+}
+
+/**
+ * The versions that added and removed an API, over every line that documents it. A line's document that names only older
+ * lines had the API from its start. One that names no version says nothing of its line, and then nothing is known.
+ */
+function versionsOf(documented: readonly Documented[], needed: readonly number[]): Pick<ApiFacts, 'added' | 'removed'> {
+  const added = new Set(documented.flatMap(({ symbol }) => symbol.added));
+  const removed = new Set(documented.flatMap(({ symbol }) => symbol.removed));
+  const listed = new Set([...added].map(majorOf));
+  for (const { sdk, symbol } of documented) {
+    const line = majorOf(sdk.version);
+    if (!needed.includes(line) || listed.has(line) || added.size === 0) continue;
+    if (symbol.added.length === 0) return { added: [], removed: [] };
+    if (symbol.added.every((version) => majorOf(version) < line)) added.add(`${String(line)}.0.0`);
+  }
+  return { added: [...added], removed: [...removed] };
+}
+
+/**
+ * The facts the judge asks for, for a project whose range is `engines` (ADR 33, Proposed): every Node line the catalog
+ * holds, read one name at a time and kept.
+ */
+export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPort {
+  const lines = [...catalog.sdks('node')].sort(newestFirst);
+  const ready = lines.map((sdk) => majorOf(sdk.version));
+  const released = catalog.sdks('node-releases')[0]?.version;
+  const needed = linesIn(engines, Math.max(0, ...ready, ...(released === undefined ? [] : [majorOf(released)])));
+  // The line a level of a page must be agreed by: the lowest of the range, or the newest one without a range.
+  const lowestMajor = needed[0] ?? ready[0] ?? 0;
+  const modules = new Set(catalog.modules('node'));
+  const apis = new Map<string, ApiFacts | null>();
+  const globals = new Map<string, boolean>();
+
+  const across = (key: string) => [...catalog.symbolAcross('node', key)].sort((a, b) => newestFirst(a.sdk, b.sdk));
+  const documentedIn = (entries: ReturnType<typeof across>): Documented[] =>
+    entries.flatMap(({ sdk, symbol }) => (symbol === undefined ? [] : [{ sdk, symbol }]));
+
+  function read(key: string): ApiFacts | null {
+    const entries = across(key);
+    const documented = documentedIn(entries);
+    const newest = documented[0];
+    if (newest === undefined) return null;
+    const module = key.replace(/#.*$/s, '');
+    const pages = module === key ? undefined : new Map(across(module).map(({ sdk, symbol }) => [sdk.id, symbol]));
+    const level = stabilityAcross(
+      entries.map(({ sdk, symbol }) => ({ version: sdk.version, row: symbol, page: pages === undefined ? symbol : pages.get(sdk.id) })),
+      { lowestMajor },
+    );
+    const { sdk, symbol } = documented.find((each) => each.sdk.version === level.version) ?? newest;
+
+    let versions = versionsOf(documented, needed);
+    let lower_bound = false;
+    for (const holder of versions.added.length === 0 && documented.every((each) => each.symbol.added.length === 0) ? holdersOf(key) : []) {
+      const held = versionsOf(documentedIn(across(holder)), needed);
+      if (held.added.length === 0) continue;
+      versions = held;
+      lower_bound = true;
+      break;
+    }
+    return {
+      ...versions,
+      stability: level.stability,
+      stability_from: level.from,
+      note: symbol.note,
+      replacement: symbol.replacement,
+      version: sdk.version,
+      source: symbol.sourceUrl,
+      read_at: sdk.readAt,
+      lower_bound,
+    };
+  }
+
+  return {
+    ready,
+    needed,
+    api: (key) => kept(apis, key, () => read(key)),
+    // Without `node:`, a name is Node's only if this Node resolves it to itself: `sqlite` alone is an npm package.
+    isNodeModule: (specifier) =>
+      specifier.startsWith('node:') ? modules.has(specifier.slice('node:'.length)) : isBuiltin(specifier) && modules.has(specifier),
+    isGlobal: (name) => kept(globals, name, () => documentedIn(across(`global#${name}`)).length > 0),
+  };
+}
 
 /** The project's `engines.node` range as the profile read it. */
 function enginesOf(reading: ProfileReading): string | null {
@@ -227,16 +347,27 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     return analyser;
   }
 
+  /** The facts for this range, or undefined when the catalog can not be read. */
+  function factsNow(catalog: Catalog | undefined, engines: string | null): FactsPort | undefined {
+    try {
+      return catalog === undefined ? undefined : factsFrom(catalog, engines);
+    } catch {
+      return undefined;
+    }
+  }
+
   async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {
     const { changes, tooLarge } = await changesOf(repo, event);
-    const unread = tooLarge ? [TOO_LARGE] : [];
+    const unread = tooLarge ? TOO_LARGE : [];
     if (closed) return undefined;
     if (changes.length === 0) return tooLarge ? { breaks: [], advice: [], unchecked: unread, checked: [] } : undefined;
-    const input = { lane: 'fast', enforcing: !profile.advising_only, changes, engines: enginesOf(profile) } as const;
+    const engines = enginesOf(profile);
+    const input = { lane: 'fast', enforcing: !profile.advising_only, changes, engines } as const;
     const before = faults;
-    const { breaks, advice, unchecked, checked } = await judge(input, { catalog: await catalogNow(), analyser: analyserNow() });
-    const known = unchecked.some((each) => each.reason === TOO_LARGE.reason);
-    const judged = { breaks: breaks.map(told), advice: advice.map(told), unchecked: known ? unchecked : [...unchecked, ...unread], checked };
+    const facts = factsNow(await catalogNow(), engines);
+    const { breaks, advice, unchecked, checked } = await judge(input, { facts, analyser: analyserNow() });
+    const unsaid = unread.filter((each) => !unchecked.some((said) => said.rule_id === each.rule_id && said.reason === each.reason));
+    const judged = { breaks: breaks.map(told), advice: advice.map(told), unchecked: [...unchecked, ...unsaid], checked };
     return faults === before ? judged : { ...judged, failed: true };
   }
 

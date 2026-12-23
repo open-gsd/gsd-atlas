@@ -1,14 +1,14 @@
 /**
  * The judge (RULE-01, GUIDE-05; ADR 32, Proposed): file changes in; what they break, what is only advice, what could not
- * be checked and which rules were decided, out. It reads the catalog and parses the text it is given. It writes nothing,
- * starts nothing and uses no network.
+ * be checked and which rules were decided, out. It asks the facts it is given and parses the text it is given. It reads
+ * and writes nothing, starts nothing and uses no network.
  *
  * A change breaks a rule only where it adds a use: each `(rule, key)` is counted in the file before and after, and what
  * grew can block (D-02). What was already there is advice.
  */
-import { isBuiltin } from 'node:module';
-
-import type { Catalog, SdkRecord, SdkSymbolRow } from '../fact-store/index.ts';
+import { FAMILIES } from './families/index.ts';
+import type { Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
+import { BUILTIN_FAMILIES } from './families/wording.ts';
 import type { ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
 
 export const RULE_IDS = [
@@ -33,10 +33,7 @@ export interface Finding {
   readonly key: string;
   readonly path: string;
   readonly approved_way: { readonly text: string; readonly example?: string };
-  readonly facts: readonly {
-    readonly statement: string;
-    readonly citation: { readonly source: string; readonly read_at_version?: string; readonly verified_by?: string };
-  }[];
+  readonly facts: readonly Fact[];
   /** The command a person would run to allow this use. */
   readonly allow: string;
 }
@@ -81,117 +78,115 @@ export interface JudgeInput {
 }
 
 export interface JudgeDeps {
-  /** Undefined: the catalog could not be opened. */
-  readonly catalog: Pick<Catalog, 'sdks' | 'symbol' | 'modules'> | undefined;
+  /** What is known of Node's APIs. Undefined: the catalog could not be opened. */
+  readonly facts: FactsPort | undefined;
   readonly analyser: Pick<UseAnalyser, 'analyse'>;
 }
 
-const EXPERIMENTAL = { id: 'atlas/experimental-api', title: 'No experimental Node API', source: 'a built-in rule of gsd-atlas' } as const;
-/** D-01: the approved way when the data names no replacement. */
-const ANY_WAY = 'Use a stable API, or ask a person to allow this one by name.';
+const SOURCE = 'a built-in rule of gsd-atlas';
+const NODE_FAMILIES = FAMILIES.filter((family) => family.platforms.includes('node'));
 
-interface Facts {
-  readonly sdk: SdkRecord;
-  isNodeModule(specifier: string): boolean;
-  symbol(key: string): SdkSymbolRow | undefined;
-}
+type Found = Exclude<Decision, 'pass'>;
 
-/** The newest Node the catalog holds, or why there is none to judge with. */
-function nodeFacts(catalog: JudgeDeps['catalog']): Facts | 'catalog_unavailable' | 'sdk_facts_missing' {
-  if (catalog === undefined) return 'catalog_unavailable';
-  try {
-    const sdk = [...catalog.sdks('node')].sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }))[0];
-    if (sdk === undefined) return 'sdk_facts_missing';
-    const modules = new Set(catalog.modules('node'));
-    return {
-      sdk,
-      // Without `node:`, a name is Node's only if this Node resolves it to itself: `sqlite` alone is an npm package.
-      isNodeModule: (specifier) =>
-        specifier.startsWith('node:') ? modules.has(specifier.slice('node:'.length)) : isBuiltin(specifier) && modules.has(specifier),
-      symbol: (key) => catalog.symbol(sdk.id, key),
-    };
-  } catch {
-    return 'catalog_unavailable';
+/** A family's findings in one file, by key, with how many uses would block. A use that would block stands for its key. */
+type InFile = Map<string, { found: Found; blocking: number }>;
+
+function inFile(family: Family, uses: readonly ApiUse[], facts: FactsPort, context: Context): InFile {
+  const byKey: InFile = new Map();
+  for (const use of uses) {
+    const found = family.decide(use, facts, context);
+    if (found === 'pass') continue;
+    const known = byKey.get(found.key) ?? { found, blocking: 0 };
+    if (found.found === 'break') {
+      if (known.blocking === 0) known.found = found;
+      known.blocking += 1;
+    }
+    byKey.set(found.key, known);
   }
+  return byKey;
 }
 
-interface Use {
-  /** The key the finding and an exception name: the module's when the level is the page's. */
-  readonly key: string;
-  readonly api: string;
-  readonly row: SdkSymbolRow;
-  count: number;
-}
+/** Code unit order, which no locale changes. */
+const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/** The uses of experimental APIs among `uses`, by the key of their finding. */
-function experimental(uses: readonly ApiUse[], facts: Facts): Map<string, Use> {
-  const found = new Map<string, Use>();
-  for (const { key: api } of uses) {
-    const row = facts.symbol(api);
-    if (row === undefined || row.stability === null || Math.floor(Number(row.stability)) !== 1) continue;
-    const key = row.stabilityFrom === 'page' ? api.replace(/#.*$/s, '') : api;
-    const known = found.get(key);
-    if (known === undefined) found.set(key, { key, api, row, count: 1 });
-    else known.count += 1;
-  }
-  return found;
-}
+/** `text` as one word of a shell command. */
+const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
-function findingOf({ key, api, row }: Use, file: string, { sdk }: Facts): Finding {
-  const subject = key === api ? api : `${api} comes from ${key}, which`;
+function findingOf(family: Family, { key, approved_way, facts }: Found, file: string): Finding {
+  const title = BUILTIN_FAMILIES.find((each) => each.id === family.id)?.title ?? family.id;
   return {
-    rule: EXPERIMENTAL,
+    rule: { id: family.id, title, source: SOURCE },
     key,
     path: file,
-    approved_way: { text: row.replacement === null ? ANY_WAY : `Use ${row.replacement} instead.` },
-    facts: [
-      {
-        statement: `${subject} has stability ${String(row.stability)} (experimental) in Node ${sdk.version}.`,
-        citation: { source: row.sourceUrl, read_at_version: sdk.version },
-      },
-    ],
-    allow: `gsd-atlas rules allow ${EXPERIMENTAL.id} '${key}'`,
+    approved_way,
+    facts,
+    allow: `gsd-atlas rules allow ${family.id} ${quoted(key)}`,
   };
 }
 
 export async function judge(input: JudgeInput, deps: JudgeDeps): Promise<Judgement> {
   const breaks: Finding[] = [];
   const advice: Finding[] = [];
-  const unchecked = new Map<UncheckedReason, Unchecked>();
-  const skip = (reason: UncheckedReason): void => void unchecked.set(reason, { rule_id: EXPERIMENTAL.id, reason });
-  let decided = false;
+  const unchecked = new Map<string, Unchecked>();
+  const skip = (family: Family, reason: UncheckedReason): void =>
+    void unchecked.set(`${family.id} ${reason}`, { rule_id: family.id, reason });
+  const skipAll = (families: readonly Family[], reason: UncheckedReason): void => families.forEach((family) => skip(family, reason));
+  const checked = new Set<string>();
+  const judgement = (): Judgement => ({
+    breaks,
+    advice,
+    unchecked: [...unchecked.values()].sort((a, b) => order(a.rule_id, b.rule_id) || order(a.reason, b.reason)),
+    checked: [...checked].sort(order),
+  });
 
-  const facts = nodeFacts(deps.catalog);
-  if (typeof facts === 'string') skip(facts);
-  else {
-    for (const change of input.changes) {
-      try {
-        const usesIn = async (content: string | null): Promise<Map<string, Use> | UnanalysedReason> => {
-          if (content === null) return new Map();
-          const analysis = await deps.analyser.analyse({ path: change.path, content, isNodeModule: facts.isNodeModule });
-          return 'unchecked' in analysis ? analysis.unchecked : experimental(analysis.uses, facts);
-        };
-        const after = await usesIn(change.after);
-        if (typeof after === 'string') {
-          skip(after);
-          continue;
-        }
-        // Only a file that uses such an API now can have gained one, so the text before is read only then.
-        const before = after.size === 0 ? after : await usesIn(change.before);
-        if (typeof before === 'string') {
-          skip(before);
-          continue;
-        }
-        for (const use of after.values()) {
-          const grew = use.count > (before.get(use.key)?.count ?? 0);
-          (grew && input.enforcing ? breaks : advice).push(findingOf(use, change.path, facts));
-        }
-        decided = true;
-      } catch {
-        // The analyser does not reject, so a throw is the catalog's.
-        skip('catalog_unavailable');
+  const { facts } = deps;
+  if (facts === undefined || facts.ready.length === 0) {
+    skipAll(NODE_FAMILIES, facts === undefined ? 'catalog_unavailable' : 'sdk_facts_missing');
+    return judgement();
+  }
+  const context: Context = { engines: input.engines };
+
+  for (const change of input.changes) {
+    try {
+      const active = NODE_FAMILIES.filter((family) => {
+        const reason = family.unchecked(facts, context);
+        if (reason !== null) skip(family, reason);
+        return reason === null;
+      });
+      const usesIn = async (content: string | null): Promise<readonly ApiUse[] | UnanalysedReason> => {
+        if (content === null) return [];
+        const analysis = await deps.analyser.analyse({
+          path: change.path,
+          content,
+          isNodeModule: (specifier) => facts.isNodeModule(specifier),
+          isGlobal: (name) => facts.isGlobal(name),
+        });
+        return 'unchecked' in analysis ? analysis.unchecked : analysis.uses;
+      };
+      const after = await usesIn(change.after);
+      if (typeof after === 'string') {
+        skipAll(active, after);
+        continue;
       }
+      const now = active.map((family) => ({ family, byKey: inFile(family, after, facts, context) }));
+      // Only a file with such a use now can have gained one, so the text before is read only then.
+      const before = now.some(({ byKey }) => byKey.size > 0) ? await usesIn(change.before) : [];
+      if (typeof before === 'string') {
+        skipAll(active, before);
+        continue;
+      }
+      for (const { family, byKey } of now) {
+        const stood = inFile(family, before, facts, context);
+        for (const [key, { found, blocking }] of byKey) {
+          const grew = blocking > (stood.get(key)?.blocking ?? 0);
+          (grew && input.enforcing ? breaks : advice).push(findingOf(family, found, change.path));
+        }
+        checked.add(family.id);
+      }
+    } catch {
+      // The analyser does not reject, so a throw is the facts' catalog.
+      skipAll(NODE_FAMILIES, 'catalog_unavailable');
     }
   }
-  return { breaks, advice, unchecked: [...unchecked.values()], checked: decided ? [EXPERIMENTAL.id] : [] };
+  return judgement();
 }

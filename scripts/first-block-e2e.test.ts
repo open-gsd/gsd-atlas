@@ -52,7 +52,7 @@ const DOCUMENT = {
       name: 'widgets',
       textRaw: 'Widgets',
       methods: [
-        { type: 'method', name: 'frobnicate', textRaw: '`widgets.frobnicate()`', stability: 1.1, meta: { added: ['v24.3.0'] } },
+        { type: 'method', name: 'frobnicate', textRaw: '`widgets.frobnicate()`', stability: 1.1, meta: { added: ['v24.0.0'] } },
         { type: 'method', name: 'polish', textRaw: '`widgets.polish()`', stability: 2 },
       ],
     },
@@ -308,7 +308,9 @@ async function judgedBy(made: World, content: string, file = 'src/farewell.ts') 
   }
 }
 
-const notChecked = (reason: string) => [{ rule_id: 'atlas/experimental-api', reason }];
+/** Every Node family left unchecked for one reason, by rule id. */
+const notChecked = (reason: string) =>
+  ['atlas/api-availability', 'atlas/deprecated-api', 'atlas/experimental-api'].map((rule_id) => ({ rule_id, reason }));
 
 /** How many verdicts the session ledger holds for the tool call `id`. */
 async function verdictsOf(made: World, id: string): Promise<number> {

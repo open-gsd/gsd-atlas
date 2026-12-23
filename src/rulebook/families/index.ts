@@ -1,30 +1,70 @@
+/**
+ * The built-in rule families as the judge asks them (RULE-01; ADR 32 decision 7, Proposed): data, plus one decide
+ * function each, over facts the caller supplies. A family reads nothing and writes nothing.
+ */
 import type { ApiUse } from '../uses/analyse.ts';
+import { NODE_FAMILIES } from './node.ts';
 
+/** What is known about one API, from every Node line the catalog holds. */
 export interface ApiFacts {
   readonly added: readonly string[];
   readonly removed: readonly string[];
+  /** The level as text (`1.1`), or null when unknown. */
   readonly stability: string | null;
   readonly stability_from: 'own' | 'class' | 'page' | null;
   readonly note: string | null;
+  /** The key the note names to use instead. */
   readonly replacement: string | null;
+  /** The Node version of the document that is cited, where it is and when it was read. */
   readonly version: string;
   readonly source: string;
   readonly read_at: string;
+  /** The versions are those of what holds the API, so they prove only where it is missing. */
   readonly lower_bound: boolean;
 }
 
 export interface FactsPort {
+  /** The Node majors the facts hold. */
   readonly ready: readonly number[];
+  /** The Node majors the project's range reaches. */
   readonly needed: readonly number[];
   api(key: string): ApiFacts | null;
   isNodeModule(specifier: string): boolean;
   isGlobal(name: string): boolean;
 }
 
-export interface Family {
-  readonly id: string;
-  readonly platforms: readonly string[];
-  decide(use: ApiUse): 'pass';
+export interface Context {
+  /** The range of Node versions the project promises, or null when it promises none. */
+  readonly engines: string | null;
 }
 
-export const FAMILIES: readonly Family[] = [];
+export interface Fact {
+  readonly statement: string;
+  readonly citation: {
+    readonly source: string;
+    readonly url?: string;
+    readonly read_at_version?: string;
+    readonly read_at?: string;
+    readonly verified_by?: string;
+  };
+}
+
+/** What a family says of one use: nothing, or a finding and the key it is counted and allowed by. */
+export type Decision =
+  | 'pass'
+  | {
+      readonly found: 'break' | 'advice';
+      readonly key: string;
+      readonly approved_way: { readonly text: string; readonly example?: string };
+      readonly facts: readonly Fact[];
+    };
+
+export interface Family {
+  readonly id: `atlas/${string}`;
+  readonly platforms: readonly string[];
+  /** Why the family cannot be decided with these facts at all, or null when it can. */
+  unchecked(facts: FactsPort, context: Context): 'sdk_facts_missing' | 'engines_range_missing' | null;
+  decide(use: ApiUse, facts: FactsPort, context: Context): Decision;
+}
+
+export const FAMILIES: readonly Family[] = NODE_FAMILIES;
