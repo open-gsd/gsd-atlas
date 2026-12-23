@@ -87,13 +87,30 @@ created: "2026-12-22"
 | T-04-55 | Repudiation | idle-stop notes after sessions that had already ended, teaching people to ignore the note | low | accept | Stated trade-off: the hooks installed in this phase send no session-end event, so the host reports every stop after it answered a `tell`; drains and hosts that answered nothing add no note. (04-20) | closed |
 | T-04-56 | Denial of Service | malformed JSON or huge profile input files | low | mitigate | Reads use project-model's existing size limits; unreadable files become notes, never a throw. (04-23) | closed |
 | T-04-SC | Tampering | package installs | high | mitigate | Exact pins, install scripts off, a person's registry check first (04-03, 04-15) | closed |
-| T-04-SC | Tampering | package installs | high | accept | No package is installed (04-01, 04-02, 04-04, 04-05, 04-06, 04-07, 04-08, 04-09, 04-10, 04-11, 04-12, 04-13, 04-14, 04-16, 04-17, 04-18, 04-19, 04-20, 04-21, 04-22, 04-23) | closed |
+| T-04-SC | Tampering | package installs | high | accept | No package is installed (04-01, 04-02, 04-04, 04-05, 04-06, 04-07, 04-08, 04-09, 04-10, 04-11, 04-12, 04-13, 04-14, 04-16, 04-17, 04-18, 04-19, 04-20, 04-21, 04-22, 04-23, 04-24, 04-25, 04-26, 04-27, 04-28, 04-29) | closed |
 | T-04-57 | Spoofing, Information Disclosure, Tampering | another local account listening on the hook port while no host runs | high | accept | Not mitigated beyond a random port per user (src/cli/init-port.ts) and the warning in docs/reference/cli.md; see R-04-04 | closed (accepted risk) |
 | T-04-58 | Spoofing | fallback socket directory under the system temp directory | medium | mitigate | The client checks who owns the directory before it sends the token (src/host-client/socket.ts:72). The test covers a link, not a second user id | closed |
 | T-04-59 | Elevation of Privilege | module roots supplied by the caller | low | mitigate | Needs the client token (src/host-transport/server.ts:131) | closed |
 | T-04-60 | Information Disclosure | `tell --event <file>` reads a named file | low | mitigate | CLI only, size-bounded, text not echoed (src/cli/index.ts:214) | closed |
 | T-04-61 | Information Disclosure | `@opentelemetry/api` installed with the MCP SDK | low | mitigate | Tracing is off unless turned on, and src/mcp-shim/telemetry.test.ts fails if it is | closed |
 | T-04-62 | Information Disclosure | backup file in Xcode's folder holds what the person's file held | low | mitigate | Written only with `--agent xcode-claude`; described in docs/reference/cli.md. It stays after `--remove`, and its file mode is not tested | closed |
+| T-04-63 | Repudiation | an outage that waits in the log unseen | medium | mitigate | `status` names what waits and takes nothing (src/host/guide.ts, src/query/status.ts; scripts/host-outage-e2e.test.ts). (04-24) | closed |
+| T-04-64 | Tampering | forged or garbled outage files | low | mitigate | Closed reasons, ISO times and size limits, no links (src/host-transport/outage.ts; outage.test.ts). The read cap and the owner check have no test there. (04-24) | closed |
+| T-04-65 | Repudiation | an outage counted twice or lost | low | mitigate | One rename separates waiting from told (outage.ts; scripts/hook-command-e2e.test.ts). See WR-05 in 04-REVIEW.md for a client that left. (04-24) | closed |
+| T-04-66 | Repudiation | hook calls a hung host never answered | medium | mitigate | `onUnanswered` records a `timeout` (src/host-transport/hook-route.ts; hook-route.test.ts, host-outage-e2e). docs/reference/cli.md names the cases not recorded. (04-25) | closed |
+| T-04-67 | Denial of Service | dropped calls that fill the log | low | mitigate | Only calls with the hook token count; 100 lines at most (hook-route.test.ts, outage.test.ts). (04-25) | closed |
+| T-04-68 | Denial of Service | a dead holder that keeps a host running | medium | mitigate | The hold is an open connection that ends with its process (src/host-transport/server.ts, src/bin/host-lifetime.ts; host-hold-e2e with SIGKILL). (04-26) | closed |
+| T-04-69 | Denial of Service | a held connection that blocks a drain, a signal or the end after lost files | high | mitigate | `close()` destroys held responses and does not wait for them (server.ts; server.test.ts, host-lifetime.test.ts, host-hold-e2e). (04-26, 04-29) | closed |
+| T-04-70 | Spoofing | a socket another user planted, which would get the client token | high | mitigate | The folder owner is checked before each request (src/host-client/hold.ts; hold.test.ts, no skip). (04-26, 04-29) | closed |
+| T-04-71 | Elevation of Privilege | a hold without the token | low | mitigate | The route comes after the token check, 401 otherwise (server.ts; server.test.ts). (04-26) | closed |
+| T-04-72 | Repudiation | a session with hooks and no MCP server, whose host stops when idle | medium | accept | Reported as `host_stopped` afterwards; named in docs/reference/cli.md and alpha-limitations.md. See R-04-05. (04-26) | closed |
+| T-04-73 | Denial of Service | very many held connections | low | accept | No limit in the code. See R-04-06. (04-26) | closed |
+| T-04-74 | Elevation of Privilege | a `PATH` entry a repository controls, registered by `init` | high | mitigate | Relative entries, `node_modules` and the repository around the working directory are refused (src/bin/node-path.ts; node-path.test.ts). See WR-06 and WR-07 in 04-REVIEW.md. (04-27) | closed |
+| T-04-75 | Denial of Service | a Node path of one shell or a temporary folder | medium | mitigate | Refused; without a good entry the running path is registered (node-path.ts; node-path.test.ts). (04-27) | closed |
+| T-04-76 | Tampering | a stable link later pointed at another Node | low | accept | That is what makes it survive an upgrade. See R-04-07. (04-27) | closed |
+| T-04-77 | Repudiation | false `changed` notes | medium | mitigate | Values are compared (src/rulebook/profile/status.ts; drift.test.ts). (04-28) | closed |
+| T-04-78 | Tampering | a real change hidden as `confirmed` | medium | mitigate | Every field with a source and both declared ranges are compared (status.ts, concept.ts; drift.test.ts). (04-28) | closed |
+| T-04-79 | Denial of Service | holds asked for again without a pause | low | mitigate | `HOLD_RETRY_MS` after every refusal or lost connection (hold.ts; hold.test.ts). (04-29) | closed |
 
 *Status: open · closed · open — below high threshold (non-blocking)*
 *T-04-57 to T-04-62 were raised while building and are not in any plan's register.*
@@ -106,8 +123,11 @@ created: "2026-12-22"
 |---------|------------|-----------|-------------|------|
 | R-04-01 | T-04-18 | A process of the user's that holds the client token can claim origin `cli`. An agent with a shell can already run the CLI. Pull-request review of the profile and Phase 5's CI check are the backstop. | Plan 04-17 | 2026-12-22 |
 | R-04-02 | T-04-55 | A stop after the last session had ended is still reported, because no session-end event is sent in this phase. | Plan 04-20 | 2026-12-22 |
-| R-04-03 | T-04-SC | 21 plans install no package. | The plans | 2026-12-22 |
+| R-04-03 | T-04-SC | 27 plans install no package. | The plans | 2026-12-22 |
 | R-04-04 | T-04-57 | Accepted for the alpha. It needs a second account or a service account on the same computer. The `http` hook keeps edits free of a Node process per call (FOUND-03). A command hook over the owner-checked socket would close it. | The Open GSD team | 2026-12-22 |
+| R-04-05 | T-04-72 | Such a session has no process that lives as long as it does. The stop is reported in `status` and in the next session, and the docs name the case. | The Open GSD team | 2026-12-23 |
+| R-04-06 | T-04-73 | One small connection per running MCP server of the same user, who can already send the host any request. | The Open GSD team | 2026-12-23 |
+| R-04-07 | T-04-76 | The link is in a folder of the person's own `PATH`, which every `node` they type already trusts. | The Open GSD team | 2026-12-23 |
 
 **What R-04-04 leaves open.** While no host runs, another local account can listen on the saved port. It then receives the hook token and the path and text of each `Write`, `Edit` and `MultiEdit`. It can deny edits and add text the agent reads, and it can probably approve an edit without the person's prompt (how Claude Code treats `allow` was read in its documentation, not tried). It keeps the port after Atlas starts; `status` then warns `hook_port_in_use`. It cannot use the socket, read the index, run Atlas commands or confirm a profile. A stolen token works only on the hook route, until `gsd-atlas init --rotate-hook-token`.
 
@@ -121,6 +141,7 @@ created: "2026-12-22"
 - T-04-12: a repeated session event is decided again by design, so that it does not return a stale outage note.
 - T-04-43: Xcode's file is written only on request, to a documented path that no real Xcode has confirmed.
 - T-04-44, T-04-47, T-04-48 and T-04-49 are process controls with no automated test.
+- Noted by the audit of the gap plans, all low: 100 dropped hook calls with a valid hook token push older lines out of the outage log; `init` refuses only the innermost repository around the working directory; without a qualifying `PATH` entry it registers the path of the running Node unchecked, as before; the version ranges `package.json` declares now reach `atlas_status` without the fence for untrusted text, cut to 200 characters and stripped of control characters.
 
 ---
 
@@ -130,6 +151,7 @@ created: "2026-12-22"
 |------------|---------------|--------|------|--------|
 | 2026-12-22 | 63 | 62 | 1 (T-04-57) | gsd-security-auditor, reading code and tests at e8f100d |
 | 2026-12-22 | 63 | 63 | 0 | after R-04-04 was accepted |
+| 2026-12-23 | 80 | 80 | 0 | gsd-security-auditor, gap plans 04-24 to 04-29 at c466f14, after R-04-05 to R-04-07 were accepted |
 
 ---
 
