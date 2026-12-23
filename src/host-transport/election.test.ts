@@ -59,7 +59,10 @@ describe('connectOrElect', () => {
       });
 
       assert.equal(result.role, 'unreachable');
-      if (result.role === 'unreachable') assert.match(result.reason, /4 tries/);
+      if (result.role === 'unreachable') {
+        assert.match(result.reason, /4 tries/);
+        assert.match(result.reason, /starting, or stopping once its last requests, such as a build, have ended/);
+      }
       assert.equal(hellos, 4);
       assert.deepStrictEqual(clock.sleeps.map(Math.round), [100, 150, 200]);
     });

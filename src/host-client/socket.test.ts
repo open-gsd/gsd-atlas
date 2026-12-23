@@ -14,9 +14,9 @@ import type { TestContext } from 'node:test';
 
 import { PROTOCOL_VERSION } from '../facts/index.ts';
 import type { Envelope, Request } from '../facts/index.ts';
-import { connectOrElect, ensureTokens, hostPaths, serveHostSocket } from '../host-transport/index.ts';
+import { connectOrElect, ensureTokens, hostPaths, serveHostSocket, takeOutages } from '../host-transport/index.ts';
 import type { HostPaths, HostSocketServer } from '../host-transport/index.ts';
-import { makeTempDir } from '../test-kit/index.ts';
+import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { createSocketHostClient } from './socket.ts';
 import type { SocketHostClientOptions } from './socket.ts';
 
@@ -96,7 +96,12 @@ function makeWorld(t: TestContext, launched: string = BUILD): World {
     async serveRaw(listener) {
       const server = http.createServer(listener);
       await listen(server, paths.socket);
-      stops.push(() => closed(server));
+      stops.push(() => {
+        const done = closed(server);
+        // A client that a failed test left waiting would hold the server open.
+        server.closeAllConnections();
+        return done;
+      });
     },
     async leaveStaleSocket() {
       const server = net.createServer();
@@ -261,6 +266,206 @@ describe('the socket client and a host of another build (Q11 = drain)', { skip: 
     assert.deepEqual([buildOf(first), buildOf(second)], ['0.3.0', '0.3.0']);
     assert.equal(world.drains, 1);
     assert.equal(world.launches, 1);
+  });
+
+  it('says so when the old host is still finishing its requests, and starts no second one beside it', async (t) => {
+    const world = makeWorld(t);
+    let drained = false;
+    let handled = 0;
+    await world.serveRaw((request, response) => {
+      request.resume();
+      if (request.url === '/v1/handle') handled += 1;
+      const status = drained ? 503 : 200;
+      if (request.url === '/v1/drain') drained = true;
+      response.writeHead(status, { connection: 'close' });
+      response.end(JSON.stringify(status === 503 ? { error: { code: 'draining', message: 'stopping' } } : { protocol: PROTOCOL_VERSION, build: '0.1.0', pid: 1 }));
+    });
+    const client = world.client({ connect: async () => ({ role: 'unreachable', reason: 'nothing answered' }) });
+
+    // The second request finds a host that no longer says which build it is.
+    for (const expected of [0, 1]) {
+      const envelope = await client.handle({ ...REQUEST, kind: 'build' });
+      assert.deepEqual(codes(envelope), ['host_unreachable']);
+      assert.match(envelope.diagnostics[0]?.message ?? '', /the host of build 0\.1\.0 is still finishing its requests/);
+      assert.match(envelope.diagnostics[0]?.message ?? '', /Nothing was run.*again/);
+      assert.equal(handled, expected, 'what reached the old host was refused, not run');
+    }
+    assert.equal(world.launches, 0);
+  });
+});
+
+/** Move a fake clock on until `pending` settles, for ten minutes of its time at most. */
+async function settle<T>(clock: FakeClock, pending: Promise<T>): Promise<T> {
+  let done = false;
+  const mark = (): void => {
+    done = true;
+  };
+  pending.then(mark, mark);
+  for (let second = 0; second < 600 && !done; second += 1) {
+    await clock.advance(1_000);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.ok(done, 'the client still waits after ten minutes');
+  return pending;
+}
+
+/** A listener that answers with `reply`, or never when that is undefined, and says when the n-th request has come. */
+function counted(reply: (request: http.IncomingMessage, nth: number, response: http.ServerResponse) => unknown) {
+  let count = 0;
+  let wanted = 0;
+  let come = (): void => {};
+  return {
+    listener: (request: http.IncomingMessage, response: http.ServerResponse): void => {
+      request.resume();
+      request.on('end', () => {
+        count += 1;
+        const body = reply(request, count, response);
+        if (body !== undefined) response.end(JSON.stringify(body));
+        if (count === wanted) come();
+      });
+      request.on('error', () => {});
+    },
+    get count() {
+      return count;
+    },
+    arrived: (nth: number) =>
+      new Promise<void>((resolve) => {
+        wanted = nth;
+        come = resolve;
+        if (count >= nth) resolve();
+      }),
+  };
+}
+
+const HELLO = { protocol: PROTOCOL_VERSION, build: BUILD, pid: process.pid };
+/** What a session is told about: the reasons in the outage log. */
+const outages = (world: World): string[] => takeOutages(world.paths).map((each) => each.reason);
+
+describe('the socket client and a host that stops answering', { skip: SKIP }, () => {
+  it('sends nothing to a host that takes the connection and never says hello', async (t) => {
+    const world = makeWorld(t);
+    const host = counted(() => undefined);
+    await world.serveRaw(host.listener);
+    const clock = new FakeClock();
+
+    const pending = world.client({ clock }).handle(REQUEST);
+    await host.arrived(1);
+    const envelope = await settle(clock, pending);
+
+    assert.deepEqual(codes(envelope), ['host_unreachable']);
+    assert.match(envelope.diagnostics[0]?.message ?? '', /gave no sign of life for 60 seconds/);
+    assert.doesNotMatch(envelope.diagnostics[0]?.message ?? '', /not known/);
+    assert.equal(host.count, 1, 'only the hello');
+    assert.deepEqual([world.connects, world.launches], [0, 0]);
+    assert.deepEqual(outages(world), ['timeout']);
+  });
+
+  it('gives up on a request after a minute of silence, and neither sends it again nor starts a host', async (t) => {
+    for (const kind of ['code_find', 'build']) {
+      const world = makeWorld(t);
+      const host = counted((request) => (request.url === '/v1/hello' ? HELLO : undefined));
+      await world.serveRaw(host.listener);
+      const clock = new FakeClock();
+
+      const pending = world.client({ clock }).handle({ ...REQUEST, kind });
+      await host.arrived(2);
+      const envelope = await settle(clock, pending);
+
+      assert.deepEqual(codes(envelope), ['host_unreachable'], kind);
+      const message = envelope.diagnostics[0]?.message ?? '';
+      assert.match(message, /gave no sign of life for 60 seconds/, kind);
+      assert.equal(/whether "build" was carried out is not known/.test(message), kind === 'build', message);
+      assert.equal(host.count, 2, kind);
+      assert.deepEqual([world.connects, world.launches], [0, 0], kind);
+      assert.deepEqual(outages(world), ['timeout'], kind);
+    }
+  });
+
+  it('waits for a request that takes longer than that while the host says it is working', async (t) => {
+    const world = makeWorld(t);
+    const server = await serveHostSocket({
+      paths: world.paths,
+      build: BUILD,
+      protocol: PROTOCOL_VERSION,
+      keepaliveMs: 20,
+      handle: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        return answer('slow');
+      },
+      onDrain: () => {},
+    });
+    t.after(() => server.close());
+
+    const envelope = await world.client({ silentMs: 1_000 }).handle({ ...REQUEST, kind: 'build' });
+
+    assert.equal(buildOf(envelope), 'slow', JSON.stringify(envelope.diagnostics));
+  });
+
+  it('gives up in the election too when the host has gone silent', async (t) => {
+    const world = makeWorld(t);
+    const host = counted((request, nth, response) => {
+      if (nth === 1) return HELLO;
+      if (request.url === '/v1/handle') response.destroy();
+      return undefined;
+    });
+    await world.serveRaw(host.listener);
+    const clock = new FakeClock();
+
+    const pending = world.client({ clock }).handle(REQUEST);
+    await host.arrived(3);
+    const envelope = await settle(clock, pending);
+
+    assert.deepEqual(codes(envelope), ['host_unreachable']);
+    assert.match(envelope.diagnostics[0]?.message ?? '', /gave no sign of life/);
+    assert.equal(host.count, 3);
+    assert.equal(world.launches, 0);
+    assert.deepEqual(outages(world), ['timeout']);
+  });
+});
+
+describe('a connection lost after the request was sent', { skip: SKIP }, () => {
+  /** A host that drops the first request it is given and answers the next. */
+  async function dropping(t: TestContext) {
+    const world = makeWorld(t);
+    let posts = 0;
+    await world.serveRaw((request, response) => {
+      request.resume();
+      request.on('end', () => {
+        if (request.url === '/v1/hello') return void response.end(JSON.stringify(HELLO));
+        posts += 1;
+        if (posts === 1) response.destroy();
+        else response.end(JSON.stringify(answer('again')));
+      });
+    });
+    return { world, posts: () => posts };
+  }
+
+  it('a kind that is safe to repeat is sent once more', async (t) => {
+    for (const kind of ['code_find', 'atlas_status', 'ask', 'tell', 'status', 'history', 'profile_preview', 'profile_status']) {
+      const { world, posts } = await dropping(t);
+      const envelope = await world.client().handle({ ...REQUEST, kind });
+      assert.equal(buildOf(envelope), 'again', kind);
+      assert.equal(posts(), 2, kind);
+    }
+  });
+
+  it('any other kind is not, and the answer says that its outcome is not known', async (t) => {
+    for (const kind of ['build', 'maintain', 'rate', 'profile_confirm', 'diagnostics', 'bug', 'a_later_kind']) {
+      const { world, posts } = await dropping(t);
+      const envelope = await world.client().handle({ ...REQUEST, kind });
+      assert.deepEqual(codes(envelope), ['host_unreachable'], kind);
+      assert.ok((envelope.diagnostics[0]?.message ?? '').includes(`whether "${kind}" was carried out is not known`), envelope.diagnostics[0]?.message);
+      assert.equal(posts(), 1, kind);
+      assert.deepEqual([world.connects, world.launches], [0, 0], kind);
+    }
+  });
+
+  it('a refused connection carried nothing, so every kind is sent once more', async (t) => {
+    const world = makeWorld(t);
+    await world.leaveStaleSocket();
+    const envelope = await world.client().handle({ ...REQUEST, kind: 'build' });
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.diagnostics));
+    assert.equal(world.served.length, 1);
   });
 });
 
