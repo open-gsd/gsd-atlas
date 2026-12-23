@@ -3,6 +3,8 @@ export { judge, RULE_IDS } from './judge.ts';
 export type { FileChange, Finding, JudgeDeps, JudgeInput, Judgement, RuleId, Unchecked, UncheckedReason } from './judge.ts';
 export { createUseAnalyser } from './uses/analyse.ts';
 export type { AnalyseInput, Analysis, ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
+export { availabilityOver, effectiveRange, linesIn } from './node-range.ts';
+export type { Availability } from './node-range.ts';
 export { isCurrentHumanVerification, parseConcept, renderConcept } from './okf/frontmatter.ts';
 export type { Concept, ConceptError } from './okf/frontmatter.ts';
 export { buildProfileConcept, PROFILE_CONCEPT_PATH, PROFILE_CONCEPT_TYPE } from './profile/concept.ts';
