@@ -17,8 +17,12 @@ export type TransportOrigin = 'cli' | 'mcp' | 'hook';
 
 export interface ServeHostSocketOptions {
   readonly paths: HostPaths;
-  /** `allowBuild` is what the client says it was started with; the handler decides what it gives each origin. */
-  readonly handle: (request: Request, origin: TransportOrigin, allowBuild: boolean) => Promise<Envelope>;
+  /**
+   * `allowBuild` is what the client says it was started with; the handler decides what it gives each origin. `delivered`
+   * resolves once the envelope has been handed to the client's connection (true), or can not be any more (false): the
+   * client has gone, or was sent an error instead.
+   */
+  readonly handle: (request: Request, origin: TransportOrigin, allowBuild: boolean, delivered: Promise<boolean>) => Promise<Envelope>;
   /** The build version hello reports. */
   readonly build: string;
   readonly protocol: number;
@@ -210,18 +214,24 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
       fail(response, 400, 'invalid_request', 'the body is not a Request');
       return;
     }
+    let sent = false;
+    const delivered = new Promise<boolean>((resolve) => {
+      response.once('close', () => resolve(sent && response.writableFinished));
+      if (response.destroyed) resolve(false);
+    });
     // An interim `102 Processing`. A client gives up on a host that is silent, and a build may take minutes.
     const alive = setInterval(() => {
       if (!response.destroyed) response.writeProcessing();
     }, options.keepaliveMs ?? KEEPALIVE_MS);
     let envelope: Envelope;
     try {
-      envelope = await handle(request, origin, incoming.headers['x-atlas-allow-build'] === '1');
+      envelope = await handle(request, origin, incoming.headers['x-atlas-allow-build'] === '1', delivered);
     } finally {
       clearInterval(alive);
     }
     // A drain may have started while the handler ran; this connection is not reused.
     if (closed !== undefined) response.setHeader('connection', 'close');
+    sent = true;
     send(response, 200, envelope);
   }
 

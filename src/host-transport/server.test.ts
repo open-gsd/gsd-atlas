@@ -375,3 +375,81 @@ describe('a connection that holds the resident host', { skip: process.platform =
     });
   });
 });
+
+describe('whether an answer was delivered', { skip: process.platform === 'win32' }, () => {
+  /** One `/v1/handle` request to a handler that answers when told to; `heard` is what the server then says of the answer. */
+  async function ask(paths: HostPaths, onCleanup: (close: () => Promise<void>) => void) {
+    let hear = (_delivered: boolean): void => {};
+    const heard = new Promise<boolean>((resolve) => (hear = resolve));
+    let enter = (): void => {};
+    const inside = new Promise<void>((resolve) => (enter = resolve));
+    let answer = (): void => {};
+    let fail = (_error: Error): void => {};
+    const outcome = new Promise<void>((resolve, reject) => {
+      answer = resolve;
+      fail = reject;
+    });
+    const server = await serveHostSocket({
+      paths,
+      build: BUILD,
+      protocol: PROTOCOL_VERSION,
+      onDrain: () => {},
+      handle: async (_request, _origin, _allowBuild, delivered) => {
+        void delivered.then(hear);
+        enter();
+        await outcome;
+        return okEnvelope('test/pong@1', { pong: true });
+      },
+    });
+    onCleanup(() => {
+      answer();
+      return server.close();
+    });
+    const request = http.request({
+      socketPath: paths.socket,
+      method: 'POST',
+      path: '/v1/handle',
+      headers: { authorization: `Bearer ${String(readToken(paths.clientToken))}` },
+      agent: false,
+    });
+    request.on('error', () => {});
+    request.on('response', (response) => response.resume());
+    request.end(JSON.stringify({ protocol: PROTOCOL_VERSION, kind: 'ping' }));
+    await within(CEILING_MS, 'the request to reach the handler', inside);
+    return { request, answer, fail, delivered: () => within(CEILING_MS, 'the word on the delivery', heard) };
+  }
+
+  it('is yes once the client has it', async () => {
+    await withHost(async (paths, onCleanup) => {
+      const asked = await ask(paths, onCleanup);
+      asked.answer();
+      assert.equal(await asked.delivered(), true);
+    });
+  });
+
+  it('is no when the client has gone, while the handler still works', async () => {
+    await withHost(async (paths, onCleanup) => {
+      const asked = await ask(paths, onCleanup);
+      asked.request.destroy();
+      assert.equal(await asked.delivered(), false);
+    });
+  });
+
+  it('is no when the client went the moment before, so that the answer is written to nobody', async () => {
+    await withHost(async (paths, onCleanup) => {
+      const asked = await ask(paths, onCleanup);
+      // In one turn of the event loop: the server writes before it can have heard that the connection was closed.
+      asked.request.destroy();
+      asked.answer();
+      assert.equal(await asked.delivered(), false);
+    });
+  });
+
+  it('is no when the handler failed and the client got an error', async () => {
+    await withHost(async (paths, onCleanup) => {
+      const asked = await ask(paths, onCleanup);
+      asked.fail(new Error('a bug'));
+      assert.equal(await asked.delivered(), false);
+    });
+  });
+});

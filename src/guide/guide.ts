@@ -23,7 +23,10 @@ export interface GuideDeps {
   readonly backends: Partial<Record<Intent, AskBackend>>;
   /** Brings the paths up to date as far as it can, then says whether their facts are still behind. */
   staleness?(paths: readonly string[], worktree: string): Promise<'fresh' | 'stale'>;
-  /** The outage port: a note that Atlas was unreachable. The Guide never reads the outage log itself. */
+  /**
+   * The outage port: a note that Atlas was unreachable, for the verdict being decided. The Guide never reads the outage
+   * log itself, and does not say whether the verdict arrived: the Host knows that.
+   */
   outageNote?(): string | undefined;
 }
 

@@ -14,7 +14,7 @@ import type { TestContext } from 'node:test';
 
 import { PROTOCOL_VERSION } from '../facts/index.ts';
 import type { Envelope, Request } from '../facts/index.ts';
-import { connectOrElect, ensureTokens, hostPaths, serveHostSocket, takeOutages } from '../host-transport/index.ts';
+import { connectOrElect, dropOutages, ensureTokens, hostPaths, pendingOutages, serveHostSocket } from '../host-transport/index.ts';
 import type { HostPaths, HostSocketServer } from '../host-transport/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { createSocketHostClient } from './socket.ts';
@@ -338,8 +338,12 @@ function counted(reply: (request: http.IncomingMessage, nth: number, response: h
 }
 
 const HELLO = { protocol: PROTOCOL_VERSION, build: BUILD, pid: process.pid };
-/** What a session is told about: the reasons in the outage log. */
-const outages = (world: World): string[] => takeOutages(world.paths).map((each) => each.reason);
+/** What a session is told about, and is not told again: the reasons in the outage log. */
+const outages = (world: World): string[] => {
+  const waiting = pendingOutages(world.paths);
+  dropOutages(world.paths, waiting);
+  return waiting.map((each) => each.reason);
+};
 
 describe('the socket client and a host that stops answering', { skip: SKIP }, () => {
   it('sends nothing to a host that takes the connection and never says hello', async (t) => {

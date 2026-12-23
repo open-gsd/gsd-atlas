@@ -65,6 +65,8 @@ export interface RequestContext {
   readonly origin: HostOrigin;
   /** The `mcp` client was started with `--allow-build`. It gives no other origin anything. */
   readonly allowBuild: boolean;
+  /** Whether the reply reached the client, once that is known. Absent: it does as soon as it is returned. */
+  readonly delivered?: Promise<boolean>;
 }
 
 export interface HostOptions {
@@ -101,7 +103,7 @@ export interface HostOptions {
    * with the same list), else a real runner.
    */
   readonly userRunner?: (permissions: UserPermissions) => CommandRunner;
-  /** The outage log the Guide tells a session about, and clears. Set by the resident host alone. */
+  /** The outage log the Guide tells a session about, and clears of what was told. Set by the resident host alone. */
   readonly outageLog?: OutageLog;
   /** This process's start and the host before it, for `status`. Set by the resident host alone. */
   readonly hostStart?: Pick<HostStart, 'record' | 'previous'>;

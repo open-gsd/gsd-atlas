@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -17,9 +18,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { residentHostPaths } from '../src/bin/compose.ts';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
+import { PROTOCOL_VERSION } from '../src/facts/index.ts';
 import { claudeHookOutputSchema } from '../src/hook-adapters/index.ts';
 import { drainResidentHost } from '../src/host-client/index.ts';
-import { readHostRecord, readToken, sayHello } from '../src/host-transport/index.ts';
+import { appendOutage, readHostRecord, readToken, sayHello } from '../src/host-transport/index.ts';
 import type { HostPaths } from '../src/host-transport/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import { pollUntil } from './test-helpers/child-lines.ts';
@@ -331,6 +333,50 @@ test('an edit hook that a paused host never answered shows in status and in the 
   const told = await world.guide();
   assert.equal(told.host.pid, pid, 'the host that hung is the one that says so');
   assert.partialDeepStrictEqual(told.outages, { count: 1, last_reason: 'timeout', pending: { count: 0 } });
+});
+
+test('a session start whose client gave up is told nothing, so the outage waits for the next one', { skip: SKIP }, async (t) => {
+  const world = await makeWorld(t);
+  await world.sessionStart();
+  await world.build();
+  const pid = await world.host();
+  assert.ok(pid !== undefined, 'the host this test launched is serving');
+  assert.equal((await world.guide()).host.pid, pid, 'status names the same process');
+  appendOutage(world.paths, { surface: 'hook', reason: 'timeout' });
+
+  // The event reaches a host that hangs, and its client is gone before the host runs again.
+  const session = { surface: 'claude-code', session_id: 'gone', caller: 'agent', worktree: world.dir };
+  const body = JSON.stringify({ protocol: PROTOCOL_VERSION, kind: 'tell', args: { id: 'gone', kind: 'session_start', session } });
+  try {
+    process.kill(pid, 'SIGSTOP');
+    await new Promise<void>((resolve, reject) => {
+      const request = http.request({
+        socketPath: world.paths.socket,
+        method: 'POST',
+        path: '/v1/handle',
+        headers: { authorization: `Bearer ${readToken(world.paths.clientToken) ?? ''}`, 'x-atlas-origin': 'hook', 'content-length': Buffer.byteLength(body) },
+        agent: false,
+      });
+      let given = false;
+      // Giving up is itself an error to the request; one before that means the host was never asked.
+      request.on('error', (error) => (given ? undefined : reject(error)));
+      request.on('close', resolve);
+      request.end(body, () => {
+        given = true;
+        request.destroy();
+      });
+    });
+  } finally {
+    process.kill(pid, 'SIGCONT');
+  }
+
+  await world.guide();
+  await sleep(500);
+  assert.partialDeepStrictEqual((await world.guide()).outages, { count: 0, pending: { count: 1, last_reason: 'timeout' } });
+  assert.match(await world.sessionStart(), /Atlas was unreachable 1 time \(last: timeout, /);
+  const told = await world.guide();
+  assert.equal(told.host.pid, pid);
+  assert.partialDeepStrictEqual(told.outages, { count: 1, pending: { count: 0 } });
 });
 
 test('status on a repository with no index says not_indexed and still shows the host and the outages, and takes nothing from the next session', { skip: SKIP }, async (t) => {

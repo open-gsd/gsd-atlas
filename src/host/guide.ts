@@ -12,7 +12,7 @@ import { DEGRADED_CODES, okEnvelope } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
 import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
 import type { AskBackend, AskRequest, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
-import { keepLastTold, lastToldOutage, pendingOutages, takeOutages } from '../host-transport/index.ts';
+import { dropOutages, keepLastTold, lastToldOutage, outagesWithout, pendingOutages } from '../host-transport/index.ts';
 import type { HostStart, Outage, OutageLog, OutageReason } from '../host-transport/index.ts';
 import { buildRequest, cleanField, errorEnvelope, weakestTier } from '../query/index.ts';
 import type { GuideStatus } from '../query/index.ts';
@@ -50,7 +50,7 @@ export interface ComposeGuideOptions {
   resolveRepo(directory: string): Promise<Resolved | null>;
   /** Brings `paths` (worktree-relative) up to date as far as it can. It never creates a store. */
   freshness(repo: Resolved, paths: readonly string[]): Promise<'fresh' | 'stale'>;
-  /** The outage log this Host takes and tells the next session about. Only the resident host has one. */
+  /** The outage log this Host tells the next session about. Only the resident host has one. */
   readonly outageLog?: OutageLog | undefined;
 }
 
@@ -64,8 +64,8 @@ export interface OutageSummary {
 }
 
 /**
- * The outages for `status`: `count` of those this Host has taken in its life, the last one told, by this Host or one
- * before it, and `pending`, the ones that wait in the log.
+ * The outages for `status`: `count` of those this Host has told in its life, the last one told, by this Host or one
+ * before it, and `pending`, the ones that wait in the log. One counts as told once its reply was delivered.
  */
 export interface OutageCounts extends OutageSummary {
   readonly pending: OutageSummary;
@@ -87,7 +87,8 @@ const NO_OUTAGES: OutageSummary = { count: 0, last_reason: null, last_at: null, 
 
 export interface HostGuide {
   ask(request: Request, context: RequestContext): Promise<Envelope>;
-  tell(request: Request): Promise<Envelope>;
+  /** `context` says when the reply was delivered. Without one it is as soon as it is returned. */
+  tell(request: Request, context?: RequestContext): Promise<Envelope>;
   outageCounts(): OutageCounts;
   close(): Promise<void>;
 }
@@ -330,17 +331,38 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
   const kept = log === undefined ? undefined : lastToldOutage(log);
   let told: OutageSummary = { ...addUp(NO_OUTAGES, kept === undefined ? [] : [kept]).sum, count: 0 };
 
-  /** The Guide's outage port: takes the log, so each outage is told once. It never throws, as `takeOutages` does not. */
-  function outageNote(log: OutageLog): string | undefined {
-    const taken = takeOutages(log);
-    const last = taken.at(-1);
-    if (last === undefined) return undefined;
-    const { sum, down } = addUp(told, taken);
-    told = sum;
-    keepLastTold(log, { at: last.at, surface: last.surface, reason: last.reason, ...(sum.since === null ? {} : { since: sum.since }) });
-    const times = `${String(taken.length)} ${taken.length === 1 ? 'time' : 'times'}`;
-    const note = `Atlas was unreachable ${times} (last: ${last.reason}, ${last.at})`;
-    return down === undefined ? note : `${note}; it was not running from ${String(down.since)} to ${down.at}, and edits then were not checked`;
+  /** The outages each reply on its way to a client names. They wait in the log still, and no other reply names them. */
+  const carried = new Set<readonly Outage[]>();
+
+  /**
+   * The outage port of one request, and what it gave to the reply. The log is only read here, so an outage whose reply
+   * is lost, or whose host ends, is still waiting. Nothing here throws, as the outage log does not.
+   */
+  function outagePort(log: OutageLog): { note(): string | undefined; settle(delivered: boolean): void } {
+    const named: Outage[] = [];
+    return {
+      note() {
+        named.push(...outagesWithout(pendingOutages(log), [...carried].flat()));
+        const last = named.at(-1);
+        if (last === undefined) {
+          // What another reply names stays. A log that holds nothing else to tell is only cleaned.
+          dropOutages(log, []);
+          return undefined;
+        }
+        carried.add(named);
+        const { down } = addUp(NO_OUTAGES, named);
+        const times = `${String(named.length)} ${named.length === 1 ? 'time' : 'times'}`;
+        const note = `Atlas was unreachable ${times} (last: ${last.reason}, ${last.at})`;
+        return down === undefined ? note : `${note}; it was not running from ${String(down.since)} to ${down.at}, and edits then were not checked`;
+      },
+      settle(delivered) {
+        const last = named.at(-1);
+        if (!carried.delete(named) || last === undefined || !delivered) return;
+        told = addUp(told, named).sum;
+        keepLastTold(log, { at: last.at, surface: last.surface, reason: last.reason, ...(told.since === null ? {} : { since: told.since }) });
+        dropOutages(log, named);
+      },
+    };
   }
 
   /** The ledger, opened by the first request. A failed open is tried again by the next one. */
@@ -356,7 +378,12 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
   }
 
   /** A Guide for one request: `profile` was read from its repository, and `backends` ask with its caller's powers. */
-  function guideFor(ledger: Ledger, repo: Resolved | undefined, profile: ProfileStatus, backends: GuideDeps['backends'] = {}) {
+  function guideFor(
+    ledger: Ledger,
+    repo: Resolved | undefined,
+    profile: ProfileStatus,
+    { backends = {}, outageNote }: { readonly backends?: GuideDeps['backends']; readonly outageNote?: GuideDeps['outageNote'] } = {},
+  ) {
     return createGuide({
       ledger,
       clock,
@@ -368,14 +395,14 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
             repositoryOf: () => repo.worktree,
             staleness: (paths: readonly string[], directory: string) => options.freshness(repo, fromRoot(repo, directory, paths)),
           }),
-      ...(log === undefined ? {} : { outageNote: () => outageNote(log) }),
+      ...(outageNote === undefined ? {} : { outageNote }),
     });
   }
 
   const resolve = keptResolver(options.resolveRepo);
 
   return {
-    async tell(request) {
+    async tell(request, context) {
       const ledger = await ledgerNow();
       if (ledger === undefined) return noLedger();
       const { given } = splitSelection(request.args);
@@ -385,7 +412,19 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const repo = await resolve(parsed.data.session.worktree);
       if (repo === null) return unknownWorktree();
       const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...ledger, get: () => undefined } : ledger;
-      return guideFor(kept, repo, await profileOf(repo)).tell(parsed.data);
+      const profile = await profileOf(repo);
+      if (log === undefined) return guideFor(kept, repo, profile).tell(parsed.data);
+      const outages = outagePort(log);
+      let answered = false;
+      try {
+        const reply = await guideFor(kept, repo, profile, { outageNote: outages.note }).tell(parsed.data);
+        answered = reply.ok;
+        return reply;
+      } finally {
+        // A verdict that could not be given named nothing to anybody.
+        if (!answered || context?.delivered === undefined) outages.settle(answered);
+        else void context.delivered.then(outages.settle);
+      }
     },
 
     async ask(request, context) {
@@ -398,7 +437,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       if (repo === null) return unknownWorktree();
       const query: Query = (asked) => options.query(asked, context);
       const backends = { how: codeBackend('code_context', query), impact: codeBackend('code_impact', query) };
-      return guideFor(ledger, repo, await profileOf(repo), backends).ask({ ...parsed.data, worktree: repo.worktree });
+      return guideFor(ledger, repo, await profileOf(repo), { backends }).ask({ ...parsed.data, worktree: repo.worktree });
     },
 
     // The log is read each time, so what waits in it is what no session has been told of at this moment.
