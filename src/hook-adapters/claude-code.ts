@@ -87,18 +87,51 @@ export function toPreToolUseResponse(verdict: Verdict): string {
   return context === '' ? '' : output({ hookEventName: 'PreToolUse', additionalContext: context });
 }
 
-export interface ClaudeCodeHookHandler {
-  /** Answer one hook call. The arguments are those the hook route passes on. */
-  handle(surface: string, event: string, body: string): Promise<{ readonly status: number; readonly body: string }>;
+interface HookReply {
+  readonly status: number;
+  readonly body: string;
 }
 
+export interface ClaudeCodeHookHandler {
+  /** Answer one hook call. The arguments are those the hook route passes on. */
+  handle(surface: string, event: string, body: string): Promise<HookReply>;
+  /** Payloads that could not be read since the handler was made, for `status`. */
+  diagnostics(): { readonly malformed: number };
+}
+
+/** A success with nothing to say: the agent's action goes on. */
+const SILENT: HookReply = { status: 200, body: '' };
+
+function parseJson(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The verdict body for one event, or an empty one when the host cannot be reached or does not give a verdict. */
+async function answer(client: HostClient, event: TellEvent): Promise<HookReply> {
+  try {
+    const envelope = await client.handle({ protocol: PROTOCOL_VERSION, kind: 'tell', args: event, worktree: event.session.worktree });
+    const verdict = envelope.ok ? verdictSchema.safeParse(envelope.data) : undefined;
+    return verdict?.success === true ? { status: 200, body: toPreToolUseResponse(verdict.data) } : SILENT;
+  } catch {
+    return SILENT;
+  }
+}
+
+/** Only PreToolUse is answered over HTTP; SessionStart and PreCompact are command hooks. */
 export function createClaudeCodeHookHandler(client: HostClient): ClaudeCodeHookHandler {
+  let malformed = 0;
   return {
-    handle: async (_surface, _event, body) => {
-      const event = toTellEvent('PreToolUse', JSON.parse(body));
-      if (event === undefined) return { status: 200, body: '' };
-      const envelope = await client.handle({ protocol: PROTOCOL_VERSION, kind: 'tell', args: event, worktree: event.session.worktree });
-      return { status: 200, body: toPreToolUseResponse(verdictSchema.parse(envelope.data)) };
+    handle: async (surface, event, body) => {
+      if (surface !== CLAUDE_CODE_SURFACE || event !== 'pre-tool-use') return { status: 404, body: '' };
+      const told = toTellEvent('PreToolUse', parseJson(body));
+      if (told !== undefined) return answer(client, told);
+      malformed += 1;
+      return SILENT;
     },
+    diagnostics: () => ({ malformed }),
   };
 }
