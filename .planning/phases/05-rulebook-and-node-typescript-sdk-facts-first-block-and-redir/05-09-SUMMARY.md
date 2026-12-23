@@ -168,3 +168,7 @@ Plan 05-28 can join `runLinter` to the judge and add the off switch.
 ---
 *Phase: 05-rulebook-and-node-typescript-sdk-facts-first-block-and-redir*
 *Completed: 2026-12-23*
+
+## Self-Check: PASSED
+
+The six task commits are in HEAD and the created files exist.
