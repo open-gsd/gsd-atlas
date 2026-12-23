@@ -1,6 +1,6 @@
 # How to report a bug
 
-This guide writes a bundle on this machine that describes one defect, without your source text, so that you can attach it to a bug report. gsd-atlas never uploads the bundle: you read it first, and you attach it to an issue yourself. Names and paths are hashed unless you choose otherwise. Run the commands from inside the repository; `gsd-atlas` below stands for `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js`.
+This guide writes a bundle on this machine that describes one defect, without your source text, so that you can attach it to a bug report. gsd-atlas never uploads the bundle: you read it first, and you attach it to an issue yourself. Names and paths are hashed unless you choose otherwise. Run the commands from inside the repository. `gsd-atlas` is the command that the [npm package](../reference/release-channels.md#channels) installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead.
 
 1. At a terminal, start the bundle:
 

@@ -177,10 +177,13 @@ export function invocationProblem(rest: string): string | undefined {
   const first = tokens[0] ?? '';
   if (GENERIC_FLAGS.has(first)) return undefined;
   if (first.startsWith('<') || first.startsWith('[')) return undefined; // a placeholder, nothing to check
-  const name = first === 'lang' ? `lang ${tokens[1] ?? ''}` : first;
+  // As `resolveCommand` reads it: `lang` always takes a second word, and any other pair counts when a command has that name.
+  const pair = `${first} ${tokens[1] ?? ''}`;
+  const words = first === 'lang' || COMMANDS.some((candidate) => candidate.name === pair) ? 2 : 1;
+  const name = words === 2 ? pair : first;
   const command: Command | undefined = COMMANDS.find((candidate) => candidate.name === name);
   if (command === undefined) return `unknown command "${name}"`;
-  const after = tokens.slice(first === 'lang' ? 2 : 1);
+  const after = tokens.slice(words);
   for (const token of after) {
     if (token === '--') break;
     if (!token.startsWith('--')) continue;
@@ -252,6 +255,13 @@ test('how-to commands are real', () => {
     }
   }
   assert.deepEqual(problems, []);
+});
+
+test('a two-word command is read as one name, as the command line reads it', () => {
+  assert.equal(invocationProblem('profile confirm --set ts_target=es2024'), undefined);
+  assert.match(invocationProblem('profile --set ts_target=es2024') ?? '', /"profile" does not accept --set/);
+  assert.match(invocationProblem('profile confirm --json') ?? '', /"profile confirm" does not accept --json/);
+  assert.match(invocationProblem('lang nothing') ?? '', /unknown command "lang nothing"/);
 });
 
 test('page shape follows its quadrant', () => {
@@ -412,7 +422,7 @@ test('platform wording follows the alpha decision', () => {
   if (cli.includes('macOS, Linux or Windows')) problems.push('docs/reference/cli.md: still lists Windows as a supported system ("macOS, Linux or Windows")');
 
   const contribute = read('docs/how-to/contribute-a-change.md');
-  for (const fragment of ['on Linux and macOS run the build', 'the Windows jobs run too but do not block (Windows is postponed past the alpha)']) {
+  for (const fragment of ['on Linux and macOS run the build', 'continuous integration runs no Windows job (Windows is postponed past the alpha)']) {
     if (!contribute.includes(fragment)) problems.push(`docs/how-to/contribute-a-change.md: missing "${fragment}"`);
   }
 
@@ -614,7 +624,7 @@ test('decision records are numbered and proposed', () => {
 });
 
 const PLATFORM_SENTENCES =
-  'Windows is not supported in the alpha. gsd-atlas is built and tested on macOS and Linux. The Windows CI jobs run but are allowed to fail, and known Windows failures are listed in the project\'s planning notes. Windows support is planned after the alpha.';
+  'Windows is not supported in the alpha. gsd-atlas is built and tested on macOS and Linux. Continuous integration runs no Windows job, because Windows is postponed past the alpha. Windows support is planned after the alpha.';
 
 test('limitations page states the platforms', () => {
   assert.ok(existsSync(path.join(root, LIMITATIONS)), `${LIMITATIONS} exists`);

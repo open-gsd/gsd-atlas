@@ -1,6 +1,6 @@
 # How to turn diagnostics on and off
 
-This guide turns diagnostics on for the data types you choose, shows you the report they would make, and turns them off again. Diagnostics are off by default, and nothing is collected until you approve a data type. A report is a text you read on this machine. Nothing is submitted in this release. Run the commands from inside the repository; `gsd-atlas` below stands for `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js`.
+This guide turns diagnostics on for the data types you choose, shows you the report they would make, and turns them off again. Diagnostics are off by default, and nothing is collected until you approve a data type. A report is a text you read on this machine. Nothing is submitted in this release. Run the commands from inside the repository. `gsd-atlas` is the command that the [npm package](../reference/release-channels.md#channels) installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead.
 
 1. At a terminal, walk through the data types:
 

@@ -32,7 +32,7 @@ This guide checks a change before you propose it. It assumes a clone with your e
    npm run schema:check
    ```
 
-   `lint` runs ESLint over `src`, `typecheck` runs `tsc` without emitting, and `schema:check` prints `schemas/atlas-lang.schema.json is current.` when the committed schema matches the manifest source.
+   `lint` runs ESLint over `src`, `typecheck` runs `tsc` without emitting, and `schema:check` prints one line for each published schema, such as `schemas/atlas-lang.schema.json is current.`, when the committed file matches its source.
 
 5. Check the parse-error budget over the grammar fixtures:
 
@@ -60,7 +60,7 @@ This guide checks a change before you propose it. It assumes a clone with your e
 
    Each prints one JSON envelope on stdout. `lang test` checks the toy module against its golden files and exits 0 when `ok` is `true`; it exits 1 for an unknown module and 2 for a failed check. `lang list` shows which modules were found and where each came from.
 
-The change has to clear the same checks in continuous integration: Node 24.16.0 and 26 on Linux and macOS run the build, the tests and the parse-error budget; the Windows jobs run too but do not block (Windows is postponed past the alpha); Node 24.16.0 on Linux runs lint, typecheck and the schema check; the grammar rebuild and the measured gates block on Linux and macOS and have a Windows leg that does not block, and you can run the gates yourself (see [How to run the measured gates locally](run-the-measured-gates-locally.md)).
+The change has to clear the same checks in continuous integration: Node 24.16.0 and 26 on Linux and macOS run the build, the tests and the parse-error budget; Node 24.16.0 on Linux runs lint, typecheck, the schema check, the build and a dry run of the release; the grammar rebuild runs on Linux and macOS; continuous integration runs no Windows job (Windows is postponed past the alpha).
 
 ## If `grammar:verify` reports a mismatch
 
@@ -68,7 +68,7 @@ It prints `grammar verify failed for <module> on <platform>`, then the hash expe
 
 ## If `schema:check` reports drift
 
-It prints `schemas/atlas-lang.schema.json is out of date with src/lang/manifest.ts. Run: npm run schema:build`. Run `npm run schema:build`, then commit the regenerated schema.
+It names the schema file that differs and the source it is generated from, such as `src/lang/manifest.ts`, and ends with `Run: npm run schema:build`. Run `npm run schema:build`, then commit the regenerated file.
 
 ## If `npm test` fails at the pack or install step
 

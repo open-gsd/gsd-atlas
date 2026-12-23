@@ -192,6 +192,7 @@ Recent decisions affecting current work:
 | 261017-slg | Diataxis restructure of user documentation for Phase 2 | 2026-10-17 | 9f23c7f | [261017-slg-diataxis-restructure-of-user-documentati](./quick/261017-slg-diataxis-restructure-of-user-documentati/) |
 | 261029-pww | Fold embedding proposal into Phase 6 (EMB-01..04) | 2026-10-29 | e2ee434 | [261029-pww-fold-embedding-proposal-into-phase-6](./quick/261029-pww-fold-embedding-proposal-into-phase-6/) |
 | 261223-g1j | Correct three outdated texts found in the Phase 4 human checks | 2026-12-23 | b0cdb37 | [261223-g1j-correct-three-outdated-texts-from-the-ph](./quick/261223-g1j-correct-three-outdated-texts-from-the-ph/) |
+| 261223-gds | User documentation after Phase 4, and the release rehearsal | 2026-12-23 | 4869be7 | [261223-gds-update-all-user-documentation-to-the-sta](./quick/261223-gds-update-all-user-documentation-to-the-sta/) |
 | 261223-h0d | Newest package versions for the alpha | 2026-12-23 | 25c2f4a | [261223-h0d-newest-package-versions-for-the-alpha](./quick/261223-h0d-newest-package-versions-for-the-alpha/) |
 
 ## Deferred Items

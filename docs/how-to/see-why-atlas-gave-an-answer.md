@@ -1,6 +1,6 @@
 # How to see why atlas gave an answer
 
-This guide shows why gsd-atlas gave one answer or one fact: which tier produced it, how sure it is, and which compiler was used. It assumes a built index and an answer in hand. Run the commands from inside the repository; `gsd-atlas` below stands for `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js`.
+This guide shows why gsd-atlas gave one answer or one fact: which tier produced it, how sure it is, and which compiler was used. It assumes a built index and an answer in hand. Run the commands from inside the repository. `gsd-atlas` is the command that the [npm package](../reference/release-channels.md#channels) installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead.
 
 1. Take the identifier of what you want explained:
 

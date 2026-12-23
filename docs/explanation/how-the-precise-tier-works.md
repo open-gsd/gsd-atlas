@@ -32,7 +32,7 @@ The original wording of the decision put the memory watch in the parent, reading
 
 The recorded rule is that the worker loads the project's own installed TypeScript when it is a 6.x release, and otherwise the copy gsd-atlas ships, TypeScript 6.0.3. The trust record presents the first half as a trust decision, with the residual risk above, and not as a convenience. A fact resolved by the shipped copy is marked `compiler_fallback`, with a fixed sentence that names the case and carries nothing from the repository, and `explain` says which compiler and which version produced a fact and whether it was the project's or the bundled one.
 
-TypeScript 7.x is detected, not used. The decision record for the project model reads the project's `typescript` package as data, tells apart a 7.x copy that offers the `typescript/unstable/sync` subpath, one that offers `typescript/sync`, and one with neither layout, and in every such case selects the bundled 6.0.3 and says so. A working 7.x resolver waits, in the words of the record, for a stable 7.1 API. The design document makes the same point from the other side: two adapters are planned so that TypeScript 7 does not break the first one.
+TypeScript 7.x is detected, not used. The decision record for the project model reads the project's `typescript` package as data, tells apart a 7.x copy that offers the `typescript/unstable/sync` subpath, one that offers `typescript/sync`, and one with neither layout, and in every such case selects the bundled 6.0.3 and says so. The record made a working 7.x resolver wait for a stable 7.1 API. TypeScript 7.1 is out now, with a programming interface that is not the one the 6.x worker is written for, and Atlas has no resolver for it yet. The design document makes the same point from the other side: two adapters are planned so that TypeScript 7 does not break the first one.
 
 ## Why do `.cjs` requirers link to `.cts` sources?
 
@@ -46,7 +46,7 @@ A cold compiler takes time to start and to load a program, and the first questio
 
 ## What does the tier not do?
 
-It does not resolve for TypeScript 7.x; it does not sandbox the compiler beyond running it as a child process; it gives no relation for a base class that lives in a library, because that base is not a declaration inside the repository; and it does not run for a file that no usable `tsconfig.json` covers, where an answer carries `precise_unavailable` and the grammar tier answers instead. In each of these cases the weaker answer says why it is weaker, in the `degraded` field and in a diagnostic, so that the reader of an answer is never left to guess.
+It does not use a TypeScript 7.x compiler; it does not sandbox the compiler beyond running it as a child process; it gives no relation for a base class that lives in a library, because that base is not a declaration inside the repository; and it does not run for a file that no usable `tsconfig.json` covers, where an answer carries `precise_unavailable` and the grammar tier answers instead. An answer that the bundled compiler or the grammar tier had to give says why, in the `degraded` field and in a diagnostic.
 
 ## See also
 

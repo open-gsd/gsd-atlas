@@ -16,7 +16,6 @@ x-atlas-verdict:
     - "scripts/hook-roundtrip.ts: the new hook measurement is a report and judges nothing, so it adds no gate (PRD section 13)."
   open_questions:
     - "Should the 13 kept files go too? That means changing the code and tests that use them (04-21-SUMMARY.md)."
-    - "docs/how-to/run-the-measured-gates-locally.md still describes the removed npm scripts and the nightly job (04-01-SUMMARY.md, 04-21-SUMMARY.md)."
     - "The Install ripgrep step of the test job has no remaining user, as 04-21-SUMMARY.md records. Should it go?"
 ---
 

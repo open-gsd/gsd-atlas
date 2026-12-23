@@ -1,11 +1,11 @@
 # How to register the MCP server with Claude Code, Cursor and Codex
 
-This guide registers the `gsd-atlas-mcp` server in the user-level configuration of the coding agents installed on your machine. It assumes a built clone: `npm run build` has run in it, with Node 24.16.0 or newer.
+This guide registers the `gsd-atlas-mcp` server in the user-level configuration of the coding agents installed on your machine. It assumes an installed package or a built clone, with Node 24.16.0 or newer. `gsd-atlas` is the command that the [npm package](../reference/release-channels.md#channels) installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead.
 
 1. Preview what `init` would do:
 
    ```sh
-   node dist/bin/gsd-atlas.js init --dry-run
+   gsd-atlas init --dry-run
    ```
 
    The output is one JSON envelope. Read `data.hosts`: each entry names an `agent`, the `file` it would change and the `action` it would take (`created`, `updated`, `unchanged`, `skipped` or `refused`). A dry run writes nothing.
@@ -13,13 +13,13 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
 2. Register the server:
 
    ```sh
-   node dist/bin/gsd-atlas.js init
+   gsd-atlas init
    ```
 
    To register with one agent only, name it; `--agent` is repeatable and takes `claude`, `cursor`, `codex` or `xcode-claude` ([Claude Agent in Xcode](#claude-agent-in-xcode), which a run without `--agent` leaves alone):
 
    ```sh
-   node dist/bin/gsd-atlas.js init --agent cursor
+   gsd-atlas init --agent cursor
    ```
 
    Each host is edited in its own file:
@@ -30,7 +30,7 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
    | `cursor` | `~/.cursor/mcp.json` | `mcpServers["gsd-atlas"]`, creating the file if the `~/.cursor` folder exists |
    | `codex` | `~/.codex/config.toml` | the table `[mcp_servers.gsd-atlas]`, creating the file if the `~/.codex` folder exists |
 
-   The entry runs the Node executable that ran `init`, with the absolute path of `dist/bin/gsd-atlas-mcp.js` in your clone as its argument. Where the path of that Node names its version, `init` registers a link from your `PATH` that leads to the same Node and does not name the version, such as Homebrew's `bin/node`, when there is one. It takes none that lies in or leads through a git repository, Homebrew's `/opt/homebrew` excepted. When `init` changes an existing file for the first time, it keeps the original beside it as `<file>.gsd-atlas-backup`.
+   The entry runs the Node executable that ran `init`, with the absolute path of `dist/bin/gsd-atlas-mcp.js` in the package or the clone as its argument. Where the path of that Node names its version, `init` registers a link from your `PATH` that leads to the same Node and does not name the version, such as Homebrew's `bin/node`, when there is one. It takes none that lies in or leads through a git repository, Homebrew's `/opt/homebrew` excepted. When `init` changes an existing file for the first time, it keeps the original beside it as `<file>.gsd-atlas-backup`.
 
 3. Build the repository you want to ask about, before the agent starts. After a registration that is not a dry run, `init` prints a hint like this on stderr when it finds a git repository above the working directory that has no index:
 
@@ -41,7 +41,7 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
    In that repository, run:
 
    ```sh
-   node /path/to/gsd-atlas/dist/bin/gsd-atlas.js build
+   gsd-atlas build
    ```
 
    Only `build` creates an index. It also works while an agent session is open, because the same resident host serves both; see [why](../explanation/how-freshness-and-the-writer-lease-work.md).
@@ -55,13 +55,13 @@ The place this writes to comes from published documentation. It was tried in a r
 Claude Agent in Xcode keeps its own configuration, so register with it by name:
 
 ```sh
-node dist/bin/gsd-atlas.js init --agent xcode-claude
+gsd-atlas init --agent xcode-claude
 ```
 
 `init` writes `mcpServers["gsd-atlas"]` to `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig/.claude.json`, only if the `ClaudeAgentConfig` folder exists. Restart Xcode, open a project and ask Claude Agent which tools it has. To take the entry out again:
 
 ```sh
-node dist/bin/gsd-atlas.js init --agent xcode-claude --remove
+gsd-atlas init --agent xcode-claude --remove
 ```
 
 `init` and `init --remove` without `--agent` write nothing under `~/Library/Developer/Xcode`. See [the CLI reference](../reference/cli.md#claude-agent-in-xcode).
