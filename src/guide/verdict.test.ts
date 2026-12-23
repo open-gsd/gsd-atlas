@@ -306,8 +306,10 @@ describe('a fuller rule and citation', () => {
     assertRefused({ ...block, rule: { ...full, status: 'final' } }, 'unknown status');
     assertRefused({ ...block, rule: { ...full, enforced_as: 'guess' } }, 'unknown enforcement');
     // A rule with no known verifier or status leaves the field out.
-    const json = JSON.stringify(verdictSchema.parse(block).kind === 'proceed' ? undefined : verdictSchema.parse(block));
-    for (const name of ['status":"stable', 'enforced_as', 'applies_to', 'bundle', 'read_at"', 'url']) assert.ok(!json.includes(`"${name}`), name);
+    const parsed = verdictSchema.parse(block);
+    assert.ok(parsed.kind === 'redirect');
+    assert.equal(JSON.stringify(parsed.rule), JSON.stringify(block.rule));
+    assert.deepEqual(Object.keys(parsed.facts[0]?.citation ?? {}), ['source', 'read_at_version', 'verified_by']);
   });
 
   it('a citation names the date read and a link', () => {
