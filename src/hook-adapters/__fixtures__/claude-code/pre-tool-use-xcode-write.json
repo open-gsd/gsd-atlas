@@ -1,0 +1,13 @@
+{
+  "session_id": "session-demo-1",
+  "transcript_path": "/work/demo/.transcripts/session-demo-1.jsonl",
+  "cwd": "/work/demo",
+  "permission_mode": "default",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "mcp__xcode__XcodeWrite",
+  "tool_input": {
+    "filePath": "/work/demo/src/farewell.ts",
+    "content": "export const farewell = 'bye';\n"
+  },
+  "tool_use_id": "toolu_demo_xcode_write_1"
+}
