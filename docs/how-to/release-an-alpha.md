@@ -17,7 +17,9 @@ Each step says how to check it first. If the check passes, go to the next step.
 3. Have the environment `npm-publish`, with a required reviewer. Do this before the first run, a dry run included: GitHub [creates an environment that a workflow names and that does not exist](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments), and nobody has set a reviewer on that one.
    - Check: `gh api repos/open-gsd/gsd-atlas/environments --jq '.environments[].name'` lists `npm-publish`. Under Settings, then Environments, then `npm-publish`, Required reviewers names someone.
    - If it is missing: Settings, then Environments, then New environment, named `npm-publish`. Add Required reviewers (up to 6; one approval is enough). Leave Prevent self-review off when you are the only maintainer. Optionally restrict the environment to the `main` branch. A repository on a GitHub Free plan can configure environments only while it is public.
-4. Make sure you can publish under the `@opengsd` scope on npm: you need an npm account, and `@opengsd` must be an organisation or user that you can publish for.
+4. Be able to publish under the `@opengsd` scope on npm.
+   - Check: signed in to npm in a terminal, `npm org ls opengsd` lists your npm user name.
+   - If not: you need an npm account, and an owner of the `opengsd` organisation has to add it.
 5. Have a token for the first publish. It is needed only while `npm view @opengsd/gsd-atlas version` answers with error E404, because a package that has never been published cannot yet have a trusted publisher.
    - Check: under Settings, then Environments, then `npm-publish`, an environment secret named `NPM_TOKEN` is listed and its token has not expired on npmjs.com.
    - If it is missing:
@@ -66,7 +68,7 @@ After the package exists, later releases need no stored token.
 
 1. On npmjs.com, open the package, then Settings, then Trusted Publisher, and choose GitHub Actions.
 2. Enter the organisation `open-gsd`, the repository `gsd-atlas`, the workflow file name `release.yml` and the environment name `npm-publish`, and allow `npm publish` among the allowed actions.
-3. Run Release within 2 days of saving the configuration, with `auth` set to `oidc`, first as a dry run and then as a real release. A configuration whose first successful publish does not happen within 2 days expires and must be created again.
+3. Prepare a new version as in [Release a later version](#release-a-later-version), because npm never takes the same version number twice. Then run Release within 2 days of saving the configuration, with `auth` set to `oidc`, first as a dry run and then as a real release. A configuration whose first successful publish does not happen within 2 days expires and must be created again.
 4. When the OIDC release has worked, open the package, then Settings, then Publishing access, choose Require two-factor authentication and disallow tokens, delete the `NPM_TOKEN` environment secret and revoke the token on npmjs.com.
 
 ## Release a later version

@@ -60,6 +60,8 @@ A value that the profile was read from differs from what was confirmed. The conf
 
 The report gives a reason, such as `edited_after_confirmation`. Do not edit the file by hand. Confirm again, with steps 3 to 5.
 
+If `profile` and `profile confirm` both refuse with `existing_unreadable`, Atlas cannot read the edited file. Restore `okf/atlas/environment-profile.md` from git, or delete it, and then confirm again.
+
 ## If the command says it needs a terminal
 
 `profile_needs_terminal` means that standard input, standard output or standard error is not a terminal. A person must run `gsd-atlas profile confirm`. An agent's ordinary shell cannot, and no MCP tool does it.

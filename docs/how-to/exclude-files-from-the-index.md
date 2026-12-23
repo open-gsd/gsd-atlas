@@ -1,6 +1,6 @@
 # How to exclude files from the index
 
-Use this when atlas indexes files you do not want answers from: generated documentation, vendored code, snapshots. The index already leaves out `node_modules/`, build output and caches; the list is in [the index exclusions reference](../reference/index-exclusions.md).
+Use this when atlas indexes files you do not want answers from: generated documentation, vendored code, snapshots. The index already leaves out `node_modules/`, build output and caches; the list is in [the index exclusions reference](../reference/index-exclusions.md). `gsd-atlas` is the command that the [npm package](../reference/release-channels.md#channels) installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead.
 
 1. Create a file named `.atlasignore` in the root of the repository. It uses the syntax of `.gitignore`, one pattern per line:
 
