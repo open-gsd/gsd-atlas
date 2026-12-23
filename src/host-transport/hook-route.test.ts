@@ -3,6 +3,7 @@
  * (threats T-04-21 to T-04-24 and T-04-52). Every test binds an ephemeral port.
  */
 import assert from 'node:assert/strict';
+import diagnostics from 'node:diagnostics_channel';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -298,6 +299,46 @@ describe('hook route: a call its caller gave up', () => {
       },
       { onUnanswered: () => (unanswered += 1) },
     );
+  });
+
+  it('an answer written while the connection of a caller that has gone is being closed is reported', async () => {
+    let unanswered = 0;
+    let connection: net.Socket | undefined;
+    const started = (message: unknown): void => {
+      connection = (message as { socket: net.Socket }).socket;
+    };
+    let caller: net.Socket | undefined;
+    const handle: ServeHookRouteOptions['handle'] = async () => {
+      const socket = connection;
+      assert.ok(socket !== undefined);
+      // Node drops what is written at this moment, and reports no error for it.
+      const closing = new Promise<void>((resolve) => {
+        const destroy = socket.destroy.bind(socket);
+        socket.destroy = (error) => {
+          resolve();
+          return destroy(error);
+        };
+      });
+      caller?.destroy();
+      await closing;
+      return { status: 200, body: '' };
+    };
+    diagnostics.subscribe('http.server.request.start', started);
+    try {
+      await withRoute(
+        handle,
+        async ({ port, token, route }) => {
+          caller = await begin(port, token, { sent: '', declared: 2 });
+          caller.write('{}');
+          await until(() => unanswered > 0);
+          await within(3_000, 'close', route.close());
+          assert.equal(unanswered, 1);
+        },
+        { onUnanswered: () => (unanswered += 1) },
+      );
+    } finally {
+      diagnostics.unsubscribe('http.server.request.start', started);
+    }
   });
 
   it('a caller that gives up in the middle of its body is reported once', async () => {

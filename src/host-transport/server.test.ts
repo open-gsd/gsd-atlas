@@ -3,6 +3,7 @@
  * answer one authorised Request through an injected handler.
  */
 import assert from 'node:assert/strict';
+import diagnostics from 'node:diagnostics_channel';
 import http from 'node:http';
 import net from 'node:net';
 import { describe, it } from 'node:test';
@@ -444,6 +445,30 @@ describe('whether an answer was delivered', { skip: process.platform === 'win32'
       assert.equal(await asked.delivered(), false);
     });
   });
+
+  for (const step of ['end', 'destroy'] as const) {
+    it(`is no when the server is just closing its side (${step}), before the response has heard of it`, async () => {
+      await withHost(async (paths, onCleanup) => {
+        let connection: net.Socket | undefined;
+        const started = (message: unknown): void => {
+          connection = (message as { socket: net.Socket }).socket;
+        };
+        diagnostics.subscribe('http.server.request.start', started);
+        onCleanup(async () => void diagnostics.unsubscribe('http.server.request.start', started));
+        const asked = await ask(paths, onCleanup);
+        assert.ok(connection !== undefined);
+        // Node drops what is written to such a connection, and reports no error for it.
+        const socket = connection;
+        const closing = socket[step].bind(socket) as () => net.Socket;
+        socket[step] = () => {
+          asked.answer();
+          return closing();
+        };
+        asked.request.destroy();
+        assert.equal(await asked.delivered(), false);
+      });
+    });
+  }
 
   it('is no when the handler failed and the client got an error', async () => {
     await withHost(async (paths, onCleanup) => {
