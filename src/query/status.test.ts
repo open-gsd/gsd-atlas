@@ -352,6 +352,7 @@ const GUIDE: GuideStatus = {
   advising_only: true,
   difference: [],
   hook_port: 'listening',
+  hook_refusals: { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
   host: { transport: 'unix-socket', pid: 42, started_at: '2026-12-22T12:00:00.000Z', previous: null },
   outages: { count: 0, last_reason: null, last_at: null, since: null },
 };
@@ -392,6 +393,21 @@ describe('status: the resident host part', () => {
     const guide = await guideOf(h, resident(h, { hook_port: 'in_use' }));
     assert.equal(guide.hook_port, 'in_use');
     assert.match(guideLines(guide)[1] ?? '', /hook port in use, so hooks do not reach this host/);
+  });
+
+  it('says which hook calls the host refused, since when, and what to do about it', async (t) => {
+    const h = await world(t);
+    const last_at = '2026-12-22T12:30:00.000Z';
+    const hook_refusals = { token_rejected: 3, token_unreadable: 1, malformed: 2, last_at };
+    const guide = await guideOf(h, resident(h, { hook_refusals }));
+    assert.deepEqual(guide.hook_refusals, hook_refusals);
+    assert.equal(
+      guideLines(guide)[2],
+      `hook calls this host refused: 3 with a wrong token, 1 while the token file held no token, 2 that it could not read as an edit; last at ${last_at}. Nothing was checked for them. Run gsd-atlas init to give the hooks the current token`,
+    );
+    const one = guideLines({ ...guide, hook_refusals: { token_rejected: 0, token_unreadable: 0, malformed: 1, last_at } });
+    assert.match(one[2] ?? '', /^hook calls this host refused: 1 that it could not read as an edit; last at /);
+    assert.equal(one.length, 4, 'the outages stay last');
   });
 
   it('writes one line each for the profile, the host and the outages', async (t) => {

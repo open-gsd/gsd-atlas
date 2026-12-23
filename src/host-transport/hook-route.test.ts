@@ -152,14 +152,24 @@ describe('hook route: the token', () => {
     });
   });
 
-  it('a token file that cannot be read refuses the request and is counted', async () => {
-    await withRecorder(async ({ paths, port, token, route }, calls) => {
-      assert.deepEqual(route.diagnostics(), { hook_token_unreadable: 0 });
-      fs.rmSync(paths.hookToken);
-      assert.equal((await post(port, { token })).status, 401);
-      assert.deepEqual(route.diagnostics(), { hook_token_unreadable: 1 });
-      assert.equal(calls.length, 0);
-    });
+  it('a refused token and a token file that cannot be read are reported, each as what it is, and nothing else is', async () => {
+    const refused: string[] = [];
+    await withRecorder(
+      async ({ paths, port, token }, calls) => {
+        assert.equal((await post(port, { token })).status, 200);
+        assert.equal((await post(port, { token, path: '/nowhere' })).status, 404);
+        assert.deepEqual(refused, []);
+
+        for (const attempt of ['a'.repeat(64), undefined]) assert.equal((await post(port, { token: attempt })).status, 401);
+        assert.deepEqual(refused, ['token_rejected', 'token_rejected']);
+
+        fs.rmSync(paths.hookToken);
+        assert.equal((await post(port, { token })).status, 401);
+        assert.deepEqual(refused, ['token_rejected', 'token_rejected', 'token_unreadable']);
+        assert.equal(calls.length, 1);
+      },
+      { onRefused: (why) => refused.push(why) },
+    );
   });
 });
 

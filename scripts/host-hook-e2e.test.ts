@@ -171,6 +171,34 @@ test('host listens on the configured hook port', async (t) => {
   assert.equal(await sayHello(world.paths), undefined);
 });
 
+test('status counts the hook calls the host refused, with an index and without, and shows none of what they sent', async (t) => {
+  const world = await hostWorld(t);
+  const ask = (kind: string): Promise<Envelope> => world.client.handle({ protocol: PROTOCOL_VERSION, kind, args: { repo: world.repo } });
+  interface Shown {
+    readonly guide?: { readonly hook_refusals?: { readonly last_at: string | null } };
+  }
+  const refusals = (reply: Envelope) => ((reply.data ?? reply) as Shown).guide?.hook_refusals;
+  assert.deepEqual(refusals(await ask('status')), { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null });
+
+  const wrong = 'c'.repeat(64);
+  const url = `http://127.0.0.1:${String(world.port)}/hooks/claude-code/pre-tool-use`;
+  const edit = JSON.stringify(payload(world, 'pre-tool-use-edit.json'));
+  for (let call = 0; call < 2; call += 1) {
+    assert.equal((await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${wrong}` }, body: edit })).status, 401);
+  }
+  assert.deepEqual(await post(world, { note: 'said-by-a-hook' }), { status: 200, body: '' });
+
+  const unindexed = await ask('status');
+  assert.equal(unindexed.ok, false, 'nothing was built yet');
+  assert.equal((await ask('build')).ok, true);
+  for (const reply of [unindexed, await ask('status'), await ask('atlas_status')]) {
+    const { last_at, ...counts } = refusals(reply) ?? { last_at: null };
+    assert.deepEqual(counts, { token_rejected: 2, token_unreadable: 0, malformed: 1 });
+    assert.ok(!Number.isNaN(Date.parse(String(last_at))), String(last_at));
+    for (const secret of [wrong, readToken(world.paths.hookToken) ?? '', 'said-by-a-hook']) assert.equal(JSON.stringify(reply).includes(secret), false);
+  }
+});
+
 test('a serving host replaces a token file that was damaged, and every surface reaches it again', async (t) => {
   const world = await hostWorld(t);
   const { clientToken, hookToken } = world.paths;
