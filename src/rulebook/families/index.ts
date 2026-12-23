@@ -4,8 +4,12 @@
  */
 import type { ApiUse } from '../uses/analyse.ts';
 import { NODE_FAMILIES } from './node.ts';
+import { TYPESCRIPT_FAMILY } from './typescript.ts';
 
-/** What is known about one API, from every Node line the catalog holds. */
+/**
+ * What is known about one API: from every Node line the catalog holds, or from the installed declarations that mark it,
+ * where the versions are empty.
+ */
 export interface ApiFacts {
   readonly added: readonly string[];
   readonly removed: readonly string[];
@@ -31,6 +35,15 @@ export interface FactsPort {
   api(key: string): ApiFacts | null;
   isNodeModule(specifier: string): boolean;
   isGlobal(name: string): boolean;
+  /** The marks of the project's installed TypeScript library and type packages. Absent: none were read. */
+  readonly types?: TypeFactsPort;
+}
+
+export interface TypeFactsPort {
+  /** The ids of the SDKs the marks are read from. */
+  readonly sdks: readonly string[];
+  /** The facts of a key that is marked deprecated, or null. A member of instances alone is never one. */
+  deprecated(key: string): ApiFacts | null;
 }
 
 export interface Context {
@@ -63,8 +76,12 @@ export interface Family {
   readonly id: `atlas/${string}`;
   readonly platforms: readonly string[];
   /** Why the family cannot be decided with these facts at all, or null when it can. */
-  unchecked(facts: FactsPort, context: Context): 'sdk_facts_missing' | 'engines_range_missing' | null;
+  unchecked(facts: FactsPort, context: Context): 'sdk_facts_missing' | 'engines_range_missing' | 'typescript_facts_missing' | null;
   decide(use: ApiUse, facts: FactsPort, context: Context): Decision;
 }
 
-export const FAMILIES: readonly Family[] = NODE_FAMILIES;
+/**
+ * A rule with facts from two sources has a part for each, under one id: a part that cannot be decided is listed unchecked
+ * while the other still decides. The parts of a rule never find the same key.
+ */
+export const FAMILIES: readonly Family[] = [...NODE_FAMILIES, TYPESCRIPT_FAMILY];

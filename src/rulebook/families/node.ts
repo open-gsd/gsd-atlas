@@ -36,7 +36,7 @@ const over = ({ added, removed }: ApiFacts, engines: string): Availability => av
  * Whether an agent may be sent to `key`: it is known, no level speaks against it, and it is not missing where the range
  * reaches. It asks no family, so two APIs that name each other do not go round.
  */
-function usable(key: string, facts: FactsPort, { engines }: Context): boolean {
+export function usable(key: string, facts: FactsPort, { engines }: Context): boolean {
   const api = facts.api(key);
   if (api === null) return false;
   const level = levelOf(api);
@@ -48,7 +48,7 @@ function usable(key: string, facts: FactsPort, { engines }: Context): boolean {
 const replacementOf = (api: ApiFacts, facts: FactsPort, context: Context): string | null =>
   api.replacement !== null && usable(api.replacement, facts, context) ? api.replacement : null;
 
-function cited(statement: string, { source, version, read_at }: ApiFacts): Fact {
+export function cited(statement: string, { source, version, read_at }: ApiFacts): Fact {
   const day = /^\d{4}-\d{2}-\d{2}/.exec(read_at)?.[0];
   return { statement, citation: { source, url: source, read_at_version: version, ...(day === undefined ? {} : { read_at: day }) } };
 }

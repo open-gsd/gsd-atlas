@@ -737,18 +737,25 @@ export function createHost(options: HostOptions): Host {
   });
 
   /** The facts a confirmed profile needs are built if the catalog lacks them. It starts the work and does not wait. */
-  function wantFacts(reading: ProfileReading): void {
+  function wantFacts(reading: ProfileReading, repo: Resolved): void {
     const range = factsRange(reading);
     if (range !== null) facts.want(range);
+    facts.wantTypes(repo, reading);
   }
 
-  /** The range `repo` needs facts for. Null: none, or its profile can not be read. */
-  const factsRangeOf = async (repo: Resolved): Promise<string | null> => {
+  /** The profile of `repo` as it stands. Null: it can not be read. */
+  const readingOf = async (repo: Resolved): Promise<ProfileReading | null> => {
     try {
-      return factsRange(await readProfileStatus({ fs: projectFs(repo), root: '' }));
+      return await readProfileStatus({ fs: projectFs(repo), root: '' });
     } catch {
       return null;
     }
+  };
+
+  /** The range `repo` needs facts for. Null: none, or its profile can not be read. */
+  const factsRangeOf = async (repo: Resolved): Promise<string | null> => {
+    const reading = await readingOf(repo);
+    return reading === null ? null : factsRange(reading);
   };
 
   /** A person's refresh: it waits for the download and takes no Governor slot, which would hold other work up. */
@@ -765,7 +772,13 @@ export function createHost(options: HostOptions): Host {
   // The rules an edit or a write is judged by. The SDK catalog is opened by the first one.
   // A process that stays loads the judging grammars at its start, and the Rulebook gets those same loads.
   const engine = background ? shareLoads(options.engine) : options.engine;
-  const rulebook = composeRulebook({ engine, roots: options.roots, catalogFile: catalogFile(cacheRoot), clock });
+  const rulebook = composeRulebook({
+    engine,
+    roots: options.roots,
+    catalogFile: catalogFile(cacheRoot),
+    clock,
+    typesOf: (repo) => facts.typesOf(repo),
+  });
 
   let warming: Promise<void> | undefined;
   /** What the catalog holds, and in a process that stays the grammars and the recheck. One load for every caller. */
@@ -797,8 +810,8 @@ export function createHost(options: HostOptions): Host {
       version: options.version ?? '0.0.0',
       resolveRepo: (selection: Selection) => resolveRepository(selection, hostCwd, makeTree),
       onConfirmed: (repo: Resolved): void => {
-        void factsRangeOf(repo).then((range) => {
-          if (range !== null) facts.want(range);
+        void readingOf(repo).then((reading) => {
+          if (reading !== null) wantFacts(reading, repo);
         });
       },
     };

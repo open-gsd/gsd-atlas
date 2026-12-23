@@ -58,7 +58,7 @@ export interface ComposeGuideOptions {
   /** Judges the edits and writes the Guide is told of. Absent: nothing is judged. */
   readonly rulebook?: Pick<HostRulebook, 'judgeEvent'> | undefined;
   /** Called with the profile read for each event, before the event is decided. It must not wait for anything. */
-  onReading?(reading: ProfileReading): void;
+  onReading?(reading: ProfileReading, repo: Resolved): void;
 }
 
 /** A number of outages and the last of them. */
@@ -451,7 +451,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       if (repo === null) return unknownWorktree();
       const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...ledger, get: () => undefined } : ledger;
       const reading = await readingOf(repo);
-      if (reading !== undefined) options.onReading?.(reading);
+      if (reading !== undefined) options.onReading?.(reading, repo);
       if (log === undefined) return guideFor(kept, repo, reading).tell(parsed.data);
       const outages = outagePort(log);
       let answered = false;

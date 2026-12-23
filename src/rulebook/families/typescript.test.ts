@@ -158,7 +158,7 @@ test('a deprecated export of a type package, imported by name, is a break', asyn
   assert.equal(breaks[0]?.facts[0]?.citation.source, 'npm:@types/widgets@1.2.3/index.d.ts');
 });
 
-test('Node’s own data wins over its type package', async () => {
+test("Node's own data wins over its type package", async () => {
   const code = "import { turn } from 'node:gears';\nturn();\n";
   assert.deepEqual(await told(code, { apis: { 'node:gears#turn': api(), 'node:gears#turnFast': api() } }), NOTHING);
 

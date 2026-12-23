@@ -608,6 +608,34 @@ test('after a refresh the next want builds the TypeScript facts again', async (t
   assert.equal((await made.read((catalog) => catalog.sdks('typescript'))).length, 1);
 });
 
+test('a write that uses a deprecated name of the installed library is sent back', async (t) => {
+  const { world } = await served(t);
+  const installed = {
+    'tsconfig.json': '{ "compilerOptions": { "lib": ["ES5"] } }\n',
+    'node_modules/typescript/package.json': JSON.stringify({ name: 'typescript', version: '6.0.9' }),
+    'node_modules/typescript/lib/lib.es5.d.ts':
+      '/** @deprecated Use frobOther */\ndeclare function frobText(text: string): string;\ndeclare function frobOther(text: string): string;\n',
+  };
+  for (const [file, text] of Object.entries(installed)) {
+    fs.mkdirSync(path.dirname(path.join(world.repo.dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(world.repo.dir, file), text);
+  }
+  await confirmedBefore(world);
+  assert.equal((await send(world.host, 'rules_refresh', { repo: world.repo.dir })).ok, true);
+
+  // The first write starts the build and is not held up by it, so a later one is the one that is judged.
+  let reply: Envelope | undefined;
+  for (let call = 1; call <= 500; call += 1) {
+    const event = { ...writeEvent(world.repo.dir), id: `write-${String(call)}`, proposed_content: "export const greeting = frobText('x');\n" };
+    reply = await send(world.host, 'tell', event, 'hook');
+    if (verdictOf(reply).kind === 'redirect') break;
+    await delay(10);
+  }
+  assert.ok(reply !== undefined);
+  assert.equal(verdictOf(reply).kind, 'redirect', JSON.stringify(reply.data));
+  assert.match(JSON.stringify(reply.data), /Use lib#frobOther instead\./);
+});
+
 // ---------------------------------------------------------------------------------------------
 // What a resident host loads at its start.
 

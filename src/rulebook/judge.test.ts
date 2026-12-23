@@ -64,6 +64,8 @@ function factsOf(apis: Readonly<Record<string, ApiFacts>>, { ready = LINES, need
     api: (key) => (Object.hasOwn(apis, key) ? (apis[key] as ApiFacts) : null),
     isNodeModule: (specifier) => modules.has(specifier.replace(/^node:/, '')),
     isGlobal: (name) => globals.includes(name),
+    // A project whose installed library marks nothing; the marks themselves are tested beside their family.
+    types: { sdks: ['typescript:0.0.0'], deprecated: () => null },
   };
 }
 
@@ -250,9 +252,10 @@ test('the required-reason family is listed and applies to no node platform', () 
     BUILTIN_FAMILIES.map((family) => [family.id, family.class]),
     ['atlas/api-availability', 'atlas/experimental-api', 'atlas/deprecated-api', 'atlas/required-reason-api'].map((id) => [id, 'exact_fact']),
   );
+  // The deprecated rule has a part for Node's data and one for the installed declarations.
   assert.deepEqual(
     FAMILIES.filter((family) => family.platforms.includes('node')).map((family) => family.id),
-    ['atlas/api-availability', 'atlas/experimental-api', 'atlas/deprecated-api'],
+    ['atlas/api-availability', 'atlas/experimental-api', 'atlas/deprecated-api', 'atlas/deprecated-api'],
   );
 });
 
