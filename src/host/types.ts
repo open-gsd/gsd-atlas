@@ -163,6 +163,13 @@ export interface HostOptions {
    */
   readonly history?: { readonly tmpRoot?: string; readonly maxFiles?: number; readonly nonce?: () => string };
   /**
+   * What Node's API data is downloaded through (plan 05-21). The entry points pass the process's `fetch`. Absent: nothing
+   * is ever downloaded, which is what a Host built by a test does.
+   */
+  readonly fetch?: typeof fetch | undefined;
+  /** This process stays: it rechecks Node's data from `warm` on, and once a day. Set by the resident host alone. */
+  readonly background?: boolean;
+  /**
    * Facts for the diagnostics module (SKL-03). `catalogDir`, `io` and `platform` are TEST HOOKS: the folder the catalog is read
    * from (default: the one that ships with the package), the file-system calls the module makes (default: the real ones, so a
    * test can record which paths it touches) and the platform facts (default: this process's). `agentHost` is the agent host the
@@ -192,6 +199,11 @@ export interface Host {
    * including every error, is an envelope; only a bug rejects.
    */
   handle(request: Request, context?: RequestContext): Promise<Envelope>;
+  /**
+   * Load ahead what the first request would wait for, and in a process that stays (`background`) start the recheck of
+   * Node's data. It runs once however many call it, never rejects and never waits for a download.
+   */
+  warm(): Promise<void>;
   /** Close one tenant and forget it; the next request for its repository opens it again. */
   closeTenant(storeId: string): Promise<void>;
   /** Close every tenant. Safe to call twice. */

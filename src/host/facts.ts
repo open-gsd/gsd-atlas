@@ -1,0 +1,282 @@
+/**
+ * When Node's data is downloaded, rechecked and left alone (SDK-01, RULE-06; D-04 and D-37 in 05-CONTEXT.md; ADR 33
+ * and ADR 3, both Proposed). The build is the SDK module's; this decides who calls it.
+ *
+ * A build starts when a range is wanted whose lines the catalog lacks, one at a time, for every range wanted so far. A
+ * process that stays rechecks at its start and then once a day, and a person refreshes on demand. A build that failed
+ * waits for one of those two, so that no event repeats it. With the download turned off, or with nothing to download
+ * through, nothing is requested.
+ *
+ * The catalog is opened for one job at a time and closed after it. It is a cache: a refresh removes a file that is
+ * damaged or no database and builds a new one. A file of a newer Atlas, a busy one and one that may not be read stay.
+ */
+import fs from 'node:fs';
+
+import { isCorruptionError, openCatalog } from '../fact-store/index.ts';
+import type { Catalog } from '../fact-store/index.ts';
+import { systemClock } from '../facts/index.ts';
+import type { Clock } from '../facts/index.ts';
+import { effectiveRange, linesIn } from '../rulebook/index.ts';
+import type { ProfileReading } from '../rulebook/index.ts';
+import { buildNodeFacts } from '../sdk/index.ts';
+import type { BuildReport } from '../sdk/index.ts';
+
+/** How often a resident host rechecks. */
+export const FACTS_RECHECK_MS = 86_400_000;
+/** The id that turns the download off in `providers.disabled`. */
+export const NODE_DATA_PROVIDER = 'nodejs-api-data';
+
+export type FactsState = 'ready' | 'building' | 'missing' | 'off';
+
+/** The Node range the facts of a repository are about. Null: nothing was confirmed, or it names no Node. */
+export function factsRange(reading: ProfileReading): string | null {
+  if (reading.status === 'unconfirmed') return null;
+  const declared = reading.profile.evidence.find((each) => each.field === 'node_floor' && each.key === 'engines.node')?.raw;
+  return effectiveRange({ declared: typeof declared === 'string' ? declared : null, floor: reading.profile['deployment-targets']['node'] ?? null });
+}
+
+export interface FactsKeeperOptions {
+  /** The SDK catalog's file. */
+  readonly catalog: { readonly file: string };
+  readonly clock: Clock;
+  /** The user turned the download off. */
+  readonly disabled: boolean;
+  /** What the data is downloaded through. Absent: nothing is ever requested. */
+  readonly fetch?: typeof fetch | undefined;
+  /** A process that stays: from `warm` on it rechecks, at once and then once in `FACTS_RECHECK_MS`. */
+  readonly background: boolean;
+}
+
+export interface FactsKeeper {
+  /** The facts of `range` are wanted: what the catalog lacks of them is built. It never waits. */
+  want(range: string): void;
+  /** A person asks: recheck now, with the lines of `range` among them, and say what each source gave. */
+  refresh(range?: string): Promise<BuildReport | { readonly off: true }>;
+  /** Wait for the facts of `range`, joining the build that runs or starting the missing one. A failed build is not repeated. */
+  ready(range: string): Promise<'ready' | 'missing' | 'off'>;
+  state(range: string): FactsState;
+  /** What the last build said, when there was one. */
+  lastReport(): BuildReport | undefined;
+  /** Read what the catalog holds and, in the background, start the recheck. One time for every caller. */
+  warm(): Promise<void>;
+  /** Abort a running build, which leaves whole lines, and start no other. */
+  close(): Promise<void>;
+}
+
+/** What the catalog holds of Node. */
+interface View {
+  /** The newest released major the last release list named; 0 before any was read. */
+  readonly newest: number;
+  readonly released: ReadonlySet<number>;
+  readonly held: ReadonlySet<number>;
+}
+
+const NOTHING_SEEN: View = { newest: 0, released: new Set(), held: new Set() };
+const lineOf = (version: string): number => Number(version.split('.', 1)[0]);
+
+function viewOf(catalog: Catalog): View {
+  const held = new Set(catalog.sdks('node').map((sdk) => lineOf(sdk.version)));
+  const [list] = catalog.sdks('node-releases');
+  if (list === undefined) return { ...NOTHING_SEEN, held };
+  const newest = lineOf(list.version);
+  const released = new Set<number>();
+  for (let line = 0; line <= newest; line += 1) if (catalog.symbol(list.id, String(line)) !== undefined) released.add(line);
+  return { newest, released, held };
+}
+
+/** Every released line `range` reaches is in the catalog, and there is at least one. */
+function covers({ newest, released, held }: View, range: string): boolean {
+  const lines = linesIn(range, newest).filter((line) => released.has(line));
+  return lines.length > 0 && lines.every((line) => held.has(line));
+}
+
+const EMPTY: BuildReport = { built: [], kept: [], failed: [] };
+const OFFLINE: BuildReport = { built: [], kept: [], failed: [{ source: 'https://nodejs.org', reason: 'offline' }] };
+/** The report when the catalog itself can not be opened, read or written. It names no path and no error text. */
+const NO_CATALOG: BuildReport = { built: [], kept: [], failed: [{ source: 'the SDK catalog', reason: 'catalog_unavailable' }] };
+const ignore = (): void => {};
+
+/** A wake-up that does not hold the process, which a timer of the system clock would. */
+function wakeUp(clock: Clock, ms: number, fn: () => void): () => void {
+  if (clock !== systemClock) return clock.after(ms, fn);
+  const timer = setTimeout(fn, ms);
+  timer.unref();
+  return () => clearTimeout(timer);
+}
+
+export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
+  const { clock, disabled, background } = options;
+  const { file } = options.catalog;
+  const request = options.fetch;
+  const wanted = new Set<string>();
+  /** Ranges a build left without their facts: the next recheck or refresh tries them again. */
+  const failed = new Set<string>();
+  /** Ranges a build is queued or running for. */
+  const pending = new Set<string>();
+  const abort = new AbortController();
+  let view = NOTHING_SEEN;
+  let report: BuildReport | undefined;
+  /** The jobs run one after the other; this settles with the last of them. */
+  let tail: Promise<unknown> = Promise.resolve();
+  let draining = false;
+  let warmed: Promise<void> | undefined;
+  let cancelRecheck: (() => void) | undefined;
+  let closed = false;
+
+  const silent = (): boolean => closed || disabled || request === undefined;
+
+  function queued<T>(job: () => Promise<T>): Promise<T> {
+    const run = tail.then(job);
+    tail = run.then(ignore, ignore);
+    return run;
+  }
+
+  async function withCatalog<T>(work: (catalog: Catalog) => T | Promise<T>): Promise<T> {
+    const catalog = await openCatalog({ file });
+    try {
+      return await work(catalog);
+    } finally {
+      catalog.close();
+    }
+  }
+
+  const look = (): Promise<void> =>
+    withCatalog((catalog) => {
+      view = viewOf(catalog);
+    });
+
+  /** Build the lines of every wanted range and recheck the lines the catalog holds. */
+  async function build(catalog: Catalog): Promise<BuildReport> {
+    const { held } = viewOf(catalog);
+    let covered: readonly string[] | undefined;
+    report = await buildNodeFacts({
+      catalog,
+      clock,
+      fetch: request,
+      signal: abort.signal,
+      linesFor: (newest) => {
+        covered = [...wanted];
+        return [...new Set([...held, ...covered.flatMap((range) => linesIn(range, newest))])];
+      },
+    });
+    view = viewOf(catalog);
+    // Without a release list no line was asked for, and every range wanted by now has had its try.
+    for (const range of covered ?? [...wanted]) {
+      pending.delete(range);
+      if (covers(view, range)) failed.delete(range);
+      else failed.add(range);
+    }
+    return report;
+  }
+
+  /** A catalog error ends every wait, and is not tried again before the next recheck or refresh. */
+  function gaveUp(): BuildReport {
+    for (const range of wanted) if (!covers(view, range)) failed.add(range);
+    pending.clear();
+    report = NO_CATALOG;
+    return report;
+  }
+
+  async function drain(): Promise<void> {
+    try {
+      // A range wanted while a build ran, and not covered by it, gets a build of its own.
+      while (pending.size > 0 && !closed) {
+        await withCatalog(async (catalog) => {
+          view = viewOf(catalog);
+          for (const range of pending) if (covers(view, range)) pending.delete(range);
+          if (pending.size > 0) await build(catalog);
+        });
+      }
+    } catch {
+      gaveUp();
+    }
+    draining = false;
+  }
+
+  /** One recheck. With nothing wanted and nothing held there is nothing to ask about. */
+  const recheck = (): Promise<BuildReport> =>
+    closed
+      ? Promise.resolve(EMPTY)
+      : withCatalog((catalog) => {
+          view = viewOf(catalog);
+          return wanted.size === 0 && view.held.size === 0 ? EMPTY : build(catalog);
+        });
+
+  function removeCatalog(): void {
+    view = NOTHING_SEEN;
+    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${file}${suffix}`, { force: true });
+  }
+
+  async function refreshNow(range: string | undefined): Promise<BuildReport> {
+    if (request === undefined) return OFFLINE;
+    if (range !== undefined) wanted.add(range);
+    try {
+      return await recheck();
+    } catch (error) {
+      if (!isCorruptionError(error)) return gaveUp();
+    }
+    try {
+      removeCatalog();
+      return await recheck();
+    } catch {
+      return gaveUp();
+    }
+  }
+
+  function tick(): void {
+    if (closed) return;
+    cancelRecheck = wakeUp(clock, FACTS_RECHECK_MS, tick);
+    void queued(() => recheck().catch(gaveUp));
+  }
+
+  function want(range: string): void {
+    if (silent()) return;
+    wanted.add(range);
+    if (covers(view, range) || failed.has(range) || pending.has(range)) return;
+    pending.add(range);
+    if (draining) return;
+    draining = true;
+    void queued(drain);
+  }
+
+  return {
+    want,
+
+    refresh: (range) => (disabled ? Promise.resolve({ off: true }) : queued(() => refreshNow(range))),
+
+    async ready(range) {
+      if (disabled) return 'off';
+      want(range);
+      if (!covers(view, range)) {
+        await tail;
+        // Another process may have built them.
+        if (!covers(view, range) && !closed) await look().catch(ignore);
+      }
+      return covers(view, range) ? 'ready' : 'missing';
+    },
+
+    state(range) {
+      if (disabled) return 'off';
+      if (covers(view, range)) return 'ready';
+      return pending.has(range) ? 'building' : 'missing';
+    },
+
+    lastReport: () => report,
+
+    warm() {
+      if (warmed === undefined) {
+        // Not behind the jobs: a call that waits for this must never wait for a download.
+        warmed = closed ? Promise.resolve() : look().catch(ignore);
+        if (background && !silent()) tick();
+      }
+      return warmed;
+    },
+
+    async close() {
+      closed = true;
+      cancelRecheck?.();
+      abort.abort();
+      await tail;
+    },
+  };
+}

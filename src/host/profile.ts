@@ -30,6 +30,8 @@ export interface ProfileDeps {
   /** The Atlas version a confirmation records. */
   readonly version: string;
   resolveRepo(selection: Selection): Promise<Resolved | null>;
+  /** A profile was confirmed: what follows from it starts here. The reply does not wait for it. */
+  onConfirmed?(repo: Resolved): void;
 }
 
 const text = z.string().min(1);
@@ -98,5 +100,7 @@ export async function handleProfile(kind: ProfileKind, request: Request, context
     clock: deps.clock,
     version: deps.version,
   });
-  return written.ok ? okEnvelope(PROFILE_CONFIRM_SCHEMA, { path: written.path }) : refused(written);
+  if (!written.ok) return refused(written);
+  deps.onConfirmed?.(repo);
+  return okEnvelope(PROFILE_CONFIRM_SCHEMA, { path: written.path });
 }

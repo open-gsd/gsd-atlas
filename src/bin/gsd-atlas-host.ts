@@ -55,6 +55,8 @@ export interface ResidentHostOptions {
   readonly onStopped: () => void;
   /** TEST HOOK. What says when the host is idle or unreachable. Default `watchHostLifetime`. */
   readonly watchLifetime?: typeof watchHostLifetime;
+  /** What Node's API data is downloaded through. `serve` passes the process's `fetch`; absent, nothing is. */
+  readonly fetch?: typeof fetch;
 }
 
 export type ResidentHost =
@@ -92,6 +94,8 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     allowBuild: false,
     npmRootsPerRepo: true,
     resident: true,
+    background: true,
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     hookPort: () => hookPortState,
     hookRefusals: () => hookRefusals,
     hostStart: started,
@@ -192,6 +196,9 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     // The socket serves every other surface; a port that can not be opened costs the hooks alone.
     options.stderr.write(`gsd-atlas-host: warning hook_route_failed: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  // Both ways in are open. What the first call would wait for is loaded now, and Node's data is rechecked; a call that
+  // comes meanwhile waits a bounded time for the load and never for a download.
+  void composed.host.warm();
   // `stop` is what a signal does.
   return { role: 'serving', stop: () => exitHost('signal') };
 }
@@ -203,6 +210,7 @@ async function serve(): Promise<void> {
     cwd: process.cwd(),
     stderr: process.stderr,
     onStopped: () => process.exit(0),
+    fetch: globalThis.fetch,
   });
   if (host.role === 'unreachable') {
     process.stderr.write(`gsd-atlas-host: error host_unreachable: ${host.reason}\n`);

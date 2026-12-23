@@ -25,6 +25,7 @@ import { composeGuide } from '../src/host/guide.ts';
 import { loadUserConfig } from '../src/host/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import { pinTestHookPort } from './test-helpers/hook-port.ts';
+import { blockTestDownloads } from './test-helpers/no-downloads.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -78,6 +79,7 @@ async function makeWorld(t: TestContext): Promise<World> {
     GSD_ATLAS_USER_DIR: path.join(tmp.path, 'user'),
   };
   pinTestHookPort(env);
+  blockTestDownloads(path.join(tmp.path, 'user'));
   const paths = residentHostPaths(env, env['HOME'] as string);
 
   t.after(async () => {
