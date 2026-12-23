@@ -37,6 +37,7 @@ import type {
   SourceTree,
   SourceTreeIdentity,
   SourceTreeWorld,
+  StagedListing,
   TreeEntry,
   WorktreeInfo,
 } from './types.ts';
@@ -84,7 +85,11 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
   });
   const rootCommit = hasCommits ? (commitIds[0] ?? null) : null;
   const allBlobs = new Set(history.flatMap((files) => Object.values(files).map((content) => blobId(content))));
-  const committedBlobs = new Set([...committedPaths.map((rel) => blobId(committed[rel] ?? '')), ...allBlobs]);
+  const staged = world.staged ?? {};
+  const stagedContents = Object.values(staged).filter((content) => content !== null);
+  const committedBlobs = new Set([...committedPaths.map((rel) => blobId(committed[rel] ?? '')), ...allBlobs, ...stagedContents.map(blobId)]);
+  /** Every blob the object database would hold, by id: each commit's files and what is staged. */
+  const contentOf = new Map([...history.flatMap((files) => Object.values(files)), ...stagedContents].map((content) => [blobId(content), content]));
   /** The index in `history` that `rev` names (`HEAD`, `HEAD~N` or a full commit id), or null. */
   const commitIndex = (rev: string): number | null => {
     if (!hasCommits) return null;
@@ -376,6 +381,48 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
           diagnostics.push(diagnostic(SOURCE_TREE_CODES.sourceTooLarge, 'info', `the blob is ${String(bytes.length)} bytes, over the ${String(cap)}-byte cap`, rel));
         } else {
           blobs.set(rel, bytes);
+        }
+      }
+      return { blobs, diagnostics };
+    },
+
+    listStaged(): Promise<StagedListing> {
+      // The index is the last commit with `staged` on top; a fake has no unresolved merge and no second index.
+      const index = new Map(Object.entries(history[history.length - 1] ?? {}));
+      for (const [rel, content] of Object.entries(staged)) {
+        if (content === null) index.delete(rel);
+        else index.set(rel, content);
+      }
+      const entries: Array<[string, string]> = [];
+      const diagnostics: Diagnostic[] = [];
+      for (const rel of [...index.keys()].sort(compareCodeUnits)) {
+        const mode = modes[rel];
+        if (mode === 'symlink') {
+          diagnostics.push(diagnostic(SOURCE_TREE_CODES.symlinkSkipped, 'info', 'a symbolic link is never followed', rel));
+        } else if (mode === 'gitlink') {
+          diagnostics.push(diagnostic(SOURCE_TREE_CODES.gitlinkSkipped, 'info', 'a submodule entry is not read as a file', rel));
+        } else {
+          entries.push([rel, blobId(index.get(rel) ?? '')]);
+        }
+      }
+      return Promise.resolve({ entries: new Map(entries), conflicted: [], diagnostics });
+    },
+
+    async readBlobs(ids: readonly string[], options?: { readonly maxBlobBytes?: number }): Promise<ReadManyResult> {
+      for (const id of ids) {
+        if (!isObjectId(id)) throw new SourceTreeError('invalid_argument', 'a blob id must be 40 or 64 lowercase hex characters');
+      }
+      const cap = options?.maxBlobBytes ?? DEFAULT_READ_TEXT_BYTES;
+      const blobs = new Map<string, Uint8Array | null>();
+      const diagnostics: Diagnostic[] = [];
+      for (const id of new Set(ids)) {
+        const content = contentOf.get(id);
+        const bytes = content === undefined ? null : encoder.encode(content);
+        if (bytes !== null && bytes.length > cap) {
+          blobs.set(id, null);
+          diagnostics.push(diagnostic(SOURCE_TREE_CODES.sourceTooLarge, 'info', `the blob is ${String(bytes.length)} bytes, over the ${String(cap)}-byte cap`, id));
+        } else {
+          blobs.set(id, bytes);
         }
       }
       return { blobs, diagnostics };

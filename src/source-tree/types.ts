@@ -179,11 +179,24 @@ export interface ListTreeResult {
   readonly diagnostics: Diagnostic[];
 }
 
-/** What {@link SourceTree.readMany} found. */
+/** What {@link SourceTree.readMany} and {@link SourceTree.readBlobs} found. */
 export interface ReadManyResult {
-  /** Every requested path (once) to its bytes, or null when the commit has no such blob or it could not be used. */
+  /** Every requested path or blob id (once) to its bytes, or null when there is no such blob or it could not be used. */
   readonly blobs: ReadonlyMap<string, Uint8Array | null>;
   /** `source_too_large` for a blob over the cap and `unhashable_path` for a name that cannot ride the batch. */
+  readonly diagnostics: Diagnostic[];
+}
+
+/** What {@link SourceTree.listStaged} found in the index. */
+export interface StagedListing {
+  /**
+   * Repo-relative POSIX path, verbatim, to the blob id the index holds for it, sorted by path in code-unit order. A file
+   * only marked with `git add -N` (intent to add) is listed with the id of the empty blob.
+   */
+  readonly entries: ReadonlyMap<string, string>;
+  /** The paths an unresolved merge left in the index, sorted; they have no one staged content and are not in `entries`. */
+  readonly conflicted: readonly string[];
+  /** `symlink_skipped` for a link and `gitlink_skipped` for a submodule, sorted by path; neither is in `entries`. */
   readonly diagnostics: Diagnostic[];
 }
 
@@ -307,6 +320,22 @@ export interface SourceTree {
    * An unknown commit throws `commit_not_found`.
    */
   readMany(commit: string, paths: readonly string[], options?: { readonly maxBlobBytes?: number }): Promise<ReadManyResult>;
+  /**
+   * What is staged in `worktree`, from one `git ls-files -s -z --cached` run: the index only, never the working tree.
+   * `options.indexFile` names another index to list, as git does for a pre-commit hook in `GIT_INDEX_FILE` (a temporary
+   * one for `git commit -a` and `git commit <path>`); a relative one is taken from the worktree. It must be a file in
+   * the worktree's own git directory, links followed, and have no `..` segment, or the call throws `invalid_argument`
+   * before git starts. `worktree` must then be the root of the worktree. A name that is not valid UTF-8 comes back with
+   * U+FFFD, as in a snapshot.
+   */
+  listStaged(worktree: string, options?: { readonly indexFile?: string }): Promise<StagedListing>;
+  /**
+   * The bytes of blobs by id, keyed by the id, read as {@link SourceTree.readMany} reads them: sizes first, then only
+   * the blobs at or under `options.maxBlobBytes` (default 2 MiB). An id that names no blob is null; a blob over the cap
+   * is null with `source_too_large` and the id as subject. No git at all for an empty list. An id that is not 40 or 64
+   * lowercase hex characters throws `invalid_argument` before git starts.
+   */
+  readBlobs(blobs: readonly string[], options?: { readonly maxBlobBytes?: number }): Promise<ReadManyResult>;
 }
 
 /**

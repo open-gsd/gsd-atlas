@@ -24,6 +24,7 @@ export type {
   SourceTree,
   SourceTreeIdentity,
   SourceTreeWorld,
+  StagedListing,
   TreeEntry,
   WorktreeInfo,
 } from './types.ts';

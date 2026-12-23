@@ -85,6 +85,8 @@ function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
     resolveCommit: (rev) => tree.resolveCommit(rev),
     listTree: (commit) => tree.listTree(commit),
     readMany: (commit, paths, options) => tree.readMany(commit, paths, options),
+    listStaged: (worktree, options) => tree.listStaged(worktree, options),
+    readBlobs: (blobs, options) => tree.readBlobs(blobs, options),
   });
 }
 
