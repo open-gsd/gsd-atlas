@@ -258,6 +258,32 @@ test('ci.yml: only the grammar job caches the tree-sitter toolchain and fetches 
   }
 });
 
+// GUIDE-16: the hook round trip is measured and reported, not used as a gate (PRD 13: no new gate until the team agrees
+// what it tests). The step may fail without failing the job, and it takes no argument that could judge a number.
+const ROUND_TRIP = 'scripts/hook-roundtrip.ts';
+
+test('the hook round trip step is a report, never a gate', () => {
+  const test_ = jobs(readLines('ci.yml')).get('test') ?? [];
+  const runs = runBlocks(test_).filter(({ text }) => text.includes(ROUND_TRIP));
+  assert.equal(runs.length, 1, 'the test job runs the round trip report once');
+  const [report] = runs as [{ text: string; i: number }];
+  assert.match(report.text, /^node scripts\/hook-roundtrip\.ts(?: --samples \d+)?$/, 'no argument but a sample count');
+  const step = textOf(stepAround(test_, report.i));
+  assert.match(step, /^\s*continue-on-error:\s*true\s*$/m, 'the step may fail without failing the job');
+  assert.ok(
+    runBlocks(test_).some(({ text, i }) => text === 'npm test' && i < report.i),
+    'it runs after npm test',
+  );
+  // Nowhere else: not in another job or workflow, where nothing would make it optional.
+  for (const file of files) {
+    const mentions = codeLines(readLines(file)).filter(({ text }) => text.includes('hook-roundtrip'));
+    assert.equal(mentions.length, file === 'ci.yml' ? 1 : 0, `${file} mentions the round trip`);
+  }
+  // And it is the only step any workflow makes optional.
+  const optional = files.flatMap((file) => codeLines(readLines(file)).filter(({ text }) => /continue-on-error:/.test(text)));
+  assert.equal(optional.length, 1, 'one optional step');
+});
+
 test('ci.yml: uses no secrets', () => {
   assert.doesNotMatch(readLines('ci.yml').join('\n'), /secrets\./);
 });
