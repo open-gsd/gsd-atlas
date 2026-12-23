@@ -190,6 +190,9 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
   };
 }
 
+/** The facts for a range, as `factsFrom` reads them. */
+export const keptFacts = () => factsFrom;
+
 /** The project's `engines.node` range as the profile read it. */
 function enginesOf(reading: ProfileReading): string | null {
   if (reading.status === 'unconfirmed') return null;
