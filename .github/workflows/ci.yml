@@ -78,6 +78,12 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run grammar:budget
+      # How long a Claude Code hook waits for Atlas (GUIDE-16). A report, never a gate: the numbers are printed and
+      # compared with nothing, and the step may fail. Its own timeout only ends a run that hangs.
+      - name: Hook round trip (report only)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: node scripts/hook-roundtrip.ts
 
   # The only job that fetches the wasi-sdk toolchain: rebuild grammars on every OS and compare hashes (D-07).
   grammar:
