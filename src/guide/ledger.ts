@@ -1,7 +1,7 @@
 /**
  * The session ledger (ADR 31 decision 9, Proposed): the verdict given for each event, kept on disk so a replayed event
- * is answered the same way after a restart; what a session was already redirected for; and the "consulted" marks of
- * `ask`, kept in memory only (decision 2).
+ * is answered the same way after a restart; what a session was redirected for, what it left open and what it was told;
+ * and the "consulted" marks of `ask`, kept in memory only (decision 2). It holds names, hashes and counts, never source.
  *
  * One file serves every repository of a user and an MCP or CLI caller picks its own event ids, so an id counts only
  * within its repository, session, agent and event kind (`EventKey`). Counts leave the agent out, so work handed to a
@@ -13,6 +13,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { z } from 'zod';
+
 import type { Clock } from '../facts/index.ts';
 import { openDatabase } from '../sqlite/index.ts';
 import type { Db } from '../sqlite/index.ts';
@@ -23,6 +25,9 @@ const SCHEMA_VERSION = 3;
 
 /** The approved sqlite.busyTimeoutMs: how long a write waits while another process holds the file. */
 const BUSY_TIMEOUT_MS = 5000;
+
+/** A command whose after-event never comes leaves its snapshot behind, so a session keeps only its newest. */
+const SNAPSHOTS_PER_SESSION = 32;
 
 /**
  * What makes two events the same one. The surface is not part of it: an event of one session gets one verdict whichever
@@ -53,6 +58,32 @@ export interface Repeats {
   readonly rule: number;
 }
 
+// The schemas name every field that is stored: anything else on a value is left out of the file.
+const snapshotSchema = z.record(
+  z.string(),
+  z.object({
+    hash: z.string().nullable(),
+    breaks: z.array(z.object({ rule: z.string(), key: z.string(), count: z.number() })).nullable(),
+  }),
+);
+const openBreaksSchema = z.array(z.object({ rule: z.string(), target: z.string(), key: z.string() }));
+
+/**
+ * The files as they were just before a command, by path from the worktree root. `hash` is of the content, null for a
+ * deleted file. `breaks` is null for a file that matched the last commit, so what it had is read from the commit; a
+ * changed file lists what it had, which may be nothing.
+ */
+export type Snapshot = z.infer<typeof snapshotSchema>;
+
+/** A break a session has not corrected yet: the rule, the file and the API or other thing that breaks it. */
+export type OpenBreak = z.infer<typeof openBreaksSchema>[number];
+
+/** A file as a session last left it or was last told about it; `hash` is null when the file was gone. */
+export interface SessionFile {
+  readonly path: string;
+  readonly hash: string | null;
+}
+
 export interface Ledger {
   get(key: EventKey): Verdict | undefined;
   /** `settle` for a verdict that redirects nothing. */
@@ -63,6 +94,28 @@ export interface Ledger {
    */
   settle(key: EventKey, verdict: Verdict, redirected: readonly Redirected[]): void;
   repeats(repository: string, sessionId: string, rule: string, target: string): Repeats;
+  /** Replaces the command's snapshot. A session over `SNAPSHOTS_PER_SESSION` loses its oldest. */
+  putSnapshot(repository: string, sessionId: string, commandId: string, snapshot: Snapshot): void;
+  /** The command's snapshot, removed as it is read; undefined when there is none that can be read. */
+  takeSnapshot(repository: string, sessionId: string, commandId: string): Snapshot | undefined;
+  openBreaks(repository: string, sessionId: string): readonly OpenBreak[];
+  /** Replaces the whole list; an empty one removes it. */
+  setOpenBreaks(repository: string, sessionId: string, breaks: readonly OpenBreak[]): void;
+  /** Whether the session was already held at Stop for its open breaks. */
+  heldAtStop(repository: string, sessionId: string): boolean;
+  markHeldAtStop(repository: string, sessionId: string): void;
+  clearHeldAtStop(repository: string, sessionId: string): void;
+  /** Adds or replaces these files; the session's other files stay as they are. */
+  noteFiles(repository: string, sessionId: string, files: readonly SessionFile[]): void;
+  /** Path to content hash, as last noted. */
+  knownFiles(repository: string, sessionId: string): ReadonlyMap<string, string | null>;
+  /** Whether a one-time notice was already given in the repository. */
+  noticeGiven(repository: string, notice: string): boolean;
+  markNotice(repository: string, notice: string): void;
+  /** Notes that an event came through a surface, now. */
+  markSurface(surface: string): void;
+  /** Each surface ever noted, with the last time it was. The file keeps the first time too. */
+  surfaces(): ReadonlyMap<string, number>;
   markConsulted(sessionId: string, intent: Intent): void;
   /** The intents a session has asked, in the order it first asked each. */
   consulted(sessionId: string): readonly Intent[];
@@ -71,7 +124,7 @@ export interface Ledger {
 
 export interface LedgerOptions {
   readonly file: string;
-  /** Not read yet: verdicts are ordered by `recorded_seq`, not by time. */
+  /** Times the surfaces. Verdicts and snapshots are ordered by a sequence number, not by time. */
   readonly clock: Clock;
 }
 
@@ -141,6 +194,16 @@ const columnsOf = ({ repository, sessionId, agentId, kind, id }: EventKey): read
   id,
 ];
 
+/** A stored value of another shape, or text that is not JSON, counts as absent: nothing is held on what cannot be read. */
+function parseStored<T>(schema: z.ZodType<T>, text: unknown): T | undefined {
+  if (typeof text !== 'string') return undefined;
+  try {
+    return schema.safeParse(JSON.parse(text)).data;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function openLedger(options: LedgerOptions): Promise<Ledger> {
   fs.mkdirSync(path.dirname(options.file), { recursive: true, mode: 0o700 });
   const db = await openDatabase(options.file, { timeoutMs: BUSY_TIMEOUT_MS });
@@ -163,6 +226,38 @@ export async function openLedger(options: LedgerOptions): Promise<Ledger> {
   const tally = db.prepare(
     `SELECT COALESCE(SUM(CASE WHEN target = ? THEN times END), 0) AS target, COALESCE(SUM(times), 0) AS rule
       FROM redirects WHERE repository = ? AND session_id = ? AND rule = ?`,
+  );
+  const keepSnapshot = db.prepare(
+    `INSERT INTO snapshots (repository, session_id, command_id, snapshot, stored_seq)
+      VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(stored_seq), 0) + 1 FROM snapshots WHERE repository = ? AND session_id = ?))
+      ON CONFLICT (repository, session_id, command_id) DO UPDATE SET snapshot = excluded.snapshot, stored_seq = excluded.stored_seq`,
+  );
+  const trimSnapshots = db.prepare(
+    `DELETE FROM snapshots WHERE repository = ? AND session_id = ? AND command_id NOT IN
+      (SELECT command_id FROM snapshots WHERE repository = ? AND session_id = ? ORDER BY stored_seq DESC LIMIT ?)`,
+  );
+  const readSnapshot = db.prepare('SELECT snapshot FROM snapshots WHERE repository = ? AND session_id = ? AND command_id = ?');
+  const dropSnapshot = db.prepare('DELETE FROM snapshots WHERE repository = ? AND session_id = ? AND command_id = ?');
+  const readBreaks = db.prepare('SELECT breaks FROM open_breaks WHERE repository = ? AND session_id = ?');
+  const writeBreaks = db.prepare(
+    `INSERT INTO open_breaks (repository, session_id, breaks) VALUES (?, ?, ?)
+      ON CONFLICT (repository, session_id) DO UPDATE SET breaks = excluded.breaks`,
+  );
+  const dropBreaks = db.prepare('DELETE FROM open_breaks WHERE repository = ? AND session_id = ?');
+  const readHold = db.prepare('SELECT 1 AS held FROM stop_holds WHERE repository = ? AND session_id = ?');
+  const writeHold = db.prepare('INSERT INTO stop_holds (repository, session_id) VALUES (?, ?) ON CONFLICT DO NOTHING');
+  const dropHold = db.prepare('DELETE FROM stop_holds WHERE repository = ? AND session_id = ?');
+  const readFiles = db.prepare('SELECT path, hash FROM session_files WHERE repository = ? AND session_id = ?');
+  const writeFile = db.prepare(
+    `INSERT INTO session_files (repository, session_id, path, hash) VALUES (?, ?, ?, ?)
+      ON CONFLICT (repository, session_id, path) DO UPDATE SET hash = excluded.hash`,
+  );
+  const readNotice = db.prepare('SELECT 1 AS given FROM notices WHERE repository = ? AND notice = ?');
+  const writeNotice = db.prepare('INSERT INTO notices (repository, notice) VALUES (?, ?) ON CONFLICT DO NOTHING');
+  const readSurfaces = db.prepare('SELECT surface, last_seen FROM surfaces');
+  const writeSurface = db.prepare(
+    `INSERT INTO surfaces (surface, first_seen, last_seen) VALUES (?, ?, ?)
+      ON CONFLICT (surface) DO UPDATE SET last_seen = excluded.last_seen`,
   );
   const marks = new Map<string, Set<Intent>>();
 
@@ -187,6 +282,53 @@ export async function openLedger(options: LedgerOptions): Promise<Ledger> {
       const row = tally.get(target, repository, sessionId, rule);
       return { target: Number(row?.target ?? 0), rule: Number(row?.rule ?? 0) };
     },
+    putSnapshot(repository, sessionId, commandId, snapshot) {
+      const text = JSON.stringify(snapshotSchema.parse(snapshot));
+      db.transaction(() => {
+        keepSnapshot.run(repository, sessionId, commandId, text, repository, sessionId);
+        trimSnapshots.run(repository, sessionId, repository, sessionId, SNAPSHOTS_PER_SESSION);
+      });
+    },
+    takeSnapshot(repository, sessionId, commandId) {
+      return db.transaction(() => {
+        const text = readSnapshot.get(repository, sessionId, commandId)?.snapshot;
+        dropSnapshot.run(repository, sessionId, commandId);
+        return parseStored(snapshotSchema, text);
+      });
+    },
+    openBreaks: (repository, sessionId) => parseStored(openBreaksSchema, readBreaks.get(repository, sessionId)?.breaks) ?? [],
+    setOpenBreaks(repository, sessionId, breaks) {
+      if (breaks.length === 0) dropBreaks.run(repository, sessionId);
+      else writeBreaks.run(repository, sessionId, JSON.stringify(openBreaksSchema.parse(breaks)));
+    },
+    heldAtStop: (repository, sessionId) => readHold.get(repository, sessionId) !== undefined,
+    markHeldAtStop(repository, sessionId) {
+      writeHold.run(repository, sessionId);
+    },
+    clearHeldAtStop(repository, sessionId) {
+      dropHold.run(repository, sessionId);
+    },
+    noteFiles(repository, sessionId, files) {
+      db.transaction(() => {
+        for (const file of files) writeFile.run(repository, sessionId, file.path, file.hash);
+      });
+    },
+    knownFiles(repository, sessionId) {
+      const known = new Map<string, string | null>();
+      for (const { path: file, hash } of readFiles.all(repository, sessionId)) {
+        if (typeof file === 'string' && (hash === null || typeof hash === 'string')) known.set(file, hash);
+      }
+      return known;
+    },
+    noticeGiven: (repository, notice) => readNotice.get(repository, notice) !== undefined,
+    markNotice(repository, notice) {
+      writeNotice.run(repository, notice);
+    },
+    markSurface(surface) {
+      const now = options.clock.now();
+      writeSurface.run(surface, now, now);
+    },
+    surfaces: () => new Map(readSurfaces.all().map((row) => [String(row.surface), Number(row.last_seen)])),
     markConsulted(sessionId, intent) {
       const intents = marks.get(sessionId) ?? new Set<Intent>();
       marks.set(sessionId, intents.add(intent));
