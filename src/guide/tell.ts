@@ -1,13 +1,14 @@
 /**
  * `tell`: something happened, so what now? (ADR 31 decisions 1, 3, 4, 6 and 13, Proposed). An edit or a write that breaks
  * a rule under a confirmed profile is redirected to the approved way, and escalated once it has been redirected too often;
- * every other verdict is `proceed`, with what was not checked in `degraded`.
+ * every other verdict is `proceed`, with the advice, the rules that could not be checked and `degraded` saying what it
+ * does not enforce. Whether a change is blocked depends on the change alone, not on what was asked before.
  */
 import type { z } from 'zod';
 
 import { diagnostic, failEnvelope, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Envelope } from '../facts/index.ts';
-import { blockVerdict } from './blocks.ts';
+import { blockVerdict, judgementContext, report } from './blocks.ts';
 import { renderSessionContext } from './context.ts';
 import type { GuideDeps, Judged, JudgedBreak } from './guide.ts';
 import { eventKey } from './ledger.ts';
@@ -84,16 +85,18 @@ function decide(deps: GuideDeps, event: TellEvent, key: EventKey, stale: boolean
     }
   }
   const passed = (verdict: Verdict): Decision => ({ verdict, redirected: [] });
+  // While Atlas is advising only, what would have been a break is advice.
+  const found = rules !== undefined && advising_only ? { ...rules, advice: [...rules.breaks, ...rules.advice] } : rules;
   const degraded: DegradedCode[] = [];
-  if (rules === undefined || rules.checked.length === 0) degraded.push('no_rules');
+  if (found === undefined || (found.checked.length === 0 && found.unchecked.length === 0)) degraded.push('no_rules');
   if (stale) degraded.push('stale');
   if (NOT_BUILT.has(event.kind)) degraded.push('not_built');
   if (status === 'unconfirmed') degraded.push('profile_unconfirmed');
-  const told = {
-    ...(degraded.length === 0 ? {} : { degraded }),
-    ...(rules === undefined ? {} : { checked: rules.checked.length }),
-  };
-  if (!WITH_CONTEXT.has(event.kind)) return passed({ kind: 'proceed', ...told, profile });
+  const told = { ...(degraded.length === 0 ? {} : { degraded }), ...(found === undefined ? {} : report(found)) };
+  if (!WITH_CONTEXT.has(event.kind)) {
+    const about = found === undefined ? undefined : judgementContext(found);
+    return passed({ kind: 'proceed', ...(about === undefined ? {} : { context: about }), ...told, profile });
+  }
   // There are no findings or checklists yet.
   const context = renderSessionContext({
     profile,

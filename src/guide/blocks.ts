@@ -1,7 +1,8 @@
 /**
- * Redirect and escalate, built from the breaks of one change (ADR 31 decisions 3 and 6, Proposed). One verdict holds
- * every break. A break that was redirected `ESCALATE_AFTER` times before makes it an escalation: still a block, now for
- * a person or the planner. Nothing here reads or writes: the caller says how often each break was redirected.
+ * What a verdict says about a judgement (ADR 31 decisions 3, 4 and 6, Proposed). One verdict holds every break. A break
+ * that was redirected `ESCALATE_AFTER` times before makes it an escalation: still a block, now for a person or the
+ * planner. Advice and the rules that could not be checked are listed, never enforced. Nothing here reads or writes: the
+ * caller says how often each break was redirected.
  */
 import type { Judged, JudgedBreak } from './guide.ts';
 import type { ProfileStatus, Verdict, VerdictBreak } from './verdict.ts';
@@ -10,6 +11,10 @@ import type { ProfileStatus, Verdict, VerdictBreak } from './verdict.ts';
 export const ESCALATE_AFTER = 2;
 /** The most breaks one verdict holds; `omitted` counts the others. */
 export const VERDICT_MAX_BREAKS = 50;
+/** The most items of advice one verdict holds; the context counts the others. */
+export const ADVICE_MAX = 5;
+/** The most characters of one value of a judgement in a context line. */
+const VALUE_MAX_CHARS = 300;
 export const ESCALATION_INSTRUCTION =
   'Stop this change. Carry on with other work if you can. Report to the person or the planner: the rule, what was tried ' +
   'and the exact command that would allow this change.';
@@ -36,12 +41,41 @@ function verdictBreak({ rule, approved_way, facts, target, key }: JudgedBreak): 
 }
 
 /** What a verdict of every kind says besides its breaks. Only the number of the decided rules is told. */
-function report({ advice, unchecked, checked }: Pick<Judged, 'advice' | 'unchecked' | 'checked'>) {
+export function report({ advice, unchecked, checked }: Pick<Judged, 'advice' | 'unchecked' | 'checked'>) {
   return {
-    ...(advice.length === 0 ? {} : { advice: advice.map(verdictBreak) }),
+    ...(advice.length === 0 ? {} : { advice: advice.slice(0, ADVICE_MAX).map(verdictBreak) }),
     ...(unchecked.length === 0 ? {} : { unchecked: [...unchecked] }),
     checked: checked.length,
   };
+}
+
+/** A file's name or a rule's text may hold a line break, so no value can pose as a line of Atlas's own. */
+const oneLine = (value: string): string =>
+  [...value.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ')].slice(0, VALUE_MAX_CHARS).join('');
+
+function advised({ rule, approved_way, target, key }: JudgedBreak): string {
+  const what = key === undefined ? '' : ` for ${oneLine(key)}`;
+  const where = target === undefined ? '' : ` in ${oneLine(target)}`;
+  return `Advised, not enforced: ${oneLine(rule.id)}${what}${where}: ${oneLine(approved_way.text)}`;
+}
+
+function notChecked({ rule_id, reason }: Judged['unchecked'][number]): string {
+  if (reason !== 'full_lane_only') return `Not checked: ${oneLine(rule_id)} (${reason}).`;
+  return `Not judged by the edit hook: ${oneLine(rule_id)}. An ask with the intent check, the check at commit and CI judge this rule.`;
+}
+
+/**
+ * What a change that goes ahead is told: one line for each item of advice and for each rule that could not be checked.
+ * The judge lists a rule as unchecked only for a change it could have applied to. Undefined: there is nothing to say.
+ */
+export function judgementContext({ advice, unchecked }: Pick<Judged, 'advice' | 'unchecked'>): string | undefined {
+  const left = advice.length - ADVICE_MAX;
+  const lines = [
+    ...advice.slice(0, ADVICE_MAX).map(advised),
+    ...(left > 0 ? [`Advised, not enforced: ${String(left)} more, not listed here.`] : []),
+    ...unchecked.map(notChecked),
+  ];
+  return lines.length === 0 ? undefined : lines.join('\n');
 }
 
 /** The verdict for the breaks of one change, the repeated ones first. Undefined: there is no break. */
