@@ -52,7 +52,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. With the host stopped, edits proceed (fail open) and the next SessionStart context and `gsd-atlas status` show the outage; the hook adapter passes its malformed-output, timeout and Atlas-down fixtures; before confirmation every verdict, the SessionStart context and `status` say the profile is unconfirmed and Atlas is advising only, and with no facts every verdict is `proceed` with the reason in `degraded`.
   5. CI and the required checks no longer run the retired registered evaluation or fetch a corpus; one CLI command installs Atlas for each detected agent host at user scope, never into repository configuration: the MCP server, hooks and the rewritten ask-then-follow skills (process only, no facts or rules in skill text) for Claude Code, the MCP server and those skills for Codex, and the MCP server for Claude in Xcode when a person asks for it by name; each alpha part this phase touches has its PRD section 11 verdict recorded with evidence.
 **Research needed at plan time:** MEDIUM. Hook adapter behaviour per host (fail-open, malformed output, timeout, parallel Stop hooks); the stdio MCP shim forwarding to the resident host; the hot-path cost on a resident Node process; where Atlas's runtime hook ships (its own plugin or user settings rather than gsd-core's hook projection). Open questions for the team, not decided here: whether the alpha's seven `code_*` MCP tools stay as aliases or map onto intents (SUMMARY open question 8), and whether the retired gate scripts are deleted or archived (open question 2).
-**Plans:** 28/29 plans executed; 29 plans in 14 waves
+**Plans:** 29/29 plans executed; 29 plans in 14 waves
 
 Plans:
 **Wave 1**
@@ -110,7 +110,7 @@ Plans:
 - [x] 04-29-PLAN.md — A held connection never delays a drain, a signal or an older build; ADR 16 amendment (wave 13)
 
 **Wave 14** *(blocked on Wave 13 completion)*
-- [ ] 04-28-PLAN.md — Only a differing profile value makes a confirmed profile changed, then the full local check (wave 14)
+- [x] 04-28-PLAN.md — Only a differing profile value makes a confirmed profile changed, then the full local check (wave 14)
 
 ### Phase 5: Rulebook and Node/TypeScript SDK Facts: First Block and Redirect
 
@@ -247,7 +247,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 4. Resident Guide, Hook Path and Environment Profile | 28/29 | In Progress | - |
+| 4. Resident Guide, Hook Path and Environment Profile | 29/29 | In Progress | - |
 | 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 0/TBD | Not started | - |
 | 6. Code Map, codegraph Adapter and Code History | 0/TBD | Not started | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
