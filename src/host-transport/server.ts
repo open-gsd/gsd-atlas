@@ -235,7 +235,8 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
     }
     // A drain may have started while the handler ran; this connection is not reused.
     if (closed !== undefined) response.setHeader('connection', 'close');
-    sent = true;
+    // Node 24 drops what is written to a connection that is closing, then calls the response finished and holds no error.
+    sent = connection.writable;
     send(response, 200, envelope);
   }
 

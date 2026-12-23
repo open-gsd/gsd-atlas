@@ -46,11 +46,18 @@ export type HookRoute =
 const ROUTE = /^([a-z0-9-]+)\/([a-z0-9-]+)$/;
 
 /**
+ * The answers written to a connection that was already closing. Node 24 drops such an answer, then calls the response
+ * finished and holds no error.
+ */
+const dropped = new WeakSet<http.ServerResponse>();
+
+/**
  * No connection is kept open after an answer. When the host has been blocked for longer than Node's keep-alive timeout,
  * that timer closes a left-open connection before the call waiting on it is read, so the call is never seen and never
  * recorded as unanswered. On loopback, a new connection for each call costs next to nothing.
  */
 function send(response: http.ServerResponse, status: number, body = ''): void {
+  if (response.socket?.writable !== true) dropped.add(response);
   const headers: http.OutgoingHttpHeaders = { 'content-length': Buffer.byteLength(body), connection: 'close' };
   if (body !== '') headers['content-type'] = 'application/json';
   response.writeHead(status, headers);
@@ -162,7 +169,7 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
           // A closing route ends connections itself, so what ends then says nothing about the caller.
           // `writableFinished` alone is not enough: Node 24 sets it also when the write failed because the caller had
           // gone. The connection then holds the error.
-          const unsent = !response.writableFinished || connection.errored !== null;
+          const unsent = !response.writableFinished || connection.errored !== null || dropped.has(response);
           if (accepted && closed === undefined && unsent) options.onUnanswered?.();
         }),
       );
