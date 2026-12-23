@@ -19,7 +19,7 @@ import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { eventKey } from '../guide/index.ts';
 import type { GuideDeps, TellEvent } from '../guide/index.ts';
 import { resolveModules } from '../lang/index.ts';
-import { BUILTIN_FAMILIES, createUseAnalyser, isCodeFile, judge, linesIn } from '../rulebook/index.ts';
+import { BUILTIN_FAMILIES, createUseAnalyser, effectiveRange, isCodeFile, judge, linesIn } from '../rulebook/index.ts';
 import type { ApiFacts, FactsPort, FileChange, Finding, ProfileReading, UseAnalyser } from '../rulebook/index.ts';
 import { stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
@@ -190,14 +190,41 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
   };
 }
 
-/** The facts for a range, as `factsFrom` reads them. */
-export const keptFacts = () => factsFrom;
+/** How many ranges have their facts kept: one host serves several repositories and worktrees. */
+const KEPT_RANGES = 32;
 
-/** The project's `engines.node` range as the profile read it. */
+/** What changes when the Node data in the catalog does. */
+const stampOf = (catalog: NodeCatalog): string =>
+  JSON.stringify([...catalog.sdks('node'), ...catalog.sdks('node-releases')].map((sdk) => [sdk.id, sdk.contentSha256, sdk.readAt]));
+
+/** The facts for each range, kept until the catalog changes, so that one name is read from the database once. */
+export function keptFacts(): (catalog: NodeCatalog, engines: string | null) => FactsPort {
+  const ranges = new Map<string | null, FactsPort>();
+  let held: { readonly catalog: NodeCatalog; readonly stamp: string } | undefined;
+  return (catalog, engines) => {
+    const stamp = stampOf(catalog);
+    if (held?.catalog !== catalog || held.stamp !== stamp) {
+      ranges.clear();
+      held = { catalog, stamp };
+    }
+    let facts = ranges.get(engines);
+    if (facts === undefined) {
+      if (ranges.size >= KEPT_RANGES) ranges.clear();
+      facts = factsFrom(catalog, engines);
+      ranges.set(engines, facts);
+    }
+    return facts;
+  };
+}
+
+/**
+ * The range of Node versions the confirmed profile promises: the declared `engines.node`, at or above the floor. Without a
+ * confirmed profile there is none.
+ */
 function enginesOf(reading: ProfileReading): string | null {
   if (reading.status === 'unconfirmed') return null;
-  const range = reading.profile.evidence.find((each) => each.field === 'node_floor' && each.key === 'engines.node')?.raw;
-  return typeof range === 'string' ? range : null;
+  const raw = reading.profile.evidence.find((each) => each.field === 'node_floor' && each.key === 'engines.node')?.raw;
+  return effectiveRange({ declared: typeof raw === 'string' ? raw : null, floor: reading.profile['deployment-targets'].node });
 }
 
 /**
@@ -357,10 +384,12 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     return analyser;
   }
 
+  const factsFor = keptFacts();
+
   /** The facts for this range, or undefined when the catalog can not be read. */
   function factsNow(catalog: Catalog | undefined, engines: string | null): FactsPort | undefined {
     try {
-      return catalog === undefined ? undefined : factsFrom(catalog, engines);
+      return catalog === undefined ? undefined : factsFor(catalog, engines);
     } catch {
       return undefined;
     }

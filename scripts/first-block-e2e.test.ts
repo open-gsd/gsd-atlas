@@ -87,6 +87,9 @@ const THREE_LINES = [
     fn('spinOld', ['v22.0.0'], 0, 'Deprecated: Use `widgets.spinNew()` instead.'),
     fn('spinNew', ['v22.0.0']),
     fn('rust', ['v22.0.0'], 0, 'Deprecated.'),
+    // Line 23 names only an older line, so it had `wax` from its start. For `tar` it names no version at all.
+    fn('wax', version.startsWith('24.') ? ['v24.0.0', 'v22.0.0'] : ['v22.0.0']),
+    fn('tar', version.startsWith('23.') ? [] : ['v24.0.0']),
   ]),
 }));
 /** A project that promises every one of those lines. */
@@ -800,4 +803,10 @@ test('facts are read from the catalog once per range, and again after it changed
   assert.ok(!('error' in newer), JSON.stringify(newer));
   catalog.replaceSdk(newer.sdk, newer.symbols);
   assert.ok(asked('>=22.0.0') > 0);
+});
+
+test('a line that names an older version, or none, is not reported as lacking the API', async (t) => {
+  const made = await world(t, WIDE);
+  const judged = await judgedBy(made, `${NS}widgets.wax();\nwidgets.tar();\n`);
+  assert.deepEqual([judged.breaks, judged.advice, judged.unchecked], [[], [], []]);
 });
