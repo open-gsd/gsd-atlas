@@ -201,6 +201,32 @@ describe('the Claude Code adapter: PreToolUse', () => {
     }
   });
 
+  it('an escalation denies with the instruction first and the allow command last', async () => {
+    const command = "gsd-atlas rules allow demo-1 'greetings'";
+    const escalated = { ...block('escalate'), escalation: { because: 'repeated' as const, instruction: 'Stop this change.', allow_command: command } };
+    const output = accepted((await preToolUse(fakeHost(() => answered(escalated)).client, fixture('pre-tool-use-edit.json'))).body);
+    const reason = String(output['permissionDecisionReason']);
+    assert.ok(reason.startsWith('Stop this change.\nApproved way:'), reason);
+    assert.ok(reason.endsWith(`\n${command}`), reason);
+  });
+
+  it('a long block stays under the limit after escaping and keeps whole breaks', () => {
+    // Every quote and line break is two characters once escaped.
+    const { kind: _kind, profile: _profile, ...one } = block('redirect') as Extract<Verdict, { kind: 'redirect' }>;
+    const quoted = { ...one, facts: [{ statement: '"'.repeat(1_500), citation: { source: 'src/greetings.ts:1' } }] };
+    const long: Verdict = { ...quoted, kind: 'redirect', more_breaks: Array.from({ length: 20 }, () => quoted), profile: CONFIRMED };
+
+    for (const body of [toPreToolUseResponse(long), sessionStartOutput(long)]) {
+      assert.ok(body.length < 10_000, String(body.length));
+      const carried = Object.values(accepted(body)).find((value) => value.includes('Atlas blocked this change.')) ?? '';
+      assert.match(carried, /more breaks are not shown\. Run `gsd-atlas ask check` to see them\./);
+      assert.doesNotMatch(carried, /\[cut\]/);
+    }
+    const compaction = preCompactOutput(long);
+    assert.ok(compaction.length <= 9_000, String(compaction.length));
+    assert.match(compaction, /more breaks are not shown/);
+  });
+
   it('every output passes the Claude Code output model', async () => {
     let bodies = 0;
     for (const name of [...PRE_TOOL_USE_FIXTURES, 'malformed.txt']) {
