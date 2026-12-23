@@ -123,9 +123,12 @@ test('more levels than the limit are reported as truncated', async (t) => {
 test('a folder that cannot be opened makes the listing incomplete', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'permissions do not apply' }, async (t) => {
   const dir = folder(t, { 'a.md': 'a', 'closed/b.md': 'b' });
   fs.chmodSync(path.join(dir, 'closed'), 0o000);
-  t.after(() => fs.chmodSync(path.join(dir, 'closed'), 0o700));
-
-  assert.deepEqual(await createFolderReader(dir).list(), { paths: ['a.md'], truncated: true });
+  try {
+    assert.deepEqual(await createFolderReader(dir).list(), { paths: ['a.md'], truncated: true });
+  } finally {
+    // Before the folder is removed: hooks of `t.after` run in the order they were added.
+    fs.chmodSync(path.join(dir, 'closed'), 0o700);
+  }
 });
 
 test('a file larger than a concept is refused', async (t) => {
