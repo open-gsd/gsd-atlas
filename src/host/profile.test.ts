@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { PROTOCOL_VERSION } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
@@ -93,6 +94,40 @@ for (const origin of ['hook', 'mcp'] as const) {
     assert.equal(fs.existsSync(path.join(world.repo.dir, 'okf')), false);
   });
 }
+
+/** A `fetch` that counts its requests and never answers, so a reply that waited for it would never come. */
+function unanswered(): { readonly fetch: typeof fetch; readonly urls: string[] } {
+  const urls: string[] = [];
+  return {
+    urls,
+    fetch: (input) => {
+      urls.push(String(input));
+      return new Promise<Response>(() => {});
+    },
+  };
+}
+
+test('a confirmation does not wait for the download', { timeout: 30_000 }, async (t) => {
+  const site = unanswered();
+  const world = await makeWorld(t, { files: FILES, host: { fetch: site.fetch } });
+  const { sha256 } = await previewOf(world);
+  assert.deepEqual(site.urls, [], 'a preview downloads nothing');
+
+  const reply = await send(world, 'profile_confirm', { repo: world.repo.dir, sha256, human_id: 'reviewer' }, 'cli');
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  for (let tries = 0; tries < 500 && site.urls.length === 0; tries += 1) await delay(10);
+  assert.deepEqual(site.urls, ['https://nodejs.org/dist/index.json']);
+});
+
+test('a refused confirmation starts no download', async (t) => {
+  const site = unanswered();
+  const world = await makeWorld(t, { files: FILES, host: { fetch: site.fetch } });
+
+  const reply = await send(world, 'profile_confirm', { repo: world.repo.dir, sha256: '0'.repeat(64), human_id: 'reviewer' }, 'cli');
+  assert.equal(reply.ok, false);
+  await delay(200);
+  assert.deepEqual(site.urls, []);
+});
 
 test('profile_status reports what changed since the confirmation', async (t) => {
   const world = await profileWorld(t);

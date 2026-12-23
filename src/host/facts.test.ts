@@ -12,10 +12,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { openCatalog } from '../fact-store/index.ts';
 import type { Catalog } from '../fact-store/index.ts';
-import { systemClock } from '../facts/index.ts';
+import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
+import type { Envelope } from '../facts/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { createFactsKeeper, FACTS_RECHECK_MS, NODE_DATA_PROVIDER } from './facts.ts';
 import type { FactsKeeper, FactsKeeperOptions } from './facts.ts';
+import { makeWorld } from './harness.test.ts';
+import type { World } from './harness.test.ts';
+import type { Host, HostOptions, HostOrigin } from './index.ts';
 
 const INDEX = 'https://nodejs.org/dist/index.json';
 const urlOf = (release: string): string => `https://nodejs.org/docs/v${release}/api/all.json`;
@@ -369,4 +373,148 @@ test('a refresh leaves a catalog it is not allowed to read', { skip: process.pla
     fs.chmodSync(made.file, 0o600);
   }
   assert.deepEqual(fs.readFileSync(made.file), whole);
+});
+
+// ---------------------------------------------------------------------------------------------
+// What starts a build in a host.
+
+const PROJECT = {
+  'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=24.0.0' } })}\n`,
+  'src/greet.js': "export const greeting = 'hi';\n",
+};
+
+interface Served {
+  readonly world: World;
+  readonly site: Site;
+}
+
+/** A host over a small project, with the built-in grammars, a session ledger and the fake nodejs.org. */
+async function served(t: TestContext, over: Partial<HostOptions> = {}): Promise<Served> {
+  const site = new Site();
+  const tmp = makeTempDir();
+  t.after(() => tmp.cleanup());
+  const roots = {
+    repoRoot: tmp.path,
+    userDir: path.join(tmp.path, 'user'),
+    builtinDir: path.resolve(import.meta.dirname, '..', '..', 'modules'),
+    npmRoots: [],
+  };
+  const world = await makeWorld(t, { files: PROJECT, host: { roots, stateDir: path.join(tmp.path, 'state'), fetch: site.fetch, ...over } });
+  return { world, site };
+}
+
+const send = (host: Host, kind: string, args: unknown, origin: HostOrigin = 'cli'): Promise<Envelope> =>
+  host.handle({ protocol: PROTOCOL_VERSION, kind, args }, { origin, allowBuild: false });
+
+/** Confirm the profile through a host that downloads nothing, as if it had been confirmed before. */
+async function confirmedBefore(world: World): Promise<void> {
+  const quiet = world.anotherHost({ fetch: undefined });
+  const preview = await send(quiet, 'profile_preview', { repo: world.repo.dir });
+  assert.equal(preview.ok, true, JSON.stringify(preview.diagnostics));
+  const { sha256 } = preview.data as { sha256: string };
+  const confirmed = await send(quiet, 'profile_confirm', { repo: world.repo.dir, sha256, human_id: 'reviewer' });
+  assert.equal(confirmed.ok, true, JSON.stringify(confirmed.diagnostics));
+}
+
+const sessionIn = (worktree: string): object => ({ surface: 'test', session_id: 'one', caller: 'agent', worktree });
+const sessionStart = (worktree: string): object => ({ kind: 'session_start', id: 'start-1', session: sessionIn(worktree) });
+const writeEvent = (worktree: string): object => ({
+  kind: 'before_action',
+  id: 'write-1',
+  action: 'write',
+  paths: ['src/greet.js'],
+  proposed_content: "import { frobnicate } from 'node:widgets';\nexport const greeting = frobnicate();\n",
+  session: sessionIn(worktree),
+});
+
+interface Told {
+  readonly kind: string;
+  readonly unchecked?: readonly { readonly rule_id: string; readonly reason: string }[];
+}
+
+test('the first event in a confirmed repository starts the download', async (t) => {
+  const { world, site } = await served(t);
+  site.answers.set(INDEX, never);
+  await confirmedBefore(world);
+
+  const reply = await send(world.host, 'tell', sessionStart(world.repo.dir), 'hook');
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  await until(() => site.urls.length === 1, 'the release list to be asked for');
+});
+
+test('an edit does not wait for the download and leaves the Node rules unchecked', async (t) => {
+  const { world, site } = await served(t);
+  site.answers.set(INDEX, never);
+  await confirmedBefore(world);
+
+  const reply = await send(world.host, 'tell', writeEvent(world.repo.dir), 'hook');
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  const verdict = reply.data as Told;
+  assert.equal(verdict.kind, 'proceed');
+  assert.ok(verdict.unchecked?.some((each) => each.reason === 'sdk_facts_missing'), JSON.stringify(verdict.unchecked));
+  await until(() => site.urls.length === 1, 'the release list to be asked for');
+});
+
+test('an event in an unconfirmed repository requests nothing', async (t) => {
+  const { world, site } = await served(t);
+  assert.equal((await send(world.host, 'tell', writeEvent(world.repo.dir), 'hook')).ok, true);
+  await aMoment();
+  assert.deepEqual(site.urls, []);
+});
+
+test('a refresh by a person waits and reports each source', async (t) => {
+  const { world, site } = await served(t);
+  await confirmedBefore(world);
+  site.answers.set(urlOf('24.1.0'), offline);
+
+  const reply = await send(world.host, 'rules_refresh', { repo: world.repo.dir });
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  assert.equal(reply.schema, 'gsd-atlas.rules-refresh/1');
+  assert.deepEqual(reply.data, { built: ['node:25.2.0'], kept: [], failed: [{ source: urlOf('24.1.0'), reason: 'offline' }] });
+
+  site.answers.clear();
+  const again = await send(world.host, 'rules_refresh', { cwd: world.repo.dir });
+  assert.deepEqual(again.data, { built: ['node:24.1.0'], kept: ['node:25.2.0'], failed: [] });
+});
+
+test('a refresh of a folder that is no repository is refused', async (t) => {
+  const { world, site } = await served(t);
+  const outside = makeTempDir();
+  t.after(() => outside.cleanup());
+  const reply = await send(world.host, 'rules_refresh', { repo: outside.path });
+  assert.deepEqual(reply.diagnostics.map((entry) => entry.code), ['not_a_repo']);
+  assert.deepEqual(site.urls, []);
+});
+
+test('an agent cannot start a refresh', async (t) => {
+  const { world, site } = await served(t);
+  await confirmedBefore(world);
+  for (const origin of ['mcp', 'hook'] as const) {
+    const reply = await send(world.host, 'rules_refresh', { repo: world.repo.dir }, origin);
+    assert.equal(reply.ok, false);
+    assert.deepEqual(reply.diagnostics.map((entry) => entry.code), ['not_permitted']);
+  }
+  await aMoment();
+  assert.deepEqual(site.urls, []);
+});
+
+test('a host of a user who turned the download off requests nothing', async (t) => {
+  const { world, site } = await served(t, { config: { providers: { disabled: [NODE_DATA_PROVIDER] } } });
+  await confirmedBefore(world);
+  assert.equal((await send(world.host, 'tell', writeEvent(world.repo.dir), 'hook')).ok, true);
+  const reply = await send(world.host, 'rules_refresh', { repo: world.repo.dir });
+  assert.deepEqual(reply.data, { off: true, built: [], kept: [], failed: [] });
+  await aMoment();
+  assert.deepEqual(site.urls, []);
+});
+
+test('a host that does not stay sets no recheck', async (t) => {
+  const clock = new FakeClock(Date.UTC(2026, 0, 2));
+  const { world, site } = await served(t, { clock, background: false });
+  await confirmedBefore(world);
+  assert.equal((await send(world.host, 'rules_refresh', { repo: world.repo.dir })).ok, true);
+  site.urls.length = 0;
+  await clock.advance(FACTS_RECHECK_MS * 2);
+  await aMoment();
+  assert.deepEqual(site.urls, []);
 });
