@@ -14,7 +14,7 @@ import type { TestContext } from 'node:test';
 
 import { readVersion, residentHostPaths } from '../src/bin/compose.ts';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
-import { claudeHookOutputSchema } from '../src/hook-adapters/index.ts';
+import { claudeHookOutputSchema, toTellEvent } from '../src/hook-adapters/index.ts';
 import { PROTOCOL_VERSION, createSocketHostClient } from '../src/host-client/index.ts';
 import type { HostClient } from '../src/host-client/index.ts';
 import { sayHello } from '../src/host-transport/index.ts';
@@ -114,6 +114,15 @@ async function makeWorld(t: TestContext): Promise<World> {
   };
 }
 
+/** A person at the CLI confirms the profile of the test's repository. */
+async function confirmProfile(world: World): Promise<void> {
+  const send = (kind: string, args: object) => world.client('cli').handle({ protocol: PROTOCOL_VERSION, kind, args: { repo: world.repo, ...args } });
+  const preview = await send('profile_preview', {});
+  assert.equal(preview.ok, true, JSON.stringify(preview.diagnostics));
+  const confirmed = await send('profile_confirm', { sha256: (preview.data as { sha256: string }).sha256, human_id: 'reviewer' });
+  assert.equal(confirmed.ok, true, JSON.stringify(confirmed.diagnostics));
+}
+
 /** The context of a SessionStart output: standard output is that one JSON object and nothing else. */
 function contextOf(ran: Ran): string {
   assert.equal(ran.code, 0, ran.stderr);
@@ -147,6 +156,24 @@ test('session start launches the host and says advising only', { skip: SKIP }, a
     ['not_permitted'],
   );
   assert.equal(fs.existsSync(path.join(world.repo, 'okf')), false);
+});
+
+test('a session event sent again shows what changed, and a tool event replays its verdict', { skip: SKIP }, async (t) => {
+  const world = await makeWorld(t);
+  const start = async (): Promise<string> => contextOf(await world.hook('session-start', 'session-start-startup.json'));
+  assert.match(await start(), /advising only/);
+  const edit = toTellEvent('PreToolUse', JSON.parse(payload(world.repo, 'pre-tool-use-edit.json')));
+  const first = await world.client('hook').handle({ protocol: PROTOCOL_VERSION, kind: 'tell', args: edit });
+  assert.equal(first.ok, true, JSON.stringify(first.diagnostics));
+
+  await confirmProfile(world);
+
+  // The same payload, so the same event id: what a session is told is decided again.
+  const context = await start();
+  assert.match(context, /Profile: confirmed/);
+  assert.doesNotMatch(context, /advising only/);
+  const again = await world.client('hook').handle({ protocol: PROTOCOL_VERSION, kind: 'tell', args: edit });
+  assert.deepEqual(again.data, first.data);
 });
 
 after(() => {
