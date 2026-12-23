@@ -222,7 +222,9 @@ export function createHost(options: HostOptions): Host {
       knownAdapters,
       commands: commandGate(composedContext, resolved.repoDir),
       ...(options.resolverFactory === undefined ? {} : { resolverFactory: options.resolverFactory }),
-      ...(options.hostStart === undefined ? {} : { guide: () => Promise.resolve(guideStatus()) }),
+      ...(options.hostStart === undefined
+        ? {}
+        : { guide: (worktree?: string) => guideStatus({ tree: resolved.tree, worktree: worktree ?? resolved.worktree }) }),
       ...(options.version === undefined ? {} : { version: options.version }),
       ...(options.metrics === undefined ? {} : { metrics: options.metrics }),
       ...(options.eventSource === undefined ? {} : { eventSource: options.eventSource }),
@@ -363,7 +365,7 @@ export function createHost(options: HostOptions): Host {
         case 'maintain':
           return tenant.maintain(parsed.task, { worktree: resolved.worktree, full: parsed.full, commands: commandGate(context, resolved.repoDir) });
         case 'status':
-          return statusWithHooks(tenant, parsed.sinceMs);
+          return statusWithHooks(tenant, resolved, parsed.sinceMs);
         case 'rate':
           // The arguments were checked with the rest; a missing `rate` here would be a bug in `parseRepoArgs`.
           return parsed.rate === undefined ? Promise.resolve(errorEnvelope('invalid_args', 'rate: scope and value are required.')) : tenant.rate(parsed.rate);
@@ -380,14 +382,20 @@ export function createHost(options: HostOptions): Host {
   }
 
   /** The resident host's part of a status answer. Only that host records a start to report. */
-  function guideStatus(): GuideStatus | undefined {
-    const started = options.hostStart;
-    return started === undefined ? undefined : statusGuide(started, options.transport ?? 'unix-socket', guide.outageCounts());
+  async function guideStatus(repo: Pick<Resolved, 'tree' | 'worktree'>): Promise<GuideStatus | undefined> {
+    const start = options.hostStart;
+    if (start === undefined) return undefined;
+    return statusGuide(repo, {
+      start,
+      transport: options.transport ?? 'unix-socket',
+      hookPort: options.hookPort?.() ?? 'off',
+      outages: guide.outageCounts(),
+    });
   }
 
-  async function statusWithHooks(tenant: Tenant, sinceMs: number): Promise<Envelope> {
+  async function statusWithHooks(tenant: Tenant, resolved: Resolved, sinceMs: number): Promise<Envelope> {
     const answered = await tenant.statusEnvelope(sinceMs);
-    const shown = guideStatus();
+    const shown = await guideStatus(resolved);
     const reply =
       shown === undefined || answered.data === null ? answered : { ...answered, data: { ...(answered.data as object), guide: shown } };
     return options.hookPort?.() === 'in_use' ? { ...reply, diagnostics: [...reply.diagnostics, HOOK_PORT_IN_USE] } : reply;

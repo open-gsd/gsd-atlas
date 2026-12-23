@@ -29,5 +29,5 @@ export { serveHookRoute } from './hook-route.ts';
 export type { HookReply, HookRoute, ServeHookRouteOptions } from './hook-route.ts';
 export { OUTAGE_REASONS, appendOutage, takeOutages } from './outage.ts';
 export type { Outage, OutageLog, OutageReason } from './outage.ts';
-export { predecessorOutage, readHostRecord, recordHostStart } from './host-record.ts';
+export { predecessorOutage, readHostRecord, recordHostExit, recordHostStart } from './host-record.ts';
 export type { HostExit, HostExitReason, HostRecord, HostRecordPaths, HostStart, PredecessorOutage } from './host-record.ts';

@@ -59,7 +59,7 @@ function refused(refusal: ProfileRefusal): Envelope {
 }
 
 /** The Rulebook's view of the worktree's files, through the confined reader. */
-export function projectFs(repo: Resolved): ProjectFs {
+export function projectFs(repo: Pick<Resolved, 'tree' | 'worktree'>): ProjectFs {
   const read = (file: string) => repo.tree.readText(repo.worktree, file);
   return {
     readText: read,

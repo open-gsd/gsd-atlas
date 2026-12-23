@@ -123,6 +123,12 @@ export interface HostStart {
   readonly outage: PredecessorOutage | undefined;
 }
 
+/** Stub for the failing tests. */
+export function recordHostExit(
+  _paths: HostRecordPaths,
+  _exit: { readonly pid: number; readonly reason: HostExitReason; readonly now: string; readonly tellsServed: number },
+): void {}
+
 /** Read the predecessor's record and put this host's in its place. `now` is an ISO time. */
 export function recordHostStart(paths: HostRecordPaths, { pid, build, now }: { readonly pid: number; readonly build: string; readonly now: string }): HostStart {
   const previous = readHostRecord(paths);

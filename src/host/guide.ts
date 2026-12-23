@@ -19,7 +19,7 @@ import type { GuideStatus } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
-import type { RequestContext } from './types.ts';
+import type { HookPortState, RequestContext } from './types.ts';
 
 export const ASK_KIND = 'ask';
 export const TELL_KIND = 'tell';
@@ -70,9 +70,24 @@ export interface HostGuide {
   close(): Promise<void>;
 }
 
-/** What `status` shows of the resident host: this process, the one before it and the outages taken. */
-export function statusGuide({ record, previous }: Pick<HostStart, 'record' | 'previous'>, transport: string, outages: OutageCounts): GuideStatus {
+export interface StatusGuideFacts {
+  /** This process's start and the host before it. */
+  readonly start: Pick<HostStart, 'record' | 'previous'>;
+  readonly transport: string;
+  readonly hookPort: HookPortState;
+  readonly outages: OutageCounts;
+}
+
+/** What `status` shows of the resident host for one worktree: its profile, this process, the one before it and the outages taken. */
+export async function statusGuide(
+  _repo: Pick<Resolved, 'tree' | 'worktree'>,
+  { start: { record, previous }, transport, hookPort, outages }: StatusGuideFacts,
+): Promise<GuideStatus> {
   return {
+    profile: 'unconfirmed',
+    advising_only: true,
+    difference: [],
+    hook_port: hookPort,
     host: {
       transport,
       pid: record.pid,

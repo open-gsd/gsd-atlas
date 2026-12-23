@@ -17,7 +17,8 @@ import type { TestContext } from 'node:test';
 import { residentHostPaths } from '../src/bin/compose.ts';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { claudeHookOutputSchema } from '../src/hook-adapters/index.ts';
-import { readToken, sayHello } from '../src/host-transport/index.ts';
+import { drainResidentHost } from '../src/host-client/index.ts';
+import { readHostRecord, readToken, sayHello } from '../src/host-transport/index.ts';
 import type { HostPaths } from '../src/host-transport/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import { pollUntil } from './test-helpers/child-lines.ts';
@@ -196,6 +197,56 @@ test('host killed: the http hook fails open silently and the next SessionStart s
   assert.ok(guide.outages.count >= 1, JSON.stringify(guide.outages));
   assert.equal(guide.outages.last_reason, 'host_died');
   assert.equal(guide.host.previous?.exit, 'none_recorded');
+});
+
+test('host stopped by a signal after a session is reported next session', { skip: SKIP }, async (t) => {
+  const world = await makeWorld(t);
+  await world.sessionStart();
+  await world.build();
+  await end(world, 'SIGTERM');
+  const stopped = readHostRecord(world.paths)?.exit;
+  assert.equal(stopped?.reason, 'signal');
+  assert.ok((stopped?.tells_served ?? 0) >= 1, JSON.stringify(stopped));
+
+  const context = await world.sessionStart();
+  assert.match(context, /Atlas was unreachable/);
+  assert.match(context, /host_stopped/);
+  assert.ok(context.includes(`not running from ${stopped?.at ?? ''} to `), context);
+  const guide = await world.guide();
+  assert.equal(guide.outages.last_reason, 'host_stopped');
+  assert.deepEqual(guide.host.previous?.exit, { at: stopped?.at, reason: 'signal' });
+});
+
+test('a drained host is not an outage', { skip: SKIP }, async (t) => {
+  const world = await makeWorld(t);
+  await world.sessionStart();
+  await world.build();
+  const pid = await world.host();
+  assert.ok(pid !== undefined, 'the host this test launched is serving');
+  assert.equal(await drainResidentHost(world.paths), 'draining');
+  await pollUntil(CEILING_MS, `the drained host ${String(pid)} to exit`, () => !alive(pid));
+  assert.equal(readHostRecord(world.paths)?.exit?.reason, 'drain');
+
+  assert.doesNotMatch(await world.sessionStart(), /Atlas was unreachable/);
+  const guide = await world.guide();
+  const exit = guide.host.previous?.exit;
+  assert.equal(typeof exit === 'object' ? exit.reason : exit, 'drain');
+  assert.equal(guide.outages.count, 0);
+});
+
+test('status says in text that the profile is unconfirmed, and --json prints the envelope alone', { skip: SKIP }, async (t) => {
+  const world = await makeWorld(t);
+  await world.build();
+  const text = await world.run(['status']);
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stderr, /^gsd-atlas: profile unconfirmed: Atlas is advising only$/m);
+  assert.match(text.stderr, /^gsd-atlas: host pid \d+ \(unix-socket\) since .*hook port listening/m);
+  assert.match(text.stderr, /^gsd-atlas: outages: none told to a session by this host$/m);
+  const json = await world.run(['status', '--json']);
+  assert.equal(json.stderr, '');
+  assert.equal((JSON.parse(json.stdout) as { data: { guide: { advising_only: boolean } } }).data.guide.advising_only, true);
+  const health = await world.run(['health']);
+  assert.equal((JSON.parse(health.stdout) as { data: { guide?: { profile: string } } }).data.guide?.profile, 'unconfirmed', health.stdout);
 });
 
 after(() => {

@@ -100,6 +100,16 @@ export type PolicyMode = 'off';
  * hook fails open without a word while no host runs, so this is where a person sees that there was none.
  */
 export interface GuideStatus {
+  /** Where the environment profile stands (PROF-05). Until a person confirms it, Atlas advises only. */
+  readonly profile: 'unconfirmed' | 'confirmed' | 'changed';
+  readonly advising_only: boolean;
+  /** When `changed`, the fields a new confirmation would change. Empty when an input changed and no field did. */
+  readonly difference: readonly {
+    readonly field: string;
+    readonly confirmed: string | readonly string[] | null;
+    readonly proposed: string | readonly string[] | null;
+  }[];
+  readonly hook_port: 'listening' | 'in_use' | 'off';
   readonly host: {
     readonly transport: string;
     readonly pid: number;

@@ -80,7 +80,12 @@ export interface StatusSnapshot {
   readonly guide?: GuideStatus;
 }
 
-const UNAVAILABLE_MESSAGE = 'The index status is not available from this host right now.';
+/** Stub for the failing tests. */
+export function guideLines(_guide: GuideStatus): string[] {
+  return [];
+}
+
+const UNAVAILABLE_MESSAGE ='The index status is not available from this host right now.';
 
 const unavailable = (message: string): Envelope => errorEnvelope('unavailable', message);
 
