@@ -6,7 +6,8 @@
  * watcher or grammar exists.
  *
  * Tool calls go to the resident host over its socket (FOUND-04), which is launched detached when none serves and
- * stays for other clients when this server ends. On Windows, where the host has no socket yet, this server composes its
+ * stays for other clients when this server ends. While this server runs it keeps one connection to a serving host, so
+ * that idleness does not end the host of an open session (D-21); that connection starts no host. On Windows, where the host has no socket yet, this server composes its
  * own Host in process; that Host is closed, with its workers, when input ends or on the first SIGTERM or SIGINT (exit
  * 143 or 130; a second signal exits at once), so a client that terminates the server by signal leaves no dirty
  * sentinel, no held lease and no uncheckpointed WAL behind (IN-07).
@@ -17,10 +18,12 @@
  */
 import { protocolStdout, runMcpShim } from '../mcp-shim/index.ts';
 
+import os from 'node:os';
 import process from 'node:process';
 
+import { holdResidentHost } from '../host-client/index.ts';
 import type { HostClient } from '../host-client/index.ts';
-import { MCP_USAGE, composeHost, composeSocketClient, parseMcpFlags, readVersion } from './compose.ts';
+import { MCP_USAGE, composeHost, composeSocketClient, parseMcpFlags, readVersion, residentHostPaths } from './compose.ts';
 import type { ComposedSocketClient } from './compose.ts';
 import { installShutdownHandlers } from './shutdown.ts';
 
@@ -38,6 +41,7 @@ if (!flags.ok) {
   // Windows has no host socket yet.
   const inProcess = process.platform === 'win32';
   let composed: ComposedSocketClient | undefined;
+  let hold: ReturnType<typeof holdResidentHost> | undefined;
 
   /** Composes on the first call; a failure to compose is retried on the next call and reported to this one. */
   const client: HostClient = {
@@ -51,9 +55,20 @@ if (!flags.ok) {
 
   installShutdownHandlers({
     process,
-    dispose: () => composed?.dispose() ?? Promise.resolve(),
+    dispose: () => {
+      hold?.stop();
+      return composed?.dispose() ?? Promise.resolve();
+    },
     exit: (code) => process.exit(code),
   });
+
+  if (!inProcess) {
+    try {
+      hold = holdResidentHost({ paths: residentHostPaths(process.env, os.homedir()) });
+    } catch {
+      // No socket path is short enough for this cache directory: there is no host to hold, and tool calls say why.
+    }
+  }
 
   try {
     process.exitCode = await runMcpShim({
@@ -67,6 +82,7 @@ if (!flags.ok) {
     process.stderr.write(`gsd-atlas-mcp: error internal_error: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 2;
   } finally {
+    hold?.stop();
     await composed?.dispose();
   }
 }

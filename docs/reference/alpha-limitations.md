@@ -47,7 +47,7 @@ A language module can declare a `precise.command`. It runs only after the user a
 - **An MCP rating tool.** `gsd-atlas rate` is a command that a person runs; the host refuses it from an MCP server.
 - **SDK facts.** No SDK pack exists, and no built-in module has a `platform` tier.
 - **Swift.** No Swift module exists.
-- **A per-user host with hardening.** The command line runs the host inside its own process and starts no background service.
+- **A host that is always running.** One resident host serves each user, but nothing restarts a host that crashes or is stopped while a session is open, a session without the Atlas MCP server does not keep it running, and no service starts it at login. See [the status section of the CLI reference](cli.md#gsd-atlas-status).
 - **Enforcement.** Nothing requires an agent to use the atlas tools. The hooks `gsd-atlas init` installs for Claude Code advise only, and an edit goes ahead when a hook fails or Atlas is not running. `init` installs no hooks for Cursor or Codex, and no skills for Cursor. For Claude Agent in Xcode it registers the MCP server only, on request (`--agent xcode-claude`), from published documentation that has not been tested in Xcode; it installs nothing for Codex in Xcode. Hooks on Windows are not supported yet.
 - **The dashboard.** `gsd-atlas status` prints local metrics as JSON; no dashboard exists.
 - **Resolved references between packages.** References between the packages of a multi-package repository are not claimed.

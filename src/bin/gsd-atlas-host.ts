@@ -2,8 +2,8 @@
 /**
  * The resident host: one per user and major version (ADR 16, Proposed), launched detached by a client as
  * `gsd-atlas-host serve`. It takes the host lease, composes one Host and serves it on the socket. It ends on a drain
- * request, on SIGTERM, SIGINT or SIGHUP, after the Host's idle eviction time with no request, or when its socket or
- * lease file is deleted; each way it finishes the requests in flight, records how it ended, closes every tenant and
+ * request, on SIGTERM, SIGINT or SIGHUP, after the Host's idle eviction time with no request and no connected MCP
+ * server, or when its socket or lease file is deleted; each way it finishes the requests in flight, records how it ended, closes every tenant and
  * releases the lease. A host that starts reads that record and reports a predecessor that died, or stopped after
  * answering a session, through the outage log.
  *
@@ -50,6 +50,8 @@ export interface ResidentHostOptions {
   readonly wrapRunner?: (built: CommandRunner) => CommandRunner;
   /** Called once a host that ended itself (a drain request, idleness, a deleted file) has stopped. */
   readonly onStopped: () => void;
+  /** TEST HOOK. What says when the host is idle or unreachable. Default `watchHostLifetime`. */
+  readonly watchLifetime?: typeof watchHostLifetime;
 }
 
 export type ResidentHost =
@@ -143,8 +145,10 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     // The drain removes the socket file itself. While requests finish, that must not be taken for a host that lost it.
     onDraining: () => lifetime?.stop(),
     onDrain: () => end('drain'),
+    // A connected MCP server keeps the host, so that its session's `http` hooks go on being answered (D-21).
+    onHold: () => lifetime?.hold() ?? (() => {}),
   });
-  lifetime = watchHostLifetime({
+  lifetime = (options.watchLifetime ?? watchHostLifetime)({
     clock: systemClock,
     idleMs: HOST_DEFAULTS.idleEvictMs,
     checkMs: LIFETIME_CHECK_MS,
