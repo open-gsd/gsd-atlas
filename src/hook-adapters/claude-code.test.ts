@@ -132,7 +132,8 @@ describe('the Claude Code adapter: PreToolUse', () => {
 
   it('malformed payload fails open', async () => {
     const { client, requests } = proceeding(UNCONFIRMED);
-    const handler = createClaudeCodeHookHandler(client);
+    let malformed = 0;
+    const handler = createClaudeCodeHookHandler(client, { onMalformed: () => void (malformed += 1) });
     const edit = JSON.parse(fixture('pre-tool-use-edit.json')) as Record<string, unknown>;
     const { tool_name: _name, ...unnamed } = edit;
     const bad = [
@@ -149,7 +150,9 @@ describe('the Claude Code adapter: PreToolUse', () => {
     for (const body of bad) assert.deepEqual(await handler.handle('claude-code', 'pre-tool-use', body), { status: 200, body: '' }, body);
 
     assert.equal(requests.length, 0);
-    assert.deepEqual(handler.diagnostics(), { malformed: bad.length });
+    assert.equal(malformed, bad.length);
+    await handler.handle('claude-code', 'pre-tool-use', JSON.stringify(edit));
+    assert.equal(malformed, bad.length, 'an edit it can read is not one');
   });
 
   it('a host that rejects, refuses or answers nonsense fails open', async () => {

@@ -2,14 +2,15 @@
  * The host's Unix socket endpoint (ADR 16 decision 9, Proposed): HTTP/1.1, every route behind the client token.
  * It knows nothing about the Host, the Guide or tenants; the handler it is given does the work.
  */
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { Socket } from 'node:net';
 import path from 'node:path';
 import type { Envelope, Request } from '../facts/index.ts';
-import { HEADERS_TIMEOUT_MS, MAX_BODY_BYTES, REQUEST_TIMEOUT_MS } from './defaults.ts';
+import { HEADERS_TIMEOUT_MS, KEEPALIVE_MS, MAX_BODY_BYTES, REQUEST_TIMEOUT_MS } from './defaults.ts';
 import type { HostPaths } from './paths.ts';
-import { ensurePrivateDir, ensureTokens, readToken, tokensEqual } from './tokens.ts';
+import { ensurePrivateDir, ensureTokens, readToken, repairTokens, tokensEqual } from './tokens.ts';
 
 /** Who a request says it comes from. */
 export type TransportOrigin = 'cli' | 'mcp' | 'hook';
@@ -21,16 +22,22 @@ export interface ServeHostSocketOptions {
   /** The build version hello reports. */
   readonly build: string;
   readonly protocol: number;
+  /** Called once, as soon as a drain request has come and before the socket file is removed. */
+  readonly onDraining?: () => void;
   /** Called once, after a drain request has been served and the requests in flight have finished. */
   readonly onDrain: () => void;
   /** How long a client may take to send its headers and its request. Default 5 and 30 seconds. */
   readonly timeouts?: { readonly headersMs: number; readonly requestMs: number };
+  /** How often a client is told that its request is still being worked on. Default 5 seconds. */
+  readonly keepaliveMs?: number;
 }
 
 export interface HostSocketServer {
   /** Stop accepting connections and resolve once the requests in flight have finished. Safe to call twice. */
   close(): Promise<void>;
 }
+
+const inodeOf = (file: string): number | undefined => fs.lstatSync(file, { throwIfNoEntry: false })?.ino;
 
 function send(response: http.ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body);
@@ -89,14 +96,15 @@ function originOf(header: string | string[] | undefined): TransportOrigin | unde
 }
 
 /**
- * Serve the host socket. Only the process that holds the host lease may call this: it removes a socket file that a
- * dead host left behind before it binds.
+ * Serve the host socket. Only the process that holds the host lease may call this: it replaces a socket file that a
+ * dead host left behind.
  */
 export async function serveHostSocket(options: ServeHostSocketOptions): Promise<HostSocketServer> {
   const { paths, handle, build, protocol } = options;
   const headersMs = options.timeouts?.headersMs ?? HEADERS_TIMEOUT_MS;
   const requestMs = options.timeouts?.requestMs ?? REQUEST_TIMEOUT_MS;
   ensureTokens(paths);
+  repairTokens(paths);
   ensurePrivateDir(path.dirname(paths.socket));
 
   /** Each open connection with the number of its requests that have no finished response. */
@@ -104,6 +112,8 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
   /** Requests being worked on, including those whose client has gone. */
   const working = new Set<Promise<void>>();
   let closed: Promise<void> | undefined;
+  /** Which file at the socket's path is this host's. */
+  let own: number | undefined;
 
   /** The token is read for each request, so the file alone decides which token is valid. */
   function authorised(incoming: http.IncomingMessage): boolean {
@@ -176,7 +186,16 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
       fail(response, 400, 'invalid_request', 'the body is not a Request');
       return;
     }
-    const envelope = await handle(request, origin, incoming.headers['x-atlas-allow-build'] === '1');
+    // An interim `102 Processing`. A client gives up on a host that is silent, and a build may take minutes.
+    const alive = setInterval(() => {
+      if (!response.destroyed) response.writeProcessing();
+    }, options.keepaliveMs ?? KEEPALIVE_MS);
+    let envelope: Envelope;
+    try {
+      envelope = await handle(request, origin, incoming.headers['x-atlas-allow-build'] === '1');
+    } finally {
+      clearInterval(alive);
+    }
     // A drain may have started while the handler ran; this connection is not reused.
     if (closed !== undefined) response.setHeader('connection', 'close');
     send(response, 200, envelope);
@@ -209,6 +228,8 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
 
   function close(): Promise<void> {
     if (closed !== undefined) return closed;
+    // Someone may have deleted this host's files and another host taken its place: that one's socket stays.
+    if (own !== undefined && inodeOf(paths.socket) === own) fs.rmSync(paths.socket, { force: true });
     const stopped = new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
@@ -222,6 +243,7 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
 
   /** Reached once: after `close()`, every later request is answered 503. */
   function drain(response: http.ServerResponse): void {
+    options.onDraining?.();
     // Stop listening before the reply is written, so that a client which has the reply cannot connect again.
     const done = close();
     response.setHeader('connection', 'close');
@@ -229,14 +251,24 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
     void done.then(options.onDrain);
   }
 
-  fs.rmSync(paths.socket, { force: true });
+  // Closing a server removes whatever is at the path it was bound to, so it is bound under a name of its own and then
+  // moved to the path clients use, over a socket a dead host left there. The name is as short as `host.sock`, because a
+  // socket's path may hardly be longer.
+  const bound = path.join(path.dirname(paths.socket), `.${randomBytes(4).toString('hex')}`);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(paths.socket, () => {
+    server.listen(bound, () => {
       server.off('error', reject);
       resolve();
     });
   });
+  try {
+    fs.renameSync(bound, paths.socket);
+    own = inodeOf(paths.socket);
+  } catch (error) {
+    server.close();
+    throw error;
+  }
   // A failed accept must not end the host; the client sees its own connection error and tries again.
   server.on('error', () => {});
 

@@ -20,7 +20,7 @@ import type { DegradedCode, Diagnostic, Envelope, ExportSite, FileFacts, ImportS
 import { okEnvelope, symbolKey } from '../facts/index.ts';
 import { citationGapDiagnostic, linkConfidence, lookupAdr } from './adr.ts';
 import { cleanField, createCitations, memoLineText } from './cite.ts';
-import { CODE_CONTEXT_SCHEMA, errorEnvelope, withDegraded } from './envelope.ts';
+import { CODE_CONTEXT_SCHEMA, errorEnvelope, weakestTier, withDegraded } from './envelope.ts';
 import { CURSOR_TOO_LONG_HINT, OUTPUT_TOO_LARGE_MESSAGE, TRUNCATED_HINT, notIndexed } from './find.ts';
 import type { FindContext } from './find.ts';
 import { pageItems } from './page.ts';
@@ -96,6 +96,13 @@ interface CitationEntry {
 }
 
 type Entry = SymbolEntry | ImportEntry | ExportEntry | ReferenceEntry | RelationEntry | CitationEntry;
+
+/**
+ * The tier that joined an entry to the definition: a reference carries its own and a relation is the compiler's. The rest
+ * is read from the source text alone, the same way whichever tier is on, so it says nothing about the answer's tier.
+ */
+const tierOf = (entry: Entry): string | null =>
+  entry.section === 'reference' ? entry.item.ref.tier : entry.section === 'supertype' || entry.section === 'subtype' ? 'precise' : null;
 
 const lastSegment = (qualifiedName: string): string => {
   const dot = qualifiedName.lastIndexOf('.');
@@ -450,6 +457,7 @@ export async function runContext(ctx: FindContext, input: CodeContextInput): Pro
         ...(state.cut || refsCapped || relationsCapped || search.capped ? { truncated: true } : {}),
         ...(state.more === null ? {} : { more: state.more }),
         ...(hints.length === 0 ? {} : { hints }),
+        tier: weakestTier(kept.flatMap((entry) => tierOf(entry) ?? [])),
       });
       return withDegraded(envelope, codes);
     };

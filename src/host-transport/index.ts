@@ -11,19 +11,22 @@ export {
   HOOK_TOKEN_FILE,
   HOST_DIR_PREFIX,
   HOST_RECORD_FILE,
+  HOST_SILENT_MS,
   LEASE_FILE,
   MAX_BODY_BYTES,
   OUTAGE_LOG_FILE,
   SOCKET_FILE,
   SOCKET_PATH_LIMITS,
 } from './defaults.ts';
-export { connectOrElect, electHost, sayHello } from './election.ts';
+export { HostSilent, exchange } from './exchange.ts';
+export type { Reply } from './exchange.ts';
+export { askHello, connectOrElect, electHost, sayHello } from './election.ts';
 export type { ConnectDeps, Connection, ElectDeps, Election, Hello } from './election.ts';
 export { hostPaths } from './paths.ts';
 export type { HostPaths, HostPathsInput } from './paths.ts';
 export { serveHostSocket } from './server.ts';
 export type { HostSocketServer, ServeHostSocketOptions, TransportOrigin } from './server.ts';
-export { ensureTokens, isOwnDirectory, readToken, rotateHookToken, tokensEqual } from './tokens.ts';
+export { ensureTokens, isOwnDirectory, readToken, repairTokens, rotateHookToken, tokensEqual } from './tokens.ts';
 export type { RandomSource } from './tokens.ts';
 export { serveHookRoute } from './hook-route.ts';
 export type { HookReply, HookRoute, ServeHookRouteOptions } from './hook-route.ts';

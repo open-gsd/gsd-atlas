@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 import { PROTOCOL_VERSION } from '../facts/index.ts';
 import { ASK_KIND, TELL_KIND } from '../host/index.ts';
-import { INTENTS, INTENT_TOOL_NAMES, TELL_TOOL_NAME, askRequestSchema, tellEventSchema } from './schema.ts';
+import { ACTIONS, EVENT_KINDS, INTENTS, INTENT_TOOL_NAMES, TELL_TOOL_NAME, askRequestSchema, tellEventSchema } from './schema.ts';
 import { GUIDE_TOOLS, buildGuideRequest } from './tools.ts';
 
 const jsonOf = (schema: z.ZodType): unknown => z.toJSONSchema(schema, { target: 'draft-2020-12', io: 'input' });
@@ -29,13 +29,29 @@ describe('GUIDE_TOOLS', () => {
 
   it('takes its input schemas from the Guide schema, with the intent fixed by the tool name', () => {
     const asked = jsonOf(askRequestSchema.omit({ intent: true }));
-    for (const tool of GUIDE_TOOLS) {
-      assert.deepEqual(jsonOf(tool.inputSchema), tool.intent === 'tell' ? jsonOf(tellEventSchema) : asked, tool.name);
-    }
+    for (const tool of GUIDE_TOOLS) if (tool.intent !== 'tell') assert.deepEqual(jsonOf(tool.inputSchema), asked, tool.name);
     const how = GUIDE_TOOLS[0];
     assert.equal(how?.inputSchema.safeParse({ symbols: ['x'] }).success, true);
     assert.equal(how.inputSchema.safeParse({ intent: 'impact' }).success, false, 'the intent is not an argument');
     assert.equal(how.inputSchema.safeParse({ nonsense: 1 }).success, false, 'unknown arguments are refused');
+  });
+
+  it('takes for tell one plain object with the fields of an event, the action optional for every kind', () => {
+    const tell = GUIDE_TOOLS.find((tool) => tool.intent === 'tell')?.inputSchema;
+    assert.ok(tell !== undefined);
+    interface ObjectJson {
+      readonly properties: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+      readonly required: readonly string[];
+    }
+    const published = jsonOf(tell) as ObjectJson;
+    const [actions, others] = (jsonOf(tellEventSchema) as { readonly oneOf: readonly [ObjectJson, ObjectJson] }).oneOf;
+    assert.deepEqual(Object.keys(published.properties).sort(), Object.keys(actions.properties).sort());
+    assert.deepEqual([...published.required].sort(), [...others.required].sort());
+    assert.deepEqual(published.properties.kind?.enum, EVENT_KINDS);
+    assert.deepEqual(published.properties.action?.enum, ACTIONS);
+    // Everything an event may be, the tool takes; what it takes beyond that, the host refuses.
+    for (const kind of EVENT_KINDS) assert.equal(tell.safeParse({ id: 'e1', kind, action: 'edit', session }).success, true, kind);
+    assert.equal(tell.safeParse({ id: 'e1', kind: 'stop', session, nonsense: 1 }).success, false, 'unknown arguments are refused');
   });
 
   it('marks every question read-only and tell not, because tell is recorded', () => {

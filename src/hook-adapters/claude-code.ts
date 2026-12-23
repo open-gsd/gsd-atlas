@@ -179,8 +179,11 @@ interface HookReply {
 export interface ClaudeCodeHookHandler {
   /** Answer one hook call. The arguments are those the hook route passes on. */
   handle(surface: string, event: string, body: string): Promise<HookReply>;
-  /** Payloads that could not be read since the handler was made, for `status`. */
-  diagnostics(): { readonly malformed: number };
+}
+
+export interface ClaudeCodeHookOptions {
+  /** Called for each payload that is not an edit this adapter can read. The agent goes on unchecked, so `status` says it. */
+  readonly onMalformed?: () => void;
 }
 
 /** A success with nothing to say: the agent's action goes on. */
@@ -206,16 +209,14 @@ async function answer(client: HostClient, event: TellEvent): Promise<HookReply> 
 }
 
 /** Only PreToolUse is answered over HTTP. */
-export function createClaudeCodeHookHandler(client: HostClient): ClaudeCodeHookHandler {
-  let malformed = 0;
+export function createClaudeCodeHookHandler(client: HostClient, options: ClaudeCodeHookOptions = {}): ClaudeCodeHookHandler {
   return {
     handle: async (surface, event, body) => {
       if (surface !== CLAUDE_CODE_SURFACE || event !== 'pre-tool-use') return { status: 404, body: '' };
       const told = toTellEvent('PreToolUse', parseJson(body));
       if (told !== undefined) return answer(client, told);
-      malformed += 1;
+      options.onMalformed?.();
       return SILENT;
     },
-    diagnostics: () => ({ malformed }),
   };
 }

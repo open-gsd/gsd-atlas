@@ -456,6 +456,7 @@ describe('tell: the CLI twin of atlas_tell', () => {
       [['tell', '--event', '-'], `{ ${secret}`, /not JSON/],
       [['tell', '--event', '-'], JSON.stringify({ ...EVENT, [secret]: 1 }), /invalid arguments/],
       [['tell', '--event', '-'], JSON.stringify([EVENT]), /invalid arguments/],
+      [['tell', '--event', '-'], JSON.stringify({ ...EVENT, kind: 'before_action' }), /invalid arguments.*action/],
       [['tell', '--event', '-'], ' '.repeat(1024 * 1024 + 1), /larger than/],
     ];
     for (const [argv, stdin, reason] of cases) {

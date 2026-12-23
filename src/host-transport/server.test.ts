@@ -3,6 +3,7 @@
  * answer one authorised Request through an injected handler.
  */
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { describe, it } from 'node:test';
 import { socketRequest } from '../../scripts/test-helpers/socket-request.ts';
 import { PROTOCOL_VERSION, okEnvelope } from '../facts/index.ts';
@@ -69,6 +70,57 @@ describe('resident host transport', { skip: process.platform === 'win32' }, () =
       assert.equal(reply.status, 200);
       assert.deepStrictEqual(reply.body, { schema: 'test/pong@1', ok: true, data: { pong: true }, diagnostics: [] });
       assert.deepStrictEqual(seen, [{ request: { protocol: PROTOCOL_VERSION, kind: 'ping' }, origin: 'cli' }]);
+    });
+  });
+
+  it('says that it is still working while a request runs, also once it is draining, and then answers it', async () => {
+    await withHost(async (paths, onCleanup) => {
+      let finish = (): void => {};
+      const work = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      // A host that says nothing must fail this test, not hang it.
+      const limit = setTimeout(finish, 10_000);
+      const server = await serveHostSocket({
+        paths,
+        build: BUILD,
+        protocol: PROTOCOL_VERSION,
+        keepaliveMs: 10,
+        onDrain: () => {},
+        handle: async () => {
+          await work;
+          return okEnvelope('test/pong@1', { pong: true });
+        },
+      });
+      onCleanup(() => server.close());
+
+      const signs: number[] = [];
+      const reply = await new Promise<{ status: number | undefined; text: string }>((resolve, reject) => {
+        const request = http.request({
+          socketPath: paths.socket,
+          method: 'POST',
+          path: '/v1/handle',
+          headers: { authorization: `Bearer ${String(readToken(paths.clientToken))}` },
+          agent: false,
+        });
+        request.on('information', ({ statusCode }) => {
+          signs.push(statusCode);
+          if (signs.length === 2) void server.close();
+          if (signs.length === 4) finish();
+        });
+        request.on('response', (response) => {
+          let text = '';
+          response.setEncoding('utf8').on('data', (chunk: string) => (text += chunk));
+          response.on('end', () => resolve({ status: response.statusCode, text }));
+        });
+        request.on('error', reject);
+        request.end(JSON.stringify({ protocol: PROTOCOL_VERSION, kind: 'build' }));
+      });
+      clearTimeout(limit);
+
+      assert.deepEqual(signs.slice(0, 4), [102, 102, 102, 102]);
+      assert.equal(reply.status, 200);
+      assert.deepEqual(JSON.parse(reply.text), okEnvelope('test/pong@1', { pong: true }));
     });
   });
 

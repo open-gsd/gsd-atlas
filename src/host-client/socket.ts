@@ -4,13 +4,11 @@
  * drain and exit first (the Open GSD team's ruling `Q11 = drain`). The client starts no process itself: `launch` is
  * the composition root's, built on the Command Runner's host launcher.
  */
-import http from 'node:http';
-import path from 'node:path';
 import { systemClock } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
-import { appendOutage, connectOrElect, isOwnDirectory, readToken, sayHello } from '../host-transport/index.ts';
-import type { HostPaths, OutageReason } from '../host-transport/index.ts';
-import { errorEnvelope } from '../query/index.ts';
+import { HOST_SILENT_MS, HostSilent, appendOutage, askHello, connectOrElect, exchange, sayHello } from '../host-transport/index.ts';
+import type { Hello, HostPaths, OutageReason, Reply } from '../host-transport/index.ts';
+import { TOOL_NAMES, errorEnvelope } from '../query/index.ts';
 import type { HostClient } from './index.ts';
 
 export interface SocketHostClientOptions {
@@ -30,6 +28,8 @@ export interface SocketHostClientOptions {
   readonly random?: () => number;
   /** TEST HOOK. The election. Default `connectOrElect`. */
   readonly connect?: typeof connectOrElect;
+  /** TEST HOOK. How long the host may be silent before the client gives up. Default 60 seconds. */
+  readonly silentMs?: number;
 }
 
 /** How often the client asks while a host that holds the lease has yet to answer, and while a launched one starts. */
@@ -38,59 +38,53 @@ const LAUNCH_TRIES = 600;
 const LAUNCH_DELAY_MIN_MS = 25;
 const LAUNCH_DELAY_MAX_MS = 75;
 
+/** The failures of a host that is gone or stopping, in which it was given no request. Any request is then sent once more. */
+const NOT_GIVEN: ReadonlySet<unknown> = new Set(['ECONNREFUSED', 'ENOENT', 'draining']);
+/** The failures of a connection that broke, perhaps after the host had begun on the request. */
+const BROKEN: ReadonlySet<unknown> = new Set(['ECONNRESET', 'EPIPE']);
 /**
- * The failures of a host that is gone or stopping. The request is then sent once more: `ask` writes nothing durable
- * and `tell` is idempotent by event id, so a request the dead host had begun may run again.
+ * The requests that may run twice, so they are sent once more after a broken connection too: they read, `ask` writes
+ * nothing durable, and `tell` is idempotent by its event's key. A kind that is not here is not sent again.
  */
-const UNSERVED: ReadonlySet<unknown> = new Set(['ECONNREFUSED', 'ECONNRESET', 'ENOENT', 'EPIPE', 'draining']);
+const REPEATABLE: ReadonlySet<string> = new Set([
+  ...TOOL_NAMES,
+  'ask',
+  'tell',
+  'status',
+  'index_state',
+  'history',
+  'profile_preview',
+  'profile_status',
+]);
 
 /** An error reply of the host, as `{ error: { code, message } }`. */
 interface ErrorBody {
   readonly error?: { readonly code?: unknown; readonly message?: unknown };
 }
 
-interface Reply {
-  readonly status: number;
-  readonly text: string;
-}
-
-const coded = (code: string, message: string): Error => Object.assign(new Error(message), { code });
+const codeOf = (error: unknown): unknown => (error as { readonly code?: unknown } | null)?.code;
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** A host that could not be started, told apart from one that was running and could not be asked. */
 class StartFailed extends Error {}
 
-/** Why a request got no answer, for the outage log. */
-function outageOf(error: unknown): OutageReason {
-  if (error instanceof StartFailed) return 'start_failed';
-  // A reply that is not JSON.
-  return error instanceof SyntaxError ? 'bad_response' : 'connect_failed';
+/** A request that must not run twice was sent, and no answer came. */
+class OutcomeUnknown extends Error {
+  constructor(kind: string, cause: unknown) {
+    super(
+      `${messageOf(cause)}. The request had been sent, so whether "${kind}" was carried out is not known, and it was not sent again. Check before you repeat it`,
+      { cause },
+    );
+  }
 }
 
-/** POST to the host socket with the client token. The token goes only to a socket in a directory this user owns. */
-function post(paths: HostPaths, route: string, headers: Readonly<Record<string, string>>, body: string): Promise<Reply> {
-  const token = readToken(paths.clientToken);
-  if (token === undefined || !isOwnDirectory(path.dirname(paths.socket))) {
-    return Promise.reject(coded('ENOENT', 'no resident host has started here'));
-  }
-  return new Promise((resolve, reject) => {
-    const request = http.request(
-      {
-        socketPath: paths.socket,
-        method: 'POST',
-        path: route,
-        headers: { ...headers, authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
-        agent: false,
-      },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk: Buffer) => chunks.push(chunk));
-        response.on('error', reject);
-        response.on('end', () => resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
-      },
-    );
-    request.on('error', reject);
-    request.end(body);
-  });
+/** Why a request got no answer, for the outage log. */
+function outageOf(error: unknown): OutageReason {
+  if (error instanceof OutcomeUnknown) return outageOf(error.cause);
+  if (error instanceof StartFailed) return 'start_failed';
+  if (error instanceof HostSilent) return 'timeout';
+  // A reply that is not JSON.
+  return error instanceof SyntaxError ? 'bad_response' : 'connect_failed';
 }
 
 /** The `diagnostics` actions that are about the user, not a repository: the Host refuses a directory sent with one. */
@@ -129,7 +123,7 @@ function envelopeOf(reply: Reply): Envelope {
 export async function drainResidentHost(paths: HostPaths): Promise<'not_running' | 'draining' | 'failed'> {
   if ((await sayHello(paths)) === undefined) return 'not_running';
   try {
-    const reply = await post(paths, '/v1/drain', { 'x-atlas-origin': 'cli' }, '');
+    const reply = await exchange(paths, { method: 'POST', path: '/v1/drain', headers: { 'x-atlas-origin': 'cli' } }, HOST_SILENT_MS, systemClock);
     // 503: it is already stopping.
     return reply.status === 200 || reply.status === 503 ? 'draining' : 'failed';
   } catch {
@@ -146,9 +140,16 @@ export function createSocketHostClient(options: SocketHostClientOptions): HostCl
     ...(options.allowBuild === true ? { 'x-atlas-allow-build': '1' } : {}),
   };
 
+  const silentMs = options.silentMs ?? HOST_SILENT_MS;
   const connect = options.connect ?? connectOrElect;
+  const hello = (): Promise<Hello | undefined> => askHello(paths, silentMs, clock);
+  const post = (route: string, body: string): Promise<Reply> =>
+    exchange(paths, { method: 'POST', path: route, headers: { ...headers, 'content-type': 'application/json' }, body }, silentMs, clock);
+
   /** A build that this client's own launch produced instead of its own: the package changed under it. */
   let launchedOther: string | undefined;
+  /** The build of the host this client asked to stop, until another one answers. */
+  let leaving: string | undefined;
   /** One restart at a time: requests that fail together wait for the same one. */
   let restarting: Promise<void> | undefined;
   const once = (work: () => Promise<void>): Promise<void> =>
@@ -158,16 +159,23 @@ export function createSocketHostClient(options: SocketHostClientOptions): HostCl
 
   /** Join the host that serves; when nobody does, launch one and wait until it answers. */
   async function joinOrLaunch(): Promise<void> {
-    const connection = await connect(paths, { version: build, clock, random, tries: ELECT_TRIES });
+    const connection = await connect(paths, { version: build, clock, random, tries: ELECT_TRIES, hello });
+    if (connection.role === 'unreachable') {
+      throw new Error(
+        leaving === undefined
+          ? connection.reason
+          : `the host of build ${leaving} is still finishing its requests, such as a build, and has to end before this version's host can start. Nothing was run. Try again in a while`,
+      );
+    }
+    leaving = undefined;
     if (connection.role === 'client') return;
-    if (connection.role === 'unreachable') throw new Error(connection.reason);
     // This process never serves: a host inside an agent's process would end with that agent's session.
     await connection.lease.release();
     await options.launch();
     for (let attempt = 1; attempt <= LAUNCH_TRIES; attempt += 1) {
-      const hello = await sayHello(paths);
-      if (hello !== undefined) {
-        if (hello.build !== build) launchedOther = hello.build;
+      const answer = await hello();
+      if (answer !== undefined) {
+        if (answer.build !== build) launchedOther = answer.build;
         return;
       }
       await clock.sleep(LAUNCH_DELAY_MIN_MS + random() * (LAUNCH_DELAY_MAX_MS - LAUNCH_DELAY_MIN_MS));
@@ -177,25 +185,38 @@ export function createSocketHostClient(options: SocketHostClientOptions): HostCl
 
   const startHost = (): Promise<void> =>
     joinOrLaunch().catch((error: unknown) => {
-      throw new StartFailed(error instanceof Error ? error.message : String(error));
+      // One that is there and hangs did not fail to start.
+      throw error instanceof HostSilent ? error : new StartFailed(messageOf(error));
     });
 
-  /** Have a host of another build finish its requests and exit, so that this build's takes its place. */
+  /**
+   * Have a host of another build finish its requests and exit, so that this build's takes its place. A host that takes
+   * the connection and does not answer the hello is given no request at all: the error ends the call.
+   */
   async function replaceOtherBuild(): Promise<void> {
-    const hello = await sayHello(paths);
+    const serving = await hello();
     // Draining a build that our own launch produced would restart the host on every request.
-    if (hello === undefined || hello.build === build || hello.build === launchedOther) return;
+    if (serving === undefined || serving.build === build || serving.build === launchedOther) return;
     await once(async () => {
-      // A host that is already gone or stopping needs no drain.
-      await post(paths, '/v1/drain', headers, '').catch(() => undefined);
+      leaving = serving.build;
+      await post('/v1/drain', '').catch((error: unknown) => {
+        // A host that is already gone or stopping needs no drain.
+        if (error instanceof HostSilent) throw error;
+      });
       await startHost();
     });
   }
 
-  async function send(body: string): Promise<Reply> {
-    const reply = await post(paths, '/v1/handle', headers, body);
+  async function send(kind: string, body: string): Promise<Reply> {
+    let reply: Reply;
+    try {
+      reply = await post('/v1/handle', body);
+    } catch (error) {
+      const given = !NOT_GIVEN.has(codeOf(error)) && (error as { readonly syscall?: unknown }).syscall !== 'connect';
+      throw given && !REPEATABLE.has(kind) ? new OutcomeUnknown(kind, error) : error;
+    }
     if (reply.status === 503 && errorOf(reply)?.code === 'draining') {
-      throw coded('draining', 'the host is stopping');
+      throw Object.assign(new Error('the host is stopping'), { code: 'draining' });
     }
     return reply;
   }
@@ -207,17 +228,16 @@ export function createSocketHostClient(options: SocketHostClientOptions): HostCl
         await replaceOtherBuild();
         let reply: Reply;
         try {
-          reply = await send(body);
+          reply = await send(request.kind, body);
         } catch (error) {
-          if (!UNSERVED.has((error as { code?: unknown }).code)) throw error;
+          if (!NOT_GIVEN.has(codeOf(error)) && !BROKEN.has(codeOf(error))) throw error;
           await once(startHost);
-          reply = await send(body);
+          reply = await send(request.kind, body);
         }
         return envelopeOf(reply);
       } catch (error) {
         appendOutage(paths, { surface: options.origin, reason: outageOf(error) });
-        const cause = error instanceof Error ? error.message : String(error);
-        return errorEnvelope('host_unreachable', `The resident gsd-atlas host could not be reached: ${cause}`);
+        return errorEnvelope('host_unreachable', `The resident gsd-atlas host could not be reached: ${messageOf(error)}`);
       }
     },
   };

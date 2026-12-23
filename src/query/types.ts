@@ -110,6 +110,17 @@ export interface GuideStatus {
     readonly proposed: string | readonly string[] | null;
   }[];
   readonly hook_port: 'listening' | 'in_use' | 'off';
+  /**
+   * The hook calls this host refused since it started: a token that is not the current one, a token file it could not
+   * read, a payload it could not read as an edit. The agent hears nothing of them and its edits go on unchecked. Counts
+   * and the time of the last one, never what a call sent.
+   */
+  readonly hook_refusals: {
+    readonly token_rejected: number;
+    readonly token_unreadable: number;
+    readonly malformed: number;
+    readonly last_at: string | null;
+  };
   readonly host: {
     readonly transport: string;
     readonly pid: number;

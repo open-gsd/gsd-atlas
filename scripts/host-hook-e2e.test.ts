@@ -17,7 +17,7 @@ import { serveResidentHost } from '../src/bin/gsd-atlas-host.ts';
 import { allowAll, createRealRunner, createRecordingRunner } from '../src/command-runner/index.ts';
 import type { RecordingRunner } from '../src/command-runner/index.ts';
 import { systemClock } from '../src/facts/index.ts';
-import { openLedger } from '../src/guide/index.ts';
+import { eventKey, openLedger } from '../src/guide/index.ts';
 import { claudeHookOutputSchema, toTellEvent } from '../src/hook-adapters/index.ts';
 import { PROTOCOL_VERSION, createSocketHostClient } from '../src/host-client/index.ts';
 import type { Envelope, HostClient, TellEvent } from '../src/host-client/index.ts';
@@ -153,7 +153,7 @@ test('a hook call and a tell over the socket reach the same verdict', async (t) 
   const ledger = await openLedger({ file: path.join(defaultStateDir(world.env, world.home), 'guide', 'ledger.db'), clock: systemClock });
   t.after(() => ledger.close());
   for (const event of events) {
-    const kept = ledger.get(event.id);
+    const kept = ledger.get(eventKey(event, fs.realpathSync.native(event.session.worktree)));
     assert.ok(kept !== undefined, `the hook's event is in the ledger: ${event.paths?.join() ?? ''}`);
     assert.deepEqual((await tell(world, event)).data, kept);
     // The same facts under an id nobody has sent are decided the same way.
@@ -169,6 +169,46 @@ test('host listens on the configured hook port', async (t) => {
   await world.stop();
   await assert.rejects(post(world, {}), 'nothing listens once the host stopped');
   assert.equal(await sayHello(world.paths), undefined);
+});
+
+test('status counts the hook calls the host refused, with an index and without, and shows none of what they sent', async (t) => {
+  const world = await hostWorld(t);
+  const ask = (kind: string): Promise<Envelope> => world.client.handle({ protocol: PROTOCOL_VERSION, kind, args: { repo: world.repo } });
+  interface Shown {
+    readonly guide?: { readonly hook_refusals?: { readonly last_at: string | null } };
+  }
+  const refusals = (reply: Envelope) => ((reply.data ?? reply) as Shown).guide?.hook_refusals;
+  assert.deepEqual(refusals(await ask('status')), { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null });
+
+  const wrong = 'c'.repeat(64);
+  const url = `http://127.0.0.1:${String(world.port)}/hooks/claude-code/pre-tool-use`;
+  const edit = JSON.stringify(payload(world, 'pre-tool-use-edit.json'));
+  for (let call = 0; call < 2; call += 1) {
+    assert.equal((await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${wrong}` }, body: edit })).status, 401);
+  }
+  assert.deepEqual(await post(world, { note: 'said-by-a-hook' }), { status: 200, body: '' });
+
+  const unindexed = await ask('status');
+  assert.equal(unindexed.ok, false, 'nothing was built yet');
+  assert.equal((await ask('build')).ok, true);
+  for (const reply of [unindexed, await ask('status'), await ask('atlas_status')]) {
+    const { last_at, ...counts } = refusals(reply) ?? { last_at: null };
+    assert.deepEqual(counts, { token_rejected: 2, token_unreadable: 0, malformed: 1 });
+    assert.ok(!Number.isNaN(Date.parse(String(last_at))), String(last_at));
+    for (const secret of [wrong, readToken(world.paths.hookToken) ?? '', 'said-by-a-hook']) assert.equal(JSON.stringify(reply).includes(secret), false);
+  }
+});
+
+test('a serving host replaces a token file that was damaged, and every surface reaches it again', async (t) => {
+  const world = await hostWorld(t);
+  const { clientToken, hookToken } = world.paths;
+  for (const file of [clientToken, hookToken]) fs.writeFileSync(file, '');
+
+  const giveUp = Date.now() + 60_000;
+  while ((readToken(clientToken) === undefined || readToken(hookToken) === undefined) && Date.now() < giveUp) await new Promise((resolve) => setTimeout(resolve, 100));
+
+  assert.notEqual(await sayHello(world.paths), undefined);
+  assert.equal((await post(world, payload(world, 'pre-tool-use-edit.json'))).status, 200);
 });
 
 test('hook port collision keeps the socket serving', async (t) => {

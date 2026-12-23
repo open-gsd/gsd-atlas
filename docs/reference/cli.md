@@ -282,8 +282,10 @@ gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   
   - `profile` (`unconfirmed`, `confirmed` or `changed`), `advising_only` (true until a person confirms the profile) and `difference` (when `changed`, one `{ field, confirmed, proposed }` per field a new confirmation would change).
   - `host`: `transport`, `pid`, `started_at` and `previous`: `null` when no host before it is known, else its `started_at` and `exit`, which is `{ at, reason }` (`idle`, `signal` or `drain`) or `none_recorded` when it ended without saying so.
   - `hook_port`: `listening`, `in_use` or `off`.
+  - `hook_refusals`: the calls to the hook port that this host refused since it started: `token_rejected` (no token, or not the current one), `token_unreadable` (the token file held no token), `malformed` (the call was not an edit it could read) and `last_at`, the time of the last one or `null`. Claude Code goes on with an edit whose hook call was refused and says nothing, so that edit was not checked. Only counts are kept, never what a call sent.
   - `outages`: `count`, `last_reason`, `last_at` and `since`, the start of the latest window with no host. These are the outages this host has told a session about.
-- Without `--json`, stderr also carries one line each for the profile, the host and the outages. stdout is the same envelope either way.
+- Without `--json`, stderr also carries one line each for the profile, the host and the outages, and one for refused hook calls when there were any. stdout is the same envelope either way.
+- When hook calls were refused, run [`gsd-atlas init`](#gsd-atlas-init). It writes the current token into Claude Code's settings, which hold an old one after the cache folder was cleared or a damaged token file was replaced. The counts stay until the host ends, so compare `last_at` with the time you ran it.
 - A repository with no index answers `not_indexed` and exits 2. It is an error answer, so `data` is `null`, and the object described under `data.guide` is in the envelope's optional `guide` field instead. The same text lines follow the reason on stderr, and a `hook_port_in_use` warning is added when another program holds the hook port. Asking creates no index and writes nothing to the repository.
 - Claude Code's `PreToolUse` hook is an `http` hook: while no host runs, it fails open and nothing is logged. The next host therefore reads the record its predecessor left and adds an outage: `host_died` when no exit was recorded, `host_stopped` when the predecessor stopped by itself (idle, or a signal) after answering a session. A drain (an upgrade, or `init` after a port change) adds none. The hooks send nothing when a session ends, so an idle stop is reported even if the session was already closed.
 - The next host starts with the next command or `SessionStart` hook. Until then nothing shows the outage. After that, the next session context says so; `status` run before any session shows `previous.exit` as `none_recorded` for a host that died, and `outages.count` stays 0 until a session has been told.
@@ -577,6 +579,7 @@ gsd-atlas lang test <module-folder>|<module-id> [root flags]
 | `hints` | array of strings | Fixed sentences about the answer. |
 | `retry_after` | number | Milliseconds to wait; present only on a `busy` error. |
 | `degraded` | array | Why the answer is weaker than a full, fresh one (see [Degraded codes](#degraded-codes)). Absent when empty. |
+| `tier` | string | On `context`, `impact` and `ask` answers: the weakest tier behind the references, relations and hops shown. `precise`: the compiler resolved all of them. `grammar`: at least one was matched by name or joined through the import graph, or there is none. `none`: no code tool answered. |
 | `answer_id` | string | `a_` and 16 hexadecimal digits, new for every answer. Present on the answers and error answers of the code tools and `explain`, `health` and `lang list`; absent on `build`, `maintain`, `status`, `history`, `rate`, `allow`, `bug`, `diagnostics` and `init`. `explain` accepts it, and `bug --answer` names it. The flight recorder keeps only the newest answers of a repository, on this machine. |
 
 `confidence` is `EXTRACTED` or `INFERRED`. Optional fields are left out of the JSON when they have no value.
@@ -608,6 +611,7 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `unknown_worktree` | error | The directory is not a worktree of the repository. | 2 |
 | `tenant_closed` | error | The repository was closed while the request ran. | 2 |
 | `unavailable` | error | The index status is not available from this host right now. | 2 |
+| `host_unreachable` | error | The resident host gave no answer: it could not be started, the connection to it broke, it said nothing for 60 seconds, or a host of another version is still finishing its requests. The text says which. On `health`, which then answers in its own process, it is a warning. | 2; 0 on `health` |
 | `internal_error` | error | A bug inside the host; the subject names the error type. | 2 |
 | `module_not_found` | error | `lang test` target is neither a module folder nor a known module id. | 1 |
 | `invalid_handle` | error | `explain` was given a handle that is malformed, too long or not a fact of this index. | 2 |
@@ -631,6 +635,8 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `atlasignore_unusable` | warning | A `.atlasignore` was not used: it is over 64 KiB in total, is not valid text, or is not a regular file. | 0 |
 | `user_config_ignored` | warning | The user configuration file, or `GSD_ATLAS_STORE_DIR`, was ignored. | 0 |
 
+When the connection to the resident host breaks while a request is under way, a question, `tell`, `status`, `health`, `history` and reading a profile are sent once more. `build`, `maintain`, `rate`, `profile confirm`, `diagnostics` and `bug` are not, because they change something: the text of `host_unreachable` then says that it is not known whether the command was carried out. A host that falls silent is sent nothing again, and no second host is started beside it.
+
 ## Degraded codes
 
 A degraded answer still carries its data. The `degraded` codes, their order and their meanings are in [the MCP reference](mcp.md#degraded-codes); the command line reports the same codes in the same field.
@@ -650,6 +656,7 @@ A degraded answer still carries its data. The `degraded` codes, their order and 
 | Maximum limit | 200 | A larger `--limit` is clamped to this. |
 | Cursor length | 1024 | The longest `more` cursor accepted, in characters. |
 | Fresh wait | 2000 | Milliseconds an answer waits for `--fresh` paths. |
+| Host silence | 60 | Seconds a command waits for a word from the resident host before it answers `host_unreachable`. A host that is working says so every 5 seconds, so a long `build` is not cut off. |
 | Resolve timeout | 1500 | Milliseconds the reference resolver may take before the answer degrades. |
 | Impact depth | 2 | Hops `impact` follows when `--depth` is not given. |
 | Impact maximum depth | 5 | A larger `--depth` is reduced to this. |

@@ -76,6 +76,17 @@ export const tellEventSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...eventFields, kind: kind.exclude(actionKinds), action: z.enum(ACTIONS).optional() }),
 ]);
 
+/**
+ * An event as `atlas_tell` publishes its arguments: one plain object, because model providers refuse a tool whose input
+ * schema is a union at the top. It cannot say when an action is required, so its description does, and `tellEventSchema`
+ * is what an event is checked with.
+ */
+export const tellToolInputSchema = z.strictObject({
+  ...eventFields,
+  kind,
+  action: z.enum(ACTIONS).optional().describe('What the agent does. Required for the kinds before_action and after_action.'),
+});
+
 export type Session = z.infer<typeof sessionSchema>;
 export type AskRequest = z.infer<typeof askRequestSchema>;
 export type TellEvent = z.infer<typeof tellEventSchema>;

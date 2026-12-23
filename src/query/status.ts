@@ -103,15 +103,28 @@ function hostLine({ host, hook_port }: GuideStatus): string {
   return `host pid ${String(host.pid)} (${host.transport}) since ${host.started_at}, ${port}; ${before}`;
 }
 
+/** Nothing while no call was refused. */
+function refusalLines({ hook_refusals: { token_rejected, token_unreadable, malformed, last_at } }: GuideStatus): string[] {
+  const parts = [
+    ...(token_rejected === 0 ? [] : [`${String(token_rejected)} with a wrong token`]),
+    ...(token_unreadable === 0 ? [] : [`${String(token_unreadable)} while the token file held no token`]),
+    ...(malformed === 0 ? [] : [`${String(malformed)} that it could not read as an edit`]),
+  ];
+  if (parts.length === 0) return [];
+  return [
+    `hook calls this host refused: ${parts.join(', ')}; last at ${String(last_at)}. Nothing was checked for them. Run gsd-atlas init to give the hooks the current token`,
+  ];
+}
+
 function outageLine({ outages: { count, last_reason, last_at, since } }: GuideStatus): string {
   if (count === 0) return 'outages: none told to a session by this host';
   const window = since === null ? '' : `, no host from ${since}`;
   return `outages told to a session by this host: ${String(count)}, last ${String(last_reason)} at ${String(last_at)}${window}`;
 }
 
-/** The text of `status`'s resident host part: one line each for the profile, the host and the outages. */
+/** The text of `status`'s resident host part: one line each for the profile, the host, any refused hook calls and the outages. */
 export function guideLines(guide: GuideStatus): string[] {
-  return [profileLine(guide), hostLine(guide), outageLine(guide)];
+  return [profileLine(guide), hostLine(guide), ...refusalLines(guide), outageLine(guide)];
 }
 
 const UNAVAILABLE_MESSAGE ='The index status is not available from this host right now.';

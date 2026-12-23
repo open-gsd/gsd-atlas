@@ -19,6 +19,7 @@ const FACTS = {
   start: { record: { pid: 7, build: '1.0.0', started_at: '2026-12-22T10:00:00.000Z' }, previous: undefined },
   transport: 'unix-socket',
   hookPort: 'listening',
+  hookRefusals: { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
   outages: { count: 0, last_reason: null, last_at: null, since: null },
 } as const;
 

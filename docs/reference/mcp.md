@@ -84,15 +84,17 @@ Every input schema is strict: an argument that is not listed is refused. Each to
 
 Result `data`: `rules` and `facts` (empty, because no rules exist yet), `approved_way` (`null`), `result` and `profile` (`status`, `advising_only`). For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. For `atlas_impact`, it is the `data` of [`code_impact`](#code_impact). With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. A question that names no symbol has `result` `null`, `degraded` `no_rules` and a hint that asks for one. `atlas_history`, `atlas_check`, `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
 
+The envelope's `tier` is the one of the code tool that answered. An answer about several symbols has the weakest of theirs, and one from `code_find` is `grammar`.
+
 ### atlas_tell
 
 Tells the Guide that something happened and returns its verdict. The arguments are one event of [the published event schema](../../schemas/gsd-atlas-guide.schema.json). The command line sends the same event with [`gsd-atlas tell`](cli.md#gsd-atlas-tell).
 
 | Input | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `id` | string | yes | The event's id. An id is decided once: a repeat returns the first verdict. |
+| `id` | string | yes | The event's id. An id is decided once for a repository, session, agent and `kind`: a repeat returns the first verdict, whichever surface sends it. |
 | `kind` | string | yes | `session_start`, `session_end`, `before_compaction`, `stop`, `before_action`, `after_action`, `grilling_answer`, `decision` or `external_event`. |
-| `action` | string | for `before_action` and `after_action` | `edit`, `write`, `search`, `command`, `commit`, `push` or `pull_request`. |
+| `action` | string | for `before_action` and `after_action` | `edit`, `write`, `search`, `command`, `commit`, `push` or `pull_request`. The tool's schema lists it as optional, because a plain object schema cannot make one field depend on another; an event that needs it and has none is refused with `bad_request`. |
 | `session` | object | yes | `surface`, `session_id`, `agent_id` (optional), `caller` (`agent` or `person`) and `worktree` (an absolute directory inside the repository). |
 | `paths` | array of string | no | The files the event is about. |
 | `proposed_content` | string | no | The content an edit or write is about to make. |
@@ -163,6 +165,8 @@ Result `data`:
 - `file`: present only when the project's compiler configuration says what the defining file compiles to: `{ path, emittedAs[] }`, with `emittedAs` the repository-relative output paths (for example `src/lib.cts` to `out/lib.cjs`). Absent for a file in no TypeScript project, and for a repository with no tsconfig.
 - `supertypes[]` and `subtypes[]`: present only when the compiler reported a relation of the best-ranked definition, and never empty. A supertype is what the symbol extends or implements, or the base member it overrides (a class lists the `overrides` of its members too); a subtype is what extends or implements it, or the member that overrides it. Each item has `relation` (`extends`, `implements` or `overrides`), `name`, `kind`, `path`, `line`, `col`, `confidence` (always `EXTRACTED`) and `citation`, which points at the other symbol's definition. They count against `limit` and `budget_tokens` and continue with `more` like the items of `results[]`.
 
+The envelope's `tier` is `precise` when every reference, supertype and subtype shown comes from the compiler, and `grammar` when one does not or none is shown. The other sections are read from the source text in the same way with or without a compiler, so they do not change it.
+
 ### ADR citations
 
 Which comments count as citations, how a number is joined to an ADR file, the statuses, the bounds and the gap diagnostic are in [the ADR citations reference](adr-citations.md). `code_find`, `code_refs` and `code_context` answer questions about citations and ADR files without a new tool:
@@ -194,6 +198,8 @@ Result `data`:
 
 The `extends`, `implements` and `overrides` hops come from the compiler's relations: a subclass or implementer of the seed, or a member that overrides a seed method, with confidence `EXTRACTED`. When the compiler is late the answer is the grammar-tier chain with `resolver_timeout`, and a later call includes them. Each item is reported once per seed, at the smallest hop that reaches it. A hop keeps at most 200 items per seed; anything cut is reported with `truncated` and a hint. With `depth` 0 the answer is empty with the hint `Depth 0 follows no hops. Pass a depth of 1 or more.`
 
+The envelope's `tier` is `precise` when the compiler resolved every hop that leads to the items shown, and `grammar` otherwise. An `import` hop comes from the grammar tier's import graph, so an answer that shows one is `grammar`.
+
 ### atlas_status
 
 Description: `Report how current the index is for a repository: its watermark, stale paths, store health and active tiers.`
@@ -216,7 +222,7 @@ Result `data`:
 | `policy` | `off`. |
 | `health` | `ok` or `degraded`. |
 | `reasons[]` | Why the index is degraded, in this order: `follower`, `rebuilding`, `reconciling`, `stale_files`, `watch_fallback`, `indexer_failures`. |
-| `guide` | Present when the resident host answers: the profile status, the host, the hook port and the outages, as in [`data.guide` of `gsd-atlas status`](cli.md#gsd-atlas-status). It adds no health reason and no degraded code. |
+| `guide` | Present when the resident host answers: the profile status, the host, the hook port, the hook calls it refused and the outages, as in [`data.guide` of `gsd-atlas status`](cli.md#gsd-atlas-status). It adds no health reason and no degraded code. |
 
 A repository with no index has no `data` to report: the answer is the [`not_indexed` error envelope](#error-envelopes). When the resident host answers, that envelope also carries an optional top-level `guide` field with the same object as `data.guide`.
 
@@ -345,6 +351,7 @@ An error answer has schema `gsd-atlas.error/1`, `ok: false`, `data: null` and on
 | `schema_too_new` | The index was written by a newer gsd-atlas. | `The index of this repository was written by a newer gsd-atlas. Upgrade gsd-atlas, or remove the index.` |
 | `busy` | The host is busy; the envelope carries `retry_after` in milliseconds. | `The host is busy. Try again in <n> milliseconds.` |
 | `timeout` | The request took too long. | `The request took too long and was stopped.` |
+| `host_unreachable` | The resident host gave no answer: it could not be started, the connection to it broke, it said nothing for 60 seconds, or a host of another version is still finishing its requests. | `The resident gsd-atlas host could not be reached: <reason>` |
 | `unavailable` | `atlas_status` could not read the status. | `The index status is not available from this host right now.` |
 | `invalid_args` | The Host or Query refused an argument. | `<field>: <reason>` for the first problem. |
 | `invalid_handle` | `code_explain` was given a handle that is malformed, longer than 2048 characters, or not a fact of this index. | `That handle is not a fact handle of this repository index. Pass the debug value of a citation unchanged.` |

@@ -3,7 +3,7 @@
  * shim, hooks) reach it through the HostClient; they never import this module directly.
  */
 export { DEFAULT_QUERY_CONFIG, resolveQueryConfig } from './defaults.ts';
-export { ERROR_SCHEMA, errorEnvelope } from './envelope.ts';
+export { ERROR_SCHEMA, errorEnvelope, weakestTier } from './envelope.ts';
 export { createQuery } from './query.ts';
 export { BUG_HINT, HEALTH_REASONS, POLICY_OFF, guideLines } from './status.ts';
 export { cleanField } from './cite.ts';

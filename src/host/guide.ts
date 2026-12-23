@@ -14,12 +14,12 @@ import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellE
 import type { AskBackend, AskRequest, EventKind, GuideDeps, Ledger, TellEvent } from '../guide/index.ts';
 import { takeOutages } from '../host-transport/index.ts';
 import type { HostStart, OutageLog, OutageReason } from '../host-transport/index.ts';
-import { buildRequest, cleanField, errorEnvelope } from '../query/index.ts';
+import { buildRequest, cleanField, errorEnvelope, weakestTier } from '../query/index.ts';
 import type { GuideStatus } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
-import type { HookPortState, RequestContext } from './types.ts';
+import type { HookPortState, HookRefusals, RequestContext } from './types.ts';
 
 export const ASK_KIND = 'ask';
 export const TELL_KIND = 'tell';
@@ -75,17 +75,19 @@ export interface StatusGuideFacts {
   readonly start: Pick<HostStart, 'record' | 'previous'>;
   readonly transport: string;
   readonly hookPort: HookPortState;
+  readonly hookRefusals: HookRefusals;
   readonly outages: OutageCounts;
 }
 
 /** What `status` shows of the resident host for one worktree: its profile, this process, the one before it and the outages taken. */
 export async function statusGuide(
   repo: Pick<Resolved, 'tree' | 'worktree'>,
-  { start: { record, previous }, transport, hookPort, outages }: StatusGuideFacts,
+  { start: { record, previous }, transport, hookPort, hookRefusals, outages }: StatusGuideFacts,
 ): Promise<GuideStatus> {
   return {
     ...(await profilePart(repo)),
     hook_port: hookPort,
+    hook_refusals: hookRefusals,
     host: {
       transport,
       pid: record.pid,
@@ -238,6 +240,7 @@ function together(replies: readonly Envelope[]): Envelope {
     ...(nonce === undefined ? {} : { untrusted_text: { nonce, entries: all.flatMap((each) => each.untrusted_text?.entries ?? []) } }),
     ...(truncated ? { truncated: true } : {}),
     ...(hints.length === 0 ? {} : { hints }),
+    tier: weakestTier(all.map((each) => each.tier)),
   });
   return degraded.length === 0 ? envelope : { ...envelope, degraded };
 }
@@ -340,7 +343,10 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       backends,
       ...(repo === undefined
         ? {}
-        : { staleness: (paths: readonly string[], directory: string) => options.freshness(repo, fromRoot(repo, directory, paths)) }),
+        : {
+            repositoryOf: () => repo.worktree,
+            staleness: (paths: readonly string[], directory: string) => options.freshness(repo, fromRoot(repo, directory, paths)),
+          }),
       ...(log === undefined ? {} : { outageNote: () => outageNote(log) }),
     });
   }

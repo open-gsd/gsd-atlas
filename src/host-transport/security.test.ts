@@ -239,6 +239,35 @@ describe('host files', { skip }, () => {
     });
   });
 
+  it('a host that starts replaces a token file that holds no token, and keeps one that does', async () => {
+    const damaged = ['', 'not a token', 'a'.repeat(63), `${'a'.repeat(64)}\n${'b'.repeat(64)}`];
+    for (const text of damaged) {
+      for (const name of ['clientToken', 'hookToken'] as const) {
+        await withPaths(async (paths) => {
+          ensureTokens(paths);
+          const other = name === 'clientToken' ? 'hookToken' : 'clientToken';
+          const kept = readToken(paths[other]);
+          fs.writeFileSync(paths[name], text, { mode: 0o644 });
+          ensureTokens(paths);
+          assert.equal(fs.readFileSync(paths[name], 'utf8') === text, true, 'a process that is not the host replaces nothing');
+          fs.chmodSync(paths[other], 0o644);
+
+          const server = await serveHostSocket({ paths, build: 'test', protocol: PROTOCOL_VERSION, onDrain: () => {}, handle: async () => okEnvelope('test/pong@1', {}) });
+          try {
+            assert.ok(readToken(paths[name]) !== undefined, `${name} holding ${JSON.stringify(text)}`);
+            assert.equal(mode(paths[name]), 0o600);
+            assert.ok(readToken(paths[other]) === kept);
+            assert.equal(mode(paths[other]), 0o600);
+            assert.equal((await sayHello(paths))?.build, 'test');
+            assert.deepStrictEqual(fs.readdirSync(paths.dir).sort(), ['client.token', 'hook.token', 'host.sock'], 'no temp file is left');
+          } finally {
+            await server.close();
+          }
+        });
+      }
+    }
+  });
+
   it('a host directory that is a link is refused', async () => {
     await withPaths(async (paths) => {
       const elsewhere = path.join(path.dirname(paths.dir), 'elsewhere');
@@ -269,6 +298,45 @@ describe('host files', { skip }, () => {
       } finally {
         planted.close();
       }
+    });
+  });
+});
+
+describe('host socket: the socket file', { skip }, () => {
+  const hello = { method: 'GET' as const, path: '/v1/hello', body: '' };
+  const serve = (paths: HostPaths, build: string) =>
+    serveHostSocket({ paths, build, protocol: PROTOCOL_VERSION, onDrain: () => {}, handle: async () => okEnvelope('test/pong@1', {}) });
+
+  it('a host that ends leaves the socket of the host that took its place', async () => {
+    await withPaths(async (paths) => {
+      const first = await serve(paths, 'first');
+      // Someone deleted the first one's files, so a second one was elected beside it.
+      fs.rmSync(paths.socket);
+      const second = await serve(paths, 'second');
+      try {
+        await first.close();
+
+        const reply = await socketRequest(paths.socket, { ...hello, token: readToken(paths.clientToken) });
+        assert.equal((reply.body as { build?: string }).build, 'second');
+      } finally {
+        await first.close();
+        await second.close();
+      }
+    });
+  });
+
+  it('a host takes the place of a socket a dead one left, and removes its own', async () => {
+    await withPaths(async (paths) => {
+      ensureTokens(paths);
+      fs.writeFileSync(paths.socket, '');
+      const server = await serve(paths, 'only');
+      try {
+        assert.equal((await socketRequest(paths.socket, { ...hello, token: readToken(paths.clientToken) })).status, 200);
+        assert.deepStrictEqual(fs.readdirSync(paths.dir).sort(), ['client.token', 'hook.token', 'host.sock']);
+      } finally {
+        await server.close();
+      }
+      assert.deepStrictEqual(fs.readdirSync(paths.dir).sort(), ['client.token', 'hook.token']);
     });
   });
 });

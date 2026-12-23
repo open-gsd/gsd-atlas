@@ -42,13 +42,23 @@ function writeToken(file: string, random: RandomSource): string {
   return token;
 }
 
-/** Create whichever token file is missing. An existing token is never rewritten. */
+/** Create whichever token file is missing. An existing file is never rewritten, whatever it holds. */
 export function ensureTokens(paths: HostPaths, random: RandomSource = randomBytes): void {
   ensurePrivateDir(paths.dir);
   for (const file of [paths.clientToken, paths.hookToken]) {
     if (fs.existsSync(file)) fs.chmodSync(file, 0o600);
     else writeToken(file, random);
   }
+}
+
+/**
+ * Write a new token over each file that holds none: missing, empty, damaged or unreadable. Only the process that holds
+ * the host lease may call this, so no two processes replace one another's. A replaced hook token leaves the one in the
+ * user's settings stale; the host counts the calls it then refuses, for `status`.
+ */
+export function repairTokens(paths: HostPaths, random: RandomSource = randomBytes): void {
+  ensurePrivateDir(paths.dir);
+  for (const file of [paths.clientToken, paths.hookToken]) if (readToken(file) === undefined) writeToken(file, random);
 }
 
 /** Replace the hook token and return the new one. The client token is not touched. */
