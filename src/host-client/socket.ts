@@ -16,7 +16,7 @@ import type { HostClient } from './index.ts';
 export interface SocketHostClientOptions {
   readonly paths: HostPaths;
   /** Who the requests come from. The host decides powers from it. */
-  readonly origin: 'cli' | 'mcp';
+  readonly origin: 'cli' | 'mcp' | 'hook';
   /** The client was started with `--allow-build`. Default false. */
   readonly allowBuild?: boolean;
   /** This client's build version. */
@@ -83,6 +83,9 @@ function post(paths: HostPaths, route: string, headers: Readonly<Record<string, 
   });
 }
 
+/** The `diagnostics` actions that are about the user, not a repository: the Host refuses a directory sent with one. */
+const ABOUT_NO_REPOSITORY: ReadonlySet<unknown> = new Set(['status', 'set', 'history']);
+
 /**
  * The request with the client's directory in it when it names no repository, so the host never answers about its own
  * working directory. The language kinds find modules through the Host's roots, which are replaced by the client's.
@@ -92,7 +95,7 @@ function forClient(request: Request, cwd: string): Request {
   if (typeof given !== 'object' || Array.isArray(given)) return request;
   const args: Record<string, unknown> = { ...given };
   const named = args['repo'] !== undefined || args['cwd'] !== undefined;
-  if (!named) args['cwd'] = cwd;
+  if (!named && !(request.kind === 'diagnostics' && ABOUT_NO_REPOSITORY.has(args['action']))) args['cwd'] = cwd;
   if (request.kind === 'lang_list' || request.kind === 'lang_test') {
     args['roots'] ??= { ...(args['repo'] === undefined ? { repoRoot: cwd } : {}), npmRoots: [cwd] };
   }

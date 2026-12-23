@@ -290,7 +290,7 @@ describe('gsd-atlas under signals', () => {
     return files;
   }
 
-  it('SIGTERM to the CLI exits 143 after disposing, with no dirty sentinel left', { skip: SIGNAL_SKIP }, async (t) => {
+  it('SIGTERM to the CLI exits 143, and the host that runs its build leaves no lease or dirty sentinel', { skip: SIGNAL_SKIP }, async (t) => {
     const world = await setup(t, manyFiles(600));
     const bin = new Bin(CLI_BIN, ['build', '--repo', world.repo], world.outside, world.env);
     t.after(() => {
@@ -302,6 +302,8 @@ describe('gsd-atlas under signals', () => {
     const done = await bin.finish();
     assert.equal(done.signal, null, `the CLI handled the signal instead of dying by it: ${done.stderr}`);
     assert.equal(done.code, 143, `the build must still be running when the signal arrives: ${done.stderr}`);
+    // The build runs in the resident host, which finishes it before it ends.
+    await signalResidentHost(world.env, 'SIGTERM');
     assert.deepEqual(filesNamed(world.storeRoot, 'lease.json'), [], 'the writer lease is released');
     assert.deepEqual(filesNamed(world.storeRoot, 'dirty'), [], 'no dirty sentinel is left');
   });

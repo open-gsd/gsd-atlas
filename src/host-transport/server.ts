@@ -16,7 +16,8 @@ export type TransportOrigin = 'cli' | 'mcp' | 'hook';
 
 export interface ServeHostSocketOptions {
   readonly paths: HostPaths;
-  readonly handle: (request: Request, origin: TransportOrigin) => Promise<Envelope>;
+  /** `allowBuild` is what the client says it was started with; the handler decides what it gives each origin. */
+  readonly handle: (request: Request, origin: TransportOrigin, allowBuild: boolean) => Promise<Envelope>;
   /** The build version hello reports. */
   readonly build: string;
   readonly protocol: number;
@@ -175,7 +176,7 @@ export async function serveHostSocket(options: ServeHostSocketOptions): Promise<
       fail(response, 400, 'invalid_request', 'the body is not a Request');
       return;
     }
-    const envelope = await handle(request, origin);
+    const envelope = await handle(request, origin, incoming.headers['x-atlas-allow-build'] === '1');
     // A drain may have started while the handler ran; this connection is not reused.
     if (closed !== undefined) response.setHeader('connection', 'close');
     send(response, 200, envelope);

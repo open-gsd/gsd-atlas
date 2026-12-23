@@ -42,11 +42,18 @@ export interface UserConfig {
 }
 
 /**
- * Who started this Host (D-15, SEC-02). `cli` is a person at a terminal. `mcp` is an agent's server: it never records an
- * approval (`allow` is refused) and, unless the server was started with `--allow-build`, never runs a command from the
- * user's permission list.
+ * Who a request comes from (D-15, SEC-02). `cli` is a person at a terminal. `mcp` is an agent's server: it never records
+ * an approval (`allow` is refused) and, unless the server was started with `--allow-build`, never runs a command from the
+ * user's permission list. `hook` is an agent host's hook: it has no more power than `mcp` and never the permission list.
  */
-export type HostOrigin = 'cli' | 'mcp';
+export type HostOrigin = 'cli' | 'mcp' | 'hook';
+
+/** The powers of one request. The client declares them; one resident host serves clients of every origin. */
+export interface RequestContext {
+  readonly origin: HostOrigin;
+  /** The `mcp` client was started with `--allow-build`. It gives no other origin anything. */
+  readonly allowBuild: boolean;
+}
 
 export interface HostOptions {
   /** The default module search roots. The composition root alone knows the home and working directories. */
@@ -68,10 +75,22 @@ export interface HostOptions {
   /** The user-level configuration folder; the cache fallback lives under it when `cacheRoot` is not given. */
   readonly userDir?: string;
   readonly config?: UserConfig;
-  /** Who started this Host. Default `cli`. */
+  /** The origin of a request that carries no context of its own. Default `cli`. */
   readonly origin?: HostOrigin;
-  /** `--allow-build` of the MCP server: the user's permission list applies to an `mcp` origin too. Default false. */
+  /** `--allow-build` for a request that carries no context: the user's permission list applies to `mcp` too. Default false. */
   readonly allowBuild?: boolean;
+  /**
+   * The user's permission list as it is now. The resident host sets it, so that an approval recorded while it runs is
+   * seen by the next request. Default: `config.permissions`, as it was read.
+   */
+  readonly userPermissions?: () => UserPermissions | undefined;
+  /**
+   * The runner for a command the user approved, built with `permissions`. Default: `runner` when one is given (composed
+   * with the same list), else a real runner.
+   */
+  readonly userRunner?: (permissions: UserPermissions) => CommandRunner;
+  /** The transport reports name. Default: `in-process` for a `cli` Host, `stdio` for another. */
+  readonly transport?: 'unix-socket';
   /** The version of this build, recorded in a new store. */
   readonly version?: string;
   /** False: record no metrics. Default true. */
@@ -146,8 +165,11 @@ export interface HostOptions {
 }
 
 export interface Host {
-  /** Answer one request. Every outcome, including every error, is an envelope; only a bug rejects. */
-  handle(request: Request): Promise<Envelope>;
+  /**
+   * Answer one request with the powers of `context`, by default the Host's own `origin` and `allowBuild`. Every outcome,
+   * including every error, is an envelope; only a bug rejects.
+   */
+  handle(request: Request, context?: RequestContext): Promise<Envelope>;
   /** Close one tenant and forget it; the next request for its repository opens it again. */
   closeTenant(storeId: string): Promise<void>;
   /** Close every tenant. Safe to call twice. */

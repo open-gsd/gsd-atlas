@@ -12,8 +12,9 @@ import { after, describe, it } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { composeHost, readVersion } from '../src/bin/compose.ts';
-import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
+import { allowAll, commandHash, createRealRunner } from '../src/command-runner/index.ts';
 import { PROTOCOL_VERSION } from '../src/host-client/index.ts';
+import { addAllowEntry } from '../src/host/index.ts';
 import { hostPaths, readToken, sayHello } from '../src/host-transport/index.ts';
 import type { Hello, HostPaths } from '../src/host-transport/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
@@ -26,6 +27,7 @@ import type { Envelope } from './test-helpers/mcp-process.ts';
 import { socketRequest } from './test-helpers/socket-request.ts';
 
 const BIN = path.resolve(import.meta.dirname, '..', 'src', 'bin', 'gsd-atlas-mcp.ts');
+const CLI = path.resolve(import.meta.dirname, '..', 'src', 'bin', 'gsd-atlas.ts');
 const TOY = path.resolve(import.meta.dirname, '..', 'test', 'fixtures', 'modules', 'toy');
 const runner = createRealRunner({ decide: allowAll });
 
@@ -71,6 +73,10 @@ interface World {
   start(cwd?: string): Shim;
   /** Who serves the socket now, if anybody. */
   host(): Promise<Hello | undefined>;
+  /** Run `gsd-atlas` to completion in the repository, as the person who ran the agent would. */
+  cli(args: readonly string[]): Promise<{ readonly code: number | null; readonly envelope: Envelope }>;
+  /** The atlas user directory of this world. */
+  readonly userDir: string;
 }
 
 /** Ask the serving host to drain, and wait until its process is gone. */
@@ -156,6 +162,14 @@ async function makeWorld(t: TestContext, options: WorldOptions = {}): Promise<Wo
       if (hello !== undefined) seen.add(hello.pid);
       return hello;
     },
+    async cli(args) {
+      const person = createRealRunner({ decide: allowAll, env: { ...process.env, ...env } });
+      const done = await person.run({ executable: process.execPath, args: [CLI, ...args], cwd: repo.dir, timeoutMs: CEILING_MS });
+      const text = Buffer.from(done.stdout).toString('utf8');
+      assert.ok(text.startsWith('{'), `gsd-atlas ${args.join(' ')} printed no envelope: ${Buffer.from(done.stderr).toString('utf8')}`);
+      return { code: done.exitCode, envelope: JSON.parse(text) as Envelope };
+    },
+    userDir: env['GSD_ATLAS_USER_DIR'] as string,
   };
 }
 
@@ -189,6 +203,46 @@ describe('the resident host behind gsd-atlas-mcp', { skip: process.platform === 
     assert.equal(again.envelope.ok, true, JSON.stringify(again.envelope.diagnostics));
     assert.equal((await world.host())?.pid, host.pid, 'a second shim joins the running host');
     await second.client.shutdown();
+  });
+
+  it('after an agent session ends, gsd-atlas build and maintain run through the host that stayed up', async (t) => {
+    const script = [process.execPath, 'tools/index.mjs'] as const;
+    const world = await makeWorld(t, {
+      prepare: (repoDir) => {
+        const moduleDir = path.join(repoDir, '.gsd-atlas', 'languages', 'idx');
+        fs.cpSync(TOY, moduleDir, { recursive: true, filter: (from) => !path.basename(from).startsWith('fixtures') });
+        const manifest = JSON.parse(fs.readFileSync(path.join(moduleDir, 'atlas-lang.json'), 'utf8')) as Record<string, unknown>;
+        fs.writeFileSync(
+          path.join(moduleDir, 'atlas-lang.json'),
+          JSON.stringify({ ...manifest, name: 'idx', extensions: ['.idx'], tiers: ['grammar', 'precise'], precise: { command: script } }),
+        );
+        fs.mkdirSync(path.join(repoDir, 'tools'));
+        fs.writeFileSync(path.join(repoDir, 'tools', 'index.mjs'), 'process.exit(0);\n');
+      },
+    });
+    const shim = world.start(world.repo.dir);
+    await shim.client.handshake();
+    const call = await shim.client.callTool('atlas_status', { repo: world.repo.dir });
+    assert.equal(call.envelope.ok, true, JSON.stringify(call.envelope.diagnostics));
+    await shim.client.shutdown();
+    const host = await world.host();
+    assert.ok(host !== undefined, 'the host stays up after the agent session');
+
+    const succeed = async (args: readonly string[]): Promise<Envelope> => {
+      const done = await world.cli(args);
+      assert.equal(done.code, 0, `${args.join(' ')}: ${JSON.stringify(done.envelope.diagnostics)}`);
+      return done.envelope;
+    };
+    await succeed(['build']);
+    await succeed(['maintain']);
+    const ran = async (): Promise<boolean | undefined> =>
+      ((await succeed(['maintain', 'resolve'])).data as { tasks: { resolve: { precise?: { command?: { ran: boolean } } } } }).tasks.resolve.precise?.command?.ran;
+    assert.equal(await ran(), false, 'nothing is approved yet');
+    const sha256 = commandHash({ executable: script[0], args: [script[1]], cwd: '.' }, world.repo.dir);
+    assert.ok(sha256 !== null);
+    assert.equal(addAllowEntry(world.userDir, { repo: world.repo.dir, executable: script[0], sha256 }).ok, true);
+    assert.equal(await ran(), true, 'the running host saw the approval');
+    assert.equal((await world.host())?.pid, host.pid, 'one host served all of it');
   });
 
   it("a request that names no repository is answered about the shim's working directory", async (t) => {

@@ -2,9 +2,10 @@
 /**
  * The `gsd-atlas` command: it wires the real process into `runCliMain` (`cli-main.ts`): the shared composition root
  * (`compose.ts`, the one place that knows the working directory, the home directory and the environment) builds the
- * Host on the first request, and the in-process HostClient goes to the CLI adapter together with the real environment
- * `init` and the relative `--repo` and `--cwd` flags need. The Host is closed, and the Grammar Engine's workers with
- * it, when the command ends or on the first SIGTERM or SIGINT (`shutdown.ts`).
+ * client on the first request, and it goes to the CLI adapter together with the real environment `init` and the
+ * relative `--repo` and `--cwd` flags need. Whatever opens a store is served by the resident host, which keeps working
+ * on a request after this command is gone. A Host the command composed for itself is closed, and the Grammar Engine's
+ * workers with it, when the command ends or on the first SIGTERM or SIGINT (`shutdown.ts`).
  */
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { runCli } from '../cli/index.ts';
 import { runCliMain } from './cli-main.ts';
-import { composeHost, readVersion } from './compose.ts';
+import { composeCliClient, readVersion } from './compose.ts';
 import { installShutdownHandlers } from './shutdown.ts';
 
 const cwd = process.cwd();
@@ -45,7 +46,7 @@ function askOnTerminal(question: string): Promise<string> {
 
 process.exitCode = await runCliMain({
   argv: process.argv.slice(2),
-  compose: () => composeHost({ cwd, env: process.env, stderr: process.stderr, origin: 'cli' }),
+  compose: () => composeCliClient({ cwd, env: process.env, stderr: process.stderr }),
   runCli,
   version: readVersion,
   stdout: process.stdout,

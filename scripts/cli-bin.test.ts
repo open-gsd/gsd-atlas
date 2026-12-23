@@ -11,6 +11,7 @@ import type { TestContext } from 'node:test';
 
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
+import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const BIN = path.resolve(import.meta.dirname, '..', 'src', 'bin', 'gsd-atlas.ts');
 const MCP_BIN = path.resolve(import.meta.dirname, '..', 'src', 'bin', 'gsd-atlas-mcp.ts');
@@ -48,14 +49,17 @@ interface Setup {
 async function setup(t: TestContext): Promise<Setup> {
   const tmp = makeTempDir();
   const repo = await createTempGitRepo({ runner, world: { committed: { 'a.txt': 'text\n' } } });
-  t.after(() => {
-    tmp.cleanup();
-    repo.cleanup();
-  });
   const home = path.join(tmp.path, 'home');
   fs.mkdirSync(home, { recursive: true });
   const userDir = path.join(tmp.path, 'user');
-  return { home, userDir, repo: repo.dir, env: { HOME: home, USERPROFILE: home, GSD_ATLAS_USER_DIR: userDir } };
+  // A question about a repository goes to a resident host, which is looked for under this cache directory.
+  const env = { HOME: home, USERPROFILE: home, XDG_CACHE_HOME: path.join(home, '.cache'), GSD_ATLAS_USER_DIR: userDir };
+  t.after(async () => {
+    await stopResidentHost(env);
+    tmp.cleanup();
+    repo.cleanup();
+  });
+  return { home, userDir, repo: repo.dir, env };
 }
 
 describe('gsd-atlas bin: init and the working directory', () => {

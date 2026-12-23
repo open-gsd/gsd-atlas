@@ -179,6 +179,11 @@ export interface MaintainOptions {
   readonly worktree: string;
   /** Allow a full compaction of a fragmented file (`compact` only). */
   readonly full?: boolean;
+  /**
+   * The module-command gate of the caller of this request (`resolve` only). One Tenant serves callers with different
+   * powers, so this takes the place of the gate the Tenant was composed with.
+   */
+  readonly commands?: CommandGate;
 }
 
 /** The status snapshot of one tenant (counts and flags; no file paths beyond the store location). */
