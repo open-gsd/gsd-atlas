@@ -4,13 +4,15 @@
  */
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { describe, it } from 'node:test';
+import { pollUntil, within } from '../../scripts/test-helpers/child-lines.ts';
 import { socketRequest } from '../../scripts/test-helpers/socket-request.ts';
 import { PROTOCOL_VERSION, okEnvelope } from '../facts/index.ts';
 import type { Request } from '../facts/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
 import { connectOrElect, electHost, hostPaths, readToken, serveHostSocket } from './index.ts';
-import type { HostPaths, TransportOrigin } from './index.ts';
+import type { HostPaths, HostSocketServer, ServeHostSocketOptions, TransportOrigin } from './index.ts';
 
 const BUILD = '9.9.9-test';
 
@@ -175,6 +177,201 @@ describe('resident host transport', { skip: process.platform === 'win32' }, () =
 
       assert.equal(second.role, 'client');
       if (second.role === 'client') assert.equal(second.hello.build, BUILD);
+    });
+  });
+});
+
+/** Test-only ceiling, so that an answer which never comes fails its case and does not hang it. */
+const CEILING_MS = 10_000;
+
+interface Holding {
+  readonly server: HostSocketServer;
+  /** One entry for each hold that began: how often its release was called. */
+  readonly releases: number[];
+  /** Resolves once a `/v1/handle` request reached the handler. */
+  readonly working: Promise<void>;
+  /** Let the handler answer. */
+  finish(): void;
+}
+
+/** Serve the socket with `onHold`, and with a handler that answers only when told to. */
+async function serveHolding(
+  paths: HostPaths,
+  onCleanup: (close: () => Promise<void>) => void,
+  options: Partial<ServeHostSocketOptions> = {},
+): Promise<Holding> {
+  const releases: number[] = [];
+  let started = (): void => {};
+  const working = new Promise<void>((resolve) => (started = resolve));
+  let finish = (): void => {};
+  const work = new Promise<void>((resolve) => (finish = resolve));
+  const server = await serveHostSocket({
+    paths,
+    build: BUILD,
+    protocol: PROTOCOL_VERSION,
+    onDrain: () => {},
+    handle: async () => {
+      started();
+      await work;
+      return okEnvelope('test/pong@1', { pong: true });
+    },
+    onHold: () => {
+      const index = releases.push(0) - 1;
+      return () => {
+        releases[index] = (releases[index] ?? 0) + 1;
+      };
+    },
+    ...options,
+  });
+  onCleanup(() => {
+    finish();
+    return server.close();
+  });
+  return { server, releases, working, finish: () => finish() };
+}
+
+interface Hold {
+  readonly status: number | undefined;
+  readonly request: http.ClientRequest;
+  /** Resolves once the connection has gone, from either side. */
+  readonly closed: Promise<void>;
+}
+
+/** `GET /v1/hold` on a connection of its own, resolved once the headers of the answer are in. */
+function askToHold(paths: HostPaths, onCleanup: (close: () => Promise<void>) => void): Promise<Hold> {
+  return new Promise((resolve, reject) => {
+    const request = http.request({
+      socketPath: paths.socket,
+      path: '/v1/hold',
+      headers: { authorization: `Bearer ${String(readToken(paths.clientToken))}` },
+      agent: false,
+    });
+    const closed = new Promise<void>((done) => request.on('close', done));
+    request.on('response', (response) => {
+      response.on('error', () => {});
+      response.resume();
+      resolve({ status: response.statusCode, request, closed });
+    });
+    request.on('error', reject);
+    request.end();
+    onCleanup(async () => void request.destroy());
+  });
+}
+
+/**
+ * A request sent on a connection that already has one, after `close()` began: the only way to reach a closing host,
+ * which no longer listens. The first request has no token and has not finished sending its body, so it keeps the
+ * connection open. Resolves to everything the server sent once it has ended the connection.
+ */
+function holdAfterClose(paths: HostPaths, server: HostSocketServer): Promise<{ received: string; closed: Promise<void> }> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(paths.socket);
+    let received = '';
+    let closed: Promise<void> | undefined;
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => {
+      received += chunk;
+      // The server says `100 Continue` as it takes the request on, so from here on the connection is not idle.
+      if (closed !== undefined || !received.includes('100 Continue')) return;
+      closed = server.close();
+      socket.write(
+        `}GET /v1/hold HTTP/1.1\r\nHost: atlas\r\nAuthorization: Bearer ${String(readToken(paths.clientToken))}\r\n\r\n`,
+      );
+    });
+    socket.on('end', () => resolve({ received, closed: closed ?? Promise.resolve() }));
+    socket.on('error', reject);
+    socket.write('POST /v1/handle HTTP/1.1\r\nHost: atlas\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n{');
+  });
+}
+
+describe('a connection that holds the resident host', { skip: process.platform === 'win32' }, () => {
+  it('with a wrong or missing token is refused with 401 and holds nothing', async () => {
+    await withHost(async (paths, onCleanup) => {
+      const host = await serveHolding(paths, onCleanup);
+
+      for (const token of [undefined, 'f'.repeat(64)]) {
+        const reply = await socketRequest(paths.socket, { method: 'GET', path: '/v1/hold', token });
+        assert.equal(reply.status, 401);
+      }
+      assert.deepEqual(host.releases, []);
+    });
+  });
+
+  it('is answered 404 by a server without onHold, as by an older host', async () => {
+    await withHost(async (paths, onCleanup) => {
+      await startHost(paths, onCleanup);
+
+      const reply = await socketRequest(paths.socket, { method: 'GET', path: '/v1/hold', token: readToken(paths.clientToken) });
+
+      assert.equal(reply.status, 404);
+    });
+  });
+
+  it('does not keep close() from resolving, which waits for the request in flight and releases each hold once', async () => {
+    await withHost(async (paths, onCleanup) => {
+      const host = await serveHolding(paths, onCleanup);
+      const holds = [await askToHold(paths, onCleanup), await askToHold(paths, onCleanup)];
+      assert.deepEqual(holds.map((each) => each.status), [200, 200]);
+      const reply = socketRequest(paths.socket, {
+        method: 'POST',
+        path: '/v1/handle',
+        token: readToken(paths.clientToken),
+        body: JSON.stringify({ protocol: PROTOCOL_VERSION, kind: 'ping' }),
+      });
+      await within(CEILING_MS, 'the request to reach the handler', host.working);
+
+      let resolved = false;
+      const closed = host.server.close().then(() => {
+        resolved = true;
+      });
+      await within(CEILING_MS, 'the held connections to end', Promise.all(holds.map((each) => each.closed)));
+      await pollUntil(CEILING_MS, 'both releases', () => host.releases.every((count) => count > 0));
+      assert.deepEqual(host.releases, [1, 1]);
+      assert.equal(resolved, false, 'close() resolved while a request was in flight');
+
+      host.finish();
+      assert.deepEqual((await reply).body, okEnvelope('test/pong@1', { pong: true }));
+      await within(CEILING_MS, 'close() to resolve', closed);
+      assert.deepEqual(host.releases, [1, 1]);
+    });
+  });
+
+  it('is released when the client destroys it', async () => {
+    await withHost(async (paths, onCleanup) => {
+      const host = await serveHolding(paths, onCleanup);
+      const hold = await askToHold(paths, onCleanup);
+      assert.deepEqual(host.releases, [0]);
+
+      hold.request.destroy();
+
+      await pollUntil(CEILING_MS, 'the release', () => host.releases[0] === 1);
+    });
+  });
+
+  it('asked for after close() began is refused with 503 and holds nothing', async () => {
+    await withHost(async (paths, onCleanup) => {
+      const host = await serveHolding(paths, onCleanup);
+
+      const { received, closed } = await within(CEILING_MS, 'the closing host to end the connection', holdAfterClose(paths, host.server));
+
+      // Not anchored to a line start: a status line follows the body before it with no line break.
+      assert.deepEqual(received.match(/HTTP\/1\.1 \d{3}/g), ['HTTP/1.1 100', 'HTTP/1.1 401', 'HTTP/1.1 503']);
+      assert.match(received, /"code":"draining"/);
+      assert.deepEqual(host.releases, []);
+      await within(CEILING_MS, 'close() to resolve', closed);
+    });
+  });
+
+  it('outlives the time a request may take', async () => {
+    await withHost(async (paths, onCleanup) => {
+      const host = await serveHolding(paths, onCleanup, { timeouts: { headersMs: 200, requestMs: 200 } });
+      const hold = await askToHold(paths, onCleanup);
+
+      // Several of the server's looks for requests that took too long, which it takes every 200 ms here.
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+
+      assert.equal(hold.request.destroyed, false);
+      assert.deepEqual(host.releases, [0]);
     });
   });
 });
