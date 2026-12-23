@@ -1,5 +1,6 @@
 import type { ActiveRule } from './authored.ts';
 import type { ExceptionConcept, LoweringConcept } from './bundle/concepts.ts';
+import type { Finding } from './judge.ts';
 
 export interface ActiveException {
   readonly id: string;
@@ -23,3 +24,20 @@ export interface RuleSet {
 }
 
 export const emptyRuleSet = (): RuleSet => ({ rules: [], exceptions: [], lowerings: [], unreadable: 0, shared: 'none' });
+
+export interface Precedence {
+  readonly breaks: readonly Finding[];
+  readonly advice: readonly Finding[];
+  readonly allowed: readonly { readonly rule: string; readonly key: string; readonly exception: string }[];
+  readonly review: readonly { readonly exception: string; readonly because: 'fact_changed' }[];
+  readonly ended: readonly string[];
+  readonly refused: readonly string[];
+}
+
+export function factHash(_finding: Finding): string {
+  return '';
+}
+
+export function applyPrecedence(found: Pick<Precedence, 'breaks' | 'advice'>, _set: RuleSet, _today: string | undefined): Precedence {
+  return { ...found, allowed: [], review: [], ended: [], refused: [] };
+}
