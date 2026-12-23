@@ -938,3 +938,58 @@ describe('real Source Tree staged reads', () => {
     assert.deepEqual({ given: seen().given, normal: seen().normal }, { given: 'added\n', normal: 'added\n' });
   });
 });
+
+describe('real Source Tree hooks path', () => {
+  const real = (p: string): string => fs.realpathSync.native(p);
+
+  it('is <common dir>/hooks, not configured, in a repository and in its linked worktree', async (t) => {
+    const { repo, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    const expected = { dir: path.join(real(repo.dir), '.git', 'hooks'), configured: false };
+    assert.deepEqual(await tree.hooksPath(repo.dir), expected);
+    const linked = path.join(path.dirname(repo.dir), 'linked');
+    await repo.git(['worktree', 'add', '--quiet', '-b', 'other', linked]);
+    assert.deepEqual(await tree.hooksPath(linked), expected);
+    // The answer does not depend on the directory being there.
+    fs.rmSync(expected.dir, { recursive: true, force: true });
+    assert.deepEqual(await tree.hooksPath(repo.dir), expected);
+  });
+
+  it('is the configured directory, relative to the worktree or absolute, and says so', async (t) => {
+    const { repo, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    await repo.setConfig('core.hooksPath', '.husky/_');
+    assert.deepEqual(await tree.hooksPath(repo.dir), { dir: path.join(real(repo.dir), '.husky', '_'), configured: true });
+    const elsewhere = path.join(path.dirname(repo.dir), 'shared-hooks');
+    fs.mkdirSync(elsewhere);
+    await repo.setConfig('core.hooksPath', elsewhere.replaceAll('\\', '/'));
+    assert.deepEqual(await tree.hooksPath(repo.dir), { dir: real(elsewhere), configured: true });
+    // Naming the default directory changes nothing.
+    await repo.setConfig('core.hooksPath', '.git/hooks');
+    assert.deepEqual(await tree.hooksPath(repo.dir), { dir: path.join(real(repo.dir), '.git', 'hooks'), configured: false });
+  });
+
+  it('runs no hook and no monitor, in two rev-parse starts', async (t) => {
+    const { repo, recording, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    const marker = path.join(path.dirname(repo.dir), 'ran');
+    const hooks = path.join(path.dirname(repo.dir), 'hooks');
+    fs.mkdirSync(hooks);
+    const slash = (p: string): string => p.replaceAll('\\', '/');
+    for (const name of ['pre-commit', 'post-index-change', 'reference-transaction', 'fsmonitor']) {
+      fs.writeFileSync(path.join(hooks, name), `#!/bin/sh\necho ran > '${slash(marker)}'\n`, { mode: 0o755 });
+    }
+    await repo.setConfig('core.hooksPath', slash(hooks));
+    await repo.setConfig('core.fsmonitor', slash(path.join(hooks, 'fsmonitor')));
+    assert.deepEqual(await tree.hooksPath(repo.dir), { dir: real(hooks), configured: true });
+    assert.equal(fs.existsSync(marker), false);
+    assert.deepEqual(recording.starts.map((s) => s.args.slice(s.args.indexOf('rev-parse'))), [
+      ['rev-parse', '--git-path', 'hooks'],
+      ['rev-parse', '--git-common-dir'],
+    ]);
+    assert.equal(recording.denials.length, 0);
+  });
+
+  it('is null where git finds no repository, and the fake answers its own default', async (t) => {
+    const { repo, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
+    assert.equal(await tree.hooksPath(path.dirname(repo.dir)), null);
+    assert.deepEqual(await createFakeSourceTree().hooksPath('/fake'), { dir: '/fake/.git/hooks', configured: false });
+  });
+});

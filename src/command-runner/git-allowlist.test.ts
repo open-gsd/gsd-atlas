@@ -206,3 +206,54 @@ describe('production git rule: merge-base is one exact shape (05-03, T-05-08)', 
     for (const sub of denied) assert.equal(allowed(sub), false, JSON.stringify(sub));
   });
 });
+
+describe('production git rule: one read goes without the hooks-path override (05-03, T-05-07)', () => {
+  const a = 'a'.repeat(40);
+  const hooksRead: readonly string[] = ['rev-parse', '--git-path', 'hooks'];
+  const base = gitSpec(hooksRead, { worktree: '/work/repo' });
+  const kept: readonly string[] = ['-c', 'core.fsmonitor=false', '-c', 'core.quotepath=off'];
+  const spelled = (overrides: readonly string[], sub: readonly string[]): CommandSpec => ({ ...base, args: ['-C', '/work/repo', ...overrides, ...sub] });
+  const allowed = (spec: CommandSpec): boolean => decide(spec, {}).allowed;
+
+  it('only the hooks-path read may leave out the hooks-path override', () => {
+    assert.equal(allowed(base), true);
+    assert.equal(allowed(spelled(kept, hooksRead)), true);
+
+    // Every other git command still needs the override.
+    const others: ReadonlyArray<readonly string[]> = [
+      ['ls-files', '-s', '-z', '--cached'],
+      ['hash-object', '--stdin-paths'],
+      ['cat-file', '--batch'],
+      ['rev-parse', '--git-common-dir'],
+      ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'],
+      ['rev-list', '--max-parents=0', 'HEAD'],
+      ['merge-base', a, a],
+      ['config', '--name-only', '--get-regexp', '^filter\\.'],
+      ['worktree', 'list', '--porcelain', '-z'],
+    ];
+    for (const sub of others) assert.equal(allowed(spelled(kept, sub)), false, sub.join(' '));
+
+    // The same command with anything added, dropped or reordered is refused.
+    const near: ReadonlyArray<readonly string[]> = [
+      ['rev-parse', '--git-path'],
+      ['rev-parse', '--git-path', 'config'],
+      ['rev-parse', '--git-path', 'hooks/pre-commit'],
+      ['rev-parse', '--git-path', 'hooks', 'extra'],
+      ['rev-parse', '--git-path', 'hooks', '--verify'],
+      ['rev-parse', '--git-path', 'hooks', '--git-path', 'hooks'],
+      ['rev-parse', '--verify', '--git-path', 'hooks'],
+      ['rev-parse', '--git-path=hooks'],
+    ];
+    for (const sub of near) assert.equal(allowed(spelled(kept, sub)), false, sub.join(' '));
+
+    // With the override in place the answer would be the null device, and `--git-path` stays off the option set.
+    assert.equal(allowed(spelled([...kept, '-c', 'core.hooksPath=/dev/null'], hooksRead)), false);
+    // The two other keys are still required, and no other key may stand beside them.
+    assert.equal(allowed(spelled(['-c', 'core.fsmonitor=false'], hooksRead)), false);
+    assert.equal(allowed(spelled(['-c', 'core.quotepath=off'], hooksRead)), false);
+    assert.equal(allowed(spelled([...kept, '-c', 'filter.x.clean='], hooksRead)), false);
+    assert.equal(allowed(spelled([...kept, '-c', 'core.hooksPath=.husky'], hooksRead)), false);
+    // The pinned environment is still required.
+    assert.equal(allowed({ ...base, env: { ...base.env, GIT_ALLOW_PROTOCOL: 'file' } }), false);
+  });
+});
