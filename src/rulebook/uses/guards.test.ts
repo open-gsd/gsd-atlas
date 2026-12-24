@@ -75,7 +75,7 @@ test('a negated type test guards the other branch', async () => {
     ["if (typeof widgets.spin !== 'function') { other(); } else { widgets.spin(); }", [P, P]],
     ["if (typeof widgets.spin === 'undefined') {} else widgets.spin();", [P, P]],
     ["if (!(typeof widgets.spin === 'function')) {} else widgets.spin();", [P, P]],
-    ["if (typeof widgets.spin !== 'function') { widgets.spin(); } else {}", [P, null]],
+    ["if (typeof widgets.spin !== 'function') { widgets.spin(); } else {}", [P, U]],
     ['if (!widgets.spin) {} else widgets.spin();', [P, P]],
     ["if (!('spin' in widgets)) {} else widgets.spin();", [P]],
   ]);
@@ -111,7 +111,7 @@ test('a conditional expression and an optional call guard the use', async () => 
     ['const x = !widgets.spin ? fallback() : widgets.spin();', [P, P]],
     ['widgets.spin?.();', [P]],
     ['widgets.spin?.(1, 2);', [P]],
-    ['const x = widgets.spin ? 1 : widgets.spin();', [P, null]],
+    ['const x = widgets.spin ? 1 : widgets.spin();', [P, U]],
   ]);
 });
 
