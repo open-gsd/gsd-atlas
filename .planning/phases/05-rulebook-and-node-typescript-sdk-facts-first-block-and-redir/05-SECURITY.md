@@ -1,0 +1,193 @@
+---
+phase: "05"
+slug: "rulebook-and-node-typescript-sdk-facts-first-block-and-redir"
+status: verified
+# threats_open = count of OPEN threats at or above workflow.security_block_on severity (the blocking gate)
+threats_open: 0
+asvs_level: 1
+created: "2026-12-23"
+---
+
+# Phase 5 — Security
+
+> Per-phase security contract: threat register, accepted risks, and audit trail.
+
+---
+
+## Trust Boundaries
+
+| Boundary | Description | Data Crossing |
+|----------|-------------|---------------|
+| Repository to Atlas | code, rule files, exceptions, profile inputs and installed packages are read as data | untrusted text |
+| Agent to the rulebook | hook events, `atlas_tell` and file edits | proposed edits, rule files, approvals |
+| Atlas to the agent | verdicts and guide answers | Atlas's own words; repository text only inside `untrusted_text` |
+| nodejs.org to the catalog | one fixed host, https, with size and time limits | published API documents |
+| Host to the ESLint worker | a child process that runs the repository's own ESLint configuration | code the person or CI has accepted |
+| Installers to the person's settings | Claude Code, Codex and git hooks | hook entries, hook token |
+| Pull request to the CI check | rules and approvals of the base commit judge the change | code and rule files of the change |
+
+---
+
+## Threat Register
+
+| Threat ID | Category | Component | Severity | Disposition | Mitigation | Status |
+|-----------|----------|-----------|----------|-------------|------------|--------|
+| T-05-01 | Tampering | src/rulebook/uses/analyse.ts using a language module a repository ships | high | mitigate | Only modules whose source is `builtin` are loaded for judging; the grammar's recorded hash is checked by the engine. Held by a test since 391b0a9. (05-01) | closed |
+| T-05-02 | Denial of Service | judge errors or slow parsing blocking edits | medium | mitigate | Every failure becomes `unchecked` and `proceed`; the engine's parse limit applies; the hook fails open. (05-01) | closed |
+| T-05-03 | Tampering | src/sdk/node/parse.ts reading hostile JSON | medium | mitigate | Shape check before use, own keys only, no evaluation, `{ error }` on any mismatch. (05-01) | closed |
+| T-05-04 | Elevation of Privilege | an edit path outside the worktree | medium | mitigate | Paths go through `fromRoot` and the confined `projectFs` reader; an escaping path is not judged and never read. (05-01) | closed |
+| T-05-05 | Information Disclosure | vendor SDK content committed or published | high | mitigate | `findSdkContent` over tracked files and over the packed tarball, both in the suite CI runs. (05-02) | closed |
+| T-05-06 | Repudiation | an allow-list that grows without notice | low | mitigate | Each `LARGE_JSON_ALLOWED` entry is one exact path with a reason; no pattern is accepted. (05-02) | closed |
+| T-05-07 | Elevation of Privilege | a wider git allow-list running repository code | high | mitigate | Two new exact shapes only; `GIT_INDEX_FILE` is set by Atlas to a path it has checked and never inherited from the host's own environment; none of the commands runs hooks, filters or a pager; filter neutralisation and the pinned environment stay. (05-03) | closed |
+| T-05-08 | Tampering | a crafted path or id read as a git option | high | mitigate | Ids are matched as full hex before git starts; no path is ever passed as an argument. (05-03) | closed |
+| T-05-09 | Denial of Service | a very large staged blob | medium | mitigate | Size check first, capped batch read, as `readMany` does. (05-03) | closed |
+| T-05-10 | Tampering | unknown or malformed fields in an event | medium | mitigate | Strict objects refuse unknown keys; the refusal names the field and never repeats what was sent. (05-04) | closed |
+| T-05-11 | Repudiation | a silent incompatible change of a published schema | medium | mitigate | A test compiles the earlier published schema and validates new verdicts with it. (05-04) | closed |
+| T-05-12 | Repudiation | an agent resetting its count through a subagent or a restart | medium | mitigate | Counts leave the agent id out and are on disk; tests for both. (05-05) | closed |
+| T-05-13 | Information Disclosure | file names and symbol keys in the ledger | low | accept | The file is the user's own, mode 0700 folder, never sent anywhere; snapshots and the files a session left hold hashes, not content. (05-05) | closed |
+| T-05-14 | Information Disclosure | repository content in metrics.db | high | mitigate | Closed lists only, unknown keys refused, no text column a caller can fill; tests plant paths and rule ids. (05-06) | closed |
+| T-05-15 | Denial of Service | a failing metrics write slowing a verdict | low | mitigate | Bounded queue and swallowed write errors, as today. (05-06) | closed |
+| T-05-16 | Denial of Service | a very long or odd range text | low | mitigate | The range is at most 256 characters before parsing; a refused one is `unknown`, which never blocks. (05-07) | closed |
+| T-05-17 | Elevation of Privilege | a rule file claiming a stronger class or a false approval | high | mitigate | Class keys are ignored and reported; approval needs status, current human entry and matching hash; the pull request stays the safeguard (D-26). (05-08) | closed |
+| T-05-18 | Denial of Service | alias bombs or huge files | medium | mitigate | The YAML library's alias limit, a byte cap before parsing, errors as values. Front matter is limited to 16 KiB in `parseConcept`, for every caller (80ac3e9). (05-08) | closed |
+| T-05-19 | Elevation of Privilege | repository configuration running with the person's rights | high | mitigate | Only in a check of a diff, at commit, in CI or when an agent asks for one, never in an edit hook (D-47, D-50); for an agent only with the ESLint config files of the last commit (D-51, plan 05-31); separate process; scrubbed environment of the Command Runner; a user setting turns it off (plan 05-28); documented. (05-09) | closed |
+| T-05-20 | Tampering | a forged reply from the worker | medium | mitigate | zod check, only requested rule ids and paths are kept, size cap; a forged reply can only hide or add findings for its own repository. (05-09) | closed |
+| T-05-21 | Information Disclosure | source text in logs or errors | medium | mitigate | Error output is dropped; the protocol has no field for text. (05-09) | closed |
+| T-05-22 | Denial of Service | a configuration that never ends | medium | mitigate | Explicit time limit; the run becomes `linter_timeout`. (05-09) | closed |
+| T-05-23 | Tampering | instruction-like text in a note reaching the agent | medium | mitigate | Only versions, stability numbers, keys and one cleaned line of at most 200 characters are kept; control characters and markup are removed. (05-10) | closed |
+| T-05-24 | Tampering | a repository writing into another repository's rules | medium | mitigate | Rows carry a scope built from the store id by the Host; no method takes a scope from repository text. (05-11) | closed |
+| T-05-25 | Denial of Service | a corrupt catalog file | low | mitigate | It is a cache: opening fails as a value, rules become `unchecked`, a refresh rebuilds it. (05-11) | closed |
+| T-05-26 | Denial of Service | pathological input to the grammar | medium | mitigate | Byte cap, the engine's parse limit and match limit; over any of them the answer is a reason. The analysis has a bound on its work besides the size and parse limits (9b03ee5). (05-12) | closed |
+| T-05-27 | Tampering | code shaped to hide a use from the analysis | low | accept | Unproven forms are silent by design (RULE-05); the documentation lists them, and the linter lane and review cover more. (05-12) | closed |
+| T-05-28 | Information Disclosure | a package pointing the reader at files outside it | medium | mitigate | Every path is resolved and must stay below the package's real directory; only `.d.ts` and `package.json` are read; nothing is executed. (05-13) | closed |
+| T-05-29 | Denial of Service | huge or many declaration files | low | mitigate | File count and size caps, a turn of the event loop between files. Each file is asked for once (9b03ee5). (05-13) | closed |
+| T-05-30 | Elevation of Privilege | an agent wearing a rule down by repeating | high | mitigate | Counts on disk without the agent id; escalation stays a block for every further attempt. (05-14) | closed |
+| T-05-31 | Denial of Service | a verdict of unbounded size | low | mitigate | At most 50 breaks and five advice lines, with the number left out. (05-14) | closed |
+| T-05-32 | Denial of Service | a patch built for slow matching | medium | mitigate | Size cap, linear line reader, search only forward from the last match. (05-15) | closed |
+| T-05-33 | Tampering | a patch that Atlas and Codex read differently, so the judged file is not the written one | medium | mitigate | The matching order mirrors Codex; no match proceeds unjudged and the diff check after the call judges what was really written. (05-15) | closed |
+| T-05-34 | Information Disclosure | a link in the shared folder leading to other files | medium | mitigate | Links are never listed or followed; real-path check on every read. (05-16) | closed |
+| T-05-35 | Tampering | a shell edit that turns a rule off | high | mitigate | `inForce` falls back to the committed approved version and reports the pending change. (05-16) | closed |
+| T-05-36 | Denial of Service | a folder with very many files | low | mitigate | Entry, depth and size limits; `truncated` is reported. (05-16) | closed |
+| T-05-37 | Tampering | a guard that looks right and protects nothing | medium | mitigate | The tested expression must resolve to the same binding as the use, the use must lie in the guarded span, and a version range must be fully covered; near-miss cases per form. (05-17) | closed |
+| T-05-38 | Spoofing | another host answering for nodejs.org | medium | mitigate | HTTPS with normal certificate checks, a fixed host, no redirect followed. (05-18) | closed |
+| T-05-39 | Information Disclosure | project data in a request | high | mitigate | Two fixed path shapes with a release version only, two headers only, asserted by test. (05-18) | closed |
+| T-05-40 | Denial of Service | an endless or huge answer | medium | mitigate | Byte cap counted while reading, time limit, size check against the line's earlier rows. (05-18) | closed |
+| T-05-41 | Information Disclosure | a payload path outside the worktree | medium | mitigate | `fromRoot` and the confined reader; such a path is neither read nor judged. (05-19) | closed |
+| T-05-42 | Tampering | text from facts that reads like an instruction | medium | mitigate | One cleaned line per note, fixed Atlas sentences around it, source link beside it. (05-19) | closed |
+| T-05-43 | Tampering | incomplete version data turning into a false block | medium | mitigate | Availability needs every line of the range; unknown is pass; regression cases for odd version lists. (05-20) | closed |
+| T-05-44 | Tampering | an approved way that leads to another break | medium | mitigate | Each replacement is judged by the same families before it is shown. (05-20) | closed |
+| T-05-45 | Denial of Service | many events each starting a download | medium | mitigate | One build at a time, failures wait for the next recheck, agents refused `rules_refresh`. (05-21) | closed |
+| T-05-46 | Information Disclosure | network use a person did not want | medium | mitigate | `providers.disabled` with `nodejs-api-data` stops every path; tests count requests. (05-21) | closed |
+| T-05-47 | Denial of Service | a download that keeps a host running | low | mitigate | Timers do not hold the process; close aborts the build. (05-21) | closed |
+| T-05-100 | Denial of Service | a slow or hanging load at the host's start that holds an edit | medium | mitigate | One shared load, a wait of at most `WARM_WAIT_MS`, then the edit goes ahead with the rules unchecked; tested with a load that never ends. (05-21) | closed |
+| T-05-48 | Elevation of Privilege | a repository exception or lowering that opens a business rule | high | mitigate | Scope is checked in one pure function; tests cover every pair of scopes. (05-22) | closed |
+| T-05-49 | Elevation of Privilege | an exception written by an agent | high | mitigate | Only a current human approval counts; drafts change nothing; CI lists new approvals (plan 05-33). (05-22) | closed |
+| T-05-50 | Tampering | a type package that marks APIs falsely | low | accept | A type package that marks APIs falsely can make its own repository stricter, or, where it also marks the replacement, turn a block into advice. APIs that Node documents are not affected, and the package is already code that the project chose to install. (05-23) | closed |
+| T-05-51 | Elevation of Privilege | an agent approving its own draft | high | mitigate | Origin check first, preview hash, typed id; the CI check lists every new approval for the reviewer. (05-24) | closed |
+| T-05-52 | Tampering | a write through a link to a file outside the repository | high | mitigate | The confined writer resolves each directory; `remove` uses the same check. (05-24) | closed |
+| T-05-53 | Repudiation | a typed id that is not the typist's | medium | accept | Atlas does not claim to prove it (D-26); the pull request's reviewer is the safeguard and the documentation says so. (05-24) | closed |
+| T-05-54 | Elevation of Privilege | repository configuration that removes or replaces business rules | high | mitigate | The folder is read from the user settings only; hostile-repository test; scope `shared` is written by the host alone. (05-25) | closed |
+| T-05-55 | Tampering | a repository registering its own source of exact facts | high | mitigate | Refused with `source_not_allowed` and reported. (05-25) | closed |
+| T-05-56 | Information Disclosure | shared rules of a business shown in another repository | low | accept | The person's folder applies to all their repositories by decision; nothing is written into a repository. (05-25) | closed |
+| T-05-57 | Elevation of Privilege | an agent running `rules allow` in its shell | high | mitigate | A terminal, a shown preview and a typed id are needed; what remains (an agent that drives a terminal) is listed by the CI check for the reviewer and documented as a limit. (05-26) | closed |
+| T-05-58 | Tampering | control sequences in rule texts | medium | mitigate | Repository text is escaped by the CLI's own function before printing. `--json` escapes C1 and format characters too (cfa8534). (05-26) | closed |
+| T-05-59 | Elevation of Privilege | going around the edit hook through a shell | high | mitigate | Diff check after commands, a hold at Stop for what it found, immediate escalation for a redirected change; what falls outside a recorded command is named and left to commit and CI. (05-27) | closed |
+| T-05-60 | Denial of Service | hashing a very large tree in a hook | medium | mitigate | Deadline; over it the changes are left to commit and CI and nothing is held against the session. (05-27) | closed |
+| T-05-61 | Denial of Service | a session that can never end | high | mitigate | One hold, then an escalation that lets it end; asserted for repeated stops and after a reopen. (05-27) | closed |
+| T-05-62 | Elevation of Privilege | repository code run by Atlas | high | mitigate | Only in the check of a diff: at commit and in CI, where the project's own hooks and scripts run anyway, and when an agent asks for a check, which the team decided (D-50), there only with the ESLint config files of the last commit (D-51; what that stops and what it does not is T-05-98 in plan 05-31); exact command shape; separate process with a small environment; off switch; documented (D-47). Unreadable user settings keep the linter off (30c6f53). (05-28) | closed |
+| T-05-63 | Elevation of Privilege | an edit hook that starts the worker | high | mitigate | The hook path has no linter port in its type; a test with a recording runner asserts no start. (05-28) | closed |
+| T-05-64 | Elevation of Privilege | an agent rewriting a rule, an exception or the profile | high | mitigate | Path and type check on old and new text in the hook, the same after commands, the approved version stays in force, and the CI check of plan 05-33 behind it. (05-29) | closed |
+| T-05-65 | Spoofing | a draft that claims a person's approval | high | mitigate | `readDraft` refuses it; approval is written only by the person's command. (05-29) | closed |
+| T-05-66 | Information Disclosure | command text reaching the host's ledger or logs | medium | mitigate | The adapter drops the command text; only the tool-use id and the working directory go on. (05-30) | closed |
+| T-05-67 | Denial of Service | hooks that slow or stop a session | medium | mitigate | Short timeouts, fail-open entries, one hold per Stop sequence. (05-30) | closed |
+| T-05-68 | Tampering | removal that deletes a stranger's hook | medium | mitigate | Recognition by loopback URL with the Atlas path only; a test with a stranger's entry. (05-30) | closed |
+| T-05-69 | Tampering | a commit text that reads as a git option | high | mitigate | Commits go through `resolveCommit` and only full ids reach other git calls. (05-31) | closed |
+| T-05-70 | Information Disclosure | an agent naming any folder as rules folder | medium | mitigate | `rules_dir` only with origin `cli`. (05-31) | closed |
+| T-05-71 | Denial of Service | a diff with very many files | low | mitigate | Blob ids are compared first, batches, a file limit that is reported. (05-31) | closed |
+| T-05-98 | Elevation of Privilege | an agent that may edit files but not run commands writes code that an `ask check` then runs through ESLint | medium | mitigate | Stopped: an `ask check` starts no linter while an ESLint config file on the way from a checked file to the root is changed, added or removed against `HEAD`, or cannot be compared (D-51, Task 2). Not stopped, and taken as residual risk by the team in D-51: a changed local file or package that the committed config loads; the installed ESLint and its plugins in `node_modules` are of that kind. Also left: a config that changes in the moment between the comparison and the start, kept short by comparing directly before the start. What bounds the rest: the person's setting turns the linter off for every caller, the worker has an exact command shape, its own process, a small environment and a time limit (plans 05-09 and 05-28), and the documentation names the limit. Only an ESLint below a node_modules folder inside the repository is loaded (56e52e1). (05-31) | closed |
+| T-05-99 | Denial of Service | an agent that asks for many checks, each with a linter run | medium | mitigate | One linter run at a time per repository, the worker's time limit, and no repeated download. (05-31) | closed |
+| T-05-72 | Tampering | log lines that a CI system reads as commands | medium | mitigate | Repository text is escaped, line breaks included, and never starts a line. (05-32) | closed |
+| T-05-73 | Repudiation | a check that passes without having checked | high | mitigate | Exit 5 when rules apply and none could be checked, a sentence of its own when no rule applies, a count of unchecked rules in every report, and a first line when nothing is enforced. In the commit hook the same case is exit 0 with a visible warning (D-14), and the CI check behind it still exits 5. A `--rules-dir` that does not exist fails the check (850c906). (05-32) | closed |
+| T-05-74 | Elevation of Privilege | a pull request that loosens a rule and uses that at once | high | mitigate | Missing approvals fail; the approved version of the base judges the code meanwhile; every approval is listed first. (05-33) | closed |
+| T-05-75 | Spoofing | a typed id in an approval that belongs to somebody else | medium | accept | Not provable by decision (D-26); it is listed for the reviewer and the documentation says so. (05-33) | closed |
+| T-05-76 | Denial of Service | a hook command that hangs | medium | mitigate | One bound over reading and asking; exit 0 afterwards. (05-34) | closed |
+| T-05-77 | Tampering | a patch hidden in a shell command | medium | mitigate | A heredoc patch is read as a patch; any other form is judged after the command. (05-34) | closed |
+| T-05-101 | Tampering | instructions hidden in the text of an unapproved rule | medium | mitigate | A rule without a current approval is listed as advice and marked so; texts from files are fenced like other repository text in an answer. The words of an unapproved rule no longer reach a hook message (f0ece7d). (05-35) | closed |
+| T-05-102 | Tampering | a base or a path from an agent that reads as an option or leaves the repository | medium | mitigate | The base goes through `resolveCommit` as in plan 05-31; paths are compared with the listed files and never given to git or opened by themselves. (05-35) | closed |
+| T-05-79 | Tampering | replacing somebody's hook | high | mitigate | Exclusive create, detection of managers and configured paths, no change when anything is found. (05-36) | closed |
+| T-05-80 | Elevation of Privilege | a path with shell characters in the script | high | mitigate | Both paths are single-quoted with quotes escaped; nothing from the repository is in the script. (05-36) | closed |
+| T-05-81 | Denial of Service | a broken or updated Atlas that stops all commits | high | mitigate | A host that cannot start and a lane that cannot run let the commit through with a warning (D-14); the script checks that Node and the entry exist and tells an Atlas that cannot start from one that refuses the words; a crash of the check is a warning (plan 05-32); the line printed for a shared hook file does the same on a machine without Atlas; the words are a kept contract, tested with the literal script and line. What still stops a commit besides a break is a refused command line, and its message names the way out. (05-36) | closed |
+| T-05-103 | Repudiation | a hook that checks nothing and says nothing | medium | mitigate | A refused command line is not let through; every commit that was let through unchecked has a warning line. (05-36) | closed |
+| T-05-82 | Tampering | damage to other entries in the file | medium | mitigate | Parse, change only Atlas's entries, replace the file safely; unreadable files are left alone. (05-37) | closed |
+| T-05-83 | Elevation of Privilege | trusting a hook on the person's behalf | high | mitigate | Atlas never writes a trust record; it prints the step. (05-37) | closed |
+| T-05-84 | Information Disclosure | a rule name, path or symbol in Metrics | high | mitigate | Closed lists checked before queueing; a test searches the raw file. (05-38) | closed |
+| T-05-85 | Denial of Service | recording that slows a hook | medium | mitigate | Queued after the reply; a failure turns recording off, not the answer. (05-38) | closed |
+| T-05-86 | Repudiation | a proposal that reads like a decision | medium | mitigate | `(Proposed)` at the end of every new heading, no word in the added lines that calls the proposal decided, status lines untouched; the verify commands check all three on the diff. (05-39) | closed |
+| T-05-87 | Elevation of Privilege | a pull request that runs code with write access | high | mitigate | `pull_request` event, read-only token, no stored credentials, no secrets; the test and lint jobs run the same code already. (05-40) | closed |
+| T-05-88 | Tampering | a branch or commit text read as shell | high | mitigate | The base commit goes through an environment variable and is quoted. (05-40) | closed |
+| T-05-89 | Repudiation | a page that promises more than the code does | medium | mitigate | Guards, reasons and examples are compared with the code by the verify commands; limits are listed. (05-41) | closed |
+| T-05-90 | Information Disclosure | vendor text copied into an example | medium | mitigate | Invented API names only; plan 05-02's content test runs in the full suite. (05-41) | closed |
+| T-05-91 | Elevation of Privilege | a path that is softer than the others | high | mitigate | Parity over seven surfaces and ten cases; the one softer case, `ask check` with a changed ESLint config (D-51), is asserted by name and says what it left out. (05-42) | closed |
+| T-05-92 | Denial of Service | a test that stops a person's running host | medium | mitigate | Scratch home and state folders, own hook port, and only the host the test started is stopped, by its process id. (05-42) | closed |
+| T-05-93 | Elevation of Privilege | an example that gives a pull request write access or runs its text as shell | high | mitigate | Read-only permission, no stored credentials, base commit through an environment variable, pinned actions. The example is held by a test since 391b0a9. (05-43) | closed |
+| T-05-94 | Elevation of Privilege | code of the clone running on the machine | medium | mitigate | No install step in the clone, so no lifecycle script runs and no ESLint of the clone is present; the scratch home holds no credentials; its own hooks are not enabled by a clone. (05-44) | closed |
+| T-05-95 | Tampering | the flow writing into one of the person's projects | high | mitigate | Only a new temporary folder is used; a local address outside the temporary folder is refused; tested. (05-44) | closed |
+| T-05-96 | Elevation of Privilege | an agent approving for a person | high | mitigate | The verify command fails when the task wrote a profile or an exception outside the drafts folder. (05-44) | closed |
+| T-05-97 | Denial of Service | a damaged catalog file stopping edits or the host | medium | mitigate | A failed open becomes `catalog_unavailable`, the edit goes ahead, and the next call tries again; tested with a file that is not a database. (05-45) | closed |
+| T-05-104 | Denial of Service | a judgement that never ends holding every later call for the same event | medium | mitigate | A shared judgement is kept and waited for at most `SHARED_JUDGEMENT_MS`; tested with an engine that throws and one that never answers. (05-45) | closed |
+| T-05-78 | Tampering | instructions hidden in the name or text of an unapproved rule | medium | mitigate | The session context holds counts and fixed sentences only; rule texts are given on `ask` and marked as advice until approved (plan 05-35); names are escaped in the printed status. Fixed words for unapproved rules (f0ece7d). (05-46) | closed |
+| T-05-SC | Tampering | npm packages, in 46 plans | low | accept | The plans install no package. | closed |
+
+*Status: open · closed · open — below high threshold (non-blocking)*
+*Severity: critical > high > medium > low — only open threats at or above workflow.security_block_on count toward threats_open*
+*Disposition: mitigate (implementation required) · accept (documented risk) · transfer (third-party)*
+
+---
+
+## Accepted Risks Log
+
+| Risk ID | Threat Ref | Rationale | Accepted By | Date |
+|---------|------------|-----------|-------------|------|
+| R-05-01 | T-05-13 | The file is the user's own, mode 0700 folder, never sent anywhere; snapshots and the files a session left hold hashes, not content. | the Open GSD team, in the phase plans | 2026-12-23 |
+| R-05-02 | T-05-27 | Unproven forms are silent by design (RULE-05); the documentation lists them, and the linter lane and review cover more. | the Open GSD team, in the phase plans | 2026-12-23 |
+| R-05-03 | T-05-50 | A type package that marks APIs falsely can make its own repository stricter, or, where it also marks the replacement, turn a block into advice. APIs that Node documents are not affected, and the package is already code that the project chose to install. | the Open GSD team, in the phase plans | 2026-12-23 |
+| R-05-04 | T-05-53 | Atlas does not claim to prove it (D-26); the pull request's reviewer is the safeguard and the documentation says so. | the Open GSD team, in the phase plans | 2026-12-23 |
+| R-05-05 | T-05-56 | The person's folder applies to all their repositories by decision; nothing is written into a repository. | the Open GSD team, in the phase plans | 2026-12-23 |
+| R-05-06 | T-05-75 | Not provable by decision (D-26); it is listed for the reviewer and the documentation says so. | the Open GSD team, in the phase plans | 2026-12-23 |
+| R-05-07 | T-05-SC | The plans install no package, so the dependencies are those of the phase before. | the Open GSD team, in the phase plans | 2026-12-23 |
+
+*Accepted risks do not resurface in future audit runs.*
+
+---
+
+## Remaining limits
+
+Below the blocking threshold, and known:
+
+- A code file with tens of thousands of nested object patterns keeps a grammar worker busy until its 7 second limit ends it. The file is then reported as not checked, and the host goes on answering.
+- The load of rule files has no time limit of its own (T-05-100). The hook's timeout lets the edit go on.
+- An ESLint configuration file is compared before the worker starts, so a change between the two is not seen (T-05-19).
+- A Codex patch that Atlas could not work out is left to the commit check and CI, since Codex sends no event after it (T-05-33).
+- A program that runs as the person can write an approval in the person's name. That is decision D-26 and is documented.
+
+---
+
+## Security Audit Trail
+
+| Audit Date | Threats Total | Closed | Open | Run By |
+|------------|---------------|--------|------|--------|
+| 2026-12-23 | 105 | 102 | 3 (T-05-18, T-05-26, T-05-50; below the threshold) | two gsd-security-auditor runs, at 787ee8f |
+| 2026-12-23 | 105 | 105 | 0 | orchestrator, after the fixes |
+
+The first audit counted T-05-101 as closed. The code review then showed a way around it, which f0ece7d closes. After the fixes only the open items and the weak points of the audit were looked at again, not the whole register.
+
+---
+
+## Sign-Off
+
+- [x] All threats have a disposition (mitigate / accept / transfer)
+- [x] Accepted risks documented in Accepted Risks Log
+- [x] `threats_open: 0` confirmed
+- [x] `status: verified` set in frontmatter
+
+**Approval:** verified 2026-12-23
