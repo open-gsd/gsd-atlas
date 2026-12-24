@@ -140,3 +140,4 @@ Dated amendment sections appended to Accepted ADRs, one line per amendment. The 
 - Amendment 2026-12-21: guide-role-in-the-software-factory - block and redirect, and success measures
 - Amendment 2026-12-21: governed-rules-as-okf-concepts - the settled sign-off split and rule families
 - Amendment 2026-12-23: host-process-model - what counts as active
+- Amendment 2026-12-23: spec-grilling-and-completeness - item IDs and research that isn't told the goal
