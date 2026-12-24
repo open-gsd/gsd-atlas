@@ -4,6 +4,7 @@
  * Node API data, the rules, the ESLint stand-in and every source line are invented.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -12,8 +13,10 @@ import type { TestContext } from 'node:test';
 import { allowAll, createRealRunner, createRecordingRunner, eslintWorkerShape } from '../command-runner/index.ts';
 import type { CommandRunner, RecordingRunner } from '../command-runner/index.ts';
 import { catalogFile, openCatalog } from '../fact-store/index.ts';
-import { systemClock } from '../facts/index.ts';
+import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
+import type { Envelope } from '../facts/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
+import { verdictSchema } from '../guide/index.ts';
 import { confirmProfile, createRepositoryWriter, previewConfirm, readProfileStatus, resolveLinterWorkerPath } from '../rulebook/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
@@ -23,6 +26,8 @@ import type { TempGitRepo } from '../test-kit/index.ts';
 import { runCheck } from './check.ts';
 import type { CheckDeps, CheckInput, CheckResult } from './check.ts';
 import { createFactsKeeper } from './facts.ts';
+import { createHost } from './host.ts';
+import type { HostOptions, HostOrigin } from './types.ts';
 import { LINTER_PROVIDER } from './linter.ts';
 import { projectFs } from './profile.ts';
 import { resolveRepository } from './route.ts';
@@ -686,4 +691,163 @@ test('the config is compared after the wait for another run', async (t) => {
   const both = await Promise.all([made.check({ askedThrough: 'ask' }), made.check({ askedThrough: 'ask' })]);
   assert.equal(made.linter.starts.length, 1);
   assert.deepEqual(both.map((found) => reasonsFor(found, 'repo/no-eval')).sort(), [[], ['linter_config_not_committed']].sort());
+});
+
+interface Served {
+  readonly repo: TempGitRepo;
+  readonly stateDir: string;
+  send(kind: string, args?: object, origin?: HostOrigin): Promise<Envelope>;
+  /** A `check` of the repository that answered. */
+  checked(args?: object, origin?: HostOrigin): Promise<CheckResult>;
+  /** Confirm the proposed profile as a person at the command line would, and commit it. */
+  confirm(): Promise<void>;
+}
+
+/** A Host composed as the resident one is, with a runner of its own, over a new repository. */
+async function served(t: TestContext, committed: Readonly<Record<string, string>>, options: Partial<HostOptions> = {}): Promise<Served> {
+  const repo = await createTempGitRepo({ runner: setup, world: { committed } });
+  const tmp = makeTempDir();
+  const userDir = path.join(tmp.path, 'user');
+  const stateDir = path.join(tmp.path, 'state');
+  if (committed['eslint.config.js'] !== undefined) {
+    repo.write('node_modules/eslint/package.json', '{ "name": "eslint", "version": "10.0.0", "main": "index.cjs" }\n');
+    repo.write('node_modules/eslint/index.cjs', STAND_IN);
+  }
+  const host = createHost({
+    roots: { repoRoot: repo.dir, userDir, builtinDir: BUILTIN, npmRoots: [] },
+    engine,
+    cwd: repo.dir,
+    userDir,
+    stateDir,
+    cacheRoot: path.join(tmp.path, 'cache'),
+    gitEnv: repo.envOverlay,
+    ...options,
+  });
+  t.after(async () => {
+    await host.close();
+    tmp.cleanup();
+    repo.cleanup();
+  });
+  const send: Served['send'] = (kind, args = {}, origin = 'cli') =>
+    host.handle({ protocol: PROTOCOL_VERSION, kind, args: { repo: repo.dir, ...args } }, { origin, allowBuild: false });
+  const answered = async (kind: string, args: object, origin: HostOrigin): Promise<unknown> => {
+    const reply = await send(kind, args, origin);
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    return reply.data;
+  };
+  return {
+    repo,
+    stateDir,
+    send,
+    checked: async (args = {}, origin = 'cli') => (await answered('check', args, origin)) as CheckResult,
+    async confirm() {
+      const preview = (await answered('profile_preview', {}, 'cli')) as { readonly sha256: string };
+      await answered('profile_confirm', { sha256: preview.sha256, human_id: 'reviewer' }, 'cli');
+      await repo.commitAll('confirm the profile');
+    },
+  };
+}
+
+const codeOf = (reply: Envelope): string | undefined => (reply.ok ? undefined : reply.diagnostics[0]?.code);
+
+/** Every file of the folder with its bytes, so that a change anywhere in it is seen. */
+function contentsOf(dir: string): string[] {
+  return fs
+    .readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .sort()
+    .map((file) => `${path.relative(dir, file)}:${createHash('sha256').update(fs.readFileSync(file)).digest('hex')}`);
+}
+
+test('an agent cannot name a rules folder', async (t) => {
+  const made = await served(t, { 'src/a.js': PLAIN });
+  made.repo.write('src/a.js', LOGS);
+  const rules = folder(t, { 'logger.md': NO_LOGGER });
+  const index = path.join(made.repo.dir, '.git', 'index');
+  for (const origin of ['mcp', 'hook'] as const) {
+    assert.equal(codeOf(await made.send('check', { rules_dir: rules }, origin)), 'not_permitted', origin);
+    assert.equal(codeOf(await made.send('check', { staged: true, index_file: index }, origin)), 'not_permitted', origin);
+    assert.equal((await made.send('check', {}, origin)).ok, true, origin);
+  }
+  const person = await made.checked({ rules_dir: rules });
+  assert.deepEqual(
+    person.verdict.advice?.map(({ rule: advised }) => advised.id),
+    ['shared/logger'],
+  );
+  assert.equal((await made.checked({ staged: true, index_file: index })).compared.files, 0);
+});
+
+test('a check asked for wrongly is refused', async (t) => {
+  const made = await served(t, { 'src/a.js': PLAIN });
+  for (const args of [
+    { staged: true, base: 'HEAD' },
+    { staged: true, worktree: true },
+    { index_file: 'index' },
+    { base: 'no-such-commit' },
+    { base: '--output=written' },
+    { rules_dir: 'relative' },
+    { anything: 1 },
+  ]) {
+    assert.equal(codeOf(await made.send('check', args)), 'invalid_args', JSON.stringify(args));
+  }
+  assert.equal(fs.existsSync(path.join(made.repo.dir, 'written')), false);
+  assert.equal(codeOf(await made.send('check', { repo: path.join(made.repo.dir, 'no-such') })), 'not_a_repo');
+});
+
+test('the origin does not change the verdict', async (t) => {
+  const made = await served(t, { ...LINTED, 'package.json': PACKAGE, 'okf/atlas/rules/logger.md': NO_LOGGER, 'src/run.js': PLAIN });
+  await made.confirm();
+  made.repo.write('src/run.js', `${LOGS}${EVAL}`);
+  const person = await made.checked({}, 'cli');
+  assert.deepEqual(breaksOf(person), [
+    ['src/run.js', 'repo/logger'],
+    ['src/run.js', 'repo/no-eval'],
+  ]);
+  assert.equal(person.enforcing, true);
+  assert.ok(verdictSchema.safeParse(person.verdict).success);
+  for (const origin of ['mcp', 'hook'] as const) assert.deepEqual(await made.checked({}, origin), person, origin);
+
+  // Only the condition on the linter differs by the door: a person's command still runs it.
+  made.repo.write('eslint.config.js', CHANGED_CONFIG);
+  assert.deepEqual(reasonsFor(await made.checked({}, 'cli'), 'repo/no-eval'), []);
+  assert.deepEqual(reasonsFor(await made.checked({}, 'mcp'), 'repo/no-eval'), ['linter_config_not_committed']);
+});
+
+test('facts that cannot be built leave the Node rules unchecked and are not asked for again', async (t) => {
+  let requests = 0;
+  const made = await served(t, { 'package.json': PACKAGE, 'src/a.js': PLAIN }, {
+    fetch: () => {
+      requests += 1;
+      return Promise.reject(new TypeError('fetch failed'));
+    },
+  });
+  await made.confirm();
+  made.repo.write('src/a.js', BROKEN);
+  const first = await made.checked();
+  assert.equal(first.outcome, 'nothing_checked');
+  assert.ok(reasonsFor(first, 'atlas/experimental-api').includes('sdk_facts_missing'), JSON.stringify(first.unchecked));
+  assert.ok(first.failures.some(({ source }) => source.includes('nodejs.org')), JSON.stringify(first.failures));
+  const asked = requests;
+  assert.ok(asked > 0);
+  assert.deepEqual(await made.checked(), first);
+  assert.equal(requests, asked);
+});
+
+test('a check counts no attempt and writes nothing into the repository', async (t) => {
+  const made = await served(t, { 'okf/atlas/rules/logger.md': NO_LOGGER, 'package.json': PACKAGE, 'src/a.js': PLAIN });
+  await made.confirm();
+  made.repo.write('src/a.js', LOGS);
+  const before = contentsOf(made.repo.dir);
+  for (let time = 0; time < 3; time += 1) assert.equal((await made.checked({}, 'mcp')).verdict.kind, 'redirect');
+  assert.deepEqual(contentsOf(made.repo.dir), before);
+  // After three checks the same edit is still a first redirect.
+  made.repo.write('src/a.js', PLAIN);
+  const reply = await made.send(
+    'tell',
+    { id: 'edit-1', kind: 'before_action', action: 'write', paths: ['src/a.js'], content: LOGS, session: { surface: 'claude-code', session_id: 'one', caller: 'agent', worktree: made.repo.dir } },
+    'hook',
+  );
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  assert.equal((reply.data as { readonly kind: string }).kind, 'redirect');
 });
