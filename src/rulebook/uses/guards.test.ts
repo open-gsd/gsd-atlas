@@ -332,6 +332,26 @@ test('a comparison of the version names the newest version it says, on whichever
   assert.deepEqual(await guards(`${NS}${major}switch (major) { case 18: case 22: break; }${spin}`), ['compared 22 18']);
 });
 
+test('a member that is the last side of && in a value that is kept or returned is asked about', async () => {
+  await check([
+    ['const h = !!(widgets && widgets.spin); if (h) widgets.spin();', [P, U]],
+    ['const h = !(ready && also && widgets.spin);\nwidgets.spin();', [P, U]],
+    ['const load = process && widgets.spin;\nwidgets.spin();', [U, U]],
+    ['const native = opts.native && widgets.spin;\nwidgets.spin();', [U, U]],
+    ['let load; load = ready && (also && widgets.spin);\nwidgets.spin();', [U, U]],
+    ['function has() { return !!(widgets && widgets.spin); }\nwidgets.spin();', [P, U]],
+    ['const has = () => widgets && widgets.spin;\nwidgets.spin();', [U, U]],
+    ['const all = { spin: ready && widgets.spin };\nwidgets.spin();', [U, U]],
+    ['this.spin = ready && widgets.spin;\nwidgets.spin();', [U, U]],
+    // A member that is called there is used there, and a value that is not kept asks nothing.
+    ['const out = opts.native && widgets.spin();\nwidgets.spin();', [null, null]],
+    ['return opts.native && widgets.spin();', [null]],
+    ['run(opts.native && widgets.spin);\nwidgets.spin();', [null, null]],
+    ['const t = ready && widgets.turn;\nwidgets.spin();', [null]],
+    ['const t = widgets.spin && ready;\nwidgets.spin();', [P, U]],
+  ]);
+});
+
 test('a helper function cannot be read', async () => {
   await check([
     ["function supported() { return 'spin' in widgets; }\nif (supported()) widgets.spin();", [U]],

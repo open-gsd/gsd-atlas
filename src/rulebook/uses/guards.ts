@@ -919,6 +919,24 @@ export function conditionsOf(
     note(apiOf(unwrap(target))?.key);
   }
 
+  // What is kept or given back and ends an `&&` chain says whether the last side is there, as `!!` of it does. The read
+  // is silent only under a `!`, where the member itself goes nowhere. A call there is no member, so it stays a use.
+  for (const kept of [...tests.bindings, ...tests.returned.map(({ node }) => ({ value: node })), ...tests.gives]) {
+    let negated = false;
+    let joined = false;
+    let at = kept.value === undefined ? undefined : unwrap(kept.value);
+    while (at !== undefined) {
+      const not = tests.nots.get(at);
+      const operator = operators.get(at);
+      const next = not ?? (operator?.op === '&&' ? operator.right : undefined);
+      if (next === undefined) break;
+      negated ||= not !== undefined;
+      joined ||= not === undefined;
+      at = unwrap(next);
+    }
+    if (joined && at !== undefined) probe(at, false, negated);
+  }
+
   /** The arguments of the call at `node`. */
   const argumentsOf = (node: string): readonly string[] => tests.arguments_.get(intervalOfNode(node).end) ?? [];
   /**

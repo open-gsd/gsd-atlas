@@ -140,6 +140,7 @@ export function run() {
 | A question is | Example |
 | --- | --- |
 | The member as a test, or a side of one: of `if`, a loop, `switch`, `?:`, `&&`, `\|\|` or `??` | `while (widgets.spin) {…}`, `widgets.spin \|\| fallback()` |
+| The member as the last side of `&&` in a value that is kept or returned, and not called there | `const spin = ready && widgets.spin;`, `return !!(widgets && widgets.spin);` |
 | A read that [only asks](#asking-is-no-use) | `const has = !!widgets.spin;`, `'spin' in widgets` |
 | `typeof`, `Object.hasOwn()`, `Reflect.has()`, `Object.prototype.hasOwnProperty.call()` | `Object.hasOwn(widgets, 'spin')` |
 | The first argument of `assert`, `invariant` or one of `node:assert`, or of a test runner's `skipIf`, `runIf`, `itIf`, `testIf` or `describeIf` | `assert(widgets.spin);` |

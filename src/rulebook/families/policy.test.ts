@@ -90,8 +90,10 @@ const GIZMO: Sdk = {
   },
   narrowed: (target, range) => {
     const [minimum = 0, below = Infinity] = target.split('<').map(Number);
-    if (Number(range) >= below) return null;
-    return `${String(Math.max(minimum, Number(range)))}${below === Infinity ? '' : `<${String(below)}`}`;
+    const [lowest = 0, under = Infinity] = range.split('<').map(Number);
+    const [from, to] = [Math.max(minimum, lowest), Math.min(below, under)];
+    if (from >= to) return null;
+    return `${String(from)}${to === Infinity ? '' : `<${String(to)}`}`;
   },
   startOf: (range) => range.split('<')[0] as string,
   compare: (a, b) => Number(a) - Number(b),
@@ -153,8 +155,8 @@ interface Case {
   /** The name the file uses. Unsaid: `spin`. */
   readonly uses?: Name;
   readonly guard?: 'presence' | 'unread' | { readonly from: number };
-  /** The versions the file compares with; null is one that cannot be read. */
-  readonly compared?: readonly (number | null)[];
+  /** The versions the file compares with, or a range of them with an end; null is one that cannot be read. */
+  readonly compared?: readonly (number | { readonly from: number; readonly below: number } | null)[];
   /** The members a whole import of the module takes. */
   readonly takes?: readonly Name[];
   /** The use is no static import, or it makes an instance, or its name may be a type. */
@@ -302,6 +304,24 @@ const CASES: readonly Case[] = [
     compared: [6],
     target: { from: 6 },
     says: ['break spin: whole', 'pass', 'pass'],
+  },
+  {
+    name: 'compared with a range that starts below the target and has it from there on',
+    facts: { module: MODULE, spin: { added: 3, removed: 7 } },
+    compared: [{ from: 2, below: 4 }],
+    says: ['advice spin: whole', 'pass', 'pass'],
+  },
+  {
+    name: 'removed twice, the later first, compared with a version between the two',
+    facts: { module: MODULE, spin: { removed: [10, 5] } },
+    compared: [8],
+    says: ['advice spin: whole', 'pass', 'pass'],
+  },
+  {
+    name: 'removed twice, the earlier first, compared with a version between the two',
+    facts: { module: MODULE, spin: { removed: [5, 10] } },
+    compared: [8],
+    says: ['advice spin: whole', 'pass', 'pass'],
   },
   // A built-in of the language as the replacement.
   {
@@ -604,6 +624,11 @@ const factsOf = (written: Written, { facts, builtin, ready = [3, 4, 5, 6], neede
   };
 };
 
+const comparedAs =
+  (written: Written) =>
+  (one: NonNullable<Case['compared']>[number]): string | null =>
+    one === null ? null : typeof one === 'number' ? written.tested(one) : written.from(one.from, one.below);
+
 const useOf = (written: Written, { uses = 'spin', guard, compared, takes, dynamic, constructs, typed }: Case): ApiUse => ({
   key: written.key[uses],
   form: constructs === true ? 'construct' : takes === undefined ? 'member' : 'module_import',
@@ -614,7 +639,7 @@ const useOf = (written: Written, { uses = 'spin', guard, compared, takes, dynami
   guard: guard === undefined ? null : typeof guard === 'string' ? { kind: guard } : { kind: 'version', range: written.tested(guard.from) },
   loaded: written.key.module,
   within: [],
-  ...(compared === undefined ? {} : { versions: compared.map((number) => (number === null ? null : written.tested(number))) }),
+  ...(compared === undefined ? {} : { versions: compared.map(comparedAs(written)) }),
   ...(takes === undefined ? {} : { members: takes.map((name) => written.key[name]) }),
   ...(typed === true ? { maybe_type: true } : {}),
 });
