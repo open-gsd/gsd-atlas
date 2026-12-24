@@ -11,7 +11,7 @@ import path from 'node:path';
 
 import type { UserFile } from './init-files.ts';
 import { originalHooks, parseSettings, shellWord, withoutAtlas } from './init-hooks.ts';
-import { isPlainObject, jsonEqual, serializeJson, tomlHeaderKey, tomlHeaderLines, tomlStatements } from './init-targets.ts';
+import { codexFolder, isPlainObject, jsonEqual, serializeJson, tomlHeaderKey, tomlHeaderLines, tomlStatements } from './init-targets.ts';
 import type { RenderResult } from './init-targets.ts';
 
 interface CodexHookEvent {
@@ -59,14 +59,10 @@ function isAtlas(hook: unknown): boolean {
   return entry !== undefined && OUR_ENTRIES.has(path.basename(entry.replaceAll("'\\''", "'")));
 }
 
-/** Where Codex reads the person's own hooks. A relative `CODEX_HOME` would name a folder of whatever directory init is in. */
+/** Where Codex reads the person's own hooks. */
 export function codexHooksFile({ env, home }: { readonly env: Readonly<Record<string, string | undefined>>; readonly home: string }): CodexHooksFile {
-  const given = env['CODEX_HOME'];
-  if (given === undefined || given === '') return { file: path.join(home, '.codex', 'hooks.json') };
-  if (!path.isAbsolute(given)) {
-    return { given, refused: `CODEX_HOME must be an absolute path, got "${given}"; set it to one or unset it, then run init again` };
-  }
-  return { file: path.join(given, 'hooks.json') };
+  const where = codexFolder(env, home);
+  return 'refused' in where ? where : { file: path.join(where.folder, 'hooks.json') };
 }
 
 function atlasGroup(spec: CodexHookEvent, launch: CodexLaunch): Record<string, unknown> {

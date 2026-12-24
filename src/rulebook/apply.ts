@@ -27,7 +27,7 @@ import { inForce } from './bundle/in-force.ts';
 import { DRAFT_PROBLEMS, readDraft, targetOfDraft } from './drafts.ts';
 import { NO_EXCEPTION_RULE_IDS } from './exceptions.ts';
 import { exceptionFileName, RULE_IDS } from './judge.ts';
-import { parseConcept, renderConcept } from './okf/frontmatter.ts';
+import { parseConcept, renderConcept, timeOf } from './okf/frontmatter.ts';
 import type { RuleSet } from './precedence.ts';
 import { PROFILE_CONCEPT_PATH, PROFILE_CONCEPT_TYPE } from './profile/concept.ts';
 import { HUMAN_ID } from './profile/confirm.ts';
@@ -188,7 +188,7 @@ function verifications(frontmatter: Readonly<Record<string, unknown>>): readonly
 const verifiedTimes = (frontmatter: Readonly<Record<string, unknown>>): number[] =>
   verifications(frontmatter).flatMap((entry) => {
     const at = isRecord(entry) && typeof entry['by'] === 'string' && entry['by'].startsWith('human:') ? entry['at'] : undefined;
-    const time = typeof at === 'string' ? Date.parse(at) : Number.NaN;
+    const time = timeOf(at);
     return Number.isNaN(time) ? [] : [time];
   });
 
@@ -209,7 +209,7 @@ function generatedTime(frontmatter: Readonly<Record<string, unknown>>): number |
   if (!isRecord(generated)) return Number.NaN;
   const at = generated['at'];
   if (at === undefined) return undefined;
-  return typeof at === 'string' ? Date.parse(at) : Number.NaN;
+  return timeOf(at);
 }
 
 /**

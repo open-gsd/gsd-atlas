@@ -60,7 +60,7 @@ import { confirmedBy, createProfileReader } from './profile-reading.ts';
 import type { ProfileReader } from './profile-reading.ts';
 import type { Resolved } from './route.ts';
 import { ruleStatus } from './rule-status.ts';
-import { factsFrom } from './rulebook.ts';
+import { factsFrom, landsOn } from './rulebook.ts';
 import type { HostRulebook } from './rulebook.ts';
 import type { RuleSets } from './rules.ts';
 import type { HookPortState, HookRefusals, RequestContext } from './types.ts';
@@ -284,7 +284,13 @@ export function fromRoot(repo: Resolved, directory: string, paths: readonly stri
   } catch {
     // The directory was removed since it resolved; its paths are read as given.
   }
-  return paths.map((file) => path.relative(repo.worktree, path.resolve(real, file)).split(path.sep).join('/'));
+  return paths.map((file) => {
+    let meant = path.resolve(real, file);
+    // Reached through a link, a name that leaves the directory was made against the directory as it was given.
+    const given = path.resolve(directory, file);
+    if (real !== directory && path.relative(directory, given).startsWith('..')) meant = landsOn(given);
+    return path.relative(repo.worktree, meant).split(path.sep).join('/');
+  });
 }
 
 // ---------------------------------------------------------------------------------------------

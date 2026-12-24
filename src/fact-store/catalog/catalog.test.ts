@@ -115,6 +115,28 @@ for (const driver of ['node:sqlite', 'better-sqlite3'] as const satisfies readon
       });
     });
 
+    it('adds the parser version to a file of an earlier build, which can go on writing it', async () => {
+      await withRig(driver, async (rig) => {
+        const catalog = await rig.open();
+        catalog.replaceSdk(sdkRecord(), [symbolRow()]);
+        catalog.close();
+        const db = await rig.raw();
+        db.exec('ALTER TABLE sdks DROP COLUMN parser');
+
+        const upgraded = await rig.open();
+        assert.deepStrictEqual(upgraded.sdks('widgetos'), [sdkRecord()]);
+        // What an earlier build writes names its columns, and no parser.
+        db.exec(
+          `INSERT INTO sdks (id, platform, version, source_url, read_at, content_sha256) VALUES ('widgetos:8.0.0', 'widgetos', '8.0.0', 'x:', 'then', 'f')`,
+        );
+        assert.equal(upgraded.sdks('widgetos')[0]?.parser, undefined);
+        upgraded.replaceSdk(sdkRecord({ parser: 3 }), [symbolRow()]);
+        assert.deepStrictEqual(upgraded.sdks('widgetos')[1], sdkRecord({ parser: 3 }));
+        assert.equal(upgraded.symbolCount(sdkRecord().id, 'method'), 1);
+        assert.equal(upgraded.symbolCount(sdkRecord().id, 'class'), 0);
+      });
+    });
+
     it('opens a complete file without waiting for a writer', async () => {
       await withRig(driver, async (rig) => {
         (await rig.open()).replaceSdk(sdkRecord(), [symbolRow()]);

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -7,7 +8,7 @@ import type { TestContext } from 'node:test';
 
 import type { SdkSymbolRow } from '../../fact-store/index.ts';
 import { createInstalledPackages } from './installed.ts';
-import { readTypescriptLib } from './library.ts';
+import { libraryFile, readTypescriptLib } from './library.ts';
 import type { TypescriptLibInput } from './library.ts';
 
 // Every declaration below is invented. The files are written at test time: none is committed.
@@ -153,6 +154,26 @@ test('a named library brings the files it refers to and no other', async (t) => 
   assert.deepEqual(keys(unknown.symbols), keys(facts.symbols));
 });
 
+test('a name that TypeScript reads from another file is read from that file', async (t) => {
+  const ES2016 = '/** @deprecated */\ndeclare function sixteen(): void;\n';
+  const BIGINT = 'declare function big(): void;\n';
+  const root = six(t, { ...LIBS, 'lib.es2016.d.ts': ES2016, 'lib.es2020.bigint.d.ts': BIGINT });
+  const facts = await read(root, { lib: ['ES7', 'esnext.bigint'] });
+  assert.equal(facts.unread, 0);
+  assert.deepEqual(keys(facts.symbols), ['lib#big', 'lib#sixteen']);
+  // `es6` in `lib` is the ES2015 library, not the whole default of the target, which also brings the DOM.
+  assert.deepEqual(keys((await read(root, { lib: ['es6'] })).symbols), keys((await read(root, { lib: ['es2015'] })).symbols));
+});
+
+test('every library name of the installed compiler leads to the file that compiler reads', () => {
+  const require = createRequire(import.meta.url);
+  const { libMap } = require('typescript') as { readonly libMap: ReadonlyMap<string, string> };
+  const folder = path.dirname(require.resolve('typescript'));
+  const has = (file: string): boolean => fs.existsSync(path.join(folder, file));
+  assert.ok(libMap.size > 50, 'the compiler gave its map');
+  for (const [name, file] of libMap) assert.equal(libraryFile(name, has), file, name);
+});
+
 test('without a library list the target decides', async (t) => {
   const root = six(t);
   const facts = await read(root, { lib: null, target: 'ES2015' });
@@ -206,6 +227,27 @@ declare function bare(): void;
   assert.equal(rows.get('lib#poke')?.replacement, null);
   assert.equal(rows.get('lib#bare')?.stability, '0');
   assert.equal(rows.get('lib#bare')?.note, null);
+});
+
+test('a replacement is read with a leading dot, after "check … instead" and after the kind of thing it is', async (t) => {
+  const es5 = `declare function setUp(): void;
+declare function isFirst(): boolean;
+declare function turn(): void;
+declare function knob(): void;
+/** @deprecated Use .setUp() instead. */
+declare function setUpOld(): void;
+/** @deprecated Check \`isFirst\` instead. */
+declare function isOld(): void;
+/** @deprecated Prefer the new method \`turn\`. */
+declare function spinOld(): void;
+/** @deprecated Check knob before calling this. */
+declare function twist(): void;
+`;
+  const rows = byKey((await read(six(t, { 'lib.es5.d.ts': es5 }), { lib: ['es5'] })).symbols);
+  assert.equal(rows.get('lib#setUpOld')?.replacement, 'lib#setUp');
+  assert.equal(rows.get('lib#isOld')?.replacement, 'lib#isFirst');
+  assert.equal(rows.get('lib#spinOld')?.replacement, 'lib#turn');
+  assert.equal(rows.get('lib#twist')?.replacement, null);
 });
 
 test('one marked overload does not mark the whole API', async (t) => {

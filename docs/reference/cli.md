@@ -130,7 +130,7 @@ Accepted by `rate`, `allow`, `diagnostics` and `bug`. The rating names and value
 | --- | --- | --- | --- |
 | `--staged` | none | `check` | Judge what is staged against `HEAD`. Not with `--base`. |
 | `--base` | commit | `check` | Judge what `HEAD` adds to its merge base with this commit. Not with `--staged`. |
-| `--rules-dir` | directory | `check` | For this run, use this folder as the shared rules folder, in place of `rules.sharedDir` of the user configuration. A relative value resolves against the process working directory. Nothing is fetched. |
+| `--rules-dir` | directory | `check` | For this run, use this folder as the shared rules folder, in place of `rules.sharedDir` of the user configuration. A relative value resolves against the process working directory. A value that is not a folder that can be read is a usage error (exit 1) before any request, with `--commit-hook` too. Nothing is fetched. |
 | `--commit-hook` | none | `check` | The exit codes of a git commit hook (see [the exit codes of `check`](#exit-codes-of-check)). Needs `--staged`. |
 | `--older` | none | `check` | List the breaks that were in the changed files before the change, not only their number. |
 
@@ -363,14 +363,14 @@ gsd-atlas init [--agent claude|cursor|codex|xcode-claude] [--dry-run] [--remove]
 - Options: `--agent`, `--dry-run`, `--remove`, `--hook-port`, `--rotate-hook-token`. Takes no arguments. `--remove` takes neither `--hook-port` nor `--rotate-hook-token`.
 - Result schema: `gsd-atlas.init/1`. `data`: `dryRun`, `hosts[]` and `files[]`. `hosts[]` has one entry per selected agent for its MCP entry, each with `agent`, `file`, `action` and, when there is one, `reason`. `files[]` has one entry for each other file that `init` handles (Claude Code's hooks, hook port and skills, and Codex's hooks and skills), with `agent`, `file`, `action`, `change` (what the action does) and, when there is one, `reason`.
 - Actions: `created`, `updated`, `unchanged`, `removed`, `skipped`, `refused`.
-- It edits user-scope files under the home directory, and Codex's `hooks.json` in the folder `CODEX_HOME` names when that is set. It starts no program. The command it registers is an absolute path of the Node executable that runs `init`, with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. [Which Node path](#the-registered-node-path) is registered is described below. The host files in the table below hold the MCP entry. [Claude Code](#hooks-for-claude-code) and [Codex](#hooks-for-codex) also get hooks, and both get [skills](#skills-for-claude-code-and-codex).
+- It edits user-scope files under the home directory, and Codex's `config.toml` and `hooks.json` in the folder `CODEX_HOME` names when that is set. It starts no program. The command it registers is an absolute path of the Node executable that runs `init`, with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. [Which Node path](#the-registered-node-path) is registered is described below. The host files in the table below hold the MCP entry. [Claude Code](#hooks-for-claude-code) and [Codex](#hooks-for-codex) also get hooks, and both get [skills](#skills-for-claude-code-and-codex).
 - The first time it changes an existing file it saves the original beside it as `<file>.gsd-atlas-backup`. A write replaces the file atomically and keeps its byte-order mark, line endings and permission bits.
 
 | Agent | File | Detected when | `init` creates the file | Entry |
 | --- | --- | --- | --- | --- |
 | `claude` | `~/.claude.json` | the file or the `~/.claude` folder exists | no | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
 | `cursor` | `~/.cursor/mcp.json` | the file or the `~/.cursor` folder exists | yes | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
-| `codex` | `~/.codex/config.toml` | the file or the `~/.codex` folder exists | yes | table `[mcp_servers.gsd-atlas]` with `command` and `args` |
+| `codex` | `config.toml` in `$CODEX_HOME`, else in `~/.codex` | the file or that folder exists | yes | table `[mcp_servers.gsd-atlas]` with `command` and `args` |
 | `xcode-claude` | `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig/.claude.json` | the `ClaudeAgentConfig` folder exists | yes | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
 
 Skipped reasons: `not_detected` (neither the file nor the folder exists); `config_not_found` (only the folder exists and the host creates its own file; a manual command is printed on stderr); `not_registered` (with `--remove`, there is no file to take the entry out of).
@@ -383,7 +383,8 @@ Refusal reasons (action `refused`, diagnostic `config_refused`, exit 2, file lef
 - the file is not valid JSON, its top-level value is not an object, or `mcpServers` is not an object;
 - a Codex table that cannot be edited safely as text (the message names the line and says to edit it by hand);
 - `config_in_use`: the operating system refused to replace the file, because another process holds it open or its folder is not writable; nothing was changed;
-- `config_changed_during_init`: the file changed while `init` was running; nothing was written.
+- `config_changed_during_init`: the file changed while `init` was running; nothing was written;
+- `settings_in_repository`: the Codex `config.toml` is, itself or through a symbolic link, in the `.codex` folder of a git repository.
 
 `launch_command_invalid` (exit 2, no hosts listed) is reported when the Node executable or the server entry is not an absolute path.
 
@@ -425,7 +426,7 @@ No entry sets `onFailure`, so a hook that fails or gets no answer does not stop 
 
 A session that has Atlas's hooks and no Atlas MCP server does not keep the resident host running. After 30 minutes without a request, and with no other Atlas MCP server connected, the host ends, and that session's edits are not checked until something starts a host again: the next session start or compaction, a `gsd-atlas` command, or a tool call of an Atlas MCP server. `status` and the next session then report `host_stopped`.
 
-- **Token.** Each `http` entry holds a token that reaches only the hook routes: it gives no access to the index or to commands. Because the token is written into `settings.json`, `init` takes the group's and other users' permissions off that file and keeps no backup of a copy that holds Atlas's hooks. Do not publish or sync the file without removing the token. `--rotate-hook-token` replaces it; a running host accepts the new one and refuses the old one at once.
+- **Token.** Each `http` entry holds a token that reaches only the hook routes: it gives no access to the index or to commands. Because the token is written into `settings.json`, `init` takes the group's and other users' permissions off that file and keeps no backup of a copy that holds Atlas's hooks. Do not publish or sync the file without removing the token. `--rotate-hook-token` replaces it; a running host accepts the new one and refuses the old one at once. When the settings are then refused, the file keeps the old token and its hooks are rejected until `init` is run again, and the refusal says so. Where `settings.json` itself is inside a git repository, such as a home folder or `~/.claude` kept in git, `init` warns on stderr that the token may be committed.
 - **Port.** Each user gets a port of their own, saved as `host.hookPort` in the [configuration file](#environment-and-user-configuration). A new port is chosen at random from 20000 to 32767. A random port is harder to guess, not secret: while the host runs, another account on the same computer can find the port, and once the host stops it can listen there, receive the token and the proposed edits, and answer as Atlas. Such an answer can deny an edit, give the agent text to read, and may approve an edit without the usual prompt. This risk is accepted for the alpha; take it into account on a computer you share.
 - **A changed port.** The host reads the port when it starts, so `init` asks a running host to stop after it changes the port. `init` starts no host for this. Until a session starts, a compaction or a `gsd-atlas` command starts one again, edits are not checked.
 - **Same environment.** The terminal that runs `init` and Claude Code must agree on `GSD_ATLAS_USER_DIR` and `XDG_CACHE_HOME`, or the hooks find another configuration or another token.
@@ -455,7 +456,7 @@ Every entry is a `command` hook. None holds a token or a port. What each command
 
 - **Trust.** Codex runs none of these entries before a person trusts them with `/hooks` in Codex. It records trust for the exact entry, so a changed entry, for example after gsd-atlas has moved, waits to be trusted again ([Codex hooks](https://learn.chatgpt.com/docs/hooks), read 2026-12-23). `init` writes no trust record. After an install that is not a dry run it prints `gsd-atlas: init codex: open Codex, run /hooks and trust the Atlas entries; they do nothing before that`. [`status`](#gsd-atlas-status) shows whether a Codex hook call was ever seen.
 - **Hooks in `config.toml`.** When `config.toml` in the same folder declares hooks of its own, `init` also prints that Codex applies both those and `hooks.json`. The trust records under `[hooks.state]` are not hooks.
-- **`CODEX_HOME` moves only the hooks.** The MCP entry stays in `~/.codex/config.toml`, and Codex's [skills](#skills-for-claude-code-and-codex) stay where they are.
+- **`CODEX_HOME` moves the hooks and the MCP entry.** Both go by that folder; Codex's [skills](#skills-for-claude-code-and-codex) stay where they are. With `CODEX_HOME` set, `--remove` also takes out an MCP entry that is in `~/.codex/config.toml`, where earlier versions wrote it, and `hosts[]` then has a second `codex` entry for that file.
 - **Dry run.** `--dry-run` prints on stderr the text `hooks.json` would hold, when it would change.
 - **Removing.** `--remove` takes out every entry whose command runs `hook codex <event>` of a `gsd-atlas` file, whatever path it was installed from. Everything else in the file stays. A file that holds nothing else is deleted, unless it existed before `init` first changed it (its `hooks.json.gsd-atlas-backup` says so) or is a symbolic link.
 - **No folder.** Without the folder no hooks are written. When `CODEX_HOME` names it, stderr says so.
@@ -733,6 +734,8 @@ gsd-atlas rules refresh [--json] [--repo <dir>] [--cwd <dir>]
 - To turn the download off, add `nodejs-api-data` to `providers.disabled` in [the user configuration](#environment-and-user-configuration). The command then says so, names the setting and exits 0.
 - Options: `--repo`, `--cwd`, `--json`.
 - The report on stdout counts the sources that were built, kept and failed, then has one line for each failed source with its name and reason. One failure hides no other.
+- The catalog records which parser read each release. After an upgrade of gsd-atlas with a corrected parser, the releases it holds are downloaded and read again, by this command and by the resident host's next recheck. Until a download succeeds, the earlier facts stay in use.
+- A Node line whose data has fewer than half as many rows of a kind (classes, methods, properties, events or instance members) as the line before it is kept and listed as failed, with the reason `fewer_rows_than_line_before`: it can mean that nodejs.org writes a shape this version does not read.
 - With `--json`, stdout holds the envelope `gsd-atlas.rules-refresh/1`, whose `data` holds `built`, `kept`, `failed` (each entry `source` and `reason`) and, when the download is turned off, `off`.
 - Exit codes: 0 no source failed; 1 usage error or no terminal; 2 a source failed, or `not_a_repo`; 3 `busy`.
 
@@ -770,7 +773,7 @@ The report on stdout has these parts, in this order. A part with nothing to say 
 7. Files that were not read, each with why, and sources that failed.
 8. One summary line: the number of rules checked and not checked and what was found, or that no file changed, that no Atlas rule applies to the files of the change, or that nothing was checked.
 
-- Paths, keys, rule texts and reasons come from the repository. Control and hidden characters in them are escaped as `\u` and four digits, none of them starts a line of the report, and marks that a CI system reads inside a line, such as `##[`, are escaped too.
+- Paths, keys, rule texts and reasons come from the repository. Control and hidden characters in them are escaped as `\u` and four digits, none of them starts a line of the report, and marks that a CI system reads inside a line, such as `##[`, are escaped too. With `--json` the second `#` of such a mark is written as `\u0023`, so the value that a JSON reader gets is unchanged.
 - With `--json`, stdout holds the envelope `gsd-atlas.check/1`, whose `data` holds `outcome` (`checked`, `nothing_checked` or `no_rule_applies`), `verdict` (the [verdict](mcp.md) of the change), `older`, `checked`, `unchecked`, `enforcing`, `compared`, `approvals`, `failures`, when files were not read, `not_read`, and, when a change to the profile waits for a person, `profile_pending`. The exit code is the same as without `--json`.
 
 #### Exit codes of `check`
@@ -991,7 +994,7 @@ A degraded answer still carries its data. The `degraded` codes, their order and 
 | Name | Meaning |
 | --- | --- |
 | `GSD_ATLAS_USER_DIR` | The user configuration folder. Default `<home>/.config/gsd-atlas`. |
-| `CODEX_HOME` | Read by `init` only: the folder of the [Codex hooks](#hooks-for-codex). Default `<home>/.codex`. A relative value is refused. |
+| `CODEX_HOME` | Read by `init` only: the folder of Codex's MCP entry and [hooks](#hooks-for-codex). Default `<home>/.codex`. A relative value is refused. |
 | `GSD_ATLAS_STORE_DIR` | Absolute directory under which each repository's store lives, in a folder named by its store id. Wins over `store.dir` in the configuration file. A relative value is ignored with a warning. |
 | `XDG_CACHE_HOME` | Absolute path, used as the cache root. Default `<home>/.cache`. A relative value is ignored. `bug` writes its bundles below it. |
 | `XDG_STATE_HOME` | Absolute path, used as the state root. Default `<home>/.local/state`. The state folder `<state root>/gsd-atlas` holds saved diagnostics reports and the session ledger of `ask` and `tell`. |

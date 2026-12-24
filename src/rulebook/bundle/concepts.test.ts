@@ -412,3 +412,25 @@ test('a concept that cannot be hashed has no approval', () => {
   const signed = `${CONTENT}${PERSON}x-team-note: &a [*a]\nx-atlas-approval: {content-sha256: ${HASH}}\n`;
   assert.deepEqual(approval(signed), NONE);
 });
+
+test('a banned symbol that no use is read as is refused, so that it does not pass in silence', () => {
+  for (const symbol of ['lib#frobText', 'lib#Gear.make', 'example-logger#default']) {
+    refused(checkRule(`{kind: banned_symbol, symbol: "${symbol}"}`), 'invalid_value', 'symbol', symbol);
+  }
+  // A package that is only called `lib`, and the module on its own, are spellings a use has.
+  for (const symbol of ['lib', 'example-logger#default.log', 'node:widgets#default.spin', 'widgets#Gear#turn']) {
+    assert.ok(checkRule(`{kind: banned_symbol, symbol: "${symbol}"}`).ok, symbol);
+  }
+});
+
+test('a time without a zone is unreadable, so that every machine reads an approval alike', () => {
+  const state = (generated: string, verified: string) =>
+    approvalOf(value(rule(`type: Governed Rule\ntitle: T\ngenerated: {by: "agent:claude-code", at: "${generated}"}\nverified: {by: "human:owner-id", at: "${verified}"}\n`))).state;
+  for (const at of ['2026-12-23T14:00:00', '2026-12-23 14:00', '2026/12/23 14:00:00', 'December 23, 2026 14:00']) {
+    assert.equal(state('2026-12-23T12:00:00Z', at), 'none', at);
+    assert.equal(state(at, '2026-12-24T00:00:00Z'), 'none', at);
+  }
+  for (const at of ['2026-12-23T14:00:00Z', '2026-12-23T14:00:00.000+09:00', '2026-12-23 14:00-0130', '2026-12-24']) {
+    assert.equal(state('2026-12-22T00:00:00Z', at), 'approved', at);
+  }
+});

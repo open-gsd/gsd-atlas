@@ -133,5 +133,10 @@ export function renderBlock(verdict: Block, { maxChars }: BlockTextOptions): str
   const start = [...header(0), ...lead];
   const room = maxChars - compose([[...start, ...trail].join('\n')]).length - 1;
   const fitted = cut(facts.join('\n'), Math.max(room, 0));
-  return cut(compose([[...start, ...(fitted === '' ? [] : [fitted]), ...trail].join('\n')]), maxChars);
+  const left = total > 1 ? [leftLine(total - 1)] : [];
+  const body = [...before, ...start, ...(fitted === '' ? [] : [fitted]), ...trail, ...left].join('\n');
+  // What follows the breaks is kept whole: the cut takes from what stands before it.
+  if (after.length === 0) return cut(body, maxChars);
+  const kept = after.join('\n');
+  return cut(`${cut(body, maxChars - kept.length - 1)}\n${kept}`, maxChars);
 }

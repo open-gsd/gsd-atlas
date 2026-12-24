@@ -52,6 +52,9 @@ export function isProtectedPath(file: string, places: ProtectedPlaces): boolean 
   return isProfile(file, places) || inRuleFolder(file) || inShared(file, places);
 }
 
+/** A path that can stand in a command. Any other one is not put into a command an agent is told to have a person run. */
+export const PLAIN_PATH = /^[A-Za-z0-9._/-]+$/;
+
 const SOURCE = 'a built-in rule of gsd-atlas';
 const RULE: Finding['rule'] = {
   id: PROTECTED_RULE_ID,
@@ -92,7 +95,8 @@ function wayFor(file: string, places: ProtectedPlaces, type?: string): Way {
   if (isProfile(file, places) || type === PROFILE_CONCEPT_TYPE) return { text: PROFILE_WAY };
   const folder = type === undefined ? undefined : FOLDERS.get(type);
   const draft = draftPathOf(folder === undefined ? file : `okf/atlas/${folder}/${path.posix.basename(file)}`);
-  return draft === null ? { text: NO_DRAFT_WAY } : draftWay(draft);
+  // The name is the repository's or the agent's, and the command is one a person pastes into a shell.
+  return draft === null || !PLAIN_PATH.test(draft) ? { text: NO_DRAFT_WAY } : draftWay(draft);
 }
 
 /** Why the draft at `file` is not one, or null when it is. */
@@ -100,7 +104,7 @@ function draftProblem(file: string, text: string): Way | null {
   const read = readDraft(file, text);
   if (read.ok) return null;
   const problem = read.problem === DRAFT_PROBLEMS.author ? AUTHOR_PROBLEM : read.problem;
-  return { text: `A person approves a draft, so it has to be one. ${problem}`, ...(targetOfDraft(file) === null ? {} : { draft: file }) };
+  return { text: `A person approves a draft, so it has to be one. ${problem}`, ...(targetOfDraft(file) === null || !PLAIN_PATH.test(file) ? {} : { draft: file }) };
 }
 
 /** The protected type a text names in its front matter, if it names one. */

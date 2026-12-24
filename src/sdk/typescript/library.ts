@@ -58,9 +58,34 @@ function defaultFile(target: string | null | undefined, major: number): { readon
   return { file: fallback, unknown: 1 };
 }
 
-const fileOf = (lib: string): string => `lib.${lib.toLowerCase()}.d.ts`;
+/** The `lib` names for which TypeScript reads a file of another name. A test compares them with the compiler's own map. */
+const LIB_ALIASES: ReadonlyMap<string, string> = new Map([
+  ['es6', 'es2015'],
+  ['es7', 'es2016'],
+  ['esnext.asynciterable', 'es2018.asynciterable'],
+  ['esnext.symbol', 'es2019.symbol'],
+  ['esnext.bigint', 'es2020.bigint'],
+  ['esnext.weakref', 'es2021.weakref'],
+  ['esnext.object', 'es2024.object'],
+  ['esnext.regexp', 'es2024.regexp'],
+  ['esnext.string', 'es2024.string'],
+  ['esnext.float16', 'es2025.float16'],
+  ['esnext.iterator', 'es2025.iterator'],
+  ['esnext.promise', 'es2025.promise'],
+]);
 
-function rootsOf({ lib, target }: TypescriptLibInput, major: number): { readonly files: readonly string[]; readonly unknown: number } {
+/**
+ * The file a `lib` name stands for. An older compiler may still have the file of an `esnext.` name itself; `lib.es6.d.ts`
+ * is the default library of a target, which is not what the name `es6` reads.
+ */
+export function libraryFile(lib: string, has: (file: string) => boolean): string {
+  const name = lib.toLowerCase();
+  const own = `lib.${name}.d.ts`;
+  const alias = LIB_ALIASES.get(name);
+  return alias === undefined || (name !== 'es6' && has(own)) ? own : `lib.${alias}.d.ts`;
+}
+
+function rootsOf({ lib, target }: TypescriptLibInput, major: number, fileOf: (lib: string) => string): { readonly files: readonly string[]; readonly unknown: number } {
   if (lib === null || lib === undefined) {
     const { file, unknown } = defaultFile(target, major);
     return { files: [file], unknown };
@@ -73,7 +98,8 @@ export async function readTypescriptLib(input: TypescriptLibInput): Promise<Type
   const holder = holderOf(input);
   if (holder === null) return { missing: 'typescript_facts_missing' };
 
-  const { files: roots, unknown } = rootsOf(input, Number(holder.version.split('.', 1)[0]));
+  const fileOf = (lib: string): string => libraryFile(lib, (file) => input.installed.readText(holder.dir, `lib/${file}`) !== null);
+  const { files: roots, unknown } = rootsOf(input, Number(holder.version.split('.', 1)[0]), fileOf);
   const source = `npm:${holder.name}@${holder.version}`;
   const hash = createHash('sha256');
   const items: Placed[] = [];

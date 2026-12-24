@@ -98,7 +98,7 @@ The envelope's `tier` is the one of the code tool that answered. An answer about
 | `approved_way` | The approved way for an API named in `symbols`, or `null`. For an API that the confirmed range lacks it says not to use it and has no `example`. |
 | `facts[]` | What is known of each API named in `symbols`: `statement` and `citation`. |
 | `exceptions[]` | The approved, unexpired exceptions for a named symbol: `id`, `rule`, `api`, `folder` (`null` for the whole repository) and `until` (the last day, or `null`). With `paths`, only those of these folders. |
-| `optional[]` | What only advises: guidance, rules that name no approved way, lowered built-in rules and rules that no person has approved. A rule that no person has approved has a `text_ref` in place of its words, which are in `untrusted_text`. |
+| `optional[]` | What only advises: guidance, rules that name no approved way, lowered built-in rules and rules that no person has approved. A rule that no person has approved has a `text_ref` in place of its words, which are in `untrusted_text`. Everywhere else (`apis[]`, the verdict of a check or of `atlas_tell`, the text of a hook and `gsd-atlas check`) a finding of such a rule names it by its id, with fixed words in place of its title and approved way and without its example and sources. |
 | `unchecked[]` | `rule_id` and `reason` of the rules that cannot be checked now, for example `sdk_facts_missing`. `repo` and `shared` stand for rule files that cannot be read. |
 | `failures[]` | `source` and `reason` of a source of rules that failed. |
 | `enforcement` | Present while the environment profile is unconfirmed: it says that nothing is enforced. `rules` is then empty and every rule is under `optional`. |

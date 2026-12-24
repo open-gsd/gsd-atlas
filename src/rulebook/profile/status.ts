@@ -26,7 +26,13 @@ export interface ProfileDifference {
  * that reason, and `profile` is the committed one.
  */
 export type ProfileReading =
-  | { readonly status: 'unconfirmed'; readonly advising_only: true; readonly reason: ProfileUnconfirmedReason }
+  | {
+      readonly status: 'unconfirmed';
+      readonly advising_only: true;
+      readonly reason: ProfileUnconfirmedReason;
+      /** The committed profile could not be asked for, so one may be in force. No rule counts as decided. */
+      readonly committed_unread?: true;
+    }
   | { readonly status: 'confirmed'; readonly advising_only: false; readonly profile: AtlasProfile; readonly pending?: ProfileUnconfirmedReason }
   | {
       readonly status: 'changed';
@@ -142,15 +148,15 @@ interface ProfileSource {
 
 type Unconfirmed = Extract<Confirmed, { readonly ok: false }>;
 
-/** The committed profile, if it is confirmed. One that can not be asked for confirms nothing. */
-async function inCommit({ committed }: ProfileSource): Promise<Exclude<Confirmed, Unconfirmed> | undefined> {
+/** The committed profile, if it is confirmed. `unread`: it could not be asked for, which is not the same as none. */
+async function inCommit({ committed }: ProfileSource): Promise<Exclude<Confirmed, Unconfirmed> | 'unread' | undefined> {
   try {
     const text = await committed?.();
     if (text === undefined || text === null) return undefined;
     const found = confirmedIn(text);
     return found.ok ? found : undefined;
   } catch {
-    return undefined;
+    return 'unread';
   }
 }
 
@@ -159,6 +165,7 @@ export async function readProfileStatus(deps: ProfileSource): Promise<ProfileRea
   const confirmed = current.ok ? current : await inCommit(deps);
   // Only a worktree concept that is not confirmed leaves nothing, and its reason is the one to give.
   if (confirmed === undefined) return unconfirmed((current as Unconfirmed).reason);
+  if (confirmed === 'unread') return { status: 'unconfirmed', advising_only: true, reason: (current as Unconfirmed).reason, committed_unread: true };
   const pending = current.ok ? {} : { pending: current.reason };
   const { profile } = confirmed;
   const proposal = await proposeProfile({ fs: deps.fs, root: deps.root });

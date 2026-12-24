@@ -99,14 +99,14 @@ The column "Linter rules" is about `required_lint_rule`. The other rules are jud
 | Codex, installation | Codex runs no hook before a person trusts it with `/hooks`, and asks again after an entry changes. |
 | Codex, speed | Each call starts a process with a bound of 3 seconds. While no host runs, a call can pass unchecked. |
 | Codex, tools | Hosted tools and `write_stdin` are not covered. |
-| Codex, patches | A patch over 1 MiB, or with two sections for one file, is not judged before the edit. A path is normalised as text, also where `..` follows a link. |
+| Codex, patches | A patch over 1 MiB, with two sections for one file, or that Atlas cannot otherwise read, is not judged before the edit: its code files are unchecked with `parse_failed`, and a protected file it names is still protected. A path is normalised as text, also where `..` follows a link. |
 | Codex, long output | A payload over 8 MiB is not read, so that command is not checked afterwards. |
 | Cursor | No hooks are installed. |
 | After a shell command and at Stop | A break that one command writes and commits is found at commit or in CI only. Files that git ignores or the index excludes are not looked at. A change in the shared rule folder is not found. A check that passes its time limit reports the rules as unchecked (`look_unfinished`). After a command, Stop or the next check finishes it, counting the files that are still as the command left them. When the check before a command did not finish, what that command wrote is left to commit and CI. |
 | At Stop | A file that the session's hooks did not see change is named as not from this session and holds nothing. |
-| Every moment | Symlinks and submodules are not judged. |
+| Every moment | Submodules are not judged. A symlink is judged only where the edit hook sees a write or an edit through it to a file inside the worktree: the file it points at is judged. Through a link that leaves the worktree, the change is unchecked with `parse_failed`. |
 | At commit | `git commit --no-verify` skips the hook. A check that cannot be made lets the commit through with a warning. |
-| The first edit after a resident host starts | It is judged without the TypeScript marks, which are not read yet. |
+| The first edit after a resident host starts | It is judged without the TypeScript marks, which are not read yet. An edit that arrives while the grammars load holds only the protected files; every other rule of its code files is unchecked with `sdk_facts_missing`. |
 
 ## Unchecked rules
 
@@ -119,7 +119,7 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | `engines_range_missing` | The confirmed profile names no Node range. | `engines.node` in `package.json`, and a person's `gsd-atlas profile confirm` |
 | `catalog_unavailable` | The SDK catalog cannot be opened. | `gsd-atlas rules refresh` replaces a damaged catalog. A catalog that a newer gsd-atlas wrote needs that version. |
 | `language_not_supported` | The built-in modules do not read the file's language, such as `.tsx`. | Nothing in this release. A required linter rule can cover the file. |
-| `parse_failed` | The file does not parse, holds a merge conflict or cannot be read. | A file that parses |
+| `parse_failed` | The file does not parse, holds a merge conflict or cannot be read, or what the agent's change would leave of it could not be worked out. | A file that parses |
 | `file_too_large` | The file is over 2 MiB, or the change holds more than 5000 files. | A smaller file or change |
 | `full_lane_only` | A required linter rule was met by an edit hook or after a command. | `ask check`, the commit hook or CI |
 | `linter_disabled` | `providers.disabled` turns the linter off. | The setting removed |
@@ -130,7 +130,7 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | `linter_parse_error` | The linter could not parse a file. | A file that the configured parser reads |
 | `shared_rules_unreadable` | The shared rule folder is missing or holds a file that cannot be read. | The folder or the file repaired |
 | `user_config_ignored` | The person's `config.json` is not valid, so a shared rule folder it may name is unknown. | A valid [user configuration](cli.md#environment-and-user-configuration) |
-| `rule_unreadable` | A rule file of the repository cannot be read. `gsd-atlas status` names it. | The file repaired |
+| `rule_unreadable` | A rule file of the repository cannot be read, and `gsd-atlas status` names it. Or the profile of the working tree is not confirmed and git could not read the committed one, so no rule counts as decided. | The file repaired, or the check run again once git answers |
 | `look_unfinished` | The check after a shell command or at Stop passed its time limit or failed, or the check before the command did. | A later check, the commit hook or CI |
 
 ## The linter

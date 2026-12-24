@@ -473,9 +473,13 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   const reports = (broken: JudgedBreak): boolean => named === undefined || (broken.target !== undefined && named.has(broken.target));
   const olderSet = new Set(judged.older ?? []);
   const older = (judged.older ?? []).filter(reports);
-  const { unchecked } = judged;
+  // The committed profile could not be read: nothing is judged, and a commit or a base does not pass as advised only.
+  const unsure = reading.status === 'unconfirmed' && reading.committed_unread === true;
+  const unjudged = unsure && ('staged' in mode || 'base' in mode);
+  const undecided = unsure && approvals.found.concerned ? [{ rule_id: APPROVAL_RULE_ID, reason: 'rule_unreadable' as const }] : [];
+  const unchecked = [...judged.unchecked, ...undecided];
   // The approval rule counts as checked only when the diff changed a file it looks at (D-11).
-  const checked = approvals.found.concerned ? [...judged.checked, APPROVAL_RULE_ID].sort(order) : judged.checked;
+  const checked = approvals.found.concerned && !unsure ? [...judged.checked, APPROVAL_RULE_ID].sort(order) : judged.checked;
   // It comes first, for the reviewer. Without a confirmed profile it only advises, as every rule does (D-13).
   const asked = approvals.found.breaks.map(askedFor).filter(reports);
   const breaks = [...(reading.advising_only ? [] : asked), ...judged.breaks.filter(reports)];
@@ -509,7 +513,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     older: { count: older.length, ...(input.includeOlder === true && older.length > 0 ? { breaks: older.map(verdictBreak) } : {}) },
     checked: checked.length,
     unchecked: [...unchecked],
-    enforcing: !reading.advising_only,
+    enforcing: !reading.advising_only || unjudged,
     compared: { base: sides.base, files: reported.length, ...(sides.noCommonCommit ? { no_common_commit: true } : {}) },
     approvals: approvals.found.notes,
     failures: [...held.failures, ...factFailures],

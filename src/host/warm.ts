@@ -13,7 +13,7 @@ import type { GrammarEngine, GrammarRunResult, LoadedGrammar } from '../grammar-
 import { readManifest, resolveModules } from '../lang/index.ts';
 import type { Roots } from '../lang/index.ts';
 import { createUseAnalyser } from '../rulebook/index.ts';
-import type { HostJudged, HostRulebook } from './rulebook.ts';
+import type { HostRulebook } from './rulebook.ts';
 
 /** How long an edit waits for the load of the start before it goes ahead unchecked. */
 export const WARM_WAIT_MS = 1_000;
@@ -69,18 +69,6 @@ export async function loadJudgingGrammars(engine: GrammarEngine, roots: Roots): 
   );
 }
 
-/** The verdict of an edit the start was not ready for. `failed`: it is not stored, so the same event is judged anew. */
-const NOT_LOADED: HostJudged = {
-  breaks: [],
-  advice: [],
-  unchecked: (['atlas/api-availability', 'atlas/deprecated-api', 'atlas/experimental-api'] as const).map((rule_id) => ({
-    rule_id,
-    reason: 'sdk_facts_missing',
-  })),
-  checked: [],
-  failed: true,
-};
-
 /** Whether `done` settles within `ms`. */
 function within(clock: Pick<Clock, 'after'>, ms: number, done: Promise<void>): Promise<boolean> {
   return new Promise((resolve) => {
@@ -94,15 +82,19 @@ function within(clock: Pick<Clock, 'after'>, ms: number, done: Promise<void>): P
 
 /** `rulebook`, behind a bounded wait for `warm`, which never rejects and is started by the first caller. */
 export function boundedByStart(
-  rulebook: Pick<HostRulebook, 'judgeEvent' | 'findingsOf'>,
+  rulebook: Pick<HostRulebook, 'judgeEvent' | 'judgeUnread' | 'findingsOf'>,
   warm: () => Promise<void>,
   clock: Pick<Clock, 'after'>,
 ): Pick<HostRulebook, 'judgeEvent' | 'findingsOf'> {
   let loaded = false;
   const ready = async (): Promise<boolean> => (loaded ||= await within(clock, WARM_WAIT_MS, warm()));
   return {
-    judgeEvent: async (repo, event, profile) => ((await ready()) ? rulebook.judgeEvent(repo, event, profile) : NOT_LOADED),
-    findingsOf: async (repo, file, content, profile) =>
-      (await ready()) ? rulebook.findingsOf(repo, file, content, profile) : { findings: null, unchecked: NOT_LOADED.unchecked },
+    judgeEvent: async (repo, event, profile) => ((await ready()) ? rulebook.judgeEvent(repo, event, profile) : rulebook.judgeUnread(repo, event, profile)),
+    // Asked without the text, the rules only name themselves, which needs no grammar.
+    findingsOf: async (repo, file, content, profile) => {
+      if (await ready()) return rulebook.findingsOf(repo, file, content, profile);
+      const { unchecked } = await rulebook.findingsOf(repo, file, null, profile);
+      return { findings: null, unchecked: unchecked.map(({ rule_id }) => ({ rule_id, reason: 'sdk_facts_missing' as const })) };
+    },
   };
 }

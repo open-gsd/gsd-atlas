@@ -48,7 +48,7 @@ import type { SourceTree } from '../source-tree/index.ts';
 import type { FactsKeeper } from './facts.ts';
 import { atHead, stampOf } from './head.ts';
 import type { AtHead } from './head.ts';
-import { notePersonWrite } from './person-writes.ts';
+import { notingWriter } from './person-writes.ts';
 import { projectFs } from './profile.ts';
 import { firstProblem, short } from './route.ts';
 import type { Resolved, Selection } from './route.ts';
@@ -743,7 +743,7 @@ async function applyRequest(request: Request, context: RequestContext, deps: Rul
   if (repo === null) return errorEnvelope('not_a_repo', NOT_A_REPO);
   const written = await applyChangeSet({
     ...(await inputFor(repo, change as ApplyRequest, deps)),
-    writer: createRepositoryWriter(repo.worktree),
+    writer: notingWriter(createRepositoryWriter(repo.worktree), repo.worktree),
     previewSha256: sha256,
     humanId: humanId ?? '',
     origin: context.origin,
@@ -751,10 +751,6 @@ async function applyRequest(request: Request, context: RequestContext, deps: Rul
     version: atlasVersion(),
   });
   if (!written.ok) return refused(written);
-  if (written.already !== true) {
-    const now = await repo.tree.readText(repo.worktree, written.path);
-    if (now.kind === 'ok') notePersonWrite(repo.worktree, written.path, now.text);
-  }
   // The catalog's copy follows the files. A copy that can not be written takes nothing back.
   const inForce = await deps.sets.forRepository(repo).catch(() => undefined);
   if (written.already !== true) countOverruled(deps, repo, change as ApplyRequest, written.path, inForce?.set);

@@ -10,7 +10,7 @@ import { after, test } from 'node:test';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import { applicableRules, authoredFindings, shownId } from './authored.ts';
 import type { ActiveRule } from './authored.ts';
-import { readRuleConcept } from './bundle/concepts.ts';
+import { readExceptionConcept, readRuleConcept } from './bundle/concepts.ts';
 import type { FactsPort } from './families/index.ts';
 import * as index from './index.ts';
 import { judge } from './judge.ts';
@@ -66,6 +66,13 @@ function rule(id: string, check: string | null, { scope = 'repository', approved
   assert.ok(read.ok, `the rule reads: ${JSON.stringify(read)}`);
   const concept = { ...read.value, path: `okf/atlas/rules/${id}.md` };
   return { id, scope, concept, enforced: approved, ...(scope === 'shared' ? { bundle: 'acme-rules' } : {}) };
+}
+
+/** An exception a person approved, with these keys. */
+function exceptionOf(id: string, keys: string) {
+  const read = readExceptionConcept(id, `---\ntype: Rule Exception\nx-atlas-exception: ${keys}\n${GENERATED}${VERIFIED}---\nWhy.\n`);
+  assert.ok(read.ok, JSON.stringify(read));
+  return read.value;
 }
 
 const bannedImport = (specifier: string, folders?: string): string =>
@@ -413,5 +420,92 @@ test('the rules and guidance that apply to a path', () => {
 test('the Rulebook gives what a host needs to load and apply rules', () => {
   for (const name of ['loadBundle', 'inForce', 'createFolderReader', 'createTextsReader', 'readRuleConcept', 'emptyRuleSet', 'applicableRules'] as const) {
     assert.equal(typeof index[name], 'function', name);
+  }
+});
+
+test('a banned symbol is read as a use of it is, however it is spelt', async () => {
+  const promises = "const fs = require('node:fs');\nfs.promises.frob('x');\n";
+  for (const symbol of ['fs#promises.frob', 'node:fs#promises.frob', 'node:fs/promises#frob', 'fs#default.promises.frob', 'node:fs#promises', 'fs#promises']) {
+    assert.deepEqual(await broken(setOf(rule('files', bannedSymbol(symbol))), promises), ['node:fs/promises#frob'], symbol);
+  }
+  const whole = setOf(rule('files', bannedSymbol('node:fs#promises')));
+  assert.deepEqual(await broken(whole, "import { promises } from 'node:fs';\n"), ['node:fs#promises']);
+  assert.deepEqual(await broken(whole, "import * as p from 'node:fs/promises';\n"), ['node:fs/promises']);
+  assert.deepEqual(await broken(whole, "import { frob } from 'node:fs';\nfrob();\n"), []);
+  // The module as a whole still covers its own member `promises`.
+  assert.deepEqual(await broken(setOf(rule('files', bannedSymbol('node:fs'))), "import { promises } from 'fs';\n"), ['node:fs#promises']);
+
+  for (const symbol of ['global#process.frob', 'global#globalThis.process.frob', 'process#frob', 'global#process']) {
+    const found = await broken(setOf(rule('proc', bannedSymbol(symbol))), 'process.frob(1);\n');
+    assert.deepEqual(found, ['node:process#frob'], symbol);
+  }
+  const global = setOf(rule('signal', bannedSymbol('global#globalThis.FrobSignal.any')));
+  assert.deepEqual(await broken(global, 'FrobSignal.any([]);\n'), ['global#FrobSignal.any']);
+});
+
+test('an exception covers the use however its api is spelt', async () => {
+  const banned = rule('files', bannedSymbol('node:fs/promises#frob'));
+  const proc = rule('proc', bannedSymbol('node:process#frob'));
+  const code = "const fs = require('node:fs');\nfs.promises.frob('x');\nprocess.frob(1);\n";
+  const allows = (id: string, of: string, api: string) => ({
+    id,
+    scope: 'repository' as const,
+    concept: exceptionOf(id, `{rule: repo/${of}, api: "${api}"}`),
+  });
+  for (const [files, process_] of [
+    ['fs#promises.frob', 'global#process.frob'],
+    ['node:fs#promises', 'global#process'],
+  ] as const) {
+    const set = { ...setOf(banned, proc), exceptions: [allows('a', 'files', files), allows('b', 'proc', process_)] };
+    const result = await judged(set, [added(code)]);
+    assert.deepEqual([placed(result.breaks), result.allowed.map(({ exception }) => exception)], [[], ['repo/a', 'repo/b']], files);
+  }
+});
+
+test('a banned import sees a literal import() whether or not it is awaited', async () => {
+  for (const code of [
+    "import('example-logger').then((m) => m.log());\n",
+    "export const load = () => import('example-logger');\n",
+    "const [a] = await Promise.all([import('example-logger')]);\n",
+    "const pending = import('example-logger');\nawait pending;\n",
+    "import('example-logger').catch(() => null);\n",
+  ]) {
+    assert.deepEqual(await broken(LOGGER, code), ['example-logger'], code);
+  }
+  for (const code of ["type Log = typeof import('example-logger');\n", "let log: import('example-logger').Log;\n", 'const load = (name: string) => import(name);\n']) {
+    assert.deepEqual(await broken(LOGGER, code), [], code);
+  }
+  // The load names the module only: no member of what is returned is a use of it.
+  const member = setOf(rule('then', bannedSymbol('example-logger#then')));
+  assert.deepEqual(await broken(member, "import('example-logger').then((m) => m);\n"), []);
+  // Moving an awaited load into a function adds nothing.
+  const moved = await judged(LOGGER, [held('src/x.ts', "await import('example-logger');\n", "export const load = () => import('example-logger');\n")]);
+  assert.deepEqual(placed(moved.breaks), []);
+});
+
+const code = "import 'example-logger';\n";
+const landing = (file: string, reaches: string, before: string | null = null): FileChange => ({ path: file, reaches, before, after: code });
+
+test('a folder rule holds where a path lands as it does where it is named', async () => {
+  const rules = setOf(rule('pay', bannedImport('example-logger', '[src/pay]')));
+  for (const [file, reaches] of [['src/Pay/a.js', 'src/pay/a.js'], ['link/a.js', 'src/pay/a.js'], ['src/pay/a.js', 'vendor/a.js'], ['tool', 'src/pay/a.ts']] as const) {
+    const result = await judged(rules, [landing(file, reaches)]);
+    assert.deepEqual(placed(result.breaks), [`${file} repo/pay example-logger`], `${file} -> ${reaches}`);
+    assert.deepEqual(own(result, 'checked'), ['repo/pay']);
+  }
+  // What was there is still there, under either name.
+  assert.deepEqual((await judged(rules, [landing('tool', 'src/pay/a.ts', code)])).breaks, []);
+  // Outside the worktree a path has no second name, and text that lands on no code under a code name is still judged.
+  assert.deepEqual((await judged(LOGGER, [landing('tool', path.resolve('/elsewhere/a.ts'))])).checked, []);
+  assert.deepEqual(placed((await judged(LOGGER, [landing('a.js', 'notes.txt')])).breaks), ['a.js repo/logger example-logger']);
+});
+
+test('an exception for a folder covers a file only when both its names are in the folder', async () => {
+  const banned = rule('logger', bannedImport('example-logger'));
+  const exception = { id: 'old', scope: 'repository' as const, concept: exceptionOf('old', '{rule: repo/logger, api: example-logger, in: src/legacy}') };
+  const set = { ...setOf(banned), exceptions: [exception] };
+  assert.deepEqual((await judged(set, [landing('src/legacy/a.js', 'src/legacy/b.js')])).breaks, []);
+  for (const [file, reaches] of [['src/legacy/a.js', 'src/pay/a.js'], ['link/a.js', 'src/legacy/a.js']] as const) {
+    assert.deepEqual(placed((await judged(set, [landing(file, reaches)])).breaks), [`${file} repo/logger example-logger`], `${file} -> ${reaches}`);
   }
 });

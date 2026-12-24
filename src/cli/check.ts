@@ -88,7 +88,7 @@ const REASONS: Readonly<Record<string, string>> = {
   linter_parse_error: 'the linter could not parse a file',
   shared_rules_unreadable: 'the shared rules folder can not be read',
   user_config_ignored: 'the user settings are invalid and were ignored',
-  rule_unreadable: 'a rule file can not be read',
+  rule_unreadable: 'a rule file or the committed profile can not be read',
 };
 
 const NOT_READ: Readonly<Record<string, string>> = {
@@ -305,12 +305,17 @@ export async function runCheckCommand(io: CheckIo, input: CheckCommandInput): Pr
     return EXIT_OK;
   };
 
+  /** For what is printed as it came: JSON keeps its values with the marks escaped. */
+  const marked = {
+    stdout: { write: (text: string) => io.stdout.write(unmarked(text)) },
+    stderr: { write: (text: string) => io.stderr.write(unmarked(text)) },
+  };
   const reply: Envelope | null = await ask(io, 'check', requestArgs(input));
   if (reply === null) return unjudged('the request to the resident host failed', EXIT_FAILURE, () => {});
   if (!reply.ok) {
     const [first] = reply.diagnostics;
     const why = first === undefined ? 'the host refused the request' : `${oneLine(first.code)}: ${oneLine(first.message)}`;
-    return unjudged(why, exitCodeFor(reply), () => printEnvelope(io, reply));
+    return unjudged(why, exitCodeFor(reply), () => printEnvelope(marked, reply));
   }
   const parsed = RESULT.safeParse(reply.data);
   if (!parsed.success) {
@@ -318,9 +323,9 @@ export async function runCheckCommand(io: CheckIo, input: CheckCommandInput): Pr
     return unjudged(why, EXIT_FAILURE, () => io.stderr.write(`gsd-atlas: error check_reply_unreadable: ${why}\n`));
   }
   const result = parsed.data;
-  if (input.json) printEnvelope(io, reply);
+  if (input.json) printEnvelope(marked, reply);
   else {
-    warn(io, reply);
+    warn({ ...io, ...marked }, reply);
     io.stdout.write(`${report(result).join('\n')}\n`);
   }
   if (input.commitHook && result.outcome === 'nothing_checked' && result.verdict.kind === 'proceed') {

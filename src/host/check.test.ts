@@ -338,6 +338,41 @@ test('a conflicted file is named as not checked', async (t) => {
   }
 });
 
+test('a committed profile that can not be read leaves a check with nothing judged, and an edit is let through', async (t) => {
+  let fails = false;
+  const profile = 'okf/atlas/environment-profile.md';
+  const made = await confirmed(
+    t,
+    { 'okf/atlas/rules/logger.md': NO_LOGGER },
+    {
+      // As git does when it fails or runs out of time, for the one read of the committed profile.
+      tree: (real) => ({
+        ...real,
+        readMany: (commit, paths, options) => (fails && paths.length === 1 && paths[0] === profile ? Promise.reject(new Error('invented')) : real.readMany(commit, paths, options)),
+      }),
+    },
+  );
+  const base = (await made.repo.git(['rev-parse', 'HEAD'])).trim();
+  // An edit of the profile waits for a person, so the committed one is the one in force.
+  made.repo.write(profile, fs.readFileSync(path.join(made.repo.dir, profile), 'utf8').replace('node: 24.0.0', 'node: 99.0.0'));
+  await made.stage({ 'src/a.js': LOGS });
+  assert.deepEqual(breaksOf(await made.check({ mode: { staged: true } })), [['src/a.js', 'repo/logger']]);
+
+  fails = true;
+  for (const mode of [{ staged: true } as const, { base, worktree: true } as const]) {
+    // A reader that kept nothing of HEAD, as a host that has just started.
+    const found = await runCheck({ repo: made.resolved, mode, askedThrough: 'command' }, { ...made.deps, readingOf: createProfileReader().read });
+    assert.equal(found.outcome, 'nothing_checked', JSON.stringify([mode, found]));
+    assert.deepEqual([found.enforcing, found.checked, found.verdict.kind], [true, 0, 'proceed']);
+    assert.ok(reasonsFor(found, 'repo/logger').includes('rule_unreadable'), JSON.stringify(found.unchecked));
+  }
+
+  const reading = await createProfileReader().read(made.resolved);
+  const edit = await made.deps.rulebook.judgeChanges(made.resolved, [{ path: 'src/b.js', before: null, after: LOGS }], reading, 'fast');
+  assert.deepEqual([edit.breaks, edit.checked], [[], []]);
+  assert.ok(edit.unchecked.some((each) => each.rule_id === 'repo/logger' && each.reason === 'rule_unreadable'), JSON.stringify(edit.unchecked));
+});
+
 test('a branch is compared with its merge base, and the working tree on request', async (t) => {
   const made = await confirmed(t);
   const fork = (await made.repo.git(['rev-parse', 'HEAD'])).trim();

@@ -10,12 +10,13 @@
  */
 import { createHash } from 'node:crypto';
 
-import { covers, plainKey, shownId, within } from './authored.ts';
+import { covers, shownId, within } from './authored.ts';
 import type { ActiveRule } from './authored.ts';
 import { approvalOf } from './bundle/concepts.ts';
 import type { ExceptionConcept, LoweringConcept } from './bundle/concepts.ts';
 import { fill, WORDING } from './families/wording.ts';
 import type { Finding } from './judge.ts';
+import { foldKey } from './uses/key.ts';
 
 export interface ActiveException {
   /** The concept's id. It is shown as `repo/<id>` or `shared/<id>`. */
@@ -81,14 +82,23 @@ const approved = (concept: ExceptionConcept | LoweringConcept): boolean => appro
 /** A repository never opens a shared rule, and the shared folder's exceptions are not about a repository's own rules. */
 const opens = (scope: 'repository' | 'shared', rule: string): boolean => !rule.startsWith(scope === 'repository' ? 'shared/' : 'repo/');
 
-const covering = ({ scope, concept }: ActiveException, { rule, key, path }: Finding): boolean =>
+/** An exception for a folder takes in a file only when both its names, as named and as it lands, are in the folder. */
+const covering = ({ scope, concept }: ActiveException, { rule, key, path }: Finding, landed: string): boolean =>
   concept.rule === rule.id &&
   opens(scope, rule.id) &&
-  covers(plainKey(concept.api), plainKey(key)) &&
-  (concept.in === null || within(path, concept.in));
+  covers(concept.api, key) &&
+  (concept.in === null || (within(path, concept.in) && within(landed, concept.in)));
 
-/** `today` is a day as `YYYY-MM-DD` in UTC. Without it no exception with an end date holds. */
-export function applyPrecedence(found: Pick<Precedence, 'breaks' | 'advice'>, set: RuleSet, today: string | undefined): Precedence {
+/**
+ * `today` is a day as `YYYY-MM-DD` in UTC. Without it no exception with an end date holds. `lands` says where the path of
+ * a finding lands, when that is another name.
+ */
+export function applyPrecedence(
+  found: Pick<Precedence, 'breaks' | 'advice'>,
+  set: RuleSet,
+  today: string | undefined,
+  lands: ReadonlyMap<string, string> = new Map(),
+): Precedence {
   const standing = set.exceptions.filter((each) => approved(each.concept));
   const live = standing.filter(({ concept: { until } }) => until === null || (today !== undefined && today <= until));
   const ended = standing.filter(({ concept: { until } }) => until !== null && today !== undefined && today > until);
@@ -104,13 +114,13 @@ export function applyPrecedence(found: Pick<Precedence, 'breaks' | 'advice'>, se
 
   /** Whether an exception lets the finding through, noting which. */
   const excepted = (finding: Finding): boolean => {
-    const by = live.filter((each) => covering(each, finding));
+    const by = live.filter((each) => covering(each, finding, lands.get(finding.path) ?? finding.path));
     for (const each of by) {
       const exception = shownId(each);
       allowed.set(`${finding.rule.id}\n${finding.key}\n${exception}`, { rule: finding.rule.id, key: finding.key, exception });
       const { api, fact_sha256: recorded } = each.concept;
       // A member's fact says nothing of the fact that was recorded for its module.
-      if (recorded === null || plainKey(api) !== plainKey(finding.key)) continue;
+      if (recorded === null || foldKey(api) !== foldKey(finding.key)) continue;
       compared.add(exception);
       if (factHash(finding) === recorded) same.add(exception);
     }

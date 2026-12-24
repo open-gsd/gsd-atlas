@@ -196,11 +196,10 @@ At commit time the hook reads the folder named by `rules.sharedDir` in your user
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git clone --depth 1 https://github.com/your-org/shared-rules "$RUNNER_TEMP/shared-rules"
-          test -d "$RUNNER_TEMP/shared-rules"
           node "$RUNNER_TEMP/gsd-atlas/dist/bin/gsd-atlas.js" check --base "$BASE_SHA" --rules-dir "$RUNNER_TEMP/shared-rules"
 ```
 
-Keep the `test -d` line when you point at a folder inside the clone. Where the folder is missing and other rules were checked, the check still passes and only lists the shared rules as not checked.
+A `--rules-dir` that is not a folder that can be read, such as a mistyped path inside the clone, fails the step with exit code 1.
 
 ## Turn the linter run off
 
