@@ -157,6 +157,7 @@ async function world(t: TestContext, { confirm = true, shared }: Made = {}) {
 
   return {
     repo: repo.dir,
+    commit: () => repo.commitAll('what is in the worktree'),
     sharedDir,
     ask,
     tell,
@@ -298,6 +299,24 @@ test("a person's approval ends the redirect of the command that wrote the same f
   made.put(DRAFT, DRAFT_TEXT);
   await made.approve(DRAFT);
   assert.equal((await made.stop()).kind, 'proceed');
+});
+
+test('a shell edit of the profile does not end enforcement', async (t) => {
+  const made = await world(t);
+  await made.commit();
+  const text = made.read(PROFILE);
+  assert.ok(text.includes('node: 24.0.0'), text);
+
+  const changed = await made.command(() => made.put(PROFILE, text.replace('node: 24.0.0', 'node: 99.0.0')));
+  assert.equal(changed.kind, 'redirect', JSON.stringify(changed));
+  assert.deepEqual(brokenIn(changed), [[PROTECTED, PROFILE]]);
+  const afterEdit = await made.edit(RULE_FILE, OLD_WAY, NEW_WAY);
+  denies(afterEdit, PROTECTED, DRAFT);
+  // This rule takes no exception, so its block offers none.
+  assert.ok(!afterEdit.permissionDecisionReason?.includes('ask for an exception'), afterEdit.permissionDecisionReason);
+
+  await made.command(() => fs.rmSync(made.onDisk(PROFILE)));
+  denies(await made.edit(RULE_FILE, OLD_WAY, NEW_WAY), PROTECTED, DRAFT);
 });
 
 test('before the profile is confirmed an edit of a rule passes with advice', async (t) => {

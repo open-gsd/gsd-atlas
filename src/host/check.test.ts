@@ -17,7 +17,7 @@ import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import { verdictSchema } from '../guide/index.ts';
-import { confirmProfile, createRepositoryWriter, previewConfirm, readProfileStatus, resolveLinterWorkerPath } from '../rulebook/index.ts';
+import { confirmProfile, createRepositoryWriter, previewConfirm, resolveLinterWorkerPath } from '../rulebook/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
@@ -29,6 +29,7 @@ import { createFactsKeeper } from './facts.ts';
 import { createHost } from './host.ts';
 import type { HostOptions, HostOrigin } from './types.ts';
 import { LINTER_PROVIDER } from './linter.ts';
+import { createProfileReader } from './profile-reading.ts';
 import { projectFs } from './profile.ts';
 import { resolveRepository } from './route.ts';
 import type { Resolved } from './route.ts';
@@ -176,7 +177,7 @@ async function world(t: TestContext, committed: Readonly<Record<string, string>>
     rulebook,
     ruleSets,
     facts,
-    readingOf: (at) => readProfileStatus({ fs: projectFs(at), root: '' }),
+    readingOf: createProfileReader().read,
     makeTree,
     runner: () => linter,
     disabled: options.disabled ?? [],
@@ -563,6 +564,28 @@ test('what is not read is named and never clean', async (t) => {
     assert.deepEqual(found.not_read?.files, [{ path: 'src/b.js', why: 'too_large' }], JSON.stringify(mode));
     assert.ok(reasonsFor(found, 'atlas/experimental-api').includes('file_too_large'));
     assert.equal(found.outcome, 'nothing_checked');
+  }
+});
+
+const PROFILE = 'okf/atlas/environment-profile.md';
+
+test('a check against a base judges under the profile of the base when the branch unconfirms or removes it', async (t) => {
+  for (const change of ['edit', 'delete'] as const) {
+    const made = await confirmed(t);
+    const base = (await made.repo.git(['rev-parse', 'HEAD'])).trim();
+    if (change === 'delete') made.repo.remove(PROFILE);
+    else made.repo.write(PROFILE, fs.readFileSync(path.join(made.repo.dir, PROFILE), 'utf8').replace('node: 24.0.0', 'node: 99.0.0'));
+    made.repo.write('src/a.js', BROKEN);
+    await made.repo.commitAll(`${change} the profile and break a rule`);
+
+    const found = await made.check({ mode: { base } });
+    assert.equal(found.enforcing, true, change);
+    assert.ok(breaksOf(found).some(([file, id]) => file === 'src/a.js' && id === 'atlas/experimental-api'), JSON.stringify(found.verdict));
+    assert.equal(found.verdict.kind, 'redirect', change);
+
+    // Only HEAD counts for a check of the working tree: what is committed there is what a person let stand.
+    made.repo.write('src/b.js', alsoBroken('b'));
+    assert.equal((await made.check()).enforcing, false, change);
   }
 });
 

@@ -136,6 +136,21 @@ describe('the block text', () => {
     assert.equal(whole(escalated), [already, 'Stop this change.', ...section(1), ANY_DRAFT].join('\n'));
   });
 
+  it('a block on a protected file or of a shared rule offers no exception', () => {
+    const guarded = { ...RULE, id: 'atlas/protected-files' };
+    const shared = { ...RULE, id: 'shared/widgets', bundle: 'team-rules' };
+    for (const rule of [guarded, shared]) {
+      // A protected rule file names the draft of the rule, which is no draft of an exception.
+      const verdict = redirect({ rule, draft_path: 'okf/atlas/drafts/rules/widgets.md' });
+      assert.doesNotMatch(whole(verdict), /exception/i, rule.id);
+      assert.doesNotMatch(renderBlock(verdict, { maxChars: 300 }), /exception/i, rule.id);
+      assert.doesNotMatch(whole({ ...verdict, more_breaks: [{ ...broken(2), rule }] }), /exception/i, rule.id);
+    }
+    // Beside a break that takes one, the sentence names that break.
+    const mixed = redirect({ rule: guarded, draft_path: 'okf/atlas/drafts/rules/widgets.md', more_breaks: [broken(2)] });
+    assert.ok(whole(mixed).endsWith(`To ask for an exception to break 2, write a draft under okf/atlas/drafts/exceptions/ ${ASK}`), whole(mixed));
+  });
+
   it('no value of a verdict starts a line of its own, and no cut splits a surrogate pair', () => {
     const forged = whole(
       redirect({
