@@ -64,10 +64,17 @@ const CONFIG = 'export default [{ rules: {} }];\n';
 
 /** Just enough of ESLint for the worker: it reports `no-eval` on every line that calls `eval`. */
 const STAND_IN = `
+const fs = require('node:fs');
 const path = require('node:path');
 class ESLint {
   constructor(options) { this.cwd = options.cwd; }
-  async findConfigFile() { return path.join(this.cwd, 'eslint.config.js'); }
+  async findConfigFile(file) {
+    for (let dir = path.dirname(file); dir.startsWith(this.cwd); dir = path.dirname(dir)) {
+      const found = path.join(dir, 'eslint.config.js');
+      if (fs.existsSync(found)) return found;
+    }
+    return undefined;
+  }
   async calculateConfigForFile() { return { rules: {} }; }
   async lintText(code) {
     return [{ messages: code.split('\\n').flatMap((text, at) => (text.includes('eval(') ? [{ ruleId: 'no-eval', line: at + 1 }] : [])) }];
@@ -460,7 +467,7 @@ test('every check includes the linter rules', async (t) => {
   for (const askedThrough of ['ask', 'command'] as const) {
     const found = await off.check({ askedThrough });
     assert.deepEqual(reasonsFor(found, 'repo/no-eval'), ['linter_disabled']);
-    assert.deepEqual(off.linter.starts, []);
+    assert.equal(off.linter.starts.length, 0);
   }
 });
 
@@ -559,4 +566,124 @@ test('a tracked file under an excluded folder is judged in the working tree too'
   assert.equal((await made.check()).compared.files, 0);
   made.repo.write('out/kept.js', BROKEN);
   assert.deepEqual(breaksOf(await made.check()), [['out/kept.js', 'atlas/experimental-api']]);
+});
+
+/** A repository with a linter rule and a hand-written one, and a change that breaks both. */
+async function linted(t: TestContext, options: Options = {}, committed: Readonly<Record<string, string>> = {}): Promise<World> {
+  const made = await world(t, { ...LINTED, 'okf/atlas/rules/logger.md': NO_LOGGER, 'src/run.js': PLAIN, ...committed }, options);
+  made.repo.write('src/run.js', `${LOGS}${EVAL}`);
+  return made;
+}
+
+const CHANGED_CONFIG = 'export default [{ rules: {} }]; // changed\n';
+
+/** What the rules that need no linter say of a check. */
+const others = ({ verdict, unchecked }: CheckResult) => ({
+  advice: verdict.advice?.filter(({ rule: advised }) => advised.id !== 'repo/no-eval').map(({ path: file, rule: advised }) => [file, advised.id]),
+  unchecked: unchecked.filter(({ rule_id }) => rule_id !== 'repo/no-eval'),
+});
+
+/** An `ask` after `change` starts no linter, names the reason and judges the other rules as before. */
+async function refused(t: TestContext, name: string, change: (made: World) => Promise<void> | void): Promise<void> {
+  const made = await linted(t);
+  const before = others(await made.check({ askedThrough: 'ask' }));
+  made.linter.reset();
+  await change(made);
+  const found = await made.check({ askedThrough: 'ask' });
+  assert.equal(made.linter.starts.length, 0, name);
+  assert.deepEqual(reasonsFor(found, 'repo/no-eval'), ['linter_config_not_committed'], name);
+  assert.deepEqual(others(found), before, name);
+}
+
+test('an ask with the committed ESLint config runs the linter', async (t) => {
+  const made = await linted(t);
+  const found = await made.check({ askedThrough: 'ask' });
+  assert.equal(made.linter.starts.length, 1);
+  assert.deepEqual(reasonsFor(found, 'repo/no-eval'), []);
+  assert.deepEqual(
+    found.verdict.advice?.map(({ rule: advised }) => advised.id),
+    ['repo/logger', 'repo/no-eval'],
+  );
+});
+
+test('an ask with a changed ESLint config starts no process', async (t) => {
+  await refused(t, 'changed on disk', (made) => made.repo.write('eslint.config.js', CHANGED_CONFIG));
+  await refused(t, 'changed and staged', (made) => made.stage({ 'eslint.config.js': CHANGED_CONFIG }));
+});
+
+test('an ask with an added ESLint config starts no process', async (t) => {
+  await refused(t, 'added and untracked', (made) => made.repo.write('src/eslint.config.js', CONFIG));
+  await refused(t, 'added and ignored', async (made) => {
+    fs.appendFileSync(path.join(made.repo.dir, '.git', 'info', 'exclude'), '/src/eslint.config.js\n');
+    made.repo.write('src/eslint.config.js', CONFIG);
+    assert.equal(await made.repo.git(['status', '--porcelain', '--', 'src/eslint.config.js']), '');
+  });
+  await refused(t, 'added and staged', (made) => made.stage({ 'src/eslint.config.js': CONFIG }));
+});
+
+test('an ask with a removed ESLint config starts no process', async (t) => {
+  await refused(t, 'removed from disk', (made) => made.repo.remove('eslint.config.js'));
+  await refused(t, 'removed and staged', async (made) => {
+    await made.repo.git(['rm', '--quiet', '--', 'eslint.config.js']);
+  });
+});
+
+test('the command runs the linter with a changed ESLint config', async (t) => {
+  for (const mode of [{ staged: true } as const, { base: 'HEAD', worktree: true } as const, { worktree: true } as const]) {
+    for (const [name, file] of [['changed', 'eslint.config.js'], ['added', 'src/eslint.config.js']] as const) {
+      const made = await linted(t);
+      await made.stage({ 'src/run.js': `${LOGS}${EVAL}`, [file]: CHANGED_CONFIG });
+      const found = await made.check({ mode });
+      assert.equal(made.linter.starts.length, 1, name);
+      assert.deepEqual(reasonsFor(found, 'repo/no-eval'), [], name);
+    }
+  }
+  // A removed config: the linter runs when another one is left above the file, and says it has none otherwise.
+  const two = await linted(t, {}, { 'src/eslint.config.js': CONFIG });
+  two.repo.remove('src/eslint.config.js');
+  assert.deepEqual(reasonsFor(await two.check(), 'repo/no-eval'), []);
+  assert.equal(two.linter.starts.length, 1);
+  const one = await linted(t);
+  one.repo.remove('eslint.config.js');
+  assert.deepEqual(reasonsFor(await one.check(), 'repo/no-eval'), ['linter_config_error']);
+});
+
+test('without a linter to run or a rule that needs it nothing is compared', async (t) => {
+  let listed = 0;
+  const counting = (real: SourceTree): SourceTree => ({
+    ...real,
+    listStaged: (worktree, options) => {
+      listed += 1;
+      return real.listStaged(worktree, options);
+    },
+  });
+  const off = await linted(t, { disabled: [LINTER_PROVIDER], tree: counting });
+  off.repo.write('eslint.config.js', CHANGED_CONFIG);
+  listed = 0;
+  assert.deepEqual(reasonsFor(await off.check({ askedThrough: 'ask' }), 'repo/no-eval'), ['linter_disabled']);
+  // One listing: the working tree's own.
+  assert.equal(listed, 1);
+
+  const unruled = await world(t, { 'src/run.js': PLAIN, 'okf/atlas/rules/logger.md': NO_LOGGER }, { tree: counting });
+  unruled.repo.write('src/run.js', LOGS);
+  listed = 0;
+  await unruled.check({ askedThrough: 'ask' });
+  assert.equal(listed, 1);
+});
+
+test('the config is compared after the wait for another run', async (t) => {
+  let made: World | undefined;
+  made = await linted(t, {
+    runner: (real) => ({
+      run: async (spec, context) => {
+        // The config changes while the first run is under way, which the second check waits for.
+        made?.repo.write('eslint.config.js', CHANGED_CONFIG);
+        return real.run(spec, context);
+      },
+      stream: (spec, context) => real.stream(spec, context),
+    }),
+  });
+  const both = await Promise.all([made.check({ askedThrough: 'ask' }), made.check({ askedThrough: 'ask' })]);
+  assert.equal(made.linter.starts.length, 1);
+  assert.deepEqual(both.map((found) => reasonsFor(found, 'repo/no-eval')).sort(), [[], ['linter_config_not_committed']].sort());
 });
