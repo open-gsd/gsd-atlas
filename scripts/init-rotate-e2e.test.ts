@@ -200,8 +200,20 @@ test('rotation reaches a running host', { skip: SKIP }, async (t) => {
   assert.deepEqual(JSON.parse(fs.readFileSync(world.settings, 'utf8')), {});
 });
 
-after(() => {
+// A host stops answering before its process has ended, so each one gets the ceiling to end. The hook has no time limit of
+// its own: the runner gives a hook none unless a `timeout` option or `--test-timeout` sets one.
+after(async () => {
   for (const pid of seen) {
+    const ended = (): boolean => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    };
+    // At the ceiling the assertion below says what is wrong.
+    await pollUntil(CEILING_MS, `the host ${String(pid)} to end`, ended).catch(() => undefined);
     assert.throws(() => process.kill(pid, 0), `the host ${String(pid)} is gone`);
   }
 });
