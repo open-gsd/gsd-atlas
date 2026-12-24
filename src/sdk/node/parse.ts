@@ -318,6 +318,12 @@ interface Walked {
   readonly listed: readonly { readonly code: string; readonly name: string }[];
 }
 
+/** What a section about another module than its page's says of that module. */
+interface SectionModule {
+  readonly level: string | null;
+  readonly added: readonly string[];
+}
+
 /** Every entry of the document, as candidate rows by key. */
 function walk(document: Entry, sourceUrl: string): Walked {
   const rows = new Map<string, SdkSymbolRow[]>();
@@ -326,8 +332,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
    * pages whose level holds for one of those members.
    */
   const derived = new Map<string, Set<string | null>>();
-  /** The level of the section that is about another module, which is that module's. */
-  const sectionLevels = new Map<string, string>();
+  /** The modules that a section of a page is about. */
+  const sections = new Map<string, SectionModule>();
   const written = new Map<string, Set<string>>();
   const listed: { code: string; name: string }[] = [];
   const deprecations: Deprecation[] = [];
@@ -562,7 +568,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
         const differs = level !== null && stabilityMajor(level) !== stabilityMajor(context.pageStability);
         const held = level === null ? context.held : differs ? level : null;
         const part = sectionModule(context.stem, textOf(nested, 'name') ?? '');
-        if (part !== undefined && level !== null) sectionLevels.set(part, level);
+        if (part !== undefined) sections.set(part, { level, added: versionsOf(nested, 'added') });
         children(nested, {
           ...context,
           ...(part === undefined ? {} : { part }),
@@ -626,15 +632,19 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }
   }
 
+  // A module that a section is about is there, whether or not a member names it.
+  for (const specifier of sections.keys()) derived.set(specifier, derived.get(specifier) ?? new Set());
   for (const [specifier, levels] of derived) {
+    const section = sections.get(specifier);
     // Pages that do not agree give none.
-    const pageStability = sectionLevels.get(specifier) ?? (levels.size === 1 ? ([...levels][0] as string | null) : null);
-    if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability, held: null });
+    const pageStability = section?.level ?? (levels.size === 1 ? ([...levels][0] as string | null) : null);
+    const entry = section === undefined ? {} : { meta: { added: section.added } };
+    if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', entry, { pageStability, held: null });
   }
   // A member is read only where its object is known, so the object has a row, without a level of its own.
   for (const object of objects) if (!rows.has(object)) add(object, 'property', {}, { pageStability: null, held: null });
   addDeprecations(rows, deprecations, { sourceUrl, written, modules });
-  mirror(rows);
+  mirror(rows, sections);
   shareWithGlobals(rows);
   return { rows, skipped, written, listed };
 }
@@ -687,9 +697,24 @@ function addDeprecations(
   }
 }
 
+/**
+ * A row of a page's module as a member of the module that a section of the page is about. It is there no earlier than that
+ * module, and where the section is experimental a member without a level of its own that says more than stable has the
+ * section's, as the level of its page.
+ */
+function inSection(row: SdkSymbolRow, { level, added }: SectionModule): SdkSymbolRow {
+  const first = added.at(-1);
+  const since = first === undefined ? row.added : row.added.filter((version) => byVersion(version, first) >= 0);
+  const dated = row.added.length > 0 && since.length === 0 ? added : since;
+  if (stabilityMajor(level) !== 1 || isMarked(row)) return { ...row, added: dated };
+  return { ...row, added: dated, stability: level, stabilityFrom: 'page', note: null };
+}
+
 /** The rows of each module under the other names Node gives it. A row that the document has under a name stays. */
-function mirror(rows: Map<string, SdkSymbolRow[]>): void {
-  for (const { of, as, under, takes, without } of MIRRORS) {
+function mirror(rows: Map<string, SdkSymbolRow[]>, sections: ReadonlyMap<string, SectionModule>): void {
+  for (const { of, as, under, takes, without, section } of MIRRORS) {
+    const about = section === true ? sections.get(as) : undefined;
+    if (section === true && about === undefined) continue;
     const from = `node:${of}`;
     const to = `node:${as}#${under ?? ''}`;
     const copies: (readonly [string, readonly SdkSymbolRow[]])[] = [];
@@ -703,7 +728,9 @@ function mirror(rows: Map<string, SdkSymbolRow[]>): void {
       if (takes?.has(first) !== true) copies.push([`${to}${member}`, candidates]);
       for (const [name, source] of takes ?? []) if (source === first) copies.push([`${to}${name}${member.slice(first.length)}`, candidates]);
     }
-    for (const [key, candidates] of copies) if (!rows.has(key)) rows.set(key, candidates.map((row) => ({ ...row, key })));
+    for (const [key, candidates] of copies) {
+      if (!rows.has(key)) rows.set(key, candidates.map((row) => ({ ...(about === undefined ? row : inSection(row, about)), key })));
+    }
   }
 }
 
