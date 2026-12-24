@@ -177,6 +177,9 @@ created: "2026-12-23"
 | T-05-142 | Denial of Service | a stable API that is refused because of its module | medium | mitigate | The added finding stands only beside one about availability; the comparison with the base shows no other. (05-59) | closed |
 | T-05-143 | Elevation of Privilege | a name that only newer documents describe, or none, and that passes every route | high | mitigate | The name has the level of its module on the range. A check that reads Node's documents by itself lists what stays silent, by cause. (05-60, 655d40f) | closed |
 | T-05-144 | Denial of Service | a stable API that is refused by its module | medium | mitigate | A member that a line of the range describes keeps its own level. Every newly refused name is in a module whose whole import was refused before. (05-60, 655d40f) | closed |
+| T-05-145 | Elevation of Privilege | an experimental module whose members carry the stable level of another one | medium | mitigate | Members that `node:inspector/promises` shares with `node:inspector` have the level and the date of the section that describes it. (05-61) | closed |
+| T-05-146 | Denial of Service | correct TypeScript that is refused because of a type's name | high | mitigate | A name without an entry blocks only where the file uses it as a value. (05-61) | closed |
+| T-05-147 | Elevation of Privilege | a value that is written so that it reads as a type | low | accept | The import stays advice, the whole-module form is refused, and names with an entry do not depend on this. (05-61) | closed |
 
 *Status: open · closed · open — below high threshold (non-blocking)*
 *Severity: critical > high > medium > low — only open threats at or above workflow.security_block_on count toward threats_open*
@@ -200,6 +203,7 @@ created: "2026-12-23"
 | R-05-10 | T-05-120 | One document for each released line, one after the other, each under the size and time limits of the download. | the Open GSD team, in the phase plans | 2026-12-24 |
 | R-05-11 | T-05-122 | A request shows the lowest Node line of the range and nothing else of a project. | the Open GSD team, in the phase plans | 2026-12-24 |
 | R-05-12 | T-05-134 | The request for line 20 carries no name, path or setting of a project, like the others, and `nodejs-api-data` turns it off. | the Open GSD team, in the phase plans | 2026-12-24 |
+| R-05-13 | T-05-147 | The import is still told as advice, and only names that Node does not document are concerned. | the Open GSD team, in the phase plans | 2026-12-24 |
 
 *Accepted risks do not resurface in future audit runs.*
 
@@ -230,6 +234,7 @@ Below the blocking threshold, and known:
 | 2026-12-24 | 141 | 141 | 0 | orchestrator, at 4f766ee; T-05-139 and T-05-140 read by the orchestrator and tried on real documents |
 | 2026-12-24 | 143 | 143 | 0 | orchestrator, at 6edd1c6; T-05-141 and T-05-142 read by the orchestrator, with the counts of the check over the real documents |
 | 2026-12-24 | 145 | 145 | 0 | orchestrator, at 0b8837a; T-05-143 and T-05-144 read by the orchestrator and tried on real documents |
+| 2026-12-24 | 148 | 148 | 0 | orchestrator, at 013f472; T-05-145 to T-05-147 read by the orchestrator and tried on real documents |
 
 The first audit counted T-05-101 as closed. The code review then showed a way around it, which f0ece7d closes. After the fixes only the open items and the weak points of the audit were looked at again, not the whole register.
 

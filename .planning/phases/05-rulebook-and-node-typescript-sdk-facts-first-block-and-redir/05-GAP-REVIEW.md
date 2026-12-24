@@ -218,8 +218,17 @@ Read on 2026-12-24 by the orchestrator from f604aa9 to 0b8837a, 3 files of `src/
 
 | Finding | What happened | Disposition | Commit |
 |---|---|---|---|
-| A name that no document has | `import { Broadcast } from 'node:stream/iter'` said nothing, although the import of the whole module is refused as experimental. The reverse check of the plan showed it | fixed: such a name has the level of its module | 655d40f |
+| A name that no document has | `import { Broadcast } from 'node:stream/iter'` said nothing, although the import of the whole module is refused as experimental. The reverse check of the plan showed it | fixed where the module is in the range and experimental there: such a name has the level of its module. On a closed range that lacks the module it still says nothing, which is a documented limit (D-57) | 655d40f |
 | `ask how` for such a name | It answers only for names that have facts, so it does not tell this finding | left | none |
 | Names without a row in stable modules | `test.only`, `test.skip` and `test.todo` of `node:test` and `constants` of `node:fs/promises` have no entry of their own, so a range from line 18 does not tell that they are missing there | left | none |
 | New names with an older date in stable modules | A name that only a newer document describes, with a date from before the range, counts as there. An example is `crypto.Cipheriv` | left: the documents do not show since when the name is there | none |
 | Two members of one experimental module | Replacing one missing member by another of the same module counts as a use that was there, because both count under the module | left: the module was in use before | none |
+
+# Gap closure 05-61, reading of the change
+
+Read on 2026-12-24 by the orchestrator from a8225af to 013f472, 5 files of `src/` without the tests. No separate reviewer ran; the seventh verification looks at it.
+
+| Finding | What happened | Disposition | Commit |
+|---|---|---|---|
+| A type name that was refused | Since 655d40f, `import { AsyncLocalStorage, AsyncResourceOptions } from 'node:async_hooks'` blocked in TypeScript, although the second name is a type | fixed: a name without an entry blocks only as a value | aae5415 |
+| A documented class used only as a type | `AsyncHook` of `node:async_hooks`, imported without the word `type`, blocks as an experimental API. Such an import can load the module | left; the page says to write `import type` (D-57) | none |
