@@ -1223,18 +1223,10 @@ const ASKED: Readonly<Record<'nothing' | 'advice' | 'break', readonly string[]>>
     'class A { constructor() { if (!widgets.spin) throw new Error(); } run() { widgets.spin(); } }',
     'const env = { check() { if (!widgets.spin) throw 1; } };\nenv.check();\nwidgets.spin();',
     'async function ensure() { if (!widgets.spin) throw 1; }\nensure().then(() => widgets.spin());',
-  ],
-  break: [
+    // Code elsewhere in the file asks for `spin`, so no use of it is refused (D-59).
     'widgets.spin();\nif (!widgets.spin) process.exit(1);',
-    "if (!widgets.exists('d')) widgets.make('d');\nwidgets.spin();",
-    "if (process.versions.node >= '22') enable();\nwidgets.spin();",
     'function list() { if (!widgets.spin) { fallback(); return; } }\nlist();\nwidgets.spin();',
-    'const find = widgets.spin;\nfind();\nexport const other = (find) => find === undefined;',
-    "const io = options.widgets || widgets;\nio.walk('.', () => widgets.spin());",
-    'class A { constructor() { if (!widgets.turn) throw 1; } run() { widgets.spin(); } }',
     "it('x', { skip: !widgets.spin }, () => {});\nwidgets.spin();",
-    'if (!widgets.turn) process.exit(1);\nwidgets.spin();',
-    "import * as gears from 'node:gears';\nif (!gears.spin) process.exit(1);\nwidgets.spin();",
     "if (!widgets.spin) console.warn('x');\nwidgets.spin();",
     "if (!widgets.spin) { console.warn('x'); process.stderr.write('y'); }\nwidgets.spin();",
     'if (!widgets.spin) { process.exitCode = 1; }\nwidgets.spin();',
@@ -1242,6 +1234,18 @@ const ASKED: Readonly<Record<'nothing' | 'advice' | 'break', readonly string[]>>
     'if (widgets.spin) log();\nwidgets.spin();',
     'widgets.spin && widgets.spin();\nwidgets.spin();',
     'const has = !!widgets.spin;\nwidgets.spin();',
+    'function check() { if (!widgets.spin) process.exit(1); }\nwidgets.spin();',
+    'function walk() { widgets.spin(); }\nif (ready) walk();\nif (!widgets.spin) log();',
+    'export const size = widgets.spin.length;\nexport const has = !widgets.spin;',
+  ],
+  break: [
+    "if (!widgets.exists('d')) widgets.make('d');\nwidgets.spin();",
+    "if (process.versions.node >= '22') enable();\nwidgets.spin();",
+    'const find = widgets.spin;\nfind();\nexport const other = (find) => find === undefined;',
+    "const io = options.widgets || widgets;\nio.walk('.', () => widgets.spin());",
+    'class A { constructor() { if (!widgets.turn) throw 1; } run() { widgets.spin(); } }',
+    'if (!widgets.turn) process.exit(1);\nwidgets.spin();',
+    "import * as gears from 'node:gears';\nif (!gears.spin) process.exit(1);\nwidgets.spin();",
     "it.skipIf(!widgets.turn)('x', () => { widgets.spin(); });",
     "(widgets.turn ? it : it.skip)('x', () => { widgets.spin(); });",
     "itIf(!widgets.turn)('x', () => { widgets.spin(); });",
@@ -1250,15 +1254,12 @@ const ASKED: Readonly<Record<'nothing' | 'advice' | 'break', readonly string[]>>
     'assert(widgets.turn);\nwidgets.spin();',
     'console.assert(widgets.spin);\nwidgets.spin();',
     'function check() { if (!widgets.turn) process.exit(1); }\ncheck();\nwidgets.spin();',
-    'function check() { if (!widgets.spin) process.exit(1); }\nwidgets.spin();',
     'log(widgets.spin);',
     // A test that runs its branch where something is there protects nothing after it, whatever it is named.
     'if (options.spin) usage();\nwidgets.spin();',
     "if (command === 'spin') { usage(); }\nwidgets.spin();",
     'options.spin && usage();\nwidgets.spin();',
     "if ('spin' in options) usage();\nwidgets.spin();",
-    'function walk() { widgets.spin(); }\nif (ready) walk();\nif (!widgets.spin) log();',
-    'export const size = widgets.spin.length;\nexport const has = !widgets.spin;',
     "import { spin } from 'node:widgets';\nif (!spin) process.exit(1);\nspin();",
   ],
 };
@@ -1482,4 +1483,139 @@ test('a whole import passes where only stable members are used', async () => {
     breaks: ['api-availability node:gears', 'api-availability node:gears#Wheel', gears],
     advice: [],
   });
+});
+
+test('one test in a file makes the other uses advice', async () => {
+  const late = api({ added: NEW });
+  const TURN = 'node:widgets#turn';
+  const apis = { [SPIN]: late, [TURN]: late, 'node:widgets#Gear': late, 'node:widgets#Gear.make': late };
+  const forms: readonly (readonly [string, string])[] = [
+    [NS, 'src/x.ts'],
+    ["const widgets = require('node:widgets');\n", 'src/x.js'],
+  ];
+  const said = async (code: string, file: string): Promise<string> => {
+    const { breaks, advice } = await judged(apis, [added(`${code}\n`, file)]);
+    const keys = (found: readonly Finding[]) => found.map(({ key }) => key).sort().join(' ');
+    return `break ${keys(breaks)}; advice ${keys(advice)}`;
+  };
+  const got: Record<string, string> = {};
+  const want: Record<string, string> = {};
+  const expect = async (code: string, expected: string): Promise<void> => {
+    for (const [preamble, file] of forms) {
+      got[`${file}: ${code}`] = await said(`${preamble}${code}`, file);
+      want[`${file}: ${code}`] = expected;
+    }
+  };
+
+  // Each form of a test, wherever it stands: the other use of `spin` is advice, and `turn` stays a break.
+  for (const form of [
+    'if (widgets.spin) run();',
+    'if (!widgets.spin) warn();',
+    'export const has = !!widgets.spin;',
+    'export const has = Boolean(widgets.spin);',
+    'export const has = widgets.spin === undefined;',
+    'export const has = null != widgets.spin;',
+    'export const has = widgets.spin instanceof Function;',
+    "export const has = typeof widgets.spin === 'object';",
+    "export const has = 'spin' in widgets;",
+    "export const has = Object.hasOwn(widgets, 'spin');",
+    "export const has = Reflect.has(widgets, 'spin');",
+    'export const x = widgets.spin ? 1 : 2;',
+    'while (widgets.spin) run();',
+    'for (; widgets.spin; ) run();',
+    'switch (widgets.spin) { default: run(); }',
+    'widgets.spin && run();',
+    'export const one = widgets.spin || other;',
+    'export const one = widgets.spin ?? other;',
+    'widgets.spin?.();',
+    'assert(widgets.spin);',
+    'assert.ok(widgets.spin);',
+    'widgets.spin ??= own;',
+    // A name that is bound to the member counts as the member.
+    'const spin = widgets.spin;\nif (spin) run();',
+    'const { spin } = widgets;\nif (spin) run();',
+    'const { spin: turned } = widgets;\nexport const has = !!turned;',
+    'const spin = widgets.spin;\nspin?.();',
+    'let spin;\nspin = widgets.spin;\nif (spin) run();',
+    // Wherever it is written.
+    'export function supported() { return !!widgets.spin; }',
+    'class A { run() { if (widgets.spin) go(); } }',
+    'before(function () { if (!widgets.spin) this.skip(); });',
+    'run(() => { if (widgets.spin) go(); });',
+  ]) {
+    await expect(`${form}\nwidgets.spin();\nwidgets.turn();`, `break ${TURN}; advice ${SPIN}`);
+    await expect(`widgets.spin();\nwidgets.turn();\n${form}`, `break ${TURN}; advice ${SPIN}`);
+  }
+  await expect('const state = {};\nstate.ok = !!widgets.spin;\nif (res.ok) widgets.turn();', `break ${TURN}; advice `);
+
+  // Nothing here asks for `spin`, however much else the file tests.
+  for (const beside of [
+    "if (!widgets.existsSync('d')) widgets.make('d');",
+    'if (res.ok) run();',
+    'if (options.spin) run();',
+    'if (seen.has(p)) run();',
+    'export function f(spin) { if (spin) run(); }',
+    'export function f(widgets) { if (!widgets.spin) return; }',
+    'if (widgets) run();',
+    'if (widgets.spin.fast) run();',
+    'const spin = widgets.spin;\nrun(spin);',
+  ]) {
+    await expect(`${beside}\nwidgets.spin();`, `break ${SPIN}; advice `);
+  }
+  // Nor does a test of what stands around the condition help the use inside it.
+  await expect('if (options.spin) widgets.spin();', `break ${SPIN}; advice `);
+  await expect("import { ready } from './ready.ts';\nif (ready()) widgets.spin();", `break ${SPIN}; advice `);
+  // A sibling is another API.
+  await expect('if (widgets.turn) widgets.spin();', `break ${SPIN}; advice `);
+
+  // A test of what holds a member counts for the member, and not the other way round.
+  await expect('if (widgets.Gear) run();\nwidgets.Gear.make();', 'break ; advice node:widgets#Gear.make');
+  await expect('if (widgets.Gear.make) run();\nnew widgets.Gear();', 'break node:widgets#Gear; advice ');
+
+  // A file that only asks has no finding.
+  await expect('export const has = !!widgets.spin;', 'break ; advice ');
+  assert.deepEqual(got, want);
+
+  // A static import by name fails before any test runs.
+  assert.equal(await said("import { spin } from 'node:widgets';\nif (spin) spin();\nspin();", 'src/x.ts'), `break ${SPIN}; advice `);
+
+  // A test of the Node version names no API: advice where a condition around the use, or an exit before it, compares it.
+  const major = "const major = Number(process.versions.node.split('.')[0]);\n";
+  const semver = "import semver from 'semver';\n";
+  const version: Record<string, string> = {};
+  const wanted: Record<string, string> = {};
+  for (const [expected, codes] of [
+    [
+      `break ; advice ${SPIN}`,
+      [
+        `${major}const ok = major >= 22;\nif (ok) widgets.spin();`,
+        `${semver}function supported() { return semver.gte(process.versions.node, '22.0.0'); }\nif (supported()) widgets.spin();`,
+        `${semver}if (supported()) widgets.spin();\nfunction supported() { return semver.gte(process.versions.node, '22.0.0'); }`,
+        `${major}if (major < 22) process.exit(1);\nwidgets.spin();`,
+        `${major}if (major < 22) { console.error('old'); process.exit(1); }\nfunction main() { widgets.spin(); }`,
+        `${major}assert(major >= 22);\nwidgets.spin();`,
+        `${major}major >= 22 || process.exit(1);\nwidgets.spin();`,
+        `${major}it('x', { skip: major < 22 }, () => { widgets.spin(); });`,
+        `${major}switch (major) { case 24: widgets.spin(); }`,
+        "import { versions as running } from 'node:process';\nif (running.node > '22') widgets.spin();",
+      ],
+    ],
+    [
+      `break ${SPIN}; advice `,
+      [
+        'const h = { ua: process.version };\nif (!h.auth) login();\nwidgets.spin();',
+        'const h = { ua: process.version };\nif (!h.auth) process.exit(1);\nwidgets.spin();',
+        'const isBun = !!process.versions.bun;\nif (!isBun) patch();\nwidgets.spin();',
+        'if (process.versions.bun > 1) process.exit(1);\nwidgets.spin();',
+        `${major}if (major >= 22) enable();\nwidgets.spin();`,
+        'if (process.versions.node) widgets.spin();',
+      ],
+    ],
+  ] as const) {
+    for (const code of codes) {
+      version[code] = await said(`${NS}${code}`, 'src/x.ts');
+      wanted[code] = expected;
+    }
+  }
+  assert.deepEqual(version, wanted);
 });
