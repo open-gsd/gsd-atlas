@@ -5,6 +5,7 @@ export { parseNodeApi } from './node/parse.ts';
 export type { NodeApiError, ParseNodeApiOptions, ParsedNodeApi } from './node/parse.ts';
 export { NODE_PARSER_VERSION, buildNodeFacts, buildTypescriptFacts, typescriptInstall } from './build.ts';
 export type { BuildNodeFactsOptions, BuildReport, BuildTypescriptFactsOptions } from './build.ts';
+export { builtinSince } from './node/replacement.ts';
 export { stabilityAcross } from './node/stability.ts';
 export type { LineStability, Stability } from './node/stability.ts';
 export { createInstalledPackages } from './typescript/installed.ts';

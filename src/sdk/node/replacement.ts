@@ -1,7 +1,8 @@
 /**
  * The replacement a deprecation or experimental note names (D-05). It is named only when the note says to use a code
  * span that stands for a known API, or when it uses one of Atlas's own aliases. Prose that names nothing gives none, so
- * that no API is recommended on a guess.
+ * that no API is recommended on a guess. A JavaScript built-in that a note names counts as known when it is in the closed
+ * table below (D-53).
  */
 
 /** Words that stand for one API although they are not its name. */
@@ -18,6 +19,20 @@ export const REPLACEMENT_ALIASES: readonly ReplacementAlias[] = [
     reason: 'A note that points at this web standard names no symbol; code reaches it in Node through the global URL class.',
   },
 ];
+
+/**
+ * The built-ins of JavaScript that the deprecation notes of Node 18 to 26 name, and the Node version since which each is
+ * there: from the start for `Array.isArray`, 4.0.0 for `Object.assign` and 24.0.0 for `Error.isError`. The table is
+ * closed; a new name is a new entry and a new parser version.
+ */
+const JAVASCRIPT_BUILTINS: ReadonlyMap<string, string> = new Map([
+  ['global#Array.isArray', '0.1.14'],
+  ['global#Object.assign', '4.0.0'],
+  ['global#Error.isError', '24.0.0'],
+]);
+
+/** Since which Node version the built-in of `key` is there, or null for every other key. */
+export const builtinSince = (key: string): string | null => JAVASCRIPT_BUILTINS.get(key) ?? null;
 
 /** The start of a sentence or clause, so that "do not use" and "use of" are not read as advice to use. */
 const LEAD = String.raw`(?:^|[.:;!,]\s+)(?:please\s+)?`;

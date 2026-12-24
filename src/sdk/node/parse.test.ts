@@ -9,8 +9,7 @@ import type { SdkSymbolRow } from '../../fact-store/index.ts';
 import { added, event, klass, method, nodeDocument, page, property, section } from './__fixtures__/widgets.ts';
 import type { Entry } from './__fixtures__/widgets.ts';
 import { parseNodeApi } from './parse.ts';
-import * as builtins from './replacement.ts';
-import { REPLACEMENT_ALIASES, replacementIn } from './replacement.ts';
+import { builtinSince, REPLACEMENT_ALIASES, replacementIn } from './replacement.ts';
 
 const OPTIONS = { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/all.json', readAt: '2026-12-23T00:00:00.000Z' };
 
@@ -639,7 +638,7 @@ test('a note that names a JavaScript built-in gives it as the replacement', () =
     ['constructor', null],
     ['__proto__', null],
   ] as const) {
-    assert.equal(builtins.builtinSince(key), since, key);
+    assert.equal(builtinSince(key), since, key);
   }
 });
 
