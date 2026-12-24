@@ -48,7 +48,8 @@ const fn = (name: string, stability: number, added = 'v24.0.0', stabilityText?: 
 
 /**
  * The invented module `node:widgets`: `frobnicate`, `wobble` and `tune` are experimental, `newer` came after the floor of
- * a project on `>=24.0.0`, `spinOld` is deprecated in favour of `spinNew`, and `polish` is stable.
+ * a project on `>=24.0.0`, `spinOld` is deprecated in favour of `spinNew`, and `polish` is stable. Beside it, `Sprocket`
+ * is an invented experimental global that is not one of Node's own, so a browser may have it too.
  */
 const DOCUMENT = {
   type: 'module',
@@ -69,6 +70,7 @@ const DOCUMENT = {
       ],
     },
   ],
+  classes: [{ type: 'class', name: 'Sprocket', textRaw: 'Class: `Sprocket`', source: 'doc/api/globals.md', stability: 1, meta: { added: ['v24.0.0'] } }],
 };
 
 const APPROVAL = 'generated: { by: "human:owner-id", at: "2026-01-01T00:00:00Z" }\nverified:\n  - { by: "human:owner-id", at: "2026-01-01T00:00:00Z" }\n';

@@ -469,6 +469,61 @@ describe('one change, one verdict on every surface', () => {
     }
   });
 
+  it('a global that browsers have too blocks on every surface in a file that loads a Node module, and on none in another', async () => {
+    const BARE = 'new Sprocket();\n';
+    const WHY = /browsers have this global too/;
+    const advised = ({ advice = [] }: Verdict) => advice.map(({ rule, approved_way }) => ({ rule: rule.id, way: approved_way.text }));
+
+    const server: Change = { name: 'node-global', file: 'src/server.ts', before: null, after: `import 'node:fs';\n${BARE}` };
+    const edits = await editVerdicts(world, server);
+    const expected = breaksOf(edits.claude);
+    assert.deepEqual(
+      expected.map((each) => [each.rule, each.file, each.key]),
+      [['atlas/experimental-api', server.file, 'global#Sprocket']],
+    );
+    for (const surface of EDIT_SURFACES) {
+      assert.equal(edits[surface].kind, 'redirect', surface);
+      assert.deepEqual(breaksOf(edits[surface]), expected, `${surface} and the Claude Code hook differ`);
+    }
+    const blocked = await diffVerdicts(world, { [server.file]: server.after });
+    for (const surface of ['ask', 'commit', 'base'] as const) {
+      assert.deepEqual(breaksOf(blocked[surface].verdict), expected, `${surface} and the Claude Code hook differ`);
+      assert.deepEqual(whole(blocked[surface]), whole(blocked.ask), `${surface} and ask check differ`);
+    }
+    assert.equal(blocked.git.exit, 1, blocked.git.output);
+
+    // The same use in a file that may be meant for a browser is advice everywhere, in the same words.
+    const page: Change = { name: 'page-global', file: 'src/page.ts', before: null, after: BARE };
+    const told = await editVerdicts(world, page);
+    const advice = advised(told.claude);
+    assert.equal(advice.length, 1, JSON.stringify(advice));
+    assert.match(advice[0]?.way ?? '', WHY);
+    for (const surface of EDIT_SURFACES) {
+      assert.equal(told[surface].kind, 'proceed', surface);
+      assert.deepEqual(advised(told[surface]), advice, `${surface} and the Claude Code hook differ`);
+    }
+    const passed = await diffVerdicts(world, { [page.file]: page.after });
+    for (const surface of ['ask', 'commit', 'base'] as const) {
+      assert.equal(passed[surface].verdict.kind, 'proceed', `${surface} ${JSON.stringify(passed[surface].verdict)}`);
+      assert.deepEqual(advised(passed[surface].verdict), advice, `${surface} and the Claude Code hook differ`);
+      assert.deepEqual(whole(passed[surface]), whole(passed.ask), `${surface} and ask check differ`);
+    }
+    assert.equal(passed.git.exit, 0, passed.git.output);
+
+    // A use that was there before the file loads a Node module is no new one (D-02).
+    world.repo.write('src/held.ts', BARE);
+    await world.repo.commitAll('hold a global');
+    const gains: Change = { name: 'held-global', file: 'src/held.ts', before: BARE, after: `${BARE}import 'node:fs';\n` };
+    const kept = await editVerdicts(world, gains);
+    for (const surface of EDIT_SURFACES) assert.equal(kept[surface].kind, 'proceed', `${gains.name}: ${surface}`);
+    const still = await diffVerdicts(world, { [gains.file]: gains.after });
+    for (const surface of ['ask', 'commit', 'base'] as const) {
+      assert.equal(still[surface].verdict.kind, 'proceed', `${gains.name}: ${surface} ${JSON.stringify(still[surface].verdict)}`);
+      assert.deepEqual(whole(still[surface]), whole(still.ask), `${gains.name}: ${surface} and ask check differ`);
+    }
+    assert.equal(still.git.exit, 0, still.git.output);
+  });
+
   it('a linter that is turned off, or has no config, is said alike by the three checks', async () => {
     const before = loads();
     await world.disable(['typescript-eslint']);

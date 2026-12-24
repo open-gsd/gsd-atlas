@@ -23,7 +23,7 @@ import {
   sectionModule,
   staticsOf,
 } from './owners.ts';
-import { replacementIn } from './replacement.ts';
+import { builtinSince, replacementIn } from './replacement.ts';
 import { stabilityMajor } from './stability.ts';
 
 export interface ParseNodeApiOptions {
@@ -566,7 +566,8 @@ function merged(candidates: readonly SdkSymbolRow[]): SdkSymbolRow {
 
 /**
  * The importable key that a name in the document's own words stands for, or undefined. `from` is the key of the entry
- * that says it: a bare name on a module's member means another member of that module.
+ * that says it: a bare name on a module's member means another member of that module. Last, a dotted name that no row of
+ * a module stands for may be a member of a global that has a row, or a built-in of JavaScript's own.
  */
 function keyFor(name: string, from: string | undefined, rows: ReadonlyMap<string, unknown>, written: Walked['written']): string | undefined {
   if (isImportable(name) && rows.has(name)) return name;
@@ -577,7 +578,10 @@ function keyFor(name: string, from: string | undefined, rows: ReadonlyMap<string
   // A heading may leave out its module's name, which code writes all the same.
   const [module, ...rest] = name.split('.');
   const member = `node:${module ?? ''}#${rest.join('.')}`;
-  return rest.length > 0 && isImportable(member) && rows.has(member) ? member : undefined;
+  if (rest.length === 0) return undefined;
+  if (isImportable(member) && rows.has(member)) return member;
+  const global = `global#${name}`;
+  return rows.has(global) || builtinSince(global) !== null ? global : undefined;
 }
 
 export function parseNodeApi(json: unknown, { version: given, sourceUrl, readAt }: ParseNodeApiOptions): ParsedNodeApi {
@@ -599,7 +603,8 @@ export function parseNodeApi(json: unknown, { version: given, sourceUrl, readAt 
   });
   const unshown = listed.filter(({ name }) => {
     const key = keyFor(name, undefined, chosen, written);
-    return key !== undefined && chosen.get(key)?.stabilityFrom !== 'own';
+    // A built-in has no row, so the document has nothing to mark.
+    return key !== undefined && chosen.has(key) && chosen.get(key)?.stabilityFrom !== 'own';
   });
 
   let contentSha256: string;

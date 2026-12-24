@@ -6,8 +6,8 @@
  * - not experimental, at any sub-level (D-01);
  * - not deprecated when a replacement is named; without one, and for a Legacy API, it is advice (D-05).
  *
- * A replacement is named as the approved way only when it passes the same three tests (PROF-06). What is not known is never
- * a finding. A finding about a global that browsers have too says so, and the judge decides by the file (D-54).
+ * A replacement is named as the approved way only when it passes the same three tests (PROF-06); a built-in of JavaScript's
+ * own, which Node gives no level, only when every allowed version has it (D-53). What is not known is never a finding. A finding about a global that browsers have too says so, and the judge decides by the file (D-54).
  */
 import { availabilityOver } from '../node-range.ts';
 import type { Availability } from '../node-range.ts';
@@ -52,13 +52,21 @@ const sharedOf = (key: string): { readonly shared?: true } => {
 
 const over = ({ added, removed }: ApiFacts, engines: string): Availability => availabilityOver({ added, removed, engines });
 
+/** Whether every version the range allows has the built-in of `key`; false for a key that is none. */
+function builtinEverywhere(key: string, facts: FactsPort, { engines }: Context): boolean {
+  const since = facts.builtinSince?.(key) ?? null;
+  // Without a range there is no target that could lack it.
+  return since !== null && (engines === null || availabilityOver({ added: [since], removed: [], engines }).state === 'present');
+}
+
 /**
  * Whether an agent may be sent to `key`: it is known, no level speaks against it, and it is not missing where the range
  * reaches. It asks no family, so two APIs that name each other do not go round.
  */
-export function usable(key: string, facts: FactsPort, { engines }: Context): boolean {
+export function usable(key: string, facts: FactsPort, context: Context): boolean {
+  const { engines } = context;
   const api = facts.api(key);
-  if (api === null) return false;
+  if (api === null) return builtinEverywhere(key, facts, context);
   const level = levelOf(api);
   if (level !== null && level !== STABLE) return false;
   // Without a range there is no target that could lack it.

@@ -9,7 +9,7 @@ import type { SdkSymbolRow } from '../../fact-store/index.ts';
 import { added, event, klass, method, nodeDocument, page, property, section } from './__fixtures__/widgets.ts';
 import type { Entry } from './__fixtures__/widgets.ts';
 import { parseNodeApi } from './parse.ts';
-import { REPLACEMENT_ALIASES, replacementIn } from './replacement.ts';
+import { builtinSince, REPLACEMENT_ALIASES, replacementIn } from './replacement.ts';
 
 const OPTIONS = { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/all.json', readAt: '2026-12-23T00:00:00.000Z' };
 
@@ -612,6 +612,58 @@ test('prose without a known API names no replacement', () => {
   ]) {
     assert.equal(noted(note).replacement, null, note);
   }
+});
+
+test('a note that names a JavaScript built-in gives it as the replacement', () => {
+  for (const [note, key] of [
+    ['Deprecated: Use `Array.isArray()` instead.', 'global#Array.isArray'],
+    ['Deprecated: Use [`Object.assign()`][] instead.', 'global#Object.assign'],
+    ['Deprecated: Use `Error.isError` instead.', 'global#Error.isError'],
+    // The first of two, and the first that Atlas knows.
+    ['Deprecated: Use `Error.isError()` instead. Use `Array.isArray()` for lists.', 'global#Error.isError'],
+    ['Deprecated: Use `Elsewhere.thing()` instead. Use `Array.isArray()` for lists.', 'global#Array.isArray'],
+    // The table is closed, and an expression names no API.
+    ['Deprecated: Use `Array.sorted()` instead.', null],
+    ['Deprecated: Use `Elsewhere.thing()` instead.', null],
+    ["Deprecated: Use `typeof value === 'function'` instead.", null],
+  ] as const) {
+    assert.equal(noted(note).replacement, key, note);
+  }
+  for (const [key, since] of [
+    ['global#Array.isArray', '0.1.14'],
+    ['global#Object.assign', '4.0.0'],
+    ['global#Error.isError', '24.0.0'],
+    ['global#Array.sorted', null],
+    ['node:widgets#spin', null],
+    ['constructor', null],
+    ['__proto__', null],
+  ] as const) {
+    assert.equal(builtinSince(key), since, key);
+  }
+});
+
+test('a note that names a nested API or a member of a global gives its key', () => {
+  const old = (textRaw: string, note: string): Entry => method(textRaw, { stability: 0, stabilityText: `Deprecated: Use \`${note}\` instead.` });
+  const tools = property('`widgets.tools`', { methods: [method('`widgets.tools.cut()`')] });
+  const types = property('`util.types`', { methods: [method('`util.types.isCog(value)`')] });
+  const globals = (teeth: readonly Entry[]): Entry => ({
+    type: 'misc',
+    textRaw: 'Global objects',
+    source: 'doc/api/globals.md',
+    miscs: [{ type: 'misc', textRaw: '`cogbox`', properties: teeth }],
+  });
+  const replaced = (teeth: readonly Entry[]) => {
+    const widgets = page('widgets', {
+      methods: [old('`widgets.a()`', 'widgets.tools.cut()'), old('`widgets.b()`', 'cogbox.teeth')],
+      properties: [tools],
+    });
+    const util = page('util', { methods: [old('`util.isCogged()`', 'util.types.isCog()')], properties: [types] });
+    const rows = rowsOf(nodeDocument({ modules: [widgets, util], miscs: [globals(teeth)] }));
+    return ['node:widgets#a', 'node:widgets#b', 'node:util#isCogged'].map((key) => rowAt(rows, key).replacement);
+  };
+  const nested = ['node:widgets#tools.cut', 'global#cogbox.teeth', 'node:util/types#isCog'];
+  assert.deepEqual(replaced([property('`teeth` Type: {number}')]), nested);
+  assert.deepEqual(replaced([]), [nested[0], null, nested[2]]);
 });
 
 test('an alias entry gives its key', () => {

@@ -10,13 +10,13 @@ import { openCatalog } from '../fact-store/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import { systemClock } from '../facts/index.ts';
 import type { TellEvent } from '../guide/index.ts';
-import { availabilityOver, emptyRuleSet, readRuleConcept } from '../rulebook/index.ts';
+import { availabilityOver, createUseAnalyser, emptyRuleSet, judge, readRuleConcept } from '../rulebook/index.ts';
 import type { ActiveRule, ProfileReading } from '../rulebook/index.ts';
 import { resolveModules } from '../lang/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
-import { composeRulebook, factsFrom } from './rulebook.ts';
+import { composeRulebook, factsFrom, keptFacts } from './rulebook.ts';
 import { boundedByStart } from './warm.ts';
 import type { Resolved } from './route.ts';
 
@@ -280,3 +280,44 @@ test('a line that does not document an API has it when a newer line says it was 
   assert.deepEqual(await answersFor(t, [...LINES].reverse()), answers);
 });
 
+/** A catalog of three invented Node lines whose `widgets.isJam` is deprecated for a built-in that line 24 first has. */
+async function jammed(t: TestContext) {
+  const tmp = makeTempDir();
+  t.after(() => tmp.cleanup());
+  const catalog = await openCatalog({ file: path.join(tmp.path, 'catalog.db') });
+  t.after(() => catalog.close());
+  const isJam = {
+    type: 'method',
+    name: 'isJam',
+    textRaw: '`widgets.isJam(value)`',
+    stability: 0,
+    stabilityText: 'Deprecated: Use `Error.isError()` instead.',
+    meta: { added: ['v0.1.0'] },
+  };
+  const document = { type: 'module', source: 'doc/api/widgets.md', modules: [{ type: 'module', name: 'widgets', textRaw: 'Widgets', methods: [isJam] }] };
+  for (const version of LINES) {
+    const parsed = parseNodeApi(document, { version, sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt: '2026-12-23T00:00:00.000Z' });
+    assert.ok(!('error' in parsed), JSON.stringify(parsed));
+    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  }
+  return catalog;
+}
+
+test('two ranges that are judged at once each get their own approved way', async (t) => {
+  const catalog = await jammed(t);
+  assert.equal(factsFrom(catalog, null).builtinSince?.('global#Array.isArray'), '0.1.14');
+
+  const analyser = createUseAnalyser({ engine, moduleDirs: [path.join(BUILTIN, 'typescript'), path.join(BUILTIN, 'javascript')] });
+  t.after(() => analyser.dispose());
+  const facts = keptFacts();
+  const changes = [{ path: 'src/a.ts', before: null, after: "import widgets from 'node:widgets';\nwidgets.isJam(x);\n" }];
+  const said = async (engines: string) => {
+    const input = { lane: 'fast', enforcing: true, changes, platform: 'node', engines } as const;
+    const { breaks, advice } = await judge(input, { facts: facts(catalog, engines), analyser });
+    const deprecated = [...breaks, ...advice].filter(({ rule }) => rule.id === 'atlas/deprecated-api');
+    return { breaks: breaks.length, ways: deprecated.map(({ approved_way }) => approved_way.text) };
+  };
+  const advised = { breaks: 0, ways: ['Use an API that Node does not mark as deprecated.'] };
+  const denied = { breaks: 1, ways: ['Use global#Error.isError instead.'] };
+  assert.deepEqual(await Promise.all(['>=22.0.0', '>=24.0.0', '>=22.0.0'].map(said)), [advised, denied, advised]);
+});

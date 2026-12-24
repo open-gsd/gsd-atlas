@@ -35,6 +35,11 @@ export interface FactsPort {
   api(key: string): ApiFacts | null;
   isNodeModule(specifier: string): boolean;
   isGlobal(name: string): boolean;
+  /**
+   * Since which Node version a member of JavaScript's own objects is there, or null for every other key (D-53). Such a
+   * member has no row, so `api` gives nothing for it. Absent: none is known.
+   */
+  builtinSince?(key: string): string | null;
   /** The marks of the project's installed TypeScript library and type packages. Absent: none were read. */
   readonly types?: TypeFactsPort;
 }
