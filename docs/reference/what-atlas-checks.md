@@ -37,14 +37,29 @@ A new use of a member of `import.meta` blocks when Node's data calls the member 
 
 | Rule | Blocks | Advice only | Where it runs |
 | --- | --- | --- | --- |
-| `atlas/api-availability` | A use of a Node API that some version in the confirmed `engines` range lacks, also of an API that Node removed before the lowest version of the range or in it. For a removed API the approved way names what Node names instead, when that is a usable replacement in the sense of `atlas/deprecated-api`. | A use under a test that may be about the API and has none of the forms under [Guards](#guards) | Every moment below |
-| `atlas/experimental-api` | A use of an API that Node gives stability level 1, any sub-level. No guard excuses it. A member of a module that [no line of the range describes](#where-the-facts-come-from) has the level of its module, and so does a name of the module that no document has an entry for; the finding names the module. In a TypeScript file such a name may be a type, so its import, or its export from the module, blocks only where the file uses the name as a value, and is advice otherwise. A name that has an entry is judged alike in every file, and so is `import * as`, so write `import type` where a file takes only types. Where `atlas/api-availability` finds something for a member of a module and its approved way loads that module, and Node gives the module this level, the finding on the module comes with it, so both are told at once. | That finding on the module, where the one about availability is advice | Every moment below |
+| `atlas/api-availability` | A use of a Node API that some version in the confirmed `engines` range lacks, also of an API that Node removed before the lowest version of the range or in it. For a removed API the approved way names what Node names instead, when that is a usable replacement in the sense of `atlas/deprecated-api`. | A use under a test that may be about the API and has none of the forms under [Guards](#guards), or that such a test [may protect without proof](#advice-instead-of-a-finding) | Every moment below |
+| `atlas/experimental-api` | A use of an API that Node gives stability level 1, any sub-level. No guard excuses it. A member of a module that [no line of the range describes](#where-the-facts-come-from) has the level of its module, and so does a name of the module that no document has an entry for; the finding names the module. In a TypeScript file such a name may be a type, so its import, or its export from the module, blocks only where the file uses the name as a value, and is advice otherwise. A name that has an entry is judged alike in every file, and so is `import * as`, except for an [import that only types use](#imports-that-only-types-use). The [import of a whole module for its stable members](#a-whole-module-for-its-stable-members) passes. Where `atlas/api-availability` finds something for a member of a module and its approved way loads that module, and Node gives the module this level, the finding on the module comes with it, so both are told at once. | That finding on the module, where the one about availability is advice | Every moment below |
 | `atlas/deprecated-api` | A use of an API that Node marks as deprecated (stability 0), or that the installed TypeScript library or type packages mark `@deprecated` where Node's data has no entry for it, when a usable replacement is named. For a mark in Node's data, a usable replacement is a Node API or a JavaScript built-in, such as `Array.isArray`, that every version in the `engines` range has and that Node does not mark as experimental, deprecated or Legacy. | The same when no usable replacement is named; a Legacy API (stability 3) | Every moment below |
 | `atlas/required-reason-api` | Nothing | Nothing | The rule is listed for Apple platforms. No Apple facts are built, so it decides nothing. |
 | `atlas/protected-files` | An agent's change to the environment profile, to a file under `okf/atlas/rules/`, `exceptions/`, `lowered/` or `checklists/`, to the shared rule folder, or to a Markdown file whose `type` is that of one of these. A valid draft under `okf/atlas/drafts/` passes. No exception or lowering opens this rule. | none | The agent's edit hooks, after a shell command, and at Stop |
 | `atlas/unreviewed-approval` | A changed rule, exception, lowering, checklist or profile with no current approval by a person, and the removal of an approved rule, checklist or profile that was not retired first. No exception opens this rule. | none | `gsd-atlas check --staged` and `--base`: at commit, in CI, and `ask check` with a base |
 
 `atlas/deprecated-api` tells a constructor from its class: `new Buffer()` and `Buffer()` are uses of the deprecated constructor, `Buffer.from()` is not.
+
+### A whole module for its stable members
+
+Some experimental modules have members that Node calls stable, such as `AsyncLocalStorage` of `node:async_hooks`. `atlas/experimental-api` passes the import of a whole module, by `import * as`, a default `import`, `import x = require()`, `require` or `await import()`, when both hold:
+
+| Condition | Passes | Blocks as before |
+| --- | --- | --- |
+| Every place that names the module takes literal members from it, or names it in a type | `ns.Wheel`, `ns['Wheel']`, `const { Wheel } = ns` | `run(ns)`, `ns[name]`, `export { ns }`, `export default ns`, `{ ...ns }`, `const { Wheel, ...rest } = ns`, `const other = ns`, `'turn' in ns` |
+| At least one member is taken, and Node gives each the stability level 2 | `new ns.Wheel()` | A name that nothing uses, a member that is experimental or has no entry, `import 'm'`, `export * from 'm'` |
+
+A member in a type loads nothing, so it counts only where the file takes no member as a value. `atlas/api-availability` judges the import as before.
+
+### Imports that only types use
+
+In a TypeScript file, an import without `type` whose name types use and no value does is advice of `atlas/api-availability`, `atlas/experimental-api` and `atlas/deprecated-api`, also in the finding on its module. So is a module that is imported whole and only named in types. The name blocks as before where the file uses it as a value, also by a later edit, where nothing uses it, and where it is exported again without `type`. `import type` gives no finding.
 
 A repository's own rules and the rules of a shared folder run beside the built-in ones.
 
@@ -82,7 +97,7 @@ A test in the code that protects a use from a Node version without the API excus
 | An `&&` chain with the test to the left | `widgets.spin && widgets.spin();` |
 | A conditional expression | `const done = widgets.spin ? widgets.spin() : undefined;` |
 | An optional call | `widgets.spin?.();` |
-| An early exit before the use, in the same block | `function run() { if (!widgets.spin) return; widgets.spin(); }` |
+| An early exit, such as `return` or `process.exit()`, before the use in the same block | `function run() { if (!widgets.spin) return; widgets.spin(); }` |
 | `semver.gte` of the running Node version | `if (semver.gte(process.versions.node, '24.9.0')) widgets.spin();` |
 | `semver.satisfies` of the running Node version | `if (semver.satisfies(process.versions.node, '>=24.9.0')) widgets.spin();` |
 | A comparison of the major version number | `if (Number(process.versions.node.split('.')[0]) >= 25) widgets.spin();` |
@@ -93,9 +108,41 @@ A test in the code that protects a use from a Node version without the API excus
 | A static `import` is resolved before any code runs | No test guards it. |
 | The test is of the same API through the same binding | A test of a parent member does not prove a member below it. A test of a module itself, or of a bare global by its own name, proves nothing. |
 | A version test narrows the `engines` range that the use is judged over | The version is a literal, and `semver` is bound from the `semver` package. |
-| A guarded region does not reach into a function declared inside it | The use in that function is judged without the guard. |
+| A guarded region does not reach into a function declared inside it | The use in that function is advice. |
 | The code says in another way that the member may be missing: a `?.` after a member that holds it, as in `widgets.spin?.fast`, a default in a pattern, as in `const { spin = other } = widgets;`, an assignment to it, or `??=`, `\|\|=` or `&&=`. A `?.` directly after a module, `import.meta` or a global, as in `widgets?.spin`, says nothing of the member. | A finding of a missing API is advice. |
 | A test or a `try` of another form may be about the API, such as a `try` with `catch` around the use, a side of `\|\|`, or a test in a loop or a `switch` | The finding is advice. |
+| The answer is kept by assignment and not by a declaration, as in `this.has = !!widgets.spin;` | A later test of it is not read, so the use it protects is judged without a test. |
+
+### Asking is no use
+
+A read that only asks whether a member, or a global through `globalThis`, is there gives no finding for itself, wherever the answer goes: it may be declared, returned, exported or passed on.
+
+| Read | Example |
+| --- | --- |
+| A negation, or `Boolean()` | `const has = !!widgets.spin;` |
+| A comparison with `undefined`, `null` or `void 0`, from either side | `export const has = widgets.spin !== undefined;` |
+| `typeof`, against any word | `typeof widgets.spin === 'object'` |
+| `instanceof Function` | `widgets.spin instanceof Function` |
+| `in`, `Object.hasOwn()`, `Reflect.has()`, which read nothing | `const has = 'spin' in widgets;` |
+
+It does not excuse an experimental or deprecated API, a static `import`, a module that may be missing as a whole, a global asked about by its bare name, or the read of a member below the one that is asked about, as in `!widgets.spin.fast`.
+
+### Advice instead of a finding
+
+Where a test may be about the API and Atlas does not prove that it protects the use, the finding is advice. A test is about the API when it names it, its module as a whole, a Node version, or a name declared from one of these. A use that no such test touches is a finding as before.
+
+| What may protect the use | Example |
+| --- | --- |
+| A flag, in a test of any form | `const has = !!widgets.spin;` and later `if (has) widgets.spin();` |
+| A call that may end the program, in a branch that runs where the API may be missing | `if (!widgets.spin) fail();` or `widgets.spin \|\| fail();`, then `widgets.spin();` |
+| An assertion | `assert(widgets.spin);` then `widgets.spin();` |
+| A call of a function of the file that throws or ends the program behind such a test | `check();` then `widgets.spin();` |
+| The `else` branch that leaves | `if (widgets.spin) {} else { return; }` |
+| A value of its own where the member is missing | `if (!ns.spin) ns.spin = own;` or `ns.spin ??= own;` |
+| A test that a test runner skips | `it('x', { skip: !widgets.spin }, …)`, `(widgets.spin ? it : it.skip)('x', …)`, `it.skipIf(!widgets.spin)`, `it.runIf(widgets.spin)`, `itIf(…)`, `testIf(…)`, `describeIf(…)`, or a name chosen by a conditional |
+| A function declared inside or below the test, or above an early exit in its block | `if (!widgets.spin) process.exit(1);` then `function main() { widgets.spin(); }` |
+
+`console` calls, `process.stderr.write` and `process.emitWarning` end nothing. Neither does a branch that runs where something is there, as in `if (options.spin) usage();`.
 
 ## When a change is checked
 

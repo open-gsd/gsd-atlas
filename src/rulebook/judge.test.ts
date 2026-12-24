@@ -1119,3 +1119,337 @@ test("an assigned global of Node's own is the file's for the built-in rules, and
   // Any other global is judged as before, whatever the file gives it.
   assert.deepEqual(await found('globalThis.frobFetch = mine;\nfrobFetch();\n', 'global#frobFetch'), ['experimental-api global#frobFetch', 'repo/ban global#frobFetch']);
 });
+
+/**
+ * Code that asks whether `spin` is there before it uses it, in the idioms people write (plan 05-62). `widgets` is imported
+ * whole, `spin` and `turn` are missing in part of the range, and `gears` is another module. Each line says what Atlas may
+ * say of it. Every line with no finding, or with advice, runs on a Node without the API.
+ */
+const ASKED: Readonly<Record<'nothing' | 'advice' | 'break', readonly string[]>> = {
+  nothing: [
+    // A read that only asks, wherever the value goes.
+    'export const has = !widgets.spin;',
+    'export const has = !!widgets.spin;',
+    'export const has = Boolean(widgets.spin);',
+    'export const has = widgets.spin === undefined;',
+    'export const has = widgets.spin !== undefined;',
+    'export const has = undefined === widgets.spin;',
+    'export const has = undefined !== widgets.spin;',
+    'export const has = widgets.spin == null;',
+    'export const has = widgets.spin != null;',
+    'export const has = null == widgets.spin;',
+    'export const has = null != widgets.spin;',
+    'export const has = widgets.spin === null;',
+    'export const has = widgets.spin === void 0;',
+    'export const has = void 0 !== widgets.spin;',
+    "export const has = widgets['spin'] !== undefined;",
+    'export const kind = typeof widgets.spin;',
+    "export const has = typeof widgets.spin === 'object';",
+    "export const has = 'function' === typeof widgets.spin;",
+    "export const has = 'undefined' !== typeof widgets.spin;",
+    'export const has = widgets.spin instanceof Function;',
+    "export const has = 'spin' in widgets;",
+    "export const has = Object.hasOwn(widgets, 'spin');",
+    "export const has = Reflect.has(widgets, 'spin');",
+    'export function has() { return !widgets.spin; }',
+    'export default { has: !!widgets.spin };',
+    'log(Boolean(widgets.spin));',
+    'export const list = [widgets.spin !== undefined, !widgets.spin];',
+    'export class A { static has = !!widgets.spin; }',
+    // `process.exit()` ends a block as `return` does.
+    'if (!widgets.spin) process.exit(1);\nwidgets.spin();',
+    'if (!widgets.spin) {\n  process.exit(1);\n}\nwidgets.spin();',
+    "if (!widgets.spin) {\n  console.error('old');\n  cleanUp();\n  process.exit(1);\n}\nwidgets.spin();",
+    'if (!widgets.spin) {\n  process.exit(1); // too old\n}\nwidgets.spin();',
+    "if (typeof widgets.spin !== 'function') { process.exit(1); }\nwidgets.spin();",
+    "import process from 'node:process';\nif (!widgets.spin) process.exit(1);\nwidgets.spin();",
+    "import { exit } from 'node:process';\nif (!widgets.spin) exit(1);\nwidgets.spin();",
+    'if (!widgets.spin) process.exit(1); else widgets.spin();',
+  ],
+  advice: [
+    // A flag.
+    'const has = !!widgets.spin;\nif (has) widgets.spin();',
+    'const has = Boolean(widgets.spin);\nexport const x = has ? widgets.spin() : 0;',
+    'const has = widgets.spin !== undefined;\nhas && widgets.spin();',
+    "const has = 'spin' in widgets;\nif (!has) throw new Error();\nwidgets.spin();",
+    'const has = !!widgets.spin;\nexport function f() { if (!has) return; widgets.spin(); }',
+    'const has = !!widgets.spin;\nif (!has) process.exit(1);\nwidgets.spin();',
+    'const flags = { spin: !!widgets.spin };\nif (flags.spin) widgets.spin();',
+    'const spin = widgets.spin;\nif (spin) spin();',
+    'const spin = widgets.spin;\nexport const has = !!spin;',
+    'export function f() { const { spin } = widgets; if (!spin) return; spin(); }',
+    'const run = widgets.spin ?? other;',
+    '(widgets.spin || other)();',
+    // A helper that may end the program.
+    "if (!widgets.spin) fail('x');\nwidgets.spin();",
+    'if (!widgets.spin) { log(); fail(); }\nwidgets.spin();',
+    'assert(widgets.spin);\nwidgets.spin();',
+    "assert.ok(typeof widgets.spin === 'function');\nwidgets.spin();",
+    "test('x', (t) => { if (!widgets.spin) t.skip(); widgets.spin(); });",
+    "it('x', function () { if (!widgets.spin) this.skip(); widgets.spin(); });",
+    'if (widgets.spin) {} else { process.exit(1); }\nwidgets.spin();',
+    'widgets.spin || process.exit(1);\nwidgets.spin();',
+    '!widgets.spin && process.exit(1);\nwidgets.spin();',
+    'function check() { if (!widgets.spin) process.exit(1); }\ncheck();\nwidgets.spin();',
+    // A polyfill gives the member a value where it is missing.
+    "const w = require('node:widgets');\nif (!w.spin) w.spin = () => 1;\nw.spin();",
+    "const w = require('node:widgets');\nw.spin ??= () => 1;\nw.spin();",
+    // A test that is skipped.
+    "it('x', { skip: !widgets.spin }, () => { widgets.spin(); });",
+    "const skip = !widgets.spin;\nit('x', { skip }, () => { widgets.spin(); });",
+    "describe('x', { skip: !widgets.spin && 'old' }, () => { it('y', () => { widgets.spin(); }); });",
+    "(widgets.spin ? it : it.skip)('x', () => { widgets.spin(); });",
+    "it.skipIf(!widgets.spin)('x', () => { widgets.spin(); });",
+    "it.runIf(widgets.spin)('x', () => { widgets.spin(); });",
+    "it.skipIf(!widgets.spin).each([1])('x', () => { widgets.spin(); });",
+    "const itIf = (on) => (on ? it : it.skip);\nitIf(!!widgets.spin)('x', () => { widgets.spin(); });",
+    "itIf(widgets.spin)('x', () => { widgets.spin(); });",
+    "const maybe = widgets.spin ? it : it.skip;\nmaybe('x', () => { widgets.spin(); });",
+    "import semver from 'semver';\nit('x', { skip: !semver.gte(process.versions.node, '24.0.0') }, () => { widgets.spin(); });",
+    "import semver from 'semver';\n(semver.gte(process.versions.node, '24.0.0') ? it : it.skip)('x', () => { widgets.spin(); });",
+    "import semver from 'semver';\nit.skipIf(!semver.gte(process.versions.node, '24.0.0'))('x', () => { widgets.spin(); });",
+    "const major = Number(process.versions.node.split('.')[0]);\nit.runIf(major >= 24)('x', () => { widgets.spin(); });",
+    "const maybe = process.versions.node < '24' ? it.skip : it;\nmaybe('x', () => { widgets.spin(); });",
+    // A function declared below or inside a test, or called after it.
+    'if (!widgets.spin) process.exit(1);\nfunction main() { widgets.spin(); }\nmain();',
+    'if (widgets.spin) { function later() { widgets.spin(); } later(); }',
+    'export function f() { if (!widgets.spin) return; function g() { widgets.spin(); } g(); }',
+    'function main() { widgets.spin(); }\nif (!widgets.spin) process.exit(1);\nmain();',
+    'const main = () => widgets.spin();\nif (!widgets.spin) process.exit(1);\nmain();',
+  ],
+  break: [
+    'widgets.spin();\nif (!widgets.spin) process.exit(1);',
+    "it('x', { skip: !widgets.spin }, () => {});\nwidgets.spin();",
+    'if (!widgets.turn) process.exit(1);\nwidgets.spin();',
+    "import * as gears from 'node:gears';\nif (!gears.spin) process.exit(1);\nwidgets.spin();",
+    "if (!widgets.spin) console.warn('x');\nwidgets.spin();",
+    "if (!widgets.spin) { console.warn('x'); process.stderr.write('y'); }\nwidgets.spin();",
+    'if (!widgets.spin) { process.exitCode = 1; }\nwidgets.spin();',
+    'if (widgets.spin) widgets.spin();\nwidgets.spin();',
+    'if (widgets.spin) log();\nwidgets.spin();',
+    'widgets.spin && widgets.spin();\nwidgets.spin();',
+    'const has = !!widgets.spin;\nwidgets.spin();',
+    "it.skipIf(!widgets.turn)('x', () => { widgets.spin(); });",
+    "(widgets.turn ? it : it.skip)('x', () => { widgets.spin(); });",
+    "itIf(!widgets.turn)('x', () => { widgets.spin(); });",
+    "verify(!widgets.turn)('x', () => { widgets.spin(); });",
+    "it('x', { skip: process.platform === 'win32' }, () => { widgets.spin(); });",
+    'assert(widgets.turn);\nwidgets.spin();',
+    'console.assert(widgets.spin);\nwidgets.spin();',
+    'function check() { if (!widgets.turn) process.exit(1); }\ncheck();\nwidgets.spin();',
+    'function check() { if (!widgets.spin) process.exit(1); }\nwidgets.spin();',
+    'log(widgets.spin);',
+    // A test that runs its branch where something is there protects nothing after it, whatever it is named.
+    'if (options.spin) usage();\nwidgets.spin();',
+    "if (command === 'spin') { usage(); }\nwidgets.spin();",
+    'options.spin && usage();\nwidgets.spin();',
+    "if ('spin' in options) usage();\nwidgets.spin();",
+    'function walk() { widgets.spin(); }\nif (ready) walk();\nif (!widgets.spin) log();',
+    'export const size = widgets.spin.length;\nexport const has = !widgets.spin;',
+    "import { spin } from 'node:widgets';\nif (!spin) process.exit(1);\nspin();",
+  ],
+};
+
+test('correct ways to ask for an API do not block', async () => {
+  const late = api({ added: NEW });
+  const apis = { [SPIN]: late, 'node:widgets#turn': late, 'node:gears#spin': late };
+  const got: Record<string, string> = {};
+  const want: Record<string, string> = {};
+  for (const [expected, lines] of Object.entries(ASKED)) {
+    for (const code of lines) {
+      const { breaks, advice } = await judged(apis, [added(`${NS}${code}\n`)]);
+      got[code] = breaks.length > 0 ? 'break' : advice.length > 0 ? 'advice' : 'nothing';
+      want[code] = expected;
+    }
+  }
+  assert.deepEqual(got, want);
+
+  // An experimental API and a deprecated one are judged behind every such form.
+  const marked = [
+    api({ stability: '1' }),
+    api({ stability: '0', replacement: 'node:widgets#turn' }),
+  ];
+  for (const spin of marked) {
+    for (const code of [
+      'export const has = !!widgets.spin;',
+      'if (!widgets.spin) process.exit(1);\nwidgets.spin();',
+      "it.skipIf(!widgets.spin)('x', () => { widgets.spin(); });",
+    ]) {
+      const { breaks } = await judged({ [SPIN]: spin, 'node:widgets#turn': api() }, [added(`${NS}${code}\n`)]);
+      assert.equal(breaks.length, 1, `${String(spin.stability)}: ${code}`);
+    }
+  }
+});
+
+test('an import that only types use is advice', async () => {
+  const note = { stability: null, stability_from: null, undescribed: true } as const;
+  const apis = {
+    'node:widgets#Gadget': api({ added: NEW }),
+    'node:widgets#Raw': api({ stability: '1.1' }),
+    'node:widgets#Old': api({ stability: '0', replacement: 'node:widgets#turn' }),
+    'node:widgets#turn': api(),
+    'node:gears': api({ stability: '1', version: '24.50.0' }),
+    'node:gears#Hook': api(note),
+    'node:gears#Late': api({ ...note, added: NEW }),
+  };
+  // The mark of an installed type package, which Node's data has no entry for.
+  const facts: FactsPort = {
+    ...factsOf(apis),
+    types: { sdks: ['typescript:0.0.0'], deprecated: (key) => (key === 'node:widgets#Marked' ? api({ stability: '0', replacement: 'node:widgets#turn' }) : null) },
+  };
+  const said = async (code: string, file = 'src/x.ts', before: string | null = null) => {
+    const { breaks, advice } = await judged(apis, [{ path: file, before, after: `${code}\n` }], { facts });
+    const rules = (found: readonly Finding[]) => found.map(({ rule, key }) => `${rule.id.replace('atlas/', '')} ${key}`).sort();
+    return { breaks: rules(breaks), advice: rules(advice) };
+  };
+  const found = {
+    'node:widgets Gadget': ['api-availability node:widgets#Gadget'],
+    'node:widgets Raw': ['experimental-api node:widgets#Raw'],
+    'node:widgets Old': ['deprecated-api node:widgets#Old'],
+    'node:widgets Marked': ['deprecated-api node:widgets#Marked'],
+    'node:gears Hook': ['experimental-api node:gears'],
+    'node:gears Late': ['api-availability node:gears#Late', 'experimental-api node:gears'],
+  };
+
+  for (const [from, rules] of Object.entries(found)) {
+    const [module, name] = from.split(' ') as [string, string];
+    const taken = `import { ${name} } from '${module}';\n`;
+    const block = { breaks: rules, advice: [] };
+    const advise = { breaks: [], advice: rules };
+    for (const code of [
+      `export function f(x: ${name}) { return x; }`,
+      `let x: ${name} | undefined;`,
+      `const all: Array<${name}> = [];`,
+      `export class Frame implements ${name} {}`,
+      `export interface Wide extends ${name} {}`,
+      `let kind: typeof ${name};`,
+      `const x = run() as ${name};`,
+      `export type { ${name} };`,
+    ]) {
+      for (const file of ['src/x.ts', 'src/x.mts', 'src/x.cts']) assert.deepEqual(await said(`${taken}${code}`, file), advise, `${file}: ${from}: ${code}`);
+    }
+    // Never used, used as a value too, or given on: as before.
+    for (const code of [
+      '',
+      `let x: ${name};\nrun(${name});`,
+      `let x: ${name};\nexport { ${name} };`,
+      `let x: ${name};\nexport default ${name};`,
+    ]) {
+      assert.deepEqual(await said(`${taken}${code}`), block, `${from}: ${code}`);
+    }
+    assert.deepEqual(await said(`export { ${name} } from '${module}';`), block, from);
+    // JavaScript has no types.
+    assert.deepEqual(await said(taken, 'src/x.js'), block, from);
+
+    // A value use that a later edit adds is a new break.
+    const before = `${taken}let x: ${name};\n`;
+    assert.deepEqual(await said(before, 'src/x.ts', before), advise, from);
+    assert.deepEqual(await said(`${before}run(${name});`, 'src/x.ts', before), block, from);
+  }
+
+  // A module that is imported whole for its types alone.
+  for (const code of [
+    "import * as gears from 'node:gears';\nlet x: gears.Hook;",
+    "import gears from 'node:gears';\nexport function f(x: gears.Hook) { return x; }",
+    "import gears = require('node:gears');\nlet x: gears.Hook;",
+  ]) {
+    assert.deepEqual(await said(code), { breaks: [], advice: ['experimental-api node:gears'] }, code);
+  }
+  assert.deepEqual(await said("import * as gears from 'node:gears';\nlet x: gears.Hook;\nrun(gears);"), { breaks: ['experimental-api node:gears'], advice: [] });
+});
+
+test('a whole import passes where only stable members are used', async () => {
+  const gears = 'experimental-api node:gears';
+  const apis = {
+    'node:gears': api({ stability: '1' }),
+    'node:gears#Wheel': api(),
+    'node:gears#Cog': api(),
+    'node:gears#turn': api({ stability: '1', stability_from: 'page' }),
+    // A module with no stable member.
+    'node:sqlite': api({ stability: '1' }),
+    'node:sqlite#open': api({ stability: '1', stability_from: 'page' }),
+  };
+  const found = async (code: string, file = 'src/x.ts', facts = apis) => {
+    const { breaks, advice } = await judged(facts, [added(`${code}\n`, file)]);
+    const rules = (list: readonly Finding[]) => list.map(({ rule, key }) => `${rule.id.replace('atlas/', '')} ${key}`);
+    return { breaks: rules(breaks), advice: rules(advice) };
+  };
+  const block = { breaks: [gears], advice: [] };
+  const loads = [
+    ["import * as g from 'node:gears';", 'src/x.ts'],
+    ["import g from 'node:gears';", 'src/x.ts'],
+    ["const g = require('node:gears');", 'src/x.js'],
+    ["const g = await import('node:gears');", 'src/x.mjs'],
+    ["import g = require('node:gears');", 'src/x.ts'],
+  ] as const;
+
+  for (const [load, file] of loads) {
+    for (const code of [
+      'new g.Wheel();',
+      "g.Wheel.from(); g['Cog'](); g?.Wheel;",
+      'const { Wheel } = g;\nnew Wheel();',
+      'const { Wheel: Round, Cog = null } = g;',
+      'let Wheel;\n({ Wheel } = g);',
+      'export class Fast extends g.Wheel {}',
+    ]) {
+      assert.deepEqual(await found(`${load}\n${code}`, file), NOTHING, `${load} ${code}`);
+    }
+    // A member that is not stable beside the stable one.
+    for (const code of ['new g.Wheel(); g.turn();', 'new g.Wheel(); g.odd;', 'const { Wheel, turn } = g;', 'const { Wheel } = g;\ng.turn();']) {
+      assert.deepEqual(await found(`${load}\n${code}`, file), block, `${load} ${code}`);
+    }
+    // Handed on, so that what is used of it is not in sight, or not used at all.
+    for (const code of [
+      '',
+      'run(g);',
+      'new g.Wheel(); run(g);',
+      'new g.Wheel(); g[name];',
+      'new g.Wheel(); export { g };',
+      'new g.Wheel(); export default g;',
+      'const all = { ...g }; new g.Wheel();',
+      'const all = { g }; new g.Wheel();',
+      'const { Wheel, ...rest } = g;',
+      'const { Wheel, [name]: other } = g;',
+      'const [first] = g; new g.Wheel();',
+      'const h = g; new g.Wheel();',
+      "new g.Wheel(); if ('turn' in g) run();",
+      'for (const k in g) run(k); new g.Wheel();',
+    ]) {
+      assert.deepEqual(await found(`${load}\n${code}`, file), block, `${load} ${code}`);
+    }
+  }
+
+  // Without a name for the module, and what was a member of it from the start.
+  for (const code of ["export * from 'node:gears';", "import 'node:gears';", "run(require('node:gears'));"]) {
+    assert.deepEqual(await found(code), block, code);
+  }
+  for (const code of ["const { Wheel } = require('node:gears');\nnew Wheel();", "new (require('node:gears').Wheel)();"]) {
+    assert.deepEqual(await found(code, 'src/x.js'), NOTHING, code);
+  }
+
+  // A member in a type loads nothing; beside no value it says what the types take.
+  for (const code of [
+    "import * as g from 'node:gears';\nlet x: g.Wheel;",
+    "import * as g from 'node:gears';\nlet x: typeof g.Wheel;",
+    "import * as g from 'node:gears';\nlet x: g.Options = new g.Wheel();",
+  ]) {
+    assert.deepEqual(await found(code), NOTHING, code);
+  }
+  assert.deepEqual(await found("import * as g from 'node:gears';\nlet x: g.Options;"), { breaks: [], advice: [gears] });
+
+  // Two names of the module, one seen and one handed on.
+  assert.deepEqual(await found("import * as g from 'node:gears';\nimport h from 'node:gears';\nnew g.Wheel();\nrun(h);"), block);
+  // A shadowed name is another thing.
+  assert.deepEqual(await found("import * as g from 'node:gears';\nnew g.Wheel();\nexport function f(g) { g.turn(); run(g); }"), NOTHING);
+
+  // A module with no stable member is as before in every form.
+  for (const code of ["import * as s from 'node:sqlite';\ns.open();", "import * as s from 'node:sqlite';\nrun(s);", "import s from 'node:sqlite';"]) {
+    assert.deepEqual(await found(code), { breaks: ['experimental-api node:sqlite'], advice: [] }, code);
+  }
+  // A module that the range does not have at all is missing still, and the finding on its module comes with its member's.
+  const late = { ...apis, 'node:gears': api({ stability: '1', added: NEW }), 'node:gears#Wheel': api({ added: NEW }) };
+  assert.deepEqual(await found("import * as g from 'node:gears';\nnew g.Wheel();", 'src/x.ts', late), {
+    breaks: ['api-availability node:gears', 'api-availability node:gears#Wheel', gears],
+    advice: [],
+  });
+});

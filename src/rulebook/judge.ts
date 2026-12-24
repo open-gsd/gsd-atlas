@@ -208,8 +208,8 @@ function inFile(family: Family, uses: readonly ApiUse[], path: string, facts: Fa
     for (const found of decided.also === undefined ? [decided] : [decided, decided.also]) {
       const known = byKey.get(found.key) ?? { finding: findingOf(family, found, path), blocking: 0, ...(found.shared === true ? { shared: true } : {}) };
       takenThrough(known, use);
-      // A use in text that did not parse can only advise.
-      if (found.found === 'break' && !use.in_error && !repeated) {
+      // A use in text that did not parse can only advise, and so can an import that only types use (D-57).
+      if (found.found === 'break' && !use.in_error && use.type_only !== true && !repeated) {
         if (known.blocking === 0) known.finding = findingOf(family, found, path);
         known.blocking += 1;
         if (read !== undefined) counted.add(read);

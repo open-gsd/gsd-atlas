@@ -273,6 +273,13 @@ function onModule(use: ApiUse, facts: FactsPort, context: Context): Found | 'pas
   return wayElsewhere(api, facts, context) === null ? experimentalOf(missing.found, module, loaded, facts, context) : 'pass';
 }
 
+/** Whether all that a file takes of a whole import is stable, so that the level of its module is not what it uses (D-58). */
+const takesStable = ({ members }: ApiUse, facts: FactsPort): boolean =>
+  members?.every((key) => {
+    const api = facts.api(key);
+    return api !== null && levelOf(api) === STABLE;
+  }) === true;
+
 const experimental: Family = {
   id: 'atlas/experimental-api',
   platforms: ['node'],
@@ -280,7 +287,7 @@ const experimental: Family = {
 
   decide(use, facts, context): Decision {
     const api = facts.api(use.key);
-    const own = api !== null && levelOf(api) === EXPERIMENTAL ? experimentalOf('break', use.key, api, facts, context) : null;
+    const own = api !== null && levelOf(api) === EXPERIMENTAL && !takesStable(use, facts) ? experimentalOf('break', use.key, api, facts, context) : null;
     const module = onModule(use, facts, context);
     if (own === null) return module;
     // A level of the module's page is the module's finding already.
