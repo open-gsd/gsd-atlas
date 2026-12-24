@@ -8,8 +8,11 @@
  *
  * The rule cases (D-40, D-50, D-51; plan 05-42) add the other ways a change reaches Atlas: a Codex patch, `ask check`,
  * a real commit through the installed hook and a check against a base. The four that tell about an edit judge the same
- * added use in sessions of their own; the three that check a diff give the same whole result. The Node API data, the
- * rules, the ESLint stand-in and every source line are invented.
+ * added use in sessions of their own; the three that check a diff give the same whole result.
+ *
+ * `KINDS` holds one break of each kind (plan 05-57). Every kind goes through those seven ways, and through what follows a
+ * shell command: the look after it, Stop and the hand-over to a person. The Node API data, the rules, the ESLint stand-in
+ * and every source line are invented.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,7 +24,7 @@ import { z } from 'zod';
 import { FLAGS, COMMANDS } from '../src/cli/tool-commands.ts';
 import { askRequestSchema, eventId, tellEventSchema } from '../src/guide/index.ts';
 import type { TellEvent, Verdict } from '../src/guide/index.ts';
-import { toCodexEvent, toPreToolUseResponse, toTellEvent } from '../src/hook-adapters/index.ts';
+import { claudeHookOutputSchema, claudeStopOutputSchema, toCodexEvent, toPreToolUseResponse, toTellEvent } from '../src/hook-adapters/index.ts';
 import { USER_CONFIG_SCHEMA } from '../src/host/config.ts';
 import type { CheckResult } from '../src/host/check.ts';
 import type { Envelope } from './test-helpers/mcp-client.ts';
@@ -184,6 +187,19 @@ interface Change {
 }
 
 const added = (name: string, after: string): Change => ({ name, file: `src/${name}.js`, before: null, after });
+
+/** For each kind of break that a way in could lose: its rule, the key it names and a new file that has it. */
+const KINDS: readonly (readonly [rule: string, key: string, change: Change])[] = [
+  ['atlas/experimental-api', 'node:widgets#frobnicate', added('experimental', "import { frobnicate } from 'node:widgets';\nfrobnicate();\n")],
+  ['atlas/experimental-api', 'global#import.meta.dial', added('meta', "import 'node:fs';\nexport const turned = import.meta.dial;\n")],
+  ['atlas/api-availability', 'node:widgets#newer', added('above-floor', "import { newer } from 'node:widgets';\nnewer();\n")],
+  ['atlas/api-availability', 'node:widgets#unwind', added('removed', "import { unwind } from 'node:widgets';\nunwind();\n")],
+  ['atlas/deprecated-api', 'node:widgets#spinOld', added('deprecated', "import { spinOld } from 'node:widgets';\nspinOld();\n")],
+  ['atlas/deprecated-api', 'node:widgets#Spool.new', added('constructor', "import { Spool } from 'node:widgets';\nexport const spool = new Spool();\n")],
+  ['atlas/deprecated-api', 'node:widgets#spinOld', added('below', "import * as widgets from 'node:widgets';\nwidgets.spinOld.fast();\n")],
+  ['repo/logger', 'invented-logger', added('banned', "import log from 'invented-logger';\nlog();\n")],
+  ['shared/clock', 'invented-clock', added('shared', "import now from 'invented-clock';\nnow();\n")],
+];
 
 let calls = 0;
 const nextCall = (): string => `toolu_demo_parity_${String((calls += 1))}`;
@@ -357,17 +373,12 @@ describe('one change, one verdict on every surface', () => {
   });
 
   it('one added use gets one verdict on every surface', async () => {
-    const cases: readonly (readonly [string, Change])[] = [
-      ['atlas/experimental-api', added('experimental', "import { frobnicate } from 'node:widgets';\nfrobnicate();\n")],
-      ['atlas/api-availability', added('above-floor', "import { newer } from 'node:widgets';\nnewer();\n")],
-      ['atlas/deprecated-api', added('deprecated', "import { spinOld } from 'node:widgets';\nspinOld();\n")],
-      ['repo/logger', added('banned', "import log from 'invented-logger';\nlog();\n")],
-      ['shared/clock', added('shared', "import now from 'invented-clock';\nnow();\n")],
-    ];
-    for (const [rule, change] of cases) {
+    for (const [rule, key, change] of KINDS) {
       const edits = await editVerdicts(world, change);
       const expected = breaksOf(edits.claude);
-      assert.deepEqual(expected.map((each) => [each.rule, each.file]), [[rule, change.file]], change.name);
+      assert.deepEqual(expected.map((each) => [each.rule, each.file, each.key]), [[rule, change.file, key]], change.name);
+      // What Node no longer describes has its way from the line below the range, or from Node's list of deprecations.
+      if (change.name === 'removed' || change.name === 'constructor') assert.match(expected[0]?.approved_way.text ?? '', /spinNew/, change.name);
       for (const surface of EDIT_SURFACES) {
         assert.equal(edits[surface].kind, 'redirect', `${change.name}: ${surface}`);
         assert.deepEqual(breaksOf(edits[surface]), expected, `${change.name}: ${surface} and the Claude Code hook differ`);
@@ -382,6 +393,87 @@ describe('one change, one verdict on every surface', () => {
       assert.equal(diffs.git.exit, 1, diffs.git.output);
       assert.ok(diffs.git.output.includes(rule), diffs.git.output);
       assert.ok(diffs.git.output.includes(expected[0]?.approved_way.text ?? 'no approved way'), diffs.git.output);
+    }
+  });
+
+  it('a break of every kind that a shell command writes is told, holds Stop and goes to a person when it comes back', async () => {
+    // Without TypeScript in the repository only Node's own data says what is deprecated (plan 05-53).
+    assert.ok(!fs.existsSync(path.join(world.repo.dir, 'node_modules', 'typescript')), 'the repository has no TypeScript');
+
+    const payload = (fixture: string, session: string): Record<string, unknown> => {
+      const text = fs.readFileSync(path.join(HOOK_FIXTURES, fixture), 'utf8').replaceAll('/work/demo', world.repo.dir);
+      return { ...(JSON.parse(text) as Record<string, unknown>), session_id: session };
+    };
+    /** A shell command that leaves `change`: its two hook events around the write. Returns what the agent is told after it. */
+    const commanded = async (change: Change, session: string): Promise<{ readonly text: string; readonly verdict: Verdict }> => {
+      const { tool_response: response, ...call } = { ...payload('post-tool-use-bash.json', session), tool_use_id: nextCall() } as Record<string, unknown>;
+      assert.equal(await world.hook('pre-tool-use', { ...call, hook_event_name: 'PreToolUse' }), '', 'a command is never refused');
+      world.repo.write(change.file, change.after);
+      const body = { ...call, tool_response: response };
+      const reply = await world.hook('post-tool-use', body);
+      const event = toTellEvent('PostToolUse', body);
+      assert.ok(event !== undefined);
+      const verdict = world.kept(event);
+      assert.ok(verdict !== undefined, `${change.name}: the command was looked at`);
+      assert.notEqual(reply, '', `${change.name}: the agent is told`);
+      return { text: String(claudeHookOutputSchema.parse(JSON.parse(reply)).hookSpecificOutput.additionalContext), verdict };
+    };
+    const atStop = async (session: string): Promise<{ readonly decision?: string; readonly reason?: string; readonly systemMessage?: string }> => {
+      const reply = await world.hook('stop', payload('stop.json', session));
+      return reply === '' ? {} : claudeStopOutputSchema.parse(JSON.parse(reply));
+    };
+    const said = (verdict: Verdict) => breaksOf(verdict).map(({ rule, approved_way, key, file }) => ({ rule, approved_way, key, file }));
+
+    const kinds = KINDS.map(([rule, , change]) => ({
+      rule,
+      session: `session-${change.name}-stubborn`,
+      refused: { ...change, file: `src/${change.name}-refused.js` },
+      written: { ...change, file: `src/${change.name}-written.js` },
+      expected: [] as ReturnType<typeof said>,
+    }));
+    try {
+      // Every kind is written before any session stops, so that each has the breaks of the others beside its own.
+      for (const kind of kinds) {
+        const { rule, session, refused, written } = kind;
+        const before = writeCall(world, refused, session);
+        await world.hook('pre-tool-use', before);
+        const event = toTellEvent('PreToolUse', before);
+        assert.ok(event !== undefined);
+        const edit = world.kept(event);
+        assert.ok(edit !== undefined, `${written.name}: the edit was decided`);
+        assert.equal(edit.kind, 'redirect', `${written.name}: the edit is refused`);
+        assert.ok(uncheckedOf(edit, 'atlas/deprecated-api').includes('typescript_facts_missing'), written.name);
+        // The same text, in another file: a first attempt for that file.
+        kind.expected = said(edit).map((each) => ({ ...each, file: written.file }));
+
+        const after = await commanded(written, session);
+        assert.equal(after.verdict.kind, 'redirect', `${written.name}: after the command`);
+        assert.deepEqual(said(after.verdict), kind.expected, `${written.name}: after the command and the edit hook differ`);
+        for (const words of [rule, kind.expected[0]?.approved_way.text ?? 'no approved way', 'This change is already in the file.']) {
+          assert.ok(after.text.includes(words), `${written.name}: ${after.text}`);
+        }
+      }
+
+      for (const { rule, session, written, expected } of kinds) {
+        const held = await atStop(session);
+        assert.equal(held.decision, 'block', `${written.name}: Stop holds`);
+        for (const words of [rule, written.file, expected[0]?.approved_way.text ?? 'no approved way']) {
+          assert.ok(held.reason?.includes(words), `${written.name}: ${String(held.reason)}`);
+        }
+
+        // Mended, the session can stop, whatever the other sessions have left in the tree.
+        world.repo.remove(written.file);
+        assert.equal((await atStop(session)).decision, undefined, `${written.name}: Stop lets go`);
+
+        const again = await commanded(written, session);
+        assert.equal(again.verdict.kind, 'escalate', `${written.name}: written again`);
+        assert.deepEqual(said(again.verdict), expected, `${written.name}: the hand-over and the edit hook differ`);
+        assert.match(again.text, /Report to the person or the planner/, written.name);
+        world.repo.remove(written.file);
+      }
+    } finally {
+      // A file left in the tree would make the later cases fail for a reason that is not theirs.
+      for (const { written } of kinds) world.repo.remove(written.file);
     }
   });
 
