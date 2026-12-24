@@ -130,7 +130,7 @@ Accepted by `rate`, `allow`, `diagnostics` and `bug`. The rating names and value
 | --- | --- | --- | --- |
 | `--staged` | none | `check` | Judge what is staged against `HEAD`. Not with `--base`. |
 | `--base` | commit | `check` | Judge what `HEAD` adds to its merge base with this commit. Not with `--staged`. |
-| `--rules-dir` | directory | `check` | For this run, use this folder as the shared rules folder, in place of `rules.sharedDir` of the user configuration. A relative value resolves against the process working directory. Nothing is fetched. |
+| `--rules-dir` | directory | `check` | For this run, use this folder as the shared rules folder, in place of `rules.sharedDir` of the user configuration. A relative value resolves against the process working directory. A value that is not a folder that can be read is a usage error (exit 1) before any request, with `--commit-hook` too. Nothing is fetched. |
 | `--commit-hook` | none | `check` | The exit codes of a git commit hook (see [the exit codes of `check`](#exit-codes-of-check)). Needs `--staged`. |
 | `--older` | none | `check` | List the breaks that were in the changed files before the change, not only their number. |
 
@@ -772,7 +772,7 @@ The report on stdout has these parts, in this order. A part with nothing to say 
 7. Files that were not read, each with why, and sources that failed.
 8. One summary line: the number of rules checked and not checked and what was found, or that no file changed, that no Atlas rule applies to the files of the change, or that nothing was checked.
 
-- Paths, keys, rule texts and reasons come from the repository. Control and hidden characters in them are escaped as `\u` and four digits, none of them starts a line of the report, and marks that a CI system reads inside a line, such as `##[`, are escaped too.
+- Paths, keys, rule texts and reasons come from the repository. Control and hidden characters in them are escaped as `\u` and four digits, none of them starts a line of the report, and marks that a CI system reads inside a line, such as `##[`, are escaped too. With `--json` the second `#` of such a mark is written as `\u0023`, so the value that a JSON reader gets is unchanged.
 - With `--json`, stdout holds the envelope `gsd-atlas.check/1`, whose `data` holds `outcome` (`checked`, `nothing_checked` or `no_rule_applies`), `verdict` (the [verdict](mcp.md) of the change), `older`, `checked`, `unchecked`, `enforcing`, `compared`, `approvals`, `failures`, when files were not read, `not_read`, and, when a change to the profile waits for a person, `profile_pending`. The exit code is the same as without `--json`.
 
 #### Exit codes of `check`

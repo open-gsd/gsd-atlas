@@ -9,7 +9,7 @@
  * nor a known module id; 2 any other failure; 3 the writer lease is held by another process or the host is busy;
  * 4 and 5 are `check`'s, a rule break and nothing checked.
  */
-import { createReadStream } from 'node:fs';
+import { createReadStream, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -284,6 +284,15 @@ async function rules(io: CliIo, command: Command, rest: readonly string[], value
   }
 }
 
+function isReadableFolder(folder: string): boolean {
+  try {
+    readdirSync(folder);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** `gsd-atlas check`: the flags that exclude each other are refused here, before anything is sent. */
 async function check(io: CliIo, rest: readonly string[], values: FlagValues): Promise<number> {
   if (rest.length > 0) return usageError(io, 'check takes no arguments, only flags');
@@ -294,6 +303,10 @@ async function check(io: CliIo, rest: readonly string[], values: FlagValues): Pr
   if (from === '') return usageError(io, '--base needs a commit');
   if (rulesDir === '') return usageError(io, '--rules-dir needs a folder');
   const workdir = io.cwd ?? path.resolve('.');
+  // Sent on, a folder that is not there would only leave its rules unchecked, and the check could still pass.
+  if (typeof rulesDir === 'string' && !isReadableFolder(path.resolve(workdir, rulesDir))) {
+    return usageError(io, '--rules-dir is not a folder that can be read');
+  }
   return runCheckCommand(io, {
     repo: typeof values.repo === 'string' ? path.resolve(workdir, values.repo) : undefined,
     cwd: typeof values.cwd === 'string' ? path.resolve(workdir, values.cwd) : undefined,
