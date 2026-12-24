@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import type { SdkSymbolRow } from '../../fact-store/index.ts';
 import { added, event, klass, method, nodeDocument, page, property, section } from './__fixtures__/widgets.ts';
 import type { Entry } from './__fixtures__/widgets.ts';
+import { originalOf } from './owners.ts';
 import { parseNodeApi } from './parse.ts';
 import { builtinSince, REPLACEMENT_ALIASES, replacementIn } from './replacement.ts';
 
@@ -858,8 +859,89 @@ test('the deprecations page gives rows to the names that no other page has', () 
   for (const key of ['node:buffer#SlowBuffer', 'node:module#gleam']) assert.equal(rowAt(real, key).kind, 'removed', key);
   assert.deepEqual(
     [...real.keys()].filter((key) => key.endsWith('gleam')),
-    ['node:module#gleam'],
+    ['node:module#Module.gleam', 'node:module#gleam'],
   );
+});
+
+test('import.meta and the module object of a file have rows that code can reach', () => {
+  // The two objects are of the language and of a file's scope; every member is invented.
+  const meta = property('`meta` {Object}', {
+    name: 'meta',
+    properties: [property('`spin` {number}', { name: 'spin', stability: 1 })],
+    methods: [method('`import.meta.turn(name)`')],
+  });
+  const esm = page('esm', { stability: 2, properties: [meta] });
+  const rows = rowsOf({ modules: [esm] });
+  assert.deepEqual([...rows.keys()], ['global#import.meta', 'global#import.meta.spin', 'global#import.meta.turn']);
+  assert.deepEqual(levelOf(rows, 'global#import.meta.spin'), ['1', 'own']);
+  assert.deepEqual(
+    [...rows.values()].map((row) => row.kind),
+    ['property', 'property', 'method'],
+  );
+
+  const parts = {
+    properties: [property('`module.parent` {Object}', { name: 'parent', stability: 0 }), typed('Type: {string}', 'filename'), typed('Type: {string}', 'gleam')],
+  };
+  /** A newer line has a section about the object, an older one a variable of the module scope. */
+  const newer = section('The `module` object', parts);
+  const older = section('The module scope', { vars: [{ type: 'var', name: 'module', textRaw: 'The `module` object', ...parts }] });
+  for (const form of [newer, older]) {
+    const scope = rowsOf({ modules: [page('modules', { modules: [form] })] });
+    assert.deepEqual(
+      [...scope.keys()].filter((key) => key.startsWith('global#')),
+      ['global#module', 'global#module.filename', 'global#module.parent'],
+      String(form.textRaw),
+    );
+    assert.deepEqual(levelOf(scope, 'global#module.parent'), ['0', 'own']);
+    // The object itself has no level: it is a row so that a member of it can be read.
+    assert.deepEqual(levelOf(scope, 'global#module'), [null, null]);
+    assert.ok(![...scope.keys()].some((key) => key.startsWith('global#') && key.endsWith('gleam')));
+  }
+});
+
+test('a module that is its own export has its members under that export', () => {
+  // The modules and their exports of themselves are Node's own names; every member is invented.
+  const events = page('events', {
+    stability: 2,
+    methods: [method('`events.addSpinListener()`', added('v20.5.0'))],
+    classes: [
+      klass('Class: `EventEmitter`', {
+        classMethods: [method('Static method: `EventEmitter.polish()`', added('v22.0.0'))],
+        methods: [method('`emitter.turn()`')],
+      }),
+    ],
+  });
+  const rows = rowsOf({
+    modules: [
+      events,
+      page('events_more'),
+      page('module', { methods: [method('`module.polish()`')], classes: [klass('Class: `module.Module`')] }),
+      page('stream', { methods: [method('`stream.polish()`'), method('`stream.wax()`')] }),
+      page('test', { methods: [method('`polish()`'), method('`test([name])`'), method('`it([name])`')] }),
+    ],
+  });
+  const under = 'node:events#EventEmitter.addSpinListener';
+  assert.deepEqual(factsOf(rowAt(rows, under)), factsOf(rowAt(rows, 'node:events#addSpinListener')));
+  assert.equal(originalOf(under), 'node:events#addSpinListener');
+  // The export itself, what the document has under it and an instance member are not copied.
+  assert.deepEqual(
+    [...rows.keys()].filter((key) => key.startsWith('node:events#EventEmitter')),
+    ['node:events#EventEmitter', 'node:events#EventEmitter#turn', under, 'node:events#EventEmitter.polish'],
+  );
+  assert.deepEqual(rowAt(rows, 'node:events#EventEmitter.polish').added, ['22.0.0']);
+  for (const [copy, original] of [
+    ['node:module#Module.polish', 'node:module#polish'],
+    ['node:stream#Stream.polish', 'node:stream#polish'],
+    ['node:stream#Stream.wax', 'node:stream#wax'],
+    ['node:test#test.polish', 'node:test#polish'],
+    ['node:test#it.polish', 'node:test#polish'],
+  ] as const) {
+    assert.deepEqual(factsOf(rowAt(rows, copy)), factsOf(rowAt(rows, original)), copy);
+    assert.equal(originalOf(copy), original, copy);
+  }
+  for (const key of ['node:module#Module.Module', 'node:test#test.test', 'node:test#test.it', 'node:test#it.test', 'node:test#it.test.polish']) {
+    assert.equal(rows.get(key), undefined, key);
+  }
 });
 
 /** A newer line heads a property with its type, or with a word for its argument, and names it in `name`. */
