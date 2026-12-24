@@ -393,6 +393,13 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }
     for (const value of listOf(container, 'classes')) classEntry(value, context);
     for (const list of ['methods', 'properties', 'events'] as const) for (const value of listOf(container, list)) member(value, list, context);
+    // Older lines list the loader among the variables of the module scope. The other variables are not read.
+    if (context.stem === 'modules') {
+      for (const value of listOf(container, 'vars')) {
+        const entry = entryOf(value);
+        if (entry !== undefined && dottedName(entry)?.join('.') === 'require') member(value, 'methods', context);
+      }
+    }
     if (context.inClass === undefined) return;
     for (const value of listOf(container, 'classMethods')) member(value, 'classMethods', context);
     // A constructor is the class, which has its row.
