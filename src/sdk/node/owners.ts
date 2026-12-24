@@ -55,6 +55,18 @@ const EXPORTED_OBJECTS: ReadonlyMap<string, ReadonlyMap<string, { readonly speci
   ['v8', new Map([['promiseHooks', { specifier: 'v8', path: 'promiseHooks' }]])],
 ]);
 
+/**
+ * Objects a module exports that are modules of their own, as the start of their members' keys and of the same keys in the
+ * part's module. Both spellings name one API, and its one key is the second.
+ */
+const PARTS: ReadonlyMap<string, string> = new Map([['node:util#types.', 'node:util/types#']]);
+
+/** `key` as the part's own module spells it, when it is a member of such a part. */
+export function partKey(key: string): string {
+  for (const [start, part] of PARTS) if (key.startsWith(start)) return `${part}${key.slice(start.length)}`;
+  return key;
+}
+
 const MODULE_NAME = /^[A-Za-z][A-Za-z0-9_]*(?:\/[A-Za-z0-9_]+)*$/;
 
 export type Page =
@@ -78,6 +90,8 @@ export function ownerOf(receiver: string, page: string): Owner {
     if ('global' in about) return { global: true };
     return 'specifier' in about ? { specifier: about.specifier } : { instance: true };
   }
+  // The loader's members are members of the global `require`.
+  if (receiver === 'require' && page === 'modules') return { global: true };
   const anywhere = ANY_PAGE.get(receiver);
   if (anywhere !== undefined) return { specifier: anywhere };
   const exported = EXPORTED_OBJECTS.get(page)?.get(receiver);

@@ -96,6 +96,43 @@ const THREE_LINES = [
 const WIDE = { engines: '>=22.0.0', lines: THREE_LINES };
 const NS = "import * as widgets from 'node:widgets';\n";
 
+/**
+ * A function of a part of a module, below the property that exports the part. The name is real, since the gap was found
+ * with it, and Atlas states the version numbers: line 22 has it from 22.16.0, line 23 not at all, line 24 from 24.0.0.
+ */
+const PARTS = [
+  { version: '22.99.0', added: ['v22.16.0'] },
+  { version: '23.99.0', added: undefined },
+  { version: '24.99.0', added: ['v24.0.0'] },
+].map(({ version, added }) => ({
+  version,
+  document: {
+    type: 'module',
+    source: 'doc/api/util.md',
+    modules: [
+      {
+        type: 'module',
+        name: 'util',
+        textRaw: 'Util',
+        properties: [
+          {
+            type: 'property',
+            name: 'types',
+            textRaw: '`util.types`',
+            methods: added === undefined ? [] : [{ textRaw: '`util.types.isFloat16Array()`', meta: { added } }],
+          },
+        ],
+      },
+    ],
+  },
+}));
+/** The three ways code reaches that function: by the object, by the module and by the part's own module. */
+const PART_WRITES = [
+  "import { types } from 'node:util';\ntypes.isFloat16Array(1);\n",
+  "import util from 'node:util';\nutil.types.isFloat16Array(1);\n",
+  "import { isFloat16Array } from 'node:util/types';\nisFloat16Array(1);\n",
+];
+
 const PLAIN = "export const farewell = 'bye';\n";
 const WITH_IMPORT = "import { frobnicate } from 'node:widgets';\nexport const farewell = frobnicate();\n";
 const ANY_WAY = 'Use a stable API, or ask a person to allow this one by name.';
@@ -744,6 +781,32 @@ test('an API above the floor names the versions that lack it', async (t) => {
   const reason = output.permissionDecisionReason ?? '';
   for (const part of ['atlas/api-availability', 'node:widgets#rotate', '>=22.0.0 <22.12.0, >=23.0.0 <23.4.0']) {
     assert.ok(reason.includes(part), `${part} is in: ${reason}`);
+  }
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test("a function of a module's part is denied through both of its names", async (t) => {
+  const made = await world(t, { engines: '>=22.0.0', lines: PARTS });
+  // One file each: a third denial of one rule in one file escalates.
+  for (const [index, code] of PART_WRITES.entries()) {
+    const output = await write(made, code, `src/part-${String(index)}.ts`);
+    assert.equal(output.permissionDecision, 'deny', code);
+    const reason = output.permissionDecisionReason ?? '';
+    for (const part of ['atlas/api-availability', 'node:util/types#isFloat16Array', '>=22.0.0 <22.16.0, 23.x']) {
+      assert.ok(reason.includes(part), `${part} is in: ${reason}`);
+    }
+  }
+  const guarded = "import util from 'node:util';\nif (typeof util.types.isFloat16Array === 'function') util.types.isFloat16Array(1);\n";
+  assert.equal((await write(made, guarded, 'src/guarded.ts')).permissionDecision, undefined);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test("a function of a module's part passes on a range that has it everywhere", async (t) => {
+  const made = await world(t, { engines: '>=24.0.0', lines: PARTS });
+  for (const [index, code] of PART_WRITES.entries()) {
+    const output = await write(made, code, `src/part-${String(index)}.ts`);
+    assert.equal(output.permissionDecision, undefined, code);
+    assert.ok(!JSON.stringify(output).includes('isFloat16Array'), JSON.stringify(output));
   }
   assert.deepEqual(made.recorder.starts, []);
 });

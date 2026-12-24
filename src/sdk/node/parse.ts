@@ -5,12 +5,13 @@
  * is evaluated.
  *
  * Keys are `node:<module>`, `node:<module>#<Member.path>`, `global#<name>` and `node:process#<name>`. A member no import
- * can reach (an instance member or an event) has a second `#`, which no import produces.
+ * can reach (an instance member or an event) has a second `#`, which no import produces. What an entry holds below a
+ * property or a method has a key below that member's, when code can write it after the member's name.
  */
 import { createHash } from 'node:crypto';
 
 import type { SdkRecord, SdkSymbolRow } from '../../fact-store/index.ts';
-import { ownerOf, pageOf } from './owners.ts';
+import { ownerOf, pageOf, partKey } from './owners.ts';
 import { replacementIn } from './replacement.ts';
 import { stabilityMajor } from './stability.ts';
 
@@ -159,7 +160,18 @@ interface Context {
   readonly inClass?: { readonly name: string; readonly key: string; readonly stability: string | null };
   /** The object a section of the global page is named after: its bare members are members of that object. */
   readonly object?: string;
+  /** The property or method whose entry this one stands below. */
+  readonly holder?: Holder;
   readonly depth: number;
+}
+
+interface Holder {
+  /** The last name its heading writes, and all of them. */
+  readonly name: string;
+  readonly written: string;
+  readonly key: string;
+  /** It is a method. */
+  readonly called: boolean;
 }
 
 const pageKeyOf = (stem: string): string => {
@@ -204,7 +216,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }),
   );
 
-  function add(key: string, kind: string, entry: Entry, context: Pick<Context, 'pageStability' | 'inClass'>): void {
+  /** `named` is false for a bare heading below a member: that name alone does not stand for its API in a note. */
+  function add(key: string, kind: string, entry: Entry, context: Pick<Context, 'pageStability' | 'inClass'>, named = true): void {
     const mine = stabilityOf(entry);
     const ofClass = context.inClass?.stability ?? null;
     // The entry's own level, else its class's, else its page's.
@@ -232,7 +245,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
     if (known === undefined) rows.set(key, [row]);
     else known.push(row);
 
-    const name = isImportable(key) ? dottedName(entry)?.join('.') : undefined;
+    const name = named && isImportable(key) ? dottedName(entry)?.join('.') : undefined;
     if (name !== undefined) written.set(name, (written.get(name) ?? new Set()).add(key));
   }
 
@@ -245,9 +258,11 @@ function walk(document: Entry, sourceUrl: string): Walked {
   function ownedKey(parts: readonly string[], context: Context, isClass: boolean): { readonly key: string; readonly specifier?: string } {
     const receiver = parts.length > 1 ? (parts[0] as string) : (context.object ?? '');
     const path = parts.length > 1 ? parts.slice(1).join('.') : (parts[0] as string);
-    let owner = ownerOf(receiver, context.stem);
+    // The loader's page heads the loader by its own name, which a heading may also write before a member of it.
+    const loader = context.stem === 'modules' && parts[0] === 'require';
+    let owner = ownerOf(loader ? 'require' : receiver, context.stem);
     if (isClass && 'instance' in owner && modules.has(receiver)) owner = { specifier: receiver };
-    if ('global' in owner) return { key: `global#${path}` };
+    if ('global' in owner) return { key: `global#${loader ? parts.join('.') : path}` };
     if ('instance' in owner) return { key: `${context.pageKey}#${receiver === '' ? context.stem : receiver}#${path}` };
     const inside = owner.path === undefined ? '' : `${owner.path}.`;
     return { key: `node:${owner.specifier}#${inside}${path}`, specifier: owner.specifier };
@@ -257,6 +272,42 @@ function walk(document: Entry, sourceUrl: string): Walked {
     const { key, specifier } = ownedKey(parts, context, isClass);
     if (specifier !== undefined && !derived.has(specifier)) derived.set(specifier, context.pageStability);
     return key;
+  }
+
+  /** The key of an entry below a member, or undefined where code can write nothing that reaches it. */
+  function heldKey(parts: readonly string[], list: MemberList, holder: Holder): string | undefined {
+    // The method's own name again heads an overload of it.
+    if (holder.called && parts.join('.') === holder.written) return holder.key;
+    // An instance method cannot be imported, so what else stands below it is about the values it works with.
+    if (holder.called && !isImportable(holder.key)) return undefined;
+    // A bare method below a method is one of an object it gives back or takes, not of the function.
+    if (parts.length === 1) return holder.called && list === 'methods' ? undefined : `${holder.key}.${parts[0] as string}`;
+    // A dotted heading places its API only when it writes the member's name: `options.detached` names an argument.
+    const at = parts.lastIndexOf(holder.name, parts.length - 2);
+    return at === -1 ? undefined : `${holder.key}.${parts.slice(at + 1).join('.')}`;
+  }
+
+  /** `held` as the part's own module spells it. That module is one that only its members name. */
+  function inPart(held: string, context: Context): string {
+    const key = partKey(held);
+    if (key !== held) {
+      const module = key.slice('node:'.length, key.indexOf('#'));
+      if (!derived.has(module)) derived.set(module, context.pageStability);
+    }
+    return key;
+  }
+
+  /** What stands below a property or a method. Its events are not read. */
+  function below(entry: Entry, holder: Holder, context: Context): void {
+    const inside = { stem: context.stem, pageKey: context.pageKey, pageStability: context.pageStability, depth: context.depth + 1 };
+    // A class below a property is what the property holds.
+    const classes = holder.called ? [] : listOf(entry, 'classes');
+    if (inside.depth > MAX_DEPTH) {
+      if (classes.length + listOf(entry, 'methods').length + listOf(entry, 'properties').length > 0) skipped += 1;
+      return;
+    }
+    for (const value of classes) classEntry(value, inside, holder.key);
+    for (const list of ['methods', 'properties'] as const) for (const value of listOf(entry, list)) member(value, list, { ...inside, holder });
   }
 
   function member(value: unknown, list: MemberList, context: Context): void {
@@ -276,7 +327,16 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }
     let key: string;
     let kind = KINDS[list];
-    if (inClass === undefined) {
+    const { holder } = context;
+    if (holder !== undefined) {
+      const held = heldKey(parts, list, holder);
+      if (held === undefined) {
+        skipped += 1;
+        return;
+      }
+      key = inPart(held, context);
+      if (!isImportable(key)) kind = `instance-${kind}`;
+    } else if (inClass === undefined) {
       key = outside(parts, context);
       if (key.indexOf('#') !== key.lastIndexOf('#')) kind = `instance-${kind}`;
     } else {
@@ -291,17 +351,19 @@ function walk(document: Entry, sourceUrl: string): Walked {
         kind = `instance-${kind}`;
       }
     }
-    add(key, kind, entry, context);
+    add(key, kind, entry, context, holder === undefined || parts.length > 1);
+    below(entry, { name: parts.at(-1) as string, written: parts.join('.'), key, called: list !== 'properties' }, context);
   }
 
-  function classEntry(value: unknown, context: Context): void {
+  /** `heldBy` is the key of the property that the class stands below. */
+  function classEntry(value: unknown, context: Context, heldBy?: string): void {
     const entry = entryOf(value);
     const parts = entry === undefined ? undefined : dottedName(entry);
     if (entry === undefined || parts === undefined) {
       skipped += 1;
       return;
     }
-    const key = outside(parts, context, true);
+    const key = heldBy === undefined ? outside(parts, context, true) : `${heldBy}#${parts.at(-1) as string}`;
     add(key, 'class', entry, { pageStability: context.pageStability });
     const inClass = { name: parts.at(-1) as string, key, stability: stabilityOf(entry) };
     children(entry, { ...context, inClass, depth: context.depth + 1 });
@@ -331,6 +393,13 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }
     for (const value of listOf(container, 'classes')) classEntry(value, context);
     for (const list of ['methods', 'properties', 'events'] as const) for (const value of listOf(container, list)) member(value, list, context);
+    // Older lines list the loader among the variables of the module scope. The other variables are not read.
+    if (context.stem === 'modules') {
+      for (const value of listOf(container, 'vars')) {
+        const entry = entryOf(value);
+        if (entry !== undefined && dottedName(entry)?.join('.') === 'require') member(value, 'methods', context);
+      }
+    }
     if (context.inClass === undefined) return;
     for (const value of listOf(container, 'classMethods')) member(value, 'classMethods', context);
     // A constructor is the class, which has its row.

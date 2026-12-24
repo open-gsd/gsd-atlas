@@ -444,6 +444,16 @@ test('offline, what an earlier parser read stays until a download succeeds', asy
   assert.deepEqual((await build(25, 25)).built, ['node:25.2.0']);
 });
 
+test('a release that parser 1 read is downloaded and read again', async () => {
+  await build();
+  for (const sdk of catalog.sdks('node')) catalog.replaceSdk({ ...sdk, parser: 1 }, []);
+  site.requests.length = 0;
+  assert.deepEqual(await build(), { built: ['node:24.1.0', 'node:25.2.0', 'node:26.0.0'], kept: [], failed: [] });
+  assert.deepEqual(site.urls, [INDEX, urlOf('24.1.0'), urlOf('25.2.0'), urlOf('26.0.0')]);
+  assert.ok(catalog.symbol('node:25.2.0', SPIN) !== undefined);
+  assert.deepEqual((await build()).built, []);
+});
+
 test('a release list that an earlier parser read is asked for again without its validator', async () => {
   await build(24, 24);
   asAnEarlierParserLeftIt('node-releases');

@@ -16,9 +16,9 @@ export function apiKey(specifier: string, members: readonly string[], isNodeModu
   let module = node ? specifier.replace(/^node:/, '') : specifier;
   // The default export is the module itself.
   let rest = members[0] === 'default' ? members.slice(1) : members;
-  // `fs.promises.x` and `node:fs/promises#x` are one key: the second.
-  if (node && rest.length > 1 && rest[0] === 'promises' && isNodeModule(`node:${module}/promises`)) {
-    module = `${module}/promises`;
+  // A part that is a module of its own is that module: `fs.promises.x` and `node:fs/promises#x` are one key, the second.
+  if (node && rest.length > 1 && isNodeModule(`node:${module}/${rest[0] as string}`)) {
+    module = `${module}/${rest[0] as string}`;
     rest = rest.slice(1);
   }
   const base = node ? `node:${module}` : module;
@@ -32,8 +32,9 @@ export function plainKey(key: string): string {
 }
 
 /**
- * The key a use of what `written` names has: `written` is what a person spelt, in a rule or an exception. A lone
- * `promises` of a module that has a `promises` part is that part, since a member of it is read as one of the part.
+ * The key a use of what `written` names has: `written` is what a person spelt, in a rule or an exception. A lone member
+ * that is a module of its own, such as `fs#promises` or `util#types`, is that part, since a member of it is read as one
+ * of the part.
  */
 export function foldKey(written: string): string {
   if (written.startsWith('global#')) {
@@ -44,8 +45,8 @@ export function foldKey(written: string): string {
   const module = moduleOfKey(written);
   if (module === written) return plainKey(written);
   const members = written.slice(module.length + 1).split('.');
-  if (isBuiltin(module) && members.join('.') === 'promises') {
-    const part = `node:${module.replace(/^node:/, '')}/promises`;
+  if (isBuiltin(module) && members.length === 1) {
+    const part = `node:${module.replace(/^node:/, '')}/${members[0] as string}`;
     if (isBuiltin(part)) return part;
   }
   // On its own, `default` names no more than it says: folding it away would name the whole module.

@@ -54,7 +54,7 @@ export const allowCommand = (id: string, key: string): string => `gsd-atlas rule
 export function covers(named: string, key: string): boolean {
   const name = foldKey(named);
   const whole = moduleOfKey(name) === name;
-  // As it is and folded: a module covers its member `promises`, which on its own also names the module's `promises` part.
+  // As it is and folded: a module covers a member of its own, such as `promises`, which alone also names its part.
   return [plainKey(key), foldKey(key)].some((each) => each === name || each.startsWith(`${name}.`) || (whole && each.startsWith(`${name}#`)));
 }
 
@@ -88,15 +88,16 @@ const IMPORTS: ReadonlySet<UseForm> = new Set(['named_import', 'reexport', 'modu
 /** The key of the finding that `use` is for the rule, or null when the rule says nothing of it. */
 function matched({ concept }: ActiveRule, use: ApiUse): string | null {
   const { check } = concept;
+  // A part that is taken through a module is a use of that module too.
   if (check?.kind === 'banned_symbol') {
     const key = plainKey(use.key);
-    return covers(check.symbol, key) ? key : null;
+    return [key, use.loaded].some((each) => each !== undefined && covers(check.symbol, each)) ? key : null;
   }
   if (check?.kind !== 'banned_import' || !IMPORTS.has(use.form)) return null;
-  const module = plainKey(moduleOfKey(use.key));
   const { specifier } = check;
-  const found = specifier.endsWith('/*') ? module.startsWith(`${plainKey(specifier.slice(0, -2))}/`) : module === plainKey(specifier);
-  return found ? module : null;
+  const banned = (module: string): boolean =>
+    specifier.endsWith('/*') ? module.startsWith(`${plainKey(specifier.slice(0, -2))}/`) : module === plainKey(specifier);
+  return [moduleOfKey(use.key), ...(use.loaded === undefined ? [] : [use.loaded])].map(plainKey).find(banned) ?? null;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}/;
