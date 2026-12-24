@@ -90,6 +90,11 @@ export interface RuleSets {
   reviewed(repo: Resolved, exceptions: readonly string[]): void;
   /** A view for one check with another shared folder. It writes nothing to the catalog. */
   withShared(dir: string): Pick<RuleSets, 'forRepository'>;
+  /**
+   * A view for one check of a diff: `committed` is the commit whose versions count as approved, in place of HEAD, and
+   * `sharedDir` the shared folder, in place of the one the person named. It writes nothing to the catalog.
+   */
+  viewOf(options: { readonly committed?: string; readonly sharedDir?: string }): Pick<RuleSets, 'forRepository'>;
   /** The catalog the copy goes into, and the clock these sets go by: writing a rule file needs both too. */
   readonly catalogFile: string;
   now(): number;
@@ -280,6 +285,15 @@ async function committedOf(repo: Resolved, kept: Committed | undefined): Promise
   }
 }
 
+/** The bundle of a commit a check compares with, read anew: HEAD's cache is left as it is. */
+async function committedAt(tree: SourceTree, commit: string): Promise<Committed> {
+  try {
+    return { stamp: undefined, head: commit, bundle: await commitBundle(tree, commit), failed: false };
+  } catch {
+    return { stamp: undefined, head: commit, bundle: EMPTY, failed: true };
+  }
+}
+
 type Versioned = Bundle['rules'][number] | Bundle['exceptions'][number] | Bundle['lowerings'][number];
 
 /** The version in force of each concept of either side, by id, and the files whose change waits. */
@@ -414,12 +428,12 @@ export function createRuleSets(options: RuleSetsOptions): RuleSets {
     };
   };
 
-  const load = async (repo: Resolved, shared: Shared): Promise<Loaded> => {
-    const key = keyOf(repo);
+  const load = async (repo: Resolved, shared: Shared, at?: string): Promise<Loaded> => {
+    const key = at === undefined ? keyOf(repo) : `${keyOf(repo)}\0${at}`;
     const entry = keptFor(key);
     const [current, committed] = await inTurn(key, async () => {
       const folder = await repositoryFolder(repo.worktree, entry.folder, readerFor);
-      const commit = await committedOf(repo, entry.committed);
+      const commit = at === undefined ? await committedOf(repo, entry.committed) : await committedAt(repo.tree, at);
       entry.folder = folder;
       entry.committed = commit;
       return [folder, commit] as const;
@@ -540,6 +554,10 @@ export function createRuleSets(options: RuleSetsOptions): RuleSets {
       for (const id of exceptions) review?.add(id);
     },
     withShared: (dir) => ({ forRepository: async (repo) => (await load(repo, { dir, configIgnored: false })).found }),
+    viewOf: ({ committed, sharedDir }) => ({
+      forRepository: async (repo) =>
+        withCatalog((await load(repo, sharedDir === undefined ? own : { dir: sharedDir, configIgnored: false }, committed)).found),
+    }),
     catalogFile: options.catalog.file,
     sharedDir: options.sharedDir,
     now: () => clock.now(),

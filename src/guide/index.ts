@@ -29,6 +29,7 @@ export { GUIDE_TOOLS, buildGuideRequest } from './tools.ts';
 export type { GuideTool, GuideToolName } from './tools.ts';
 export { eventId } from './event-id.ts';
 export type { EventIdParts } from './event-id.ts';
+export { ADVICE_MAX, VERDICT_MAX_BREAKS, blockVerdict, judgementContext, report, verdictBreak } from './blocks.ts';
 export { createGuide } from './guide.ts';
 export type { AskBackend, Guide, GuideDeps, Judged, JudgedBreak } from './guide.ts';
 export { eventKey, openLedger } from './ledger.ts';
