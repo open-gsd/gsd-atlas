@@ -1280,3 +1280,80 @@ test('correct ways to ask for an API do not block', async () => {
     }
   }
 });
+
+test('an import that only types use is advice', async () => {
+  const note = { stability: null, stability_from: null, undescribed: true } as const;
+  const apis = {
+    'node:widgets#Gadget': api({ added: NEW }),
+    'node:widgets#Raw': api({ stability: '1.1' }),
+    'node:widgets#Old': api({ stability: '0', replacement: 'node:widgets#turn' }),
+    'node:widgets#turn': api(),
+    'node:gears': api({ stability: '1', version: '24.50.0' }),
+    'node:gears#Hook': api(note),
+    'node:gears#Late': api({ ...note, added: NEW }),
+  };
+  // The mark of an installed type package, which Node's data has no entry for.
+  const facts: FactsPort = {
+    ...factsOf(apis),
+    types: { sdks: ['typescript:0.0.0'], deprecated: (key) => (key === 'node:widgets#Marked' ? api({ stability: '0', replacement: 'node:widgets#turn' }) : null) },
+  };
+  const said = async (code: string, file = 'src/x.ts', before: string | null = null) => {
+    const { breaks, advice } = await judged(apis, [{ path: file, before, after: `${code}\n` }], { facts });
+    const rules = (found: readonly Finding[]) => found.map(({ rule, key }) => `${rule.id.replace('atlas/', '')} ${key}`).sort();
+    return { breaks: rules(breaks), advice: rules(advice) };
+  };
+  const found = {
+    'node:widgets Gadget': ['api-availability node:widgets#Gadget'],
+    'node:widgets Raw': ['experimental-api node:widgets#Raw'],
+    'node:widgets Old': ['deprecated-api node:widgets#Old'],
+    'node:widgets Marked': ['deprecated-api node:widgets#Marked'],
+    'node:gears Hook': ['experimental-api node:gears'],
+    'node:gears Late': ['api-availability node:gears#Late', 'experimental-api node:gears'],
+  };
+
+  for (const [from, rules] of Object.entries(found)) {
+    const [module, name] = from.split(' ') as [string, string];
+    const taken = `import { ${name} } from '${module}';\n`;
+    const block = { breaks: rules, advice: [] };
+    const advise = { breaks: [], advice: rules };
+    for (const code of [
+      `export function f(x: ${name}) { return x; }`,
+      `let x: ${name} | undefined;`,
+      `const all: Array<${name}> = [];`,
+      `export class Frame implements ${name} {}`,
+      `export interface Wide extends ${name} {}`,
+      `let kind: typeof ${name};`,
+      `const x = run() as ${name};`,
+      `export type { ${name} };`,
+    ]) {
+      for (const file of ['src/x.ts', 'src/x.mts', 'src/x.cts']) assert.deepEqual(await said(`${taken}${code}`, file), advise, `${file}: ${from}: ${code}`);
+    }
+    // Never used, used as a value too, or given on: as before.
+    for (const code of [
+      '',
+      `let x: ${name};\nrun(${name});`,
+      `let x: ${name};\nexport { ${name} };`,
+      `let x: ${name};\nexport default ${name};`,
+    ]) {
+      assert.deepEqual(await said(`${taken}${code}`), block, `${from}: ${code}`);
+    }
+    assert.deepEqual(await said(`export { ${name} } from '${module}';`), block, from);
+    // JavaScript has no types.
+    assert.deepEqual(await said(taken, 'src/x.js'), block, from);
+
+    // A value use that a later edit adds is a new break.
+    const before = `${taken}let x: ${name};\n`;
+    assert.deepEqual(await said(before, 'src/x.ts', before), advise, from);
+    assert.deepEqual(await said(`${before}run(${name});`, 'src/x.ts', before), block, from);
+  }
+
+  // A module that is imported whole for its types alone.
+  for (const code of [
+    "import * as gears from 'node:gears';\nlet x: gears.Hook;",
+    "import gears from 'node:gears';\nexport function f(x: gears.Hook) { return x; }",
+    "import gears = require('node:gears');\nlet x: gears.Hook;",
+  ]) {
+    assert.deepEqual(await said(code), { breaks: [], advice: ['experimental-api node:gears'] }, code);
+  }
+  assert.deepEqual(await said("import * as gears from 'node:gears';\nlet x: gears.Hook;\nrun(gears);"), { breaks: ['experimental-api node:gears'], advice: [] });
+});

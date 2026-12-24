@@ -155,6 +155,30 @@ test('an imported name of a TypeScript file that no value shows may be a type', 
   }
 });
 
+test('an imported name of a TypeScript file that types use and no value does is told apart', async () => {
+  const typeOnly = async (code: string, file = 'src/x.ts') => (await usesOf(code, file)).filter(({ static_import }) => static_import).map((use) => use.type_only === true);
+  for (const [code, expected] of [
+    ["import { Gear } from 'widgets';\nlet x: Gear;", [true]],
+    ["import { Gear, Cog } from 'widgets';\nlet x: Gear = new Cog();", [true, false]],
+    ["import { Gear } from 'widgets';\nlet x: typeof Gear;", [true]],
+    ["import { Gear } from 'widgets';\nclass A implements Gear {}", [true]],
+    ["import { Gear as G } from 'widgets';\nlet x: G[];", [true]],
+    ["import * as w from 'widgets';\nlet x: w.Gear;", [true]],
+    ["import w from 'widgets';\nlet x: w.Gear;", [true]],
+    ["import { Gear } from 'widgets';\nexport type { Gear };", [true]],
+    ["import { Gear } from 'widgets';", [false]],
+    ["import { Gear } from 'widgets';\nexport { Gear };", [false]],
+    ["import { Gear } from 'widgets';\nlet x: Gear;\nexport { Gear };", [false]],
+    ["import { Gear } from 'widgets';\nlet x: Gear;\nrun(Gear);", [false]],
+    ["export { Gear } from 'widgets';", [false]],
+    // A name that an inner scope declares is not taken for the import.
+    ["import { Gear } from 'widgets';\n{ const Gear = 1; let x: Gear; }", [false]],
+  ] as const) {
+    assert.deepEqual(await typeOnly(code), expected, code);
+  }
+  assert.deepEqual(await typeOnly("import { Gear } from 'widgets';", 'src/x.js'), [false]);
+});
+
 test('a use carries how the code writes it, and whether it is resolved before the code runs', async () => {
   // A missing field reads as null, so that a failure's report holds no undefined value.
   const told = async (code: string): Promise<unknown> => (await usesOf(code)).map((use) => [use.expression ?? null, use.static_import ?? null]);
