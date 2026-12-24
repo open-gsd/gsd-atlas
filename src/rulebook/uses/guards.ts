@@ -21,6 +21,7 @@ import type { Span } from '../../facts/index.ts';
 import type { ApiUse } from './analyse.ts';
 import { innermost, intervalOf, nodeOf, position } from './bindings.ts';
 import type { Interval, Target } from './bindings.ts';
+import { placesBy } from './places.ts';
 import type { Match } from './queries.ts';
 import { ENTRY_WORK } from './work.ts';
 import type { Spend } from './work.ts';
@@ -527,12 +528,12 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
   const probes = new Map<string, string>();
   /** What an API is read at in a test that Atlas does not read, such as the left of `||`. */
   const fallbacks = new Map<string, string>();
-  const presence = new Map<string, Interval[]>();
+  const presence = placesBy(expressions.spend);
   const versions: VersionRegion[] = [];
   /** What a test that is not proven may protect, by what it mentions. */
-  const unread = new Map<string, Interval[]>();
+  const unread = placesBy(expressions.spend);
   /** What a test may protect in a function that stands above it and is called after it. */
-  const later = new Map<string, Interval[]>();
+  const later = placesBy(expressions.spend);
   /** The bodies of the `try` statements that catch. */
   const tried: Interval[] = [];
   const mentions = mentionsOf(tests, expressions);
@@ -670,12 +671,6 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     return api === undefined ? undefined : { key: api.key, when: true, bare: api.bare };
   }
 
-  const add = (into: Map<string, Interval[]>, topic: string, region: Interval): void => {
-    const regions = into.get(topic);
-    if (regions === undefined) into.set(topic, [region]);
-    else regions.push(region);
-  };
-
   /** The names whose presence some test is about. */
   const testedNames = new Set<unknown>();
   /** Note the reads and names that a leaf tests in a form that is not read by where it stands. */
@@ -709,13 +704,14 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     let topics = mentioned.get(node);
     if (topics === undefined) {
       topics = mentions(intervalOfNode(node));
+      expressions.spend(topics.size * ENTRY_WORK);
       mentioned.set(node, topics);
     }
     return topics;
   }
   /** A test of `region` that Atlas does not read: it may be about whatever it mentions. */
   function unreadTest(node: string, region: Interval, into = unread): void {
-    for (const topic of mentionedIn(node)) add(into, topic, region);
+    into.touch(node, () => mentionedIn(node), region);
   }
 
   /**
@@ -750,45 +746,96 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     });
   }
 
-  /**
-   * Read a test that guards `region` where it has the value `holds`. With `proving` false it is one that guards nothing
-   * there, such as the left of `||`, so what it would prove is unread instead, and is noted in `into`.
-   */
-  function guard(test: string, holds: boolean, region: Interval, proving = true, into = unread): void {
+  /** What one test says on one way, whatever the number of places that it guards. */
+  interface Reading {
+    /** What it may protect without proof. */
+    readonly about: ReadonlySet<string>;
+    /** The members and globals it proves to be there, and the ranges it proves. */
+    readonly present: ReadonlySet<string>;
+    readonly ranges: ReadonlySet<string>;
+  }
+  const readings = new Map<string, Reading>();
+
+  function read(test: string, holds: boolean, proving: boolean): Reading {
+    const about = new Set<string>();
+    const present = new Set<string>();
+    const ranges = new Set<string>();
+    const note = (topic: string): void => {
+      if (about.has(topic)) return;
+      expressions.spend(ENTRY_WORK);
+      about.add(topic);
+    };
     for (const leaf of leavesOf(test, holds)) {
       probe(leaf.node, false, proving ? probes : fallbacks);
       noteTested(leaf.node);
       const fact = factOf(leaf.node);
       // A test of a global or of a member of Node's is read. Any other name may be a flag that says anything, and a test
       // of a module itself says nothing about its members.
-      const read = fact !== undefined && ('range' in fact || /^(node:[^#]*#|global#)/.test(fact.key));
-      if (!read) unreadTest(leaf.node, region, into);
+      const known = fact !== undefined && ('range' in fact || /^(node:[^#]*#|global#)/.test(fact.key));
+      if (!known) for (const topic of mentionedIn(leaf.node)) note(topic);
       if (fact === undefined || !leaf.sure || fact.when !== leaf.holds) continue;
       if ('range' in fact) {
-        if (proving) versions.push({ ...region, own: fact.range, range: fact.range });
-        else add(into, VERSION, region);
+        if (proving) ranges.add(fact.range);
+        else note(VERSION);
       } else if (fact.key.includes('#') && fact.bare !== true) {
         // A module that is missing fails where it is loaded, so only a member or a global can be tested for.
-        if (proving) add(presence, fact.key, region);
-        else add(into, parentTopic(fact.key), region);
+        if (proving) present.add(fact.key);
+        else note(parentTopic(fact.key));
       }
+    }
+    return { about, present, ranges };
+  }
+
+  function readingOf(test: string, holds: boolean, proving: boolean): Reading {
+    const id = `${test}|${String(holds)}|${String(proving)}`;
+    let reading = readings.get(id);
+    if (reading === undefined) {
+      reading = read(test, holds, proving);
+      readings.set(id, reading);
+    }
+    return reading;
+  }
+
+  /** What the tests of a check may protect where it is called: none of them proves anything there. */
+  function aboutAll(found: readonly { readonly test: string; readonly holds: boolean }[]): ReadonlySet<string> {
+    const about = new Set<string>();
+    for (const { test, holds } of found) {
+      const reading = readingOf(test, holds, false);
+      expressions.spend(reading.about.size * ENTRY_WORK);
+      for (const topic of reading.about) about.add(topic);
+    }
+    return about;
+  }
+
+  /**
+   * Read a test that guards `region` where it has the value `holds`. With `proving` false it is one that guards nothing
+   * there, such as the left of `||`, so what it would prove is unread instead, and is noted in `into`.
+   */
+  function guard(test: string, holds: boolean, region: Interval, proving = true, into = unread): void {
+    const id = `${test}|${String(holds)}|${String(proving)}`;
+    const { about, present, ranges } = readingOf(test, holds, proving);
+    if (about.size > 0) into.touch(id, () => about, region);
+    if (present.size > 0) presence.touch(id, () => present, region);
+    for (const range of ranges) {
+      expressions.spend(ENTRY_WORK);
+      versions.push({ ...region, own: range, range });
     }
   }
 
   // `a && b && c`: each side but the last guards everything to its right. A chain is read whole, once. The sides of a
   // `||` or `??` chain are read the same way, and guard nothing.
-  const read = new Set<string>();
+  const chained = new Set<string>();
   const outermost = [...operators.keys()].map((node) => ({ node, ...intervalOfNode(node) })).sort((a, b) => a.start - b.start || b.end - a.end);
   for (const { node, end } of outermost) {
     const op = operators.get(node)?.op;
-    if (read.has(node) || op === undefined || op === 'in') continue;
+    if (chained.has(node) || op === undefined || op === 'in') continue;
     const sides: string[] = [];
     const open = [node];
     for (let next = open.pop(); next !== undefined; next = open.pop()) {
       const at = unwrap(next);
       const operator = operators.get(at);
       if (operator?.op === op) {
-        read.add(at);
+        chained.add(at);
         open.push(operator.right, operator.left);
       } else sides.push(at);
     }
@@ -914,7 +961,7 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
       const api = apiOf(unwrap(written));
       if (api === undefined || !api.key.includes('#')) continue;
       facts ??= leavesOf(test, false).map((leaf) => factOf(leaf.node));
-      if (facts.some((fact) => fact !== undefined && ('range' in fact || fact.key === api.key))) add(unread, parentTopic(api.key), region);
+      if (facts.some((fact) => fact !== undefined && ('range' in fact || fact.key === api.key))) unread.add(parentTopic(api.key), region);
     }
   }
 
@@ -962,12 +1009,13 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     const place = asserted || checked !== undefined ? placeOf(node) : undefined;
     if (place === undefined) continue;
     if (asserted) guard(argument, true, place.rest, false);
-    for (const { test, holds } of checked ?? []) guard(test, holds, place.rest, false);
+    // The tests of one function are held as one, however many calls it has.
+    if (checked !== undefined) unread.touch(`check:${String(checked[0]?.test)}`, () => aboutAll(checked), place.rest);
   }
   for (const { node, target } of tests.fills) {
     const api = apiOf(unwrap(target));
     const place = api === undefined || !api.key.includes('#') ? undefined : placeOf(node);
-    if (place !== undefined) add(unread, parentTopic((api as { key: string }).key), place.rest);
+    if (place !== undefined) unread.add(parentTopic((api as { key: string }).key), place.rest);
   }
 
   // A test that a test runner skips: by its options, by the function that is chosen for it, or by `skipIf` and `runIf`.
@@ -1061,7 +1109,7 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
 
   return {
     probes,
-    present: (key, at) => holds(presence.get(key), at),
+    present: (key, at) => holds(presence.of(key), at),
     range(at) {
       const found = versionAt(at);
       return found !== undefined && found.start >= floor(at) ? found.range : undefined;
@@ -1069,13 +1117,13 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     unread(node, key, at) {
       if (fallbacks.get(node) === key || holds(declaring, at) || holds(tried, at)) return true;
       const topics = topicsOfKey(key);
-      if (topics.some((topic) => covers(unread.get(topic), at))) return true;
+      if (topics.some((topic) => covers(unread.of(topic), at))) return true;
       // A proven test that does not reach into a declared function still says something of it.
-      if (covers(presence.get(key), at) || covers(versions, at)) return true;
+      if (covers(presence.of(key), at) || covers(versions, at)) return true;
       // A test of the parent says nothing sure of the member, which may be newer.
-      if (parentsOf(key).some((parent) => covers(presence.get(parent), at))) return true;
+      if (parentsOf(key).some((parent) => covers(presence.of(parent), at))) return true;
       const holder = functionAt(at);
-      return holder !== undefined && topics.some((topic) => covers(later.get(topic), holder.start));
+      return holder !== undefined && topics.some((topic) => covers(later.of(topic), holder.start));
     },
   };
 }
