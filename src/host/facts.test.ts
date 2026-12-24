@@ -524,6 +524,16 @@ test('a host of a user who turned the download off requests nothing', async (t) 
   assert.deepEqual(site.urls, []);
 });
 
+test('a host whose user settings could not be read requests nothing', async (t) => {
+  const { world, site } = await served(t, { configIgnored: true });
+  await confirmedBefore(world);
+  assert.equal((await send(world.host, 'tell', writeEvent(world.repo.dir), 'hook')).ok, true);
+  const reply = await send(world.host, 'rules_refresh', { repo: world.repo.dir });
+  assert.deepEqual(reply.data, { off: true, built: [], kept: [], failed: [] });
+  await aMoment();
+  assert.deepEqual(site.urls, []);
+});
+
 test('a host that does not stay sets no recheck', async (t) => {
   const clock = new FakeClock(Date.UTC(2026, 0, 2));
   const { world, site } = await served(t, { clock, background: false });

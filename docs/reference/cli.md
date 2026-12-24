@@ -1014,7 +1014,9 @@ The configuration file is `<user-dir>/config.json`, read only from there and nev
 | `rules.sharedDir` | absolute path | The folder of the rules you share over your repositories, read beside each repository's `okf/` folder (see [gsd-atlas rules](#gsd-atlas-rules)). Only this file names it, never a repository. |
 | `providers.disabled` | array of strings | Ids of built-in providers to turn off. `typescript` turns off the compiler (precise) tier; `nodejs-api-data` turns off the download of Node's API data from nodejs.org; `typescript-eslint` turns off the run of the project's linter. An id nobody knows is accepted and has no effect. |
 
-A file that is larger than the cap, cannot be read, is not valid JSON or has a wrong key or value is ignored whole. Stderr then carries `gsd-atlas: warning user_config_ignored: The user configuration file was ignored: <reason>. Defaults are in effect.`
+A file that is larger than the cap, cannot be read, is not valid JSON or has a wrong key or value is ignored whole. Stderr then carries `gsd-atlas: warning user_config_ignored: The user configuration file was ignored: <reason>. Defaults are in effect, but the project's ESLint run and the download of Node's data are off until the file is repaired.`
+
+Those two are the exception to the defaults, since the file may have turned them off: the file is treated as if `providers.disabled` named `typescript-eslint` and `nodejs-api-data`. Data already in the catalog is still used, and the linter's rules are reported as not checked (`linter_disabled`). A missing file keeps both on. A resident host reads the file when it starts.
 
 ### Where the index lives
 

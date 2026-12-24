@@ -122,14 +122,14 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | `parse_failed` | The file does not parse, holds a merge conflict or cannot be read, reading it would take more work than the bound for one file allows (as with thousands of uses of a name bound to a very long member chain), or what the agent's change would leave of it could not be worked out. | A file that parses, or a smaller one |
 | `file_too_large` | The file is over 2 MiB, or the change holds more than 5000 files. | A smaller file or change |
 | `full_lane_only` | A required linter rule was met by an edit hook or after a command. | `ask check`, the commit hook or CI |
-| `linter_disabled` | `providers.disabled` turns the linter off. | The setting removed |
+| `linter_disabled` | `providers.disabled` turns the linter off, or the user configuration file was ignored. | The setting removed, or the file repaired |
 | `linter_not_installed` | The repository has no ESLint installed, or lacks `typescript-eslint` where a rule needs it. Only a package below a `node_modules` folder inside the repository counts, by its real path: not one in a folder above it, one linked from outside it, or the repository itself. | Both installed in the repository |
 | `linter_config_error` | The repository has no ESLint configuration for a checked file, it does not load, it names an unknown rule, or the installed ESLint is older than 9. A configuration above the repository is not used. A file that the configuration ignores counts too. | An ESLint configuration in the repository that loads and covers the file |
 | `linter_config_not_committed` | Asked through `ask`, and an ESLint configuration file differs from the last commit. | The configuration committed, or the rule left to the commit hook and CI |
 | `linter_timeout` | The linter ran longer than 120 seconds. | A smaller change |
 | `linter_parse_error` | The linter could not parse a file. | A file that the configured parser reads |
 | `shared_rules_unreadable` | The shared rule folder is missing or holds a file that cannot be read. | The folder or the file repaired |
-| `user_config_ignored` | The person's `config.json` is not valid, so a shared rule folder it may name is unknown. | A valid [user configuration](cli.md#environment-and-user-configuration) |
+| `user_config_ignored` | The person's `config.json` can not be read or is not valid, so a shared rule folder it may name is unknown. | A valid [user configuration](cli.md#environment-and-user-configuration) |
 | `rule_unreadable` | A rule file of the repository cannot be read, and `gsd-atlas status` names it. Or the profile of the working tree is not confirmed and git could not read the committed one, so no rule counts as decided. | The file repaired, or the check run again once git answers |
 
 ## The linter
@@ -168,3 +168,5 @@ Two entries of `providers.disabled` in [the user configuration](cli.md#environme
 | --- | --- |
 | `nodejs-api-data` | Nothing is downloaded. Data already in the catalog is still used. |
 | `typescript-eslint` | The linter is not run. |
+
+While the user configuration file is there and can not be read or is not valid, both count as turned off.

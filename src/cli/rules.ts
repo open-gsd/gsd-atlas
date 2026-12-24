@@ -288,7 +288,7 @@ export async function runRulesRefresh(io: TerminalIo, input: Selection & { reado
   warn(io, reply);
   const lines =
     off === true
-      ? [`The download of Node's data is turned off (${SETTING}), so nothing was read from nodejs.org.`]
+      ? [`The download of Node's data is turned off (${SETTING}, or a user configuration file that was ignored), so nothing was read from nodejs.org.`]
       : [
           `Node's data: ${String(built.length)} built, ${String(kept.length)} kept, ${String(failed.length)} failed.`,
           ...failed.map(({ source, reason }) => `  ${oneLine(source)}: ${oneLine(reason)}`),

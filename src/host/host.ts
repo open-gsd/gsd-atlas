@@ -43,6 +43,7 @@ import type { DiagnosticsDeps, RepoFacts } from './diagnostics.ts';
 import { NODE_DATA_PROVIDER, createFactsKeeper, factsRange } from './facts.ts';
 import { ASK_KIND, TELL_KIND, composeGuide, statusGuide } from './guide.ts';
 import { HISTORY_KIND, runHistory } from './history.ts';
+import { LINTER_PROVIDER } from './linter.ts';
 import { createTier } from './tiers.ts';
 import type { HistoryDeps } from './history.ts';
 import { createIdleRegistry } from './idle-registry.ts';
@@ -204,7 +205,10 @@ export function createHost(options: HostOptions): Host {
    * this Host's own table and runner, and a tier the user turned off starts nothing (plan 03-23).
    */
   const knownAdapters: readonly string[] = options.knownAdapters ?? [];
-  const disabledProviders: readonly string[] = config.providers?.disabled ?? [];
+  // A settings file that could not be read may have turned off the project's linter, which runs repository code, or the
+  // download. Both stay off until it is repaired (the Open GSD team's ruling on WR-B7).
+  const disabledProviders: readonly string[] =
+    options.configIgnored === true ? [LINTER_PROVIDER, NODE_DATA_PROVIDER] : (config.providers?.disabled ?? []);
   function tierFor(id: string): PreciseTier | undefined {
     if (!knownAdapters.includes(id)) return undefined;
     const tier = createTier(id, {

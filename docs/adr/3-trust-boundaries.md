@@ -111,3 +111,9 @@ Phase 5 built the first fetch path that the amendment of 2026-12-21 allows, and 
 6. **Only the user names the shared rules folder.** It is `rules.sharedDir` of the user configuration, or `--rules-dir` of `gsd-atlas check` for one run, which is how CI passes it. No repository file names, replaces or removes it, and Atlas fetches nothing for it. When the user configuration is ignored, Atlas cannot know whether it named a folder, so the rules are reported as unchecked with `user_config_ignored` and are not silently left out.
 
 Sources: [PRD](../PRD.md); the Open GSD team's phase 5 decision D-24 in `05-CONTEXT.md`; `src/sdk/node/fetch.ts`, `src/host/facts.ts`, `src/host/config.ts`.
+
+## Amendment 2026-12-23: an unreadable user configuration stops the download (Proposed)
+
+This changes the last two sentences of point 4 of the amendment above on the first network read. A user configuration file that is there and can not be read, or is not valid, may have turned the download off. While it is so, no request is made, as with `nodejs-api-data` in `providers.disabled`, and Atlas says that the file was ignored. Facts that are already stored stay in use. A missing file keeps the default.
+
+Sources: the Open GSD team's ruling at the phase 5 review; `src/host/host.ts`, `src/host/config.ts`.

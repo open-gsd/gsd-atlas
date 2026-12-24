@@ -106,7 +106,11 @@ export function readBounded(file: string): BoundedRead {
 }
 
 const ignored = (why: string): Diagnostic =>
-  diagnostic('user_config_ignored', 'warning', `The user configuration file was ignored: ${why}. Defaults are in effect.`);
+  diagnostic(
+    'user_config_ignored',
+    'warning',
+    `The user configuration file was ignored: ${why}. Defaults are in effect, but the project's ESLint run and the download of Node's data are off until the file is repaired.`,
+  );
 
 /** The first problem of a refused file, in one sentence that quotes no file content. */
 function problemOf(error: z.ZodError): string {

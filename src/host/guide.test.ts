@@ -811,6 +811,19 @@ test('a told edit never starts the linter', async (t) => {
   assert.match(JSON.stringify(told), /"rule_id":"repo\/no-eval","reason":"full_lane_only"/);
 });
 
+test('with user settings that could not be read, no check starts the linter and its rules are not checked', async (t) => {
+  const made = await lintedWorld(t, { configIgnored: true });
+  made.write('src/a.ts', BOTH);
+  for (const origin of ['mcp', 'cli'] as const) {
+    const found = await made.check({}, origin);
+    assert.deepEqual(made.notJudged(found.result, 'repo/no-eval'), ['linter_disabled']);
+    assert.deepEqual(made.notJudged(found.result, 'shared'), ['user_config_ignored']);
+  }
+  const command = await made.send('check', { repo: made.root, worktree: true }, 'cli');
+  assert.match(JSON.stringify(command.data), /"reason":"linter_disabled"/);
+  assert.equal(made.lints(), 0);
+});
+
 test('ask check leaves the linter rules to commit and CI when the ESLint config is changed', async (t) => {
   const made = await lintedWorld(t);
   made.write('src/a.ts', BOTH);

@@ -212,7 +212,7 @@ Put it in `~/.config/gsd-atlas/config.json`, keeping the keys that are there:
 { "providers": { "disabled": ["typescript-eslint"] } }
 ```
 
-It holds for one user on one machine; a repository cannot set it. In CI, write the file in a step before the check. A resident host that is already running reads it when it next starts. A file that cannot be read is ignored whole, with a warning, and the linter then stays on.
+It holds for one user on one machine; a repository cannot set it. In CI, write the file in a step before the check. A resident host that is already running reads it when it next starts. A file that cannot be read or is not valid is ignored whole, with a warning, and the linter then stays off until the file is repaired.
 
 An agent's check is narrower than the commit hook and CI in two ways. It does not ask for the approval of a changed rule file, and after a change of the ESLint configuration it leaves the linter's rules to the other two. That is one more reason to have both. A change of a local file or package that the configuration loads is not noticed.
 
