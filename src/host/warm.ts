@@ -94,15 +94,14 @@ function within(clock: Pick<Clock, 'after'>, ms: number, done: Promise<void>): P
 
 /** `rulebook`, behind a bounded wait for `warm`, which never rejects and is started by the first caller. */
 export function boundedByStart(
-  rulebook: Pick<HostRulebook, 'judgeEvent'>,
+  rulebook: Pick<HostRulebook, 'judgeEvent' | 'findingsOf'>,
   warm: () => Promise<void>,
   clock: Pick<Clock, 'after'>,
-): Pick<HostRulebook, 'judgeEvent'> {
+): Pick<HostRulebook, 'judgeEvent' | 'findingsOf'> {
   let loaded = false;
+  const ready = async (): Promise<boolean> => (loaded ||= await within(clock, WARM_WAIT_MS, warm()));
   return {
-    async judgeEvent(repo, event, profile) {
-      loaded ||= await within(clock, WARM_WAIT_MS, warm());
-      return loaded ? rulebook.judgeEvent(repo, event, profile) : NOT_LOADED;
-    },
+    judgeEvent: async (repo, event, profile) => ((await ready()) ? rulebook.judgeEvent(repo, event, profile) : NOT_LOADED),
+    findingsOf: async (repo, file, content, profile) => ((await ready()) ? rulebook.findingsOf(repo, file, content, profile) : null),
   };
 }

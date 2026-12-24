@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { allowAll, createRealRunner } from '../command-runner/index.ts';
+import { catalogFile, openCatalog } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, okEnvelope, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
 import { INTENTS } from '../guide/index.ts';
@@ -13,6 +14,7 @@ import { createSocketHostClient, hostPaths } from '../host-client/index.ts';
 import { serveHostSocket } from '../host-transport/index.ts';
 import type { ProjectFs } from '../project-model/index.ts';
 import { confirmProfile, createRepositoryWriter, previewConfirm } from '../rulebook/index.ts';
+import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
 import { composeGuide } from './guide.ts';
@@ -432,4 +434,181 @@ test('ask over the socket needs no worktree of its own', async (t) => {
 
   const reply = await client.handle({ protocol: PROTOCOL_VERSION, kind: 'ask', args: { intent: 'how', symbols: ['boot'] } });
   assert.match(JSON.stringify(answerOf(reply).result), /"name":"boot"/);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The diff check: after a command and at Stop, over a real repository and synthetic Node API data.
+
+const BUILTIN_MODULES = path.join(import.meta.dirname, '..', '..', 'modules');
+/** An invented module of an invented Node line: `frobnicate` is experimental, `polish` is stable. */
+const WIDGETS = {
+  type: 'module',
+  source: 'doc/api/widgets.md',
+  modules: [
+    {
+      type: 'module',
+      name: 'widgets',
+      textRaw: 'Widgets',
+      methods: [
+        { type: 'method', name: 'frobnicate', textRaw: '`widgets.frobnicate()`', stability: 1.1, meta: { added: ['v24.0.0'] } },
+        { type: 'method', name: 'polish', textRaw: '`widgets.polish()`', stability: 2 },
+      ],
+    },
+  ],
+};
+const PLAIN = "export const farewell = 'bye';\n";
+/** Each call is a use of its own: a named import would be the one use, however often it is called. */
+const used = (times: number): string => "import * as widgets from 'node:widgets';\n" + 'widgets.frobnicate();\n'.repeat(times);
+
+const SOURCES: Readonly<Record<string, string>> = {
+  'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=24.0.0' } })}\n`,
+  'src/a.ts': PLAIN,
+  'src/b.ts': PLAIN,
+  'src/c.ts': PLAIN,
+  'notes.md': 'notes\n',
+};
+
+interface Told {
+  readonly kind: string;
+  readonly path?: string;
+  readonly already_written?: boolean;
+  readonly escalation?: { readonly because: string };
+  readonly elsewhere?: readonly { readonly path: string }[];
+  readonly degraded?: readonly string[];
+}
+
+async function diffWorld(t: TestContext, { confirm = true }: { readonly confirm?: boolean } = {}) {
+  const dirs = makeTempDir();
+  t.after(() => dirs.cleanup());
+  const cacheRoot = path.join(dirs.path, 'cache');
+  const userDir = path.join(dirs.path, 'user');
+  const { world } = await guideWorld(t, {
+    files: SOURCES,
+    host: { cacheRoot, userDir, roots: { repoRoot: userDir, userDir, builtinDir: BUILTIN_MODULES, npmRoots: [] } },
+  });
+  const root = world.repo.dir;
+  const catalog = await openCatalog({ file: catalogFile(cacheRoot) });
+  const parsed = parseNodeApi(WIDGETS, { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt: '2026-12-23T00:00:00.000Z' });
+  assert.ok(!('error' in parsed), JSON.stringify(parsed));
+  catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  catalog.close();
+  if (confirm) await confirmIn(root);
+
+  const session = (agent?: string) => ({ ...sessionIn(root), ...(agent === undefined ? {} : { agent_id: agent }) });
+  const tell = async (event: object): Promise<Told> => {
+    const reply = await send(world, 'tell', event);
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    return reply.data as Told;
+  };
+  return {
+    root,
+    tell,
+    write: (file: string, text: string) => writeFiles(root, { [file]: text }),
+    read: (file: string) => fs.readFileSync(path.join(root, file), 'utf8'),
+    /** A command of the agent, run between its two events. */
+    async command(id: string, run: () => void, agent?: string): Promise<Told> {
+      const before = await tell({ id, kind: 'before_action', action: 'command', session: session(agent) });
+      assert.equal(before.kind, 'proceed', 'nothing is blocked before a command');
+      run();
+      return tell({ id, kind: 'after_action', action: 'command', session: session(agent) });
+    },
+    stop: (id: string, agent?: string) => tell({ id, kind: 'stop', session: session(agent) }),
+    edit: (id: string, file: string, content: string) =>
+      tell({ id, kind: 'before_action', action: 'write', paths: [file], proposed_content: content, session: session() }),
+    change: (id: string, changes: readonly object[]) =>
+      tell({ id, kind: 'before_action', action: 'edit', changes, session: session() }),
+  };
+}
+
+const elsewhereOf = (told: Told): string[] => (told.elsewhere ?? []).map((each) => each.path);
+
+test('a shell write of a denied change escalates', async (t) => {
+  const world = await diffWorld(t);
+  assert.equal((await world.edit('e1', 'src/a.ts', used(1))).kind, 'redirect');
+  assert.equal(world.read('src/a.ts'), PLAIN);
+  const after = await world.command('c1', () => world.write('src/a.ts', used(1)));
+  assert.deepEqual([after.kind, after.escalation?.because, after.already_written, after.path], ['escalate', 'another_way', true, 'src/a.ts']);
+  assert.equal(world.read('src/a.ts'), used(1), 'Atlas changes no file');
+});
+
+test('a command that writes a break is told it is written, and a corrected file ends it', async (t) => {
+  const world = await diffWorld(t);
+  const after = await world.command('c1', () => world.write('src/b.ts', used(1)));
+  assert.deepEqual([after.kind, after.already_written, after.path], ['redirect', true, 'src/b.ts']);
+  world.write('src/b.ts', PLAIN);
+  const stop = await world.stop('s1');
+  assert.deepEqual([stop.kind, stop.elsewhere], ['proceed', undefined]);
+});
+
+test('an added use that is corrected again holds nothing, though an old one is left', async (t) => {
+  const world = await diffWorld(t);
+  world.write('src/a.ts', used(1));
+  const after = await world.command('c1', () => world.write('src/a.ts', used(2)));
+  assert.equal(after.kind, 'redirect');
+  assert.equal((await world.stop('s1')).kind, 'redirect', 'the added use holds the session');
+  world.write('src/a.ts', used(1));
+  assert.equal((await world.stop('s2')).kind, 'proceed');
+});
+
+test('two equal stops are decided twice', async (t) => {
+  const world = await diffWorld(t);
+  await world.command('c1', () => world.write('src/a.ts', used(1)));
+  assert.equal((await world.stop('s1')).kind, 'redirect');
+  const again = await world.stop('s1');
+  assert.deepEqual([again.kind, again.escalation?.because], ['escalate', 'still_open_at_stop']);
+});
+
+test('a subagent of the session shares its open breaks', async (t) => {
+  const world = await diffWorld(t);
+  await world.command('c1', () => world.write('src/a.ts', used(1)), 'helper');
+  assert.equal((await world.stop('s1')).kind, 'redirect');
+  assert.equal((await world.stop('s2', 'helper')).kind, 'escalate');
+});
+
+test('a break written after the last command does not hold the session', async (t) => {
+  const world = await diffWorld(t);
+  assert.equal((await world.command('c1', () => world.write('src/a.ts', `${PLAIN}// mine\n`))).kind, 'proceed');
+  world.write('src/b.ts', used(1));
+  const stop = await world.stop('s1');
+  assert.deepEqual([stop.kind, elsewhereOf(stop)], ['proceed', ['src/b.ts']]);
+});
+
+for (const confirm of [true, false]) {
+  test(`an edit that Atlas let pass is not foreign at Stop (${confirm ? 'confirmed' : 'unconfirmed'} profile)`, async (t) => {
+    const world = await diffWorld(t, { confirm });
+    const one = `${PLAIN}// one\n`;
+    assert.equal((await world.edit('e1', 'src/a.ts', one)).kind, 'proceed');
+    world.write('src/a.ts', one);
+    assert.equal((await world.edit('e2', 'src/new.ts', PLAIN)).kind, 'proceed');
+    world.write('src/new.ts', PLAIN);
+    assert.equal((await world.edit('e3', 'notes.md', 'more notes\n')).kind, 'proceed');
+    world.write('notes.md', 'more notes\n');
+    await world.command('c1', () => undefined);
+    const changes = [
+      { path: 'src/b.ts', operation: 'edit', edits: [{ old_text: 'bye', new_text: 'ciao' }] },
+      { path: 'src/a.ts', operation: 'move', to: 'src/moved.ts' },
+      { path: 'src/c.ts', operation: 'delete' },
+    ];
+    assert.equal((await world.change('e4', changes)).kind, 'proceed');
+    world.write('src/b.ts', PLAIN.replace('bye', 'ciao'));
+    fs.renameSync(path.join(world.root, 'src/a.ts'), path.join(world.root, 'src/moved.ts'));
+    fs.rmSync(path.join(world.root, 'src/c.ts'));
+    const stop = await world.stop('s1');
+    // Confirming wrote the profile, which this session did not.
+    assert.deepEqual(
+      elsewhereOf(stop).filter((file) => !file.startsWith('okf/')),
+      [],
+    );
+    assert.equal(stop.kind, 'proceed');
+    world.write('src/b.ts', `${PLAIN}// by a test run\n`);
+    assert.deepEqual(elsewhereOf(await world.stop('s2')), ['src/b.ts']);
+  });
+}
+
+test('a denied edit is not the session\'s own', async (t) => {
+  const world = await diffWorld(t);
+  assert.equal((await world.edit('e1', 'src/a.ts', used(1))).kind, 'redirect');
+  world.write('src/a.ts', used(1));
+  const stop = await world.stop('s1');
+  assert.deepEqual([stop.kind, elsewhereOf(stop).includes('src/a.ts')], ['proceed', true]);
 });

@@ -5,7 +5,7 @@
 import type { Clock, Envelope } from '../facts/index.ts';
 import { ask } from './ask.ts';
 import type { Answer } from './ask.ts';
-import type { Ledger } from './ledger.ts';
+import type { Ledger, OpenBreak } from './ledger.ts';
 import type { AskRequest, Intent, TellEvent } from './schema.ts';
 import { tell } from './tell.ts';
 import type { ApprovedWay, CitedFact, ProfileStatus, RuleRef, UncheckedReason, Verdict } from './verdict.ts';
@@ -26,6 +26,10 @@ export interface JudgedBreak {
   readonly allow?: string;
   /** Where a draft exception for this break goes. */
   readonly draft?: string;
+  /** How many uses of the key the file held before the session added to them; a command's breaks carry it. */
+  readonly baseline?: number;
+  /** When the break was seen: before the action, after a command, or at Stop. */
+  readonly moment?: 'before' | 'after' | 'stop';
 }
 
 /** What the rules say about one action, in the Guide's own words for it: the Guide knows no rule. */
@@ -37,6 +41,12 @@ export interface Judged {
   readonly unchecked: readonly { readonly rule_id: string; readonly reason: UncheckedReason }[];
   /** The ids of the rules that were decided. */
   readonly checked: readonly string[];
+  /** After a command and at Stop: the breaks recorded before whose files still hold them. */
+  readonly open?: readonly JudgedBreak[];
+  /** The recorded breaks in files the rules cannot read now. */
+  readonly unread?: readonly OpenBreak[];
+  /** Changes in the worktree that are not from this session. */
+  readonly elsewhere?: readonly { readonly path: string }[];
 }
 
 export interface GuideDeps {
@@ -54,7 +64,10 @@ export interface GuideDeps {
    * log itself, and does not say whether the verdict arrived: the Host knows that.
    */
   outageNote?(): string | undefined;
-  /** What the rules say about an edit or a write. Absent, or undefined: nothing was judged, and nothing blocks. */
+  /**
+   * What the rules say about an edit or a write before it, about what a command changed after it, and about the session's
+   * open breaks at Stop. Absent, or undefined: nothing was judged, and nothing blocks.
+   */
   judge?(event: TellEvent): Promise<Judged | undefined>;
 }
 

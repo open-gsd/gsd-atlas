@@ -2,7 +2,7 @@
  * The resident host's Guide (ADR 31 decisions 1, 7 and 13, Proposed): the ports the Guide module asks for, filled by
  * the Host with the Rulebook's environment profile, the Tenant's freshness and a session ledger under the state
  * directory. One composition serves every surface, so one event gets one verdict wherever it arrives. The Rulebook
- * also judges the edits and writes the Guide is told of.
+ * also judges the edits and writes the Guide is told of, and the diff check looks around each command and at Stop.
  *
  * The Guide's profile port answers at once and the Rulebook reads files, so each request reads the profile first and
  * hands the Guide what it read. The ledger is shared by every request.
@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DEGRADED_CODES, okEnvelope } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
-import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, openLedger, tellEventSchema } from '../guide/index.ts';
+import { DEFAULT_BUDGET_TOKENS, askRequestSchema, createGuide, eventKey, openLedger, tellEventSchema } from '../guide/index.ts';
 import type { AskBackend, AskRequest, BuiltIntent, EventKind, GuideDeps, Ledger, TellEvent, Verdict } from '../guide/index.ts';
 import { dropOutages, keepLastTold, lastToldOutage, outagesWithout, pendingOutages } from '../host-transport/index.ts';
 import type { HostStart, Outage, OutageLog, OutageReason } from '../host-transport/index.ts';
@@ -19,6 +19,8 @@ import { buildRequest, cleanField, errorEnvelope, weakestTier } from '../query/i
 import type { GuideStatus } from '../query/index.ts';
 import { readProfileStatus } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
+import { createDiffCheck } from './diff-check.ts';
+import type { DiffCheck, LeftFile } from './diff-check.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
 import type { HostRulebook } from './rulebook.ts';
@@ -33,10 +35,11 @@ const LEDGER = ['guide', 'ledger.db'] as const;
 type ProfileStatus = ReturnType<GuideDeps['profileStatus']>;
 
 /**
- * The events that have no id per call: the same session sends the same id again after its profile or the outage log has
- * changed, so these are decided every time. Every other event is answered once, and again with the stored verdict.
+ * The events decided every time: a session start and a compaction send the same id again after the profile or the outage
+ * log has changed, and a command's end and a Stop are about the files as they are then. Every other event is answered
+ * once, and again with the stored verdict.
  */
-const DECIDED_EVERY_TIME: ReadonlySet<EventKind> = new Set(['session_start', 'before_compaction']);
+const DECIDED_EVERY_TIME: ReadonlySet<EventKind> = new Set(['session_start', 'before_compaction', 'after_action', 'stop']);
 
 /** What the Guide is told when there is no repository to read a profile from: nothing was confirmed. */
 const UNCONFIRMED: ProfileStatus = { status: 'unconfirmed', advising_only: true };
@@ -55,8 +58,11 @@ export interface ComposeGuideOptions {
   freshness(repo: Resolved, paths: readonly string[]): Promise<'fresh' | 'stale'>;
   /** The outage log this Host tells the next session about. Only the resident host has one. */
   readonly outageLog?: OutageLog | undefined;
-  /** Judges the edits and writes the Guide is told of. Absent: nothing is judged. */
-  readonly rulebook?: Pick<HostRulebook, 'judgeEvent'> | undefined;
+  /**
+   * Judges the edits and writes the Guide is told of. Absent: nothing is judged. With `findingsOf`, commands are looked at
+   * before and after, and Stop, as well.
+   */
+  readonly rulebook?: (Pick<HostRulebook, 'judgeEvent'> & Partial<Pick<HostRulebook, 'findingsOf'>>) | undefined;
   /** Called with the profile read for each event, before the event is decided. It must not wait for anything. */
   onReading?(reading: ProfileReading, repo: Resolved): void;
 }
@@ -387,12 +393,33 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     }
   }
 
+  /** The diff check of one request: uses are counted under the profile read for it. */
+  function diffCheckFor(reading: ProfileReading): DiffCheck<Resolved> | undefined {
+    const { rulebook } = options;
+    if (rulebook?.findingsOf === undefined) return undefined;
+    return createDiffCheck<Resolved>({
+      sourceTree: (repo) => repo.tree,
+      ledgerOf: ledgerNow,
+      findingsOf: (repo, file, content) => rulebook.findingsOf?.(repo, file, content, reading) ?? Promise.resolve(null),
+      clock,
+    });
+  }
+
+  /** What one request brings to its Guide beside the repository and its profile. */
+  interface Brought {
+    readonly backends?: GuideDeps['backends'];
+    readonly outageNote?: GuideDeps['outageNote'];
+    readonly diffCheck?: DiffCheck<Resolved> | undefined;
+    /** Given the files an edit or a write would leave, as the judgement built them. */
+    onJudged?(left: readonly LeftFile[]): void;
+  }
+
   /** A Guide for one request: `reading` was read from its repository, and `backends` ask with its caller's powers. */
   function guideFor(
     ledger: Ledger,
     repo: Resolved | undefined,
     reading: ProfileReading | undefined,
-    { backends = {}, outageNote }: { readonly backends?: GuideDeps['backends']; readonly outageNote?: GuideDeps['outageNote'] } = {},
+    { backends = {}, outageNote, diffCheck, onJudged }: Brought = {},
   ) {
     const profile = statusOf(reading);
     const { rulebook } = options;
@@ -409,10 +436,22 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         if (keeps(verdict)) ledger.settle(key, verdict, redirected);
       },
     };
+    /** What a command changed, or what the session left open at Stop, in the Guide's words. */
+    const lookedAt = async (at: Resolved, event: TellEvent) => {
+      if (diffCheck === undefined) return undefined;
+      const found =
+        event.kind === 'stop'
+          ? { breaks: [], ...(await diffCheck.atStop(at, event.session)) }
+          : await diffCheck.after(at, event.session, event.id);
+      const { breaks, open, unread, elsewhere } = found;
+      return { breaks, open, unread, elsewhere, advice: [], unchecked: [], checked: [] };
+    };
     const judgeFor = async (at: Resolved, under: ProfileReading, event: TellEvent) => {
       try {
+        if (event.kind !== 'before_action') return await lookedAt(at, event);
         const judged = await rulebook?.judgeEvent(at, event, under);
         failed = judged?.failed === true;
+        if (judged?.left !== undefined) onJudged?.(judged.left);
         return judged;
       } catch (error) {
         failed = true;
@@ -452,11 +491,31 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...ledger, get: () => undefined } : ledger;
       const reading = await readingOf(repo);
       if (reading !== undefined) options.onReading?.(reading, repo);
-      if (log === undefined) return guideFor(kept, repo, reading).tell(parsed.data);
+      const event = parsed.data;
+      const diffCheck = reading === undefined ? undefined : diffCheckFor(reading);
+      // Recorded before the reply lets the command run, and only once: a second delivery may come after it ran. A diff
+      // check that fails holds nothing up, and without its record nothing is held against the session.
+      if (event.kind === 'before_action' && event.action === 'command' && ledger.get(eventKey(event, repo.worktree)) === undefined) {
+        await diffCheck?.before(repo, event.session, event.id).catch(() => undefined);
+      }
+      /** The reply, after what an edit that was let through will leave is noted as the session's own. */
+      const answer = async (outageNote?: GuideDeps['outageNote']) => {
+        let left: readonly LeftFile[] | undefined;
+        const onJudged = (files: readonly LeftFile[]): void => {
+          left = files;
+        };
+        const guide = guideFor(kept, repo, reading, { diffCheck, onJudged, ...(outageNote === undefined ? {} : { outageNote }) });
+        const reply = await guide.tell(event);
+        if (left !== undefined && reply.data?.kind === 'proceed') {
+          await diffCheck?.letThrough(repo, event.session, left).catch(() => undefined);
+        }
+        return reply;
+      };
+      if (log === undefined) return answer();
       const outages = outagePort(log);
       let answered = false;
       try {
-        const reply = await guideFor(kept, repo, reading, { outageNote: outages.note }).tell(parsed.data);
+        const reply = await answer(outages.note);
         answered = reply.ok;
         return reply;
       } finally {
