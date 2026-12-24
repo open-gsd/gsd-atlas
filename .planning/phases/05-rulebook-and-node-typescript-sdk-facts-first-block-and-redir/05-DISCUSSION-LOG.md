@@ -489,6 +489,15 @@ Added in free text while choosing further areas: write all documentation updates
 
 **Decision:** A new use blocks; Atlas downloads some older lines to know them
 
+### `import.meta.main`, `dirname` and `filename`, which no browser has
+
+| Option | Selected |
+|--------|----------|
+| Block in every file | ✓ |
+| Block only in files that load a Node module |  |
+
+**Decision:** Block in every file; `import.meta.resolve` stays under the rule for browser globals
+
 ---
 
 ## To-dos reviewed
