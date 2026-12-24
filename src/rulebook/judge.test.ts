@@ -2133,3 +2133,26 @@ test('an API that was removed is covered by a number above the lowest version an
     ],
   ]);
 });
+
+test('a call whose result is not used compares a version that is written as text', async () => {
+  await versionTable([
+    [
+      TOLD,
+      [
+        `${NS}assertNode(process.version, '22.0.0');${USE}`,
+        `${NS}assertNode(process.versions.node, '>=22');${USE}`,
+        `${NS}const MIN_VERSION = 'v22.1.0';\nensure(process.versions.node, MIN_VERSION);${USE}`,
+      ],
+    ],
+    [
+      BROKE,
+      [
+        `${NS}send(process.version, 30);${USE}`,
+        `${NS}const SIZE = 30;\nsend(process.version, SIZE);${USE}`,
+        `${NS}${MIN}ensure(process.version, MIN);${USE}`,
+        `${NS}${PKG}checkNode(process.version, pkg.engines.node);${USE}`,
+        `${NS}send(process.version, 'utf8');${USE}`,
+      ],
+    ],
+  ]);
+});

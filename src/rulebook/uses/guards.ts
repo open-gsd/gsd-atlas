@@ -247,6 +247,8 @@ function syntaxOfTests(matches: readonly Match[]) {
   const named = new Set<number>();
   /** The strings of the file, each once. */
   const said = new Set<string>();
+  /** Where the strings stand, so that a version written as text is told from a number. */
+  const strings = new Set<string>();
   /** The lists, sets and maps that are written in the file. */
   const held = new Set<string>();
   /** What is given a value by assignment to its name, and that value. */
@@ -337,6 +339,7 @@ function syntaxOfTests(matches: readonly Match[]) {
         token(capture.span, text, false);
         said.add(text);
         literals.set(node, text);
+        strings.add(node);
       } else if (name === 'held.value') held.add(node);
       else if (name === 'declarator.value') declarators.push({ pattern: of('declarator.name'), value: node });
       else if (name === 'declare.node') declared.push({ name: other('declare.name').text, span: other('declare.name').span, from: intervalOf(capture.span) });
@@ -357,7 +360,7 @@ function syntaxOfTests(matches: readonly Match[]) {
   return {
     nots, typeofs, binaries, texts, operatorTokens, followers, ifs, ternaries, loops, tries, catches, elses, exits, leaving,
     blocks, holders, barriers, optionals, endings, tokens, identifiers, passed, bindings, declared, leafNames, invokes,
-    arguments_, stops, fills, lasts, bags, objects, named, said, held, literals, gives, cases,
+    arguments_, stops, fills, lasts, bags, objects, named, said, strings, held, literals, gives, cases,
     functions, returned, awaits, exported, fractions,
   }; // prettier-ignore
 }
@@ -703,6 +706,15 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
     followed.set(declaration, numbers);
     return numbers;
   }
+  /** The text that `node` is, written there or in a constant of the file. */
+  function textOf(node: string, depth = 0): string | undefined {
+    const at = unwrap(node);
+    if (tests.strings.has(at)) return tests.literals.get(at);
+    const name = tests.identifiers.get(at);
+    if (name === undefined || depth >= MAX_NAMED) return undefined;
+    const [value] = read.values.get(declarationOf(name, spanOfNode(at))) ?? [];
+    return value === undefined ? undefined : textOf(value, depth + 1);
+  }
   /** The lists that a call was already compared with. */
   const listed = new Set<readonly string[]>();
 
@@ -739,14 +751,22 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
   }
   const tested = testedCalls(tests, read, expressions);
   for (const [node, { callee, text }] of tests.invokes) {
-    if (!tested.has(node) || runtime.converts.test(text)) continue;
+    if (runtime.converts.test(text)) continue;
     const given = (tests.arguments_.get(intervalOfNode(node).end) ?? []).slice(0, MAX_PARENTS);
     const bag = (each: string): boolean => bags.has(each) || functions.has(unwrap(each));
     const takes = (each: string): boolean => !bag(each) && version(each);
     const receiver = reads(intervalOfNode(callee));
     if (!receiver && !given.some(takes)) continue;
     const key = apiOf(unwrap(callee))?.key;
-    if (key !== undefined && runtime.compares(key)) {
+    if (!tested.has(node)) {
+      // Where no result is used, only the version beside one that is written as text is a comparison.
+      if (!given.some(takes)) continue;
+      for (const each of given) {
+        const written = textOf(each);
+        const range = written === undefined || !/\d/.test(written) ? undefined : runtime.named(written);
+        if (typeof range === 'string') found.add(range);
+      }
+    } else if (key !== undefined && runtime.compares(key)) {
       // The versions that are compared; an operator stands between them, and what stands after them is an option.
       const sides = given.filter((each) => !OPERATOR_TEXT.test(tests.literals.get(unwrap(each)) ?? '?')).slice(0, 2);
       const others = sides.filter((each) => !takes(each));

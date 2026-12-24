@@ -180,9 +180,10 @@ widgets.turn(); // blocks: 22 lacks turn
 | --- | --- |
 | `<`, `<=`, `>`, `>=`, `==`, `===`, `!=` or `!==` with the running version, or a part of it, on one side, or a `case` of a `switch` on it | `if (major < 22) fail();`, `process.version >= 'v22'` |
 | A call whose result is tested and that is given the running version and a version or range written as text or number | `if (!semver.satisfies(process.version, '>=22')) …`, `assert(atLeast(process.versions.node, 22));` |
+| A call, tested or not, that is given the running version and a version written as text, there or in a constant of the file | `assertNode(process.version, '22.0.0');` |
 | A tested call that is given the running version and one more argument that Atlas cannot read | `if (compareVersions(process.versions.node, MIN) < 0) …` |
 
-A result is tested when the call stands in a condition, is negated or compared, is returned by a function, is exported, or is kept in a name that is then tested. So `send(process.version, 30);` and `Buffer.alloc(32, process.version)` compare nothing, and neither does a call that only stands as a statement, as `requireNode(process.version, '22.0.0');` of another file.
+A result is tested when the call stands in a condition, is negated or compared, is returned by a function, is exported, or is kept in a name that is then tested. Without that, only a version written as text counts: `send(process.version, 30);`, `Buffer.alloc(32, process.version)` and `checkNode(process.version, pkg.engines.node);` compare nothing.
 
 The running version is `process.version` or `process.versions.node`. Another entry of `process.versions`, such as `modules` or `bun`, is not it. It may come through a name or a pattern, as `const { versions } = process;`, through `split`, `slice`, `replace`, `Number`, `parseInt`, `semver.major` and the like, through a function of the file, or through a property of an object that the file declares and that holds it. A property of another object with the same name is not it: after `res.json({ version: process.version })`, `manifest.version !== cache.version` compares nothing. A `length` is not the version either.
 
