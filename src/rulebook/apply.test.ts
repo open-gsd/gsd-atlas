@@ -531,7 +531,8 @@ One logger.
 test('every way of writing the earlier keys keeps them', async () => {
   const entry = `{by: "human:owner-id", at: "${EARLIER}"}`;
   const head = 'type: Governed Rule\ntitle: Use the project logger\n';
-  const dated = 'generated: {by: agent:codex, at: "2026-12-20T08:00:00Z"}\n';
+  // Generated after the earlier approval, which is therefore history and not current.
+  const dated = 'generated: {by: agent:codex, at: "2026-12-22T08:00:00Z"}\n';
   const layouts: readonly (readonly [string, string, number])[] = [
     ['one mapping', `${head}${dated}verified:\n  by: human:owner-id\n  at: ${EARLIER}\n`, 2],
     ['one flow mapping', `${head}${dated}verified: ${entry}\n`, 2],
@@ -547,13 +548,13 @@ test('every way of writing the earlier keys keeps them', async () => {
   for (const [name, frontmatter, count] of layouts) {
     for (const eol of ['\n', '\r\n']) {
       await inRepo(async ({ root }) => {
-        const before = `﻿---\n${frontmatter}---\nOne logger.\n`.replaceAll('\n', eol);
+        const before = `\uFEFF---\n${frontmatter}---\nOne logger.\n`.replaceAll('\n', eol);
         write(root, RULE_FILE, before);
         assert.deepEqual(await apply(root, approveOf(RULE_FILE)), { ok: true, path: RULE_FILE }, name);
         const written = read(root, RULE_FILE);
         assert.deepEqual(approvalOf(concept(root, RULE_FILE)), { state: 'approved', by: 'human:reviewer', at: AT }, name);
         assert.equal(verifiedOf(root, RULE_FILE).length, count, name);
-        assert.equal(written.startsWith(`﻿---${eol}`), true, name);
+        assert.equal(written.startsWith(`\uFEFF---${eol}`), true, name);
         assert.equal(written.endsWith(`---${eol}One logger.${eol}`), true, name);
         assert.equal(written.split(eol).join('').includes('\n'), false, `${name}: one kind of line end`);
         const was = parseConcept(before);

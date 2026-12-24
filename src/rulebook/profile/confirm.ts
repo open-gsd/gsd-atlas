@@ -29,6 +29,14 @@ export interface RepositoryWriter {
   remove(relPath: string): Promise<'removed' | 'refused' | 'failed'>;
 }
 
+/** The names of a repo-relative `/` path, or undefined when it could lead elsewhere. */
+function namesOf(relPath: string): { readonly folders: readonly string[]; readonly file: string } | undefined {
+  const folders = relPath.split('/');
+  const file = folders.pop() ?? '';
+  if (path.isAbsolute(relPath) || [...folders, file].some((s) => s === '' || s === '.' || s === '..')) return undefined;
+  return { folders, file };
+}
+
 /**
  * A writer confined to `repoDir`: a temporary file in the target's directory, flushed, then renamed over the target.
  * Every directory on the way is resolved before anything is made or written in it, so a link that leads out of the
@@ -43,13 +51,28 @@ export function createRepositoryWriter(repoDir: string): RepositoryWriter {
   }
   return {
     repository,
-    async remove() {
-      return 'failed';
+    async remove(relPath) {
+      const names = namesOf(relPath);
+      if (names === undefined) return 'refused';
+      try {
+        const root = fs.realpathSync.native(repoDir);
+        let dir = root;
+        for (const segment of names.folders) {
+          dir = fs.realpathSync.native(path.join(dir, segment));
+          if (!isInside(root, dir)) return 'refused';
+        }
+        // A link in the last place is removed itself, not what it points at.
+        await fs.promises.unlink(path.join(dir, names.file));
+        return 'removed';
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+        return code === 'ENOENT' || code === 'ENOTDIR' ? 'removed' : 'failed';
+      }
     },
     async writeText(relPath, text) {
-      const segments = relPath.split('/');
-      const name = segments.pop() ?? '';
-      if (path.isAbsolute(relPath) || [...segments, name].some((s) => s === '' || s === '.' || s === '..')) return 'refused';
+      const names = namesOf(relPath);
+      if (names === undefined) return 'refused';
+      const { folders: segments, file: name } = names;
       let temporary: string | undefined;
       try {
         const root = fs.realpathSync.native(repoDir);
