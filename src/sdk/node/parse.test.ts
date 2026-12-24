@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { SdkSymbolRow } from '../../fact-store/index.ts';
-import { added, klass, method, nodeDocument, page, property, section } from './__fixtures__/widgets.ts';
+import { added, event, klass, method, nodeDocument, page, property, section } from './__fixtures__/widgets.ts';
 import type { Entry } from './__fixtures__/widgets.ts';
 import { parseNodeApi } from './parse.ts';
 import { REPLACEMENT_ALIASES, replacementIn } from './replacement.ts';
@@ -144,7 +144,113 @@ test('rows are sorted by key and a document gives the same rows again', () => {
   assert.deepEqual(parse(nodeDocument()).symbols, first);
 });
 
+/** The keys of `rows` under `start`, with their kinds. */
+const under = (rows: ReadonlyMap<string, SdkSymbolRow>, start: string): readonly (readonly [string, string])[] =>
+  [...rows.values()].filter((row) => row.key.startsWith(start)).map((row) => [row.key, row.kind]);
+
+test('what stands below a property is reached through it', () => {
+  const tools = (more: readonly Entry[]): Entry =>
+    property('`widgets.tools`', {
+      methods: [method('`widgets.tools.cut(x)`'), method('`tools.bend()`'), ...more],
+      properties: [
+        property('`edge` Type: {number}', { properties: [property('`edge` Type: {number}')] }),
+        property('{number}', { name: 'dull', properties: [property('`tip` Type: {number}')] }),
+      ],
+      events: [event("Event: `'snap'`")],
+      classes: [klass('Class: `ToolBox`', { methods: [method('`toolBox.open()`')] })],
+    });
+  const parsed = (more: readonly Entry[] = []) => parse({ modules: [page('widgets', { properties: [tools(more)] })] });
+  const plain = parsed();
+  const rows = new Map(plain.symbols.map((row) => [row.key, row]));
+  assert.deepEqual(under(rows, 'node:widgets#'), [
+    ['node:widgets#tools', 'property'],
+    ['node:widgets#tools#ToolBox', 'class'],
+    ['node:widgets#tools#ToolBox#open', 'instance-method'],
+    ['node:widgets#tools.bend', 'method'],
+    ['node:widgets#tools.cut', 'method'],
+    ['node:widgets#tools.dull', 'property'],
+    ['node:widgets#tools.dull.tip', 'property'],
+    ['node:widgets#tools.edge', 'property'],
+    ['node:widgets#tools.edge.edge', 'property'],
+  ]);
+
+  // A dotted heading that does not hold the property's name says nothing of where its API is.
+  const elsewhere = parsed([method('`gears.spin()`')]);
+  assert.deepEqual([elsewhere.symbols, elsewhere.skipped], [plain.symbols, plain.skipped + 1]);
+  const nameless = parsed([{}, 7 as never, method('How to call it'), method('`widgets.tools.bad-name()`')]);
+  assert.deepEqual([nameless.symbols, nameless.skipped], [plain.symbols, plain.skipped + 4]);
+
+  const empty = rowsOf({ modules: [page('widgets', { properties: [property('`widgets.tools`')] })] });
+  assert.deepEqual([...empty.keys()], ['node:widgets', 'node:widgets#tools']);
+
+  // A part of a module that is a module of its own has the part's keys, and the part is listed as a module.
+  const types = property('`util.types`', { methods: [method('`util.types.isCog(value)`')] });
+  const util = rowsOf({ modules: [page('util', { stability: 2, properties: [types] })] });
+  assert.deepEqual([...util.keys()], ['node:util', 'node:util#types', 'node:util/types', 'node:util/types#isCog']);
+  assert.equal(rowAt(util, 'node:util/types').kind, 'module');
+});
+
+test('what stands below a method is an overload or a member of it', () => {
+  const join = method('`widgets.join()`', {
+    ...added('v20.0.0'),
+    methods: [
+      method('`widgets.join(options)`', { stability: 1, ...added('v22.0.0') }),
+      method('`widgets.join(path[, cb])`', added('v20.0.0')),
+      method('`widgets.join.skip()`'),
+      method('`twist()`'),
+    ],
+    properties: [property('`custom` Type: {symbol}'), property('`options.detached` Type: {boolean}')],
+  });
+  const mesh = method('`gear.mesh()`', {
+    methods: [method('`gear.mesh(other)`'), method('`gear.mesh.skip()`')],
+    properties: [property('`destroyed` Type: {boolean}')],
+  });
+  const widgets = (methods: readonly Entry[], teeth: readonly Entry[]) =>
+    parse({ modules: [page('widgets', { stability: 2, methods, classes: [klass('Class: `widgets.Gear`', { methods: teeth })] })] });
+  const made = widgets([join], [mesh]);
+  const rows = new Map(made.symbols.map((row) => [row.key, row]));
+  assert.deepEqual(under(rows, 'node:widgets#'), [
+    ['node:widgets#Gear', 'class'],
+    ['node:widgets#Gear#mesh', 'instance-method'],
+    ['node:widgets#join', 'method'],
+    ['node:widgets#join.custom', 'property'],
+    ['node:widgets#join.skip', 'method'],
+  ]);
+  const joined = rowAt(rows, 'node:widgets#join');
+  assert.deepEqual([joined.stability, joined.added], ['2', ['20.0.0']]);
+  for (const key of ['node:widgets#join.detached', 'node:widgets#options.detached']) assert.equal(rows.get(key), undefined, key);
+  // The bare method, the option, and below the instance method its member and its property.
+  const bare = widgets([method('`widgets.join()`')], [method('`gear.mesh()`')]);
+  assert.equal(made.skipped, bare.skipped + 4);
+});
+
+test("the loader's members are members of the global require", () => {
+  const resolve = method('`require.resolve(request)`', { methods: [method('`require.resolve.paths(request)`')] });
+  const loader = method('`require(id)`', {
+    properties: [property('`cache` Type: {Object}'), property('`main` Type: {Object}')],
+    methods: [resolve],
+  });
+  const rows = rowsOf({ modules: [page('modules', { modules: [section('The module scope', { methods: [loader] })] })] });
+  assert.deepEqual(under(rows, ''), [
+    ['global#require', 'method'],
+    ['global#require.cache', 'property'],
+    ['global#require.main', 'property'],
+    ['global#require.resolve', 'method'],
+    ['global#require.resolve.paths', 'method'],
+  ]);
+});
+
 test('hostile input gives a result and never throws', () => {
+  // Members below members are read to the depth of sections, and no further.
+  let members = property('`n` Type: {number}');
+  for (let depth = 0; depth < 40; depth += 1) members = property('`n` Type: {number}', { properties: [members] });
+  const deep = rowsOf({ modules: [page('widgets', { properties: [members] })] });
+  const named = (count: number): string => `node:widgets#${Array.from({ length: count }, () => 'n').join('.')}`;
+  assert.ok(deep.has(named(33)));
+  assert.ok(!deep.has(named(34)));
+  for (let depth = 0; depth < 5000; depth += 1) members = property('`n` Type: {number}', { methods: [members] });
+  assert.doesNotThrow(() => parseNodeApi({ modules: [page('widgets', { properties: [members] })] }, OPTIONS));
+
   let nested: unknown = [];
   for (let depth = 0; depth < 100_000; depth += 1) nested = [nested];
   assert.doesNotThrow(() => parseNodeApi({ modules: [page('widgets', { extra: nested })] }, OPTIONS));
