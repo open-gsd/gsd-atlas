@@ -24,6 +24,10 @@ export interface BlockInput {
   readonly breaks: readonly JudgedBreak[];
   /** How often the session was already redirected for the break's rule on its file. */
   readonly repeatsOf: (broken: JudgedBreak) => number;
+  /** How many redirects make a break an escalation, and why it then is one. Default: `ESCALATE_AFTER`, `repeated`. */
+  readonly escalation?: { readonly after: number; readonly because: 'repeated' | 'another_way' | 'still_open_at_stop' };
+  /** The change is already in the file. */
+  readonly alreadyWritten?: true;
   readonly profile: ProfileStatus;
   readonly unchecked: Judged['unchecked'];
   readonly advice: Judged['advice'];
@@ -80,9 +84,10 @@ export function judgementContext({ advice, unchecked }: Pick<Judged, 'advice' | 
 
 /** The verdict for the breaks of one change, the repeated ones first. Undefined: there is no break. */
 export function blockVerdict(input: BlockInput): Extract<Verdict, { kind: 'redirect' | 'escalate' }> | undefined {
+  const { after, because } = input.escalation ?? { after: ESCALATE_AFTER, because: 'repeated' as const };
   const counted = input.breaks.map((broken) => ({ broken, tried: input.repeatsOf(broken) }));
-  const repeated = counted.filter(({ tried }) => tried >= ESCALATE_AFTER);
-  const ordered = [...repeated, ...counted.filter(({ tried }) => tried < ESCALATE_AFTER)];
+  const repeated = counted.filter(({ tried }) => tried >= after);
+  const ordered = [...repeated, ...counted.filter(({ tried }) => tried < after)];
   const [first, ...more] = ordered.slice(0, VERDICT_MAX_BREAKS).map(({ broken }) => broken);
   if (first === undefined) return undefined;
   const block = {
@@ -90,13 +95,14 @@ export function blockVerdict(input: BlockInput): Extract<Verdict, { kind: 'redir
     ...(more.length === 0 ? {} : { more_breaks: more.map(verdictBreak) }),
     ...(ordered.length > VERDICT_MAX_BREAKS ? { omitted: ordered.length - VERDICT_MAX_BREAKS } : {}),
     ...(first.draft === undefined ? {} : { draft_path: first.draft }),
+    ...(input.alreadyWritten === undefined ? {} : { already_written: true }),
     ...report(input),
     profile: input.profile,
   };
   const worst = repeated[0];
   if (worst === undefined) return { kind: 'redirect', ...block };
   const escalation = {
-    because: 'repeated' as const,
+    because,
     instruction: ESCALATION_INSTRUCTION,
     ...(first.allow === undefined ? {} : { allow_command: first.allow }),
     tried: worst.tried,
