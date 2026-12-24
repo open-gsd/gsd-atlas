@@ -44,11 +44,13 @@ import {
   applicableRules,
   approvalOf,
   availabilityOver,
+  foldKey,
   isCodeFile,
   isProtectedPath,
   protectedFindings,
 } from '../rulebook/index.ts';
 import type { ActiveException, ActiveRule, ApiFacts, FactsPort, FileChange, ProfileReading } from '../rulebook/index.ts';
+import { originalOf } from '../sdk/index.ts';
 import { CHECK_SCHEMA, CheckRefused, runCheck } from './check.ts';
 import type { CheckRequestDeps } from './check.ts';
 import { createDiffCheck } from './diff-check.ts';
@@ -423,9 +425,13 @@ const mayBeCode = (file: string): boolean => isCodeFile(file) || path.posix.extn
 const under = (file: string, folder: string): boolean => file === folder || file.startsWith(`${folder}/`);
 const bare = (key: string): string => key.replace(/^node:/, '');
 
-/** The catalog keys that `symbol` names: as written, as a module's member, or as a global. */
+/**
+ * The catalog keys that `symbol` names: as written, as a module's member, or as a global. Each is looked up as a use of
+ * it is spelt (`util.types.x` is `node:util/types#x`) and as it stands.
+ */
 function keysOf(symbol: string, facts: FactsPort, modules: readonly string[]): string[] {
-  const known = (keys: readonly string[]): string[] => keys.filter((key) => facts.api(key) !== null);
+  const known = (keys: readonly string[]): string[] =>
+    [...new Set(keys.flatMap((key) => [foldKey(key), key]))].filter((key) => facts.api(key) !== null);
   if (symbol.includes('#')) return known(symbol.startsWith('node:') ? [symbol] : [symbol, `node:${symbol}`]);
   const written = symbol.replace(/^node:/, '');
   const dot = written.indexOf('.');
@@ -433,7 +439,9 @@ function keysOf(symbol: string, facts: FactsPort, modules: readonly string[]): s
   const whole = known([`node:${written}`, `global#${written}`]);
   if (whole.length > 0 || symbol.startsWith('node:')) return whole;
   const members = known(modules.map((module) => `node:${module}#${written}`));
-  return members.length > SAME_NAME_MAX ? [] : members;
+  // A function that several names of one module give is one API, under the name it is copied from.
+  const apis = members.filter((key) => !members.includes(originalOf(key) ?? ''));
+  return apis.length > SAME_NAME_MAX ? [] : apis;
 }
 
 /** A line of code that uses the API of `key`, for the judge to decide. Null: such a use can not be written. */
@@ -600,10 +608,11 @@ function rulesOf(
 
     // What a person allows for a named symbol, where the question's paths are.
     const opens = ({ scope, concept }: ActiveException): boolean => !concept.rule.startsWith(scope === 'repository' ? 'shared/' : 'repo/');
-    const named = [...keys, ...asked.symbols].map(bare);
+    // An exception's `api` and a symbol are both read as the judge reads them, so that any spelling finds the other.
+    const named = [...keys, ...asked.symbols, ...asked.symbols.map(foldKey)].map(bare);
     const covers = (api: string): boolean => named.some((key) => key === api || key.startsWith(`${api}.`) || key.startsWith(`${api}#`));
     const exceptions: RuleException[] = set.exceptions
-      .filter((each) => approvalOf(each.concept).state === 'approved' && opens(each) && covers(bare(each.concept.api)))
+      .filter((each) => approvalOf(each.concept).state === 'approved' && opens(each) && covers(bare(foldKey(each.concept.api))))
       .filter(({ concept: { until } }) => until === null || today <= until)
       // As for a judgement, both names of a path have to fit: the one asked about and the one it lands on.
       .filter(

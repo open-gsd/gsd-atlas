@@ -3,6 +3,7 @@ export { lookup, parseSdkId, sdkId } from './lookup.ts';
 export type { LookupResult, SdkAvailability, SdkIdParts, SymbolFacts } from './lookup.ts';
 export { parseNodeApi } from './node/parse.ts';
 export type { NodeApiError, ParseNodeApiOptions, ParsedNodeApi } from './node/parse.ts';
+export { originalOf } from './node/owners.ts';
 export { NODE_PARSER_VERSION, buildNodeFacts, buildTypescriptFacts, typescriptInstall } from './build.ts';
 export type { BuildNodeFactsOptions, BuildReport, BuildTypescriptFactsOptions } from './build.ts';
 export { builtinSince } from './node/replacement.ts';
