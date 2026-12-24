@@ -21,7 +21,7 @@ import { isBuiltin } from 'node:module';
 
 import { allowCommand, authoredFindings, concerns, IMPORTS, landed, shownId, takenThrough } from './authored.ts';
 import type { ActiveRule, AuthoredDecision } from './authored.ts';
-import { FAMILIES, SDKS } from './families/index.ts';
+import { FAMILIES, SDKS, uncheckedBy } from './families/index.ts';
 import type { Context, Fact, FactsPort, Family, Found } from './families/index.ts';
 import type { Sdk } from './families/sdk.ts';
 import { BUILTIN_FAMILIES, fill } from './families/wording.ts';
@@ -393,16 +393,11 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
 
   const context: Context = { engines: input.engines };
   const on = platformOf(input.platform);
-  let active: readonly Family[] = [];
-  if (facts === undefined || facts.ready.length === 0) {
-    skip(on.families, facts === undefined ? 'catalog_unavailable' : 'sdk_facts_missing');
-  } else {
-    active = on.families.filter((family) => {
-      const reason = family.unchecked(facts, context);
-      if (reason !== null) skip([family], reason);
-      return reason === null;
-    });
-  }
+  const active = on.families.filter((family) => {
+    const reason = uncheckedBy(family, facts, context);
+    if (reason !== null) skip([family], reason);
+    return reason === null;
+  });
   // Without a rule to decide, no file is parsed.
   const parsing = active.length > 0 || authored.length > 0;
   if (!parsing && (linter === undefined || linted.length === 0)) return judgement();

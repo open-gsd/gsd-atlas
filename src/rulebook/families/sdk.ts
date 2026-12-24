@@ -8,6 +8,19 @@ import type { ApiUse } from '../uses/analyse.ts';
 import type { ApiFacts, Context, FactsPort, Family, Found } from './index.ts';
 import type { Nouns } from './wording.ts';
 
+/**
+ * The words for each way that keeps a missing API behind a test. Which of them a finding says, the policy decides
+ * (`policy.ts`).
+ */
+export interface KeepWays {
+  /** Load the module behind a version test. */
+  readonly load: string;
+  /** Import the module as a whole and test for the member of `key`, with an example where one can be written. */
+  readonly importWhole: (key: string) => Found['approved_way'];
+  /** Test before the use. */
+  readonly test: string;
+}
+
 /** What a fact's own level word means. */
 export type Level = 'stable' | 'experimental' | 'deprecated' | 'legacy';
 
@@ -38,8 +51,7 @@ export interface Sdk {
   readonly replaceable: (key: string) => boolean;
   /** A second way that Atlas names beside `replacement` for a use of `key`, or undefined. */
   readonly pairOf: (key: string, replacement: string) => string | undefined;
-  /** The way that keeps a missing API behind a test. `moduleLacked`: some version of the target lacks its module. */
-  readonly keepWay: (use: ApiUse, moduleLacked: boolean) => Found['approved_way'];
+  readonly keep: KeepWays;
 }
 
 /** A use that a source of facts may call deprecated: the key a finding names, how its fact names it, and the fact. */

@@ -35,8 +35,17 @@ async function usesOf(code: string, file: string): Promise<readonly ApiUse[]> {
   return analysis.uses;
 }
 
-/** The guard's kind, or the whole of a version guard, so that a table says the range too. */
-const told = (use: ApiUse): string | null => (use.guard === null ? null : use.guard.kind === 'version' ? `version ${use.guard.range}` : use.guard.kind);
+/** A compared version as a table writes it: the range's version, without the places that stand for "all of it". */
+const written = (range: string | null): string => (range === null ? '?' : range.replace(/^>=|(\.999999)+$/g, ''));
+
+/**
+ * The guard's kind, or the whole of a version guard, so that a table says the range too. Without a guard, what the file
+ * compares the running version with, which the policy weighs.
+ */
+const told = (use: ApiUse): string | null => {
+  if (use.guard !== null) return use.guard.kind === 'version' ? `version ${use.guard.range}` : use.guard.kind;
+  return use.versions === undefined ? null : `compared ${use.versions.map(written).join(' ')}`;
+};
 
 const SPIN = 'node:widgets#spin';
 
@@ -173,8 +182,8 @@ test('a semver test of the running version, or a major comparison, gives the ran
       ["const done = semver.gte(process.versions.node, '24.9.0') ? widgets.spin() : 0;", ['version >=24.9.0']],
       ["if (!semver.gte(process.versions.node, '24.9.0')) {} else widgets.spin();", ['version >=24.9.0']],
       ["function run() { if (!semver.gte(process.versions.node, '24.9.0')) return; widgets.spin(); }", ['version >=24.9.0']],
-      ["if (semver.gte(process.versions.node, '24.9.0')) {} else widgets.spin();", [U]],
-      ["if (semver.gte(process.versions.node, '24.9.0')) {}\nwidgets.spin();", [null]],
+      ["if (semver.gte(process.versions.node, '24.9.0')) {} else widgets.spin();", ['compared 24.9.0']],
+      ["if (semver.gte(process.versions.node, '24.9.0')) {}\nwidgets.spin();", ['compared 24.9.0']],
       // A test of the member says more than any version does.
       ["if (semver.gte(process.versions.node, '24.9.0')) { if (widgets.spin) widgets.spin(); }", [P, P]],
     ],
@@ -237,39 +246,90 @@ test('the range that reaches a guarded use', () => {
 
 const U = 'unread';
 
-test('a version test that cannot be read is unread', async () => {
+test('a version test in no published form is a comparison, with what it names', async () => {
   await check(
     [
-      ["if (semver.gte(process.versions.node, '25')) widgets.spin();", [U]],
-      ['if (semver.gte(process.versions.node, MIN)) widgets.spin();', [U]],
-      ["if (semver.satisfies(process.versions.node, 'newest')) widgets.spin();", [U]],
-      ["if (semver.satisfies(process.versions.node, '>=24.9.0', options)) widgets.spin();", [U]],
-      ["if (semver.gte(process.version, '24.9.0')) widgets.spin();", [U]],
-      ["if (process.version >= 'v24.9.0') widgets.spin();", [U]],
-      ["if (process.version.slice(1) >= '24') widgets.spin();", [U]],
-      ["if (semver.lt(process.versions.node, '24.9.0')) {} else widgets.spin();", [U]],
-      ["if (Number(process.versions.node.split('.')[0]) > 24) widgets.spin();", [U]],
-      ['function run() { if (major(process.versions.node) < 25) return; widgets.spin(); }', [U]],
-      ['const Number = String;\nif (Number(process.versions.node.split(\'.\')[0]) >= 25) widgets.spin();', [U]],
+      ["if (semver.gte(process.versions.node, '25')) widgets.spin();", ['compared 25']],
+      ['if (semver.gte(process.versions.node, MIN)) widgets.spin();', ['compared ?']],
+      ["if (semver.satisfies(process.versions.node, 'newest')) widgets.spin();", ['compared ?']],
+      ["if (semver.satisfies(process.versions.node, '>=24.9.0', options)) widgets.spin();", ['compared 24.9.0']],
+      ["if (semver.gte(process.version, '24.9.0')) widgets.spin();", ['compared 24.9.0']],
+      ["if (process.version >= 'v24.9.0') widgets.spin();", ['compared 24.9.0']],
+      ["if (process.version.slice(1) >= '24') widgets.spin();", ['compared 24']],
+      ["if (semver.lt(process.versions.node, '24.9.0')) {} else widgets.spin();", ['compared 24.9.0']],
+      ["if (Number(process.versions.node.split('.')[0]) > 24) widgets.spin();", ['compared 25']],
+      ['function run() { if (major(process.versions.node) < 25) return; widgets.spin(); }', ['compared 25']],
+      ['const Number = String;\nif (Number(process.versions.node.split(\'.\')[0]) >= 25) widgets.spin();', ['compared 25']],
     ],
     EXTENSIONS,
     SEMVER,
   );
   await check(
-    [["import semver from './semver.ts';\nif (semver.gte(process.versions.node, '24.9.0')) widgets.spin();", [U]]],
+    [["import semver from './semver.ts';\nif (semver.gte(process.versions.node, '24.9.0')) widgets.spin();", ['compared 24.9.0']]],
     EXTENSIONS,
   );
 });
 
-test('a test stored in a variable, and destructured version numbers, are unread', async () => {
+test('a test stored in a variable, and destructured version numbers, are read', async () => {
   await check([
     ["const has = typeof widgets.spin === 'function';\nif (has) widgets.spin();", [P, U]],
     ['const has = widgets.spin;\nif (!has) {} else widgets.spin();', [U, U]],
-    ["const [major] = process.versions.node.split('.').map(Number);\nif (major >= 25) widgets.spin();", [U]],
-    ["const full = process.versions.node;\nconst first = full.split('.')[0];\nif (first >= 25) widgets.spin();", [U]],
-    ['const { node } = process.versions;\nif (node > oldest) widgets.spin();', [U]],
+    ["const [major] = process.versions.node.split('.').map(Number);\nif (major >= 25) widgets.spin();", ['compared 25']],
+    ["const full = process.versions.node;\nconst first = full.split('.')[0];\nif (first >= 25) widgets.spin();", ['compared 25']],
+    ['const { node } = process.versions;\nif (node > oldest) widgets.spin();', ['compared ?']],
     ['if (features.spinSupported) widgets.spin();', [null]],
   ]);
+});
+
+test('a comparison of the version names the newest version it says, on whichever side it stands', async () => {
+  const major = "const major = Number(process.versions.node.split('.')[0]);\n";
+  const spin = '\nwidgets.spin();';
+  const forms: readonly (readonly [string, string | null])[] = [
+    ['major < 22', '22'],
+    ['major <= 21', '22'],
+    ['major > 21', '22'],
+    ['major >= 22', '22'],
+    ['major === 22', '22'],
+    ['major != 22', '22'],
+    ['22 > major', '22'],
+    ['21 >= major', '22'],
+    ['21 < major', '22'],
+    ['22 <= major', '22'],
+    ["process.version < 'v22.3'", '22.3'],
+    ["process.version > 'v22.3.0'", '22.3.1'],
+    ["semver.satisfies(process.version, '>=18 <22')", '22'],
+    ["semver.satisfies(process.version, '<=21')", '22'],
+    ["semver.satisfies(process.version, '^18.0.0 || ^22.12.0')", '22.12.0'],
+    ["semver.cmp(process.version, '>=', '22.1.0')", '22.1.0'],
+    ["atLeast(process.versions.node, 22)", '22'],
+    ["atLeast(process.versions.node, '22.3.0', options)", '22.3.0'],
+    ["process.version.startsWith('v22.')", '22'],
+    ['[18, 22].includes(major)', '22 18'],
+    // Nothing is named, so nothing is compared.
+    ['send(process.version)', null],
+    ['path.join(dir, process.version)', null],
+    ["process.version !== ''", null],
+    ["process.version === 'unknown'", null],
+    ["typeof process.version === 'string'", null],
+    ['process.versions.node !== undefined', null],
+    ['process.versions.bun >= 1', null],
+    ["atLeast(other.version, '22.0.0')", null],
+    ['send({ node: process.version }, 22)', null],
+    // A number that cannot be read.
+    ['major < MIN', '?'],
+    ['major < pkg.minimum', '?'],
+    ['major >= oldest + 1', '?'],
+    ['process.version === latest', '?'],
+    ['process.versions.modules >= 127', '?'],
+    ['semver.gte(process.version, pkg.engines.node)', '?'],
+  ];
+  for (const [form, expected] of forms) {
+    const code = `${NS}${SEMVER.slice(NS.length)}${major}export const x = ${form};${spin}`;
+    assert.deepEqual(await guards(code), [expected === null ? null : `compared ${expected}`], form);
+  }
+  // Every comparison of the file is kept, and the number through a declared constant is read.
+  assert.deepEqual(await guards(`${NS}${major}const MIN = 18;\nif (major < MIN || major === 22) stop();${spin}`), ['compared 22 18']);
+  assert.deepEqual(await guards(`${NS}${major}switch (major) { case 18: case 22: break; }${spin}`), ['compared 22 18']);
 });
 
 test('a helper function cannot be read', async () => {
@@ -474,7 +534,7 @@ test('every published form has a case that it guards and a near miss that it doe
       assert.ok(covered.length > 0 && covered.every((guard) => guard !== null && guard !== 'unread'), `${id}: ${JSON.stringify(covered)}`);
       const missed = await guards(`${PREAMBLE}${NEAR_MISSES[id] as string}`, `src/x${extension}`);
       const last = missed.at(-1);
-      assert.ok(last === null || last === 'unread', `${id} near miss: ${JSON.stringify(missed)}`);
+      assert.ok(last === null || last === 'unread' || last?.startsWith('compared'), `${id} near miss: ${JSON.stringify(missed)}`);
     }
   }
 });
@@ -575,45 +635,15 @@ test('a function that only returns is no check of the calls of it', async () => 
   ]);
 });
 
-test('a branch that runs where something is there protects nothing after it', async () => {
+test('a comparison counts whatever its branch does, and a mention of the version does not', async () => {
   await check([
-    ["if (process.versions.node >= '22') enable();\nwidgets.spin();", [null]],
-    ["const major = Number(process.versions.node.split('.')[0]);\nif (major >= 22) enable();\nwidgets.spin();", [null]],
-    ["const major = Number(process.versions.node.split('.')[0]);\nif (22 <= major) enable();\nwidgets.spin();", [null]],
+    ["if (process.versions.node >= '22') enable();\nwidgets.spin();", ['compared 22']],
+    ["const major = Number(process.versions.node.split('.')[0]);\nif (major >= 22) enable();\nwidgets.spin();", ['compared 22']],
+    ["const major = Number(process.versions.node.split('.')[0]);\nif (22 <= major) enable();\nwidgets.spin();", ['compared 22']],
     ['const isBun = !!process.versions.bun;\nif (!isBun) patch();\nwidgets.spin();', [null]],
     ['const headers = { ua: `x/${process.version}` };\nif (!headers.auth) login();\nwidgets.spin();', [null]],
     ['const info = { node: process.version };\nif (verbose(info)) report();\nwidgets.spin();', [null]],
   ]);
-});
-
-test('a version branch that ends in a call of a plain name may end the program, which is advice', async () => {
-  const major = "const major = Number(process.versions.node.split('.')[0]);\n";
-  await check([
-    [`${major}if (major < 22) fail();\nwidgets.spin();`, [U]],
-    [`${major}if (major < 22) { log(); fail(); }\nwidgets.spin();`, [U]],
-    [`${major}if (major < 22) { log(); fail(); // old\n }\nfunction main() { widgets.spin(); }`, [U]],
-    [`${major}if (major < 22) await fail();\nwidgets.spin();`, [U]],
-    [`${major}if (major < 22) { await fail(); }\nwidgets.spin();`, [U]],
-    [`${major}if (major === 20) fail();\nwidgets.spin();`, [U]],
-    [`${major}if (!(major >= 22)) fail();\nwidgets.spin();`, [U]],
-    [`${major}if (major >= 22) {} else fail();\nwidgets.spin();`, [U]],
-    [`${major}major >= 22 || fail();\nwidgets.spin();`, [U]],
-    [`${major}major < 22 && fail();\nwidgets.spin();`, [U]],
-    ["const old = Number(process.versions.node.split('.')[0]) < 22;\nif (old) fail();\nwidgets.spin();", [U]],
-    ["const env = { fresh: process.versions.node >= '22' };\nif (!env.fresh) fail();\nwidgets.spin();", [U]],
-    // A call of a member is no exit, and neither is a branch that does not end in a call.
-    [`${major}if (major < 22) console.warn('x');\nwidgets.spin();`, [null]],
-    [`${major}if (major < 22) { fail(); log.done = true; }\nwidgets.spin();`, [null]],
-    // A branch that runs on the newer versions protects nothing after it.
-    [`${major}if (!(major < 22)) enable();\nwidgets.spin();`, [null]],
-    [`${major}if (major < 22) {} else enable();\nwidgets.spin();`, [null]],
-    [`${major}major >= 22 && enable();\nwidgets.spin();`, [null]],
-    // Without a version in the test, a call says nothing.
-    ['if (ready) fail();\nwidgets.spin();', [null]],
-    // Only what follows in the same block or below it is reached.
-    [`${major}function f() { if (major < 22) fail(); }\nwidgets.spin();`, [null]],
-  ]);
-  await check([["import semver from 'semver';\nif (semver.gte(process.versions.node, '22.0.0')) enable();\nwidgets.spin();", [null]]]);
 });
 
 test('a test by a computed name asks for the members that a string of the file names', async () => {
@@ -656,12 +686,17 @@ test('a call in a condition that is given the exact name is a question about it'
   await check([
     ["if (canUse('spin')) widgets.spin();", [U]],
     ["if (!canUse('spin')) warn();\nwidgets.spin();", [U]],
-    ["if (ready && features.supports(1, 'spin')) widgets.spin();", [U]],
+    ["const ok = canUse('spin');\nif (ok) widgets.spin();", [U]],
     ["export const x = canUse('spin') ? widgets.spin() : 0;", [U]],
     ["canUse('spin') && run();\nwidgets.spin();", [U]],
     ["assert(canUse('spin'));\nwidgets.spin();", [U]],
-    // Not in a condition, or not the name.
+    // Not in a condition, not the name, or not the one argument of a plain function.
+    ["if (features.supports('spin')) widgets.spin();", [null]],
+    ["if (ready && supports(1, 'spin')) widgets.spin();", [null]],
     ["canUse('spin');\nwidgets.spin();", [null]],
+    // The module's own `hasOwnProperty` asks what `Object.hasOwn` does.
+    ["if (widgets.hasOwnProperty('spin')) widgets.spin();", [U]],
+    ["if (cache.hasOwnProperty('spin')) widgets.spin();", [null]],
     ["if (canUse('spin.fast', 'turn')) widgets.spin();", [null]],
     // What a set, a map or a list of the file holds is no question about an API.
     ["const seen = new Set();\nif (seen.has('spin')) run();\nwidgets.spin();", [null]],

@@ -14,7 +14,6 @@
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
@@ -36,6 +35,7 @@ import {
   createRepositoryWriter,
   createTextsReader,
   factHash,
+  foldKey,
   inForce,
   judge,
   loadBundle,
@@ -650,13 +650,6 @@ async function refreshRequest(request: Request, deps: RulesRequestDeps): Promise
 
 type Allowed = Extract<ApplyRequest, { readonly op: 'allow' }>;
 
-/** The name a finding gives `api`: a module of Node goes by its `node:` name. */
-function findingKey(api: string): string {
-  const hash = api.indexOf('#', 1);
-  const module = hash === -1 ? api : api.slice(0, hash);
-  return isBuiltin(module) && !module.startsWith('node:') ? `node:${api}` : api;
-}
-
 /** A file that is neither read nor written: the use that is to be allowed is taken to stand in it. */
 const ALLOWED_USE = 'allowed-use.ts';
 
@@ -672,7 +665,7 @@ async function factOf(repo: Resolved, { rule, api }: Allowed, deps: RulesRequest
     try {
       const facts = withTypeFacts(factsFrom(catalog, engines), catalog, deps.facts.typesOf(repo) ?? []);
       const nowhere = { startLine: 0, startColumn: 0, endLine: 0, endColumn: 0 };
-      const use: ApiUse = { key: findingKey(api), form: 'named_import', span: nowhere, expression: null, in_error: false, static_import: true, guard: null };
+      const use: ApiUse = { key: foldKey(api), form: 'named_import', span: nowhere, expression: null, in_error: false, static_import: true, guard: null };
       const { breaks, advice } = await judge(
         { lane: 'fast', enforcing: true, changes: [{ path: ALLOWED_USE, before: null, after: '' }], platform: PROJECT_PLATFORM, engines },
         { facts, analyser: { analyse: () => Promise.resolve({ uses: [use] }) } },

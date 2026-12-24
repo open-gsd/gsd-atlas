@@ -108,6 +108,12 @@ export interface Family {
   knows?(facts: FactsPort, key: string): boolean;
 }
 
+/** Why `family` is not checked: without facts, or a line of them, no family is; else as the family itself says. */
+export function uncheckedBy(family: Family, facts: FactsPort | undefined, context: Context): ReturnType<Family['unchecked']> | 'catalog_unavailable' {
+  if (facts === undefined) return 'catalog_unavailable';
+  return facts.ready.length === 0 ? 'sdk_facts_missing' : family.unchecked(facts, context);
+}
+
 /**
  * A rule with facts from two sources has a part for each, under one id: a part that cannot be decided is listed unchecked
  * while the other still decides. The parts of a rule never find the same key.

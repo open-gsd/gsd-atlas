@@ -11,6 +11,9 @@ export type Availability =
   | { readonly state: 'absent'; readonly lacking: readonly string[] }
   | { readonly state: 'unknown' };
 
+/** The `added` version of an API that was there from the start, or that no document says when it came: it is before every range. */
+export const SINCE_EVER = '0.0.0';
+
 /** The longest declared range that is parsed: it is repository text. */
 const MAX_DECLARED = 256;
 /** The longest range that is parsed at all. A narrowed range is longer than the declared one it came from. */

@@ -544,9 +544,11 @@ interface DiffWorldOptions {
   readonly host?: WorldOptions['host'];
   /** The Node document whose facts the catalog holds. */
   readonly document?: object;
+  /** Puts more facts into the catalog. */
+  readonly more?: (catalog: Awaited<ReturnType<typeof openCatalog>>, parsed: Extract<ReturnType<typeof parseNodeApi>, { symbols: unknown }>) => void;
 }
 
-async function diffWorld(t: TestContext, { confirm = true, files = SOURCES, host = {}, document = WIDGETS }: DiffWorldOptions = {}) {
+async function diffWorld(t: TestContext, { confirm = true, files = SOURCES, host = {}, document = WIDGETS, more }: DiffWorldOptions = {}) {
   const dirs = makeTempDir();
   t.after(() => dirs.cleanup());
   const cacheRoot = path.join(dirs.path, 'cache');
@@ -567,6 +569,7 @@ async function diffWorld(t: TestContext, { confirm = true, files = SOURCES, host
   const parsed = parseNodeApi(document, { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt: '2026-12-23T00:00:00.000Z' });
   assert.ok(!('error' in parsed), JSON.stringify(parsed));
   catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  more?.(catalog, parsed);
   catalog.close();
   if (confirm) await confirmIn(root);
 
@@ -1168,4 +1171,38 @@ test('a command that repairs one rule file is held to the other rules, which wer
   });
   assert.deepEqual([after.kind, after.rule?.id, after.path], ['redirect', 'repo/logger', 'src/c.ts'], JSON.stringify(after));
   assert.equal((await world.stop('s1')).kind, 'redirect');
+});
+
+test('the Guide says to use an API only where the policy would send an agent to it', async (t) => {
+  const world = await diffWorld(t, {
+    // The range stays below the removal and below the newer line.
+    files: { ...SOURCES, 'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '^24.0.0' } })}\n` },
+    more: (catalog, { sdk, symbols }) => {
+      const polish = symbols.find(({ key }) => key === 'node:widgets#polish') as (typeof symbols)[number];
+      const module = symbols.find(({ key }) => key === 'node:widgets') as (typeof symbols)[number];
+      // An API that Node removed, which only its list of deprecations names, and a module made experimental.
+      const retired = { ...polish, key: 'node:widgets#retired', kind: 'removed', added: [], removed: ['25.0.0'], stability: null };
+      catalog.replaceSdk(sdk, [
+        ...symbols.filter((each) => each !== module),
+        { ...module, stability: '1', stabilityFrom: 'own' },
+        retired,
+      ]);
+      // Only a newer line describes this member, so no document of the range gives it a level.
+      catalog.replaceSdk({ ...sdk, id: 'node:25.0.0', version: '25.0.0' }, [{ ...polish, key: 'node:widgets#later', added: ['24.0.0'] }]);
+    },
+  });
+  const change = { op: 'allow', rule: 'atlas/experimental-api', api: 'node:widgets', reason: 'Kept until the rewrite.' };
+  const preview = await world.send('rules_preview', { change }, 'cli');
+  assert.equal(preview.ok, true, JSON.stringify(preview.diagnostics));
+  const { sha256 } = preview.data as { sha256: string };
+  assert.equal((await world.send('rules_apply', { change, sha256, human_id: 'owner-id' }, 'cli')).ok, true);
+
+  await world.build();
+  for (const symbol of ['node:widgets#retired', 'node:widgets#later']) {
+    const reply = await world.ask({ intent: 'how', symbols: [symbol] });
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    const { approved_way, facts } = reply.data as { approved_way?: unknown; facts: readonly { statement: string }[] };
+    assert.ok(facts[0]?.statement.startsWith(`${symbol}: `), JSON.stringify(reply.data));
+    assert.equal(approved_way ?? null, null, JSON.stringify(reply.data));
+  }
 });

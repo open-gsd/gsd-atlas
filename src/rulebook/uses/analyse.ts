@@ -77,6 +77,11 @@ export interface ApiUse {
   readonly static_import: boolean;
   /** What protects the use from a Node that lacks the API, or null. A guard excuses nothing but a missing API. */
   readonly guard: Guard | null;
+  /**
+   * What the file compares the running version with, as ranges from the version each comparison names on; null where one
+   * cannot be read (D-61). Absent where the file compares it with none, and on a static import, which no test reaches.
+   */
+  readonly versions?: readonly (string | null)[];
   /** The module a part was taken through, when the key is of that part: `require('x').part.y`, or `x.part.y` of a name bound to `x`. */
   readonly loaded?: string;
   /** What the member was taken of, the nearest first, when that is more than the module or the global itself. */
@@ -972,14 +977,15 @@ const byPlace = (a: ApiUse, b: ApiUse): number => a.span.startLine - b.span.star
 function guarded({ above, unsure, bound: _bound, ...use }: Found, syntax: Syntax, conditions: Conditions | undefined): ApiUse {
   const full = { static_import: false, ...use, in_error: syntax.broken(use.span) };
   const guard = (conditions === undefined ? null : guardOf(full, conditions)) ?? (unsure === true ? ({ kind: 'unread' } as const) : null);
-  if (above === undefined) return { ...full, guard };
+  const versions = full.static_import || conditions === undefined || conditions.versions.length === 0 ? {} : { versions: conditions.versions };
+  if (above === undefined) return { ...full, ...versions, guard };
   // A test of the member proves that what holds it is there, but is no published form of a test of that.
   const tested = conditions?.present(use.key, position(use.span.startLine, use.span.startColumn)) === true;
   const within = above.map(({ key, span, read, unsure }): Holding => {
     const own = conditions === undefined ? null : guardOf({ key, span, static_import: false }, conditions);
     return { key, read, guard: own ?? (unsure || tested ? { kind: 'unread' } : null) };
   });
-  return { ...full, guard, within };
+  return { ...full, ...versions, guard, within };
 }
 
 /** `typed`: the file is one of TypeScript, where a name may be a type. */

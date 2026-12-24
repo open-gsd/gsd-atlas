@@ -2,7 +2,7 @@
  * The decisions of the built-in families, on one table for two SDKs (D-60; ADR 32, Proposed): Node's description, and one
  * of an SDK invented here, which writes its keys, versions, levels, targets and words its own way. A case names what it is
  * about once, each SDK writes it in its form, and both must say the same. So a decision that takes one SDK's form for
- * granted, or that a change makes differ between them, fails here.
+ * granted, or that a change makes differ between them, fails here. A change to any branch of `policy.ts` must fail a case.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -14,8 +14,23 @@ import { familiesOf } from './policy.ts';
 import type { Level, Sdk } from './sdk.ts';
 import { fill, policyWords } from './wording.ts';
 
-/** The parts of the one invented module, and a name that another platform has too. */
-type Name = 'module' | 'spin' | 'turn' | 'wheel' | 'wheelSpin' | 'shared' | 'sharedTurn';
+/**
+ * The parts of the one invented module, two names that another platform has too, a built-in of the language, and three
+ * makers of which the deprecated one has a second way by size.
+ */
+type Name =
+  | 'module'
+  | 'spin'
+  | 'turn'
+  | 'wheel'
+  | 'wheelSpin'
+  | 'wheelSpinFast'
+  | 'shared'
+  | 'sharedTurn'
+  | 'builtin'
+  | 'maker'
+  | 'from'
+  | 'sized';
 
 /** How one SDK writes what the cases are about. */
 interface Written {
@@ -23,9 +38,9 @@ interface Written {
   readonly key: Readonly<Record<Name, string>>;
   readonly level: Readonly<Record<Level, string>>;
   readonly version: (number: number) => string;
-  /** The target of a project that runs on `number` and every later version. */
-  readonly from: (number: number) => string;
-  /** The range of a version test that lets `number` and every later version through. */
+  /** The target of a project that runs on `number` and every later version, or every later one below `below`. */
+  readonly from: (number: number, below?: number) => string;
+  /** The range of a version test, and of a compared version, that lets `number` and every later version through. */
   readonly tested: (number: number) => string;
 }
 
@@ -37,16 +52,21 @@ const NODE_WRITTEN: Written = {
     turn: 'node:gears#turn',
     wheel: 'node:gears#Wheel',
     wheelSpin: 'node:gears#Wheel.spin',
+    wheelSpinFast: 'node:gears#Wheel.spin.fast',
     shared: 'global#frob',
     sharedTurn: 'global#frobNew',
+    builtin: 'Array.isArray',
+    maker: 'global#Buffer.new',
+    from: 'global#Buffer.from',
+    sized: 'global#Buffer.alloc',
   },
   level: { stable: '2', experimental: '1.1', deprecated: '0', legacy: '3' },
   version: (number) => `${String(number)}.0.0`,
-  from: (number) => `>=${String(number)}.0.0`,
+  from: (number, below) => `>=${String(number)}.0.0${below === undefined ? '' : ` <${String(below)}.0.0`}`,
   tested: (number) => `>=${String(number)}.0.0`,
 };
 
-/** A target and a tested range are both the lowest version they allow, as one whole number. */
+/** A target is `minimum` or `minimum<below`, in whole numbers, and a tested range is the lowest version it allows. */
 const GIZMO: Sdk = {
   platform: 'gizmo',
   nouns: { sdk: 'Gizmo', target: '`minimum`' },
@@ -54,24 +74,35 @@ const GIZMO: Sdk = {
   noTarget: 'engines_range_missing',
   levelOf: ({ stability }) =>
     stability === 'ready' ? 'stable' : stability === 'beta' ? 'experimental' : stability === 'old' ? 'deprecated' : stability === 'aged' ? 'legacy' : null,
-  moduleOf: (key) => (key.startsWith('world.') ? null : (key.split('/', 1)[0] as string)),
+  moduleOf: (key) => (/^(world|core)\./.test(key) ? null : (key.split('/', 1)[0] as string)),
   holdersOf: (key) => {
     const [module, member = ''] = key.split('/');
     const parts = member.split('.');
     return parts.slice(1).map((_, at) => `${String(module)}/${parts.slice(0, parts.length - 1 - at).join('.')}`);
   },
   over: ({ added, removed }, target) => {
-    const [minimum, first] = [Number(target), Math.min(...added.map(Number))];
-    const lacking = [...(minimum < first ? [`below ${String(first)}`] : []), ...removed.map((version) => `from ${version}`)];
+    const [minimum = 0, below = Infinity] = target.split('<').map(Number);
+    const first = Math.min(...added.map(Number));
+    // A removal that the target does not reach takes nothing from it.
+    const reached = removed.filter((version) => Number(version) < below);
+    const lacking = [...(minimum < first ? [`below ${String(first)}`] : []), ...reached.map((version) => `from ${version}`)];
     return lacking.length === 0 ? { state: 'present' } : { state: 'absent', lacking };
   },
-  narrowed: (target, range) => String(Math.max(Number(target), Number(range))),
+  narrowed: (target, range) => {
+    const [minimum = 0, below = Infinity] = target.split('<').map(Number);
+    if (Number(range) >= below) return null;
+    return `${String(Math.max(minimum, Number(range)))}${below === Infinity ? '' : `<${String(below)}`}`;
+  },
   compare: (a, b) => Number(a) - Number(b),
   shared: (key) => key.startsWith('world.'),
   sharedWords: () => '{way} Elsewhere this is only advice.',
   replaceable: () => false,
-  pairOf: () => undefined,
-  keepWay: (_use, moduleLacked) => ({ text: moduleLacked ? 'Fetch the gadget first.' : 'Ask the gadget first.' }),
+  pairOf: (key, replacement) => (key.endsWith('.make') && replacement === 'Gadgets/of' ? 'Gadgets/sized' : undefined),
+  keep: {
+    load: 'Fetch the gadget first.',
+    importWhole: (key) => ({ text: `Hold the whole gadget, then ask it for ${key}.` }),
+    test: 'Ask the gadget first.',
+  },
 };
 
 const GIZMO_WRITTEN: Written = {
@@ -82,36 +113,59 @@ const GIZMO_WRITTEN: Written = {
     turn: 'Gadgets/turn',
     wheel: 'Gadgets/Wheel',
     wheelSpin: 'Gadgets/Wheel.spin',
+    wheelSpinFast: 'Gadgets/Wheel.spin.fast',
     shared: 'world.frob',
     sharedTurn: 'world.frobNew',
+    builtin: 'core.isList',
+    maker: 'Gadgets/Wheel.make',
+    from: 'Gadgets/of',
+    sized: 'Gadgets/sized',
   },
   level: { stable: 'ready', experimental: 'beta', deprecated: 'old', legacy: 'aged' },
   version: String,
-  from: String,
+  from: (number, below) => `${String(number)}${below === undefined ? '' : `<${String(below)}`}`,
   tested: String,
 };
 
-/** What the facts hold of one name. Unsaid: stable since version 1. */
+/** What the facts hold of one name. Unsaid: stable since version 1, told of the name itself. */
 interface Entry {
   readonly added?: number;
-  readonly removed?: number;
-  readonly level?: Level;
+  readonly removed?: number | readonly number[];
+  /** `none`: the fact states no level. */
+  readonly level?: Level | 'none';
+  /** The level is the one of the module's page. */
+  readonly page?: true;
   readonly replacement?: Name;
   readonly gone?: true;
+  /** No document of the target describes the name. */
+  readonly undescribed?: true;
+  readonly lowerBound?: true;
+  readonly note?: string;
+  readonly undated?: true;
 }
 
 interface Case {
   readonly name: string;
   readonly facts: Partial<Record<Name, Entry>>;
+  /** The version since which the language has `builtin`. */
+  readonly builtin?: number;
   /** The name the file uses. Unsaid: `spin`. */
   readonly uses?: Name;
   readonly guard?: 'presence' | 'unread' | { readonly from: number };
+  /** The versions the file compares with; null is one that cannot be read. */
+  readonly compared?: readonly (number | null)[];
   /** The members a whole import of the module takes. */
   readonly takes?: readonly Name[];
+  /** The use is no static import, or it makes an instance, or its name may be a type. */
+  readonly dynamic?: true;
+  readonly constructs?: true;
+  readonly typed?: true;
   /** Null: the project says nothing. Unsaid: version 3 on. */
-  readonly target?: null;
-  /** No line of the facts is held. */
-  readonly unheld?: true;
+  readonly target?: null | { readonly from: number; readonly below?: number };
+  /** The lines the facts hold, need and reach. Unsaid: 3 to 6 are held and needed. */
+  readonly ready?: readonly number[];
+  readonly needed?: readonly number[];
+  readonly reached?: readonly number[];
   /** What availability, experimental and deprecated say. */
   readonly says: readonly [string, string, string];
   /** Why availability is not checked. */
@@ -124,12 +178,12 @@ const LATER: Entry = { added: 4 };
 
 const CASES: readonly Case[] = [
   { name: 'in the whole target', facts: { module: MODULE, spin: {} }, says: ['pass', 'pass', 'pass'] },
-  { name: 'missing in a part', facts: { module: MODULE, spin: LATER }, says: ['break spin: keep', 'pass', 'pass'] },
+  { name: 'missing in a part', facts: { module: MODULE, spin: LATER }, says: ['break spin: whole', 'pass', 'pass'] },
   { name: 'missing with its module', facts: { module: LATER, spin: LATER }, says: ['break spin: load', 'pass', 'pass'] },
   { name: 'missing behind a presence test', facts: { module: MODULE, spin: LATER }, guard: 'presence', says: ['pass', 'pass', 'pass'] },
-  { name: 'missing behind a test that cannot be read', facts: { module: MODULE, spin: LATER }, guard: 'unread', says: ['advice spin: keep', 'pass', 'pass'] },
+  { name: 'missing behind a test that cannot be read', facts: { module: MODULE, spin: LATER }, guard: 'unread', says: ['advice spin: whole', 'pass', 'pass'] },
   { name: 'missing behind a version test that keeps the older away', facts: { module: MODULE, spin: LATER }, guard: { from: 4 }, says: ['pass', 'pass', 'pass'] },
-  { name: 'missing behind a version test that lets the older through', facts: { module: MODULE, spin: LATER }, guard: { from: 2 }, says: ['break spin: keep', 'pass', 'pass'] },
+  { name: 'missing behind a version test that lets the older through', facts: { module: MODULE, spin: LATER }, guard: { from: 2 }, says: ['break spin: whole', 'pass', 'pass'] },
   {
     name: 'removed, with a replacement that may be used',
     facts: { module: MODULE, spin: { removed: 5, replacement: 'turn' }, turn: {} },
@@ -138,9 +192,9 @@ const CASES: readonly Case[] = [
   {
     name: 'removed, with a replacement that may not be used',
     facts: { module: MODULE, spin: { removed: 5, replacement: 'turn' }, turn: LATER },
-    says: ['break spin: keep', 'pass', 'pass'],
+    says: ['break spin: whole', 'pass', 'pass'],
   },
-  { name: 'gone, with nothing to use instead', facts: { module: MODULE, spin: { removed: 2, gone: true } }, says: ['break spin: gone', 'pass', 'pass'] },
+  { name: 'gone, with nothing to use instead', facts: { module: MODULE, spin: { removed: 2, gone: true } }, says: ['break spin: gone [gone since 2]', 'pass', 'pass'] },
   { name: 'experimental itself', facts: { module: MODULE, spin: { level: 'experimental' } }, says: ['pass', 'break spin: any stable', 'pass'] },
   { name: 'experimental by its module', facts: { module: BETA_MODULE }, says: ['pass', 'break module: any stable', 'pass'] },
   {
@@ -182,7 +236,7 @@ const CASES: readonly Case[] = [
     says: ['pass', 'pass', 'break shared (shared): use sharedTurn'],
   },
   { name: 'unknown', facts: { module: MODULE }, says: ['pass', 'pass', 'pass'] },
-  { name: 'no facts', facts: {}, unheld: true, says: ['pass', 'pass', 'pass'], unchecked: 'sdk_facts_missing' },
+  { name: 'no facts', facts: {}, ready: [], says: ['pass', 'pass', 'pass'], unchecked: 'sdk_facts_missing' },
   {
     name: 'no target',
     facts: { module: MODULE, spin: { added: 4, level: 'deprecated', replacement: 'turn' }, turn: LATER },
@@ -190,78 +244,418 @@ const CASES: readonly Case[] = [
     says: ['pass', 'pass', 'break spin: use turn'],
     unchecked: 'engines_range_missing',
   },
+  // How a missing API is kept behind a test.
+  { name: 'missing where nothing is imported by name', facts: { module: MODULE, spin: LATER }, dynamic: true, says: ['break spin: test', 'pass', 'pass'] },
+  { name: 'missing with its module, not imported by name', facts: { module: LATER, spin: LATER }, dynamic: true, says: ['break spin: load', 'pass', 'pass'] },
+  { name: 'a missing module', facts: { module: LATER }, uses: 'module', says: ['break module: load', 'pass', 'pass'] },
+  { name: 'missing, of a module no fact knows', facts: { spin: LATER }, says: ['break spin: whole', 'pass', 'pass'] },
+  { name: 'missing, of no module', facts: { shared: LATER }, uses: 'shared', dynamic: true, says: ['break shared (shared): test', 'pass', 'pass'] },
+  // What a missing API is said to be.
+  { name: 'held by something that is missing', facts: { module: MODULE, spin: { added: 4, lowerBound: true } }, says: ['break spin: whole [held]', 'pass', 'pass'] },
+  {
+    name: 'gone after the highest removal',
+    facts: { module: MODULE, spin: { removed: [10, 5], gone: true } },
+    says: ['break spin: gone [gone since 10]', 'pass', 'pass'],
+  },
+  {
+    name: 'gone, with a replacement that may be used',
+    facts: { module: MODULE, spin: { removed: 2, gone: true, replacement: 'turn' }, turn: {} },
+    says: ['break spin: use turn [gone since 2]', 'pass', 'pass'],
+  },
+  { name: 'missing, and replaced but not removed', facts: { module: MODULE, spin: { added: 4, replacement: 'turn' }, turn: {} }, says: ['break spin: whole', 'pass', 'pass'] },
+  { name: 'read on no day that can be told', facts: { module: MODULE, spin: { added: 4, undated: true } }, says: ['break spin: whole [undated]', 'pass', 'pass'] },
+  // A version test.
+  {
+    name: 'behind a version test that the target does not reach',
+    facts: { module: MODULE, spin: { added: 9 } },
+    guard: { from: 7 },
+    target: { from: 3, below: 6 },
+    says: ['pass', 'pass', 'pass'],
+  },
+  // A compared version (D-61).
+  { name: 'compared with a version that has it', facts: { module: MODULE, spin: LATER }, compared: [4], says: ['advice spin: whole', 'pass', 'pass'] },
+  { name: 'compared with a version that lacks it', facts: { module: MODULE, spin: LATER }, compared: [2], says: ['break spin: whole', 'pass', 'pass'] },
+  { name: 'compared with a version that cannot be read', facts: { module: MODULE, spin: LATER }, compared: [null], says: ['advice spin: whole', 'pass', 'pass'] },
+  { name: 'compared with two versions, of which one has it', facts: { module: MODULE, spin: LATER }, compared: [2, 4], says: ['advice spin: whole', 'pass', 'pass'] },
+  {
+    name: 'compared with a version above the target that has it',
+    facts: { module: MODULE, spin: { added: 9 } },
+    compared: [9],
+    target: { from: 3, below: 6 },
+    says: ['advice spin: whole', 'pass', 'pass'],
+  },
+  {
+    name: 'compared with a version above the target that lacks it',
+    facts: { module: MODULE, spin: { added: 9 } },
+    compared: [7],
+    target: { from: 3, below: 6 },
+    says: ['break spin: whole', 'pass', 'pass'],
+  },
+  { name: 'removed, compared with the removal', facts: { module: MODULE, spin: { removed: 5 } }, compared: [5], says: ['advice spin: whole', 'pass', 'pass'] },
+  { name: 'removed, compared with an earlier version', facts: { module: MODULE, spin: { removed: 5 } }, compared: [4], says: ['break spin: whole', 'pass', 'pass'] },
+  {
+    name: 'removed before the whole target, compared with a version of it',
+    facts: { module: MODULE, spin: { removed: 5 } },
+    compared: [6],
+    target: { from: 6 },
+    says: ['break spin: whole', 'pass', 'pass'],
+  },
+  // A built-in of the language as the replacement.
+  {
+    name: 'replaced by a built-in that the whole target has',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'builtin' } },
+    builtin: 3,
+    says: ['pass', 'pass', 'break spin: use builtin'],
+  },
+  {
+    name: 'replaced by a built-in that a part of the target lacks',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'builtin' } },
+    builtin: 4,
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+  },
+  {
+    name: 'replaced by a built-in, with no target',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'builtin' } },
+    builtin: 9,
+    target: null,
+    says: ['pass', 'pass', 'break spin: use builtin'],
+    unchecked: 'engines_range_missing',
+  },
+  {
+    name: 'replaced by a name that nothing knows',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'builtin' } },
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+  },
+  // What may be named as the approved way.
+  {
+    name: 'deprecated, and replaced by an experimental one',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'turn' }, turn: { level: 'experimental' } },
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+  },
+  {
+    name: 'deprecated, and replaced by a legacy one',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'turn' }, turn: { level: 'legacy' } },
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+  },
+  {
+    name: 'deprecated, and replaced by one that is gone',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'turn' }, turn: { removed: 2, gone: true } },
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+  },
+  {
+    name: 'deprecated, and replaced by one of no stated level',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'turn' }, turn: { level: 'none' } },
+    says: ['pass', 'pass', 'break spin: use turn'],
+  },
+  {
+    name: 'deprecated, and replaced by one that only its module describes',
+    facts: { module: BETA_MODULE, spin: { level: 'deprecated', replacement: 'turn' }, turn: { undescribed: true } },
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+  },
+  {
+    name: 'a replacement, with a line of the target not held',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'turn' }, turn: {} },
+    ready: [3],
+    needed: [3, 4],
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+    unchecked: 'sdk_facts_missing',
+  },
+  {
+    name: 'a replacement, with a needed line beyond the target not held',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'turn' }, turn: {} },
+    ready: [3, 4],
+    needed: [3, 4, 5],
+    reached: [3, 4],
+    says: ['pass', 'pass', 'break spin: use turn'],
+    unchecked: 'sdk_facts_missing',
+  },
+  // Levels.
+  { name: 'of no stated level', facts: { module: MODULE, spin: { level: 'none' } }, says: ['pass', 'pass', 'pass'] },
+  {
+    name: 'experimental, with a replacement that may be used',
+    facts: { module: MODULE, spin: { level: 'experimental', replacement: 'turn' }, turn: {} },
+    says: ['pass', 'break spin: use turn', 'pass'],
+  },
+  {
+    name: 'experimental by the level of its module’s page',
+    facts: { module: BETA_MODULE, spin: { level: 'experimental', page: true } },
+    says: ['pass', 'break module: any stable [from module]', 'pass'],
+  },
+  {
+    name: 'deprecated by the level of its module’s page',
+    facts: { module: MODULE, spin: { level: 'deprecated', page: true } },
+    says: ['pass', 'pass', 'advice module: not deprecated [from module]'],
+  },
+  {
+    name: 'of no module, with the level of a page',
+    facts: { shared: { level: 'experimental', page: true } },
+    uses: 'shared',
+    says: ['pass', 'break shared (shared): any stable', 'pass'],
+  },
+  { name: 'legacy, with no replacement', facts: { module: MODULE, spin: { level: 'legacy' } }, says: ['pass', 'pass', 'advice spin: newer'] },
+  {
+    name: 'deprecated, with a note',
+    facts: { module: MODULE, spin: { level: 'deprecated', note: 'Read this first.' } },
+    says: ['pass', 'pass', 'advice spin: not deprecated [note]'],
+  },
+  {
+    name: 'deprecated, with a second way by size',
+    facts: { module: MODULE, maker: { level: 'deprecated', replacement: 'from' }, from: {}, sized: {} },
+    uses: 'maker',
+    says: ['pass', 'pass', 'break maker: use from or sized'],
+  },
+  {
+    name: 'deprecated, with a second way by size that may not be used',
+    facts: { module: MODULE, maker: { level: 'deprecated', replacement: 'from' }, from: {}, sized: LATER },
+    uses: 'maker',
+    says: ['pass', 'pass', 'break maker: use from'],
+  },
+  // What the level of a module says of a member of it.
+  {
+    name: 'described by no document of an experimental module',
+    facts: { module: BETA_MODULE, spin: { undescribed: true } },
+    says: ['pass', 'break module: any stable', 'pass'],
+  },
+  {
+    name: 'described by no document of a module that is not experimental',
+    facts: { module: MODULE, spin: { undescribed: true } },
+    says: ['pass', 'pass', 'pass'],
+  },
+  {
+    name: 'below a member that no document describes',
+    facts: { module: BETA_MODULE, wheel: {}, wheelSpin: { undescribed: true } },
+    uses: 'wheelSpinFast',
+    says: ['pass', 'break module: any stable', 'pass'],
+  },
+  {
+    name: 'below a described member that is below an undescribed one',
+    facts: { module: BETA_MODULE, wheel: { undescribed: true }, wheelSpin: {} },
+    uses: 'wheelSpinFast',
+    says: ['pass', 'pass', 'pass'],
+  },
+  { name: 'a name that may be a type', facts: { module: BETA_MODULE }, typed: true, says: ['pass', 'advice module: any stable', 'pass'] },
+  { name: 'the making of an unknown name', facts: { module: BETA_MODULE }, constructs: true, says: ['pass', 'pass', 'pass'] },
+  {
+    name: 'the making of a name that no document describes',
+    facts: { module: BETA_MODULE, spin: { undescribed: true } },
+    constructs: true,
+    says: ['pass', 'break module: any stable', 'pass'],
+  },
+  {
+    name: 'no member is known and a line of the target is not held',
+    facts: { module: BETA_MODULE },
+    ready: [3],
+    needed: [3, 4],
+    says: ['pass', 'pass', 'pass'],
+    unchecked: 'sdk_facts_missing',
+  },
+  { name: 'no member is known and no line is needed', facts: { module: BETA_MODULE }, ready: [], needed: [], says: ['pass', 'pass', 'pass'], unchecked: 'sdk_facts_missing' },
+  {
+    name: 'no document describes it, and there is no target',
+    facts: { module: BETA_MODULE, spin: { undescribed: true } },
+    target: null,
+    says: ['pass', 'break module: any stable', 'pass'],
+    unchecked: 'engines_range_missing',
+  },
+  {
+    name: 'missing in an experimental module',
+    facts: { module: BETA_MODULE, spin: LATER },
+    says: ['break spin: whole', 'break module: any stable', 'pass'],
+  },
+  {
+    name: 'missing in an experimental module behind a test that cannot be read',
+    facts: { module: BETA_MODULE, spin: LATER },
+    guard: 'unread',
+    says: ['advice spin: whole', 'advice module: any stable', 'pass'],
+  },
+  {
+    name: 'missing in an experimental module behind a presence test',
+    facts: { module: BETA_MODULE, spin: LATER },
+    guard: 'presence',
+    says: ['pass', 'pass', 'pass'],
+  },
+  {
+    name: 'removed from an experimental module for another',
+    facts: { module: BETA_MODULE, spin: { removed: 5, replacement: 'turn' }, turn: {} },
+    says: ['break spin: use turn', 'pass', 'pass'],
+  },
+  {
+    name: 'missing in an experimental module, with a line of the target not held',
+    facts: { module: BETA_MODULE, spin: LATER },
+    ready: [3, 4],
+    needed: [3, 4, 5],
+    reached: [3, 4],
+    says: ['break spin: whole', 'pass', 'pass'],
+    unchecked: 'sdk_facts_missing',
+  },
+  {
+    name: 'experimental, in an experimental module, and missing',
+    facts: { module: BETA_MODULE, spin: { added: 4, level: 'experimental' } },
+    says: ['break spin: whole', 'break spin: any stable + break module: any stable', 'pass'],
+  },
+  {
+    name: 'experimental by its page, in an experimental module, and missing',
+    facts: { module: BETA_MODULE, spin: { added: 4, level: 'experimental', page: true } },
+    says: ['break spin: whole', 'break module: any stable [from module]', 'pass'],
+  },
+  {
+    name: 'a whole import with an unknown member',
+    facts: { module: BETA_MODULE, spin: {} },
+    uses: 'module',
+    takes: ['spin', 'turn'],
+    says: ['pass', 'break module: any stable', 'pass'],
+  },
+  {
+    name: 'behind a version test that has the module and not the member',
+    facts: { module: LATER, spin: { added: 6 } },
+    guard: { from: 4 },
+    says: ['break spin: whole', 'pass', 'pass'],
+  },
+  {
+    name: 'a name that no document describes, which may be a type',
+    facts: { module: BETA_MODULE, spin: { undescribed: true } },
+    typed: true,
+    says: ['pass', 'break module: any stable', 'pass'],
+  },
+  {
+    name: 'a whole import with a deprecated member',
+    facts: { module: BETA_MODULE, spin: {}, turn: { level: 'deprecated' } },
+    uses: 'module',
+    takes: ['spin', 'turn'],
+    says: ['pass', 'break module: any stable', 'pass'],
+  },
+  { name: 'a whole import that does not say what it takes', facts: { module: BETA_MODULE }, uses: 'module', says: ['pass', 'break module: any stable', 'pass'] },
+  {
+    name: 'deprecated, and replaced by one that no document describes in a module that is not experimental',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'turn' }, turn: { undescribed: true } },
+    says: ['pass', 'pass', 'break spin: use turn'],
+  },
+  {
+    name: 'deprecated, and replaced by one that is gone, with no target',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'turn' }, turn: { removed: 9, gone: true } },
+    target: null,
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+    unchecked: 'engines_range_missing',
+  },
+  {
+    name: 'compared with a version that has it until a removal the target does not reach',
+    facts: { module: MODULE, spin: { added: 4, removed: 7 } },
+    compared: [4],
+    target: { from: 3, below: 6 },
+    says: ['advice spin: whole', 'pass', 'pass'],
+  },
+  {
+    name: 'removed, behind a version test that the target does not reach',
+    facts: { module: MODULE, spin: { removed: 2 } },
+    guard: { from: 7 },
+    target: { from: 3, below: 6 },
+    says: ['pass', 'pass', 'pass'],
+  },
+  {
+    name: 'a whole import of stable members of an experimental module that is missing',
+    facts: { module: { added: 4, level: 'experimental' }, spin: {} },
+    uses: 'module',
+    takes: ['spin'],
+    says: ['break module: load', 'pass', 'pass'],
+  },
 ];
 
-const factsOf = (written: Written, { facts, unheld }: Case): FactsPort => {
+const factsOf = (written: Written, { facts, builtin, ready = [3, 4, 5, 6], needed = [3, 4, 5, 6], reached }: Case): FactsPort => {
   const apis = new Map(
-    Object.entries(facts).map(([name, { added = 1, removed, level = 'stable', replacement, gone }]) => {
+    Object.entries(facts).map(([name, entry]) => {
+      const { added = 1, removed = [], level = 'stable', replacement, gone, undescribed, note } = entry;
       const api: ApiFacts = {
         added: [written.version(added)],
-        removed: removed === undefined ? [] : [written.version(removed)],
-        stability: gone === true ? null : written.level[level],
-        stability_from: 'own',
-        note: null,
+        removed: [removed].flat().map(written.version),
+        stability: gone === true || level === 'none' ? null : written.level[level],
+        stability_from: entry.page === true ? 'page' : 'own',
+        note: note ?? null,
         replacement: replacement === undefined ? null : written.key[replacement],
         version: written.version(6),
         source: 'https://docs.example.invalid/gears.json',
-        read_at: '2026-12-24T08:00:00.000Z',
-        lower_bound: false,
+        read_at: entry.undated === true ? 'unsaid' : '2026-12-24T08:00:00.000Z',
+        lower_bound: entry.lowerBound === true,
         ...(gone === true ? { gone } : {}),
+        ...(undescribed === true ? { undescribed } : {}),
       };
       return [written.key[name as Name], api] as const;
     }),
   );
   return {
-    ready: unheld === true ? [] : [3, 4, 5, 6],
-    needed: [3, 4, 5, 6],
+    ready,
+    needed,
+    ...(reached === undefined ? {} : { reached }),
     api: (key) => apis.get(key) ?? null,
     isNodeModule: () => false,
     isGlobal: () => false,
+    builtinSince: (key) => (builtin !== undefined && key === written.key.builtin ? written.version(builtin) : null),
   };
 };
 
-const useOf = (written: Written, { uses = 'spin', guard, takes }: Case): ApiUse => ({
+const useOf = (written: Written, { uses = 'spin', guard, compared, takes, dynamic, constructs, typed }: Case): ApiUse => ({
   key: written.key[uses],
-  form: takes === undefined ? 'member' : 'module_import',
+  form: constructs === true ? 'construct' : takes === undefined ? 'member' : 'module_import',
   span: { startLine: 0, startColumn: 0, endLine: 0, endColumn: 1 },
   expression: null,
   in_error: false,
-  static_import: true,
+  static_import: dynamic !== true,
   guard: guard === undefined ? null : typeof guard === 'string' ? { kind: guard } : { kind: 'version', range: written.tested(guard.from) },
   loaded: written.key.module,
   within: [],
+  ...(compared === undefined ? {} : { versions: compared.map((number) => (number === null ? null : written.tested(number))) }),
   ...(takes === undefined ? {} : { members: takes.map((name) => written.key[name]) }),
+  ...(typed === true ? { maybe_type: true } : {}),
 });
 
+/** What the sentences of a finding add to what was found: which of the things that may be said of it they say. */
+function said({ facts: [first, second] }: Found): string {
+  const { statement, citation } = first as Found['facts'][number];
+  const since = /no longer has .* since (\d+)/.exec(statement)?.[1];
+  const marks = [
+    ...(statement.includes(' is held by ') ? ['held'] : []),
+    ...(since === undefined ? [] : [`gone since ${since}`]),
+    ...(statement.includes(' comes from ') ? ['from module'] : []),
+    ...(second === undefined ? [] : ['note']),
+    ...(citation.read_at === undefined ? ['undated'] : []),
+  ];
+  return marks.map((mark) => ` [${mark}]`).join('');
+}
+
 /** A finding in the words of a case: what it found, under which name, and where it sends an agent. */
-function toldAs(written: Written, use: ApiUse, { found, key, shared, approved_way: { text } }: Found): string {
+function toldAs(written: Written, use: ApiUse, one: Found): string {
+  const { found, key, shared, approved_way: { text }, also } = one;
   const { sdk, key: keys } = written;
   const words = policyWords(sdk.nouns);
   const names = Object.keys(keys) as Name[];
   const named = names.find((name) => keys[name] === key);
-  const replaced = names.find((name) => text === fill(words.replacement, { replacement: keys[name] }));
   const ways: readonly (readonly [string, string])[] = [
     [words.gone, 'gone'],
     [words.anyWay, 'any stable'],
     [words.notDeprecated, 'not deprecated'],
     [words.legacy, 'newer'],
-    [sdk.keepWay(use, true).text, 'load'],
-    [sdk.keepWay(use, false).text, 'keep'],
+    [sdk.keep.load, 'load'],
+    [sdk.keep.importWhole(use.key).text, 'whole'],
+    [sdk.keep.test, 'test'],
+    ...names.map((name) => [fill(words.replacement, { replacement: keys[name] }), `use ${name}`] as const),
+    ...names.flatMap((name) =>
+      names.map((other) => [fill(words.bySize, { replacement: keys[name], sized: keys[other] }), `use ${name} or ${other}`] as const),
+    ),
   ];
-  const way = replaced === undefined ? ways.find(([said]) => said === text)?.[1] : `use ${replaced}`;
-  return `${found} ${String(named)}${shared === true ? ' (shared)' : ''}: ${String(way)}`;
+  const way = ways.find(([told]) => told === text)?.[1];
+  return `${found} ${String(named)}${shared === true ? ' (shared)' : ''}: ${String(way)}${said(one)}${also === undefined ? '' : ` + ${toldAs(written, use, also)}`}`;
 }
 
 /** What the three families of one SDK say of one case, and every sentence of a finding. */
 function judged(written: Written, one: Case) {
   const facts = factsOf(written, one);
   const use = useOf(written, one);
-  const context: Context = { engines: one.target === null ? null : written.from(3) };
+  const context: Context = { engines: one.target === null ? null : written.from(one.target?.from ?? 3, one.target?.below) };
   const families = familiesOf(written.sdk);
   const decisions = families.map((family) => family.decide(use, facts, context));
   return {
     says: decisions.map((found) => (found === 'pass' ? 'pass' : toldAs(written, use, found))),
     sentences: decisions.flatMap((found) => (found === 'pass' ? [] : [found.approved_way.text, ...found.facts.map((fact) => fact.statement)])),
+    citations: decisions.flatMap((found) => (found === 'pass' ? [] : found.facts.map((fact) => fact.citation))),
     unchecked: families.map((family) => family.unchecked(facts, context)),
   };
 }
@@ -274,6 +668,42 @@ test('the same cases for every SDK', () => {
       assert.deepEqual(says, one.says, at);
       assert.deepEqual(unchecked, [one.unchecked ?? null, null, null], at);
     }
+  }
+});
+
+test('a finding cites the document its fact was read from, with the day where one can be told', () => {
+  const source = 'https://docs.example.invalid/gears.json';
+  for (const written of [NODE_WRITTEN, GIZMO_WRITTEN]) {
+    const { citations } = judged(written, { name: 'cited', facts: { module: MODULE, spin: LATER }, says: ['', '', ''] });
+    assert.deepEqual(citations, [{ source, url: source, read_at_version: written.version(6), read_at: '2026-12-24' }]);
+  }
+});
+
+test('each sentence says what the facts hold of the name', () => {
+  for (const written of [NODE_WRITTEN, GIZMO_WRITTEN]) {
+    const { sdk, key, level, version } = written;
+    const words = policyWords(sdk.nouns);
+    const stated = (spin: Entry, facts: Case['facts'] = {}): readonly string[] => {
+      const { sentences } = judged(written, { name: 'stated', facts: { module: MODULE, spin, ...facts }, says: ['', '', ''] });
+      return sentences;
+    };
+    const lacking = (added: number, removed: readonly number[] = []): string => {
+      const found = sdk.over({ added: [version(added)], removed: removed.map(version) }, written.from(3));
+      assert.equal(found.state, 'absent');
+      return found.state === 'absent' ? found.lacking.join(', ') : '';
+    };
+    const spin = key.spin;
+    assert.ok(stated(LATER).includes(fill(words.missingFact, { api: spin, lacking: lacking(4) })));
+    assert.ok(stated({ added: 4, lowerBound: true }).includes(fill(words.heldFact, { api: spin, lacking: lacking(4) })));
+    assert.ok(stated({ removed: 2, gone: true }).includes(fill(words.goneFact, { api: spin, since: version(2), lacking: lacking(1, [2]) })));
+    assert.ok(
+      stated({ level: 'experimental' }).includes(fill(words.experimentalFact, { subject: spin, stability: level.experimental, version: version(6) })),
+    );
+    assert.ok(stated({ level: 'deprecated' }).includes(fill(words.deprecatedFact, { subject: spin, version: version(6) })));
+    assert.ok(stated({ level: 'legacy' }).includes(fill(words.legacyFact, { subject: spin, version: version(6) })));
+    assert.ok(stated({ level: 'deprecated', note: 'Read this first.' }).includes(fill(words.noteFact, { note: 'Read this first.' })));
+    const subject = fill(words.comesFrom, { api: spin, module: key.module });
+    assert.ok(stated({ level: 'deprecated', page: true }).includes(fill(words.deprecatedFact, { subject, version: version(6) })));
   }
 });
 

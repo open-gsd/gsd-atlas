@@ -1579,9 +1579,10 @@ test('one test in a file makes the other uses advice', async () => {
   // A static import by name fails before any test runs.
   assert.equal(await said("import { spin } from 'node:widgets';\nif (spin) spin();\nspin();", 'src/x.ts'), `break ${SPIN}; advice `);
 
-  // A test of the Node version names no API: advice where a condition around the use, or an exit before it, compares it.
+  // A comparison of the version names no API: it makes advice of the uses that its number covers, wherever it stands.
   const major = "const major = Number(process.versions.node.split('.')[0]);\n";
   const semver = "import semver from 'semver';\n";
+  const gapless = { [SPIN]: api({ added: ['22.12.0'] }) };
   const version: Record<string, string> = {};
   const wanted: Record<string, string> = {};
   for (const [expected, codes] of [
@@ -1589,12 +1590,13 @@ test('one test in a file makes the other uses advice', async () => {
       `break ; advice ${SPIN}`,
       [
         `${major}const ok = major >= 22;\nif (ok) widgets.spin();`,
-        `${semver}function supported() { return semver.gte(process.versions.node, '22.0.0'); }\nif (supported()) widgets.spin();`,
-        `${semver}if (supported()) widgets.spin();\nfunction supported() { return semver.gte(process.versions.node, '22.0.0'); }`,
+        `${semver}function supported() { return semver.gte(process.versions.node, '22.12.0'); }\nif (supported()) widgets.spin();`,
+        `${semver}if (supported()) widgets.spin();\nfunction supported() { return semver.gte(process.versions.node, '22.12.0'); }`,
         `${major}if (major < 22) process.exit(1);\nwidgets.spin();`,
         `${major}if (major < 22) { console.error('old'); process.exit(1); }\nfunction main() { widgets.spin(); }`,
         `${major}assert(major >= 22);\nwidgets.spin();`,
         `${major}major >= 22 || process.exit(1);\nwidgets.spin();`,
+        `${major}if (major >= 22) enable();\nwidgets.spin();`,
         `${major}it('x', { skip: major < 22 }, () => { widgets.spin(); });`,
         `${major}switch (major) { case 24: widgets.spin(); }`,
         "import { versions as running } from 'node:process';\nif (running.node > '22') widgets.spin();",
@@ -1607,16 +1609,19 @@ test('one test in a file makes the other uses advice', async () => {
         'const h = { ua: process.version };\nif (!h.auth) process.exit(1);\nwidgets.spin();',
         'const isBun = !!process.versions.bun;\nif (!isBun) patch();\nwidgets.spin();',
         'if (process.versions.bun > 1) process.exit(1);\nwidgets.spin();',
-        `${major}if (major >= 22) enable();\nwidgets.spin();`,
         'if (process.versions.node) widgets.spin();',
       ],
     ],
   ] as const) {
     for (const code of codes) {
-      version[code] = await said(`${NS}${code}`, 'src/x.ts');
+      const { breaks, advice } = await judged(gapless, [added(`${NS}${code}\n`)]);
+      const keys = (found: readonly Finding[]) => found.map(({ key }) => key).join(' ');
+      version[code] = `break ${keys(breaks)}; advice ${keys(advice)}`;
       wanted[code] = expected;
     }
   }
+  // A later line that lacks the API is one of the newer versions: 23.0 lacks what came in 23.4 and 22.12.
+  assert.equal(await said(`${NS}${major}if (major < 22) process.exit(1);\nwidgets.spin();`, 'src/x.ts'), `break ${SPIN}; advice `);
   assert.deepEqual(version, wanted);
 });
 
@@ -1668,11 +1673,187 @@ test('a computed test, or a call in a condition that is given the name, makes th
     await expect(code, `break ${SPIN} ${TURN}; advice `);
   }
 
-  // A version branch that ends in a call of a plain name may end the program: advice for what follows it.
+  assert.deepEqual(got, want);
+});
+
+test('a comparison of the version that is high enough for an API makes its unproven uses advice (D-61)', async () => {
+  const lines = [20, 21, 22, 23, 24];
+  const [TURN, LATE] = ['node:widgets#turn', 'node:widgets#late'];
+  const apis = {
+    [SPIN]: api({ added: ['22.0.0'] }),
+    [TURN]: api({ added: ['24.0.0'] }),
+    [LATE]: api({ added: ['22.3.0'] }),
+    'node:gears': api({ added: ['24.0.0'] }),
+  };
+  const asked: Asked = { engines: '>=20', facts: factsOf(apis, { ready: lines, needed: lines }) };
+  const said = async (code: string): Promise<string> => {
+    const { breaks, advice } = await judged(apis, [added(`${code}\n`)], asked);
+    const keys = (found: readonly Finding[]) => found.map(({ key }) => key.replace(/^node:(widgets#)?/, '')).sort().join(' ');
+    return `break ${keys(breaks)}; advice ${keys(advice)}`;
+  };
+  const got: Record<string, string> = {};
+  const want: Record<string, string> = {};
+  const expect = async (code: string, expected: string): Promise<void> => {
+    got[code] = await said(code);
+    want[code] = expected;
+  };
+  const semver = "import semver from 'semver';\n";
   const major = "const major = Number(process.versions.node.split('.')[0]);\n";
-  for (const code of [`${major}if (major < 22) fail();`, `${major}if (major < 22) { log(); fail(); }`]) {
-    await expect(code, `break ; advice ${SPIN} ${TURN}`);
+  const both = `${NS}widgets.spin();\nwidgets.turn();\n`;
+  const covered = 'break turn; advice spin';
+
+  // The version may come through names and the ordinary ways to read a part of it.
+  for (const read of [
+    major,
+    "const [major] = process.versions.node.split('.').map(Number);\n",
+    'const major = parseInt(process.versions.node, 10);\n',
+    `${semver}const major = semver.major(process.version);\n`,
+    "const major = Number(process.version.slice(1).split('.')[0]);\n",
+    'const { node } = process.versions;\nconst major = +node.split(".")[0];\n',
+    "function nodeMajor() { return Number(process.versions.node.split('.')[0]); }\nconst major = nodeMajor();\n",
+  ]) {
+    await expect(`${read}if (major < 22) process.exit(1);\n${both}`, covered);
   }
-  await expect(`${major}if (major < 22) console.warn('x');`, `break ${SPIN} ${TURN}; advice `);
+  // Or through a property of an object, a class or `this`.
+  for (const [read, name] of [
+    ["const env = { major: Number(process.versions.node.split('.')[0]) };\n", 'env.major'],
+    ["class Env { static major = Number(process.versions.node.split('.')[0]); }\n", 'Env.major'],
+    ["class Env { constructor() { this.major = Number(process.versions.node.split('.')[0]); } }\n", 'new Env().major'],
+    ['exports.running = process.version;\n', 'exports.running'],
+  ] as const) {
+    await expect(`${read}if (${name} < 22) process.exit(1);\n${both}`, covered);
+  }
+
+  // Where it stands does not matter, nor which way it points or what its branch does.
+  for (const check of [
+    'function check() { if (major < 22) process.exit(1); }\ncheck();',
+    'async function check() { if (major < 22) process.exit(1); }\nawait check();',
+    "function check() { if (major < 22) logger.fatal('old'); }\ncheck();",
+    "function check() { if (major < 22) program.error('old'); }\ncheck();",
+    'function check() { if (major < 22) throw new Error(); }\ncheck();',
+    'class A { check() { if (major < 22) throw new Error(); } }\nnew A().check();',
+    'const env = { get ok() { if (major < 22) throw new Error(); return true; } };\nenv.ok;',
+    'class A { static check() { if (major < 22) throw new Error(); } }\nA.check();',
+    'this.check = () => { if (major < 22) throw new Error(); };',
+    'exports.check = function () { if (major < 22) process.exit(1); };',
+    'if (major >= 22) enable();',
+    'if (major > 21) enable();',
+    'if (major <= 21) process.exit(1);',
+    'if (22 > major) process.exit(1);',
+    'export const fresh = 22 <= major;',
+    "it('x', { skip: major < 22 }, () => {});",
+    "switch (major) { case 18: case 22: break; }",
+  ]) {
+    await expect(`${major}${check}\n${both}`, covered);
+  }
+  for (const check of [
+    "if (semver.satisfies(process.versions.node, '>=18 <22')) process.exit(1);",
+    "if (!atLeast(process.version, '22.0.0')) throw new Error();",
+    "if (!atLeast(process.versions.node, 22)) throw new Error();",
+    "if (!process.version.startsWith('v22.')) warn();",
+    'if (![18, 22].includes(Number(process.versions.node.split(".")[0]))) process.exit(1);',
+    "const MIN = '22.0.0';\nif (semver.lt(process.version, MIN)) process.exit(1);",
+    'const MIN = 22;\nif (Number(process.versions.node.split(".")[0]) < MIN) process.exit(1);',
+    "if (process.version < 'v22') process.exit(1);",
+  ]) {
+    await expect(`${semver}${check}\n${both}`, covered);
+  }
+
+  // A number that cannot be read covers every API.
+  for (const check of [
+    "import { MIN } from './min.ts';\nif (Number(process.versions.node.split('.')[0]) < MIN) process.exit(1);",
+    `${semver}import pkg from './package.json' with { type: 'json' };\nif (!semver.satisfies(process.version, pkg.engines.node)) process.exit(1);`,
+  ]) {
+    await expect(`${check}\n${both}`, 'break ; advice spin turn');
+  }
+
+  // A comparison of the major names the whole line, a full version names itself.
+  const late = `${NS}widgets.late();\n`;
+  await expect(`${major}if (major < 22) process.exit(1);\n${late}`, 'break ; advice late');
+  await expect(`${semver}if (!semver.gte(process.version, '22.0.0')) process.exit(1);\n${late}`, 'break late; advice ');
+  await expect(`${semver}if (!semver.gte(process.version, '22.3.0')) process.exit(1);\n${late}`, 'break ; advice late');
+
+  // A lower number, a mere mention, another runtime's version and no comparison change nothing.
+  const spin = `${NS}widgets.spin();\n`;
+  for (const beside of [
+    '',
+    `${major}if (major >= 20) enable();`,
+    `${major}if (major < 21) process.exit(1);`,
+    'export function f() { if (!send(process.version)) return; }',
+    "import fs from 'node:fs';\nif (!fs.existsSync(path.join(d, process.version))) process.exit(1);",
+    'const h = { ua: process.version };\nif (!h.auth) login();',
+    'const h = { ua: process.version };\nif (h.ua) login();',
+    'send(process.version);\nif (!process.versions.bun) patch();',
+    'if (process.versions.bun > "1.0.0") patch();',
+    'if (typeof process.versions.node === "string") patch();',
+    'if (process.versions.node !== undefined && process.versions.node !== "") patch();',
+    'export const size = [process.version].join(", ", 99);',
+  ]) {
+    await expect(`${beside}\n${spin}`, 'break spin; advice ');
+  }
+
+  // A static import by name fails before the version is compared; a module that is loaded behind the comparison does not.
+  await expect(`${major}if (major < 22) process.exit(1);\nimport { spin } from 'node:widgets';\nspin();`, 'break spin; advice ');
+  await expect(`${major}if (major >= 24) require('node:gears');`, 'break ; advice gears');
+  await expect(`${major}if (major >= 22) require('node:gears');`, 'break gears; advice ');
+
+  // What a published form lets through is still no finding.
+  await expect(`${semver}${NS}if (semver.gte(process.versions.node, '22.0.0')) widgets.spin();`, 'break ; advice ');
+  await expect(`${semver}${NS}if (semver.gte(process.versions.node, '22.0.0')) widgets.turn();`, 'break turn; advice ');
+  assert.deepEqual(got, want);
+});
+
+test('a string is a question about a member only with its module, or as the one argument of a plain function', async () => {
+  const added24 = api({ added: ['24.0.0'] });
+  const apis = { [SPIN]: added24, 'node:widgets#Gear.make': added24, 'node:gears': added24, 'global#import.meta.dirname': added24 };
+  const got: Record<string, string> = {};
+  const want: Record<string, string> = {};
+  const expect = async (code: string, expected: string): Promise<void> => {
+    const { breaks, advice } = await judged(apis, [added(`${code}\n`)], { facts: factsOf(apis, { globals: ['import.meta'] }) });
+    const keys = (found: readonly Finding[]) => found.map(({ key }) => key).sort().join(' ');
+    got[code] = `break ${keys(breaks)}; advice ${keys(advice)}`;
+    want[code] = expected;
+  };
+
+  // In a file that tests nothing, none of these hides the break.
+  for (const beside of [
+    "if (args.includes('spin')) run();",
+    "if (tags.has('spin')) run();",
+    "if (fs.existsSync(path.join(root, 'node_modules', 'spin'))) run();",
+    "assert.ok(out.includes('spin'));",
+    "if (features.supports(1, 'spin')) run();",
+    "if (canUse(['spin'])) run();",
+    "if (canUse(wrap('spin'))) run();",
+    "if (canUse('spin', 1)) run();",
+    "if (check(cache, 'spin')) run();",
+    "const ok = canUse('spin');\nrun(ok);",
+    "const found = list.find('spin');\nif (found) run();",
+  ]) {
+    await expect(`${NS}${beside}\nwidgets.spin();`, `break ${SPIN}; advice `);
+  }
+  await expect(`${NS}if (canUse('Gear')) run();\nwidgets.Gear.make();`, 'break node:widgets#Gear.make; advice ');
+  for (const part of ['import', 'meta']) {
+    await expect(`if (canUse('${part}')) run();\nexport const d = import.meta.dirname;`, 'break global#import.meta.dirname; advice ');
+  }
+
+  for (const beside of [
+    "const ok = has(widgets, 'spin');\nif (ok) run();",
+    "const ok = isFunction(widgets.spin);\nif (ok) run();",
+    "if (has(widgets, 'spin')) run();",
+    "if (canUse('spin')) run();",
+    "const ok = canUse('spin');\nif (ok) run();",
+  ]) {
+    await expect(`${NS}${beside}\nwidgets.spin();`, `break ; advice ${SPIN}`);
+  }
+  await expect("if (canUse('dirname')) run();\nexport const d = import.meta.dirname;", 'break ; advice global#import.meta.dirname');
+
+  // Loading a module is no question about it.
+  for (const load of [
+    "if (require('node:gears')) run();",
+    "const kind = typeof require('node:gears');",
+    "if (await import('node:gears')) run();",
+  ]) {
+    await expect(load, 'break node:gears; advice ');
+  }
   assert.deepEqual(got, want);
 });

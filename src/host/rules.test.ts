@@ -609,4 +609,32 @@ describe('a change a person makes', () => {
     assert.match(await textOfPreview('node:widgets#frobnicate'), /\n {2}fact-sha256: [0-9a-f]{64}\n/);
     assert.doesNotMatch(await textOfPreview('node:widgets#unheard'), /fact-sha256/);
   });
+
+  it('an allow reads the API it names as the judge does, so a part of a module has its fact', async (t) => {
+    const made = await repository(t, {});
+    const { sets, file } = ruleSets(t);
+    const document = {
+      type: 'module',
+      source: 'doc/api/fs.md',
+      modules: [
+        {
+          type: 'module',
+          name: 'fs',
+          textRaw: 'File system',
+          modules: [{ type: 'module', name: 'promises_api', textRaw: 'Promises API', methods: [{ type: 'method', name: 'glob', textRaw: '`fsPromises.glob()`', stability: 1.1 }] }],
+        },
+      ],
+    };
+    const parsed = parseNodeApi(document, { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/fs.json', readAt: '2026-01-01T00:00:00.000Z' });
+    assert.ok(!('error' in parsed), JSON.stringify(parsed));
+    const catalog = await openCatalog({ file });
+    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+    catalog.close();
+
+    const ask = requests(made, sets);
+    for (const api of ['node:fs/promises#glob', 'fs/promises#glob', 'fs#promises.glob']) {
+      const { text } = (await ask('rules_preview', { change: { ...ALLOW, api } })).data as Previewed;
+      assert.match(text, /\n {2}fact-sha256: [0-9a-f]{64}\n/, api);
+    }
+  });
 });

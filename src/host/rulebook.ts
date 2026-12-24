@@ -22,14 +22,16 @@ import { eventKey } from '../guide/index.ts';
 import type { GuideDeps, JudgedBreak, TellEvent } from '../guide/index.ts';
 import { resolveModules } from '../lang/index.ts';
 import {
-  BUILTIN_FAMILIES,
   PROFILE_CONCEPT_PATH,
   PROJECT_PLATFORM,
   PROTECTED_RULE_ID,
+  SINCE_EVER,
   applicableRules,
+  builtinFamilies,
   createUseAnalyser,
   effectiveRange,
   emptyRuleSet,
+  holdersOfKey,
   isCodeFile,
   judge,
   kept,
@@ -150,7 +152,7 @@ function withoutUnapprovedWords(finding: Finding): Finding {
 }
 
 /** What is said of a code file too large to read: every built-in rule that reads a file's text could not be checked. */
-const TOO_LARGE = BUILTIN_FAMILIES.filter((family) => family.platforms.includes('node'))
+const TOO_LARGE = builtinFamilies('node')
   .map((family) => ({ rule_id: family.id, reason: 'file_too_large' as const }))
   .sort((a, b) => (a.rule_id < b.rule_id ? -1 : 1));
 
@@ -164,22 +166,8 @@ interface Documented {
   readonly symbol: SdkSymbolRow;
 }
 
-/** The `added` version of an API that Node removed and that no document says when it came: it is before every range. */
-const SINCE_EVER = '0.0.0';
-
 const majorOf = (version: string): number => Number(version.split('.', 1)[0]);
 const newestFirst = (a: SdkRecord, b: SdkRecord): number => b.version.localeCompare(a.version, 'en', { numeric: true });
-
-/** What holds `key`, nearest first: `m#A.b` is held by `m#A`, which is held by `m`. */
-function holdersOf(key: string): readonly string[] {
-  const holders: string[] = [];
-  for (let rest = key; ; ) {
-    const cut = Math.max(rest.lastIndexOf('#'), rest.lastIndexOf('.'));
-    rest = rest.slice(0, Math.max(cut, 0));
-    if (rest === '' || rest === 'global') return holders;
-    holders.push(rest);
-  }
-}
 
 /**
  * The versions that added and removed an API, over every document given. `reached` are the lines the range reaches. The
@@ -322,7 +310,7 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
     let lower_bound = false;
     // Not for a removed one: what holds it was there on every line since, which would take its own removal back.
     const borrowed = removals.length === 0 && versions.added.length === 0 && documented.every((each) => each.symbol.added.length === 0);
-    for (const holder of borrowed ? holdersOf(key) : []) {
+    for (const holder of borrowed ? holdersOfKey(key) : []) {
       const around = versionsOf(rowsOf(holder).documented, reached);
       if (around.added.length === 0) continue;
       versions = around;

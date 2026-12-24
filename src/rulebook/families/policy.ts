@@ -3,7 +3,9 @@
  * and 7, Proposed). Each decision is a pure function of one use and the facts. What differs between SDKs comes from the
  * facts and from the SDK's description (`sdk.ts`):
  *
- * - available in the whole target, unless a proven guard keeps the older versions away (D-07, D-03);
+ * - available in the whole target, unless a proven guard keeps the older versions away (D-07, D-03); a use that the code
+ *   may protect in a way Atlas cannot follow, or whose file compares the version with a number high enough for it, is
+ *   advice (D-59, D-61);
  * - not experimental, at any sub-level (D-01), but a whole import that takes stable members alone passes (D-58);
  * - not deprecated when a replacement is named; without one, and for a legacy API, it is advice (D-05).
  *
@@ -21,14 +23,14 @@ import type { ApiFacts, Context, Decision, Fact, FactsPort, Family, Found } from
 import type { Marks, Sdk } from './sdk.ts';
 import { fill, policyWords } from './wording.ts';
 
+/** Whether there are lines to hold, and the facts hold every one of them. */
+export const allHeld = (lines: readonly number[], { ready }: FactsPort): boolean => lines.length > 0 && lines.every((line) => ready.includes(line));
+
 /** Whether the facts hold every line the target needs. Without one of them, nothing can be said to be missing. */
-const linesReady = ({ needed, ready }: FactsPort): boolean => needed.length > 0 && needed.every((line) => ready.includes(line));
+export const linesReady = (facts: FactsPort): boolean => allHeld(facts.needed, facts);
 
 /** Whether the facts hold every line of the target itself, which is what says whether the whole target has an API. */
-const reachedReady = ({ reached, needed, ready }: FactsPort): boolean => {
-  const lines = reached ?? needed;
-  return lines.length > 0 && lines.every((line) => ready.includes(line));
-};
+const reachedReady = (facts: FactsPort): boolean => allHeld(facts.reached ?? facts.needed, facts);
 
 /** The nearest member that holds the member of `key` and that the facts know, or null. */
 function knownAbove(sdk: Sdk, key: string, facts: FactsPort): ApiFacts | null {
@@ -105,6 +107,16 @@ function moduleLacked(sdk: Sdk, key: string, facts: FactsPort, target: string): 
 }
 
 /**
+ * The way that keeps a missing API behind a test. Where some version of the target lacks its module, the module is loaded
+ * behind a version test, however the use was written. Else a static import fails before any test runs, so it takes another
+ * kind of import.
+ */
+function keeping({ keep }: Sdk, { key, static_import }: ApiUse, moduleLacked: boolean): Found['approved_way'] {
+  if (moduleLacked) return { text: keep.load };
+  return static_import ? keep.importWhole(key) : { text: keep.test };
+}
+
+/**
  * The approved way that leads away from an API that was removed: what its document names instead, when an agent may be sent
  * there (D-55), or that it is gone. Null: the way keeps the API, so following it loads the API's module.
  */
@@ -114,6 +126,24 @@ function wayElsewhere(sdk: Sdk, api: ApiFacts, facts: FactsPort, context: Contex
   const replacement = replacementOf(sdk, api, facts, context);
   if (replacement !== null) return fill(words.replacement, { replacement });
   return api.gone === true ? words.gone : null;
+}
+
+/**
+ * Whether a version that the file compares with is high enough for `api` (D-61): the version it names has the API, and so
+ * has every newer one of the target. For an API that was removed, where the target still has versions with it, the number
+ * may name the removal or a later version instead. A number that cannot be read covers every API.
+ */
+function comparedEnough(sdk: Sdk, api: ApiFacts, versions: ApiUse['versions'], target: string): boolean {
+  const gone = { added: api.removed, removed: [] };
+  const keptBack = api.removed.length > 0 && sdk.over(gone, target).state === 'absent';
+  return (
+    versions?.some((range) => {
+      if (range === null) return true;
+      // A version above all that the target allows is judged by itself.
+      const from = sdk.narrowed(target, range) ?? range;
+      return sdk.over(api, from).state !== 'absent' || (keptBack && sdk.over(gone, from).state === 'present');
+    }) === true
+  );
 }
 
 /** The finding that the API of a use is not in every version of the target that reaches it. */
@@ -137,9 +167,9 @@ function missing(sdk: Sdk, use: ApiUse, facts: FactsPort, context: Context): Fou
       : fill(api.lower_bound ? words.heldFact : words.missingFact, { api: use.key, lacking });
   const elsewhere = wayElsewhere(sdk, api, facts, context);
   return {
-    found: guard?.kind === 'unread' ? 'advice' : 'break',
+    found: guard?.kind === 'unread' || comparedEnough(sdk, api, use.versions, target) ? 'advice' : 'break',
     key: use.key,
-    approved_way: elsewhere === null ? sdk.keepWay(use, moduleLacked(sdk, use.key, facts, reached)) : { text: elsewhere },
+    approved_way: elsewhere === null ? keeping(sdk, use, moduleLacked(sdk, use.key, facts, reached)) : { text: elsewhere },
     facts: [cited(statement, api)],
     ...sharedMark(sdk.shared(use.key)),
   };

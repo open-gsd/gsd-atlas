@@ -9,7 +9,7 @@ import path from 'node:path';
 import { openCatalog } from '../fact-store/index.ts';
 import { cleanField } from '../query/index.ts';
 import type { RuleSourceFailure, RuleStatus } from '../query/index.ts';
-import { BUILTIN_FAMILIES, PROJECT_PLATFORM, applicableRules, approvalOf } from '../rulebook/index.ts';
+import { PROJECT_PLATFORM, allHeld, applicableRules, approvalOf, builtinFamilies } from '../rulebook/index.ts';
 import type { ProfileReading, RuleSet } from '../rulebook/index.ts';
 import { factsRange } from './facts.ts';
 import type { FactsKeeper } from './facts.ts';
@@ -29,7 +29,7 @@ function counts(set: RuleSet): Pick<RuleStatus, 'enforced' | 'advice'> {
   const lowered = new Set(
     set.lowerings.filter((each) => each.scope === 'repository' && approvalOf(each.concept).state === 'approved').map((each) => each.concept.rule),
   );
-  const builtin = BUILTIN_FAMILIES.filter((family) => family.platforms.includes('node'));
+  const builtin = builtinFamilies('node');
   const advised = builtin.filter((family) => lowered.has(family.id)).length;
   const { rules, guidance } = applicableRules(set, { platform: PROJECT_PLATFORM });
   return { enforced: builtin.length - advised + rules.length, advice: advised + guidance.length };
@@ -44,9 +44,11 @@ async function readAt(file: string, range: string | null): Promise<string | null
   try {
     const catalog = await openCatalog({ file });
     try {
-      const { needed, ready } = factsFrom(catalog, range);
-      const wanted = range === null ? ready : needed;
-      if (wanted.length === 0 || !wanted.every((line) => ready.includes(line))) return null;
+      const facts = factsFrom(catalog, range);
+      // Without a range no line is needed, so the policy would call nothing complete. What the catalog holds was read all
+      // the same, and the reader is still told its oldest day.
+      const wanted = range === null ? facts.ready : facts.needed;
+      if (!allHeld(wanted, facts)) return null;
       const dates = catalog
         .sdks('node')
         .filter((sdk) => wanted.includes(Number(sdk.version.split('.', 1)[0])))
