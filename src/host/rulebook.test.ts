@@ -505,7 +505,8 @@ async function pagedCatalog(t: TestContext, pages: Readonly<Record<number, Page>
     const version = `${line}.99.0`;
     const modules = entries.map((entry, at) => ({ type: 'module', ...entry, textRaw: `DEP${String(9001 + at)}: ${entry.textRaw}` }));
     const deprecations = { type: 'misc', textRaw: 'Deprecated things', source: 'doc/api/deprecations.md', miscs: [{ type: 'misc', textRaw: 'The list', modules }] };
-    const document = { modules: [{ type: 'module', name: 'widgets', textRaw: 'widgets', source: 'doc/api/widgets.md', methods: heads }], miscs: [deprecations] };
+    const own = { type: 'module', name: 'widgets', textRaw: 'widgets', source: 'doc/api/widgets.md', meta: { added: ['v18.0.0'] }, methods: heads };
+    const document = { modules: [own], miscs: [deprecations] };
     const sourceUrl = `https://docs.example.invalid/${version}/all.json`;
     const parsed = parseNodeApi(document, { version, sourceUrl, readAt: '2026-12-23T00:00:00.000Z' });
     assert.ok(!('error' in parsed), JSON.stringify(parsed));
@@ -531,6 +532,7 @@ async function saidOf(t: TestContext, catalog: Parameters<typeof factsFrom>[0], 
 }
 
 const GONE_WAY = 'Node removed this API. Use one that every Node version in the `engines` range has.';
+const WIDER_WAY = 'Use an API that every Node version in the `engines` range has, or keep this use behind a published availability test.';
 const availabilityOf = ({ breaks }: { readonly breaks: readonly string[] }) => breaks.filter((each) => each.startsWith('api-availability'));
 
 test('an API that Node removed is missing from then on', async (t) => {
@@ -538,11 +540,13 @@ test('an API that Node removed is missing from then on', async (t) => {
   const unwound = listed('unwind', '22.0.0');
   const lost = listed('lost', '12.0.0');
   const slackened = listed('slack', '23.0.0');
+  // Only the list ever names it, and says of no line since when it was there; its module's page does say that.
+  const hushed = listed('hush', '24.0.0');
   const lines: Readonly<Record<number, Page>> = {
     20: { heads: [headedAs('glow', 2), headedAs('unwind', 0, 'glow'), headedAs('slack', 0, 'glow')] },
-    22: { heads: [...stable, headedAs('slack', 0, 'glow')], entries: [unwound, lost, listed('back', '22.0.0')] },
-    23: { heads: stable, entries: [unwound, lost, slackened] },
-    24: { heads: [...stable, headedAs('back', 2)], entries: [unwound, lost, slackened] },
+    22: { heads: [...stable, headedAs('slack', 0, 'glow')], entries: [unwound, lost, listed('back', '22.0.0'), listed('hush')] },
+    23: { heads: stable, entries: [unwound, lost, slackened, listed('hush')] },
+    24: { heads: [...stable, headedAs('back', 2)], entries: [unwound, lost, slackened, hushed] },
   };
   const released = [20, 22, 23, 24];
   const all = await pagedCatalog(t, lines, released);
@@ -552,7 +556,7 @@ test('an API that Node removed is missing from then on', async (t) => {
 
   const unwind = await saidOf(t, all, '>=22.0.0', 'widgets.unwind();');
   assert.deepEqual([unwind.breaks, unwind.advice], [['api-availability: Use node:widgets#glow instead.'], []]);
-  assert.match(unwind.statements, /Node no longer has node:widgets#unwind since 22\.0\.0\..* missing in >=22\.0\.0,/);
+  assert.match(unwind.statements, /Node no longer has node:widgets#unwind since 22\.0\.0\..* missing in >=22\.0\.0\./);
 
   const without = await saidOf(t, await pagedCatalog(t, needed, released), '>=22.0.0', 'widgets.unwind();');
   assert.deepEqual([without.breaks, without.advice], [[`api-availability: ${GONE_WAY}`], []]);
@@ -572,6 +576,11 @@ test('an API that Node removed is missing from then on', async (t) => {
   const slack = await saidOf(t, all, '>=22.0.0', 'widgets.slack();');
   assert.deepEqual(slack.breaks, ['api-availability: Use node:widgets#glow instead.', 'deprecated-api: Use node:widgets#glow instead.']);
   assert.match(slack.statements, /node:widgets#slack is not in every Node version .* missing in >=23\.0\.0\./);
+
+  // What holds it says when it came, which says nothing against its removal.
+  const hush = await saidOf(t, all, '>=22.0.0', 'widgets.hush();');
+  assert.deepEqual(availabilityOf(hush), [`api-availability: ${WIDER_WAY}`]);
+  assert.match(hush.statements, /node:widgets#hush is not in every Node version .* missing in >=24\.0\.0\./);
 
   // A line that documents it again takes back what an older one said.
   for (const engines of ['>=22.0.0', '>=24.0.0']) {

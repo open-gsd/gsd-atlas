@@ -32,6 +32,7 @@ import {
   emptyRuleSet,
   isCodeFile,
   judge,
+  linesBefore,
   linesFrom,
   linesIn,
   protectedFindings,
@@ -51,7 +52,7 @@ import type {
   UncheckedReason,
   UseAnalyser,
 } from '../rulebook/index.ts';
-import { builtinSince, stabilityAcross } from '../sdk/index.ts';
+import { LISTED_KIND, REMOVED_KIND, builtinSince, stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
 import type { FileFindings, FoundUse, LeftFile } from './diff-check.ts';
 import { fromRoot } from './guide.ts';
@@ -162,6 +163,9 @@ interface Documented {
   readonly symbol: SdkSymbolRow;
 }
 
+/** The `added` version of an API that Node removed and that no document says when it came: it is before every range. */
+const SINCE_EVER = '0.0.0';
+
 /** How many answers about names one port holds: the names come from repository text. */
 const KEPT_NAMES = 50_000;
 
@@ -226,6 +230,11 @@ function releasedOf(catalog: NodeCatalog, wanted: readonly number[]): readonly n
  * kept. With a range, no line below the lowest one it reaches has a say, and only the lines it reaches give a level, so
  * that what else the catalog holds changes nothing. The newer lines say where an API is missing. Without a range every
  * held line counts.
+ *
+ * Node removes APIs, and only its list of deprecations still names one then (D-55). What that list alone says of a name
+ * counts only where no line has an entry of its own for it. A removal that it tells counts when its line is newer than
+ * every line that documents the name, so that a line that documents it again takes back what older ones say. One line
+ * below the range has one say more: what to use instead of an API that is gone.
  */
 export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPort {
   const held = [...catalog.sdks('node')].sort(newestFirst);
@@ -234,6 +243,7 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
   const reached = linesIn(engines, newestMajor);
   const needed = releasedOf(catalog, linesFrom(engines, newestMajor));
   const lowest = reached[0];
+  const older = linesBefore(engines, newestMajor);
   const counts = ({ version }: SdkRecord): boolean => engines === null || (lowest !== undefined && majorOf(version) >= lowest);
   const own = ({ version }: SdkRecord): boolean => engines === null || reached.includes(majorOf(version));
   // Without a line of the range no level is known, so nothing is ready to judge with.
@@ -252,16 +262,61 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
       .sort((a, b) => newestFirst(a.sdk, b.sdk));
   const documentedIn = (entries: ReturnType<typeof across>): Documented[] =>
     entries.flatMap(({ sdk, symbol }) => (symbol === undefined ? [] : [{ sdk, symbol }]));
-  const headed = (key: string): boolean => documentedIn(across(key)).length > 0;
+
+  /**
+   * The rows of `key`, newest line first. `entries` has one for every counted line, with the symbol only where the row
+   * documents the key: a row of a page, else one that the list of deprecations alone gives. `removals` are the rows that
+   * say Node removed it, of the lines newer than every one that documents it.
+   */
+  function rowsOf(key: string) {
+    const all = across(key);
+    const onPage = ({ kind }: SdkSymbolRow): boolean => kind !== LISTED_KIND && kind !== REMOVED_KIND;
+    const paged = all.some(({ symbol }) => symbol !== undefined && onPage(symbol));
+    const documents = (symbol: SdkSymbolRow): boolean => (paged ? onPage(symbol) : symbol.kind === LISTED_KIND);
+    const entries = all.map(({ sdk, symbol }) => ({ sdk, symbol: symbol !== undefined && documents(symbol) ? symbol : undefined }));
+    const documented = documentedIn(entries);
+    const newest = documented[0] === undefined ? 0 : majorOf(documented[0].sdk.version);
+    const removals = documentedIn(all).filter(({ sdk, symbol }) => symbol.kind === REMOVED_KIND && majorOf(sdk.version) > newest);
+    return { entries, documented, removals };
+  }
+  const headed = (key: string): boolean => rowsOf(key).documented.length > 0;
+  const removedBy = (removals: readonly Documented[]): string[] => [...new Set(removals.flatMap(({ symbol }) => symbol.removed))];
+
+  /** What to use instead of `key` as a line below the range names it, the newest of them first. */
+  const namedBefore = (key: string): string | null =>
+    catalog
+      .symbolAcross('node', key)
+      .filter(({ sdk }) => older.includes(majorOf(sdk.version)))
+      .sort((a, b) => newestFirst(a.sdk, b.sdk))
+      .flatMap(({ symbol }) => symbol?.replacement ?? [])[0] ?? null;
+
+  /** An API that only the lists of deprecations still name. Its note and its citation are those of the newest of them. */
+  function goneFacts(key: string, removals: readonly Documented[]): ApiFacts | null {
+    const [newest] = removals;
+    if (newest === undefined) return null;
+    const { sdk, symbol } = newest;
+    return {
+      added: [SINCE_EVER],
+      removed: removedBy(removals),
+      stability: null,
+      stability_from: null,
+      note: symbol.note,
+      replacement: removals.flatMap((each) => each.symbol.replacement ?? [])[0] ?? namedBefore(key),
+      version: sdk.version,
+      source: symbol.sourceUrl,
+      read_at: sdk.readAt,
+      lower_bound: false,
+      gone: true,
+    };
+  }
   const isModule = (name: string): boolean => modules.has(name) && (engines === null || kept(imported, name, () => headed(`node:${name}`)));
 
   function read(key: string): ApiFacts | null {
-    const entries = across(key);
-    const documented = documentedIn(entries);
+    const { entries, documented, removals } = rowsOf(key);
     const newest = documented[0];
-    if (newest === undefined) return null;
+    if (newest === undefined) return goneFacts(key, removals);
     const module = key.replace(/#.*$/s, '');
-    const pages = module === key ? undefined : new Map(across(module).map(({ sdk, symbol }) => [sdk.id, symbol]));
+    const pages = module === key ? undefined : new Map(rowsOf(module).entries.map(({ sdk, symbol }) => [sdk.id, symbol]));
     const level = stabilityAcross(
       entries
         .filter(({ sdk }) => own(sdk))
@@ -276,12 +331,18 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
 
     let versions = versionsOf(documented, reached);
     let lower_bound = false;
-    for (const holder of versions.added.length === 0 && documented.every((each) => each.symbol.added.length === 0) ? holdersOf(key) : []) {
-      const around = versionsOf(documentedIn(across(holder)), reached);
+    // Not for a removed one: what holds it was there on every line since, which would take its own removal back.
+    const borrowed = removals.length === 0 && versions.added.length === 0 && documented.every((each) => each.symbol.added.length === 0);
+    for (const holder of borrowed ? holdersOf(key) : []) {
+      const around = versionsOf(rowsOf(holder).documented, reached);
       if (around.added.length === 0) continue;
       versions = around;
       lower_bound = true;
       break;
+    }
+    if (removals.length > 0) {
+      const added = versions.added.length === 0 ? [SINCE_EVER] : versions.added;
+      versions = { added, removed: [...new Set([...versions.removed, ...removedBy(removals)])] };
     }
     return {
       ...versions,
