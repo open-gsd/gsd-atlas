@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { isCurrentHumanVerification, parseConcept } from '../okf/frontmatter.ts';
 import { canonical } from '../profile/concept.ts';
+import { canBeUsed } from '../uses/key.ts';
 
 /** The `type` of each concept Atlas keeps in a bundle. */
 export const CONCEPT_TYPES = {
@@ -136,7 +137,8 @@ const CHECKS = {
     specifier: z.string().max(512).regex(SPECIFIER),
     folders: z.array(repoPath).min(1).optional(),
   }),
-  banned_symbol: z.strictObject({ kind: z.literal('banned_symbol'), symbol: symbolKey }),
+  // A symbol no use is read as would be listed as checked and never match, so the rule is refused.
+  banned_symbol: z.strictObject({ kind: z.literal('banned_symbol'), symbol: symbolKey.refine(canBeUsed) }),
   required_lint_rule: z.strictObject({
     kind: z.literal('required_lint_rule'),
     linter_rule: z.string().max(200).regex(LINTER_RULE),

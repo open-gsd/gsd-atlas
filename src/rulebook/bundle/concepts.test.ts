@@ -412,3 +412,13 @@ test('a concept that cannot be hashed has no approval', () => {
   const signed = `${CONTENT}${PERSON}x-team-note: &a [*a]\nx-atlas-approval: {content-sha256: ${HASH}}\n`;
   assert.deepEqual(approval(signed), NONE);
 });
+
+test('a banned symbol that no use is read as is refused, so that it does not pass in silence', () => {
+  for (const symbol of ['lib#frobText', 'lib#Gear.make', 'example-logger#default']) {
+    refused(checkRule(`{kind: banned_symbol, symbol: "${symbol}"}`), 'invalid_value', 'symbol', symbol);
+  }
+  // A package that is only called `lib`, and the module on its own, are spellings a use has.
+  for (const symbol of ['lib', 'example-logger#default.log', 'node:widgets#default.spin', 'widgets#Gear#turn']) {
+    assert.ok(checkRule(`{kind: banned_symbol, symbol: "${symbol}"}`).ok, symbol);
+  }
+});

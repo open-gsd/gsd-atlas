@@ -3,14 +3,15 @@
  * banned import, a banned symbol or a required linter rule; this decides the first two. A rule blocks only when a person's
  * approval of it stands and it names the approved way. Its words come from its own file. Nothing here reads or writes.
  */
-import { isBuiltin } from 'node:module';
-
 import { approvalOf } from './bundle/concepts.ts';
 import type { RuleConcept } from './bundle/concepts.ts';
 import type { Fact } from './families/index.ts';
 import type { Finding } from './judge.ts';
 import { LINTABLE_FILE } from './linter/protocol.ts';
 import type { ApiUse, UseForm } from './uses/analyse.ts';
+import { foldKey, moduleOfKey, plainKey } from './uses/key.ts';
+
+export { moduleOfKey, plainKey };
 
 /** A rule of the repository or the shared folder, as the caller hands it in. */
 export interface ActiveRule {
@@ -42,22 +43,15 @@ const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 /** The command a person would run to allow `key` under the rule `id`. */
 export const allowCommand = (id: string, key: string): string => `gsd-atlas rules allow ${id} ${quoted(key)}`;
 
-/** The module of a key. A `#` at its start belongs to the specifier (`#internal/gear`). */
-export function moduleOfKey(key: string): string {
-  const hash = key.indexOf('#', 1);
-  return hash === -1 ? key : key.slice(0, hash);
-}
-
-/** `key` with the module of a Node module under its `node:` name, so that both ways of writing it are one. */
-export function plainKey(key: string): string {
-  const module = moduleOfKey(key);
-  return isBuiltin(module) && !module.startsWith('node:') ? `node:${key}` : key;
-}
-
-/** Whether the key `named` stands for `key`: it is `key`, or a module or class that `key` is a member of. */
+/**
+ * Whether the key `named` stands for `key`: it is `key`, or a module or class that `key` is a member of. Both may be spelt
+ * as a person writes them: each is folded as a use is.
+ */
 export function covers(named: string, key: string): boolean {
-  if (key === named || key.startsWith(`${named}.`)) return true;
-  return moduleOfKey(named) === named && key.startsWith(`${named}#`);
+  const name = foldKey(named);
+  const whole = moduleOfKey(name) === name;
+  // As it is and folded: a module covers its member `promises`, which on its own also names the module's `promises` part.
+  return [plainKey(key), foldKey(key)].some((each) => each === name || each.startsWith(`${name}.`) || (whole && each.startsWith(`${name}#`)));
 }
 
 /** The platform of the projects Atlas judges. A caller hands it on to whatever asks what a rule is about. */
@@ -92,7 +86,7 @@ function matched({ concept }: ActiveRule, use: ApiUse): string | null {
   const { check } = concept;
   if (check?.kind === 'banned_symbol') {
     const key = plainKey(use.key);
-    return covers(plainKey(check.symbol), key) ? key : null;
+    return covers(check.symbol, key) ? key : null;
   }
   if (check?.kind !== 'banned_import' || !IMPORTS.has(use.form)) return null;
   const module = plainKey(moduleOfKey(use.key));

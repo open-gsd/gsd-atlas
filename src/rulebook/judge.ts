@@ -23,6 +23,7 @@ import type { Precedence, RuleSet } from './precedence.ts';
 import { PROTECTED_RULE_ID, protectedFindings } from './protected.ts';
 import type { ProtectedPlaces } from './protected.ts';
 import type { ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
+import { foldKey } from './uses/key.ts';
 
 export const RULE_IDS = [
   'atlas/api-availability',
@@ -194,9 +195,10 @@ type Environment = Parameters<UseAnalyser['analyse']>[0];
  */
 function environmentOf(facts: FactsPort | undefined, rules: readonly ActiveRule[]): Pick<Environment, 'isNodeModule' | 'isGlobal'> {
   const named = new Set(
-    rules.flatMap(({ concept: { check } }) =>
-      check?.kind === 'banned_symbol' && check.symbol.startsWith('global#') ? [check.symbol.slice('global#'.length).split(/[.#]/, 1)[0]] : [],
-    ),
+    rules.flatMap(({ concept: { check } }) => {
+      const symbol = check?.kind === 'banned_symbol' ? foldKey(check.symbol) : '';
+      return symbol.startsWith('global#') ? [symbol.slice('global#'.length).split(/[.#]/, 1)[0]] : [];
+    }),
   );
   return {
     isNodeModule: (specifier) => facts?.isNodeModule(specifier) === true || isBuiltin(specifier),

@@ -21,6 +21,7 @@ import { bindingsOf, innermost, intervalOf, nodeOf, position } from './bindings.
 import type { Bindings, Interval } from './bindings.ts';
 import { conditionsOf, guardOf } from './guards.ts';
 import type { Expressions, Guard } from './guards.ts';
+import { apiKey } from './key.ts';
 import { matchesOf, USE_QUERIES } from './queries.ts';
 import type { Match, UseQueries } from './queries.ts';
 
@@ -86,21 +87,6 @@ const at = (capture: Capture): string => nodeOf(capture.span);
 
 /** Where a node ends. A member ends with its property, or with the bracket after its index. */
 const endOf = ({ span }: Capture): string => `${String(span.endLine)}:${String(span.endColumn)}`;
-
-/** The key of `members` of the module `specifier`. */
-function apiKey(specifier: string, members: readonly string[], isNodeModule: AnalyseInput['isNodeModule']): string {
-  const node = isNodeModule(specifier);
-  let module = node ? specifier.replace(/^node:/, '') : specifier;
-  // The default export is the module itself.
-  let rest = members[0] === 'default' ? members.slice(1) : members;
-  // `fs.promises.x` and `node:fs/promises#x` are one key: the second.
-  if (node && rest.length > 1 && rest[0] === 'promises' && isNodeModule(`node:${module}/promises`)) {
-    module = `${module}/promises`;
-    rest = rest.slice(1);
-  }
-  const base = node ? `node:${module}` : module;
-  return rest.length === 0 ? base : `${base}#${rest.join('.')}`;
-}
 
 /** A `require` or an awaited `import()` with a literal name. */
 interface Load {

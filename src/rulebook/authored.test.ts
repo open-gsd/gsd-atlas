@@ -10,7 +10,7 @@ import { after, test } from 'node:test';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import { applicableRules, authoredFindings, shownId } from './authored.ts';
 import type { ActiveRule } from './authored.ts';
-import { readRuleConcept } from './bundle/concepts.ts';
+import { readExceptionConcept, readRuleConcept } from './bundle/concepts.ts';
 import type { FactsPort } from './families/index.ts';
 import * as index from './index.ts';
 import { judge } from './judge.ts';
@@ -66,6 +66,13 @@ function rule(id: string, check: string | null, { scope = 'repository', approved
   assert.ok(read.ok, `the rule reads: ${JSON.stringify(read)}`);
   const concept = { ...read.value, path: `okf/atlas/rules/${id}.md` };
   return { id, scope, concept, enforced: approved, ...(scope === 'shared' ? { bundle: 'acme-rules' } : {}) };
+}
+
+/** An exception a person approved, with these keys. */
+function exceptionOf(id: string, keys: string) {
+  const read = readExceptionConcept(id, `---\ntype: Rule Exception\nx-atlas-exception: ${keys}\n${GENERATED}${VERIFIED}---\nWhy.\n`);
+  assert.ok(read.ok, JSON.stringify(read));
+  return read.value;
 }
 
 const bannedImport = (specifier: string, folders?: string): string =>
@@ -413,5 +420,44 @@ test('the rules and guidance that apply to a path', () => {
 test('the Rulebook gives what a host needs to load and apply rules', () => {
   for (const name of ['loadBundle', 'inForce', 'createFolderReader', 'createTextsReader', 'readRuleConcept', 'emptyRuleSet', 'applicableRules'] as const) {
     assert.equal(typeof index[name], 'function', name);
+  }
+});
+
+test('a banned symbol is read as a use of it is, however it is spelt', async () => {
+  const promises = "const fs = require('node:fs');\nfs.promises.frob('x');\n";
+  for (const symbol of ['fs#promises.frob', 'node:fs#promises.frob', 'node:fs/promises#frob', 'fs#default.promises.frob', 'node:fs#promises', 'fs#promises']) {
+    assert.deepEqual(await broken(setOf(rule('files', bannedSymbol(symbol))), promises), ['node:fs/promises#frob'], symbol);
+  }
+  const whole = setOf(rule('files', bannedSymbol('node:fs#promises')));
+  assert.deepEqual(await broken(whole, "import { promises } from 'node:fs';\n"), ['node:fs#promises']);
+  assert.deepEqual(await broken(whole, "import * as p from 'node:fs/promises';\n"), ['node:fs/promises']);
+  assert.deepEqual(await broken(whole, "import { frob } from 'node:fs';\nfrob();\n"), []);
+  // The module as a whole still covers its own member `promises`.
+  assert.deepEqual(await broken(setOf(rule('files', bannedSymbol('node:fs'))), "import { promises } from 'fs';\n"), ['node:fs#promises']);
+
+  for (const symbol of ['global#process.frob', 'global#globalThis.process.frob', 'process#frob', 'global#process']) {
+    const found = await broken(setOf(rule('proc', bannedSymbol(symbol))), 'process.frob(1);\n');
+    assert.deepEqual(found, ['node:process#frob'], symbol);
+  }
+  const global = setOf(rule('signal', bannedSymbol('global#globalThis.FrobSignal.any')));
+  assert.deepEqual(await broken(global, 'FrobSignal.any([]);\n'), ['global#FrobSignal.any']);
+});
+
+test('an exception covers the use however its api is spelt', async () => {
+  const banned = rule('files', bannedSymbol('node:fs/promises#frob'));
+  const proc = rule('proc', bannedSymbol('node:process#frob'));
+  const code = "const fs = require('node:fs');\nfs.promises.frob('x');\nprocess.frob(1);\n";
+  const allows = (id: string, of: string, api: string) => ({
+    id,
+    scope: 'repository' as const,
+    concept: exceptionOf(id, `{rule: repo/${of}, api: "${api}"}`),
+  });
+  for (const [files, process_] of [
+    ['fs#promises.frob', 'global#process.frob'],
+    ['node:fs#promises', 'global#process'],
+  ] as const) {
+    const set = { ...setOf(banned, proc), exceptions: [allows('a', 'files', files), allows('b', 'proc', process_)] };
+    const result = await judged(set, [added(code)]);
+    assert.deepEqual([placed(result.breaks), result.allowed.map(({ exception }) => exception)], [[], ['repo/a', 'repo/b']], files);
   }
 });
