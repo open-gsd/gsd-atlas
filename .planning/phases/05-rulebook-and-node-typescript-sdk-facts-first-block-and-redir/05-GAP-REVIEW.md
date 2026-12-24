@@ -1,0 +1,168 @@
+---
+phase: 05-rulebook-and-node-typescript-sdk-facts-first-block-and-redir
+reviewed: 2026-12-24T00:00:00Z
+depth: deep
+files_reviewed: 23
+files_reviewed_list:
+  - src/fact-store/catalog/types.ts
+  - src/host/diff-check.ts
+  - src/host/facts.ts
+  - src/host/rulebook.ts
+  - src/rulebook/authored.ts
+  - src/rulebook/families/index.ts
+  - src/rulebook/families/node.ts
+  - src/rulebook/families/wording.ts
+  - src/rulebook/index.ts
+  - src/rulebook/judge.ts
+  - src/rulebook/node-range.ts
+  - src/rulebook/uses/analyse.ts
+  - src/rulebook/uses/key.ts
+  - src/sdk/build.ts
+  - src/sdk/index.ts
+  - src/sdk/node/owners.ts
+  - src/sdk/node/parse.ts
+  - src/sdk/node/replacement.ts
+  - src/sdk/node/stability.ts
+  - src/host/facts.test.ts
+  - src/host/diff-check.test.ts
+  - scripts/verdict-parity.test.ts
+  - scripts/first-block-e2e.test.ts
+findings:
+  critical: 1
+  warning: 3
+  info: 1
+  total: 5
+  necessity: 0
+status: resolved
+---
+
+# Phase 5: gap closure 05-47 to 05-50 and 05-52, code review
+
+**Range:** `96e73e7..1a313a1` over `src`, `scripts`, `eslint.config.js`
+**Status:** all findings fixed, see the end
+
+## Summary
+
+Verdicts were run on the real documents for Node 18, 20 to 26, and compared with the parser and families of
+`96e73e7`. No availability false block was found for names this Node 26.15.1 really
+has with `engines >=26.15.1`, and no crash, prototype-key or edit-hook/`check` disagreement was found. The defects
+are about the new one-key folding of module parts, and about what a closed range can no longer see.
+
+Not done: `npm test`, lint and typecheck (not allowed or not needed for a read-only review). The other test diffs
+in the range were not read in full.
+
+## Narrative Findings (AI reviewer)
+
+## Critical Issues
+
+### CR-01: A hand-written ban on a module no longer catches a new use of one of its parts through a bound name
+
+**Evidence:** ran (new and old source)
+**File:** `src/rulebook/authored.ts:57-62` and `:95-97`; `src/rulebook/uses/key.ts:19-23`; `src/rulebook/uses/analyse.ts:442`
+
+**Issue:** `util.types.x`, `path.posix.x`, `path.win32.x` and `assert.strict.x` now have the keys
+`node:util/types#x`, `node:path/posix#x` and so on. `covers('util', 'node:util/types#isDate')` is false. `loaded`
+is set only for an inline load (`require('util').types.x`), not for a bound name. So with a `banned_symbol` rule on
+`util`, `path` or `assert`, and a file that already has `const path = require('path')` (or the import), adding
+`path.posix.join('a')`, `util.types.isDate(1)` or `assert.strict.ok(1)` gives no break. The load statement is
+already there, so it is advice (D-02). At `96e73e7` all three were breaks.
+
+The same hole existed before for `fs.promises.x` with a ban on `fs`; this range extends it to four more parts.
+
+**Fix:** Let a whole-module name cover the parts that are reached as its members:
+
+```ts
+// covers(): the parts that code reaches through their module
+const PART_OF = /^(node:(?:util|path|assert|fs|dns|readline|stream|timers))\/(?:types|posix|win32|strict|promises)(?=#|$)/;
+return [plainKey(key), foldKey(key), plainKey(key).replace(PART_OF, '$1')].some(...);
+```
+
+Keep the list to real `module.part` properties (not `stream/web`). Add a test with a pre-existing import and an
+added part member.
+
+## Warnings
+
+### WR-01: A whole-module import of `node:zlib/iter` or `node:stream/iter` can pass although the module is experimental or absent
+
+**Evidence:** ran
+**File:** `src/sdk/node/parse.ts:253-258` and `:512-516`; `src/host/rulebook.ts:265-270`; `src/sdk/node/owners.ts:37-40`
+
+**Issue:** Two related silent passes.
+
+1. `zlib/iter` is made by the new `SECTION_MODULES` entry. Its members are under an experimental section, so
+   `nameModule` adds no level (`context.held !== null`), and the derived module row has no level and no `added`.
+   `import * as z from 'node:zlib/iter'` and `import 'node:zlib/iter'` give nothing, even with `>=26`, while
+   `import { compressGzip } from 'node:zlib/iter'` is denied as experimental. On `22.x`, where the module does not
+   exist, the whole-module import also passes.
+2. `stream/iter`'s page has a level but no `added`. With `engines: 22.x` or `20.x`, the level now comes from the
+   range's own lines only (05-52), and no line of the range has the page. `import * as s from 'node:stream/iter'`
+   gives nothing and nothing is unchecked. At `96e73e7` it was denied as experimental. The module does not exist in
+   those lines.
+
+**Fix:** At parse time, give a module row with no `added` the earliest `added` of its members, and give a
+`SECTION_MODULES` module its section's level. Then availability blocks in (1) and (2). Add a test that imports only
+the module.
+
+### WR-02: With a closed range, whether a deprecated API is denied depends on which newer lines the catalog holds
+
+**Evidence:** ran (with line 20 alone and with all lines)
+**File:** `src/rulebook/families/node.ts:73`; `src/host/rulebook.ts:235`
+
+**Issue:** `usable()` requires `linesReady(facts)`, and since 05-52 `needed` is every line from the lowest of the
+range to the newest. With `engines: 20.x`, `require('crypto').createCipher('a','b')` is a break ("Use
+node:crypto#createCipheriv instead") when lines 20 to 26 are held, and only advice when line 20 alone is held. The
+deprecated rule is not listed as unchecked (`unchecked: () => null`), so the weaker answer looks decided. This
+breaks the aim of 05-52 (same verdict whatever is held), and is a regression for a closed range offline or after a
+newer line's download failed: line 20 alone was enough before. A built-in replacement (`Array.isArray`) is not
+affected.
+
+**Fix:** Whether the replacement is in every version of the range can be decided from the range's own lines when
+each of them documents it. Use that instead of `linesReady` in `usable()` (for example, a separate "reached lines
+ready" flag on the port). Or, if it cannot be decided, report the rule as `sdk_facts_missing`. Add the case to the
+"machines with other Node lines" test in `src/host/facts.test.ts`.
+
+### WR-03: A person's exception for a module no longer covers the members of its parts
+
+**Evidence:** ran `covers()` for both keys; the end-to-end effect on a built-in rule was read, not run
+**File:** `src/rulebook/authored.ts:57-62`; `src/rulebook/precedence.ts:86-90`
+
+**Issue:** An approved exception such as `{rule: atlas/api-availability, api: path}` covered
+`node:path#posix.matchesGlob`. The finding's key is now `node:path/posix#matchesGlob`, which `path` does not cover.
+The same is true for `util` and `node:util/types#…`, and for `assert` and `node:assert/strict#…`. A use that a
+person allowed is denied again after the upgrade. Exceptions that name the member itself still match, since
+`foldKey` folds both.
+
+**Fix:** The same change to `covers()` as CR-01.
+
+## Info
+
+### IN-01: A break from the TypeScript marks about a browser global is not marked `shared`
+
+**Evidence:** read only; no real TypeScript mark that triggers it was looked for
+**File:** `src/rulebook/families/typescript.ts:113-118`; `src/rulebook/judge.ts:298`
+
+**Issue:** `TYPESCRIPT_FAMILY.decide` returns no `shared` for `global#…` or `lib#…` keys. A marked browser global
+with a usable replacement would be denied in a file that loads no Node module, against D-54.
+
+**Fix:** Move `sharedOf` to a shared place, let it take `lib#` names too, and spread it into this decision. Or
+record that D-54 is about Node's facts only.
+
+## Note, outside the reviewed scope (read only)
+
+`useOf()` in `src/host/guide.ts:444` asks about a global with the code `name();`, which loads no Node module. Under
+D-54 the answer for a browser-shared global is now the advice form. Check this with the work going on in that file.
+
+---
+
+_Reviewer: Claude (gsd-code-reviewer)_
+_Depth: deep_
+
+## Disposition 2026-12-24
+
+| Finding | Disposition | Commit |
+|---|---|---|
+| CR-01, WR-03 | fixed: a use says which module its part was taken through, for a load and for a bound name | c44e576 |
+| WR-01 | fixed: an experimental module is judged by itself | 6a227d9 |
+| WR-02 | fixed: a replacement is judged by the lines of the range | 4db9fcc |
+| IN-01 | fixed: a mark on a browser global follows D-54 | 00b819d |
+| Note on `ask how` | no change: the answer for a browser global says when it only advises | none |

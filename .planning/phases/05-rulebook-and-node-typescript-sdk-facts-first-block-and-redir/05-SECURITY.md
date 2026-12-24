@@ -137,6 +137,24 @@ created: "2026-12-23"
 | T-05-104 | Denial of Service | a judgement that never ends holding every later call for the same event | medium | mitigate | A shared judgement is kept and waited for at most `SHARED_JUDGEMENT_MS`; tested with an engine that throws and one that never answers. (05-45) | closed |
 | T-05-78 | Tampering | instructions hidden in the name or text of an unapproved rule | medium | mitigate | The session context holds counts and fixed sentences only; rule texts are given on `ask` and marked as advice until approved (plan 05-35); names are escaped in the printed status. Fixed words for unapproved rules (f0ece7d). (05-46) | closed |
 | T-05-SC | Tampering | npm packages, in 46 plans | low | accept | The plans install no package. | closed |
+| T-05-105 | Denial of Service | walk below members in src/sdk/node/parse.ts | medium | mitigate | Every step below a member raises `depth`, and the walk stops at MAX_DEPTH (32) as it does for sections; the cases with 40 and with 5,000 nested members hold it. A key is at most 256 characters long since aaa3702, so nested names cannot fill the memory. (05-47) | closed |
+| T-05-106 | Tampering | a heading that places a key in another module | medium | mitigate | A member below a property or a method can only get a key below its holder's key, or, through the fixed table `PARTS`, of that holder's own part module. A heading that does not hold the holder's name gives no row. A class inside a class below a property is kept below its holder since e62c41d. (05-47) | closed |
+| T-05-107 | Elevation of Privilege | a hand-written ban avoided by taking a part through its module | high | mitigate | `ApiUse.loaded` keeps the loaded module, and `matched` asks for both (Task 2). Since c44e576 this also holds for a part taken through a name that an earlier statement bound. (05-47) | closed |
+| T-05-108 | Denial of Service | copied rows in src/sdk/node/parse.ts | low | mitigate | Each key is copied at most to the fixed names of `MIRRORS` and `GLOBAL_OBJECTS`, one pass each and never from a copy of the same table. The existing bounds on document size, name length and depth hold before it. (05-48) | closed |
+| T-05-109 | Tampering | a wrong key that blocks correct code | high | mitigate | Another name comes only from a fixed table keyed by page and heading; a row of the document always wins over a copy; the strict names and `Session` have cases of their own; the comparison over the real documents shows no new false break (Verification). (05-48) | closed |
+| T-05-110 | Information Disclosure | text of Node's documentation in the repository | medium | mitigate | The tables hold names only, the tests hold invented members, and `scripts/sdk-content.test.ts` runs in the verify commands. (05-48) | closed |
+| T-05-111 | Elevation of Privilege | a file that hides its Node import to turn a block into advice | low | accept | By D-54 only what the file loads counts, and the use is still told as advice. Only globals that browsers have too are affected; Node's modules, Node's own globals and every hand-written rule block as before. (05-49) | closed |
+| T-05-112 | Tampering | hand-written rules weakened by the exception for browser globals | high | mitigate | `shared` is set only by the three Node families in `src/rulebook/families/node.ts`; `authored.test.ts` holds a case for a banned global in a file without an import. (05-49) | closed |
+| T-05-113 | Repudiation | a use that only advised is later told as a new break | medium | mitigate | Shared uses are counted before and after like all others, in the judge and in the diff check (Tasks 1 and 2). (05-49) | closed |
+| T-05-114 | Tampering | a note that sends an agent to an arbitrary name | medium | mitigate | Only a name with a row in the same document, one of the closed table of three built-ins, or the one alias becomes a replacement. The text of the note itself is cited as a fact and never as the approved way. (05-50) | closed |
+| T-05-115 | Tampering | an approved way that the project's oldest Node lacks | medium | mitigate | `usable` compares the built-in's first version with the whole range (Task 2). The lines of the range itself decide this since 4db9fcc. (05-50) | closed |
+| T-05-116 | Information Disclosure | text of Node's documentation or a person's name in a public page | medium | mitigate | The pages describe Atlas's own behaviour in Atlas's words, decisions are credited to the Open GSD team, and `scripts/sdk-content.test.ts` runs in Task 2. (05-51) | closed |
+| T-05-117 | Repudiation | a page that promises a block the code does not give | low | mitigate | Each statement is checked against the source files under `read_first`; alpha-limitations.md names the case that only advises. (05-51) | closed |
+| T-05-118 | Denial of Service | names in a question | low | accept | At most MAX_SYMBOLS names are read, each gives at most two keys and one pass over the modules, as before. (05-51) | closed |
+| T-05-119 | Tampering | lines that another repository brought into the shared catalog | medium | mitigate | `factsFrom` reads no line below the range and takes levels from its own lines alone; the case `what else the catalog holds changes nothing of what is said on a range` compares the answers (Task 2). (05-52) | closed |
+| T-05-120 | Denial of Service | a range that names a very old line | low | accept | At most one document for each released line, one after the other, each under the size and time limits of `src/sdk/node/fetch.ts`. An open range from the same line asks for as many today. (05-52) | closed |
+| T-05-121 | Tampering | a level dropped as lifted although it is the page's own | low | mitigate | The level and its words must both be those of one `miscs` entry of the same page. No page of Node 18 to 26 that code can import loses a level of its own (Task 3, step 3). (05-52) | closed |
+| T-05-122 | Information Disclosure | the releases that are asked for show the lowest line of the range | low | accept | As the amendment of 2026-12-23 to ADR 3 says of the lines today; no request carries anything else of a project. (05-52) | closed |
 
 *Status: open · closed · open — below high threshold (non-blocking)*
 *Severity: critical > high > medium > low — only open threats at or above workflow.security_block_on count toward threats_open*
@@ -155,6 +173,10 @@ created: "2026-12-23"
 | R-05-05 | T-05-56 | The person's folder applies to all their repositories by decision; nothing is written into a repository. | the Open GSD team, in the phase plans | 2026-12-23 |
 | R-05-06 | T-05-75 | Not provable by decision (D-26); it is listed for the reviewer and the documentation says so. | the Open GSD team, in the phase plans | 2026-12-23 |
 | R-05-07 | T-05-SC | The plans install no package, so the dependencies are those of the phase before. | the Open GSD team, in the phase plans | 2026-12-23 |
+| R-05-08 | T-05-111 | By decision D-54 only what a file loads counts; the use is still told as advice, and hand-written rules block as before. | the Open GSD team, in the phase plans | 2026-12-24 |
+| R-05-09 | T-05-118 | A question names at most a fixed number of symbols, and each gives one pass over the modules. | the Open GSD team, in the phase plans | 2026-12-24 |
+| R-05-10 | T-05-120 | One document for each released line, one after the other, each under the size and time limits of the download. | the Open GSD team, in the phase plans | 2026-12-24 |
+| R-05-11 | T-05-122 | A request shows the lowest Node line of the range and nothing else of a project. | the Open GSD team, in the phase plans | 2026-12-24 |
 
 *Accepted risks do not resurface in future audit runs.*
 
@@ -178,8 +200,12 @@ Below the blocking threshold, and known:
 |------------|---------------|--------|------|--------|
 | 2026-12-23 | 105 | 102 | 3 (T-05-18, T-05-26, T-05-50; below the threshold) | two gsd-security-auditor runs, at 787ee8f |
 | 2026-12-23 | 105 | 105 | 0 | orchestrator, after the fixes |
+| 2026-12-24 | 123 | 121 | 2 (T-05-106, T-05-107) | gsd-security-auditor over the gap plans, at 1a313a1 |
+| 2026-12-24 | 123 | 123 | 0 | orchestrator, after the fixes, at 8ef7be1; T-05-116 to T-05-118 read by the orchestrator |
 
 The first audit counted T-05-101 as closed. The code review then showed a way around it, which f0ece7d closes. After the fixes only the open items and the weak points of the audit were looked at again, not the whole register.
+
+The audit of 2026-12-24 also found that nothing bounded the length of a key: a crafted document of 2.5 MB took 882 MB of memory. It is fixed in aaa3702 and noted at T-05-105. Two consequences of decisions stay: while a newer Node line is missing, the availability rule is unchecked for a closed range, and a browser global that is written before the file loads a Node module is blocked by the check against the base commit and not by the edit hook.
 
 ---
 
@@ -190,4 +216,4 @@ The first audit counted T-05-101 as closed. The code review then showed a way ar
 - [x] `threats_open: 0` confirmed
 - [x] `status: verified` set in frontmatter
 
-**Approval:** verified 2026-12-23
+**Approval:** verified 2026-12-24
