@@ -598,6 +598,14 @@ test('a member that no line of the range describes has the level of its module',
   // What a line of the range describes keeps what that line gives it: a level of its own, or the page's.
   assert.deepEqual(await named("import { grind } from 'node:gears';\ngrind();\n"), []);
   assert.deepEqual(await named("import { hum } from 'node:gears';\nhum();\n"), module);
+  // A name that no document has, as one that an instance key alone holds, is told as its module is.
+  assert.deepEqual(await named("import { nope } from 'node:gears';\nnope.from([]);\n"), module);
+  assert.deepEqual(await named("import { nope } from 'node:gears';\n", '^22.0.0 || ^24.0.0'), module);
+  assert.deepEqual(await named("import { grind } from 'node:gears';\ngrind.nope();\n"), []);
+  for (const level of [2, null] as const) {
+    const other = await twoLines(t, { 22: older(level), 24: newer });
+    assert.deepEqual(await named("import { nope } from 'node:gears';\n", '^22.0.0', other), [], String(level));
+  }
   // A member that is missing on the range is told as before, and nothing twice.
   const missing = await judged("import { mesh } from 'node:gears';\nmesh();\n");
   assert.deepEqual(
