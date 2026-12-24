@@ -1,8 +1,8 @@
 /**
  * The resident host's Rulebook (ADR 31 and ADR 32, both Proposed): it turns an event into file changes and has them
  * judged. It opens the SDK catalog at the first edit, reads the file as it stands through the confined Source Tree, and
- * judges with Atlas's own built-in grammars only, so a repository or an npm module can not decide a block. It starts
- * nothing and uses no network.
+ * judges with Atlas's own built-in grammars only, so a repository or an npm module can not decide a block. The rules of
+ * the repository and the shared folder come from the rule sets, which ask git only when HEAD moved. It uses no network.
  *
  * What it can not prove never blocks: missing facts, a catalog that can not be opened and content that does not parse are
  * rules left unchecked, with the reason. Calls for one event share one judgement while it runs, since the Guide reads its
@@ -19,13 +19,24 @@ import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { eventKey } from '../guide/index.ts';
 import type { GuideDeps, TellEvent } from '../guide/index.ts';
 import { resolveModules } from '../lang/index.ts';
-import { BUILTIN_FAMILIES, createUseAnalyser, effectiveRange, isCodeFile, judge, linesIn, withTypeFacts } from '../rulebook/index.ts';
-import type { ApiFacts, FactsPort, FileChange, Finding, ProfileReading, UseAnalyser } from '../rulebook/index.ts';
+import {
+  BUILTIN_FAMILIES,
+  applicableRules,
+  createUseAnalyser,
+  effectiveRange,
+  emptyRuleSet,
+  isCodeFile,
+  judge,
+  linesIn,
+  withTypeFacts,
+} from '../rulebook/index.ts';
+import type { ApiFacts, FactsPort, FileChange, Finding, ProfileReading, RuleSet, UseAnalyser } from '../rulebook/index.ts';
 import { stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
 import { fromRoot } from './guide.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
+import type { RuleSets } from './rules.ts';
 import type { HostOptions } from './types.ts';
 
 /** The answer of the Guide's judge port. */
@@ -53,8 +64,10 @@ export interface ComposeRulebookOptions {
   readonly catalogFile: string;
   /** The SDKs of the repository's installed compiler and type packages. Absent or null: their facts are not there. */
   typesOf?(repo: Resolved): readonly string[] | null;
-  /** Ends the sharing of a judgement. Default: the system clock. */
-  readonly clock?: Pick<Clock, 'after'>;
+  /** The rules of the repository and the shared folder. Absent: the built-in rules alone. */
+  readonly ruleSets?: Pick<RuleSets, 'forRepository' | 'reviewed'>;
+  /** Ends the sharing of a judgement, and says what day it is. Default: the system clock. */
+  readonly clock?: Pick<Clock, 'after' | 'now'>;
 }
 
 /** A folder name inside the user's directory that is never a repository, so the module scan reads the built-ins alone. */
@@ -242,13 +255,13 @@ function describedBy({ action, changes, paths, proposed_content: content }: Tell
 
 /**
  * Each file the event touches, as it stands and as the event would leave it. A path outside the worktree is neither read
- * nor judged, and a change that does not fit its file is left out: the agent's own tool fails on it. `tooLarge`: a file
- * was not judged because it is too large to read.
+ * nor judged, and a change that does not fit its file is left out: the agent's own tool fails on it. `tooLarge`: the code
+ * files that were not judged because they are too large to read.
  */
-async function changesOf(repo: Resolved, event: TellEvent): Promise<{ readonly changes: readonly FileChange[]; readonly tooLarge: boolean }> {
+async function changesOf(repo: Resolved, event: TellEvent): Promise<{ readonly changes: readonly FileChange[]; readonly tooLarge: readonly string[] }> {
   const fs = projectFs(repo);
   const files = new Map<string, FileChange>();
-  let tooLarge = false;
+  const tooLarge = new Set<string>();
 
   /** A path of the event, from the worktree root. Undefined: it is not in the worktree. */
   const within = (named: string): string | undefined => {
@@ -262,7 +275,7 @@ async function changesOf(repo: Resolved, event: TellEvent): Promise<{ readonly c
     const current = await fs.readText(file);
     if (current.kind === 'ok') return { path: file, before: current.text, after: current.text };
     if (current.kind === 'missing') return { path: file, before: null, after: null };
-    tooLarge ||= current.kind === 'too_large' && isCodeFile(file);
+    if (current.kind === 'too_large' && isCodeFile(file)) tooLarge.add(file);
     return undefined;
   }
 
@@ -287,7 +300,18 @@ async function changesOf(repo: Resolved, event: TellEvent): Promise<{ readonly c
     files.set(file, { path: file, before: held.before, after: null });
     files.set(applied.path, { path: applied.path, before: there?.before ?? null, after: applied.after });
   }
-  return { changes: [...files.values()], tooLarge };
+  return { changes: [...files.values()], tooLarge: [...tooLarge] };
+}
+
+/** What is said of code files too large to read: the built-in rules, and the hand-written ones about those files. */
+function unreadOf(files: readonly string[], rules: RuleSet): Judged['unchecked'] {
+  if (files.length === 0) return [];
+  const about = files.flatMap((file) => {
+    const { rules: blocking, guidance } = applicableRules(rules, { path: file, platform: 'node' });
+    return [...blocking, ...guidance].filter(({ concept }) => concept.check !== null);
+  });
+  const ids = [...new Set(about.map(({ scope, id }) => `${scope === 'shared' ? 'shared' : 'repo'}/${id}`))].sort();
+  return [...TOO_LARGE, ...ids.map((rule_id) => ({ rule_id, reason: 'file_too_large' as const }))];
 }
 
 const GIVEN_UP = Symbol('given up');
@@ -334,7 +358,8 @@ function shareRunning(clock: Pick<Clock, 'after'>) {
 }
 
 export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
-  const shared = shareRunning(options.clock ?? systemClock);
+  const clock = options.clock ?? systemClock;
+  const shared = shareRunning(clock);
   /** How often the grammar engine threw. */
   let faults = 0;
   let opening: Promise<Catalog> | undefined;
@@ -397,16 +422,32 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     }
   }
 
+  /** What the repository and the shared folder add to the built-in rules. A set that can not be had is not an empty one. */
+  async function ruleSetOf(repo: Resolved): Promise<RuleSet> {
+    if (options.ruleSets === undefined) return emptyRuleSet();
+    try {
+      return (await options.ruleSets.forRepository(repo)).set;
+    } catch {
+      return { ...emptyRuleSet(), unreadable: 1 };
+    }
+  }
+
   async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {
     const { changes, tooLarge } = await changesOf(repo, event);
-    const unread = tooLarge ? TOO_LARGE : [];
-    if (closed) return undefined;
-    if (changes.length === 0) return tooLarge ? { breaks: [], advice: [], unchecked: unread, checked: [] } : undefined;
+    if (closed || (changes.length === 0 && tooLarge.length === 0)) return undefined;
+    const rules = await ruleSetOf(repo);
+    const unread = unreadOf(tooLarge, rules);
+    if (changes.length === 0) return { breaks: [], advice: [], unchecked: unread, checked: [] };
     const engines = enginesOf(profile);
-    const input = { lane: 'fast', enforcing: !profile.advising_only, changes, engines } as const;
+    const today = new Date(clock.now()).toISOString().slice(0, 10);
+    const input = { lane: 'fast', enforcing: !profile.advising_only, changes, engines, rules, today } as const;
     const before = faults;
     const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
-    const { breaks, advice, unchecked, checked } = await judge(input, { facts, analyser: analyserNow() });
+    const { breaks, advice, unchecked, checked, review } = await judge(input, { facts, analyser: analyserNow() });
+    options.ruleSets?.reviewed(
+      repo,
+      review.map(({ exception }) => exception),
+    );
     const unsaid = unread.filter((each) => !unchecked.some((said) => said.rule_id === each.rule_id && said.reason === each.reason));
     const judged = { breaks: breaks.map(told), advice: advice.map(told), unchecked: [...unchecked, ...unsaid], checked };
     return faults === before ? judged : { ...judged, failed: true };

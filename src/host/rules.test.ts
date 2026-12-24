@@ -391,6 +391,48 @@ describe('the rule set of a repository', () => {
   });
 });
 
+describe('the committed side and what is kept of a judgement', () => {
+  it('follows HEAD of a linked worktree', async (t) => {
+    const made = await repository(t, { [RULE_FILE]: LOGGER });
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    const linked = path.join(tmp.path, 'linked');
+    await made.repo.git(['worktree', 'add', '--quiet', '-b', 'side', linked]);
+    const runner = createRealRunner();
+    const side = await resolveRepository({ repo: linked }, linked, (repoDir) => createSourceTree({ runner, repoDir, envOverlay: made.repo.envOverlay }));
+    assert.ok(side !== null);
+    const { sets } = ruleSets(t);
+    fs.rmSync(path.join(side.worktree, 'okf'), { recursive: true });
+    assert.deepEqual(titles((await sets.forRepository(side)).set), ['repository/logger: Use the team logger']);
+    await made.repo.git(['-C', side.worktree, 'commit', '--quiet', '-a', '-m', 'retire the rule']);
+    assert.deepEqual(titles((await sets.forRepository(side)).set), []);
+    assert.deepEqual(titles((await sets.forRepository(made.resolved)).set), ['repository/logger: Use the team logger']);
+  });
+
+  it('says that the committed rules could not be read, and asks git again', async (t) => {
+    const made = await repository(t, { [RULE_FILE]: LOGGER });
+    let broken = true;
+    const tree = { ...made.resolved.tree, worktrees: () => (broken ? Promise.reject(new Error('git failed')) : made.resolved.tree.worktrees()) };
+    const { sets } = ruleSets(t);
+    const failed = await sets.forRepository({ ...made.resolved, tree });
+    assert.deepEqual(failed.failures, [{ source: 'repo', reason: 'commit_unreadable' }]);
+    assert.equal(failed.set.unreadable, 1);
+    broken = false;
+    const found = await sets.forRepository({ ...made.resolved, tree });
+    assert.deepEqual([found.failures, found.set.unreadable], [[], 0]);
+  });
+
+  it('keeps what a judgement asked a person to look at until the rules change', async (t) => {
+    const made = await repository(t, { [RULE_FILE]: LOGGER, 'okf/atlas/exceptions/old.md': exception('repo/logger') });
+    const { sets } = ruleSets(t);
+    await sets.forRepository(made.resolved);
+    sets.reviewed(made.resolved, ['repo/old']);
+    assert.deepEqual((await sets.read(made.resolved)).bundle.repository.review, ['repo/old']);
+    made.repo.write('okf/atlas/exceptions/old.md', exception('repo/logger', ', until: "2027-01-01"'));
+    assert.deepEqual((await sets.read(made.resolved)).bundle.repository.review, []);
+  });
+});
+
 describe('the rules_ requests', () => {
   const lowering = concept('type: Rule Lowering\nx-atlas-lowering: { rule: atlas/deprecated-api }\n', 'Too much at once.\n');
 

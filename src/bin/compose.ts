@@ -165,6 +165,7 @@ export function composeHost(options: ComposeOptions): Composed {
     cwd: options.cwd,
     userDir: roots.userDir,
     config,
+    ...(loaded.ignored ? { configIgnored: true } : {}),
     origin,
     allowBuild,
     version: readVersion(),

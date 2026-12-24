@@ -31,7 +31,7 @@ export interface LoadedUserConfig {
   readonly config: UserConfig;
   readonly diagnostics: readonly Diagnostic[];
   /** The file was there and was ignored whole, so what it names, the shared rules folder for one, is not known. */
-  readonly ignored: boolean;
+  readonly ignored?: true;
 }
 
 const absolutePath = z
@@ -171,7 +171,7 @@ export function loadUserConfig(userDir: string, env: Readonly<Record<string, str
     if (path.isAbsolute(fromEnv)) config = { ...config, store: { ...config.store, dir: fromEnv } };
     else diagnostics.push(diagnostic('user_config_ignored', 'warning', `${STORE_DIR_ENV} must be an absolute path and was ignored.`));
   }
-  return { config, diagnostics, ignored: refused };
+  return { config, diagnostics, ...(refused ? { ignored: true as const } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------

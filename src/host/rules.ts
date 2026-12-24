@@ -12,8 +12,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
 import { openCatalog } from '../fact-store/index.ts';
 import type { Catalog, RuleRow, RuleScope } from '../fact-store/index.ts';
+import { okEnvelope } from '../facts/index.ts';
+import type { Envelope, Request } from '../facts/index.ts';
+import { errorEnvelope } from '../query/index.ts';
 import {
   applyPrecedence,
   approvalOf,
@@ -29,7 +33,10 @@ import {
 } from '../rulebook/index.ts';
 import type { ActiveRule, Bundle, BundleProblem, BundleReader, RuleSet } from '../rulebook/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
-import type { Resolved } from './route.ts';
+import type { FactsKeeper } from './facts.ts';
+import { firstProblem, short } from './route.ts';
+import type { Resolved, Selection } from './route.ts';
+import type { RequestContext } from './types.ts';
 
 /** A source of rules that failed, by the name of the source: `repo`, `shared` or `catalog`. */
 export interface SourceFailure {
@@ -291,6 +298,8 @@ function rowOf(scope: RuleScope, { concept }: ActiveRule): RuleRow {
   });
 }
 
+const BUILTIN_SOURCE = 'a built-in rule of gsd-atlas';
+
 const BUILTIN_COPY: Copy = {
   scope: 'builtin',
   whole: true,
@@ -302,7 +311,7 @@ const BUILTIN_COPY: Copy = {
       status: 'stable',
       check: { kind: 'builtin' },
       approvedWay: family.approved_way,
-      source: 'a built-in rule of gsd-atlas',
+      source: BUILTIN_SOURCE,
       verifiedBy: 'gsd-atlas',
       verifiedAt: null,
       contentSha256: createHash('sha256').update(JSON.stringify(family)).digest('hex'),
@@ -517,4 +526,118 @@ export function createRuleSets(options: RuleSetsOptions): RuleSets {
       await Promise.allSettled([...turns.values(), writing]);
     },
   };
+}
+
+const LIST_KIND = 'rules_list';
+const LIST_SCHEMA = 'gsd-atlas.rules/1';
+const REFRESH_KIND = 'rules_refresh';
+const REFRESH_SCHEMA = 'gsd-atlas.rules-refresh/1';
+const REFRESH_FORBIDDEN = "Node's data is refreshed only by a person at a terminal; this server cannot start a download.";
+/** The reply of a refresh when the user turned the download off. */
+const REFRESH_OFF = { off: true, built: [], kept: [], failed: [] };
+const REPOSITORY_ARGS = z.strictObject({ repo: z.string().min(1).optional(), cwd: z.string().min(1).optional() });
+const NOT_A_REPO = 'repo must be an existing directory inside a git repository.';
+
+/** What the host gives the requests about rules. */
+export interface RulesRequestDeps {
+  readonly sets: Pick<RuleSets, 'read'>;
+  resolve(selection: Selection): Promise<Resolved | null>;
+  readonly facts: Pick<FactsKeeper, 'refresh'>;
+  /** The Node range `repo` needs facts for. Null: none. */
+  factsRangeOf(repo: Resolved): Promise<string | null>;
+  /** Run a job in the interactive slot. */
+  held(job: () => Promise<Envelope>): Promise<Envelope>;
+}
+
+interface ListedRule {
+  /** As a finding shows it: `atlas/…`, `repo/…` or `shared/…`. */
+  readonly id: string;
+  readonly title: string;
+  readonly scope: 'builtin' | 'repository' | 'shared';
+  readonly status: string;
+  /** Whether it can block: a check, an approval and an approved way, and no lowering. */
+  readonly enforced: boolean;
+  readonly approval: { readonly state: ReturnType<typeof approvalOf>['state']; readonly by?: string; readonly at?: string };
+  readonly check: Readonly<Record<string, unknown>> | null;
+  readonly approved_way: { readonly text: string; readonly example?: string | undefined } | null;
+  readonly platforms: readonly string[];
+  readonly source: string;
+  readonly bundle?: string;
+  readonly lowered_by?: string;
+}
+
+const shownAs = ({ scope, id }: { readonly scope: 'repository' | 'shared'; readonly id: string }): string => `${scope === 'shared' ? 'shared' : 'repo'}/${id}`;
+
+/** Every rule that applies, with what was said about it, and what of its sources could not be read. */
+function listingOf({ set, bundle, failures }: HostRuleSet) {
+  const builtin = BUILTIN_FAMILIES.map((family): ListedRule => {
+    const lowered = set.lowerings.find(({ scope, concept }) => scope === 'repository' && concept.rule === family.id && approvalOf(concept).state === 'approved');
+    return {
+      id: family.id,
+      title: family.title,
+      scope: 'builtin',
+      status: 'stable',
+      enforced: lowered === undefined,
+      approval: { state: 'approved', by: 'gsd-atlas' },
+      check: { kind: 'builtin' },
+      approved_way: family.approved_way,
+      platforms: family.platforms,
+      source: BUILTIN_SOURCE,
+      ...(lowered === undefined ? {} : { lowered_by: shownAs(lowered) }),
+    };
+  });
+  const authored = set.rules.map((rule): ListedRule => {
+    const { concept } = rule;
+    return {
+      id: shownAs(rule),
+      title: concept.title,
+      scope: rule.scope,
+      status: concept.status,
+      enforced: rule.enforced && concept.check !== null && concept.approved_way !== null,
+      approval: approvalOf(concept),
+      check: concept.check === null ? null : { ...concept.check },
+      approved_way: concept.approved_way,
+      platforms: concept.platforms,
+      source: concept.path ?? shownAs(rule),
+      ...(rule.bundle === undefined ? {} : { bundle: rule.bundle }),
+    };
+  });
+  return {
+    rules: [...builtin, ...authored],
+    exceptions: set.exceptions.map((each) => {
+      const { rule, api, in: folder, until, reason } = each.concept;
+      return { id: shownAs(each), rule, api, in: folder, until, reason, approval: approvalOf(each.concept) };
+    }),
+    lowerings: set.lowerings.map((each) => ({ id: shownAs(each), rule: each.concept.rule, reason: each.concept.reason, approval: approvalOf(each.concept) })),
+    bundle,
+    failures,
+  };
+}
+
+/** Open to every origin: it writes nothing and grants no power. */
+async function listRequest(request: Request, deps: RulesRequestDeps): Promise<Envelope> {
+  const parsed = REPOSITORY_ARGS.safeParse(request.args ?? {});
+  if (!parsed.success) return errorEnvelope('invalid_args', firstProblem(parsed.error));
+  const repo = await deps.resolve(parsed.data);
+  if (repo === null) return errorEnvelope('not_a_repo', NOT_A_REPO);
+  return okEnvelope(LIST_SCHEMA, listingOf(await deps.sets.read(repo)));
+}
+
+/** A person's refresh: it waits for the download and takes no Governor slot, which would hold other work up. */
+async function refreshRequest(request: Request, deps: RulesRequestDeps): Promise<Envelope> {
+  const parsed = REPOSITORY_ARGS.safeParse(request.args ?? {});
+  if (!parsed.success) return errorEnvelope('invalid_args', firstProblem(parsed.error));
+  const repo = await deps.resolve(parsed.data);
+  if (repo === null && parsed.data.repo !== undefined) return errorEnvelope('not_a_repo', NOT_A_REPO);
+  const range = repo === null ? null : await deps.factsRangeOf(repo);
+  const report = await deps.facts.refresh(range ?? undefined);
+  return okEnvelope(REFRESH_SCHEMA, 'off' in report ? REFRESH_OFF : report);
+}
+
+/** Every request kind that starts with `rules_`. */
+export async function rulesRequest(request: Request, context: RequestContext, deps: RulesRequestDeps): Promise<Envelope> {
+  // Only a person starts a download on demand; an agent is refused before the arguments are read.
+  if (request.kind === REFRESH_KIND) return context.origin === 'cli' ? refreshRequest(request, deps) : errorEnvelope('not_permitted', REFRESH_FORBIDDEN);
+  if (request.kind === LIST_KIND) return deps.held(() => listRequest(request, deps));
+  return errorEnvelope('unknown_kind', `request kind ${short(JSON.stringify(request.kind))} is not known to this host`);
 }

@@ -192,8 +192,8 @@ describe('rules.sharedDir: the shared rules folder is named by the person (D-24)
     const absolute = load({ rules: { sharedDir: shared } });
     assert.deepEqual(absolute.diagnostics, []);
     assert.deepEqual(absolute.config.rules, { sharedDir: shared });
-    assert.equal(absolute.ignored, false);
-    assert.equal(load({}).ignored, false);
+    assert.equal(absolute.ignored, undefined);
+    assert.equal(load({}).ignored, undefined);
 
     const refused = [{ sharedDir: 'team-rules' }, { sharedDir: './team-rules' }, { sharedDir: '' }, { sharedDir: shared, extra: true }, { sharedDir: 7 }];
     for (const rules of refused) {
@@ -224,7 +224,7 @@ describe('rules.sharedDir: the shared rules folder is named by the person (D-24)
         fs.writeFileSync(path.join(project, name), text);
       }
       // Only the user directory and the environment are read, wherever the process stands.
-      assert.deepEqual(loadUserConfig(userDir, {}), { config: {}, diagnostics: [], ignored: false });
+      assert.deepEqual(loadUserConfig(userDir, {}), { config: {}, diagnostics: [] });
       fs.mkdirSync(userDir);
       fs.writeFileSync(path.join(userDir, CONFIG_FILE), JSON.stringify({ rules: { sharedDir: shared } }));
       const loaded = loadUserConfig(userDir, { GSD_ATLAS_RULES_DIR: theirs, GSD_ATLAS_SHARED_DIR: theirs });
