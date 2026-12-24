@@ -15,7 +15,7 @@ import { availabilityOver } from '../node-range.ts';
 import type { Availability } from '../node-range.ts';
 import type { ApiUse } from '../uses/analyse.ts';
 import { guardedRange } from '../uses/guards.ts';
-import type { ApiFacts, Context, Decision, Fact, FactsPort, Family } from './index.ts';
+import type { ApiFacts, Context, Decision, Fact, FactsPort, Family, Found } from './index.ts';
 import { fill, WORDING } from './wording.ts';
 
 const EXPERIMENTAL = 1;
@@ -157,14 +157,20 @@ function availableWay({ key, static_import }: ApiUse, facts: FactsPort, range: s
 const lastOf = (versions: readonly string[]): string => [...versions].sort(compare).at(-1) ?? '';
 
 /**
- * The approved way of an API that is not in the whole `range`. For one with a removed version it is what Node names
- * instead, when an agent may be sent there (D-55).
+ * The approved way that leads away from an API that Node removed: what it names instead, when an agent may be sent there
+ * (D-55), or that it is gone. Null: the way keeps the API, so following it loads the API's module.
  */
-function missingWay(use: ApiUse, api: ApiFacts, facts: FactsPort, context: Context, range: string): { readonly text: string; readonly example?: string } {
-  if (api.removed.length === 0) return availableWay(use, facts, range);
+function wayElsewhere(api: ApiFacts, facts: FactsPort, context: Context): string | null {
+  if (api.removed.length === 0) return null;
   const replacement = replacementOf(api, facts, context);
-  if (replacement !== null) return { text: fill(WORDING.replacement, { replacement }) };
-  return api.gone === true ? { text: WORDING.gone } : availableWay(use, facts, range);
+  if (replacement !== null) return fill(WORDING.replacement, { replacement });
+  return api.gone === true ? WORDING.gone : null;
+}
+
+/** The approved way of an API that is not in the whole `range`. */
+function missingWay(use: ApiUse, api: ApiFacts, facts: FactsPort, context: Context, range: string): { readonly text: string; readonly example?: string } {
+  const text = wayElsewhere(api, facts, context);
+  return text === null ? availableWay(use, facts, range) : { text };
 }
 
 const availability: Family = {
@@ -201,6 +207,36 @@ const availability: Family = {
   },
 };
 
+/** The finding that `used`, or the module its level comes from, is experimental. */
+function experimentalOf(found: Found['found'], used: string, api: ApiFacts, facts: FactsPort, context: Context): Found {
+  const { key, subject } = levelled(used, api);
+  const replacement = replacementOf(api, facts, context);
+  const statement = fill(WORDING.experimentalFact, { subject, stability: String(api.stability), version: api.version });
+  return {
+    found,
+    key,
+    approved_way: { text: replacement === null ? WORDING.anyWay : fill(WORDING.replacement, { replacement }) },
+    facts: [cited(statement, api)],
+    ...sharedOf(used),
+  };
+}
+
+/**
+ * The level of the module that the approved way of a missing API loads. Following the way would be refused for it, so it
+ * is told at once, whether or not the member has a level of its own. The finding stands only beside one about
+ * availability, and is advice where that one is.
+ */
+function loadedByWay(use: ApiUse, facts: FactsPort, context: Context): Found | 'pass' {
+  const module = moduleOf(use.key);
+  // A module that is used itself, and a global, have no level but their own.
+  const loaded = module === use.key ? null : facts.api(module);
+  if (loaded === null || levelOf(loaded) !== EXPERIMENTAL || availability.unchecked(facts, context) !== null) return 'pass';
+  const missing = availability.decide(use, facts, context);
+  const api = facts.api(use.key);
+  if (missing === 'pass' || api === null || wayElsewhere(api, facts, context) !== null) return 'pass';
+  return experimentalOf(missing.found, module, loaded, facts, context);
+}
+
 const experimental: Family = {
   id: 'atlas/experimental-api',
   platforms: ['node'],
@@ -208,17 +244,11 @@ const experimental: Family = {
 
   decide(use, facts, context): Decision {
     const api = facts.api(use.key);
-    if (api === null || levelOf(api) !== EXPERIMENTAL) return 'pass';
-    const { key, subject } = levelled(use.key, api);
-    const replacement = replacementOf(api, facts, context);
-    const statement = fill(WORDING.experimentalFact, { subject, stability: String(api.stability), version: api.version });
-    return {
-      found: 'break',
-      key,
-      approved_way: { text: replacement === null ? WORDING.anyWay : fill(WORDING.replacement, { replacement }) },
-      facts: [cited(statement, api)],
-      ...sharedOf(use.key),
-    };
+    const own = api !== null && levelOf(api) === EXPERIMENTAL ? experimentalOf('break', use.key, api, facts, context) : null;
+    const module = loadedByWay(use, facts, context);
+    if (own === null) return module;
+    // A level of the module's page is the module's finding already.
+    return module === 'pass' || module.key === own.key ? own : { ...own, also: module };
   },
 };
 
