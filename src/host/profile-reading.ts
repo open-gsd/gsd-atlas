@@ -3,7 +3,7 @@
  * confirmed it, and otherwise the one the last commit holds, which stays in force until a person confirms a change, as an
  * approved rule does. git is asked again only when HEAD moved.
  */
-import { CONCEPT_MAX_BYTES, PROFILE_CONCEPT_PATH, readProfileStatus } from '../rulebook/index.ts';
+import { CONCEPT_MAX_BYTES, PROFILE_CONCEPT_PATH, parseConcept, readProfileStatus } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { atHead } from './head.ts';
@@ -28,6 +28,27 @@ async function conceptAt(tree: SourceTree, commit: string): Promise<string | nul
   const { blobs } = await tree.readMany(commit, [PROFILE_CONCEPT_PATH], { maxBlobBytes: CONCEPT_MAX_BYTES });
   const bytes = blobs.get(PROFILE_CONCEPT_PATH);
   return bytes === undefined || bytes === null ? null : decoder.decode(bytes);
+}
+
+/**
+ * What made the concept of the profile in force, as it says itself: `gsd-atlas/<version>` for a confirmation. The
+ * committed one is in force while a change waits. Null: there is none, or it does not say.
+ */
+export async function confirmedBy(repo: HeadOf, reading: ProfileReading): Promise<string | null> {
+  if (reading.status === 'unconfirmed') return null;
+  try {
+    let text: string | null;
+    if (reading.pending === undefined) {
+      const read = await projectFs(repo).readText(PROFILE_CONCEPT_PATH);
+      text = read.kind === 'ok' ? read.text : null;
+    } else text = await conceptAt(repo.tree, 'HEAD');
+    const concept = text === null ? null : parseConcept(text);
+    if (concept === null || 'error' in concept) return null;
+    const by = (concept.frontmatter['generated'] as { readonly by?: unknown } | null | undefined)?.by;
+    return typeof by === 'string' ? by : null;
+  } catch {
+    return null;
+  }
 }
 
 export function createProfileReader(): ProfileReader {

@@ -375,8 +375,9 @@ test('a profile confirmed by this version brings no notice, also after an upgrad
 test('a session is told the open breaks, what cannot be read, and the same before compaction', async (t) => {
   const files = { ...SOURCES, [LOGGER_FILE]: concept('Governed Rule', LOGGER_FRONT), 'okf/atlas/rules/one.md': BROKEN };
   const world = await hosted(t, { files });
-  const command = { action: 'command', command: 'echo generate', session: world.session('s1') };
-  assert.equal((await world.send('tell', { id: 'c1', kind: 'before_action', ...command }, 'hook')).ok, true);
+  const command = { action: 'command', session: world.session('s1') };
+  const before = await world.send('tell', { id: 'c1', kind: 'before_action', ...command }, 'hook');
+  assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
   world.write('src/a.ts', "import log from 'invented-logger';\nlog('hello');\n");
   assert.equal((await world.send('tell', { id: 'c1', kind: 'after_action', ...command }, 'hook')).ok, true);
 

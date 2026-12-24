@@ -12,7 +12,7 @@ import type { z } from 'zod';
 
 import { diagnostic, failEnvelope, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Envelope } from '../facts/index.ts';
-import { blockVerdict, judgementContext, report } from './blocks.ts';
+import { blockVerdict, judgementContext, oneLine, report } from './blocks.ts';
 import type { BlockInput } from './blocks.ts';
 import { renderSessionContext } from './context.ts';
 import type { GuideDeps, Judged, JudgedBreak } from './guide.ts';
@@ -29,6 +29,20 @@ const ERROR_SCHEMA = 'gsd-atlas.error/1';
 const NOT_BUILT: ReadonlySet<EventKind> = new Set(['grilling_answer', 'decision', 'external_event']);
 /** The events whose verdict carries the session context (GUIDE-14). */
 const WITH_CONTEXT: ReadonlySet<EventKind> = new Set(['session_start', 'before_compaction']);
+
+/** How many open breaks a session is told of by name. */
+const OPEN_MAX = 20;
+
+/** The breaks the session has not corrected yet. A file's name and a key are cleaned: both are repository text. */
+function openFindings(deps: GuideDeps, { repository, sessionId }: EventKey): string[] {
+  try {
+    const open = deps.ledger.openBreaks(repository, sessionId);
+    const named = open.slice(0, OPEN_MAX).map(({ rule, target, key }) => `${oneLine(rule)} in ${oneLine(target)}: ${oneLine(key)}`);
+    return open.length > OPEN_MAX ? [...named, `and ${String(open.length - OPEN_MAX)} more`] : named;
+  } catch {
+    return [];
+  }
+}
 
 /** The question tools of the intents that are built, or of those that are not. */
 function intentTools(built: boolean): string[] {
@@ -193,10 +207,11 @@ function decide(deps: GuideDeps, event: TellEvent, key: EventKey, stale: boolean
     const about = found === undefined ? undefined : judgementContext(found);
     return passed({ kind: 'proceed', ...(about === undefined ? {} : { context: about }), ...told, profile });
   }
-  // There are no findings or checklists yet.
+  // There are no checklists yet.
   const context = renderSessionContext({
+    ...deps.ruleNews?.(),
     profile,
-    openFindings: [],
+    openFindings: openFindings(deps, key),
     openChecklist: [],
     intents: intentTools(true),
     notBuilt: intentTools(false),

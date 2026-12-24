@@ -836,6 +836,7 @@ export function createHost(options: HostOptions): Host {
     readProfile: profiles.read,
     onReading: wantFacts,
     asking: { check: checkDeps, ruleSets: rules, facts },
+    version: options.version ?? '0.0.0',
   });
 
   /** The profile kinds: the repository is resolved as for every other kind; no tenant and no store is needed. */

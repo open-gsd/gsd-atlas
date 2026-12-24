@@ -54,7 +54,7 @@ export function report({ advice, unchecked, checked }: Pick<Judged, 'advice' | '
 }
 
 /** A file's name or a rule's text may hold a line break, so no value can pose as a line of Atlas's own. */
-const oneLine = (value: string): string =>
+export const oneLine = (value: string): string =>
   [...value.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ')].slice(0, VALUE_MAX_CHARS).join('');
 
 function advised({ rule, approved_way, target, key }: JudgedBreak): string {

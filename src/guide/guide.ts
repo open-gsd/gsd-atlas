@@ -5,6 +5,7 @@
 import type { Clock, Envelope } from '../facts/index.ts';
 import { ask } from './ask.ts';
 import type { Answer, RulesPort } from './ask.ts';
+import type { SessionContext } from './context.ts';
 import type { Ledger, OpenBreak } from './ledger.ts';
 import type { AskRequest, Intent, TellEvent } from './schema.ts';
 import { tell } from './tell.ts';
@@ -66,6 +67,8 @@ export interface GuideDeps {
    * log itself, and does not say whether the verdict arrived: the Host knows that.
    */
   outageNote?(): string | undefined;
+  /** What the session context says of the rules, asked for only when a context is rendered. The Host reads the rules. */
+  ruleNews?(): Pick<SessionContext, 'rules' | 'notice'>;
   /**
    * What the rules say about an edit or a write before it, about what a command changed after it, and about the session's
    * open breaks at Stop. Absent, or undefined: nothing was judged, and nothing blocks.
