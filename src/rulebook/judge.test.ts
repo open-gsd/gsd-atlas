@@ -253,6 +253,9 @@ test('a missing member names the level of the module that its way loads', async 
     'node:gears#late': late,
     'node:gears#later': late,
     'node:gears#marked': api({ added: ['24.5.0'], stability: '1.1' }),
+    'node:gears#paged': api({ added: ['24.5.0'], stability: '1', stability_from: 'page' }),
+    'node:gears#bright': api({ stability: '1.1' }),
+    'node:widgets#marked': api({ added: ['24.5.0'], stability: '1.1' }),
     'node:gears#spun': api({ added: NEW, removed: ['24.0.0'], stability: null, stability_from: null, replacement: 'node:widgets#turn' }),
     'node:gears#lost': api({ added: ['0.0.0'], removed: ['22.0.0'], stability: null, stability_from: null, gone: true }),
     'node:widgets': api(),
@@ -309,11 +312,32 @@ test('a missing member names the level of the module that its way loads', async 
     assert.deepEqual(breaks.filter((each) => each.startsWith('experimental')), [module], code);
   }
 
-  // A level of the member's own is told as before, and a way that loads nothing of the module gains nothing.
-  assert.deepEqual(await said("require('node:gears').marked();\n"), {
-    breaks: [unsaid('node:gears#marked'), `experimental-api node:gears#marked ${ANY_WAY}`],
+  // A member with a level of its own is told with it and with its module's: the way loads the module all the same.
+  const marked = `experimental-api node:gears#marked ${ANY_WAY}`;
+  const gone = `api-availability node:gears#marked ${WORDING.importThenTest}`;
+  const taken = await judged(apis, [added("import { marked } from 'node:gears';\nmarked();\n")]);
+  assert.deepEqual(taken.breaks.map(short), [gone, module, marked]);
+  assert.deepEqual(await said(`${taken.breaks[0]?.approved_way.example ?? ''}\n`), { breaks: [module, marked], advice: [] });
+  // Where the member's level is its module's page's, that is the one finding about the module, and it counts one use.
+  const paged = await judged(apis, [added("require('node:gears').paged();\n")]);
+  assert.deepEqual(paged.breaks.map(short), [unsaid('node:gears#paged'), module]);
+  assert.equal(paged.breaks[1]?.uses, 1);
+  assert.deepEqual(await said("const { marked = other } = require('node:gears');\n"), {
+    breaks: [marked],
+    advice: [unsaid('node:gears#marked'), module],
+  });
+  const same = "require('node:gears').marked();\n";
+  const stood = await judged(apis, [{ path: 'src/x.ts', before: same, after: `${same}export const n = 1;\n` }]);
+  assert.deepEqual([stood.breaks, stood.advice.map(short)], [[], [unsaid('node:gears#marked'), module, marked]]);
+  // A member that the range has, or that a test keeps to the versions that have it, keeps its own level alone.
+  assert.deepEqual(await said("require('node:gears').bright();\n"), { breaks: [`experimental-api node:gears#bright ${ANY_WAY}`], advice: [] });
+  const kept = "import semver from 'semver';\nif (semver.gte(process.versions.node, '24.5.0')) require('node:gears').marked();\n";
+  assert.deepEqual(await said(kept), { breaks: [marked], advice: [] });
+  assert.deepEqual(await said("require('node:widgets').marked();\n"), {
+    breaks: [unsaid('node:widgets#marked'), `experimental-api node:widgets#marked ${ANY_WAY}`],
     advice: [],
   });
+  // A way that loads nothing of the module gains nothing.
   assert.deepEqual(await said("require('node:gears').spun();\n"), { breaks: ['api-availability node:gears#spun Use node:widgets#turn instead.'], advice: [] });
   assert.deepEqual(await said("require('node:gears').lost();\n"), { breaks: [`api-availability node:gears#lost ${WORDING.gone}`], advice: [] });
   // Neither does a member of a module that is stable or that no fact knows, nor one of a global.
