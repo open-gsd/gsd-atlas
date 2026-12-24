@@ -303,7 +303,11 @@ export async function buildTypescriptFacts(options: BuildTypescriptFactsOptions)
   const library = await readTypescriptLib({ installed, lib, target, platform: process.platform, arch: process.arch });
   if ('missing' in library) found.failed.push({ source: 'npm:typescript', reason: library.missing });
   else if (library.symbols.length === 0) found.failed.push({ source: library.sdk.sourceUrl, reason: 'not_readable' });
-  else storeInstalled(options, found, library.sdk, library.symbols);
+  else {
+    storeInstalled(options, found, library.sdk, library.symbols);
+    // Some of what `lib` names was not read, so the facts stored above are not all of them.
+    if (library.unread > 0) found.failed.push({ source: library.sdk.sourceUrl, reason: 'not_readable' });
+  }
 
   for (const { sdk, symbols, unread } of await readTypesPackages({ installed })) {
     await nextTurn();

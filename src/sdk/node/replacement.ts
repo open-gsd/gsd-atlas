@@ -21,7 +21,8 @@ export const REPLACEMENT_ALIASES: readonly ReplacementAlias[] = [
 
 /** The start of a sentence or clause, so that "do not use" and "use of" are not read as advice to use. */
 const LEAD = String.raw`(?:^|[.:;!,]\s+)(?:please\s+)?`;
-const WORDS = String.raw`(?:(?:the|a|an|new|static|asynchronous|synchronous)\s+)*(?:(?:method|function|property|class)\s+)?`;
+/** What may stand between a cue and the name, shared with the reader of declarations (typescript/deprecated.ts). */
+export const WORDS = String.raw`(?:(?:the|a|an|new|static|asynchronous|synchronous)\s+)*(?:(?:method|function|property|class)\s+)?`;
 const SPAN = '`([^`]+)`';
 const CUES: readonly RegExp[] = [
   new RegExp(String.raw`${LEAD}(?:use|prefer)\s+${WORDS}${SPAN}`, 'gi'),
@@ -39,8 +40,8 @@ export function replacementIn(note: string, isKnown: (name: string) => string | 
   const text = note.replace(LINKED_SPAN, '$1');
   const named = CUES.flatMap((cue) => [...text.matchAll(cue)]).sort((a, b) => a.index - b.index);
   for (const match of named) {
-    // A span may hold a call: `new name(arguments)`.
-    const name = (match[1] as string).replace(/^new\s+/, '').split(/[(\s]/, 1)[0] as string;
+    // A span may hold a call, `new name(arguments)`, or name a member by its dot alone, `.name()`.
+    const name = (match[1] as string).replace(/^(?:new\s+)?\.?/, '').split(/[(\s]/, 1)[0] as string;
     const key = isKnown(name);
     if (key !== undefined) return key;
   }

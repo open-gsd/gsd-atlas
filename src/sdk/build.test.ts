@@ -376,6 +376,13 @@ test('a package that cannot be read is listed by name and does not stop the rest
   assert.deepEqual(catalog.sdks('types/hollow'), []);
 });
 
+test('a library file that cannot be read is listed, and the others are kept', async () => {
+  const root = project();
+  const report = await buildTypescriptFacts({ catalog, projectRoot: root, lib: ['ES5', 'nowhere'], target: null, clock: new FakeClock(NOW) });
+  assert.equal(report.sdks.length, 2);
+  assert.deepEqual(report.failed, [{ source: 'npm:typescript@6.0.9', reason: 'not_readable' }]);
+});
+
 test('without a compiler the type packages are still read and the library is listed as missing', async () => {
   const report = await typed(project('project', { compiler: null }));
   assert.deepEqual(report.failed, [{ source: 'npm:typescript', reason: 'typescript_facts_missing' }]);
