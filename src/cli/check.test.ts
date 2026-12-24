@@ -163,8 +163,8 @@ describe('gsd-atlas check: exit codes', () => {
     const ran = await run(['check'], reply({ unchecked: UNCHECKED, verdict: proceed({ unchecked: UNCHECKED }) }));
     assert.equal(ran.exit, 0);
     assert.match(ran.out, /^Not checked, 3 rules:$/m);
-    assert.match(ran.out, /^ {2}atlas\/deprecated-api: TypeScript's data is missing \(typescript_facts_missing\)$/m);
-    assert.match(ran.out, /^ {2}atlas\/removed-api: Node's data is missing \(sdk_facts_missing\)$/m);
+    assert.match(ran.out, /^ {2}- atlas\/deprecated-api: TypeScript's data is missing \(typescript_facts_missing\)$/m);
+    assert.match(ran.out, /^ {2}- atlas\/removed-api: Node's data is missing \(sdk_facts_missing\)$/m);
   });
 
   it('nothing checked has its own exit code', async () => {
@@ -335,10 +335,10 @@ describe('gsd-atlas check: the report', () => {
     };
     const ran = await run(['check'], reply(data));
     assert.match(ran.out, /^Not read, 3 files:$/m);
-    assert.match(ran.out, /^ {2}src\/big\.js: too large$/m);
-    assert.match(ran.out, /^ {2}src\/torn\.js: a merge conflict$/m);
+    assert.match(ran.out, /^ {2}- src\/big\.js: too large$/m);
+    assert.match(ran.out, /^ {2}- src\/torn\.js: a merge conflict$/m);
     assert.match(ran.out, /^ {2}and 1 more$/m);
-    assert.match(ran.out, /^Sources that failed:\n {2}shared: rule_unreadable$/m);
+    assert.match(ran.out, /^Sources that failed:\n {2}- shared: rule_unreadable$/m);
     assert.match(ran.out, /no common commit/);
     assert.match(ran.out, /files have changed since the profile was confirmed/);
   });
@@ -350,7 +350,7 @@ describe('gsd-atlas check: the report', () => {
   });
 
   it('escapes what comes from the repository, so no value starts a line of its own', async () => {
-    const evil = 'x\n::error::made up\u001b[31m\u202e';
+    const evil = 'x\n::error::made up ##vso[task.made]\u001b[31m\u202e';
     const spoiled = aBreak({
       path: `src/${evil}.js`,
       key: evil,
@@ -362,13 +362,14 @@ describe('gsd-atlas check: the report', () => {
       verdict: redirect({ ...spoiled, more_breaks: [spoiled], draft_path: evil }),
       approvals: [{ kind: 'rule', path: evil, by: evil, state: 'new' }],
       unchecked: [{ rule_id: evil, reason: evil }],
-      not_read: { count: 1, files: [{ path: evil, why: 'unreadable' }] },
-      failures: [{ source: evil, reason: evil }],
+      not_read: { count: 2, files: [{ path: evil, why: 'unreadable' }, { path: '::warning::made.js', why: 'too_large' }] },
+      failures: [{ source: '::stop-commands::made', reason: evil }],
     };
     const ran = await run(['check'], reply(data));
     assert.doesNotMatch(ran.out, HIDDEN);
     assert.doesNotMatch(ran.out, /^\s*::/m);
-    assert.ok(ran.out.includes('src/x\\u000a::error::made up\\u001b[31m\\u202e.js'), ran.out);
+    assert.doesNotMatch(ran.out, /##[a-z]*\[/i);
+    assert.ok(ran.out.includes('src/x\\u000a::error::made up #\\u0023vso[task.made]\\u001b[31m\\u202e.js'), ran.out);
   });
 
   it('--json prints the reply only, and still says in the exit code what was found', async () => {
