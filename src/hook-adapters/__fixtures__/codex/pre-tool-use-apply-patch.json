@@ -1,0 +1,14 @@
+{
+  "session_id": "session-demo-1",
+  "transcript_path": "/work/demo/.transcripts/session-demo-1.jsonl",
+  "cwd": "/work/demo",
+  "model": "demo-model",
+  "permission_mode": "default",
+  "turn_id": "turn-demo-1",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "apply_patch",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Update File: src/greet.ts\n@@\n-export const greeting = 'hi';\n+export const greeting = 'hello';\n*** Add File: src/added.ts\n+export const added = 1;\n*** Update File: src/old.ts\n*** Move to: src/moved.ts\n@@\n-export const old = 'kept';\n+export const old = 'moved';\n*** End Patch\n"
+  },
+  "tool_use_id": "call_demo_patch_1"
+}

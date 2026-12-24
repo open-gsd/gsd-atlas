@@ -1,0 +1,11 @@
+{
+  "session_id": "session-demo-1",
+  "transcript_path": "/work/demo/.transcripts/session-demo-1.jsonl",
+  "cwd": "/work/demo",
+  "model": "demo-model",
+  "permission_mode": "default",
+  "turn_id": "turn-demo-1",
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "The demo change is done."
+}
