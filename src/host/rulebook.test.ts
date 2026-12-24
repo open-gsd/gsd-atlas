@@ -542,7 +542,10 @@ test('a member that no line of the range describes has the level of its module',
   const deprecations = { type: 'misc', textRaw: 'Deprecated things', source: 'doc/api/deprecations.md', miscs: [{ type: 'misc', textRaw: 'The list', modules: [rust] }] };
   /** What the older line says. `level` is the module's there; `false` for a line without the module. */
   const older = (level: number | null | false) => ({
-    modules: level === false ? [] : [gears(level, { methods: [call('grind', 'v22.0.0', { stability: 2 }), call('hum', 'v22.0.0')] })],
+    modules: [
+      ...lineDocument(22).modules,
+      ...(level === false ? [] : [gears(level, { methods: [call('grind', 'v22.0.0', { stability: 2 }), call('hum', 'v22.0.0')] })]),
+    ],
     miscs: [deprecations],
   });
   /** The newer line names the same class anew, with the version of the old name. */

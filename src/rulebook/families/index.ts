@@ -26,6 +26,8 @@ export interface ApiFacts {
   readonly read_at: string;
   /** The versions are those of what holds the API, so they prove only where it is missing. */
   readonly lower_bound: boolean;
+  /** No document of a line of the range describes the API, only newer ones do, so none of them gives it a level. */
+  readonly undescribed?: true;
   /**
    * Node removed the API, and only its list of deprecations still names it (D-55). Nothing says since when it was there,
    * and it has no level.
