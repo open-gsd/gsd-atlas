@@ -11,7 +11,18 @@
 import { createHash } from 'node:crypto';
 
 import type { SdkRecord, SdkSymbolRow } from '../../fact-store/index.ts';
-import { keysOfObject, MIRRORS, objectOfLostPrefix, ownerOf, pageOf, partKey, sectionModule } from './owners.ts';
+import {
+  GLOBAL_OBJECTS,
+  isNoGlobal,
+  keysOfObject,
+  MIRRORS,
+  objectOfLostPrefix,
+  ownerOf,
+  pageOf,
+  partKey,
+  sectionModule,
+  staticsOf,
+} from './owners.ts';
 import { replacementIn } from './replacement.ts';
 import { stabilityMajor } from './stability.ts';
 
@@ -63,6 +74,8 @@ const TAG = /<\/?[A-Za-z][^<>]*>/g;
 /** A heading of the deprecations page that names one API and nothing else about it. */
 const LISTED = /^(DEP\d{4}): `([A-Za-z_$][\w$.:]*)(?:\([\w$,.\s[\]]*\))?`$/;
 const REVOKED = /Type:\s*(?:Deprecation revoked|Revoked)/i;
+/** A heading of the global object's page that is one bare name, which a class's or a call may be said of. */
+const GLOBAL_HEADING = /^(Class:? )?`([A-Za-z_$][A-Za-z0-9_$]*)(\([^`]*\))?`$/;
 /** A key of a member written straight on a module. */
 const DIRECT = /^node:[^#]+#[^#.]+$/;
 /** Real documents nest about five levels. */
@@ -281,6 +294,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
       owner = { specifier: context.part };
     }
     if ('global' in owner) return { key: `global#${loader ? parts.join('.') : path}` };
+    // A section of the global page that is about one object: its members, bare or written on it, are the object's.
+    if ('instance' in owner && context.object !== undefined && receiver === context.object) return { key: `global#${receiver}.${path}` };
     if ('instance' in owner) return { key: `${context.pageKey}#${receiver === '' ? context.stem : receiver}#${path}` };
     const inside = owner.path === undefined ? '' : `${owner.path}.`;
     return { key: `node:${owner.specifier}#${inside}${path}`, specifier: owner.specifier };
@@ -362,8 +377,11 @@ function walk(document: Entry, sourceUrl: string): Walked {
       const written = parts.length > 2 && parts[1] === inClass.name ? parts.slice(1) : parts;
       const onClass = written.length > 1 && written[0] === inClass.name;
       const rest = written.length > 1 ? written.slice(1).join('.') : (written[0] as string);
-      if (list === 'classMethods' || onClass) key = `${inClass.key}.${rest}`;
-      else {
+      if (list === 'classMethods' || onClass) {
+        key = `${inClass.key}.${rest}`;
+        const object = staticsOf(context.stem, inClass.name);
+        if (object !== undefined) add(`${object}.${rest}`, kind, entry, { pageStability: null, held: null }, false);
+      } else {
         key = `${inClass.key}#${rest}`;
         kind = `instance-${kind}`;
         // The class of an object that code reaches by name. A global takes no level but the entry's own.
@@ -391,6 +409,15 @@ function walk(document: Entry, sourceUrl: string): Walked {
     children(entry, { ...context, inClass, held: stabilityOf(entry) ?? context.held, depth: context.depth + 1 });
   }
 
+  /** The row of a global that a section of the global page is headed by, and nothing else. */
+  function globalHeading(entry: Entry): boolean {
+    const [, klass, name, call] = GLOBAL_HEADING.exec(textOf(entry, 'textRaw') ?? '') ?? [];
+    if (name === undefined || name.length > MAX_NAME_LENGTH || isNoGlobal(name)) return false;
+    const kind = klass !== undefined ? 'class' : call !== undefined ? 'method' : 'property';
+    add(`global#${name}`, kind, entry, { pageStability: null, held: null }, false);
+    return true;
+  }
+
   function children(container: Entry, context: Context): void {
     if (context.depth > MAX_DEPTH) {
       skipped += 1;
@@ -398,8 +425,9 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }
     for (const list of ['modules', 'miscs', 'globals']) {
       for (const value of listOf(container, list)) {
-        skipped += 1;
         const nested = entryOf(value);
+        const heads = nested !== undefined && list !== 'modules' && 'global' in pageOf(context.stem) && globalHeading(nested);
+        if (!heads) skipped += 1;
         if (nested === undefined) continue;
         if (context.stem === 'deprecations') listedEntry(nested);
         const object = 'global' in pageOf(context.stem) ? /^`([A-Za-z_$][A-Za-z0-9_$]*)`$/.exec(textOf(nested, 'textRaw') ?? '')?.[1] : undefined;
@@ -471,6 +499,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
     if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability, held: null });
   }
   mirror(rows);
+  shareWithGlobals(rows);
   return { rows, skipped, written, listed };
 }
 
@@ -490,6 +519,27 @@ function mirror(rows: Map<string, SdkSymbolRow[]>): void {
       for (const [name, source] of takes ?? []) if (source === first) copies.push([`${to}${name}${member.slice(first.length)}`, candidates]);
     }
     for (const [key, candidates] of copies) if (!rows.has(key)) rows.set(key, candidates.map((row) => ({ ...row, key })));
+  }
+}
+
+/**
+ * The members of a module's export as members of the global that is the same object. A level that an entry has from what
+ * is around it says nothing of the global. A row that the document has for the global's member stays.
+ */
+function shareWithGlobals(rows: Map<string, SdkSymbolRow[]>): void {
+  for (const [name, exported] of GLOBAL_OBJECTS) {
+    if (!rows.has(`global#${name}`)) continue;
+    const start = `${exported}.`;
+    for (const [key, candidates] of [...rows]) {
+      if (!key.startsWith(start)) continue;
+      const shared = `global#${name}.${key.slice(start.length)}`;
+      if (rows.has(shared)) continue;
+      const without = { stability: null, stabilityFrom: null, note: null } as const;
+      rows.set(
+        shared,
+        candidates.map((row) => ({ ...row, key: shared, ...(row.stabilityFrom === 'own' ? {} : without) })),
+      );
+    }
   }
 }
 

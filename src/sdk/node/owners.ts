@@ -121,6 +121,56 @@ const CLASS_OBJECTS: ReadonlyMap<string, readonly string[]> = new Map([
 
 export const keysOfObject = (page: string, className: string): readonly string[] => CLASS_OBJECTS.get(`${page}#${className}`) ?? [];
 
+/**
+ * The variables of a CommonJS module. The global object's page heads them as it heads a global, and they are none. The
+ * loader has its row from its own page.
+ */
+const NO_GLOBALS: ReadonlySet<string> = new Set(['__dirname', '__filename', 'exports', 'module', 'require']);
+
+export const isNoGlobal = (name: string): boolean => NO_GLOBALS.has(name);
+
+/** The globals that are also the export of a module, with the key of that export, whose members are theirs. */
+export const GLOBAL_OBJECTS: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    buffer: ['Blob', 'Buffer', 'File'],
+    url: ['URL', 'URLSearchParams'],
+    util: ['TextDecoder', 'TextEncoder'],
+    perf_hooks: [
+      'performance',
+      'PerformanceEntry',
+      'PerformanceMark',
+      'PerformanceMeasure',
+      'PerformanceObserver',
+      'PerformanceObserverEntryList',
+      'PerformanceResourceTiming',
+    ],
+    'stream/web': [
+      'ByteLengthQueuingStrategy',
+      'CompressionStream',
+      'CountQueuingStrategy',
+      'DecompressionStream',
+      'ReadableByteStreamController',
+      'ReadableStream',
+      'ReadableStreamBYOBReader',
+      'ReadableStreamBYOBRequest',
+      'ReadableStreamDefaultController',
+      'ReadableStreamDefaultReader',
+      'TextDecoderStream',
+      'TextEncoderStream',
+      'TransformStream',
+      'TransformStreamDefaultController',
+      'WritableStream',
+      'WritableStreamDefaultController',
+      'WritableStreamDefaultWriter',
+    ],
+  }).flatMap(([module, names]) => names.map((name) => [name, `node:${module}#${name}`] as const)),
+);
+
+/** The classes whose static members are members of a global, by page and class. */
+const STATIC_GLOBALS: ReadonlyMap<string, string> = new Map([['webcrypto#SubtleCrypto', 'global#SubtleCrypto']]);
+
+export const staticsOf = (page: string, className: string): string | undefined => STATIC_GLOBALS.get(`${page}#${className}`);
+
 /** Per page, the object whose name some bare headings have lost, and those headings. */
 const LOST_PREFIXES: ReadonlyMap<string, { readonly object: string; readonly names: ReadonlySet<string> }> = new Map([
   [
