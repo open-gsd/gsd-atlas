@@ -62,10 +62,13 @@ function patchOfCommand(command: string): { readonly patch: string; readonly fol
   const [first = ''] = lines;
   const header = first.length > HEADER_MAX ? null : HEADER.exec(first.trimEnd());
   if (header === null) return undefined;
-  const [, single, double, bare, , delimiter = ''] = header;
+  const [, single, double, bare, quote, delimiter = ''] = header;
   // The shell ends the heredoc at the first such line, and runs what follows it.
   if (lines.indexOf(delimiter, 1) !== lines.length - 1) return undefined;
-  return { patch: lines.slice(1, -1).join('\n'), folder: single ?? double ?? bare ?? '.' };
+  const patch = lines.slice(1, -1).join('\n');
+  // Under an unquoted delimiter the shell expands the body first, and runs what it substitutes.
+  if (quote === '' && /[$`\\]/.test(patch)) return undefined;
+  return { patch, folder: single ?? double ?? bare ?? '.' };
 }
 
 /**

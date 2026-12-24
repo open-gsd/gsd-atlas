@@ -139,6 +139,15 @@ test('a shell line that does more than apply a patch is a command', () => {
   }
 });
 
+test('an unquoted heredoc that the shell would expand is a command', () => {
+  // The shell replaces these before apply_patch reads them, so the text of the call is not the patch that is applied.
+  for (const line of ['+export const a = "$(rm -rf build)";', '+export const a = `id`;', '+export const a = "${HOME}";', '+export const a = "\\\\n";']) {
+    const patch = `*** Begin Patch\n*** Add File: x.ts\n${line}\n*** End Patch`;
+    assert.equal(event('PreToolUse', shell(`apply_patch <<EOF\n${patch}\nEOF`)).action, 'command', line);
+    assert.equal(event('PreToolUse', shell(`apply_patch <<'EOF'\n${patch}\nEOF`)).action, 'edit', line);
+  }
+});
+
 test('the two events of a command carry one id, and its text is not passed on', () => {
   const after = fixture('post-tool-use-bash.json');
   const { tool_response: _response, ...rest } = after;
