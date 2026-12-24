@@ -104,23 +104,26 @@ This section follows [ADR 31](adr/31-guide-ask-and-tell.md) (Proposed). It repla
 - An agent can't approve its own exception: an approval comes from a person.
 
 ### Advising only until a person confirms the profile
-Until a person confirms the environment profile with `gsd-atlas profile confirm`, Atlas advises and blocks nothing. No rules are built yet, so no verdict blocks today.
+Until a person confirms the environment profile with `gsd-atlas profile confirm`, Atlas advises and blocks nothing.
 
 ### Atlas unreachable: fail open
-A hook that cannot reach the Guide allows the action: Atlas being down must never stop work (decision 8). The git pre-commit hook and CI run `tell(before commit)` as the backstop. That backstop is planned for Phase 5 and is not built, so today an edit made while Atlas is unreachable is not checked later. The next session is told about the outage.
+A hook that cannot reach the Guide allows the action: Atlas being down must never stop work (decision 8). The git pre-commit hook of `gsd-atlas git-hook install` and `gsd-atlas check` in CI are the backstop. The next session is told about the outage.
 
 ### What `gsd-atlas init` installs for Claude Code
 
 | Event | Kind of hook | What it does |
 |-------|--------------|--------------|
 | SessionStart | command: `gsd-atlas hook session-start` | Starts or joins the resident host and adds the Guide's context, including where the profile stands |
-| PreToolUse on Write, Edit, MultiEdit | `http`, to the host on loopback | Sends the proposed change to the Guide and returns the verdict. It never grants permission, so the person's own permission settings still apply |
+| PreToolUse on Write, Edit, MultiEdit and Xcode's write tools | `http`, to the host on loopback | Sends the proposed change to the Guide and returns the verdict. It never grants permission, so the person's own permission settings still apply |
+| PreToolUse on Bash | `http` | Notes the state of the files before the command. It refuses nothing |
+| PostToolUse and PostToolUseFailure on Bash | `http` | Tells the agent what the command's changes break. It undoes nothing |
+| Stop | `http` | Holds the session once while breaks are open |
 | PreCompact | command: `gsd-atlas hook pre-compact` | Adds the Guide's context to the compaction instructions |
 
 The `http` hook starts no process for each call. It sends a token that works only for hooks, to a port chosen for each user. CI measures and reports the round trip of the PreToolUse and SessionStart hooks; the numbers gate nothing.
 
 ### Other agent hosts
-No hooks are installed for other agent hosts yet, and none on Windows. There the skill and the MCP tools advise, and the pre-commit and CI backstop is the planned check.
+`gsd-atlas init` also installs Codex hooks, as commands in the person's own Codex settings, for PreToolUse, PostToolUse, Stop, SessionStart and PreCompact. Codex runs them only after the person trusts them with `/hooks`. No hooks are installed for Cursor or other agent hosts, and none on Windows. There the skill and the MCP tools advise, and the pre-commit and CI checks are the backstop.
 
 ### Session ledger
 The Guide owns it, and no surface reads it directly (decision 9). It trims facts a session was already given and counts repeated redirects. It never decides on its own whether a change is allowed.

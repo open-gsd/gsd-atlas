@@ -1,0 +1,168 @@
+# What gsd-atlas checks
+
+What gsd-atlas checks in a change in this release, when it checks it, and what it does not check. The commands and their exit codes are in [the CLI reference](cli.md#gsd-atlas-check), and the files of a repository's own rules in [Rule files](rule-files.md).
+
+## When a finding blocks
+
+| Condition | Effect |
+| --- | --- |
+| No person has confirmed the [environment profile](cli.md#gsd-atlas-profile) | Every finding is advice. Nothing blocks. |
+| A confirmed and committed profile is changed and not confirmed again | The committed profile stays in force until a person confirms the change. |
+| The change adds a use that a rule forbids | The finding blocks. |
+| The use was in a changed file before the change | The finding is advice. Uses are counted for each rule and API over all files of the change. |
+| A person approved an exception that covers the use | The finding does not block. |
+| A person lowered a built-in rule in the repository | The rule's findings are advice. |
+| A comment in the code asks for the rule to be skipped | Nothing changes. A comment is not an exception. |
+
+Rules judge code files: `.ts`, `.cts`, `.mts`, `.js`, `.cjs`, `.mjs`, `.jsx` and `.tsx`. A `.tsx` file is not read by the built-in rules or by import and symbol bans, and those report it unchecked. A required linter rule does lint it.
+
+A second block of the same rule and target in one agent session asks for a person's decision in place of another attempt.
+
+## Built-in rules
+
+| Rule | Blocks | Advice only | Where it runs |
+| --- | --- | --- | --- |
+| `atlas/api-availability` | A use of a Node API that some version in the confirmed `engines` range lacks | A use under a test that may be about the API and has none of the forms under [Guards](#guards) | Every moment below |
+| `atlas/experimental-api` | A use of an API that Node gives stability level 1, any sub-level. No guard excuses it. | none | Every moment below |
+| `atlas/deprecated-api` | A use of an API that Node marks as deprecated (stability 0), or that the installed TypeScript library or type packages mark `@deprecated` where Node's data has no entry for it, when a usable replacement is named | The same when no usable replacement is named; a Legacy API (stability 3) | Every moment below |
+| `atlas/required-reason-api` | Nothing | Nothing | The rule is listed for Apple platforms. No Apple facts are built, so it decides nothing. |
+| `atlas/protected-files` | An agent's change to the environment profile, to a file under `okf/atlas/rules/`, `exceptions/`, `lowered/` or `checklists/`, to the shared rule folder, or to a Markdown file whose `type` is that of one of these. A valid draft under `okf/atlas/drafts/` passes. No exception or lowering opens this rule. | none | The agent's edit hooks, after a shell command, and at Stop |
+| `atlas/unreviewed-approval` | A changed rule, exception, lowering, checklist or profile with no current approval by a person, and the removal of an approved rule, checklist or profile that was not retired first. No exception opens this rule. | none | `gsd-atlas check --staged` and `--base`: at commit, in CI, and `ask check` with a base |
+
+A repository's own rules and the rules of a shared folder run beside the built-in ones.
+
+## Forms of use
+
+A use is judged when the text of the file alone proves it.
+
+| Proven | Not judged |
+| --- | --- |
+| A named, default, namespace or bare `import`, `export … from`, and `import x = require()` | A type-only import or export, a type, and a `.d.ts` file |
+| `require` of a literal name, in a file that does not declare its own `require` | `require` or `import()` of a computed name |
+| `await import()` of a literal name | `import()` without `await` |
+| Destructuring of a module or of a load | A computed member, such as `ns[name]` |
+| A member of a name that an import or a load binds, while nothing shadows it | A method on a value of unknown type, such as an instance member |
+| A global that the environment has and the file declares nowhere, also as `globalThis.x` or `global.x` | A module or function handed to other code and used there |
+| A member of `process` | |
+
+`fs.promises.x` and `x` of `node:fs/promises` are one API. Code that does not parse is reported unchecked, and what can be read of it is advice at most.
+
+## Guards
+
+A test in the code that protects a use from a Node version without the API excuses `atlas/api-availability`. In the examples `widgets` is an invented module that the file imports whole, `spin` a member that some allowed Node versions lack, and `semver` the `semver` package.
+
+| Guard | Example |
+| --- | --- |
+| A type test against 'function' | `if (typeof widgets.spin === 'function') widgets.spin();` |
+| A type test that it is not 'undefined' | `if (typeof widgets.spin !== 'undefined') widgets.spin();` |
+| A presence test with `in` | `if ('spin' in widgets) widgets.spin();` |
+| A test of the member itself | `if (widgets.spin) widgets.spin();` |
+| An `&&` chain with the test to the left | `widgets.spin && widgets.spin();` |
+| A conditional expression | `const done = widgets.spin ? widgets.spin() : undefined;` |
+| An optional call | `widgets.spin?.();` |
+| An early exit before the use, in the same block | `function run() { if (!widgets.spin) return; widgets.spin(); }` |
+| `semver.gte` of the running Node version | `if (semver.gte(process.versions.node, '24.9.0')) widgets.spin();` |
+| `semver.satisfies` of the running Node version | `if (semver.satisfies(process.versions.node, '>=24.9.0')) widgets.spin();` |
+| A comparison of the major version number | `if (Number(process.versions.node.split('.')[0]) >= 25) widgets.spin();` |
+
+| Limit of a guard | Effect |
+| --- | --- |
+| It excuses a missing API only | An experimental or deprecated use is judged whatever guards it. |
+| A static `import` is resolved before any code runs | No test guards it. |
+| The test is of the same API through the same binding | A test of a parent member does not prove a member below it. A test of a module itself, or of a bare global by its own name, proves nothing. |
+| A version test narrows the `engines` range that the use is judged over | The version is a literal, and `semver` is bound from the `semver` package. |
+| A guarded region does not reach into a function declared inside it | The use in that function is judged without the guard. |
+| A test or a `try` of another form may be about the API, such as a `try` with `catch` around the use, a side of `\|\|`, or a test in a loop or a `switch` | The finding is advice. |
+
+## When a change is checked
+
+The column "Linter rules" is about `required_lint_rule`. The other rules are judged at every moment.
+
+| Moment | Claude Code | Codex | What happens with a new break | Linter rules |
+| --- | --- | --- | --- | --- |
+| Before an edit | `PreToolUse` on `Write`, `Edit`, `MultiEdit` and Xcode's write tools | `PreToolUse` on `apply_patch`, `Edit` and `Write` | The edit is refused, with the approved way, the rule and the facts. | Not run (`full_lane_only`) |
+| Before a shell command | `PreToolUse` on `Bash` | `PreToolUse` on `Bash` | Nothing is refused: the state of the files is noted. In Codex, a command that only applies a patch is judged as an edit. | Not run |
+| After a shell command | `PostToolUse` and `PostToolUseFailure` on `Bash` | `PostToolUse` on `Bash` | The agent is told. Nothing is undone. | Not run (`full_lane_only`) |
+| At Stop | `Stop` | `Stop` | Open breaks hold the session once. At the next Stop the person is told and the session ends. | Not run |
+| `ask check` | The `atlas_check` tool or `gsd-atlas ask check` | The same | The breaks are listed. | Run while the [ESLint configuration files](#the-linter) are those of the last commit |
+| At commit | The hook of [`gsd-atlas git-hook install`](cli.md#gsd-atlas-git-hook-install), whoever commits | The same | The commit is stopped. | Run |
+| In CI | `gsd-atlas check --base <commit>` | The same | The job fails. | Run |
+
+### Gaps
+
+| Where | Not checked |
+| --- | --- |
+| Every agent hook | A hook that cannot reach the resident host, or gets no answer in time, lets the action go on. The next session is told about the outage. |
+| Claude Code and Codex | The hooks were not tried in live Claude Code or Codex sessions. |
+| Claude Code, before an edit | A hook payload over 1 MiB is not judged. |
+| Claude Code, Xcode's write tools | They were tested with made-up payloads only. |
+| Codex, installation | Codex runs no hook before a person trusts it with `/hooks`, and asks again after an entry changes. |
+| Codex, speed | Each call starts a process with a bound of 3 seconds. While no host runs, a call can pass unchecked. |
+| Codex, tools | Hosted tools and `write_stdin` are not covered. |
+| Codex, patches | A patch over 1 MiB, or with two sections for one file, is not judged before the edit. A path is normalised as text, also where `..` follows a link. |
+| Codex, long output | A payload over 8 MiB is not read, so that command is not checked afterwards. |
+| Cursor | No hooks are installed. |
+| After a shell command and at Stop | A break that one command writes and commits is found at commit or in CI only. Files that git ignores or the index excludes are not looked at. A change in the shared rule folder is not found. A large change can run past the time limit and be left to commit and CI. |
+| At Stop | A file that the session's hooks did not see change is named as not from this session and holds nothing. |
+| Every moment | Symlinks and submodules are not judged. |
+| At commit | `git commit --no-verify` skips the hook. A check that cannot be made lets the commit through with a warning. |
+| The first edit after a resident host starts | It is judged without the TypeScript marks, which are not read yet. |
+
+## Unchecked rules
+
+A rule that cannot be decided is reported as unchecked with one of these reasons. It blocks nothing. `gsd-atlas check` exits with its own code when rules apply to a change and none of them could be checked.
+
+| Reason | Meaning | What resolves it |
+| --- | --- | --- |
+| `sdk_facts_missing` | The SDK catalog lacks Node's data for a release line of the `engines` range. | A network connection that Node's `fetch` can use, the download turned on, and `gsd-atlas rules refresh` |
+| `typescript_facts_missing` | No TypeScript library could be read for the deprecation marks. | TypeScript installed in the repository |
+| `engines_range_missing` | The confirmed profile names no Node range. | `engines.node` in `package.json`, and a person's `gsd-atlas profile confirm` |
+| `catalog_unavailable` | The SDK catalog cannot be opened. | `gsd-atlas rules refresh` replaces a damaged catalog. A catalog that a newer gsd-atlas wrote needs that version. |
+| `language_not_supported` | The built-in modules do not read the file's language, such as `.tsx`. | Nothing in this release. A required linter rule can cover the file. |
+| `parse_failed` | The file does not parse, holds a merge conflict or cannot be read. | A file that parses |
+| `file_too_large` | The file is over 2 MiB, or the change holds more than 5000 files. | A smaller file or change |
+| `full_lane_only` | A required linter rule was met by an edit hook or after a command. | `ask check`, the commit hook or CI |
+| `linter_disabled` | `providers.disabled` turns the linter off. | The setting removed |
+| `linter_not_installed` | The repository has no ESLint installed, or lacks `typescript-eslint` where a rule needs it. | Both installed in the repository |
+| `linter_config_error` | The repository has no ESLint configuration for a checked file, it does not load, it names an unknown rule, or the installed ESLint is older than 9. A configuration above the repository is not used. A file that the configuration ignores counts too. | An ESLint configuration in the repository that loads and covers the file |
+| `linter_config_not_committed` | Asked through `ask`, and an ESLint configuration file differs from the last commit. | The configuration committed, or the rule left to the commit hook and CI |
+| `linter_timeout` | The linter ran longer than 120 seconds. | A smaller change |
+| `linter_parse_error` | The linter could not parse a file. | A file that the configured parser reads |
+| `shared_rules_unreadable` | The shared rule folder is missing or holds a file that cannot be read. | The folder or the file repaired |
+| `user_config_ignored` | The person's `config.json` is not valid, so a shared rule folder it may name is unknown. | A valid [user configuration](cli.md#environment-and-user-configuration) |
+| `rule_unreadable` | A rule file of the repository cannot be read. `gsd-atlas status` names it. | The file repaired |
+
+## The linter
+
+`required_lint_rule` asks the repository's own ESLint, version 9 or later with a flat configuration, about the files of a change, in a process of its own.
+
+| Aspect | Behaviour |
+| --- | --- |
+| Files | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`, `.mts` and `.cts` |
+| Rules run | The rules that rule files name, and no other. A rule that the configuration does not turn on is turned on, with the options of the rule file. |
+| Comments that turn a rule off | Ignored |
+| An unknown rule id | Leaves every required linter rule of that run unchecked |
+
+The linter loads the repository's ESLint configuration, which is code, and runs it: in `gsd-atlas check`, at commit, in CI and also when an agent asks for a check. An edit hook never runs the linter.
+
+Through `ask` (the `atlas_check` tool and `gsd-atlas ask check`) the linter runs only while every ESLint configuration file is the same in the working tree, in the index and in `HEAD`. The files are `eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` and `eslint.config.cts`, in every folder from each checked file up to the repository root. `gsd-atlas check`, the commit hook and CI are not held to this, also when an agent runs `gsd-atlas check` in a shell.
+
+The limit of this condition: it compares the configuration files alone. A local file or a package that the configuration loads still runs when it is changed or not committed, the installed ESLint among them. Turning the linter off is what stops that.
+
+## Where the facts come from
+
+| Facts | Source |
+| --- | --- |
+| Node's APIs, the versions that have them, their stability and replacements | The release list and the API data of each release from `https://nodejs.org`. Stability is as the newest release of a line states it. |
+| `@deprecated` marks | The TypeScript library and type packages installed in the repository |
+| Linter findings | The repository's own ESLint |
+| A repository's own rules | Its `okf/` folder and, where the person names one, the shared rule folder |
+
+The Node data is downloaded once a confirmed profile names a Node range, checked again when a resident host starts and then once a day, and kept in one catalog for each user. `gsd-atlas rules refresh` downloads it on demand. The requests carry no name, path, code or setting of the project; which releases are asked for follows from the Node ranges of the profiles. A proxy that Node's `fetch` does not use leaves the data missing. gsd-atlas sends no usage data.
+
+Two entries of `providers.disabled` in [the user configuration](cli.md#environment-and-user-configuration) turn these off.
+
+| Entry | Effect |
+| --- | --- |
+| `nodejs-api-data` | Nothing is downloaded. Data already in the catalog is still used. |
+| `typescript-eslint` | The linter is not run. |

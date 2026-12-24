@@ -24,11 +24,15 @@ The `typescript` module reads `.ts`, `.cts` and `.mts` files. The `javascript` m
 
 ### Commands and tools
 
-The command line has `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `tell`, `health`, `build`, `maintain`, `status`, `rate`, `init`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm`, `lang list` and `lang test` ([the CLI reference](cli.md)). The MCP server offers fourteen tools over stdio: `atlas_how`, `atlas_impact`, `atlas_history`, `atlas_check`, `atlas_plan`, `atlas_review`, `atlas_tell`, `code_find`, `code_refs`, `code_context`, `code_impact`, `code_explain`, `atlas_status` and `lang_list` ([the MCP reference](mcp.md)).
+The command line has `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `tell`, `health`, `build`, `maintain`, `status`, `rate`, `init`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm`, `rules allow`, `rules lower`, `rules approve`, `rules refresh`, `check`, `git-hook install`, `lang list` and `lang test` ([the CLI reference](cli.md)). The MCP server offers fourteen tools over stdio: `atlas_how`, `atlas_impact`, `atlas_history`, `atlas_check`, `atlas_plan`, `atlas_review`, `atlas_tell`, `code_find`, `code_refs`, `code_context`, `code_impact`, `code_explain`, `atlas_status` and `lang_list` ([the MCP reference](mcp.md)).
 
 ### Precise tier
 
 The precise tier asks the TypeScript compiler. It is on by default for the `typescript` module. It uses the project's own TypeScript when that is a 6.x release, and otherwise the 6.0.3 copy that ships with gsd-atlas. A project with TypeScript 7.x is detected and answered by the shipped 6.0.3 copy, and the answer is `degraded` with `compiler_fallback`. A file that no usable `tsconfig.json` covers is answered by the grammar tier, and the answer carries `precise_unavailable`. See [the TypeScript support reference](typescript-support.md#compiler-selection).
+
+### Rules and checks
+
+Built-in rules about Node APIs and a repository's own rules judge a change in an agent's hooks, in `check`, at commit and in CI. They block only with a confirmed environment profile, and only what a change adds. [What gsd-atlas checks](what-atlas-checks.md) lists what each moment covers and what it leaves out.
 
 ### Feedback
 
@@ -41,22 +45,27 @@ A language module can declare a `precise.command`. It runs only after the user a
 ## Not available
 
 - **Windows.** Windows is not supported in the alpha; see [Platforms](#platforms).
-- **Rules.** No rule pack exists, so every answer of the Guide has an empty `rules`, every verdict is `proceed`, and nothing blocks an edit, also after a person has confirmed the profile.
+- **Rule packs.** No rule pack is downloaded or shipped. The rules are the built-in ones, the files under a repository's `okf/` folder and the person's shared rule folder.
 - **Three of the Guide's questions.** `atlas_history`, `atlas_plan` and `atlas_review`, and the same words of `gsd-atlas ask`, answer `not_built`. A decision told with `atlas_tell` is not added to a memory.
 - **A TypeScript 7.x resolver.** A 7.x project is answered by the shipped 6.0.3 compiler.
 - **An importer for a module's `precise.command`.** The command is gated by approval and only its exit status, signal, time-out flag and duration are reported.
 - **Submission or automatic intake of diagnostics.** A diagnostics report and a bug bundle are files on this machine. Nothing is submitted.
 - **An MCP rating tool.** `gsd-atlas rate` is a command that a person runs; the host refuses it from an MCP server.
-- **SDK facts.** No SDK pack exists, and no built-in module has a `platform` tier.
+- **SDK facts beyond Node and TypeScript.** The facts are Node's API data and the `@deprecated` marks of the installed TypeScript library and type packages. No facts for Apple platforms are built, and no built-in module has a `platform` tier.
 - **Swift.** No Swift module exists.
 - **A host that is always running.** One resident host serves each user, but nothing restarts a host that crashes or is stopped while a session is open, a session without the Atlas MCP server does not keep it running, and no service starts it at login. See [the status section of the CLI reference](cli.md#gsd-atlas-status).
-- **Enforcement.** Nothing requires an agent to use the atlas tools. An edit goes ahead when a hook that `gsd-atlas init` installs for Claude Code fails or Atlas is not running. `init` installs no hooks for Cursor or Codex, and no skills for Cursor. For Claude Agent in Xcode it registers the MCP server only, on request (`--agent xcode-claude`); the place comes from published documentation, and the registration was tried in Xcode on one Mac only, without comparing Xcode's other agent settings. It installs nothing for Codex in Xcode. Hooks on Windows are not supported yet.
+- **Complete enforcement.** Nothing requires an agent to use the atlas tools. An edit goes ahead when a hook that `gsd-atlas init` installs for Claude Code or Codex fails or Atlas is not running. Codex runs a hook only after a person trusts it with `/hooks`. The hooks were not tried in live Claude Code or Codex sessions. `init` installs no hooks for Cursor, and no skills for Cursor. For Claude Agent in Xcode it registers the MCP server only, on request (`--agent xcode-claude`); the place comes from published documentation, and the registration was tried in Xcode on one Mac only, without comparing Xcode's other agent settings. It installs nothing for Codex in Xcode. Hooks on Windows are not supported yet.
 - **The dashboard.** `gsd-atlas status` prints local metrics as JSON; no dashboard exists.
 - **Resolved references between packages.** References between the packages of a multi-package repository are not claimed.
+- **Checks of some uses and files.** A `.tsx` file is not read by the built-in rules, and a method on a value of unknown type is not judged. [What gsd-atlas checks](what-atlas-checks.md#gaps) lists the other gaps.
+- **A signed approval.** An approval of a rule or a profile is a hash and a typed id, not a signature. It does not prove who typed it; the reviewer of the pull request is the safeguard.
+- **A way back after a store upgrade.** An upgrade of the session ledger, the SDK catalog or the metrics store is one-way: an older gsd-atlas refuses the upgraded store.
 
 ## Privacy
 
-- gsd-atlas opens no network connection when it indexes a repository or answers a question, and it sends no telemetry. The resident host listens on 127.0.0.1 for the Claude Code hook.
+- gsd-atlas opens no network connection when it indexes a repository. It sends no telemetry and no usage data. The resident host listens on 127.0.0.1 for the Claude Code hook.
+- Once a person has confirmed a profile that names a Node range, gsd-atlas downloads Node's API data from `https://nodejs.org`. The requests carry no name, path, code or setting of the project. `nodejs-api-data` in `providers.disabled` of [the user configuration](cli.md#environment-and-user-configuration) turns the download off.
+- A check that runs the project's linter loads the repository's ESLint configuration as code (see [the linter](what-atlas-checks.md#the-linter)).
 - Diagnostics are off by default, each data type is approved separately, and a report is a local file. `gsd-atlas bug` writes a bundle on this machine and uploads nothing.
 - Permissions come only from the user's own configuration folder, never from a repository. The reasons are in [about how atlas decides what to trust](../explanation/how-atlas-decides-what-to-trust.md).
 
