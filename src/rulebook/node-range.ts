@@ -171,3 +171,20 @@ export function linesFrom(engines: string | null, newestMajor: number): readonly
   if (lowest === undefined) return [];
   return Array.from({ length: Math.min(newestMajor, MAX_MAJOR) - lowest + 1 }, (_, index) => lowest + index);
 }
+
+/**
+ * The one line that is read below a range, for a range above it. Atlas reads it for what to use instead of an API that
+ * Node removed: the newer documents say in their list of deprecations that the API is gone, and often only a document
+ * that still has it names the replacement. Line 20 is enough: among the documents from line 18 on, it alone names every
+ * replacement that the later ones no longer give. It is a fixed line, so two machines read the same one.
+ */
+const OLDER_LINE = 20;
+
+/**
+ * The lines below what `engines` needs that are read too: line 20 for a range above it, else none. No verdict rests on
+ * them, so a range is judged without them; only the approved way of a removed API can then be the general one.
+ */
+export function linesBefore(engines: string | null, newestMajor: number): readonly number[] {
+  const lowest = linesIn(engines, newestMajor)[0];
+  return lowest !== undefined && lowest > OLDER_LINE ? [OLDER_LINE] : [];
+}
