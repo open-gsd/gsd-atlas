@@ -475,6 +475,134 @@ test('a missing newer line leaves only the missing versions unknown', async (t) 
   assert.deepEqual((await judgedUse(t, skipped, '^22.0.0', 'glow')).missing, []);
 });
 
+/** An entry of the page of deprecations about `widgets.<name>`, removed in `version` or only deprecated. */
+const listed = (name: string, version?: string) => ({
+  textRaw: `\`widgets.${name}()\``,
+  desc: `<p>Type: ${version === undefined ? 'Runtime' : 'End-of-Life'}</p>\n<p>It is old.</p>`,
+  meta: { changes: version === undefined ? [] : [{ version: `v${version}`, description: 'End-of-Life.' }] },
+});
+
+/** A function of the invented module's own page, deprecated for another one of it when `use` names one. */
+const headedAs = (name: string, stability: number, use?: string) => ({
+  type: 'method',
+  name,
+  textRaw: `\`widgets.${name}()\``,
+  stability,
+  ...(use === undefined ? {} : { stabilityText: `Deprecated: Use \`widgets.${use}()\` instead.` }),
+  meta: { added: ['v18.0.0'] },
+});
+
+/** One invented line: what the module's page heads, and what the page of deprecations says. */
+interface Page {
+  readonly heads: readonly ReturnType<typeof headedAs>[];
+  readonly entries?: readonly ReturnType<typeof listed>[];
+}
+
+/** A catalog of these lines, with a list that names `released` as the lines that were released. */
+async function pagedCatalog(t: TestContext, pages: Readonly<Record<number, Page>>, released: readonly number[]) {
+  const catalog = await rangeCatalog(t, [], released);
+  for (const [line, { heads, entries = [] }] of Object.entries(pages)) {
+    const version = `${line}.99.0`;
+    const modules = entries.map((entry, at) => ({ type: 'module', ...entry, textRaw: `DEP${String(9001 + at)}: ${entry.textRaw}` }));
+    const deprecations = { type: 'misc', textRaw: 'Deprecated things', source: 'doc/api/deprecations.md', miscs: [{ type: 'misc', textRaw: 'The list', modules }] };
+    const document = { modules: [{ type: 'module', name: 'widgets', textRaw: 'widgets', source: 'doc/api/widgets.md', methods: heads }], miscs: [deprecations] };
+    const sourceUrl = `https://docs.example.invalid/${version}/all.json`;
+    const parsed = parseNodeApi(document, { version, sourceUrl, readAt: '2026-12-23T00:00:00.000Z' });
+    assert.ok(!('error' in parsed), JSON.stringify(parsed));
+    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  }
+  return catalog;
+}
+
+/** What is said of a new text that imports the invented module and holds `code`. */
+async function saidOf(t: TestContext, catalog: Parameters<typeof factsFrom>[0], engines: string, code: string) {
+  const analyser = createUseAnalyser({ engine, moduleDirs: [path.join(BUILTIN, 'typescript'), path.join(BUILTIN, 'javascript')] });
+  t.after(() => analyser.dispose());
+  const changes = [{ path: 'src/a.ts', before: null, after: `import * as widgets from 'node:widgets';\n${code}\n` }];
+  const input = { lane: 'fast', enforcing: true, changes, platform: 'node', engines } as const;
+  const { breaks, advice, unchecked } = await judge(input, { facts: factsFrom(catalog, engines), analyser });
+  const short = ({ rule, approved_way }: (typeof breaks)[number]) => `${rule.id.replace('atlas/', '')}: ${approved_way.text}`;
+  return {
+    breaks: breaks.map(short).sort(),
+    advice: advice.map(short).sort(),
+    statements: [...breaks, ...advice].flatMap(({ facts }) => facts.map(({ statement }) => statement)).join(' '),
+    missing: unchecked.filter(({ reason }) => reason === 'sdk_facts_missing').map(({ rule_id }) => rule_id).sort(),
+  };
+}
+
+const GONE_WAY = 'Node removed this API. Use one that every Node version in the `engines` range has.';
+const availabilityOf = ({ breaks }: { readonly breaks: readonly string[] }) => breaks.filter((each) => each.startsWith('api-availability'));
+
+test('an API that Node removed is missing from then on', async (t) => {
+  const stable = [headedAs('glow', 2), headedAs('soot', 2)];
+  const unwound = listed('unwind', '22.0.0');
+  const lost = listed('lost', '12.0.0');
+  const slackened = listed('slack', '23.0.0');
+  const lines: Readonly<Record<number, Page>> = {
+    20: { heads: [headedAs('glow', 2), headedAs('unwind', 0, 'glow'), headedAs('slack', 0, 'glow')] },
+    22: { heads: [...stable, headedAs('slack', 0, 'glow')], entries: [unwound, lost, listed('back', '22.0.0')] },
+    23: { heads: stable, entries: [unwound, lost, slackened] },
+    24: { heads: [...stable, headedAs('back', 2)], entries: [unwound, lost, slackened] },
+  };
+  const released = [20, 22, 23, 24];
+  const all = await pagedCatalog(t, lines, released);
+  const { 20: older, ...needed } = lines;
+  // Line 18 is no line that is read below a range, so what it names instead is not asked.
+  const before = { heads: [headedAs('unwind', 0, 'soot')] };
+
+  const unwind = await saidOf(t, all, '>=22.0.0', 'widgets.unwind();');
+  assert.deepEqual([unwind.breaks, unwind.advice], [['api-availability: Use node:widgets#glow instead.'], []]);
+  assert.match(unwind.statements, /Node no longer has node:widgets#unwind since 22\.0\.0\..* missing in >=22\.0\.0,/);
+
+  const without = await saidOf(t, await pagedCatalog(t, needed, released), '>=22.0.0', 'widgets.unwind();');
+  assert.deepEqual([without.breaks, without.advice], [[`api-availability: ${GONE_WAY}`], []]);
+  assert.deepEqual(await saidOf(t, await pagedCatalog(t, { 18: before, ...needed }, released), '>=22.0.0', 'widgets.unwind();'), without);
+  assert.deepEqual(await saidOf(t, await pagedCatalog(t, { 18: before, ...lines }, released), '>=22.0.0', 'widgets.unwind();'), unwind);
+  assert.ok(older !== undefined);
+
+  // No line that is read names a replacement.
+  assert.deepEqual((await saidOf(t, all, '>=22.0.0', 'widgets.lost();')).breaks, [`api-availability: ${GONE_WAY}`]);
+  const guarded = await saidOf(t, all, '>=22.0.0', 'if (widgets.lost) widgets.lost();');
+  assert.deepEqual([guarded.breaks, guarded.advice], [[], []]);
+  const caught = await saidOf(t, all, '>=22.0.0', 'try { widgets.lost(); } catch {}');
+  assert.deepEqual([caught.breaks, caught.advice], [[], [`api-availability: ${GONE_WAY}`]]);
+
+  // A line of the range still has it, and a newer one removed it.
+  assert.deepEqual(availabilityOf(await saidOf(t, all, '^22.0.0', 'widgets.slack();')), []);
+  const slack = await saidOf(t, all, '>=22.0.0', 'widgets.slack();');
+  assert.deepEqual(slack.breaks, ['api-availability: Use node:widgets#glow instead.', 'deprecated-api: Use node:widgets#glow instead.']);
+  assert.match(slack.statements, /node:widgets#slack is not in every Node version .* missing in >=23\.0\.0\./);
+
+  // A line that documents it again takes back what an older one said.
+  for (const engines of ['>=22.0.0', '>=24.0.0']) {
+    const back = await saidOf(t, all, engines, 'widgets.back();');
+    assert.doesNotMatch(back.statements, /no longer has/, engines);
+    assert.deepEqual(factsFrom(all, engines).api('node:widgets#back')?.removed, [], engines);
+  }
+
+  const { 23: _, ...gap } = lines;
+  const partly = await saidOf(t, await pagedCatalog(t, gap, released), '>=22.0.0', 'widgets.unwind();');
+  assert.deepEqual([partly.breaks, partly.advice, partly.missing], [[], [], ['atlas/api-availability']]);
+});
+
+test('the page of deprecations speaks only where no line has an entry', async (t) => {
+  const catalog = await pagedCatalog(
+    t,
+    {
+      24: { heads: [headedAs('hum', 1), headedAs('glow', 2)] },
+      25: { heads: [headedAs('glow', 2)], entries: [listed('hum'), listed('creak')] },
+    },
+    [24, 25],
+  );
+  const facts = factsFrom(catalog, '>=24.0.0');
+  assert.equal(facts.api('node:widgets#hum')?.stability, '1');
+  const hum = await saidOf(t, catalog, '>=24.0.0', 'widgets.hum();');
+  assert.deepEqual([hum.breaks.map((each) => each.split(':')[0]), hum.advice], [['experimental-api'], []]);
+  // No line heads it, so what the page of deprecations says is all there is.
+  assert.equal(facts.api('node:widgets#creak')?.stability, '0');
+  assert.equal(facts.api('node:widgets#creak')?.gone, undefined);
+});
+
 test('a closed range names a replacement from its own lines alone, whatever newer lines are held', async (t) => {
   const method = (name: string, stability: number, more: Readonly<Record<string, unknown>> = {}) => ({
     type: 'method',
