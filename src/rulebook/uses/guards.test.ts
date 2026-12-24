@@ -11,7 +11,8 @@ import { availabilityOver } from '../node-range.ts';
 import type { Availability } from '../node-range.ts';
 import { createUseAnalyser } from './analyse.ts';
 import type { ApiUse, UseAnalyser } from './analyse.ts';
-import { GUARD_FORMS, guardedRange } from './guards.ts';
+import { GUARD_FORMS } from './guards.ts';
+import { guardedRange } from './node-runtime.ts';
 
 const MODULES = path.resolve(import.meta.dirname, '..', '..', '..', 'modules');
 const engine = createGrammarEngine();
@@ -75,7 +76,7 @@ test('a negated type test guards the other branch', async () => {
     ["if (typeof widgets.spin !== 'function') { other(); } else { widgets.spin(); }", [P, P]],
     ["if (typeof widgets.spin === 'undefined') {} else widgets.spin();", [P, P]],
     ["if (!(typeof widgets.spin === 'function')) {} else widgets.spin();", [P, P]],
-    ["if (typeof widgets.spin !== 'function') { widgets.spin(); } else {}", [P, null]],
+    ["if (typeof widgets.spin !== 'function') { widgets.spin(); } else {}", [P, U]],
     ['if (!widgets.spin) {} else widgets.spin();', [P, P]],
     ["if (!('spin' in widgets)) {} else widgets.spin();", [P]],
   ]);
@@ -99,8 +100,8 @@ test('an && chain guards what stands to the right of the test', async () => {
     ["typeof widgets.spin === 'function' && widgets.spin();", [P, P]],
     ['if (ready && widgets.spin) widgets.spin();', [P, P]],
     ["if (ready && 'spin' in widgets && also) { widgets.spin(); }", [P]],
-    // The test is to the right of the first use. What stands to its left calls the API, which Atlas reads as no test.
-    ['widgets.spin() && widgets.spin;', [null, 'unread']],
+    // Neither side asks: the left calls the API, and the right is the value of the chain.
+    ['widgets.spin() && widgets.spin;', [null, null]],
   ]);
 });
 
@@ -111,7 +112,7 @@ test('a conditional expression and an optional call guard the use', async () => 
     ['const x = !widgets.spin ? fallback() : widgets.spin();', [P, P]],
     ['widgets.spin?.();', [P]],
     ['widgets.spin?.(1, 2);', [P]],
-    ['const x = widgets.spin ? 1 : widgets.spin();', [P, null]],
+    ['const x = widgets.spin ? 1 : widgets.spin();', [P, U]],
   ]);
 });
 
@@ -126,10 +127,10 @@ test('an early exit guards the rest of its block', async () => {
   ]);
 });
 
-test('a use outside the guarded part has no guard', async () => {
+test('a use outside the guarded part is advice where the file tests for the member, and has no guard where not', async () => {
   await check([
-    ['if (widgets.spin) {} else { widgets.spin(); }', [P, null]],
-    ['if (widgets.spin) { widgets.spin(); }\nwidgets.spin();', [P, P, null]],
+    ['if (widgets.spin) {} else { widgets.spin(); }', [P, U]],
+    ['if (widgets.spin) { widgets.spin(); }\nwidgets.spin();', [P, P, U]],
     ['if (widgets.spin) { function later() { widgets.spin(); } }\nlater();', [P, U]],
     ['if (widgets.spin) { function* later() { widgets.spin(); } }', [P, U]],
     ['function run() { later(); if (!widgets.spin) return; function later() { widgets.spin(); } }', [P, U]],
@@ -138,11 +139,11 @@ test('a use outside the guarded part has no guard', async () => {
     ["if (typeof widgets.turn === 'function') widgets.spin();", [null]],
     ['function run() { if (!widgets.turn) return; widgets.spin(); }', [null]],
     // The exit does not stand on its own in the block, so what follows may run without it.
-    ['function run() { if (ready) if (!widgets.spin) return; widgets.spin(); }', [P, null]],
-    ['function run() { if (ready) {} else if (!widgets.spin) return; widgets.spin(); }', [P, null]],
-    ['function run() { { if (!widgets.spin) return; } widgets.spin(); }', [P, null]],
+    ['function run() { if (ready) if (!widgets.spin) return; widgets.spin(); }', [P, U]],
+    ['function run() { if (ready) {} else if (!widgets.spin) return; widgets.spin(); }', [P, U]],
+    ['function run() { { if (!widgets.spin) return; } widgets.spin(); }', [P, U]],
     ['function run() { if (!widgets.spin) log(); widgets.spin(); }', [P, U]],
-    ['function run() { if (!widgets.spin) { return; } }\nwidgets.spin();', [P, null]],
+    ['function run() { if (!widgets.spin) { return; } }\nwidgets.spin();', [P, U]],
     ['function run() { if (!widgets.spin) { retry(() => { return; }); } widgets.spin(); }', [P, U]],
     ['widgets?.spin();', [null]],
   ]);
@@ -150,12 +151,12 @@ test('a use outside the guarded part has no guard', async () => {
 
 test('|| guards nothing', async () => {
   await check([
-    ['if (widgets.spin || force) widgets.spin();', [P, null]],
+    ['if (widgets.spin || force) widgets.spin();', [P, U]],
     // A fallback is a test in a form Atlas does not read.
-    ['widgets.spin || widgets.spin();', [U, null]],
+    ['widgets.spin || widgets.spin();', [U, U]],
     ['const run = widgets.spin ?? fallback;', [U]],
     ['!widgets.spin || widgets.spin();', [P, U]],
-    ['if (ready && (widgets.spin || force)) widgets.spin();', [P, null]],
+    ['if (ready && (widgets.spin || force)) widgets.spin();', [P, U]],
   ]);
 });
 
@@ -172,7 +173,7 @@ test('a semver test of the running version, or a major comparison, gives the ran
       ["const done = semver.gte(process.versions.node, '24.9.0') ? widgets.spin() : 0;", ['version >=24.9.0']],
       ["if (!semver.gte(process.versions.node, '24.9.0')) {} else widgets.spin();", ['version >=24.9.0']],
       ["function run() { if (!semver.gte(process.versions.node, '24.9.0')) return; widgets.spin(); }", ['version >=24.9.0']],
-      ["if (semver.gte(process.versions.node, '24.9.0')) {} else widgets.spin();", [null]],
+      ["if (semver.gte(process.versions.node, '24.9.0')) {} else widgets.spin();", [U]],
       ["if (semver.gte(process.versions.node, '24.9.0')) {}\nwidgets.spin();", [null]],
       // A test of the member says more than any version does.
       ["if (semver.gte(process.versions.node, '24.9.0')) { if (widgets.spin) widgets.spin(); }", [P, P]],
@@ -267,7 +268,7 @@ test('a test stored in a variable, and destructured version numbers, are unread'
     ["const [major] = process.versions.node.split('.').map(Number);\nif (major >= 25) widgets.spin();", [U]],
     ["const full = process.versions.node;\nconst first = full.split('.')[0];\nif (first >= 25) widgets.spin();", [U]],
     ['const { node } = process.versions;\nif (node > oldest) widgets.spin();', [U]],
-    ['if (features.spinSupported) widgets.spin();', [U]],
+    ['if (features.spinSupported) widgets.spin();', [null]],
   ]);
 });
 
@@ -275,18 +276,18 @@ test('a helper function cannot be read', async () => {
   await check([
     ["function supported() { return 'spin' in widgets; }\nif (supported()) widgets.spin();", [U]],
     ["const able = () => typeof widgets.spin === 'function';\nif (able()) widgets.spin();", [P, U]],
-    ["import { hasSpin } from './detect.ts';\nif (hasSpin()) widgets.spin();", [U]],
-    ["import { canUse } from './detect.ts';\nif (canUse('spin')) widgets.spin();", [U]],
-    ['function run() { if (!supports(widgets)) return; widgets.spin(); }', [U]],
+    ["import { hasSpin } from './detect.ts';\nif (hasSpin()) widgets.spin();", [null]],
+    ["import { canUse } from './detect.ts';\nif (canUse('spin')) widgets.spin();", [null]],
+    ['function run() { if (!supports(widgets)) return; widgets.spin(); }', [null]],
     // Nothing in this condition is about the API.
     ["import { ready } from './detect.ts';\nif (ready()) widgets.spin();", [null]],
   ]);
 });
 
-test('a computed member test, a parent of the member, a switch and a loop are unread', async () => {
+test('a parent of the member, a switch and a loop are unread, and a computed name asks for no member', async () => {
   await check([
-    ['if (widgets[name]) widgets.spin();', [U]],
-    ['if (name in widgets) widgets.spin();', [U]],
+    ['if (widgets[name]) widgets.spin();', [null]],
+    ['if (name in widgets) widgets.spin();', [null]],
     ["if (Object.hasOwn(widgets, 'spin')) widgets.spin();", [U]],
     ["switch (typeof widgets.spin) { case 'function': widgets.spin(); }", [P, U]],
     ['while (widgets.spin) { widgets.spin(); }', [U, U]],
@@ -358,11 +359,11 @@ test('a read made for a test that Atlas does not read is unread, not a use witho
   ]);
 });
 
-test('the module itself in a test is unread', async () => {
+test('a test of the module is no test of its members', async () => {
   await check([
-    ['if (widgets) widgets.spin();', [U]],
-    ['if (check(widgets)) widgets.spin();', [U]],
-    ['if (Object.keys(widgets).length) widgets.spin();', [U]],
+    ['if (widgets) widgets.spin();', [null]],
+    ['if (check(widgets)) widgets.spin();', [null]],
+    ['if (Object.keys(widgets).length) widgets.spin();', [null]],
   ]);
 });
 
@@ -478,9 +479,9 @@ test('every published form has a case that it guards and a near miss that it doe
 
 test('an exit that belongs to a nested statement does not guard what follows the if', async () => {
   await check([
-    ['function run(a) { if (!widgets.spin) for (const x of a) { break; } widgets.spin(); }', [P, null]],
-    ['function run(a) { if (!widgets.spin) if (a) { return; } widgets.spin(); }', [P, null]],
-    ['function run(a) { if (!widgets.spin) while (a) { a--; continue; } widgets.spin(); }', [P, null]],
+    ['function run(a) { if (!widgets.spin) for (const x of a) { break; } widgets.spin(); }', [P, U]],
+    ['function run(a) { if (!widgets.spin) if (a) { return; } widgets.spin(); }', [P, U]],
+    ['function run(a) { if (!widgets.spin) while (a) { a--; continue; } widgets.spin(); }', [P, U]],
   ]);
 });
 
@@ -527,22 +528,22 @@ test('process.exit ends a block as return does', async () => {
   ]);
 });
 
-test('a test about the API reaches, as advice, what Atlas cannot prove it guards', async () => {
+test('a test of the member makes what Atlas cannot prove it guards advice', async () => {
   await check([
     ['if (!widgets.spin) fail();\nwidgets.spin();', [P, U]],
     ['if (!widgets.spin) { await fail(); }\nwidgets.spin();', [P, U]],
     ['widgets.spin || fail();\nwidgets.spin();', [U, U]],
     ['!widgets.spin && fail();\nwidgets.spin();', [P, U]],
-    ["if (!widgets.spin) console.warn('x');\nwidgets.spin();", [P, null]],
-    ['if (widgets.spin) fail();\nwidgets.spin();', [P, null]],
+    ["if (!widgets.spin) console.warn('x');\nwidgets.spin();", [P, U]],
+    ['if (widgets.spin) fail();\nwidgets.spin();', [P, U]],
     ['if (widgets.turn) {} else { fail(); }\nwidgets.spin();', [null]],
-    ['widgets.spin && fail();\nwidgets.spin();', [P, null]],
+    ['widgets.spin && fail();\nwidgets.spin();', [P, U]],
     ['if (widgets.spin) {} else { return; }\nwidgets.spin();', [P, U]],
     ['function main() { widgets.spin(); }\nif (!widgets.spin) process.exit(1);\nmain();', [U, P]],
-    ['run(() => widgets.spin());\nif (!widgets.spin) process.exit(1);', [null, P]],
+    ['run(() => widgets.spin());\nif (!widgets.spin) process.exit(1);', [U, P]],
     ['const has = !!widgets.spin;\nit.skipIf(!has)(() => widgets.spin());', [P, U]],
     ["it('x', { skip: !widgets.turn }, () => widgets.spin());", [null]],
-    ["send({ skip: !widgets.spin }, () => widgets.spin());", [P, null]],
+    ["send({ skip: !widgets.spin }, () => widgets.spin());", [P, U]],
   ]);
 });
 
@@ -556,8 +557,8 @@ test('a check of another member of a module does not reach the API, however the 
     ["assert(w.stat('s').isDirectory());\nw.spin();", [null]],
     ["it('x', { skip: !w.has(p) }, () => { w.spin(); });", [null]],
     ["const { has, make, spin } = w;\nif (!has('d')) make('d');\nspin();", [null]],
-    // The module passed on, or taken by a name that is not literal, may still be about any member.
-    ['if (!check(w)) fail();\nw.spin();', ['unread']],
+    // The module passed on is no test of one member.
+    ['if (!check(w)) fail();\nw.spin();', [null]],
   ] as const;
   await check(table, ['.ts', '.cjs'], "const w = require('node:widgets');\n");
   await check(table, ['.mjs'], "const w = await import('node:widgets');\n");
@@ -565,8 +566,8 @@ test('a check of another member of a module does not reach the API, however the 
 
 test('a function that only returns is no check of the calls of it', async () => {
   await check([
-    ['function list() { if (!widgets.spin) { fallback(); return; } }\nlist();\nwidgets.spin();', [P, null]],
-    ['const setup = () => { if (!widgets.spin) { track(); return; } };\nsetup();\nwidgets.spin();', [P, null]],
+    ['function list() { if (!widgets.spin) { fallback(); return; } }\nlist();\nwidgets.spin();', [P, U]],
+    ['const setup = () => { if (!widgets.spin) { track(); return; } };\nsetup();\nwidgets.spin();', [P, U]],
     ['function need() { if (!widgets.spin) { log(); throw new Error(); } }\nneed();\nwidgets.spin();', [P, U]],
     ['function need() { if (!widgets.spin) process.exit(1); }\nneed();\nwidgets.spin();', [P, U]],
   ]);
@@ -580,11 +581,11 @@ test('a branch that runs where something is there protects nothing after it', as
     ['const isBun = !!process.versions.bun;\nif (!isBun) patch();\nwidgets.spin();', [null]],
     ['const headers = { ua: `x/${process.version}` };\nif (!headers.auth) login();\nwidgets.spin();', [null]],
     ['const info = { node: process.version };\nif (verbose(info)) report();\nwidgets.spin();', [null]],
-    // On an older Node these branches run.
-    ["const major = Number(process.versions.node.split('.')[0]);\nif (major < 22) fail();\nwidgets.spin();", [U]],
-    ["const major = Number(process.versions.node.split('.')[0]);\nif (!(major >= 22)) fail();\nwidgets.spin();", [U]],
-    ["const old = Number(process.versions.node.split('.')[0]) < 22;\nif (old) fail();\nwidgets.spin();", [U]],
-    ["const env = { fresh: process.versions.node >= '22' };\nif (!env.fresh) fail();\nwidgets.spin();", [U]],
+    // A call in a branch is no exit, whichever way the comparison points.
+    ["const major = Number(process.versions.node.split('.')[0]);\nif (major < 22) fail();\nwidgets.spin();", [null]],
+    ["const major = Number(process.versions.node.split('.')[0]);\nif (!(major >= 22)) fail();\nwidgets.spin();", [null]],
+    ["const old = Number(process.versions.node.split('.')[0]) < 22;\nif (old) fail();\nwidgets.spin();", [null]],
+    ["const env = { fresh: process.versions.node >= '22' };\nif (!env.fresh) fail();\nwidgets.spin();", [null]],
   ]);
 });
 
@@ -597,14 +598,14 @@ test('a name that is asked about is known by its declaration, not by its spellin
   ]);
 });
 
-test('a chosen test runner is a runner that is called, chosen by a test about the API', async () => {
+test('what a test runner is chosen by is a question like any other', async () => {
   await check([
     ["const io = options.widgets || widgets;\nio.walk('.', () => widgets.spin());", [null]],
     ["const run = widgets.spin ? it : it.skip;\nrun.each(rows)('x', () => widgets.spin());", [P, U]],
   ]);
 });
 
-test('a long test that reaches many places is held once', async () => {
+test('a long test is read once, however many calls follow it', async () => {
   // Each name has many words, so the test is about thousands of things, and each call is one more place that it touches.
   const word = (i: number): string => Array.from({ length: 8 }, (_, part) => `W${String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26), 97 + part)}`).join('');
   const long = Array.from({ length: 190 }, (_, i) => word(i)).join(' || ');
@@ -618,7 +619,24 @@ test('a long test that reaches many places is held once', async () => {
   assert.ok((user + system) / 1000 < 8_000, `${String((user + system) / 1000)} ms`);
 });
 
-test('an answer that is kept by assignment reaches the tests of it', async () => {
+test('an ordinary large file with many tests is read, and its missing API still blocks', async () => {
+  const lines = (count: number, line: (at: number) => string): string => Array.from({ length: count }, (_, at) => line(at)).join('');
+  const word = (at: number): string => [at % 26, Math.floor(at / 26) % 26, Math.floor(at / 676) % 26].map((n) => String.fromCharCode(97 + n)).join('');
+  const Word = (at: number): string => word(at).replace(/^./, (first) => first.toUpperCase());
+  const key = (at: number): string => `${word(at)}Retry${Word(at)}Limit`;
+  const shapes = [
+    // One test on each line, over the keys of one configuration.
+    `const config = loadConfig({ ${lines(200, (at) => `${key(at)}: ${String(at)}, `)}});\n${lines(6000, (at) => `if (config.${key(at % 200)} > 0) use(${String(at)});\n`)}`,
+    // Functions of the top level, named far down.
+    `${lines(5000, (at) => `function f${word(at)}() {}\n`)}${'{'.repeat(5000)}\n${lines(5000, (at) => `f${word(at)};\n`)}${'}'.repeat(5000)}\n`,
+    // One long list of names, which a test runner is given many times.
+    `const skip = [${lines(190, (at) => `a${Word(at)}B${word(at)}C, `)}];\nit('x', { ${'skip, '.repeat(19_800)}}, f);\n`,
+  ];
+  // The helper fails for a file that is not read, so the bound on the work is what is checked here, not the clock.
+  for (const code of shapes) assert.deepEqual(await guards(`${NS}${code}widgets.spin();`, 'src/x.mjs'), [null]);
+});
+
+test('an answer that is kept by assignment is a question about the API', async () => {
   await check([
     ['let has;\nhas = !!widgets.spin;\nif (has) widgets.spin();', [P, U]],
     ['let has = false;\ntry { has = !!widgets.spin; } catch {}\nif (has) widgets.spin();', [P, U]],
@@ -627,11 +645,11 @@ test('an answer that is kept by assignment reaches the tests of it', async () =>
     ['class A { constructor() { this.has = !!widgets.spin; } run() { if (this.has) return widgets.spin(); } }', [P, U]],
     // Another member's answer says nothing of this one, and a use outside the test of the answer is not reached by it.
     ['let has;\nhas = !!widgets.turn;\nif (has) widgets.spin();', [null]],
-    ['let has;\nhas = !!widgets.spin;\nwidgets.spin();', [P, null]],
+    ['let has;\nhas = !!widgets.spin;\nwidgets.spin();', [P, U]],
   ]);
 });
 
-test('a question about the API that stops the file or a test reaches the uses elsewhere', async () => {
+test('a question about the API makes the uses elsewhere advice, wherever it stands', async () => {
   const stop = 'if (!widgets.spin) throw new Error();';
   await check([
     ["describe('g', () => { before(function () { if (!widgets.spin) this.skip(); }); it('x', () => { widgets.spin(); }); });", [P, U]],
@@ -645,14 +663,14 @@ test('a question about the API that stops the file or a test reaches the uses el
     [`async function ensure() { ${stop} }\nawait ensure();\nwidgets.spin();`, [P, U]],
     ['function need() { assert(widgets.spin); }\nenv.run(need);\nwidgets.spin();', [P, U]],
     // The use stands before the question in the same block.
-    [`widgets.spin();\nfunction need() { ${stop} }`, [null, P]],
-    [`function f() { widgets.spin(); ${stop} }`, [null, P]],
+    [`widgets.spin();\nfunction need() { ${stop} }`, [U, P]],
+    [`function f() { widgets.spin(); ${stop} }`, [U, P]],
     // Another member, a file check and the module in general are not this API.
     ['class A { constructor() { if (!widgets.turn) throw 1; }\n run() { widgets.spin(); } }', [null]],
     ["function need() { if (!widgets.has('d')) throw 1; }\nrun(need);\nwidgets.spin();", [null]],
-    // A branch that runs where the member is there stops nothing that lacks it.
-    ['function need() { if (widgets.spin) throw 1; }\nrun(need);\nwidgets.spin();', [P, null]],
-    // A function that only returns stops nothing.
-    ['function need() { if (!widgets.spin) return; }\nrun(need);\nwidgets.spin();', [P, null]],
+    // Which way the test points does not matter.
+    ['function need() { if (widgets.spin) throw 1; }\nrun(need);\nwidgets.spin();', [P, U]],
+    // Nor does what the branch does.
+    ['function need() { if (!widgets.spin) return; }\nrun(need);\nwidgets.spin();', [P, U]],
   ]);
 });

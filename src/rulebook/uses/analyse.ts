@@ -23,6 +23,7 @@ import { bindingsOf, innermost, intervalOf, nodeOf, position } from './bindings.
 import type { Bindings, Interval, Target } from './bindings.ts';
 import { conditionsOf, guardOf } from './guards.ts';
 import type { Conditions, Expressions, Guard } from './guards.ts';
+import { NODE_RUNTIME } from './node-runtime.ts';
 import { apiKey, moduleOfKey } from './key.ts';
 import { matchesOf, USE_QUERIES } from './queries.ts';
 import type { Match, UseQueries } from './queries.ts';
@@ -962,7 +963,6 @@ function expressionsOf(syntax: Syntax, bindings: Bindings, environment: Environm
       environment.spend(key.length);
       return key;
     },
-    spend: environment.spend,
   };
 }
 
@@ -1008,7 +1008,8 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput, typed: boolea
   // After those: by now every load has given its names their meaning.
   found.push(...constructUses(syntax, bindings, environment));
   // Read last, when every load has given its names their meaning. A static import needs no test read for it.
-  const conditions = found.every((use) => use.static_import === true) ? undefined : conditionsOf(matches, expressionsOf(syntax, bindings, environment));
+  const tested = found.some((use) => use.static_import !== true);
+  const conditions = tested ? conditionsOf(matches, expressionsOf(syntax, bindings, environment), NODE_RUNTIME, found) : undefined;
   return withMembers(found, matches, syntax, bindings, environment)
     .map((each): ApiUse => {
       const use = guarded(each, syntax, conditions);

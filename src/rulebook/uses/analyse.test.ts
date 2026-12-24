@@ -710,14 +710,21 @@ test('work that grows with the square of a file is bounded, and the file is then
     [`const ${'{a:'.repeat(9_000)}b${'}'.repeat(9_000)} = require('widgets');`, 'a deep pattern'],
     // Each scope on the way to the file's own remembers each name.
     [`${'{'.repeat(20_000)}${numbered(20_000, (at) => `n${String(at)}.x;`)}${'}'.repeat(20_000)}`, 'many names far down'],
-    // What a name is declared from gathers under the name, and each mention of the name takes all of it.
-    [`${numbered(40_000, (at) => `var x = y${String(at)};\n`)}require('widgets').spin();`, 'one name declared often'],
   ] as const;
   for (const [code, shape] of shapes) {
     const before = process.cpuUsage();
     assert.deepEqual(await read(code), { unchecked: 'parse_failed' }, shape);
     assert.ok(process.cpuUsage(before).user < 15_000_000, shape);
   }
+});
+
+test('a name that is declared very often is read, since nothing gathers what it is declared from', async () => {
+  const often = Array.from({ length: 40_000 }, (_, at) => `var x = y${String(at)};\n`).join('');
+  const uses = await usesOf(`${often}require('widgets').spin();`);
+  assert.deepEqual(
+    uses.map((use) => use.key),
+    ['node:widgets#spin'],
+  );
 });
 
 test('a name declared in many functions of an ordinary file stays within the bound', async () => {
