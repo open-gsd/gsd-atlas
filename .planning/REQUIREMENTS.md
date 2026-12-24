@@ -56,7 +56,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **RULE-09**: When an exact-fact source changes, its rules move to the new revision at once and the change is listed; when a prose source changes, the signed revision keeps enforcing, flagged `source-changed`, until a person signs the new one. [PRD 4.2; ADR 32 d3]
 - [ ] **RULE-10**: Prose-interpreted rules (HIG per platform, App Store Review Guidelines cited by number, swift.org guidelines) are served as cited guidance and enforced only after a person signs them, from a sign-off queue ordered by how often a rule would fire and grouped by source page and platform. [ADR 32 d3; ADR 23 amendment; Pitfall 11]
 - [x] **RULE-11**: A signed rule stays signed after Atlas's own lifecycle writes; lifecycle-only writes never reset its verification. [Pitfall 11]
-- [ ] **RULE-12**: Agents can propose rules only as `status: draft` with `generated.by` naming the agent; only a person makes a prose-interpreted or authored rule stable; Atlas never rewrites the text of a stable rule and writes only proposed rules, review records and `x-atlas-*` lifecycle keys. [ADR 32 d10]
+- [x] **RULE-12**: Agents can propose rules only as `status: draft` with `generated.by` naming the agent; only a person makes a prose-interpreted or authored rule stable; Atlas never rewrites the text of a stable rule and writes only proposed rules, review records and `x-atlas-*` lifecycle keys. [ADR 32 d10]
 - [x] **RULE-13**: `apply` is the one writer per repository and runs one change at a time; it refuses approvals sent by an agent (`not_permitted`); `judge` never writes, never uses the network and never waits on `apply`. [ADR 32 d2]
 - [x] **RULE-14**: An agent session's edit to a rule, profile or checklist file is redirected to `apply` as a draft, and a CI check requires a person's verification for status raises, profile changes and checklist removals. [Pitfall 12]
 - [x] **RULE-15**: Atlas reads OKF v0.3 concepts with its own reader, and reports every OKF file it cannot read by name and count in `status` and CI instead of skipping it silently. [ADR 23; Pitfall 22]
@@ -83,7 +83,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 
 ### Integrations (INTG)
 
-- [ ] **INTG-01**: A Codex forwarder (`.codex/hooks.json`, `PreToolUse` on `apply_patch`, `Edit` and `Write`) returns the same deny shape as Claude Code and reads `apply_patch` payloads. [PRD 7; FEATURES 4.3]
+- [x] **INTG-01**: A Codex forwarder (`.codex/hooks.json`, `PreToolUse` on `apply_patch`, `Edit` and `Write`) returns the same deny shape as Claude Code and reads `apply_patch` payloads. [PRD 7; FEATURES 4.3]
 - [ ] **INTG-02**: Atlas ships a gsd-core capability manifest with an open-ended `engines.gsd` range (never a pin), installed through gsd-core's own consent gate. [PRD 3.4, 7]
 - [ ] **INTG-03**: gsd-core's planner receives, through a read-only `plan:pre` contribution with `onError: skip`, the environment's rules, the blast radius, affected tests and SDK-fit warnings for the phase's targets. [FEATURES "What gsd-core would call first" 1]
 - [ ] **INTG-04**: gsd-core's discuss and spec steps receive, through a `discuss:pre` contribution, Atlas's grilling questions with recommended answers, facts already looked up, and researched pitfalls. [PRD 4.9, answer 9]
@@ -314,7 +314,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | RULE-09 | Phase 10 | Pending |
 | RULE-10 | Phase 10 | Pending |
 | RULE-11 | Phase 5 | Complete |
-| RULE-12 | Phase 5 | Pending |
+| RULE-12 | Phase 5 | Complete |
 | RULE-13 | Phase 5 | Complete |
 | RULE-14 | Phase 5 | Complete |
 | RULE-15 | Phase 5 | Complete |
@@ -335,7 +335,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | GUIDE-14 | Phase 4 | Complete |
 | GUIDE-15 | Phase 4 | Complete |
 | GUIDE-16 | Phase 4 | Complete |
-| INTG-01 | Phase 5 | Pending |
+| INTG-01 | Phase 5 | Complete |
 | INTG-02 | Phase 6 | Pending |
 | INTG-03 | Phase 6 | Pending |
 | INTG-04 | Phase 8 | Pending |
