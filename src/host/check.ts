@@ -9,8 +9,12 @@
  */
 import path from 'node:path';
 
+import { z } from 'zod';
+
 import type { CommandRunner } from '../command-runner/index.ts';
-import type { DegradedCode } from '../facts/index.ts';
+import { okEnvelope } from '../facts/index.ts';
+import type { DegradedCode, Envelope, Request } from '../facts/index.ts';
+import { errorEnvelope } from '../query/index.ts';
 import { VERDICT_MAX_BREAKS, blockVerdict, judgementContext, report, verdictBreak } from '../guide/index.ts';
 import type { JudgedBreak, Verdict, VerdictBreak } from '../guide/index.ts';
 import { isCodeFile } from '../rulebook/index.ts';
@@ -19,13 +23,14 @@ import { SOURCE_TREE_CODES, SourceTreeError } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { factsRange } from './facts.ts';
 import type { FactsKeeper } from './facts.ts';
-import { fromRoot } from './guide.ts';
 import { guardLinterPort } from './linter-config.ts';
 import { LINTER_PROVIDER, createLinterPort } from './linter.ts';
 import { projectFs } from './profile.ts';
-import type { Resolved } from './route.ts';
+import { firstProblem } from './route.ts';
+import type { Resolved, Selection } from './route.ts';
 import type { HostRulebook } from './rulebook.ts';
 import type { RuleSets, SourceFailure } from './rules.ts';
+import type { RequestContext } from './types.ts';
 
 /** The most changed code files one check reads; the others are unchecked with `file_too_large`. */
 export const CHECK_MAX_FILES = 5000;
@@ -363,7 +368,8 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   const differs = (file: string): boolean =>
     sides.conflicted.has(file) || sides.unlisted.has(file) || sides.before.get(file) !== sides.after.get(file);
   const changed = [...new Set([...sides.before.keys(), ...sides.after.keys(), ...sides.conflicted, ...sides.unlisted])].filter(differs).sort(order);
-  const named = input.paths === undefined ? undefined : new Set(fromRoot(repo, repo.worktree, input.paths));
+  const fromRoot = (file: string): string => path.relative(repo.worktree, path.resolve(repo.worktree, file)).split(path.sep).join('/');
+  const named = input.paths === undefined ? undefined : new Set(input.paths.map(fromRoot));
   const reported = named === undefined ? changed : changed.filter((file) => named.has(file));
 
   const reading = (await deps.readingOf(repo)) ?? { status: 'unconfirmed', advising_only: true, reason: 'unreadable' };
@@ -374,7 +380,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   const moved = new Set(renames.values());
   const listed = sound.filter((file) => !moved.has(file));
   const max = deps.maxFiles ?? CHECK_MAX_FILES;
-  const { changes, unread } = await changesOf(repo, tree, sides, listed.slice(0, max), renames, !('staged' in mode) && 'worktree' in mode);
+  // The new side is the working tree unless the mode compares blobs on both sides.
+  const fromDisk = !('staged' in mode) && !('base' in mode && mode.worktree !== true);
+  const { changes, unread } = await changesOf(repo, tree, sides, listed.slice(0, max), renames, fromDisk);
 
   const why = new Map<string, NotReadWhy>(unread);
   for (const file of sides.unlisted) why.set(file, 'unreadable');
@@ -425,4 +433,62 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     failures: [...held.failures, ...factFailures],
     ...(notRead === undefined ? {} : { not_read: notRead }),
   };
+}
+
+export const CHECK_SCHEMA = 'gsd-atlas.check/1';
+
+const REQUEST = z.strictObject({
+  repo: z.string().min(1).optional(),
+  cwd: z.string().min(1).optional(),
+  staged: z.boolean().optional(),
+  base: z.string().min(1).optional(),
+  worktree: z.boolean().optional(),
+  paths: z.array(z.string().min(1)).max(CHECK_MAX_FILES).optional(),
+  rules_dir: z.string().min(1).optional(),
+  index_file: z.string().min(1).optional(),
+  include_older: z.boolean().optional(),
+});
+
+const PERSON_ONLY = 'rules_dir and index_file are named only by a person at a terminal; this server cannot take them.';
+
+export interface CheckRequestDeps extends CheckDeps {
+  readonly resolve: (selection: Selection) => Promise<Resolved | null>;
+  /** Wait for a turn of the host, which the check does not hold while it runs. */
+  readonly admit: (work: () => Promise<Envelope>) => Promise<Envelope>;
+}
+
+/**
+ * The request kind `check`. A `cli` origin is the command; every other origin is an ask (D-51), and may name neither
+ * another rules folder nor another index (D-24).
+ */
+export async function checkRequest(request: Request, context: RequestContext, deps: CheckRequestDeps): Promise<Envelope> {
+  const parsed = REQUEST.safeParse(request.args ?? {});
+  if (!parsed.success) return errorEnvelope('invalid_args', firstProblem(parsed.error));
+  const { staged, base, worktree, paths, rules_dir: rulesDir, index_file: indexFile, include_older: includeOlder } = parsed.data;
+  const person = context.origin === 'cli';
+  if (!person && (rulesDir !== undefined || indexFile !== undefined)) return errorEnvelope('not_permitted', PERSON_ONLY);
+  if (staged === true && (base !== undefined || worktree === true)) return errorEnvelope('invalid_args', 'staged is not combined with base or worktree.');
+  if (indexFile !== undefined && staged !== true) return errorEnvelope('invalid_args', 'index_file is read with staged only.');
+  const repo = await deps.resolve({ repo: parsed.data.repo, cwd: parsed.data.cwd });
+  if (repo === null) return errorEnvelope('not_a_repo', 'repo must be an existing directory inside a git repository.');
+
+  let mode: CheckMode = { worktree: true };
+  if (staged === true) mode = { staged: true, ...(indexFile === undefined ? {} : { indexFile }) };
+  else if (base !== undefined) mode = { base, ...(worktree === true ? { worktree } : {}) };
+  const input: CheckInput = {
+    repo,
+    mode,
+    askedThrough: person ? 'command' : 'ask',
+    ...(paths === undefined ? {} : { paths }),
+    ...(rulesDir === undefined ? {} : { rulesDir }),
+    ...(includeOlder === undefined ? {} : { includeOlder }),
+  };
+  return deps.admit(async () => {
+    try {
+      return okEnvelope(CHECK_SCHEMA, await runCheck(input, deps));
+    } catch (error) {
+      if (!(error instanceof CheckRefused)) throw error;
+      return errorEnvelope(error.code, error.message);
+    }
+  });
 }

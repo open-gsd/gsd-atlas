@@ -845,7 +845,13 @@ test('a check counts no attempt and writes nothing into the repository', async (
   made.repo.write('src/a.js', PLAIN);
   const reply = await made.send(
     'tell',
-    { id: 'edit-1', kind: 'before_action', action: 'write', paths: ['src/a.js'], content: LOGS, session: { surface: 'claude-code', session_id: 'one', caller: 'agent', worktree: made.repo.dir } },
+    {
+      id: 'edit-1',
+      kind: 'before_action',
+      action: 'write',
+      changes: [{ path: 'src/a.js', operation: 'write', content: LOGS }],
+      session: { surface: 'claude-code', session_id: 'one', caller: 'agent', worktree: made.repo.dir },
+    },
     'hook',
   );
   assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));

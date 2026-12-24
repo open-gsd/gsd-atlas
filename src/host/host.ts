@@ -47,6 +47,8 @@ import { createTier } from './tiers.ts';
 import type { HistoryDeps } from './history.ts';
 import { createIdleRegistry } from './idle-registry.ts';
 import { LANG_KINDS, handleLang } from './lang.ts';
+import { checkRequest } from './check.ts';
+import type { CheckRequestDeps } from './check.ts';
 import { handleProfile, isProfileKind, projectFs } from './profile.ts';
 import type { ProfileKind } from './profile.ts';
 import { classFor, firstProblem, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
@@ -54,6 +56,7 @@ import type { RepoArgs, RepoKind, Resolved, Selection } from './route.ts';
 import { composeRulebook } from './rulebook.ts';
 import { createRuleSets, rulesRequest } from './rules.ts';
 import type { RulesRequestDeps } from './rules.ts';
+import { CHECK_KIND } from './types.ts';
 import type { Host, HostOptions, RequestContext } from './types.ts';
 import { boundedByStart, loadJudgingGrammars, shareLoads } from './warm.ts';
 
@@ -792,6 +795,19 @@ export function createHost(options: HostOptions): Host {
     ruleSets: rules,
   });
 
+  // The check of a diff (plan 05-31): the same judgement as an edit's, in the full lane, with the linter.
+  const checkDeps: CheckRequestDeps = {
+    rulebook,
+    ruleSets: rules,
+    facts,
+    readingOf,
+    makeTree,
+    runner: getRunner,
+    disabled: disabledProviders,
+    resolve: (selection) => resolveRepository(selection, hostCwd, makeTree),
+    admit: (job) => admitted('check', classFor('allow'), job),
+  };
+
   let warming: Promise<void> | undefined;
   /** What the catalog holds, and in a process that stays the grammars and the recheck. One load for every caller. */
   function warm(): Promise<void> {
@@ -857,6 +873,8 @@ export function createHost(options: HostOptions): Host {
     // Only a person at a terminal may approve, control diagnostics, make a bug bundle or rate.
     const person = context.origin === 'cli';
     if (request.kind.startsWith('rules_')) return rulesRequest(request, context, rulesDeps);
+    // Open to every origin: a check writes nothing. What only a person may name is refused inside.
+    if (request.kind === CHECK_KIND) return checkRequest(request, context, checkDeps);
     if ((LANG_KINDS as readonly string[]).includes(request.kind)) {
       const approved = await approvalCheck(request, context);
       return handleLang(request, {

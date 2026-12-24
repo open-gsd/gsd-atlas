@@ -64,6 +64,9 @@ export type HookRefusals = GuideStatus['hook_refusals'];
  */
 export type HostOrigin = 'cli' | 'mcp' | 'hook';
 
+/** The request that checks a diff (plan 05-31). Its `rules_dir` and `index_file` are taken from the `cli` origin only. */
+export const CHECK_KIND = 'check';
+
 /** The powers of one request. The client declares them; one resident host serves clients of every origin. */
 export interface RequestContext {
   readonly origin: HostOrigin;
