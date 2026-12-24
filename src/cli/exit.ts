@@ -35,3 +35,16 @@ export function exitCodeFor(envelope: ExitInput): number {
   if (codes.some((code) => LEASE_CODES.has(code))) return EXIT_LEASE_HELD;
   return envelope.ok ? EXIT_OK : EXIT_FAILURE;
 }
+
+// Stubs for the tests of plan 05-32.
+export const EXIT_RULE_BREAK = 4;
+export const EXIT_NOTHING_CHECKED = 5;
+export function checkExitCode(_result: { readonly outcome: string; readonly enforcing: boolean; readonly verdict: { readonly kind: string } }, _options: { readonly commitHook: boolean }): number {
+  return -1;
+}
+export function isCommitHookCheck(_argv: readonly string[]): boolean {
+  return false;
+}
+export function brokenOffExit(_argv: readonly string[], _decided?: number): { readonly code: number; readonly warning: string | null } {
+  return { code: -1, warning: null };
+}
