@@ -580,11 +580,16 @@ async function installHooks(
   const { settings, existing, delivery } = plan;
   const rendered = renderClaudeHooks(existing, hookValues(install, env, port, delivery, token));
   const change = 'installed the Atlas hooks';
+  const literal = delivery === 'literal';
+  // The token was rotated above, before the settings could still be refused.
+  const stale =
+    rotate && literal && !options.dryRun
+      ? '; the hook token was already replaced, so the hooks in this file are rejected, and nothing is checked through them, until you run init again'
+      : '';
   if (rendered.kind === 'refused') {
-    files.push(claudeFile(settings, 'refused', change, rendered.reason));
+    files.push(claudeFile(settings, 'refused', change, `${rendered.reason}${stale}`));
     return { portChanged };
   }
-  const literal = delivery === 'literal';
   let refusal: string | null = null;
   if (!options.dryRun && rendered.changed) {
     // A file that already holds Atlas's hooks holds the token, so no copy of it is kept.
@@ -593,7 +598,14 @@ async function installHooks(
     await keepFromOthers(settings);
   }
   const action = !rendered.changed ? 'unchanged' : existing === null ? 'created' : 'updated';
-  files.push(refusal === null ? claudeFile(settings, action, change) : claudeFile(settings, 'refused', change, refusal));
+  files.push(refusal === null ? claudeFile(settings, action, change) : claudeFile(settings, 'refused', change, `${refusal}${stale}`));
+  // No link leads here, or the plan would have refused it; the folder itself may still be a checkout, such as of dotfiles.
+  const repository = literal && refusal === null ? await findRepository(path.dirname(await realLocation(settings))) : null;
+  if (repository !== null) {
+    stderr.push(
+      `gsd-atlas: init claude: warning: ${settings} holds the hook token and is inside the repository at ${repository.dir}, so it may be committed; keep it out of commits, and if it was committed replace the token with --rotate-hook-token`,
+    );
+  }
   if (!literal && !options.dryRun) {
     const quoted = `'${tokenFile.replaceAll("'", "'\\''")}'`;
     stderr.push(`gsd-atlas: init claude: start Claude Code from a shell that ran: export ${HOOK_TOKEN_ENV}="$(cat ${quoted})"`);

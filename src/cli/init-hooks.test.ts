@@ -579,4 +579,29 @@ describe('gsd-atlas init and ~/.claude/settings.json', { skip: process.platform 
     assert.ok(!fs.existsSync(at.userDir));
     assert.ok(!fs.existsSync(at.paths.dir));
   });
+
+  it('says that the hooks are rejected when the token was replaced and the settings were then refused', { skip: process.getuid?.() === 0 }, async () => {
+    const at = world();
+    await at.run(['init', '--agent', 'claude']);
+    const folder = path.dirname(at.settings);
+    fs.chmodSync(folder, 0o500);
+    // Restored here: the temporary folder is removed before a hook of this test would run.
+    const done = await at.run(['init', '--agent', 'claude', '--rotate-hook-token']).finally(() => fs.chmodSync(folder, 0o700));
+
+    assert.equal(done.code, 2);
+    assert.match(done.stderr, /refused .*settings\.json: .*the hook token was already replaced.*run init again/);
+  });
+
+  it('warns that the token may be committed when the settings are inside a repository themselves', async () => {
+    const at = world();
+    fs.mkdirSync(path.join(at.home, '.git'));
+
+    const done = await at.run(['init', '--agent', 'claude']);
+
+    assert.equal(done.code, 0, done.stderr);
+    assert.ok(done.stderr.includes(`holds the hook token and is inside the repository at ${at.home}`), done.stderr);
+    assert.ok(!done.stderr.includes(tokenIn(path.join(at.paths.dir, HOOK_TOKEN_FILE))));
+    const byVariable = await at.run(['init', '--agent', 'claude'], { tokenDelivery: 'env' });
+    assert.doesNotMatch(byVariable.stderr, /may be committed|inside the repository/);
+  });
 });
