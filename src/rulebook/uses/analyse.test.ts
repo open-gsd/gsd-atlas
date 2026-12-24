@@ -179,6 +179,26 @@ test('an imported name of a TypeScript file that types use and no value does is 
   assert.deepEqual(await typeOnly("import { Gear } from 'widgets';", 'src/x.js'), [false]);
 });
 
+test('a whole import says which members it is used for, where all that is done with it is in sight', async () => {
+  const taken = async (code: string) => (await usesOf(code)).find((use) => use.key === 'node:fs' && use.members !== undefined)?.members ?? null;
+  const load = "import * as fs from 'node:fs';\n";
+  for (const [code, expected] of [
+    ['fs.a(); fs.b.c(); fs.a;', ['node:fs#a', 'node:fs#b']],
+    ["const { a, b: { c } } = fs; fs['d'];", ['node:fs#a', 'node:fs#b', 'node:fs#d']],
+    // A type counts only where no value does.
+    ['let x: fs.T = fs.a();', ['node:fs#a']],
+    ['let x: fs.T; let y: typeof fs.U;', ['node:fs#T', 'node:fs#U']],
+    ['', null],
+    ['run(fs);', null],
+    ['fs.a(); fs[name];', null],
+    ['const { a, ...rest } = fs;', null],
+    ['fs.a(); export { fs };', null],
+    ['fs.a(); return fs;', null],
+  ] as const) {
+    assert.deepEqual(await taken(load + code), expected, code);
+  }
+});
+
 test('a use carries how the code writes it, and whether it is resolved before the code runs', async () => {
   // A missing field reads as null, so that a failure's report holds no undefined value.
   const told = async (code: string): Promise<unknown> => (await usesOf(code)).map((use) => [use.expression ?? null, use.static_import ?? null]);

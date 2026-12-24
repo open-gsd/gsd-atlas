@@ -1357,3 +1357,99 @@ test('an import that only types use is advice', async () => {
   }
   assert.deepEqual(await said("import * as gears from 'node:gears';\nlet x: gears.Hook;\nrun(gears);"), { breaks: ['experimental-api node:gears'], advice: [] });
 });
+
+test('a whole import passes where only stable members are used', async () => {
+  const gears = 'experimental-api node:gears';
+  const apis = {
+    'node:gears': api({ stability: '1' }),
+    'node:gears#Wheel': api(),
+    'node:gears#Cog': api(),
+    'node:gears#turn': api({ stability: '1', stability_from: 'page' }),
+    // A module with no stable member.
+    'node:sqlite': api({ stability: '1' }),
+    'node:sqlite#open': api({ stability: '1', stability_from: 'page' }),
+  };
+  const found = async (code: string, file = 'src/x.ts', facts = apis) => {
+    const { breaks, advice } = await judged(facts, [added(`${code}\n`, file)]);
+    const rules = (list: readonly Finding[]) => list.map(({ rule, key }) => `${rule.id.replace('atlas/', '')} ${key}`);
+    return { breaks: rules(breaks), advice: rules(advice) };
+  };
+  const block = { breaks: [gears], advice: [] };
+  const loads = [
+    ["import * as g from 'node:gears';", 'src/x.ts'],
+    ["import g from 'node:gears';", 'src/x.ts'],
+    ["const g = require('node:gears');", 'src/x.js'],
+    ["const g = await import('node:gears');", 'src/x.mjs'],
+    ["import g = require('node:gears');", 'src/x.ts'],
+  ] as const;
+
+  for (const [load, file] of loads) {
+    for (const code of [
+      'new g.Wheel();',
+      "g.Wheel.from(); g['Cog'](); g?.Wheel;",
+      'const { Wheel } = g;\nnew Wheel();',
+      'const { Wheel: Round, Cog = null } = g;',
+      'let Wheel;\n({ Wheel } = g);',
+      'export class Fast extends g.Wheel {}',
+    ]) {
+      assert.deepEqual(await found(`${load}\n${code}`, file), NOTHING, `${load} ${code}`);
+    }
+    // A member that is not stable beside the stable one.
+    for (const code of ['new g.Wheel(); g.turn();', 'new g.Wheel(); g.odd;', 'const { Wheel, turn } = g;', 'const { Wheel } = g;\ng.turn();']) {
+      assert.deepEqual(await found(`${load}\n${code}`, file), block, `${load} ${code}`);
+    }
+    // Handed on, so that what is used of it is not in sight, or not used at all.
+    for (const code of [
+      '',
+      'run(g);',
+      'new g.Wheel(); run(g);',
+      'new g.Wheel(); g[name];',
+      'new g.Wheel(); export { g };',
+      'new g.Wheel(); export default g;',
+      'const all = { ...g }; new g.Wheel();',
+      'const all = { g }; new g.Wheel();',
+      'const { Wheel, ...rest } = g;',
+      'const { Wheel, [name]: other } = g;',
+      'const [first] = g; new g.Wheel();',
+      'const h = g; new g.Wheel();',
+      "new g.Wheel(); if ('turn' in g) run();",
+      'for (const k in g) run(k); new g.Wheel();',
+    ]) {
+      assert.deepEqual(await found(`${load}\n${code}`, file), block, `${load} ${code}`);
+    }
+  }
+
+  // Without a name for the module, and what was a member of it from the start.
+  for (const code of ["export * from 'node:gears';", "import 'node:gears';", "run(require('node:gears'));"]) {
+    assert.deepEqual(await found(code), block, code);
+  }
+  for (const code of ["const { Wheel } = require('node:gears');\nnew Wheel();", "new (require('node:gears').Wheel)();"]) {
+    assert.deepEqual(await found(code, 'src/x.js'), NOTHING, code);
+  }
+
+  // A member in a type loads nothing; beside no value it says what the types take.
+  for (const code of [
+    "import * as g from 'node:gears';\nlet x: g.Wheel;",
+    "import * as g from 'node:gears';\nlet x: typeof g.Wheel;",
+    "import * as g from 'node:gears';\nlet x: g.Options = new g.Wheel();",
+  ]) {
+    assert.deepEqual(await found(code), NOTHING, code);
+  }
+  assert.deepEqual(await found("import * as g from 'node:gears';\nlet x: g.Options;"), { breaks: [], advice: [gears] });
+
+  // Two names of the module, one seen and one handed on.
+  assert.deepEqual(await found("import * as g from 'node:gears';\nimport h from 'node:gears';\nnew g.Wheel();\nrun(h);"), block);
+  // A shadowed name is another thing.
+  assert.deepEqual(await found("import * as g from 'node:gears';\nnew g.Wheel();\nexport function f(g) { g.turn(); run(g); }"), NOTHING);
+
+  // A module with no stable member is as before in every form.
+  for (const code of ["import * as s from 'node:sqlite';\ns.open();", "import * as s from 'node:sqlite';\nrun(s);", "import s from 'node:sqlite';"]) {
+    assert.deepEqual(await found(code), { breaks: ['experimental-api node:sqlite'], advice: [] }, code);
+  }
+  // A module that the range does not have at all is missing still.
+  const late = { ...apis, 'node:gears': api({ stability: '1', added: NEW }), 'node:gears#Wheel': api({ added: NEW }) };
+  assert.deepEqual(await found("import * as g from 'node:gears';\nnew g.Wheel();", 'src/x.ts', late), {
+    breaks: ['api-availability node:gears', 'api-availability node:gears#Wheel'],
+    advice: [],
+  });
+});
