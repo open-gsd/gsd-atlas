@@ -98,3 +98,16 @@ Three points change with the new PRD and the module map ([30](30-atlas-module-ma
 Everything else here (permissions only from user config, the CommandRunner, endpoint security, untrusted text fenced) carries over.
 
 Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-23: the first network read and the shared rules folder (Proposed)
+
+Phase 5 built the first fetch path that the amendment of 2026-12-21 allows, and the first folder outside a repository that Atlas reads rules from. This section says what the code does.
+
+1. **Atlas reads Node's API data from nodejs.org.** The provider id is `nodejs-api-data`. It is on until a user turns it off. Decision 1 said "Network. None by default"; the amendment of 2026-12-21 asks only that each fetch path stays a setting a user can turn off.
+2. **What is sent.** Atlas makes GET requests for two paths of `https://nodejs.org` and no other: `/dist/index.json`, and `/docs/v<version>/api/all.json`. It sets `accept: application/json`, and `if-none-match` when it holds the validator of an earlier copy; Node's `fetch` adds its own headers. Nothing of the repository is in a request. The version in a path does show which Node releases were asked for, and those follow the release lines of the project's `engines` range. A redirect is not followed, and an answer over the size limit is refused.
+3. **When.** A download can start when a profile is confirmed, on an event or a question of a confirmed repository whose release lines are not held yet, during a check, which waits for it, and on `gsd-atlas rules refresh`. A resident host also rechecks when it starts and once a day after that. An edit never waits for a download: the rules that need the missing facts are reported as unchecked.
+4. **Off.** `nodejs-api-data` in `providers.disabled` of the user configuration stops every request. Facts that are already stored stay in use. No repository file holds this setting. A user configuration that does not read is ignored as a whole, so it turns nothing off: the defaults are in effect and Atlas says so.
+5. **TypeScript facts use no network.** They are read from the packages the project has installed, as data, and nothing in them is run.
+6. **Only the user names the shared rules folder.** It is `rules.sharedDir` of the user configuration, or `--rules-dir` of `gsd-atlas check` for one run, which is how CI passes it. No repository file names, replaces or removes it, and Atlas fetches nothing for it. When the user configuration is ignored, Atlas cannot know whether it named a folder, so the rules are reported as unchecked with `user_config_ignored` and are not silently left out.
+
+Sources: [PRD](../PRD.md); the Open GSD team's phase 5 decision D-24 in `05-CONTEXT.md`; `src/sdk/node/fetch.ts`, `src/host/facts.ts`, `src/host/config.ts`.

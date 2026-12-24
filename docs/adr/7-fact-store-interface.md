@@ -113,3 +113,15 @@ Decision 9 said to revisit the closed fact vocabulary "when a second fact kind (
 Proposed: each arrives as its own typed tables behind the same fact-level interface, with hand-tuned indexes, rather than a generic predicate registry. The SQL driver stays an internal seam with two adapters. While codegraph and the alpha are evaluated side by side, this store also serves as the alpha graph back-end's store; codegraph keeps its own database behind its adapter.
 
 Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-23: the catalog as a second database (Proposed)
+
+The amendment of 2026-12-21 proposed that the SDK catalog, rule families and memory links arrive as typed tables behind the same fact-level interface. Phase 5 built them differently. This section says what the code does.
+
+1. **One `catalog.db` for each user**, at `<cache root>/catalog/catalog.db`, apart from the per-repository stores. It is read and written through its own `Catalog` interface inside the Fact Store module and not through `FactStore`.
+2. **Its own conformance suite** (`catalogContract`) runs on both SQLite drivers, `node:sqlite` and `better-sqlite3`.
+3. **Its tables** hold SDKs, their symbols and availability, rule families, rules, memory links and the state of the sources read. SDK facts are shared by SDK id. Rules are a copy of what the files say, kept apart for the built-in rules, each repository and the shared folder. Memory links have a table and no feature writes it yet.
+4. **Why the rules of a repository are kept at machine level.** A repository's own store exists only after `build`, and rules apply before that. SDK facts are the same for every repository on a machine.
+5. **It is a cache.** Deleting it loses nothing a person wrote. A corrupt catalog is rejected and left in place until a person's `gsd-atlas rules refresh`, run with the download on, removes it and builds it again. An older Atlas refuses a catalog with a newer schema version, so an upgrade of the file is one-way.
+
+Sources: [PRD](../PRD.md); [33-sdk-catalog](33-sdk-catalog.md); `src/fact-store/catalog/`, `src/host/facts.ts`, `src/host/rules.ts`.
