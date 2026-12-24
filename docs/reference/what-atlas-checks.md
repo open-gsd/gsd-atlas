@@ -16,7 +16,7 @@ What gsd-atlas checks in a change in this release, when it checks it, and what i
 
 Rules judge code files: `.ts`, `.cts`, `.mts`, `.js`, `.cjs`, `.mjs`, `.jsx` and `.tsx`. A `.tsx` file is not read by the built-in rules or by import and symbol bans, and those report it unchecked. A required linter rule does lint it.
 
-A second block of the same rule and target in one agent session asks for a person's decision in place of another attempt.
+In one agent session, an edit that a rule blocks for the third time on the same target asks for a person's decision in place of another attempt. A shell command that leaves a break which was blocked once before asks for one at once. At Stop, the first Stop with open breaks sends the agent back to mend them, and the next one asks for a person.
 
 ## Built-in rules
 
