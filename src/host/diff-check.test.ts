@@ -60,13 +60,15 @@ async function ledgerIn(t: TestContext): Promise<{ readonly ledger: Ledger; read
   return { ledger, dir: dir.path };
 }
 
-/** A diff check over `repo`, and what a test does to and asks of it in the session `s1`. */
-async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock()) {
+type Rules = (repo: DiffRepo, file: string | null, content: string | null) => Promise<FileFindings>;
+
+/** A diff check over `repo` with these rules, and what a test does to and asks of it in the session `s1`. */
+async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(), rules: Rules = findingsOf) {
   const { ledger, dir } = await ledgerIn(t);
   const check: DiffCheck<DiffRepo> = createDiffCheck({
     sourceTree: (at) => at.tree,
     ledgerOf: () => Promise.resolve(ledger),
-    findingsOf,
+    findingsOf: rules,
     clock,
     deadlineMs: DIFF_CHECK_DEADLINE_MS,
   });
@@ -90,7 +92,7 @@ async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock())
 }
 
 /** A fake tree whose working files a test changes as it goes: a text writes a file, null deletes a committed one. */
-async function faked(t: TestContext, committed: Record<string, string>, ignored: readonly string[] = []) {
+async function faked(t: TestContext, committed: Record<string, string>, ignored: readonly string[] = [], rules: Rules = findingsOf) {
   const working: Record<string, string | null> = {};
   const tree = createFakeSourceTree({ committed, working, ignored });
   const asked: string[] = [];
@@ -101,7 +103,7 @@ async function faked(t: TestContext, committed: Record<string, string>, ignored:
       return tree.readBlobs(ids);
     },
   };
-  return { ...(await checking(t, { tree: watched, worktree: '/fake' })), working, asked };
+  return { ...(await checking(t, { tree: watched, worktree: '/fake' }, new FakeClock(), rules)), working, asked };
 }
 
 const paths = (files: readonly { readonly path: string }[]): string[] => files.map((file) => file.path);
@@ -399,6 +401,95 @@ test('a rule that cannot tell of a file is not counted for it, and the others ar
     'what the rule without facts counted before is not known, so it holds nothing',
   );
   assert.deepEqual(result.unchecked, [{ rule_id: OTHER, reason: 'sdk_facts_missing' }]);
+});
+
+const TWO_SOURCES = 'atlas/deprecated-api';
+const MARKED = 'lib#widget';
+const WIDGET = 'widget();\n';
+
+/**
+ * A rule with facts from two sources under one id: the key of a Node module, which it always finds, and `lib#widget`,
+ * which it finds only while the second source is there. While it is not, the rule is listed as unchecked.
+ */
+function twoSources() {
+  let there = false;
+  const rules: Rules = (_repo, file, content) => {
+    const unchecked = there ? [] : [{ rule_id: TWO_SOURCES, reason: 'typescript_facts_missing' as const }];
+    if (file === null || content === null) return Promise.resolve({ findings: null, unchecked });
+    const of = (call: string, key: string) =>
+      content
+        .split(call.trim())
+        .slice(1)
+        .map(() => ({ ...use(file), rule: { ...use(file).rule, id: TWO_SOURCES }, key }));
+    return Promise.resolve({
+      findings: [...of(CALL, KEY), ...(there ? of(WIDGET, MARKED) : [])],
+      unchecked,
+      decides: (rule, key, missing) => key === KEY || !missing.some((each) => each.rule_id === rule),
+    });
+  };
+  return {
+    rules,
+    second: (present: boolean): void => {
+      there = present;
+    },
+  };
+}
+
+const keysOf = (breaks: readonly { readonly key?: string }[]): (string | undefined)[] => breaks.map((broken) => broken.key);
+
+test('a rule with one source of facts missing is counted for what the other one decides', async (t) => {
+  const source = twoSources();
+  const world = await faked(t, { 'src/a.ts': calls(0) }, [], source.rules);
+
+  await world.before();
+  world.working['src/a.ts'] = calls(1) + WIDGET;
+  const added = await world.after();
+  assert.deepEqual(keysOf(added.breaks), [KEY]);
+  assert.deepEqual(added.unchecked, [{ rule_id: TWO_SOURCES, reason: 'typescript_facts_missing' }]);
+  world.keep(added);
+  assert.deepEqual(keysOf((await world.atStop()).open), [KEY]);
+
+  // The second source comes between the two looks of the next command: what it alone finds was there all along.
+  await world.before('c2');
+  source.second(true);
+  world.working['src/a.ts'] = calls(2) + WIDGET;
+  const more = await world.after('c2');
+  assert.deepEqual(keysOf(more.breaks), [KEY]);
+  world.keep(more);
+
+  source.second(false);
+  world.working['src/a.ts'] = `${calls(0)}// mended\n`;
+  const mended = await world.atStop();
+  assert.deepEqual([mended.open, mended.unread], [[], []]);
+  assert.deepEqual(keysOf(mended.resolved), [KEY]);
+
+  // What only the second source can tell of is neither open nor gone without it.
+  source.second(true);
+  await world.before('c3');
+  world.working['src/a.ts'] = calls(0) + WIDGET;
+  const marked = await world.after('c3');
+  assert.deepEqual(keysOf(marked.breaks), [MARKED]);
+  world.keep(marked);
+  source.second(false);
+  const unseen = await world.atStop();
+  assert.deepEqual([unseen.open, unseen.resolved, keysOf(unseen.unread)], [[], [], [MARKED]]);
+});
+
+test('a use that moves while a source of facts is missing is not new', async (t) => {
+  const source = twoSources();
+  const world = await faked(t, { 'src/a.ts': calls(1), 'src/c.ts': calls(0) }, [], source.rules);
+  // Out of a file that was clean before the command.
+  await world.before();
+  world.working['src/a.ts'] = null;
+  world.working['src/b.ts'] = calls(1);
+  assert.deepEqual((await world.after()).breaks, []);
+
+  // Out of a file that was already changed, whose uses the record holds, into one that is new.
+  world.working['src/c.ts'] = calls(1);
+  await world.before('c2');
+  world.working['src/c.ts'] = null;
+  world.working['src/d.ts'] = calls(1);
+  assert.deepEqual((await world.after('c2')).breaks, []);
 });
 
 test('Stop holds only for an open break that is still in its file', async (t) => {
