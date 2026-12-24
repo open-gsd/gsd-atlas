@@ -8,11 +8,14 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 
 import { createGrammarEngine } from '../grammar-engine/index.ts';
+import { readRuleConcept } from './bundle/concepts.ts';
 import { FAMILIES } from './families/index.ts';
 import type { ApiFacts, FactsPort } from './families/index.ts';
 import { BUILTIN_FAMILIES, WORDING } from './families/wording.ts';
 import { exceptionFileName, judge } from './judge.ts';
 import type { FileChange, Finding, Judgement } from './judge.ts';
+import type { LintRequest } from './linter/findings.ts';
+import { emptyRuleSet } from './precedence.ts';
 import { createUseAnalyser, USE_MAX_BYTES } from './uses/analyse.ts';
 
 const MODULES = path.resolve(import.meta.dirname, '..', '..', 'modules');
@@ -422,4 +425,24 @@ test('an exception has one file name for each rule and key', () => {
   assert.equal(new Set(names).size, names.length);
   for (const name of names) assert.match(name, /^[a-z0-9][a-z0-9.-]{0,119}$/);
   assert.equal(exceptionFileName(rule, 'node:widgets#Gear'), names[0]);
+});
+
+test('the fast lane never starts the linter', async () => {
+  const read = readRuleConcept('vars', '---\ntype: Governed Rule\ntitle: No var\nx-atlas-check: {kind: required_lint_rule, linter_rule: no-var}\n---\n');
+  assert.ok(read.ok, JSON.stringify(read));
+  const rules = { ...emptyRuleSet(), rules: [{ id: 'vars', scope: 'repository' as const, concept: read.value, enforced: false }] };
+  const asked: LintRequest[] = [];
+  const lint = (request: LintRequest) => {
+    asked.push(request);
+    return Promise.resolve({ ok: false as const, reason: 'linter_disabled' as const });
+  };
+  const own = ({ unchecked }: Judgement) => unchecked.filter((each) => each.rule_id === 'repo/vars').map((each) => each.reason);
+  const ask = (lane: 'fast' | 'full') =>
+    judge({ lane, enforcing: true, changes: [added('var a = 1;\n')], engines: RANGE, rules }, { facts: factsOf({}), analyser, lint });
+
+  assert.deepEqual(own(await ask('fast')), ['full_lane_only']);
+  assert.equal(asked.length, 0);
+  // Control: the same port is asked in the full lane.
+  assert.deepEqual(own(await ask('full')), ['linter_disabled']);
+  assert.equal(asked.length, 1);
 });
