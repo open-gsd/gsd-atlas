@@ -32,6 +32,7 @@ import { resolveModules } from '../src/lang/index.ts';
 import { PROJECT_PLATFORM, createUseAnalyser, effectiveRange, isCodeFile, judge } from '../src/rulebook/index.ts';
 import type { FactsPort, Finding, Judgement, UseAnalyser } from '../src/rulebook/index.ts';
 import type { TempGitRepo } from '../src/test-kit/index.ts';
+import { CLI_BIN } from './test-helpers/fixture-repo.ts';
 import { ruleWorld } from './test-helpers/rule-world.ts';
 import type { RuleWorld } from './test-helpers/rule-world.ts';
 
@@ -109,6 +110,9 @@ function argumentsOf(argv: readonly string[]): { readonly repo: string; readonly
 
 const oneLine = (error: unknown): string => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 600);
 
+/** A clone over a slow line, and a check of every file at once, take longer than the runner allows a command. */
+const LONG_TIMEOUT_MS = 600_000;
+
 const runner = createRealRunner({ decide: allowAll });
 
 /** The clone as the test world takes a repository. The home, the configuration of git and the clone are below `base`. */
@@ -135,7 +139,14 @@ async function clone(base: string, address: string): Promise<TempGitRepo> {
     GIT_COMMITTER_EMAIL: 'atlas@example.invalid',
   };
   const run = async (cwd: string, args: readonly string[], input?: string | Uint8Array): Promise<string> => {
-    const result = await runner.run({ executable: 'git', args: [...args], cwd, env: envOverlay, ...(input === undefined ? {} : { stdin: input }) });
+    const result = await runner.run({
+      executable: 'git',
+      args: [...args],
+      cwd,
+      env: envOverlay,
+      ...(args[0] === 'clone' ? { timeoutMs: LONG_TIMEOUT_MS } : {}),
+      ...(input === undefined ? {} : { stdin: input }),
+    });
     assert.ok(result.ok, `git ${args[0] ?? ''} failed: ${Buffer.from(result.stderr).toString('utf8').trim()}`);
     return Buffer.from(result.stdout).toString('utf8');
   };
@@ -313,7 +324,7 @@ async function judgeClone(repo: TempGitRepo, { facts, analyser, engines }: Judgi
 }
 
 function report(found: AsItIs, io: FlowIo): void {
-  io.out(`code files judged as they are: ${String(found.files.length)}, not read in full: ${String(found.unread)}`);
+  io.out(`code files judged as if each were new: ${String(found.files.length)}, not read in full: ${String(found.unread)}`);
   for (const rule of FAMILIES) {
     const of = found.findings.filter((each) => each.rule.id === rule);
     const breaks = of.filter((each) => each.as === 'break').length;
@@ -461,12 +472,15 @@ async function checksExisting(world: RuleWorld, found: AsItIs): Promise<string> 
   const originals = new Map(found.files.map((file) => [file, fs.readFileSync(path.join(world.repo.dir, file))]));
   try {
     for (const [file, bytes] of originals) world.repo.write(file, Buffer.concat([bytes, Buffer.from(UNRELATED)]));
-    const ran = await world.cli(['check', '--older', '--json']);
-    assert.equal(ran.exit, 0, `check of the touched files ended with ${String(ran.exit)}: ${ran.stderr}`);
-    const { verdict, older } = (JSON.parse(ran.stdout) as { data: CheckResult }).data;
+    const began = performance.now();
+    const args = [CLI_BIN, 'check', '--older', '--json'];
+    const ran = await runner.run({ executable: process.execPath, args, cwd: world.repo.dir, env: world.env, timeoutMs: LONG_TIMEOUT_MS });
+    const seconds = Math.round((performance.now() - began) / 1000);
+    assert.equal(ran.exitCode, 0, `check of the touched files ended with ${String(ran.exitCode)} after ${String(seconds)} s: ${Buffer.from(ran.stderr).toString('utf8')}`);
+    const { verdict, older } = (JSON.parse(Buffer.from(ran.stdout).toString('utf8')) as { data: CheckResult }).data;
     assert.equal(verdict.kind, 'proceed', 'nothing that was there is a break');
     assert.equal(older.count, found.findings.filter((each) => each.as === 'break').length, 'every one of them is counted as older');
-    return `older breaks in the touched files: ${String(older.count)}`;
+    return `${String(originals.size)} files touched, older breaks ${String(older.count)}, ${String(seconds)} s`;
   } finally {
     for (const [file, bytes] of originals) world.repo.write(file, bytes);
   }
