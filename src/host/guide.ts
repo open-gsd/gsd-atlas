@@ -85,6 +85,14 @@ const DECIDED_EVERY_TIME: ReadonlySet<EventKind> = new Set(['session_start', 'be
 /** The one-time notice that the rules are in force (D-37), as the ledger keeps it for a repository. */
 const RULES_NOTICE = 'rules_in_force';
 
+/**
+ * The agent hosts `status` names, by the surface their hook adapter sends. The adapters reach the Host through its client,
+ * so the Host does not import them.
+ */
+const AGENT_HOSTS = { 'claude-code': 'claude_code', codex: 'codex' } as const;
+/** How long a mark of an agent host stands before it is written again. */
+const MARK_EVERY_MS = 60_000;
+
 type RuleNews = Pick<SessionContext, 'rules' | 'notice'>;
 
 /** What the Guide is told when there is no repository to read a profile from: nothing was confirmed. */
@@ -109,6 +117,8 @@ export interface ComposeGuideOptions {
    * before and after, and Stop, as well.
    */
   readonly rulebook?: (Pick<HostRulebook, 'judgeEvent'> & Partial<Pick<HostRulebook, 'findingsOf'>>) | undefined;
+  /** Opens the session ledger. */
+  readonly openLedger?: typeof openLedger | undefined;
   /** This Atlas, as a confirmation of a profile names it. Absent: no notice is given. */
   readonly version?: string | undefined;
   /** The host's reader of the profile. Absent: the Guide makes its own. */
@@ -159,8 +169,11 @@ export interface HostGuide {
   /** `context` says when the reply was delivered. Without one it is as soon as it is returned. */
   tell(request: Request, context?: RequestContext): Promise<Envelope>;
   outageCounts(): OutageCounts;
-  /** The parts of `status` that the Guide's own host alone can tell: the rules of `repo`, from the sets the hook judges by. */
-  statusParts(repo: Resolved): Promise<Pick<StatusGuideFacts, 'rules'>>;
+  /**
+   * The parts of `status` that the Guide's own host alone can tell: the rules of `repo`, from the sets the hook judges by,
+   * and when each agent host was last heard.
+   */
+  statusParts(repo: Resolved): Promise<Pick<StatusGuideFacts, 'rules' | 'surfaces'>>;
   close(): Promise<void>;
 }
 
@@ -174,16 +187,18 @@ export interface StatusGuideFacts {
   /** The host's own reader, so that `status` says what every other answer says. */
   readonly readProfile?: ProfileReader['read'] | undefined;
   readonly rules?: RuleStatus | undefined;
+  readonly surfaces?: GuideStatus['surfaces'] | undefined;
 }
 
 /** What `status` shows of the resident host for one worktree: its profile, this process, the one before it and the outages. */
 export async function statusGuide(
   repo: HeadOf,
-  { start: { record, previous }, transport, hookPort, hookRefusals, outages, readProfile = createProfileReader().read, rules }: StatusGuideFacts,
+  { start: { record, previous }, transport, hookPort, hookRefusals, outages, readProfile = createProfileReader().read, rules, surfaces }: StatusGuideFacts,
 ): Promise<GuideStatus> {
   return {
     ...(await profilePart(readProfile, repo)),
     ...(rules === undefined ? {} : { rules }),
+    ...(surfaces === undefined ? {} : { surfaces }),
     hook_port: hookPort,
     hook_refusals: hookRefusals,
     host: {
@@ -674,7 +689,7 @@ function keptResolver(resolveRepo: ComposeGuideOptions['resolveRepo']): ComposeG
 }
 
 export function composeGuide(options: ComposeGuideOptions): HostGuide {
-  const { stateDir, clock, outageLog: log, readProfile = createProfileReader().read } = options;
+  const { stateDir, clock, outageLog: log, readProfile = createProfileReader().read, openLedger: open = openLedger } = options;
   let opening: Promise<Ledger> | undefined;
   let closed = false;
   // The last outage a host before this one told a session about is still the last one told; `count` is this Host's own.
@@ -718,7 +733,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
   /** The ledger, opened by the first request. A failed open is tried again by the next one. */
   async function ledgerNow(): Promise<Ledger | undefined> {
     if (stateDir === undefined || closed) return undefined;
-    opening ??= openLedger({ file: path.join(stateDir, ...LEDGER), clock });
+    opening ??= open({ file: path.join(stateDir, ...LEDGER), clock });
     try {
       return await opening;
     } catch {
@@ -887,6 +902,40 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     };
   }
 
+  /** When the mark of each surface was last written, or tried. */
+  const markedAt = new Map<string, number>();
+
+  /** Notes that a hook of this surface was heard. A mark that can not be written changes nothing else. */
+  function mark(ledger: Ledger, surface: string): void {
+    if (!Object.hasOwn(AGENT_HOSTS, surface)) return;
+    const now = clock.now();
+    const last = markedAt.get(surface);
+    if (last !== undefined && now - last < MARK_EVERY_MS) return;
+    markedAt.set(surface, now);
+    try {
+      ledger.markSurface(surface);
+    } catch {
+      // `status` says an older time, or `not seen yet`.
+    }
+  }
+
+  /** When each agent host was last heard. A Host that never opened a ledger makes none to say so. */
+  async function surfacesNow(): Promise<GuideStatus['surfaces']> {
+    if (stateDir === undefined) return undefined;
+    try {
+      const none = opening === undefined && !fs.existsSync(path.join(stateDir, ...LEDGER));
+      const seen = none ? new Map<string, number>() : (await ledgerNow())?.surfaces();
+      if (seen === undefined) return undefined;
+      const lastSeen = (surface: keyof typeof AGENT_HOSTS) => {
+        const at = seen.get(surface);
+        return { last_seen: at === undefined ? null : new Date(at).toISOString() };
+      };
+      return { claude_code: lastSeen('claude-code'), codex: lastSeen('codex') };
+    } catch {
+      return undefined;
+    }
+  }
+
   const resolve = keptResolver(options.resolveRepo);
 
   return {
@@ -897,6 +946,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const parsed = tellEventSchema.safeParse(given);
       // An event that is not one is refused by the Guide, before it reads any port.
       if (!parsed.success) return guideFor(ledger, undefined, undefined).tell(given as TellEvent);
+      // Also for an event already answered, or about no repository: the hook arrived.
+      if (context?.origin === 'hook') mark(ledger, parsed.data.session.surface);
       const repo = await resolve(parsed.data.session.worktree);
       if (repo === null) return unknownWorktree();
       const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...ledger, get: () => undefined } : ledger;
@@ -965,8 +1016,12 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
 
     async statusParts(repo) {
       const rules = await rulesNow(repo, await readingOf(readProfile, repo));
-      // Without a profile there is nothing to say of the rules but what cannot be read.
-      return rules === undefined || (rules.facts === undefined && rules.unreadable.length === 0) ? {} : { rules };
+      const surfaces = await surfacesNow();
+      return {
+        // Without a profile there is nothing to say of the rules but what cannot be read.
+        ...(rules === undefined || (rules.facts === undefined && rules.unreadable.length === 0) ? {} : { rules }),
+        ...(surfaces === undefined ? {} : { surfaces }),
+      };
     },
 
     // The log is read each time, so what waits in it is what no session has been told of at this moment.

@@ -166,12 +166,25 @@ function ruleLines({ rules }: GuideStatus): string[] {
   ];
 }
 
+const lastSeen = (at: string | null, never: string): string => (at === null ? never : `last seen ${at}`);
+
+/** Codex runs a new hook only after a person trusts it, so a Codex that was never heard names where that is done. */
+function surfaceLines({ surfaces }: GuideStatus): string[] {
+  if (surfaces === undefined) return [];
+  return [
+    `Claude Code: ${lastSeen(surfaces.claude_code.last_seen, 'not seen yet')}`,
+    `Codex: ${lastSeen(surfaces.codex.last_seen, 'not seen yet; it runs a new hook only after it is trusted with /hooks')}`,
+  ];
+}
+
 /**
- * The text of `status`'s resident host part: one line for the profile, the lines of the rules, one for the host, any
- * refused hook calls and the outages told, and last, while some wait, one for the outages no session has been told of.
+ * The text of `status`'s resident host part: one line for the profile, the lines of the rules, one for the host and one
+ * for each agent host, any refused hook calls and the outages told, and last, while some wait, one for the outages no
+ * session has been told of.
  */
 export function guideLines(guide: GuideStatus): string[] {
-  return [profileLine(guide), ...ruleLines(guide), hostLine(guide), ...refusalLines(guide), outageLine(guide), ...pendingLines(guide)];
+  const said = [profileLine(guide), ...ruleLines(guide), hostLine(guide), ...surfaceLines(guide)];
+  return [...said, ...refusalLines(guide), outageLine(guide), ...pendingLines(guide)];
 }
 
 const UNAVAILABLE_MESSAGE ='The index status is not available from this host right now.';

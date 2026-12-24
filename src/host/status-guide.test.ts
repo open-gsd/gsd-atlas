@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
-import { allowAll, createRealRunner } from '../command-runner/index.ts';
+import { createRealRunner } from '../command-runner/index.ts';
 import { catalogFile, openCatalog } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
@@ -18,9 +18,9 @@ import type { GuideStatus, GuidedRefusal } from '../query/index.ts';
 import * as rulebook from '../rulebook/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
-import { makeTempDir } from '../test-kit/index.ts';
+import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
 import { composeGuide, statusGuide } from './guide.ts';
-import { makeWorld, writeFiles } from './harness.test.ts';
+import { makeWorld, setupRunner, writeFiles } from './harness.test.ts';
 import type { HostOptions, HostOrigin } from './index.ts';
 import { projectFs } from './profile.ts';
 import { resolveRepository } from './route.ts';
@@ -442,8 +442,10 @@ test('only a hook marks an agent host, also with an event already answered', asy
 });
 
 test('the mark is written at most once a minute, and a ledger that cannot write it changes no verdict', async (t) => {
-  const { root, repo } = world(t);
-  await createRealRunner({ decide: allowAll }).run({ cmd: 'git', args: ['init', '-q'], cwd: root });
+  const made = await createTempGitRepo({ runner: setupRunner, world: { committed: SOURCES } });
+  t.after(() => made.cleanup());
+  const root = made.dir;
+  const tree = createSourceTree({ runner: createRealRunner(), repoDir: root, envOverlay: made.envOverlay });
   const state = makeTempDir();
   t.after(() => state.cleanup());
   let now = Date.parse('2026-12-23T10:00:00.000Z');
@@ -454,7 +456,7 @@ test('the mark is written at most once a minute, and a ledger that cannot write 
     clock: { ...systemClock, now: () => now },
     cwd: root,
     query: () => Promise.reject(new Error('not asked')),
-    resolveRepo: (directory) => resolveRepository({ repo: directory }, root, () => repo.tree),
+    resolveRepo: (directory) => resolveRepository({ repo: directory }, root, () => tree),
     freshness: () => Promise.resolve('fresh'),
     openLedger: async (options) => {
       const ledger = await openLedger(options);
