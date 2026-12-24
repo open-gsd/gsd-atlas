@@ -962,6 +962,19 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     }
   }
 
+  /** `ledger` read only, as far as an event changes what is kept of its session. */
+  const unchanged = (ledger: Ledger): Ledger => ({
+    ...ledger,
+    put: () => undefined,
+    settle: () => undefined,
+    putSnapshot: () => undefined,
+    takeSnapshot: () => undefined,
+    setOpenBreaks: () => undefined,
+    markHeldAtStop: () => undefined,
+    clearHeldAtStop: () => undefined,
+    noteFiles: () => undefined,
+  });
+
   const resolve = keptResolver(options.resolveRepo);
 
   return {
@@ -976,11 +989,23 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       if (context?.origin === 'hook') mark(ledger, parsed.data.session.surface);
       const repo = await resolve(parsed.data.session.worktree);
       if (repo === null) return unknownWorktree();
-      const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...ledger, get: () => undefined } : ledger;
+      // Once a session's hooks were heard, only their events change what is kept of it: an event the agent sends by
+      // another way gets its verdict and changes nothing. A session without hooks has no other way to be held.
+      const heard = `hook-session:${parsed.data.session.session_id}`;
+      const fromHook = context?.origin === 'hook';
+      let changesState = true;
+      try {
+        if (fromHook && !ledger.noticeGiven(repo.worktree, heard)) ledger.markNotice(repo.worktree, heard);
+        changesState = fromHook || !ledger.noticeGiven(repo.worktree, heard);
+      } catch {
+        changesState = fromHook;
+      }
+      const own = changesState ? ledger : unchanged(ledger);
+      const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...own, get: () => undefined } : own;
       const reading = await readingOf(readProfile, repo);
       if (reading !== undefined) options.onReading?.(reading, repo);
       const event = parsed.data;
-      const diffCheck = reading === undefined ? undefined : diffCheckFor(reading, ledgerNow);
+      const diffCheck = reading === undefined ? undefined : diffCheckFor(reading, async () => own);
       // Recorded before the reply lets the command run, and only once: a second delivery may come after it ran. A diff
       // check that fails holds nothing up, and without its record nothing is held against the session.
       if (event.kind === 'before_action' && event.action === 'command' && ledger.get(eventKey(event, repo.worktree)) === undefined) {
@@ -1002,7 +1027,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         if (left !== undefined && reply.data?.kind === 'proceed') {
           await diffCheck?.letThrough(repo, event.session, left).catch(() => undefined);
         }
-        if (decided !== undefined && options.verdictMetrics !== undefined) {
+        if (changesState && decided !== undefined && options.verdictMetrics !== undefined) {
           try {
             countDecided(options.verdictMetrics, ledger, repo, { event, ...decided, files: (left ?? []).map((file) => file.path) });
           } catch {

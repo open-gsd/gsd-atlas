@@ -578,6 +578,21 @@ test('a subagent of the session shares its open breaks', async (t) => {
   assert.equal((await world.stop('s2', 'helper')).kind, 'escalate');
 });
 
+test('once the hooks of a session were heard, a Stop sent another way uses up no hold', async (t) => {
+  const world = await diffWorld(t);
+  const hooked = async (event: object): Promise<Told> => (await world.send('tell', event, 'hook')).data as Told;
+  const command = (id: string, kind: string) => ({ id, kind, action: 'command', session: sessionIn(world.root) });
+  const stop = (id: string) => ({ id, kind: 'stop', session: sessionIn(world.root) });
+  await hooked(command('c1', 'before_action'));
+  world.write('src/a.ts', used(1));
+  await world.tell(command('c1', 'after_action'));
+  assert.equal((await hooked(command('c1', 'after_action'))).kind, 'redirect', 'the record was left for the hook');
+  for (const id of ['own_1', 'own_2']) assert.equal((await world.stop(id)).kind, 'redirect', 'the verdict is the same');
+  assert.equal((await hooked(stop('h1'))).kind, 'redirect');
+  assert.equal((await world.stop('own_3')).kind, 'escalate');
+  assert.equal((await hooked(stop('h2'))).kind, 'escalate');
+});
+
 test('a command that writes a file the rules cannot read is reported as not checked', async (t) => {
   const world = await diffWorld(t);
   const after = await world.command('c1', () => world.write('src/view.tsx', used(1)));

@@ -115,6 +115,14 @@ async function world(t: TestContext, { confirm = true, shared }: Made = {}) {
     launch: () => Promise.reject(new Error('the host is already serving')),
   });
   const ask = (kind: string, args: unknown) => client.handle({ protocol: PROTOCOL_VERSION, kind, args });
+  // The command and Stop hooks of a session send as a hook: once one was heard, no other sender changes its state.
+  const hooks = createSocketHostClient({
+    paths,
+    origin: 'hook',
+    build: readVersion(),
+    cwd: repo.dir,
+    launch: () => Promise.reject(new Error('the host is already serving')),
+  });
 
   /** Confirm the profile as a person at the command line does. */
   async function confirmProfile(): Promise<void> {
@@ -132,7 +140,7 @@ async function world(t: TestContext, { confirm = true, shared }: Made = {}) {
   assert.ok(greeting !== undefined);
 
   async function tell(event: TellEvent): Promise<Verdict> {
-    const answer = await ask('tell', event);
+    const answer = await hooks.handle({ protocol: PROTOCOL_VERSION, kind: 'tell', args: event });
     assert.equal(answer.ok, true, JSON.stringify(answer.diagnostics));
     return verdictSchema.parse(answer.data);
   }
