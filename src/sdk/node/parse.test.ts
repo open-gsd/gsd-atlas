@@ -792,3 +792,20 @@ test('nested names give no key without end, and what is over the bound is counte
   assert.equal(made.symbols.length, 53);
   assert.equal(made.skipped, 2);
 });
+
+test("a module that only a section makes has the section's level, and an experimental one the version of its first member", () => {
+  const packed = section('Iterable Compression', {
+    name: 'iterable_compression',
+    stability: 1,
+    methods: [method('`zlib.packGzip(source)`', added('v24.5.0', 'v23.9.0')), method('`zlib.unpackGzip(source)`', added('v24.9.0'))],
+  });
+  const zlib = rowsOf({ modules: [page('zlib', { stability: 2, modules: [packed] })] });
+  const part = rowAt(zlib, 'node:zlib/iter');
+  assert.deepEqual([part.stability, part.stabilityFrom, part.added], ['1', 'page', ['24.5.0', '23.9.0']]);
+
+  // A page of its own that says no version has the first one of its members, when it is experimental.
+  const methods = [method('`widgets.spin()`', added('v24.2.0')), method('`widgets.turn()`', added('v23.1.0')), method('`widgets.stop()`')];
+  assert.deepEqual(rowAt(rowsOf({ modules: [page('widgets', { stability: 1, methods })] }), 'node:widgets').added, ['23.1.0']);
+  // A stable module may be older than the members that say a version.
+  assert.deepEqual(rowAt(rowsOf({ modules: [page('widgets', { stability: 2, methods })] }), 'node:widgets').added, []);
+});

@@ -239,6 +239,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
    * pages whose level holds for one of those members.
    */
   const derived = new Map<string, Set<string | null>>();
+  /** The level of the section that is about another module, which is that module's. */
+  const sectionLevels = new Map<string, string>();
   const written = new Map<string, Set<string>>();
   const listed: { code: string; name: string }[] = [];
   let skipped = 0;
@@ -463,6 +465,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
         const differs = level !== null && stabilityMajor(level) !== stabilityMajor(context.pageStability);
         const held = level === null ? context.held : differs ? level : null;
         const part = sectionModule(context.stem, textOf(nested, 'name') ?? '');
+        if (part !== undefined && level !== null) sectionLevels.set(part, level);
         children(nested, {
           ...context,
           ...(part === undefined ? {} : { part }),
@@ -526,7 +529,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
 
   for (const [specifier, levels] of derived) {
     // Pages that do not agree give none.
-    const pageStability = levels.size === 1 ? ([...levels][0] as string | null) : null;
+    const pageStability = sectionLevels.get(specifier) ?? (levels.size === 1 ? ([...levels][0] as string | null) : null);
     if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability, held: null });
   }
   mirror(rows);
@@ -596,6 +599,26 @@ function merged(candidates: readonly SdkSymbolRow[]): SdkSymbolRow {
 }
 
 /**
+ * An experimental module that says no version of its own came with the first of its members, so that importing it alone
+ * is judged by when they came. Another module may be older than its members that say a version.
+ */
+function dateModules(rows: Map<string, SdkSymbolRow>): void {
+  const earliest = (versions: readonly string[]): string => versions.at(-1) as string;
+  for (const [key, row] of rows) {
+    if (row.kind !== 'module' || row.added.length > 0 || stabilityMajor(row.stability) !== 1) continue;
+    const start = `${key}#`;
+    let first: readonly string[] = [];
+    for (const [other, { added }] of rows) {
+      if (added.length === 0 || !other.startsWith(start) || !isImportable(other)) continue;
+      // Of two lists that start alike, the longer one names more lines.
+      const order = first.length === 0 ? -1 : byVersion(earliest(added), earliest(first));
+      if (order < 0 || (order === 0 && added.length > first.length)) first = added;
+    }
+    rows.set(key, { ...row, added: first });
+  }
+}
+
+/**
  * The importable key that a name in the document's own words stands for, or undefined. `from` is the key of the entry
  * that says it: a bare name on a module's member means another member of that module. Last, a dotted name that no row of
  * a module stands for may be a member of a global that has a row, or a built-in of JavaScript's own.
@@ -624,6 +647,7 @@ export function parseNodeApi(json: unknown, { version: given, sourceUrl, readAt 
   const { rows, skipped, written, listed } = walk(document, sourceUrl);
   if (rows.size === 0) return { error: 'no_apis' };
   const chosen = new Map([...rows.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, candidates]) => [key, merged(candidates)]));
+  dateModules(chosen);
   const symbols = [...chosen.values()].map((row): SdkSymbolRow => {
     if (row.note === null) return row;
     const other = (name: string): string | undefined => {
