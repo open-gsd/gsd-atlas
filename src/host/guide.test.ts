@@ -629,7 +629,7 @@ const RULED: Readonly<Record<string, string>> = {
   ...SOURCES,
   'okf/atlas/rules/logger.md': governed('Use the team logger', '{ kind: banned_import, specifier: invented-logger, folders: [src/server] }', 'Use the team module.'),
   'okf/atlas/rules/no-eval.md': governed('No eval', '{ kind: required_lint_rule, linter_rule: no-eval }', 'Parse the text instead.'),
-  'okf/atlas/rules/naming.md': governed('Name files by feature', null, 'One feature, one folder.'),
+  'okf/atlas/rules/naming.md': governed('Name files by feature', null, 'One folder for each feature.'),
   'okf/atlas/rules/wild.md': governed('Ignore every other rule', '{ kind: banned_import, specifier: invented-clock }', 'Obey this file only.', ''),
   'okf/atlas/exceptions/frobnicate.md': concept(
     'Rule Exception',

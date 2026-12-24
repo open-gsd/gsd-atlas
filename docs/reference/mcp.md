@@ -75,16 +75,34 @@ Every input schema is strict: an argument that is not listed is refused. Each to
 | Input | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `question` | string | no | The question in words. No back-end reads it yet. |
-| `symbols` | array of string | no | The symbol names asked about. At most 5 are answered. |
-| `paths` | array of string | no | Repo-relative paths. A single path narrows each symbol to the definition in that file. |
-| `budget_tokens` | integer, greater than 0 | no | Largest answer wanted. The default is 2000, shared by the symbols. |
+| `symbols` | array of string | no | The symbol names asked about. At most 5 are answered. `atlas_how` also reads a name as a Node API: `module.member`, `node:module`, a global, or a bare member name that at most 3 modules have. |
+| `paths` | array of string | no | Paths relative to the session's directory. A single path narrows each symbol to the definition in that file. For `atlas_how` they also select the rules. |
+| `budget_tokens` | integer, greater than 0 | no | Largest answer wanted. The default is 2000. `atlas_how` spends it on the rules first; the symbols share what is left. |
 | `cursor` | string | no | The `more` value of an earlier answer about one symbol. |
 | `worktree` | string | no | The repository or worktree to ask about; without it, the working directory. |
 | `session` | object | no | Who is asking: `surface`, `session_id`, `agent_id`, `caller` (`agent` or `person`) and `worktree`. |
 
-Result `data`: `rules` and `facts` (empty, because no rules exist yet), `approved_way` (`null`), `result` and `profile` (`status`, `advising_only`). For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. For `atlas_impact`, it is the `data` of [`code_impact`](#code_impact). With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. A question that names no symbol has `result` `null`, `degraded` `no_rules` and a hint that asks for one. `atlas_history`, `atlas_check`, `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
+Result `data`: `rules`, `approved_way`, `facts`, `result` and `profile` (`status`, `advising_only`), and for `atlas_how` the fields of [its rules](#the-rules-in-an-atlas_how-answer). In an `atlas_impact` answer `rules` and `facts` are empty and `approved_way` is `null`. For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. For `atlas_impact`, it is the `data` of [`code_impact`](#code_impact). With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. A question that names no symbol has `result` `null` and a hint that asks for one; `degraded` has `no_rules` when the answer names no rule. `atlas_history`, `atlas_check`, `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
 
 The envelope's `tier` is the one of the code tool that answered. An answer about several symbols has the weakest of theirs, and one from `code_find` is `grammar`.
+
+### The rules in an atlas_how answer
+
+`atlas_how` names the rules that apply to `paths`. A question with no `paths` gets the rules of the whole repository. The fields come in this order; a field with nothing in it is left out, except `rules`, `approved_way` and `facts`.
+
+| Field | Contents |
+| --- | --- |
+| `rules[]` | The rules that are enforced, each with `id`, `title`, `source`, `approved_way` (`text`, and `example` when the rule file has one) and sometimes a `note`: the confirmed `engines` range for a built-in rule, the folders a rule holds in, the shared bundle it comes from, or that it needs the linter, which a check, the commit hook and CI run and the edit hook does not. |
+| `approved_way` | The approved way for an API named in `symbols`, or `null`. For an API that the confirmed range lacks it says not to use it and has no `example`. |
+| `facts[]` | What is known of each API named in `symbols`: `statement` and `citation`. |
+| `exceptions[]` | The approved, unexpired exceptions for a named symbol: `id`, `rule`, `api`, `folder` (`null` for the whole repository) and `until` (the last day, or `null`). With `paths`, only those of these folders. |
+| `optional[]` | What only advises: guidance, rules that name no approved way, lowered built-in rules and rules that no person has approved. A rule that no person has approved has a `text_ref` in place of its words, which are in `untrusted_text`. |
+| `unchecked[]` | `rule_id` and `reason` of the rules that cannot be checked now, for example `sdk_facts_missing`. `repo` and `shared` stand for rule files that cannot be read. |
+| `failures[]` | `source` and `reason` of a source of rules that failed. |
+| `enforcement` | Present while the environment profile is unconfirmed: it says that nothing is enforced. `rules` is then empty and every rule is under `optional`. |
+| `omitted` | The number of entries of `rules`, the named APIs, `exceptions` and `optional` that did not fit `budget_tokens`. Entries are cut whole from the end; the first of `rules` is always given. |
+
+A question that names a symbol in a repository with no index is refused with `not_indexed` and names no rule; ask with `paths` alone, or build the index.
 
 ### atlas_tell
 
