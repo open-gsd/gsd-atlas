@@ -23,6 +23,7 @@ import type { IndexState, InitEnvironment } from './init.ts';
 import { AGENT_IDS } from './init-targets.ts';
 import type { AgentId } from './init-targets.ts';
 import { parseProfileEdits, runProfile, runProfileConfirm } from './profile.ts';
+import { runRules, runRulesAllow, runRulesApprove, runRulesLower, runRulesRefresh } from './rules.ts';
 import { oneLine, printEnvelope, ratedLine } from './text.ts';
 import { COMMANDS, FLAGS, inputFromFlags, requestFor, resolveCommand, tellInput, unusedFlag } from './tool-commands.ts';
 import type { Command, FlagValues } from './tool-commands.ts';
@@ -41,11 +42,11 @@ export interface CliIo {
   readonly init?: InitEnvironment;
   /** The working directory relative `--repo` and `--cwd` values are resolved against. Default: this process's. */
   readonly cwd?: string;
-  /** True when standard input and the stream the person reads are a terminal. Only `allow`, `diagnostics`, `bug` and `profile confirm` use one; absent means none. */
+  /** True when standard input and the stream the person reads are a terminal. Only `allow`, `diagnostics`, `bug`, `profile confirm` and the changing `rules` commands use one; absent means none. */
   readonly isTTY?: boolean;
-  /** True when standard output is a terminal. Only `profile confirm` also needs that; absent means it is not. */
+  /** True when standard output is a terminal. Only `profile confirm` and `rules allow`, `lower` and `approve` also need that; absent means it is not. */
   readonly stdoutIsTTY?: boolean;
-  /** Asks one question on the terminal and resolves to the line typed. Only `allow`, `diagnostics`, `bug` and `profile confirm` ask. */
+  /** Asks one question on the terminal and resolves to the line typed. Only `allow`, `diagnostics`, `bug`, `profile confirm` and `rules allow`, `lower` and `approve` ask. */
   readonly prompt?: (question: string) => Promise<string>;
   /** What `tell --event -` reads. Default: this process's standard input. */
   readonly stdin?: AsyncIterable<string | Uint8Array>;
@@ -59,7 +60,7 @@ const USAGE = [
   'History flags (history): --at <revision> (required)  --path <file> (one file of that commit)  --limit <n>  --budget <tokens>. History reads git objects only: it never writes to the index and never contacts a remote.',
   'Root flags (where modules are searched; each one replaces its default):',
   '       --repo-root <dir>  --user-dir <dir>  --builtin-dir <dir>  --npm-root <dir> (repeatable)',
-  'Output: one JSON envelope on stdout (profile prints a report unless --json is given); reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy.',
+  'Output: one JSON envelope on stdout (profile, rules and rules refresh print a report unless --json is given); reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy.',
   '',
 ].join('\n');
 
@@ -245,6 +246,41 @@ async function tell(io: CliIo, command: Command, values: FlagValues): Promise<nu
   return input.ok ? send(io, requestFor(command, input.input)) : usageError(io, input.message);
 }
 
+/** The `rules` commands: each takes exactly the arguments named here. */
+const RULES_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
+  rules: [],
+  'rules allow': ['<rule>', '<api>'],
+  'rules lower': ['<rule>'],
+  'rules approve': ['<path>'],
+  'rules refresh': [],
+};
+
+async function rules(io: CliIo, command: Command, rest: readonly string[], values: FlagValues): Promise<number> {
+  const wanted = RULES_ARGUMENTS[command.name] ?? [];
+  if (rest.length !== wanted.length) {
+    return usageError(io, wanted.length === 0 ? `${command.name} takes no arguments, only flags` : `${command.name} takes ${wanted.join(' ')}`);
+  }
+  const base = io.cwd ?? path.resolve('.');
+  const selection = {
+    repo: typeof values.repo === 'string' ? path.resolve(base, values.repo) : undefined,
+    cwd: typeof values.cwd === 'string' ? path.resolve(base, values.cwd) : undefined,
+  };
+  const text = (value: string | boolean | string[] | undefined): string | undefined => (typeof value === 'string' ? value : undefined);
+  const [first = '', second = ''] = rest;
+  switch (command.name) {
+    case 'rules allow':
+      return runRulesAllow(io, { ...selection, rule: first, api: second, reason: text(values.reason), in: text(values.in), until: text(values.until) });
+    case 'rules lower':
+      return runRulesLower(io, { ...selection, rule: first, reason: text(values.reason) });
+    case 'rules approve':
+      return runRulesApprove(io, { ...selection, path: first });
+    case 'rules refresh':
+      return runRulesRefresh(io, { ...selection, json: values.json === true });
+    default:
+      return runRules(io, { ...selection, json: values.json === true });
+  }
+}
+
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
   let parsed;
   try {
@@ -334,6 +370,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       const parsed = parseProfileEdits(Array.isArray(values.set) ? values.set : []);
       return parsed.ok ? runProfileConfirm(io, { ...selection, edits: parsed.edits }) : usageError(io, parsed.message);
     }
+    case 'rules':
+      return rules(io, command, rest, values);
     case 'bug': {
       if (rest.length > 0) {
         return usageError(io, 'bug takes no arguments, only flags');

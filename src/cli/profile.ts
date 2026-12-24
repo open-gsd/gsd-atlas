@@ -104,7 +104,7 @@ const QUESTION = 'Type your reviewer id to confirm (1 to 64 of A-Z a-z 0-9 . _ @
 const shown = (value: string | readonly string[]): string => (typeof value === 'string' ? show(value) : `[${value.map(show).join(', ')}]`);
 
 /** A text of several lines: line breaks and tabs stay, every other control or hidden character is escaped. */
-const block = (text: string): string => visible(text.replaceAll('\r\n', '\n'), '\n\t');
+export const block = (text: string): string => visible(text.replaceAll('\r\n', '\n'), '\n\t');
 
 /** The proposal: each field with its value and where it was read, then the conflicts. */
 function proposalLines({ proposal }: Preview): string[] {
@@ -150,7 +150,7 @@ function statusLines({ status, reason }: Status): string[] {
 }
 
 /** Send one request; a client that throws is the CLI's usual `internal_error` line. */
-async function ask(io: ProfileIo, kind: string, args: Record<string, unknown>): Promise<Envelope | null> {
+export async function ask(io: ProfileIo, kind: string, args: Record<string, unknown>): Promise<Envelope | null> {
   const request: Request = { protocol: PROTOCOL_VERSION, kind, args };
   try {
     return await io.client.handle(request);
@@ -161,7 +161,7 @@ async function ask(io: ProfileIo, kind: string, args: Record<string, unknown>): 
 }
 
 /** The warnings of a reply that is printed as text, not as its envelope. */
-const warn = (io: ProfileIo, reply: Envelope): void => printEnvelope({ stdout: { write: () => true }, stderr: io.stderr }, reply);
+export const warn = (io: ProfileIo, reply: Envelope): void => printEnvelope({ stdout: { write: () => true }, stderr: io.stderr }, reply);
 
 function unreadable(io: ProfileIo): number {
   io.stderr.write('gsd-atlas: error profile_reply_unreadable: the host answered in a shape this command cannot read, so nothing was asked or written\n');
@@ -263,6 +263,6 @@ export async function runProfileConfirm(
 }
 
 /** The request arguments without the keys nobody gave; the client adds its directory when neither is named. */
-function definedOf({ repo, cwd }: ProfileSelection): Record<string, unknown> {
+export function definedOf({ repo, cwd }: ProfileSelection): Record<string, unknown> {
   return { ...(repo === undefined ? {} : { repo }), ...(cwd === undefined ? {} : { cwd }) };
 }

@@ -12,6 +12,8 @@ export { HOST_DEFAULTS } from './defaults.ts';
 export { ASK_KIND, TELL_KIND } from './guide.ts';
 export { DIAGNOSTICS_KIND, DIAGNOSTICS_SCHEMA } from './diagnostics.ts';
 export { defaultStateDir, platformFactsOf } from './diagnostics.ts';
+// The id `providers.disabled` takes to turn the download of Node's data off, for the CLI to name.
+export { NODE_DATA_PROVIDER } from './facts.ts';
 export type { DisableData, HistoryData, PreviewData, StatusData, TypeStatus, TypeView, TypesData } from './diagnostics.ts';
 export type { LoadedUserConfig } from './config.ts';
 export { INDEX_STATE_SCHEMA, createHost } from './host.ts';

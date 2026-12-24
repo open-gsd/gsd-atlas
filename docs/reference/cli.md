@@ -13,7 +13,7 @@ A command is answered by the resident host: one background process for each user
 
 ## Output contract
 
-- stdout carries exactly one JSON envelope, printed as the Host returned it, followed by a newline. `--version` and `--help` print text instead. `allow`, `bug`, `diagnostics` and `profile confirm` print nothing on stdout when they stop before they ask the Host, or when the person declines a question. `profile` prints a report instead of an envelope unless `--json` is given; with `--json` it prints two envelopes, one per line (see [gsd-atlas profile](#gsd-atlas-profile)).
+- stdout carries exactly one JSON envelope, printed as the Host returned it, followed by a newline. `--version` and `--help` print text instead. `allow`, `bug`, `diagnostics`, `profile confirm`, `rules allow`, `rules lower`, `rules approve` and `rules refresh` print nothing on stdout when they stop before they ask the Host, or when the person declines a question. `profile` prints a report instead of an envelope unless `--json` is given; with `--json` it prints two envelopes, one per line (see [gsd-atlas profile](#gsd-atlas-profile)). `rules` and `rules refresh` also print a report unless `--json` is given; with `--json` each prints one envelope.
 - stderr carries one line per diagnostic whose severity is `error` or `warning`, in the form `gsd-atlas: <severity> <code>: <message>`. A `busy` answer appends ` (retry after <n> ms)`. Each entry of the envelope's `hints` is written as `gsd-atlas: hint: <sentence>`. An `info` diagnostic gets no stderr line, except the `diagnostics_*` notes of `diagnostics`.
 - A usage error prints `gsd-atlas: <reason>` and the usage text to stderr and nothing to stdout.
 - `init` prints its own envelope, with schema `gsd-atlas.init/1`. Its `data` is always present, even when a host is refused.
@@ -26,8 +26,8 @@ A command is answered by the resident host: one background process for each user
 | Code | Meaning | Diagnostic codes that select it |
 | --- | --- | --- |
 | 0 | The envelope is `ok`. | none |
-| 1 | Usage error, invalid arguments, or a `lang test` target that is neither a module folder nor a known module id. | the CLI's own usage errors; `invalid_args`; `module_not_found`; `profile_needs_terminal` |
-| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `ledger_unavailable`, `host_unreachable`, `bad_request`, `not_permitted`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, and an envelope with `ok: false` and no code above. `allow`, `bug`, `diagnostics` and `profile confirm` add exit statuses of their own (see their sections). |
+| 1 | Usage error, invalid arguments, or a `lang test` target that is neither a module folder nor a known module id. | the CLI's own usage errors; `invalid_args`; `module_not_found`; `profile_needs_terminal`; `rules_needs_terminal` |
+| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `ledger_unavailable`, `host_unreachable`, `bad_request`, `not_permitted`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, and an envelope with `ok: false` and no code above. `allow`, `bug`, `diagnostics` and `profile confirm` add exit statuses of their own (see their sections). `rules refresh` also exits 2 when its envelope is `ok` and a source failed. |
 | 3 | Another process holds the writer lease, or the host is busy. | `lease_held`, `busy`; for `allow` only, `config_invalid` |
 
 Precedence when an envelope carries several codes: usage (1), then lease held or busy (3, even when other errors ride along), then any other failure (2), then ok (0). A not-ok envelope without a diagnostic list exits 2.
@@ -42,7 +42,7 @@ Options are parsed strictly: an option that is not in the table for the command 
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm` | The repository or worktree to use. |
+| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm`, `rules`, `rules allow`, `rules lower`, `rules approve`, `rules refresh` | The repository or worktree to use. |
 | `--cwd` | directory | the same commands | A directory inside the worktree. Used when `--repo` is not given. On the code tools, results nearer to it rank first. `health` accepts `--cwd` and ignores it. |
 
 A relative `--repo` or `--cwd` resolves against the process working directory. When neither is given, the process working directory is used. The directory must exist and be inside a git repository whose `git worktree list` has an entry that contains it (checked after resolving links); otherwise the answer is `not_a_repo`.
@@ -111,8 +111,16 @@ Accepted by `rate`, `allow`, `diagnostics` and `bug`. The rating names and value
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--json` | none | `profile`, `status` | `profile`: print the two envelopes of the Host instead of the report. `status`: leave out the text lines about the resident host. |
+| `--json` | none | `profile`, `status`, `rules`, `rules refresh` | `profile`: print the two envelopes of the Host instead of the report. `status`: leave out the text lines about the resident host. `rules`, `rules refresh`: print the envelope of the Host instead of the report. |
 | `--set` | `<field>=<value>` | `profile confirm` | Repeatable. Confirm this value instead of the proposed one (see [gsd-atlas profile confirm](#gsd-atlas-profile-confirm)). |
+
+### Rules
+
+| Option | Value | Commands | Meaning |
+| --- | --- | --- | --- |
+| `--reason` | text | `rules allow`, `rules lower` | Why the exception or the lowered rule is needed. Without it the command asks. |
+| `--in` | folder or file | `rules allow` | The exception holds only there. Written from the repository's root, with forward slashes and without `..`. Default: the whole repository. |
+| `--until` | `YYYY-MM-DD` | `rules allow` | The last day the exception holds. A day that has passed is refused. Default: no last day. |
 
 ### Module roots
 
@@ -555,6 +563,100 @@ gsd-atlas profile confirm [--set <field>=<value> ...] [--repo <dir>] [--cwd <dir
 - On success stdout holds the envelope `gsd-atlas.profile-confirm/1`, whose `data` holds `path`, and stderr names the written path.
 - Exit codes: 0 written; 1 usage error, no terminal or an empty id; 2 `not_a_repo`, `bad_request` (a value or an id that is not accepted, an existing file that cannot be read, or a write that failed) or `not_permitted` (the files changed after the preview); 3 `busy`.
 
+### gsd-atlas rules
+
+```
+gsd-atlas rules [--json] [--repo <dir>] [--cwd <dir>]
+```
+
+- Lists the rules that apply to the repository: the built-in ones, those of its own `okf/` folder and those of the shared folder that `rules.sharedDir` of the user configuration names. It writes no file of the repository and needs no terminal.
+- Options: `--repo`, `--cwd`, `--json`.
+- For each rule: its id and title, whether it blocks or only advises (and the lowered rule that makes it advise), its status and scope, the approved way, who approved it and when, and where it comes from. `approved by: nobody since it changed` marks a rule file that was edited after its approval.
+- After the rules, each part that has entries: exceptions, lowered rules, drafts waiting for `rules approve`, files changed since their approval, exceptions whose last day has passed, exceptions to look at because the fact behind them changed, files that could not be read (each with its problem) and sources that failed (each with its reason).
+- Text from rule files is printed quoted. Control characters, and characters that a terminal does not show or that change the order text is read in, are escaped as in JSON.
+- With `--json`, stdout holds the envelope `gsd-atlas.rules/1`, whose `data` holds `rules`, `exceptions`, `lowerings`, `bundle` and `failures`.
+- Exit codes: 0 listed, including when a file or a source could not be read; 1 usage error; 2 `not_a_repo`; 3 `busy`.
+
+### gsd-atlas rules allow
+
+```
+gsd-atlas rules allow <rule> <api> [--reason <text>] [--in <folder or file>] [--until <YYYY-MM-DD>] [--repo <dir>] [--cwd <dir>]
+```
+
+- Writes an exception that lets one API pass one rule, as a file under `okf/atlas/exceptions/`. `<rule>` and `<api>` are written as a finding writes them, for example `atlas/experimental-api` and `'node:<module>#<name>'`. Quote `<api>`: `#` can start a comment in a shell. A module of Node given without `node:` gets it.
+- Atlas's message for a change it has blocked again and again ends with the whole command.
+- Options: `--repo`, `--cwd`, `--reason`, `--in`, `--until`.
+- A shared rule takes no exception from a repository.
+- When the catalog holds the fact behind the use, the file records its hash, and `rules` lists the exception for a second look once that fact changes.
+
+#### How `rules allow`, `rules lower` and `rules approve` write
+
+- Each needs a terminal on standard input, standard output and standard error. Without one it sends no request, writes nothing, prints `gsd-atlas: error rules_needs_terminal: this needs a person to run it at a terminal (standard input, output and error)` on stderr and exits 1. Only a person changes a rule: there is no MCP tool for it, and the Host refuses a change that does not come from this command line.
+- Sequence: the reason, when `--reason` is absent (`rules allow` and `rules lower`); a preview request, which writes nothing; on stderr the path and the whole text of the file, whether it takes the place of a file and which draft is removed; one question for your reviewer id; then a second request that carries the id and the hash of the preview. The Host writes only when the files still give that preview.
+- Who approved the file and when are added at the moment it is written, so the preview does not show them.
+- You type the id: 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `@` and `-`. It is never read from git configuration or the machine. An empty reason or an empty id cancels: nothing is written and the command exits 1.
+- The terminal check is made by this command. It keeps out the ordinary shell of an agent and does not prove that a person typed, so review the changed files in a pull request.
+- On success stdout holds the envelope `gsd-atlas.rules-applied/1`, whose `data` holds `path`, and stderr names the file. When the file already said the same, `data.already` is true and it is not written again. When the file was written and its draft could not be removed, `data.draftLeft` is true and stderr asks you to delete the draft.
+- Exit codes: 0 written; 1 usage error, `invalid_args`, no terminal, or an empty reason or id; 2 `not_a_repo`, `bad_request` or `not_permitted`; 3 `busy`.
+
+A refusal writes nothing. Stderr carries one sentence for it, and `diagnostics[0].subject` of the envelope names the reason:
+
+| Reason | Code | When |
+| --- | --- | --- |
+| `not_a_person` | `not_permitted` | The request did not come from the command line. |
+| `no_preview` | `not_permitted` | No preview was shown before the write. |
+| `stale_preview` | `not_permitted` | The files or the facts changed after the preview. |
+| `business_rule` | `not_permitted` | The exception is for a shared rule. |
+| `invalid_human_id` | `bad_request` | The reviewer id is not of the accepted characters or length. |
+| `missing_reason` | `bad_request` | An exception or a lowered rule has no reason. |
+| `unknown_rule` | `bad_request` | No rule that applies has that id. |
+| `invalid_api` | `bad_request` | `<api>` is not the name of an API. |
+| `invalid_folder` | `bad_request` | `--in` leads out of the repository or is not written as a path from its root. |
+| `invalid_date` | `bad_request` | `--until`, or the last day of the file, is not a date or has passed. |
+| `not_a_builtin_rule` | `bad_request` | `rules lower` was given a shared rule or one of the repository. |
+| `not_a_draft` | `bad_request` | The path is no draft and no rule file under `okf/`. |
+| `nothing_pending` | `bad_request` | Nothing in the file waits for an approval. |
+| `unreadable` | `bad_request` | A file the change reads or would write is missing or does not read as a rule file. |
+| `use_profile_confirm` | `bad_request` | The path is the environment profile: use [`profile confirm`](#gsd-atlas-profile-confirm). |
+| `write_refused` | `bad_request` | The path leads out of the repository or cannot be used. |
+| `write_failed` | `bad_request` | The file could not be written. |
+
+### gsd-atlas rules lower
+
+```
+gsd-atlas rules lower <rule> [--reason <text>] [--repo <dir>] [--cwd <dir>]
+```
+
+- Makes one built-in rule advise instead of block in this repository, as a file under `okf/atlas/lowered/`. A rule of the repository or of the shared folder cannot be lowered.
+- Options: `--repo`, `--cwd`, `--reason`.
+- The terminal, the sequence, the result, the exit codes and the refusals are those of [`rules allow`](#how-rules-allow-rules-lower-and-rules-approve-write).
+
+### gsd-atlas rules approve
+
+```
+gsd-atlas rules approve <path> [--repo <dir>] [--cwd <dir>]
+```
+
+- Approves a proposal under `okf/atlas/drafts/`, or a rule file under `okf/` that was written or edited by hand and waits for an approval. A draft changes nothing until it is approved.
+- `<path>` is written from the repository's root, as `rules` lists it.
+- A draft is written to the same place under `okf/atlas/` without `drafts/`, and the draft is removed. Any other file is approved where it stands.
+- Options: `--repo`, `--cwd`.
+- The terminal, the sequence, the result, the exit codes and the refusals are those of [`rules allow`](#how-rules-allow-rules-lower-and-rules-approve-write).
+
+### gsd-atlas rules refresh
+
+```
+gsd-atlas rules refresh [--json] [--repo <dir>] [--cwd <dir>]
+```
+
+- Reads Node's API data from nodejs.org again for the Node lines the repository declares, and waits until that is done. It approves nothing, so it asks for no id.
+- It needs a terminal on standard input and standard error. Without one it sends no request, prints `gsd-atlas: error rules_needs_terminal: …` on stderr and exits 1.
+- To turn the download off, add `nodejs-api-data` to `providers.disabled` in [the user configuration](#environment-and-user-configuration). The command then says so, names the setting and exits 0.
+- Options: `--repo`, `--cwd`, `--json`.
+- The report on stdout counts the sources that were built, kept and failed, then has one line for each failed source with its name and reason. One failure hides no other.
+- With `--json`, stdout holds the envelope `gsd-atlas.rules-refresh/1`, whose `data` holds `built`, `kept`, `failed` (each entry `source` and `reason`) and, when the download is turned off, `off`.
+- Exit codes: 0 no source failed; 1 usage error or no terminal; 2 a source failed, or `not_a_repo`; 3 `busy`.
+
 ### gsd-atlas lang list
 
 ```
@@ -634,8 +736,10 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `no_recent_answer` | error | `rate` found no recorded answer to rate. | 2 |
 | `allow_needs_terminal` | error | `allow` was run without a terminal. | 2 |
 | `profile_needs_terminal` | error | `profile confirm` was run without a terminal. | 1 |
-| `bad_request` | error | `profile` or `profile confirm` could not accept a value, an id or the existing profile file, or could not write. | 2 |
-| `not_permitted` | error | `profile confirm` was refused, for example because the files changed after the preview. | 2 |
+| `bad_request` | error | `profile` or `profile confirm` could not accept a value, an id or the existing profile file, or could not write; a `rules` change could not accept a value or a file, or could not write. | 2 |
+| `rules_needs_terminal` | error | `rules allow`, `rules lower`, `rules approve` or `rules refresh` was run without a terminal. | 1 |
+| `rules_reply_unreadable` | error | A `rules` command could not read the Host's answer. | 2 |
+| `not_permitted` | error | `profile confirm` or a `rules` change was refused, for example because the files changed after the preview. | 2 |
 | `diagnostics_needs_terminal` | error | `diagnostics enable` or `diagnostics types` was run without a terminal. | 2 |
 | `bug_needs_text` | error | `bug` without a terminal was given none of `--what`, `--expected` and `--steps`. | 2 |
 | `raw_not_confirmed` | error | `bug --mode raw` without a terminal and without `--confirm-raw`. | 2 |
@@ -650,7 +754,7 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `atlasignore_unusable` | warning | A `.atlasignore` was not used: it is over 64 KiB in total, is not valid text, or is not a regular file. | 0 |
 | `user_config_ignored` | warning | The user configuration file, or `GSD_ATLAS_STORE_DIR`, was ignored. | 0 |
 
-When the connection to the resident host breaks while a request is under way, a question, `tell`, `status`, `health`, `history` and reading a profile are sent once more. `build`, `maintain`, `rate`, `profile confirm`, `diagnostics` and `bug` are not, because they change something: the text of `host_unreachable` then says that it is not known whether the command was carried out. A host that falls silent is sent nothing again, and no second host is started beside it.
+When the connection to the resident host breaks while a request is under way, a question, `tell`, `status`, `health`, `history` and reading a profile are sent once more. `build`, `maintain`, `rate`, `profile confirm`, `diagnostics`, `bug`, `rules allow`, `rules lower`, `rules approve` and `rules refresh` are not, because they change something, and `rules` is not sent again either: the text of `host_unreachable` then says that it is not known whether the command was carried out. A host that falls silent is sent nothing again, and no second host is started beside it.
 
 ## Degraded codes
 
@@ -701,7 +805,7 @@ The configuration file is `<user-dir>/config.json`, read only from there and nev
 | `gc.graceMs` | whole number, 0 or more | How long a retired file version is kept when git does not have its blob. Default 24 hours. |
 | `permissions.allow` | array of `{ repo, executable, argsPrefix?, sha256? }` | Commands the command runner may start beyond its built-in read-only git rule. `repo` is an absolute path. `sha256` binds the entry to one exact command (executable, arguments and working directory); `gsd-atlas allow` writes entries of the form `{ repo, executable, sha256 }`. |
 | `host.hookPort` | whole number from 1024 to 65535 | The port the resident host serves agent hooks on, read when it starts. `gsd-atlas init` writes it; without it the host listens on 46375. |
-| `providers.disabled` | array of strings | Ids of built-in providers to turn off. `typescript` turns off the compiler (precise) tier. An id nobody knows is accepted and has no effect. |
+| `providers.disabled` | array of strings | Ids of built-in providers to turn off. `typescript` turns off the compiler (precise) tier; `nodejs-api-data` turns off the download of Node's API data from nodejs.org. An id nobody knows is accepted and has no effect. |
 
 A file that is larger than the cap, cannot be read, is not valid JSON or has a wrong key or value is ignored whole. Stderr then carries `gsd-atlas: warning user_config_ignored: The user configuration file was ignored: <reason>. Defaults are in effect.`
 
