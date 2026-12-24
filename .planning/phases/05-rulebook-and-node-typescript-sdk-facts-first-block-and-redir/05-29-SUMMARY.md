@@ -157,8 +157,11 @@ Each task has a `test(05-29)` commit before its `feat(05-29)` commit. `check tdd
 
 Recorded here rather than in a shared `deferred-items.md`, which parallel worktrees would each create.
 
-1. **A shell edit of the profile ends enforcement.** A command that changes a value in `okf/atlas/environment-profile.md` leaves the profile `unconfirmed`, so Atlas only advises, for this rule and every other. Seen with a temporary probe test (not committed). The hook denies an `Edit` or `Write` of the confirmed profile; after a command the break is advice only, because the profile has no committed version that stays in force. Closing this changes how the profile status is read and needs a decision.
-2. **The block text offers an exception.** `src/hook-adapters/block-text.ts` ends every block with "To ask for an exception, write a draft ...", and this rule takes none. That folder belongs to plan 05-30.
+1. **A shell edit of the profile ends enforcement.** Closed after the wave (`2f55286` test, `e25f8e7` fix). The Open GSD team decided that the last committed, confirmed profile stays in force until a person confirms a change, as with rules; status output says that a change waits. A check against a base reads the base commit. Remaining limits:
+   - A profile that was confirmed and never committed, then changed, leaves Atlas advising only.
+   - A profile that is changed or deleted and committed in one go ends enforcement for later edits; only the check against a base catches it.
+   - The confirmation hash is not a signature. A command that writes new values together with a matching hash and verification still reads as confirmed in the worktree.
+2. **The block text offers an exception.** Closed after the wave (`2f55286` test, `1ccfe97` fix). A block offers no exception for `atlas/protected-files` or for a rule of a shared bundle.
 3. **A command that changes and commits a protected file in one go** is not caught by the diff check, as for code rules. The check of a diff is behind it.
 4. **The shared folder after a command** is not checked by place: outside the worktree git sees nothing. A rule file inside the worktree is still caught by its type.
 5. **The mark for a person's write lives in the host process.** A command run in the CLI's own process (no resident host) or a host restart during a command would report the file as the command's change.
@@ -169,7 +172,7 @@ None.
 
 ## Threat Flags
 
-None beyond the plan's threat model (T-05-64, T-05-65). Item 1 above is a remaining gap of T-05-64.
+None beyond the plan's threat model (T-05-64, T-05-65). Item 1 above was a gap of T-05-64; what remains of it is listed there.
 
 ## Next Phase Readiness
 

@@ -27,7 +27,7 @@ import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
 import { ERROR_SCHEMA, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
 import type { GuideStatus, GuidedRefusal } from '../query/index.ts';
-import { readProfileStatus, resolveLinterWorkerPath } from '../rulebook/index.ts';
+import { resolveLinterWorkerPath } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
@@ -49,7 +49,8 @@ import { createIdleRegistry } from './idle-registry.ts';
 import { LANG_KINDS, handleLang } from './lang.ts';
 import { checkRequest } from './check.ts';
 import type { CheckRequestDeps } from './check.ts';
-import { handleProfile, isProfileKind, projectFs } from './profile.ts';
+import { createProfileReader } from './profile-reading.ts';
+import { handleProfile, isProfileKind } from './profile.ts';
 import type { ProfileKind } from './profile.ts';
 import { classFor, firstProblem, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
 import type { RepoArgs, RepoKind, Resolved, Selection } from './route.ts';
@@ -108,6 +109,8 @@ export function createHost(options: HostOptions): Host {
   const hostCwd = options.cwd ?? options.roots.repoRoot;
   const cacheRoot = options.cacheRoot ?? path.join(options.userDir ?? options.roots.userDir, 'cache');
   let closed = false;
+  // One reader for every answer about the profile, so that they agree and share what was read from HEAD.
+  const profiles = createProfileReader();
 
   // WR-10: a tenant, and a history module host, idle for the approved `host.idleEvictMs` is closed and forgotten.
   // `closing` holds a tenant that is being closed, so a request for the same store waits for its lease to go.
@@ -403,6 +406,7 @@ export function createHost(options: HostOptions): Host {
       hookPort: options.hookPort?.() ?? 'off',
       hookRefusals: options.hookRefusals?.() ?? { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
       outages: guide.outageCounts(),
+      readProfile: profiles.read,
     });
   }
 
@@ -760,10 +764,10 @@ export function createHost(options: HostOptions): Host {
     facts.wantTypes(repo, reading);
   }
 
-  /** The profile of `repo` as it stands. Null: it can not be read. */
-  const readingOf = async (repo: Resolved): Promise<ProfileReading | null> => {
+  /** The profile of `repo` as it stands, or with `committed` in place of HEAD. Null: it can not be read. */
+  const readingOf = async (repo: Resolved, committed?: string): Promise<ProfileReading | null> => {
     try {
-      return await readProfileStatus({ fs: projectFs(repo), root: '' });
+      return await profiles.read(repo, committed);
     } catch {
       return null;
     }
@@ -828,6 +832,7 @@ export function createHost(options: HostOptions): Host {
     resolveRepo: (directory) => resolveRepository({ repo: directory }, hostCwd, makeTree),
     freshness,
     outageLog: options.outageLog,
+    readProfile: profiles.read,
     onReading: wantFacts,
   });
 
@@ -837,6 +842,7 @@ export function createHost(options: HostOptions): Host {
       clock,
       version: options.version ?? '0.0.0',
       resolveRepo: (selection: Selection) => resolveRepository(selection, hostCwd, makeTree),
+      readProfile: profiles.read,
       onConfirmed: (repo: Resolved): void => {
         void readingOf(repo).then((reading) => {
           if (reading !== null) wantFacts(reading, repo);

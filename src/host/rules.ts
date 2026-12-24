@@ -45,6 +45,8 @@ import {
 import type { ActiveRule, ApiUse, ApplyRefusal, ApplyRefusalReason, ApplyRequest, Bundle, BundleProblem, BundleReader, PreviewInput, RuleSet } from '../rulebook/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import type { FactsKeeper } from './facts.ts';
+import { atHead, stampOf } from './head.ts';
+import type { AtHead } from './head.ts';
 import { notePersonWrite } from './person-writes.ts';
 import { projectFs } from './profile.ts';
 import { firstProblem, short } from './route.ts';
@@ -129,13 +131,7 @@ interface Folder {
 }
 
 /** The bundle of one commit, and what tells that HEAD still names it. */
-interface Committed {
-  readonly stamp: string | undefined;
-  readonly head: string | null;
-  readonly bundle: Bundle;
-  /** Git could not be asked: the bundle is the last one read, when there was one. */
-  readonly failed: boolean;
-}
+type Committed = AtHead<Bundle>;
 
 interface Kept {
   folder?: Folder;
@@ -169,16 +165,6 @@ const isAbsent = (error: unknown): boolean => {
   const code = (error as NodeJS.ErrnoException).code;
   return code === 'ENOENT' || code === 'ENOTDIR';
 };
-
-/** What changes when a file is written, replaced or removed. */
-function stampOf(file: string): string {
-  try {
-    const stat = fs.lstatSync(file, { bigint: true });
-    return `${String(stat.size)}:${String(stat.mtimeNs)}:${String(stat.ctimeNs)}:${String(stat.mode)}`;
-  } catch {
-    return 'gone';
-  }
-}
 
 /**
  * The bundle of a folder on disk, read again only when a concept file of it was added, changed or removed. `prefix` is
@@ -217,45 +203,6 @@ async function repositoryFolder(worktree: string, kept: Folder | undefined, read
   return readFolder(dir, { prefix: `${ROOT}/`, adapter: 'repository', root: ROOT }, kept, readerFor);
 }
 
-const textOf = (file: string): string => {
-  try {
-    return fs.readFileSync(file, 'utf8').trim();
-  } catch {
-    return '';
-  }
-};
-
-const NO_GIT = 'no git';
-
-/**
- * What HEAD of the worktree names, as far as git's own files say it, so that git is asked again only when it moved.
- * `undefined` when they do not say, and git has to be asked each time.
- */
-function headStamp(repo: Resolved): string | undefined {
-  const dotGit = path.join(repo.worktree, '.git');
-  try {
-    let gitDir = dotGit;
-    if (!fs.lstatSync(dotGit).isDirectory()) {
-      const named = /^gitdir: (.+)$/m.exec(fs.readFileSync(dotGit, 'utf8'))?.[1];
-      if (named === undefined) return undefined;
-      gitDir = path.resolve(repo.worktree, named.trim());
-    }
-    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
-    const ref = head.startsWith('ref: ') ? head.slice('ref: '.length) : undefined;
-    if (ref !== undefined && (!ref.startsWith('refs/') || ref.includes('..'))) return undefined;
-    const common = repo.identity.commonDir;
-    return JSON.stringify([
-      head,
-      ref === undefined ? '' : textOf(path.join(common, ...ref.split('/'))),
-      stampOf(path.join(common, 'packed-refs')),
-      stampOf(path.join(common, 'reftable', 'tables.list')),
-      stampOf(path.join(gitDir, 'reftable', 'tables.list')),
-    ]);
-  } catch {
-    return fs.existsSync(dotGit) ? undefined : NO_GIT;
-  }
-}
-
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 /** The bundle a commit holds, within the limits of the folder reader. Links and submodules are no files of a tree. */
@@ -271,26 +218,12 @@ async function commitBundle(tree: SourceTree, commit: string): Promise<Bundle> {
   return loadBundle({ reader: createTextsReader(texts), adapter: 'repository', root: ROOT });
 }
 
-async function committedOf(repo: Resolved, kept: Committed | undefined): Promise<Committed> {
-  // Taken before git is asked, so that a commit made meanwhile is seen next time.
-  const stamp = headStamp(repo);
-  if (stamp === NO_GIT) return { stamp, head: null, bundle: EMPTY, failed: false };
-  if (stamp !== undefined && kept?.stamp === stamp && !kept.failed) return kept;
-  try {
-    const head = (await repo.tree.worktrees()).find((entry) => entry.path === repo.worktree)?.head ?? null;
-    if (kept !== undefined && !kept.failed && kept.head === head) return { ...kept, stamp };
-    return { stamp, head, bundle: head === null ? EMPTY : await commitBundle(repo.tree, head), failed: false };
-  } catch {
-    return { stamp: undefined, head: kept?.head ?? null, bundle: kept?.bundle ?? EMPTY, failed: true };
-  }
-}
-
 /** The bundle of a commit a check compares with, read anew: HEAD's cache is left as it is. */
 async function committedAt(tree: SourceTree, commit: string): Promise<Committed> {
   try {
-    return { stamp: undefined, head: commit, bundle: await commitBundle(tree, commit), failed: false };
+    return { stamp: undefined, head: commit, value: await commitBundle(tree, commit), failed: false };
   } catch {
-    return { stamp: undefined, head: commit, bundle: EMPTY, failed: true };
+    return { stamp: undefined, head: commit, value: EMPTY, failed: true };
   }
 }
 
@@ -433,7 +366,7 @@ export function createRuleSets(options: RuleSetsOptions): RuleSets {
     const entry = keptFor(key);
     const [current, committed] = await inTurn(key, async () => {
       const folder = await repositoryFolder(repo.worktree, entry.folder, readerFor);
-      const commit = at === undefined ? await committedOf(repo, entry.committed) : await committedAt(repo.tree, at);
+      const commit = at === undefined ? await atHead(repo, entry.committed, EMPTY, commitBundle) : await committedAt(repo.tree, at);
       entry.folder = folder;
       entry.committed = commit;
       return [folder, commit] as const;
@@ -444,7 +377,7 @@ export function createRuleSets(options: RuleSetsOptions): RuleSets {
     entry.seen = seen;
 
     const own = current.bundle;
-    const before = committed.bundle;
+    const before = committed.value;
     const theirs = outside?.bundle ?? EMPTY;
     const rules = versions(own.rules, before.rules);
     const exceptions = versions(own.exceptions, before.exceptions);

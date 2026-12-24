@@ -17,11 +17,12 @@ import { dropOutages, keepLastTold, lastToldOutage, outagesWithout, pendingOutag
 import type { HostStart, Outage, OutageLog, OutageReason } from '../host-transport/index.ts';
 import { buildRequest, cleanField, errorEnvelope, weakestTier } from '../query/index.ts';
 import type { GuideStatus } from '../query/index.ts';
-import { readProfileStatus } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
 import { createDiffCheck } from './diff-check.ts';
 import type { DiffCheck, LeftFile } from './diff-check.ts';
-import { projectFs } from './profile.ts';
+import type { HeadOf } from './head.ts';
+import { createProfileReader } from './profile-reading.ts';
+import type { ProfileReader } from './profile-reading.ts';
 import type { Resolved } from './route.ts';
 import type { HostRulebook } from './rulebook.ts';
 import type { HookPortState, HookRefusals, RequestContext } from './types.ts';
@@ -63,6 +64,8 @@ export interface ComposeGuideOptions {
    * before and after, and Stop, as well.
    */
   readonly rulebook?: (Pick<HostRulebook, 'judgeEvent'> & Partial<Pick<HostRulebook, 'findingsOf'>>) | undefined;
+  /** The host's reader of the profile. Absent: the Guide makes its own. */
+  readonly readProfile?: ProfileReader['read'] | undefined;
   /** Called with the profile read for each event, before the event is decided. It must not wait for anything. */
   onReading?(reading: ProfileReading, repo: Resolved): void;
 }
@@ -113,15 +116,17 @@ export interface StatusGuideFacts {
   readonly hookPort: HookPortState;
   readonly hookRefusals: HookRefusals;
   readonly outages: OutageCounts;
+  /** The host's own reader, so that `status` says what every other answer says. */
+  readonly readProfile?: ProfileReader['read'] | undefined;
 }
 
 /** What `status` shows of the resident host for one worktree: its profile, this process, the one before it and the outages. */
 export async function statusGuide(
-  repo: Pick<Resolved, 'tree' | 'worktree'>,
-  { start: { record, previous }, transport, hookPort, hookRefusals, outages }: StatusGuideFacts,
+  repo: HeadOf,
+  { start: { record, previous }, transport, hookPort, hookRefusals, outages, readProfile = createProfileReader().read }: StatusGuideFacts,
 ): Promise<GuideStatus> {
   return {
-    ...(await profilePart(repo)),
+    ...(await profilePart(readProfile, repo)),
     hook_port: hookPort,
     hook_refusals: hookRefusals,
     host: {
@@ -161,10 +166,10 @@ const unknownWorktree = (): Envelope => errorEnvelope('unknown_worktree', 'The w
 
 const noLedger = (): Envelope => errorEnvelope('ledger_unavailable', 'This host could not open its session ledger.');
 
-/** The repository's profile concept as it was read. Undefined: it can not be read, so it was not confirmed. */
-async function readingOf(repo: Resolved): Promise<ProfileReading | undefined> {
+/** The repository's profile as it was read. Undefined: it can not be read, so it was not confirmed. */
+async function readingOf(read: ProfileReader['read'], repo: Resolved): Promise<ProfileReading | undefined> {
   try {
-    return await readProfileStatus({ fs: projectFs(repo), root: '' });
+    return await read(repo);
   } catch {
     return undefined;
   }
@@ -179,14 +184,16 @@ const cleanValue = (value: string | readonly string[] | null): string | readonly
   value === null ? null : typeof value === 'string' ? cleanField(value) : value.map(cleanField);
 
 /** The profile as `status` shows it: where it stands and, when an input changed, which fields differ. */
-async function profilePart(repo: Pick<Resolved, 'tree' | 'worktree'>): Promise<Pick<GuideStatus, 'profile' | 'advising_only' | 'difference'>> {
+async function profilePart(read: ProfileReader['read'], repo: HeadOf): Promise<Pick<GuideStatus, 'profile' | 'advising_only' | 'difference' | 'pending'>> {
   try {
-    const reading = await readProfileStatus({ fs: projectFs(repo), root: '' });
+    const reading = await read(repo);
     const difference =
       reading.status === 'changed'
         ? reading.difference.map(({ field, confirmed, proposed }) => ({ field, confirmed: cleanValue(confirmed), proposed: cleanValue(proposed) }))
         : [];
-    return { profile: reading.status, advising_only: reading.advising_only, difference };
+    // One of Atlas's own reason codes, never repository text.
+    const pending = reading.status === 'unconfirmed' || reading.pending === undefined ? {} : { pending: reading.pending };
+    return { profile: reading.status, advising_only: reading.advising_only, difference, ...pending };
   } catch {
     return { profile: UNCONFIRMED.status, advising_only: UNCONFIRMED.advising_only, difference: [] };
   }
@@ -340,7 +347,7 @@ function keptResolver(resolveRepo: ComposeGuideOptions['resolveRepo']): ComposeG
 }
 
 export function composeGuide(options: ComposeGuideOptions): HostGuide {
-  const { stateDir, clock, outageLog: log } = options;
+  const { stateDir, clock, outageLog: log, readProfile = createProfileReader().read } = options;
   let opening: Promise<Ledger> | undefined;
   let closed = false;
   // The last outage a host before this one told a session about is still the last one told; `count` is this Host's own.
@@ -489,7 +496,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const repo = await resolve(parsed.data.session.worktree);
       if (repo === null) return unknownWorktree();
       const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...ledger, get: () => undefined } : ledger;
-      const reading = await readingOf(repo);
+      const reading = await readingOf(readProfile, repo);
       if (reading !== undefined) options.onReading?.(reading, repo);
       const event = parsed.data;
       const diffCheck = reading === undefined ? undefined : diffCheckFor(reading);
@@ -535,7 +542,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       if (repo === null) return unknownWorktree();
       const query: Query = (asked) => options.query(asked, context);
       const backends: Record<BuiltIntent, AskBackend> = { how: codeBackend('code_context', query), impact: codeBackend('code_impact', query) };
-      return guideFor(ledger, repo, await readingOf(repo), { backends }).ask({ ...parsed.data, worktree: repo.worktree });
+      return guideFor(ledger, repo, await readingOf(readProfile, repo), { backends }).ask({ ...parsed.data, worktree: repo.worktree });
     },
 
     // The log is read each time, so what waits in it is what no session has been told of at this moment.

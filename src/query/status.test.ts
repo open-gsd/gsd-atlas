@@ -387,6 +387,12 @@ describe('status: the resident host part', () => {
     assert.equal(guideLines({ ...guide, profile: 'confirmed', difference: [] })[0], 'profile confirmed');
   });
 
+  it('says that a change to the profile waits for a person', () => {
+    const waiting: GuideStatus = { ...GUIDE, profile: 'confirmed', advising_only: false, pending: 'no_concept' };
+    assert.equal(guideLines(waiting)[0], 'profile confirmed; a change to it waits for a person (no_concept), and the committed one applies');
+    assert.match(guideLines({ ...waiting, profile: 'changed' })[0] ?? '', /^profile changed .*; a change to it waits for a person \(no_concept\)/);
+  });
+
   it('shows a declared range that is the only difference, with both values', async (t) => {
     const h = await world(t);
     const difference = [{ field: 'typescript_declared', confirmed: '^6.0.3', proposed: '^7.0.0' }];

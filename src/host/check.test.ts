@@ -17,7 +17,7 @@ import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import { verdictSchema } from '../guide/index.ts';
-import { confirmProfile, createRepositoryWriter, previewConfirm, readProfileStatus, resolveLinterWorkerPath } from '../rulebook/index.ts';
+import { confirmProfile, createRepositoryWriter, previewConfirm, resolveLinterWorkerPath } from '../rulebook/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
@@ -29,6 +29,7 @@ import { createFactsKeeper } from './facts.ts';
 import { createHost } from './host.ts';
 import type { HostOptions, HostOrigin } from './types.ts';
 import { LINTER_PROVIDER } from './linter.ts';
+import { createProfileReader } from './profile-reading.ts';
 import { projectFs } from './profile.ts';
 import { resolveRepository } from './route.ts';
 import type { Resolved } from './route.ts';
@@ -176,7 +177,7 @@ async function world(t: TestContext, committed: Readonly<Record<string, string>>
     rulebook,
     ruleSets,
     facts,
-    readingOf: (at) => readProfileStatus({ fs: projectFs(at), root: '' }),
+    readingOf: createProfileReader().read,
     makeTree,
     runner: () => linter,
     disabled: options.disabled ?? [],
@@ -566,6 +567,28 @@ test('what is not read is named and never clean', async (t) => {
   }
 });
 
+const PROFILE = 'okf/atlas/environment-profile.md';
+
+test('a check against a base judges under the profile of the base when the branch unconfirms or removes it', async (t) => {
+  for (const change of ['edit', 'delete'] as const) {
+    const made = await confirmed(t);
+    const base = (await made.repo.git(['rev-parse', 'HEAD'])).trim();
+    if (change === 'delete') made.repo.remove(PROFILE);
+    else made.repo.write(PROFILE, fs.readFileSync(path.join(made.repo.dir, PROFILE), 'utf8').replace('node: 24.0.0', 'node: 99.0.0'));
+    made.repo.write('src/a.js', BROKEN);
+    await made.repo.commitAll(`${change} the profile and break a rule`);
+
+    const found = await made.check({ mode: { base } });
+    assert.equal(found.enforcing, true, change);
+    assert.ok(breaksOf(found).some(([file, id]) => file === 'src/a.js' && id === 'atlas/experimental-api'), JSON.stringify(found.verdict));
+    assert.equal(found.verdict.kind, 'redirect', change);
+
+    // Only HEAD counts for a check of the working tree: what is committed there is what a person let stand.
+    made.repo.write('src/b.js', alsoBroken('b'));
+    assert.equal((await made.check()).enforcing, false, change);
+  }
+});
+
 test('a tracked file under an excluded folder is judged in the working tree too', async (t) => {
   const made = await confirmed(t, { 'out/kept.js': PLAIN });
   assert.equal((await made.check()).compared.files, 0);
@@ -832,6 +855,36 @@ test('facts that cannot be built leave the Node rules unchecked and are not aske
   assert.ok(asked > 0);
   assert.deepEqual(await made.checked(), first);
   assert.equal(requests, asked);
+});
+
+test('a judged edit under the committed profile starts no git while HEAD has not moved', async (t) => {
+  const runner = createRecordingRunner({ delegate: createRealRunner() });
+  const made = await served(t, { 'okf/atlas/rules/logger.md': NO_LOGGER, 'src/a.js': PLAIN }, { runner, fetch: () => Promise.reject(new TypeError('fetch failed')) });
+  await made.confirm();
+  made.repo.remove(PROFILE);
+  const edit = async (id: string): Promise<string> => {
+    const reply = await made.send(
+      'tell',
+      {
+        id,
+        kind: 'before_action',
+        action: 'write',
+        changes: [{ path: 'src/a.js', operation: 'write', content: LOGS }],
+        session: { surface: 'claude-code', session_id: 'one', caller: 'agent', worktree: made.repo.dir },
+      },
+      'hook',
+    );
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    return (reply.data as { readonly kind: string }).kind;
+  };
+  // What of a run of git reads HEAD or a commit, so that resolving the request's repository is not counted.
+  const reads = () => runner.starts.filter(({ args }) => args.includes('cat-file') || args.includes('worktree') || args.includes('ls-tree'));
+  runner.reset();
+  assert.equal(await edit('edit-1'), 'redirect');
+  assert.ok(reads().length > 0);
+  runner.reset();
+  assert.notEqual(await edit('edit-2'), 'proceed');
+  assert.deepEqual(reads(), []);
 });
 
 test('a check counts no attempt and writes nothing into the repository', async (t) => {
