@@ -257,7 +257,8 @@ describe('init and the build hint with the real binaries (plan 02-44, IN-04)', (
     await withFixture('ts-three-files', async (fixture) => {
       const storeDir = path.join(fixture.tmp.path, 'elsewhere');
       fs.mkdirSync(path.join(fixture.env['HOME'] as string, '.codex'), { recursive: true });
-      const env = { GSD_ATLAS_STORE_DIR: storeDir };
+      // An empty CODEX_HOME counts as unset: one of the machine's own would get the Codex hooks written to it.
+      const env = { GSD_ATLAS_STORE_DIR: storeDir, CODEX_HOME: '' };
       const hintLines = (stderr: string): string[] => stderr.split('\n').filter((line) => line.includes('gsd-atlas build'));
 
       const before = await fixture.cli(['init', '--agent', 'codex'], { cwd: fixture.dir, env });

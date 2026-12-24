@@ -82,7 +82,8 @@ const OUR_AUTHORIZATION = new RegExp(`^Bearer (?:[0-9a-f]{64}|\\$${HOOK_TOKEN_EN
 const OUR_COMMAND = new RegExp(`${String.raw`^'(?:[^']|'\\'')*' '((?:[^']|'\\'')*)' hook `}(?:${namesOf('command')})$`);
 const OUR_ENTRIES: ReadonlySet<string> = new Set(['gsd-atlas.js', 'gsd-atlas.ts']);
 
-const shellWord = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+/** `value` as one single-quoted shell word. */
+export const shellWord = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
 function isAtlas(hook: unknown): boolean {
   if (!isPlainObject(hook)) return false;
@@ -129,13 +130,16 @@ function tooShort(timeouts: Readonly<Record<HookEvent, number>>): string | null 
     : `hook_timeout_below_command_bound: the ${short.event} hook timeout of ${String(timeouts[short.event])} seconds is below ${String(smallest)} seconds, one second above the time the command gives the host`;
 }
 
-/** The groups of one event without Atlas's hooks, and where Atlas's group belongs if it had one. */
-function withoutAtlas(groups: readonly unknown[]): { readonly kept: unknown[]; readonly at: number | null } {
+/**
+ * The groups of one event without Atlas's hooks, and where Atlas's group belongs if it had one. `ours` says which hooks
+ * are Atlas's: Claude Code's by default.
+ */
+export function withoutAtlas(groups: readonly unknown[], ours: (hook: unknown) => boolean = isAtlas): { readonly kept: unknown[]; readonly at: number | null } {
   const kept: unknown[] = [];
   let at: number | null = null;
   for (const group of groups) {
     const hooks = isPlainObject(group) && Array.isArray(group['hooks']) ? (group['hooks'] as unknown[]) : null;
-    const others = hooks?.filter((hook) => !isAtlas(hook));
+    const others = hooks?.filter((hook) => !ours(hook));
     if (hooks === null || others === undefined || others.length === hooks.length) {
       kept.push(group);
       continue;
@@ -146,15 +150,18 @@ function withoutAtlas(groups: readonly unknown[]): { readonly kept: unknown[]; r
   return { kept, at };
 }
 
-/** The settings with their `hooks` table, or why the file is refused. */
-function parseSettings(existing: UserFile | null): { readonly root: Record<string, unknown>; readonly hooks: Record<string, unknown> | undefined } | { readonly refused: string } {
+/** The settings with their `hooks` table, or why the file is refused. Each of `events` that the table has must be a list. */
+export function parseSettings(
+  existing: UserFile | null,
+  events: readonly string[] = ATLAS_HOOK_EVENTS.map((spec) => spec.event),
+): { readonly root: Record<string, unknown>; readonly hooks: Record<string, unknown> | undefined } | { readonly refused: string } {
   const parsed = parseJsonObject(existing);
   if ('refused' in parsed) return parsed;
   const hooks = parsed.root['hooks'];
   if (hooks === undefined) return { root: parsed.root, hooks };
   if (!isPlainObject(hooks)) return { refused: '"hooks" exists but is not a JSON object' };
-  const odd = ATLAS_HOOK_EVENTS.find((spec) => hooks[spec.event] !== undefined && !Array.isArray(hooks[spec.event]));
-  return odd === undefined ? { root: parsed.root, hooks } : { refused: `"hooks.${odd.event}" exists but is not a JSON array` };
+  const odd = events.find((event) => hooks[event] !== undefined && !Array.isArray(hooks[event]));
+  return odd === undefined ? { root: parsed.root, hooks } : { refused: `"hooks.${odd}" exists but is not a JSON array` };
 }
 
 /** True when the settings already hold an Atlas hook, and so perhaps the token. */
@@ -166,7 +173,7 @@ export function holdsAtlasHooks(existing: UserFile | null): boolean {
 }
 
 /** The `hooks` table the file had before init, so that removing Atlas leaves the person's empty lists. */
-function originalHooks(original: string | undefined): Record<string, unknown> | undefined {
+export function originalHooks(original: string | undefined): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(original ?? '');
     const hooks = isPlainObject(parsed) ? parsed['hooks'] : undefined;

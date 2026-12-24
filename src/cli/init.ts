@@ -1,16 +1,16 @@
 /**
  * `gsd-atlas init`: register the stdio MCP server at user scope for each detected agent host, install Atlas's skills
- * for the hosts whose user skill folder is known, and its hooks for Claude Code. `--remove` takes out what init put
- * there, and nothing else. A host whose target is `onlyWhenNamed` is changed only when `--agent` names it; a run
+ * for the hosts whose user skill folder is known, and its hooks for Claude Code and Codex. `--remove` takes out what init
+ * put there, and nothing else. A host whose target is `onlyWhenNamed` is changed only when `--agent` names it; a run
  * without `--agent` reads its file, to say how to ask for it or that the entry is still there, and writes nothing.
  *
- * Safety rules (HST-04, trust-boundaries ADR): every path comes from the injected home and user directories,
- * never from the working directory, so no repository configuration is written; a config file that
+ * Safety rules (HST-04, trust-boundaries ADR): every path comes from the injected home and user directories and from
+ * `CODEX_HOME`, never from the working directory, so no repository configuration is written; a config file that
  * does not parse is refused untouched; init edits files only and launches no program. The home
  * directory, working directory, platform, environment and launch command are all injected (the bin
  * supplies them), so tests use a temporary home. Imports node: built-ins and `host-client` only (adapter rule).
  */
-import { chmod, lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { chmod, lstat, readFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -23,6 +23,7 @@ import {
   writeHookPortSetting,
 } from '../host-client/index.ts';
 import type { Diagnostic, HostPaths } from '../host-client/index.ts';
+import { codexHooksFile, hasInlineCodexHooks, holdsCodexHooks, removeCodexHooks, renderCodexHooks } from './init-codex-hooks.ts';
 import { BACKUP_SUFFIX, ConfigChangedError, ConfigInUseError, detectHomeFile, readUserFile, writeUserFile } from './init-files.ts';
 import type { UserFile, WriteOptions } from './init-files.ts';
 import { HOOK_TIMEOUTS_S, HOOK_TOKEN_ENV, holdsAtlasHooks, renderClaudeHooks } from './init-hooks.ts';
@@ -56,7 +57,7 @@ export interface ClaudeInstall {
   readonly tokenDelivery?: TokenDelivery;
 }
 
-/** Everything init needs from the outside world. `env` is carried for the bin and not read by init yet. */
+/** Everything init needs from the outside world. Of `env`, init reads only `CODEX_HOME`. */
 export interface InitEnvironment {
   readonly home: string;
   readonly cwd: string;
@@ -64,7 +65,10 @@ export interface InitEnvironment {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The launch command to register: the node executable and the absolute path of the gsd-atlas-mcp entry. */
   readonly mcp: McpLaunch;
-  /** Read only when Claude Code is to be changed. Absent: init changes nothing of Claude Code but its MCP entry. */
+  /**
+   * Read when Claude Code is to be changed, and for `cliEntry` when the Codex hooks are written. Absent: init changes
+   * nothing of Claude Code but its MCP entry, and writes no Codex hooks.
+   */
   readonly claude?: () => ClaudeInstall;
   /** The package's `skills` folder, for the hosts besides Claude Code. Absent: no skills are copied or removed for them. */
   readonly skillsSource?: string;
@@ -102,7 +106,7 @@ export interface InitHostResult {
   readonly reason?: string;
 }
 
-/** A file of Claude Code, besides the MCP entry's, that init wrote, would write or could not. */
+/** A file of an agent host, besides the MCP entry's, that init wrote, would write or could not. */
 export interface InitFileResult {
   readonly agent: AgentId;
   readonly file: string;
@@ -126,6 +130,8 @@ export interface InitResult {
   /** Human lines for stderr, without line terminators. */
   readonly stderrLines: readonly string[];
 }
+
+const CONFIG_CHANGED = 'config_changed_during_init: the file changed while init was running, so nothing was written; run init again';
 
 const EXIT_OK = 0;
 const EXIT_FAILURE = 2;
@@ -172,7 +178,7 @@ async function writeConfig(
     return null;
   } catch (error) {
     if (error instanceof ConfigChangedError) {
-      return 'config_changed_during_init: the file changed while init was running, so nothing was written; run init again';
+      return CONFIG_CHANGED;
     }
     if (error instanceof ConfigInUseError) {
       return `config_in_use: the config file could not be replaced because another process holds it open, or its folder is not writable (${error.errno}); nothing was changed; close the program that uses it and run init again`;
@@ -323,14 +329,15 @@ async function repoWithoutIndex(env: InitEnvironment): Promise<string | null> {
   return (await detectHomeFile(path.join(common, 'gsd-atlas'))) === 'missing' ? found.dir : null;
 }
 
-interface ClaudeOutcome {
+/** The files of one agent host that init worked on besides its MCP entry, and what to say about them. */
+interface FilesOutcome {
   readonly files: readonly InitFileResult[];
   readonly stderr: readonly string[];
   readonly diagnostics: readonly Diagnostic[];
 }
 
 /** One `refused` line and diagnostic for each file that was refused. */
-function reportRefused(files: readonly InitFileResult[]): Pick<ClaudeOutcome, 'stderr' | 'diagnostics'> {
+function reportRefused(files: readonly InitFileResult[]): Pick<FilesOutcome, 'stderr' | 'diagnostics'> {
   const refused = files.filter((each) => each.action === 'refused');
   return {
     stderr: refused.map((each) => `gsd-atlas: init ${each.agent}: refused ${each.file}: ${each.reason ?? 'refused'}`),
@@ -636,7 +643,7 @@ async function changeClaude(
   options: InitOptions,
   env: InitEnvironment,
   plan: Extract<ClaudePlan, { readonly kind: 'install' | 'remove' }>,
-): Promise<ClaudeOutcome> {
+): Promise<FilesOutcome> {
   const files: InitFileResult[] = [];
   const stderr: string[] = [];
   let portChanged = false;
@@ -655,6 +662,156 @@ async function changeClaude(
   files.push(...(await changeSkills(target, options, env, plan.install.skillsDir)));
   if (portChanged && !options.dryRun && env.platform !== 'win32') {
     await drainAfterPortChange(plan.install, stderr);
+  }
+  const refused = reportRefused(files);
+  return { files, stderr: [...refused.stderr, ...stderr], diagnostics: refused.diagnostics };
+}
+
+type CodexPlan =
+  /** No hook of Codex's is touched. `note` says why, when that is worth saying. */
+  | { readonly kind: 'none'; readonly note?: string }
+  | { readonly kind: 'refused'; readonly refusal: Refusal }
+  /** No resident host can serve the hooks here. */
+  | { readonly kind: 'unsupported'; readonly file: string }
+  | { readonly kind: 'install'; readonly file: string; readonly existing: UserFile | null; readonly text: string; readonly changed: boolean }
+  | { readonly kind: 'remove'; readonly file: string; readonly existing: UserFile };
+
+/** The repository whose `.codex` folder `file` is really in, or null. The person's own `~/.codex` is none. */
+async function repositoryCodexFolder(home: string, file: string): Promise<string | null> {
+  const folder = path.dirname(await realLocation(file));
+  if (path.basename(folder) !== '.codex' || folder === path.join(await realpath(home), '.codex')) return null;
+  return (await findRepository(path.dirname(folder)))?.dir ?? null;
+}
+
+/** Decide what happens to the Codex hooks, before the MCP entry is written: a refused file leaves all of Codex as it was. */
+async function planCodex(options: InitOptions, env: InitEnvironment): Promise<CodexPlan> {
+  const where = codexHooksFile(env);
+  if ('refused' in where) return { kind: 'refused', refusal: new Refusal(where.given, where.refused) };
+  const { file } = where;
+  const folder = path.dirname(file);
+  const remove = options.remove === true;
+  try {
+    if ((await detectHomeFile(folder)) !== 'directory') {
+      // No `~/.codex` only says that Codex is not there. A folder `CODEX_HOME` names is worth a word.
+      if (remove || folder === path.join(env.home, '.codex')) return { kind: 'none' };
+      return { kind: 'none', note: `gsd-atlas: init codex: the hooks were not installed, because ${folder} is not a folder` };
+    }
+    const install = remove ? undefined : env.claude?.();
+    if (!remove && install === undefined) return { kind: 'none' };
+    if (!remove && env.platform === 'win32') return { kind: 'unsupported', file };
+    const existing = await readSettings(file);
+    if (existing instanceof Refusal) return { kind: 'refused', refusal: existing };
+
+    let plan: Extract<CodexPlan, { readonly kind: 'install' | 'remove' }>;
+    let changes: boolean;
+    if (install === undefined) {
+      if (existing === null) return { kind: 'none' };
+      const rendered = removeCodexHooks(existing);
+      if (rendered.kind === 'refused') return { kind: 'refused', refusal: new Refusal(file, rendered.reason) };
+      changes = rendered.changed;
+      plan = { kind: 'remove', file, existing };
+    } else {
+      const rendered = renderCodexHooks(existing, { nodePath: env.mcp.command, cliEntry: install.cliEntry });
+      if (rendered.kind === 'refused') return { kind: 'refused', refusal: new Refusal(file, rendered.reason) };
+      changes = rendered.changed;
+      plan = { kind: 'install', file, existing, text: rendered.text, changed: rendered.changed };
+    }
+    const repository = changes ? await repositoryCodexFolder(env.home, file) : null;
+    if (repository === null) return plan;
+    const reason = `hooks_in_repository: this file is in the .codex folder of the repository at ${repository}, which init never writes; point CODEX_HOME or the link at a folder of your own, then run init again`;
+    return { kind: 'refused', refusal: new Refusal(file, reason) };
+  } catch (error) {
+    return { kind: 'refused', refusal: new Refusal(file, `could not read Codex's files: ${reasonOf(error)}`) };
+  }
+}
+
+/** What a person still has to know once the Codex hooks are in place. */
+async function codexNotes(file: string): Promise<string[]> {
+  const notes = ['gsd-atlas: init codex: open Codex, run /hooks and trust the Atlas entries; they do nothing before that'];
+  const config = path.join(path.dirname(file), 'config.toml');
+  const read = await readSettings(config).catch((error: unknown) => new Refusal(config, reasonOf(error)));
+  if (read instanceof Refusal) {
+    notes.push(`gsd-atlas: init codex: could not check ${config} for hooks of its own: ${read.reason}`);
+  } else if (read !== null && hasInlineCodexHooks(read.text)) {
+    notes.push(`gsd-atlas: init codex: ${config} holds hooks of its own, so Codex applies both those and ${file}`);
+  }
+  return notes;
+}
+
+async function installCodexHooks(
+  options: InitOptions,
+  env: InitEnvironment,
+  plan: Extract<CodexPlan, { readonly kind: 'install' }>,
+  files: InitFileResult[],
+  stderr: string[],
+): Promise<void> {
+  const { file, existing, text, changed } = plan;
+  const change = 'installed the Atlas hooks';
+  if (changed && !options.dryRun) {
+    // A file that already holds Atlas's hooks keeps no new copy: the copy of the person's own file is the one to have.
+    const refusal = await writeConfig(file, text, existing, env, { backup: !holdsCodexHooks(existing) });
+    if (refusal !== null) {
+      files.push(fileResult('codex', file, 'refused', change, refusal));
+      return;
+    }
+  }
+  files.push(fileResult('codex', file, !changed ? 'unchanged' : existing === null ? 'created' : 'updated', change));
+  if (!options.dryRun) stderr.push(...(await codexNotes(file)));
+  else if (changed) stderr.push(`gsd-atlas: init codex: ${file} would hold:`, ...text.replace(/\r?\n$/, '').split(/\r?\n/));
+}
+
+/** Delete a file init created, if it is still what init read. Returns why it was not deleted, or null. */
+async function deleteCreated(file: string, existing: UserFile, env: InitEnvironment): Promise<string | null> {
+  try {
+    await env.beforeWrite?.(file);
+    const read = await readUserFile(file);
+    if (!read.ok || read.file.digest !== existing.digest) return CONFIG_CHANGED;
+    await rm(file);
+    return null;
+  } catch (error) {
+    return `could not delete the file: ${reasonOf(error)}`;
+  }
+}
+
+/** Take Atlas's entries out of `hooks.json`. A file Atlas created goes with its last entry. */
+async function removeCodexEntries(
+  options: InitOptions,
+  env: InitEnvironment,
+  { file, existing }: Extract<CodexPlan, { readonly kind: 'remove' }>,
+  files: InitFileResult[],
+): Promise<void> {
+  // The copy init made before it first changed the file says that the file was the person's, and which lists were.
+  const original = await readFile(`${await realLocation(file)}${BACKUP_SUFFIX}`, 'utf8').catch(() => undefined);
+  const rendered = removeCodexHooks(existing, original);
+  const change = 'removed the Atlas hooks';
+  if (rendered.kind === 'refused') {
+    files.push(fileResult('codex', file, 'refused', change, rendered.reason));
+    return;
+  }
+  // A link is the person's doing, so the file behind it is emptied and stays.
+  const created = rendered.onlyAtlas && (await lstat(file)).isFile();
+  let refusal: string | null = null;
+  if (rendered.changed && !options.dryRun) {
+    refusal = created ? await deleteCreated(file, existing, env) : await writeConfig(file, rendered.text, existing, env, { backup: false });
+  }
+  if (refusal !== null) files.push(fileResult('codex', file, 'refused', change, refusal));
+  else files.push(fileResult('codex', file, rendered.changed ? 'removed' : 'unchanged', change));
+}
+
+/** What Codex gets besides the MCP entry and the skills: its hooks, or with `remove` none. */
+async function changeCodex(
+  options: InitOptions,
+  env: InitEnvironment,
+  plan: Extract<CodexPlan, { readonly kind: 'unsupported' | 'install' | 'remove' }>,
+): Promise<FilesOutcome> {
+  const files: InitFileResult[] = [];
+  const stderr: string[] = [];
+  try {
+    if (plan.kind === 'unsupported') files.push(fileResult('codex', plan.file, 'skipped', 'install the Atlas hooks', 'unsupported_platform'));
+    else if (plan.kind === 'install') await installCodexHooks(options, env, plan, files, stderr);
+    else await removeCodexEntries(options, env, plan, files);
+  } catch (error) {
+    files.push(fileResult('codex', plan.file, 'refused', 'change the Atlas hooks', `could not change the hooks: ${reasonOf(error)}`));
   }
   const refused = reportRefused(files);
   return { files, stderr: [...refused.stderr, ...stderr], diagnostics: refused.diagnostics };
@@ -719,10 +876,12 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
   const diagnostics: Diagnostic[] = [];
   for (const target of selected) {
     const plan: ClaudePlan = target.agent === 'claude' ? await planClaude(options, env) : { kind: 'none' };
-    if (plan.kind === 'refused') {
-      const { file, reason } = plan.refusal;
-      hosts.push({ agent: target.agent, file: target.file(env.home), action: 'skipped', reason: 'another_claude_file_refused' });
-      const refused = [claudeFile(file, 'refused', 'change Claude Code', reason)];
+    const codex: CodexPlan = target.agent === 'codex' ? await planCodex(options, env) : { kind: 'none' };
+    const refusal = plan.kind === 'refused' ? plan.refusal : codex.kind === 'refused' ? codex.refusal : null;
+    if (refusal !== null) {
+      const { file, reason } = refusal;
+      hosts.push({ agent: target.agent, file: target.file(env.home), action: 'skipped', reason: `another_${target.agent}_file_refused` });
+      const refused = [fileResult(target.agent, file, 'refused', `change ${target.agent === 'claude' ? 'Claude Code' : 'Codex'}`, reason)];
       const report = reportRefused(refused);
       files.push(...refused);
       stderrLines.push(...report.stderr);
@@ -740,25 +899,36 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
         message: `${target.agent}: ${outcome.result.reason ?? 'refused'}`,
         subject: outcome.result.file,
       });
-    } else if (plan.kind !== 'none') {
+    } else if (plan.kind === 'install' || plan.kind === 'remove') {
       const claude = await changeClaude(target, options, env, plan);
       files.push(...claude.files);
       stderrLines.push(...claude.stderr);
       diagnostics.push(...claude.diagnostics);
     } else if (target.agent === 'claude') {
       const asked = options.hookPort !== undefined || options.rotateHookToken === true;
-      if (plan.note !== undefined && (asked || outcome.result.reason !== 'not_detected')) stderrLines.push(plan.note);
-    } else if (env.skillsSource !== undefined && (options.remove === true || outcome.result.reason !== 'not_detected')) {
-      const skills = await changeSkills(target, options, env, env.skillsSource);
-      const report = reportRefused(skills);
-      files.push(...skills);
-      stderrLines.push(...report.stderr);
-      diagnostics.push(...report.diagnostics);
+      if (plan.kind === 'none' && plan.note !== undefined && (asked || outcome.result.reason !== 'not_detected')) stderrLines.push(plan.note);
+    } else {
+      if (codex.kind === 'unsupported' || codex.kind === 'install' || codex.kind === 'remove') {
+        const hooks = await changeCodex(options, env, codex);
+        files.push(...hooks.files);
+        stderrLines.push(...hooks.stderr);
+        diagnostics.push(...hooks.diagnostics);
+      } else if (codex.kind === 'none' && codex.note !== undefined) {
+        stderrLines.push(codex.note);
+      }
+      if (env.skillsSource !== undefined && (options.remove === true || outcome.result.reason !== 'not_detected')) {
+        const skills = await changeSkills(target, options, env, env.skillsSource);
+        const report = reportRefused(skills);
+        files.push(...skills);
+        stderrLines.push(...report.stderr);
+        diagnostics.push(...report.diagnostics);
+      }
     }
   }
 
   const refused = [...hosts, ...files].some((each) => each.action === 'refused');
-  if (hosts.length > 0 && hosts.every((host) => host.reason === 'not_detected')) {
+  // A Codex folder that only `CODEX_HOME` names is a host found, too.
+  if (hosts.length > 0 && files.length === 0 && hosts.every((host) => host.reason === 'not_detected')) {
     stderrLines.push(`gsd-atlas: init: no agent host was found under ${env.home}`);
   }
   if (options.agents === 'all') {
