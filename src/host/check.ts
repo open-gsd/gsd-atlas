@@ -65,8 +65,8 @@ export interface CheckDeps {
   readonly rulebook: Pick<HostRulebook, 'judgeChanges'>;
   readonly ruleSets: Pick<RuleSets, 'viewOf'>;
   readonly facts: Pick<FactsKeeper, 'ready' | 'lastReport' | 'wantTypes' | 'typesReady'>;
-  /** The profile as it stands. Null: it can not be read. */
-  readonly readingOf: (repo: Resolved) => Promise<ProfileReading | null>;
+  /** The profile as it stands, with `committed` read in place of HEAD when it is given. Null: it can not be read. */
+  readonly readingOf: (repo: Resolved, committed?: string) => Promise<ProfileReading | null>;
   readonly makeTree: (repoDir: string) => SourceTree;
   /** What starts the linter worker. */
   readonly runner: () => CommandRunner;
@@ -372,7 +372,9 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   const named = input.paths === undefined ? undefined : new Set(input.paths.map(fromRoot));
   const reported = named === undefined ? changed : changed.filter((file) => named.has(file));
 
-  const reading = (await deps.readingOf(repo)) ?? { status: 'unconfirmed', advising_only: true, reason: 'unreadable' };
+  // A check against a base counts what that commit holds, so a branch can not unconfirm the profile it is judged under.
+  const committed = 'base' in mode && sides.base !== null ? sides.base : undefined;
+  const reading = (await deps.readingOf(repo, committed)) ?? { status: 'unconfirmed', advising_only: true, reason: 'unreadable' };
   // The whole diff is judged, since a use that moved counts where it was. With no named code file nothing is.
   const code = reported.some(isCodeFile) ? changed.filter(isCodeFile) : [];
   const sound = code.filter((file) => !sides.conflicted.has(file) && !sides.unlisted.has(file));

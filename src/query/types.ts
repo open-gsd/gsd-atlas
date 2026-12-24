@@ -109,6 +109,8 @@ export interface GuideStatus {
     readonly confirmed: string | readonly string[] | null;
     readonly proposed: string | readonly string[] | null;
   }[];
+  /** Why the worktree's profile waits for a person, while the committed one applies. A reason code of Atlas's own. */
+  readonly pending?: string;
   readonly hook_port: 'listening' | 'in_use' | 'off';
   /**
    * The hook calls this host refused since it started: a token that is not the current one, a token file it could not

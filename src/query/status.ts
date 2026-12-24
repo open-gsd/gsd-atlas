@@ -84,11 +84,12 @@ type Difference = GuideStatus['difference'][number];
 
 const fieldValue = (value: Difference['confirmed']): string => (value === null ? 'none' : typeof value === 'string' ? value : value.join(', '));
 
-function profileLine({ profile, difference }: GuideStatus): string {
+function profileLine({ profile, difference, pending }: GuideStatus): string {
   if (profile === 'unconfirmed') return 'profile unconfirmed: Atlas is advising only';
-  if (profile === 'confirmed') return 'profile confirmed';
+  const waits = pending === undefined ? '' : `; a change to it waits for a person (${pending}), and the committed one applies`;
+  if (profile === 'confirmed') return `profile confirmed${waits}`;
   const fields = difference.map((each) => `${each.field} ${fieldValue(each.confirmed)} -> ${fieldValue(each.proposed)}`).join('; ');
-  return `profile changed since a person confirmed it, and the confirmed one applies: ${fields}`;
+  return `profile changed since a person confirmed it, and the confirmed one applies: ${fields}${waits}`;
 }
 
 function hostLine({ host, hook_port }: GuideStatus): string {

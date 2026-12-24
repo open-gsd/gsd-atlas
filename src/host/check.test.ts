@@ -857,6 +857,36 @@ test('facts that cannot be built leave the Node rules unchecked and are not aske
   assert.equal(requests, asked);
 });
 
+test('a judged edit under the committed profile starts no git while HEAD has not moved', async (t) => {
+  const runner = createRecordingRunner({ delegate: createRealRunner() });
+  const made = await served(t, { 'okf/atlas/rules/logger.md': NO_LOGGER, 'src/a.js': PLAIN }, { runner, fetch: () => Promise.reject(new TypeError('fetch failed')) });
+  await made.confirm();
+  made.repo.remove(PROFILE);
+  const edit = async (id: string): Promise<string> => {
+    const reply = await made.send(
+      'tell',
+      {
+        id,
+        kind: 'before_action',
+        action: 'write',
+        changes: [{ path: 'src/a.js', operation: 'write', content: LOGS }],
+        session: { surface: 'claude-code', session_id: 'one', caller: 'agent', worktree: made.repo.dir },
+      },
+      'hook',
+    );
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    return (reply.data as { readonly kind: string }).kind;
+  };
+  // What of a run of git reads HEAD or a commit, so that resolving the request's repository is not counted.
+  const reads = () => runner.starts.filter(({ args }) => args.includes('cat-file') || args.includes('worktree') || args.includes('ls-tree'));
+  runner.reset();
+  assert.equal(await edit('edit-1'), 'redirect');
+  assert.ok(reads().length > 0);
+  runner.reset();
+  assert.notEqual(await edit('edit-2'), 'proceed');
+  assert.deepEqual(reads(), []);
+});
+
 test('a check counts no attempt and writes nothing into the repository', async (t) => {
   const made = await served(t, { 'okf/atlas/rules/logger.md': NO_LOGGER, 'package.json': PACKAGE, 'src/a.js': PLAIN });
   await made.confirm();

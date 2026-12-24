@@ -111,13 +111,13 @@ test('git is asked again only when HEAD moved', async (t) => {
   const profiles = createProfileReader();
   made.change();
   await profiles.read(made.resolved);
-  const before = made.runner.calls.length;
+  made.runner.reset();
   assert.equal((await profiles.read(made.resolved)).status, 'confirmed');
   assert.equal((await profiles.read(made.resolved)).status, 'confirmed');
-  assert.equal(made.runner.calls.length, before);
+  assert.equal(made.runner.starts.length, 0);
   await made.repo.commitAll('commit the edit');
   assert.equal((await profiles.read(made.resolved)).status, 'unconfirmed');
-  assert.ok(made.runner.calls.length > before);
+  assert.ok(made.runner.starts.length > 0);
 });
 
 test('when git can not be asked, nothing is claimed and what was read before is kept', async (t) => {

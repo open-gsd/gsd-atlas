@@ -67,7 +67,7 @@ export function parseProfileEdits(given: readonly string[]): ProfileEditsInput {
 
 const oneOrMany = z.union([z.string(), z.array(z.string())]);
 
-const STATUS = z.looseObject({ status: z.enum(['unconfirmed', 'confirmed', 'changed']), reason: z.string().optional() });
+const STATUS = z.looseObject({ status: z.enum(['unconfirmed', 'confirmed', 'changed']), reason: z.string().optional(), pending: z.string().optional() });
 
 const PREVIEW = z.looseObject({
   concept_text: z.string(),
@@ -138,11 +138,16 @@ function differenceLines({ difference_from_confirmed: difference }: Preview): st
   ];
 }
 
-function statusLines({ status, reason }: Status): string[] {
-  if (status === 'confirmed') return ['Status: confirmed'];
+function statusLines({ status, reason, pending }: Status): string[] {
+  const waits =
+    pending === undefined
+      ? []
+      : [`  a change to the profile waits for a person (${oneLine(pending)}); the committed profile applies until a person confirms again`];
+  if (status === 'confirmed') return ['Status: confirmed', ...waits];
   if (status === 'changed') {
     return [
       'Status: changed - a value the profile was read from has changed since a person confirmed it; the confirmed profile applies until a person confirms again',
+      ...waits,
     ];
   }
   const why = reason === undefined || reason === 'no_concept' ? [] : [`  reason: ${oneLine(reason)}`];

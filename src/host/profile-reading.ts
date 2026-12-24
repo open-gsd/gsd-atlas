@@ -1,0 +1,58 @@
+/**
+ * The environment profile as every caller of the Host reads it (PROF-05; T-05-64): the worktree's concept while a person
+ * confirmed it, and otherwise the one the last commit holds, which stays in force until a person confirms a change, as an
+ * approved rule does. git is asked again only when HEAD moved.
+ */
+import { CONCEPT_MAX_BYTES, PROFILE_CONCEPT_PATH, readProfileStatus } from '../rulebook/index.ts';
+import type { ProfileReading } from '../rulebook/index.ts';
+import type { SourceTree } from '../source-tree/index.ts';
+import { atHead } from './head.ts';
+import type { AtHead, HeadOf } from './head.ts';
+import { projectFs } from './profile.ts';
+
+export interface ProfileReader {
+  /**
+   * Where the profile of `repo` stands. `committed`: the commit a check compares with, read in place of HEAD. It rejects
+   * only when the project's own files can not be compared with a confirmed profile.
+   */
+  read(repo: HeadOf, committed?: string): Promise<ProfileReading>;
+}
+
+/** How many worktrees are kept in memory: one host serves several. */
+const KEPT_WORKTREES = 64;
+
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+
+/** The profile concept a commit holds, as text. Null: it holds none that can be read. */
+async function conceptAt(tree: SourceTree, commit: string): Promise<string | null> {
+  const { blobs } = await tree.readMany(commit, [PROFILE_CONCEPT_PATH], { maxBlobBytes: CONCEPT_MAX_BYTES });
+  const bytes = blobs.get(PROFILE_CONCEPT_PATH);
+  return bytes === undefined || bytes === null ? null : decoder.decode(bytes);
+}
+
+export function createProfileReader(): ProfileReader {
+  /** The concept of HEAD by repository and worktree. One read follows the other, so that a failure keeps the newest. */
+  const kept = new Map<string, Promise<AtHead<string | null>>>();
+
+  async function atHeadOf(repo: HeadOf): Promise<string | null> {
+    const key = `${repo.identity?.storeId ?? ''}\0${repo.worktree}`;
+    const next = (kept.get(key) ?? Promise.resolve(undefined)).then((before) => atHead<string | null>(repo, before, null, conceptAt));
+    // The last one asked for is the last one dropped.
+    kept.delete(key);
+    kept.set(key, next);
+    for (const [oldest] of kept) {
+      if (kept.size <= KEPT_WORKTREES) break;
+      kept.delete(oldest);
+    }
+    return (await next).value;
+  }
+
+  return {
+    read: (repo, committed) =>
+      readProfileStatus({
+        fs: projectFs(repo),
+        root: '',
+        committed: () => (committed === undefined ? atHeadOf(repo) : conceptAt(repo.tree, committed)),
+      }),
+  };
+}

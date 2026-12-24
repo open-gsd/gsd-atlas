@@ -10,8 +10,8 @@ import { diagnostic, failEnvelope, okEnvelope } from '../facts/index.ts';
 import type { Clock, Envelope, Request } from '../facts/index.ts';
 import type { ProjectFs } from '../project-model/index.ts';
 import { ERROR_SCHEMA, errorEnvelope } from '../query/index.ts';
-import { confirmProfile, createRepositoryWriter, previewConfirm, readProfileStatus } from '../rulebook/index.ts';
-import type { ProfileRefusal } from '../rulebook/index.ts';
+import { confirmProfile, createRepositoryWriter, previewConfirm } from '../rulebook/index.ts';
+import type { ProfileReading, ProfileRefusal } from '../rulebook/index.ts';
 import { notePersonWrite } from './person-writes.ts';
 import { firstProblem } from './route.ts';
 import type { Resolved, Selection } from './route.ts';
@@ -31,6 +31,8 @@ export interface ProfileDeps {
   /** The Atlas version a confirmation records. */
   readonly version: string;
   resolveRepo(selection: Selection): Promise<Resolved | null>;
+  /** Where the profile stands, as every answer of the host reads it. Preview and confirm read the worktree's files. */
+  readProfile(repo: Resolved): Promise<ProfileReading>;
   /** A profile was confirmed: what follows from it starts here. The reply does not wait for it. */
   onConfirmed?(repo: Resolved): void;
 }
@@ -82,7 +84,7 @@ export async function handleProfile(kind: ProfileKind, request: Request, context
   const repo = await deps.resolveRepo({ repo: args.repo, cwd: args.cwd });
   if (repo === null) return errorEnvelope('not_a_repo', 'repo must be an existing directory inside a git repository.');
 
-  if (kind === 'profile_status') return okEnvelope(PROFILE_STATUS_SCHEMA, await readProfileStatus({ fs: projectFs(repo), root: '' }));
+  if (kind === 'profile_status') return okEnvelope(PROFILE_STATUS_SCHEMA, await deps.readProfile(repo));
 
   const project = { fs: projectFs(repo), root: '', edits: args.edits ?? {} };
   if (kind === 'profile_preview') {
