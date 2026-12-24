@@ -87,6 +87,7 @@ const judged = (lint: LintPort): Promise<Judgement> =>
       lane: 'full',
       enforcing: true,
       changes: [{ path: 'src/run.js', before: null, after: EVAL }],
+      platform: 'node',
       engines: null,
       rules: { ...emptyRuleSet(), rules: [required()] },
       today: '2026-12-23',

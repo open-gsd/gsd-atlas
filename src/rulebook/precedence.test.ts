@@ -303,6 +303,7 @@ const judged = (rules: RuleSet): Promise<Judgement> =>
       lane: 'fast',
       enforcing: true,
       changes: [{ path: 'src/x.ts', before: null, after: "import * as widgets from 'node:widgets';\nwidgets.spin();\n" }],
+      platform: 'node',
       engines: '>=24.0.0',
       rules,
       today: TODAY,
@@ -331,6 +332,6 @@ test('every finding of a judgement passes the exceptions and lowerings', async (
 
 test('a judgement names the exceptions that ended even when no file is judged', async () => {
   const rules = set({ exceptions: [exception('old', EXPERIMENTAL, SPIN, { until: '2026-01-01' })] });
-  const result = await judge({ lane: 'fast', enforcing: true, changes: [], engines: null, rules, today: TODAY }, { facts: FACTS, analyser });
+  const result = await judge({ lane: 'fast', enforcing: true, changes: [], platform: 'node', engines: null, rules, today: TODAY }, { facts: FACTS, analyser });
   assert.deepEqual([result.ended, result.allowed, result.review, result.refused], [['repo/old'], [], [], []]);
 });

@@ -10,7 +10,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { below, covers, plainKey, shownId } from './authored.ts';
+import { covers, plainKey, shownId, within } from './authored.ts';
 import type { ActiveRule } from './authored.ts';
 import { approvalOf } from './bundle/concepts.ts';
 import type { ExceptionConcept, LoweringConcept } from './bundle/concepts.ts';
@@ -85,7 +85,7 @@ const covering = ({ scope, concept }: ActiveException, { rule, key, path }: Find
   concept.rule === rule.id &&
   opens(scope, rule.id) &&
   covers(plainKey(concept.api), plainKey(key)) &&
-  (concept.in === null || path === concept.in || below(path, concept.in));
+  (concept.in === null || within(path, concept.in));
 
 /** `today` is a day as `YYYY-MM-DD` in UTC. Without it no exception with an end date holds. */
 export function applyPrecedence(found: Pick<Precedence, 'breaks' | 'advice'>, set: RuleSet, today: string | undefined): Precedence {

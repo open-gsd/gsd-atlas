@@ -177,7 +177,7 @@ test('a file of the shared folder is changed in the business repository', () => 
 
 const judged = (over: Partial<JudgeInput> = {}) =>
   judge(
-    { lane: 'fast', enforcing: true, engines: null, changes: [changed(RULE_PATH)], agent: PLACES, ...over },
+    { lane: 'fast', enforcing: true, platform: 'node', engines: null, changes: [changed(RULE_PATH)], agent: PLACES, ...over },
     { facts: undefined, analyser: { analyse: () => Promise.resolve({ uses: [] }) } },
   );
 

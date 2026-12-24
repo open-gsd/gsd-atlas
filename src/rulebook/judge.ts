@@ -102,6 +102,8 @@ export interface JudgeInput {
   /** False: nothing blocks, and every finding is advice. */
   readonly enforcing: boolean;
   readonly changes: readonly FileChange[];
+  /** The platform of the judged project. A rule written only for other platforms is not judged. */
+  readonly platform: string;
   /** The project's `engines.node` range, when it has one. */
   readonly engines: string | null;
   /** What the repository and the shared folder add to the built-in rules. */
@@ -306,7 +308,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   else if (rules.shared === 'unreadable') skip([{ id: 'shared' }], 'shared_rules_unreadable');
   if (rules.unreadable > 0) skip([{ id: 'repo' }], 'rule_unreadable');
 
-  const concerned = rules.rules.filter((rule) => changed.some(({ path }) => concerns(rule, path)));
+  const concerned = rules.rules.filter((rule) => changed.some(({ path }) => concerns(rule, path, input.platform)));
   // The edit hook starts no linter: it is in the fast lane, and it has no port to start one with.
   const linted = concerned.filter(requiresLinter);
   const linter = input.lane === 'full' ? lint : undefined;
@@ -330,7 +332,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
 
   const decide = (uses: readonly ApiUse[], path: string): AuthoredDecision[] => [
     ...(facts === undefined ? [] : active.map((family) => ({ id: family.id, mayBlock: true, byKey: inFile(family, uses, path, facts, context) }))),
-    ...authoredFindings(uses, path, authored),
+    ...authoredFindings(uses, path, authored, input.platform),
   ];
 
   const environment = environmentOf(facts, authored);
@@ -366,7 +368,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   }
   // Last, so that a second attempt without facts does not run the linter twice.
   const code = input.changes.filter((change) => isCodeFile(change.path));
-  for (const answered of linter === undefined ? [] : await lintChanges(linted, code, linter)) {
+  for (const answered of linter === undefined ? [] : await lintChanges(linted, code, input.platform, linter)) {
     const found = linterFindings(answered);
     files.push(...found.files);
     for (const id of found.checked) checked.add(id);

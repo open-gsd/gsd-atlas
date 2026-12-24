@@ -9,7 +9,7 @@ import path from 'node:path';
 import { openCatalog } from '../fact-store/index.ts';
 import { cleanField } from '../query/index.ts';
 import type { RuleSourceFailure, RuleStatus } from '../query/index.ts';
-import { BUILTIN_FAMILIES, applicableRules, approvalOf } from '../rulebook/index.ts';
+import { BUILTIN_FAMILIES, PROJECT_PLATFORM, applicableRules, approvalOf } from '../rulebook/index.ts';
 import type { ProfileReading, RuleSet } from '../rulebook/index.ts';
 import { factsRange } from './facts.ts';
 import type { FactsKeeper } from './facts.ts';
@@ -31,7 +31,7 @@ function counts(set: RuleSet): Pick<RuleStatus, 'enforced' | 'advice'> {
   );
   const builtin = BUILTIN_FAMILIES.filter((family) => family.platforms.includes('node'));
   const advised = builtin.filter((family) => lowered.has(family.id)).length;
-  const { rules, guidance } = applicableRules(set, { platform: 'node' });
+  const { rules, guidance } = applicableRules(set, { platform: PROJECT_PLATFORM });
   return { enforced: builtin.length - advised + rules.length, advice: advised + guidance.length };
 }
 

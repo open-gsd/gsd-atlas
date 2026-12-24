@@ -117,7 +117,7 @@ interface Asked {
 function judged(code: string, { apis = {}, sdks = installed }: Asked = {}): Promise<Judgement> {
   const node = nodeFacts(apis);
   const facts = sdks === null ? node : withTypeFacts(node, catalog, sdks);
-  return judge({ lane: 'fast', enforcing: true, changes: [{ path: 'src/x.ts', before: null, after: code }], engines: '>=22.0.0' }, { facts, analyser });
+  return judge({ lane: 'fast', enforcing: true, changes: [{ path: 'src/x.ts', before: null, after: code }], platform: 'node', engines: '>=22.0.0' }, { facts, analyser });
 }
 
 const short = ({ rule, key, approved_way }: Finding): string => `${rule.id.replace('atlas/', '')} ${key} ${approved_way.text}`;

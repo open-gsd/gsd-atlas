@@ -14,7 +14,7 @@ export type { LinterFindings, LinterFindingsInput, LintPort, LintPortOutcome, Li
 export { runLinter } from './linter/run.ts';
 export type { LinterFailure, LinterOutcome, RunLinterOptions } from './linter/run.ts';
 export { resolveLinterWorkerPath } from './linter/worker-url.ts';
-export { applicableRules, authoredFindings } from './authored.ts';
+export { applicableRules, authoredFindings, PROJECT_PLATFORM } from './authored.ts';
 export type { ActiveRule, ApplicableRules } from './authored.ts';
 export { applyPrecedence, emptyRuleSet, factHash } from './precedence.ts';
 export type { ActiveException, ActiveLowering, Precedence, RuleSet } from './precedence.ts';
