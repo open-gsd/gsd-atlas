@@ -4,6 +4,7 @@
  * text, and nothing else runs.
  */
 import assert from 'node:assert/strict';
+import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
@@ -158,6 +159,33 @@ test('a Node module matches with and without its prefix', async () => {
   }
   const symbol = setOf(rule('read', bannedSymbol('fs#readFile')));
   assert.deepEqual(await broken(symbol, "import { readFile } from 'node:fs';\n"), ['node:fs#readFile']);
+});
+
+test('a ban on a module finds a part of it that is taken through the module', async () => {
+  // Facts that know Node's parts, so that a use of one has the part's key.
+  const facts = { ...FACTS, isNodeModule: isBuiltin };
+  const keysOf = async (check: string, code: string): Promise<string[]> =>
+    (await judged(setOf(rule('parts', check)), [added(code)], { facts })).breaks.map((found) => found.key);
+  const posix = "require('path').posix.join(a);\n";
+  const dated = "const { types: { isDate } } = require('util');\n";
+  const read = "require('fs').promises.readFile(a);\n";
+  for (const [check, code, key] of [
+    [bannedImport('node:path'), posix, 'node:path'],
+    [bannedImport('path'), posix, 'node:path'],
+    [bannedImport('node:util'), dated, 'node:util'],
+    [bannedImport('node:fs'), read, 'node:fs'],
+    [bannedImport('node:fs/promises'), read, 'node:fs/promises'],
+    [bannedSymbol('node:path'), posix, 'node:path/posix#join'],
+    [bannedSymbol('node:util#types'), "import * as util from 'node:util';\nutil.types.isDate(x);\n", 'node:util/types#isDate'],
+    [bannedSymbol('node:util#types'), "import { isDate } from 'node:util/types';\n", 'node:util/types#isDate'],
+    [bannedSymbol('node:path#posix.join'), "import path from 'node:path';\npath.posix.join(a);\n", 'node:path/posix#join'],
+    [bannedSymbol('node:fs#promises'), "import { promises } from 'node:fs';\n", 'node:fs#promises'],
+    [bannedSymbol('node:fs#promises'), read, 'node:fs/promises#readFile'],
+  ] as const) {
+    assert.deepEqual(await keysOf(check, code), [key], `${check} against ${code}`);
+  }
+  // The part imported by its own name loads no other module.
+  assert.deepEqual(await keysOf(bannedImport('node:path'), "import p from 'node:path/posix';\n"), []);
 });
 
 test('a folder name is not a prefix of another', async () => {

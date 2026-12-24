@@ -163,6 +163,24 @@ test('a declaration file holds no use', async () => {
   assert.deepEqual(await usesOf("import { spin } from 'node:widgets';", 'src/x.d.ts'), []);
 });
 
+test('a use of a part that is taken through the module says which module is loaded', async () => {
+  const loaded = async (code: string): Promise<unknown> => (await usesOf(code)).map((use) => [use.key, use.loaded ?? null]);
+  for (const code of [
+    "require('widgets').parts.spin();",
+    "const { parts: { spin } } = require('node:widgets');",
+    "(await import('widgets')).parts.spin();",
+  ]) {
+    assert.deepEqual(await loaded(code), [['node:widgets/parts#spin', 'node:widgets']], code);
+  }
+  // A key of the loaded module itself says it already, and so does the statement that bound a name.
+  assert.deepEqual(await loaded("require('widgets').spin();"), [['node:widgets#spin', null]]);
+  assert.deepEqual(await loaded("import { spin } from 'node:widgets/parts';"), [['node:widgets/parts#spin', null]]);
+  assert.deepEqual(await loaded("import * as ns from 'node:widgets';\nns.parts.spin();"), [
+    ['node:widgets', null],
+    ['node:widgets/parts#spin', null],
+  ]);
+});
+
 const NS = "import * as ns from 'node:widgets';\n";
 const IMPORTED = ['node:widgets', 'module_import'] as const;
 const member = (name: string): readonly [string, ApiUse['form']] => [`node:widgets#${name}`, 'member'];
