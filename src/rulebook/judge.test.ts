@@ -685,3 +685,10 @@ test('an import() that is not awaited says nothing of the built-in rules', async
   const apis = { 'node:widgets': api({ stability: '1' }), 'node:widgets#then': api({ stability: '1' }) };
   assert.deepEqual(await told(apis, "import('node:widgets').then((m) => m);\nexport const load = () => import('node:widgets');\n"), NOTHING);
 });
+
+test('no agent is sent to an API that is gone, also where the project names no range', async () => {
+  const code = `${NS}widgets.spin();\n`;
+  const gone = api({ removed: ['22.0.0'], gone: true });
+  const apis = { [SPIN]: api({ stability: '0', replacement: 'node:widgets#turn' }), 'node:widgets#turn': gone };
+  assert.deepEqual(await told(apis, code, { engines: null }), { breaks: [], advice: [`deprecated-api ${SPIN} Use an API that Node does not mark as deprecated.`] });
+});
