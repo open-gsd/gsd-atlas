@@ -56,7 +56,7 @@ A check with a key that its kind does not have, or of a kind that is not listed,
 | `required_lint_rule` | `options` | no | A list. It is used where the linter configuration does not turn the rule on. |
 | `required_lint_rule` | `folders` | no | Folders or files the rule holds in |
 
-A path in `folders` or in `in` is relative to the repository root and uses `/`, with no `.`, `..` or empty part. An entry of `folders` takes in the path it names and every path below it, so a folder's name is no prefix of another's.
+A path in `folders` or in `in` is relative to the repository root and uses `/`, with no `.`, `..` or empty part. An entry of `folders` takes in the path it names and every path below it, so a folder's name is no prefix of another's. Where a link or the case of a letter gives a file a second path inside the repository, `folders` takes the file in when either path is in it, and `in` only when both are.
 
 `required_lint_rule` runs in the linter. It is judged by `check`, the commit hook and CI, not by an edit hook. The setting that turns the linter off is in [What gsd-atlas checks](what-atlas-checks.md#the-linter).
 

@@ -482,3 +482,30 @@ test('a banned import sees a literal import() whether or not it is awaited', asy
   const moved = await judged(LOGGER, [held('src/x.ts', "await import('example-logger');\n", "export const load = () => import('example-logger');\n")]);
   assert.deepEqual(placed(moved.breaks), []);
 });
+
+const code = "import 'example-logger';\n";
+const landing = (file: string, reaches: string, before: string | null = null): FileChange => ({ path: file, reaches, before, after: code });
+
+test('a folder rule holds where a path lands as it does where it is named', async () => {
+  const rules = setOf(rule('pay', bannedImport('example-logger', '[src/pay]')));
+  for (const [file, reaches] of [['src/Pay/a.js', 'src/pay/a.js'], ['link/a.js', 'src/pay/a.js'], ['src/pay/a.js', 'vendor/a.js'], ['tool', 'src/pay/a.ts']] as const) {
+    const result = await judged(rules, [landing(file, reaches)]);
+    assert.deepEqual(placed(result.breaks), [`${file} repo/pay example-logger`], `${file} -> ${reaches}`);
+    assert.deepEqual(own(result, 'checked'), ['repo/pay']);
+  }
+  // What was there is still there, under either name.
+  assert.deepEqual((await judged(rules, [landing('tool', 'src/pay/a.ts', code)])).breaks, []);
+  // Outside the worktree a path has no second name, and text that lands on no code under a code name is still judged.
+  assert.deepEqual((await judged(LOGGER, [landing('tool', path.resolve('/elsewhere/a.ts'))])).checked, []);
+  assert.deepEqual(placed((await judged(LOGGER, [landing('a.js', 'notes.txt')])).breaks), ['a.js repo/logger example-logger']);
+});
+
+test('an exception for a folder covers a file only when both its names are in the folder', async () => {
+  const banned = rule('logger', bannedImport('example-logger'));
+  const exception = { id: 'old', scope: 'repository' as const, concept: exceptionOf('old', '{rule: repo/logger, api: example-logger, in: src/legacy}') };
+  const set = { ...setOf(banned), exceptions: [exception] };
+  assert.deepEqual((await judged(set, [landing('src/legacy/a.js', 'src/legacy/b.js')])).breaks, []);
+  for (const [file, reaches] of [['src/legacy/a.js', 'src/pay/a.js'], ['link/a.js', 'src/legacy/a.js']] as const) {
+    assert.deepEqual(placed((await judged(set, [landing(file, reaches)])).breaks), [`${file} repo/logger example-logger`], `${file} -> ${reaches}`);
+  }
+});

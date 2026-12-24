@@ -146,15 +146,19 @@ export function findingOf(rule: ActiveRule, key: string, path: string): Finding 
   };
 }
 
-/** One answer for each rule with a banned import or symbol that concerns `path`, whether or not it found a use. */
+/**
+ * One answer for each rule with a banned import or symbol that concerns `path`, or `landed`, where the path lands,
+ * whether or not it found a use. A finding names `path`.
+ */
 export function authoredFindings(
   uses: readonly ApiUse[],
   path: string,
   rules: readonly ActiveRule[],
   platform: string,
+  landed: string = path,
 ): AuthoredDecision[] {
   return rules
-    .filter((rule) => rule.concept.check?.kind !== 'required_lint_rule' && concerns(rule, path, platform))
+    .filter((rule) => rule.concept.check?.kind !== 'required_lint_rule' && (concerns(rule, path, platform) || concerns(rule, landed, platform)))
     .map((rule) => {
       const byKey: AuthoredDecision['byKey'] = new Map();
       for (const use of uses) {
