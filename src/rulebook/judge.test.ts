@@ -199,6 +199,20 @@ test('a deprecated API with a replacement that passes is a break', async () => {
   );
 });
 
+test('a constructor with two replacements names both', async () => {
+  const [made, from, alloc] = ['global#Buffer.new', 'global#Buffer.from', 'global#Buffer.alloc'];
+  const apis = { [made]: api({ stability: '0', replacement: from }), [from]: api(), [alloc]: api() };
+  const said = (over: Readonly<Record<string, ApiFacts>>, code: string) => told(over, code, { facts: factsOf(over, { globals: ['Buffer'] }) });
+  const broken = (key: string, way: string) => ({ breaks: [`deprecated-api ${key} ${way}`], advice: [] });
+
+  assert.deepEqual(await said(apis, 'new Buffer(5);\n'), broken(made, `Use ${from} instead, or ${alloc} for a size.`));
+  // What makes one of a size is named only where the range has it.
+  assert.deepEqual(await said({ ...apis, [alloc]: api({ added: NEW }) }, 'new Buffer(5);\n'), broken(made, `Use ${from} instead.`));
+  // And only where the finding is about making one.
+  const other = { 'global#Buffer.slow': api({ stability: '0', replacement: from }), [from]: api(), [alloc]: api() };
+  assert.deepEqual(await said(other, 'Buffer.slow(5);\n'), broken('global#Buffer.slow', `Use ${from} instead.`));
+});
+
 test('a replacement the target lacks is never recommended', async () => {
   const bad: Readonly<Record<string, ApiFacts | null>> = {
     experimental: api({ stability: '1.0' }),
