@@ -607,6 +607,7 @@ A refusal writes nothing. Stderr carries one sentence for it, and `diagnostics[0
 | `no_preview` | `not_permitted` | No preview was shown before the write. |
 | `stale_preview` | `not_permitted` | The files or the facts changed after the preview. |
 | `business_rule` | `not_permitted` | The exception is for a shared rule. |
+| `protected_rule` | `not_permitted` | The exception or the lowered rule is for `atlas/protected-files`, the rule that keeps an agent from changing rule files. It takes neither. |
 | `invalid_human_id` | `bad_request` | The reviewer id is not of the accepted characters or length. |
 | `missing_reason` | `bad_request` | An exception or a lowered rule has no reason. |
 | `unknown_rule` | `bad_request` | No rule that applies has that id. |

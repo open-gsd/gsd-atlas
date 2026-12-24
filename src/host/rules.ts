@@ -45,6 +45,7 @@ import {
 import type { ActiveRule, ApiUse, ApplyRefusal, ApplyRefusalReason, ApplyRequest, Bundle, BundleProblem, BundleReader, PreviewInput, RuleSet } from '../rulebook/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import type { FactsKeeper } from './facts.ts';
+import { notePersonWrite } from './person-writes.ts';
 import { projectFs } from './profile.ts';
 import { firstProblem, short } from './route.ts';
 import type { Resolved, Selection } from './route.ts';
@@ -92,6 +93,8 @@ export interface RuleSets {
   /** The catalog the copy goes into, and the clock these sets go by: writing a rule file needs both too. */
   readonly catalogFile: string;
   now(): number;
+  /** The folder of shared rules the person's settings name: its files are not an agent's to write. */
+  readonly sharedDir?: string | undefined;
   close(): Promise<void>;
 }
 
@@ -538,6 +541,7 @@ export function createRuleSets(options: RuleSetsOptions): RuleSets {
     },
     withShared: (dir) => ({ forRepository: async (repo) => (await load(repo, { dir, configIgnored: false })).found }),
     catalogFile: options.catalog.file,
+    sharedDir: options.sharedDir,
     now: () => clock.now(),
     async close() {
       closed = true;
@@ -582,6 +586,7 @@ const REFUSALS: Readonly<Record<ApplyRefusalReason, string>> = {
   invalid_folder: "A folder or file is named from the repository's root, with forward slashes and without `..`.",
   invalid_date: 'The last day is written as YYYY-MM-DD and has not passed.',
   business_rule: 'A shared rule is not opened or changed from a repository.',
+  protected_rule: 'That rule takes no exception and is not lowered: a person changes the protected files themselves.',
   not_a_builtin_rule: 'Only a built-in rule can be lowered.',
   not_a_draft: 'That is no draft and no rule file under okf/ of this repository.',
   nothing_pending: 'Nothing in that file waits for an approval.',
@@ -772,6 +777,10 @@ async function applyRequest(request: Request, context: RequestContext, deps: Rul
     version: atlasVersion(),
   });
   if (!written.ok) return refused(written);
+  if (written.already !== true) {
+    const now = await repo.tree.readText(repo.worktree, written.path);
+    if (now.kind === 'ok') notePersonWrite(repo.worktree, written.path, now.text);
+  }
   // The catalog's copy follows the files. A copy that can not be written takes nothing back.
   await deps.sets.forRepository(repo).catch(ignore);
   const { ok: _ok, ...done } = written;
