@@ -189,7 +189,9 @@ function holdersOf(key: string): readonly string[] {
 
 /**
  * The versions that added and removed an API, over every line that documents it. A line's document that names only older
- * lines had the API from its start. One that names no version says nothing of its line, and then nothing is known.
+ * lines had the API from its start. One that names no version says nothing of its line, and then nothing is known. A line
+ * whose document does not head the API, and that no document names, had it from its start too when a newer line's
+ * document names only lines before it.
  */
 function versionsOf(documented: readonly Documented[], needed: readonly number[]): Pick<ApiFacts, 'added' | 'removed'> {
   const added = new Set(documented.flatMap(({ symbol }) => symbol.added));
@@ -200,6 +202,14 @@ function versionsOf(documented: readonly Documented[], needed: readonly number[]
     if (!needed.includes(line) || listed.has(line) || added.size === 0) continue;
     if (symbol.added.length === 0) return { added: [], removed: [] };
     if (symbol.added.every((version) => majorOf(version) < line)) added.add(`${String(line)}.0.0`);
+  }
+  const headed = new Set(documented.map(({ sdk }) => majorOf(sdk.version)));
+  for (const line of needed) {
+    if (listed.has(line) || headed.has(line)) continue;
+    const wasThere = documented.some(
+      ({ sdk, symbol }) => majorOf(sdk.version) > line && symbol.added.length > 0 && symbol.added.every((version) => majorOf(version) < line),
+    );
+    if (wasThere) added.add(`${String(line)}.0.0`);
   }
   return { added: [...added], removed: [...removed] };
 }
