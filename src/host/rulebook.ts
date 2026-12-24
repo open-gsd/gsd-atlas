@@ -668,7 +668,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
       const about = rules.rules.filter(({ concept }) => concept.check !== null).map(({ scope, id }) => `${scope === 'shared' ? 'shared' : 'repo'}/${id}`);
       const every = [...new Set([...TOO_LARGE.map(({ rule_id }) => rule_id), PROTECTED_RULE_ID, ...about.sort()])];
       const unchecked =
-        file === null ? every.map((rule_id) => ({ rule_id, reason: 'file_too_large' as const })) : unreadOf([file], rules);
+        file === null ? every.map((rule_id) => ({ rule_id, reason: 'file_too_large' as const })) : unreadOf(repo, [file], rules);
       return { findings: null, unchecked };
     }
     const engines = enginesOf(profile);
