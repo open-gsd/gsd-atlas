@@ -15,7 +15,8 @@ import { serveHostSocket } from '../host-transport/index.ts';
 import type { ProjectFs } from '../project-model/index.ts';
 import { confirmProfile, createRepositoryWriter, previewConfirm, resolveLinterWorkerPath } from '../rulebook/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
-import { createSourceTree } from '../source-tree/index.ts';
+import { createFakeSourceTree, createSourceTree } from '../source-tree/index.ts';
+import type { ProfileReading } from '../rulebook/index.ts';
 import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
 import { composeGuide } from './guide.ts';
 import { makeWorld, THREE_FILES, writeFiles } from './harness.test.ts';
@@ -870,3 +871,62 @@ test('ask check compares with the last commit, or with the merge base of base, f
   assert.deepEqual([refused.ok, refused.data, refused.diagnostics.map((each) => each.code)], [false, null, ['invalid_args']]);
   assert.equal(fs.existsSync(output), false);
 });
+
+test('while the committed profile can not be read, a look after the change proves nothing gone and decides no rule', async (t) => {
+  const state = makeTempDir();
+  t.after(() => state.cleanup());
+  const working: Record<string, string> = {};
+  const tree = createFakeSourceTree({ committed: { 'src/a.ts': '// a\n', 'src/b.ts': '// b\n' }, working });
+  const repo = { tree, worktree: '/fake', identity: { storeId: 's', rootCommit: null } } as unknown as Resolved;
+  let reading = { status: 'confirmed', advising_only: false, profile: {} } as unknown as ProfileReading;
+  const confirmed = reading;
+  const unread = { status: 'unconfirmed', advising_only: true, committed_unread: true } as unknown as ProfileReading;
+  const rule = { id: 'atlas/experimental-api', title: 'x', source: 's' };
+  const guide = composeGuide({
+    stateDir: state.path,
+    clock: systemClock,
+    cwd: '/fake',
+    query: () => Promise.reject(new Error('unused')),
+    resolveRepo: () => Promise.resolve(repo),
+    freshness: () => Promise.resolve('fresh'),
+    readProfile: () => Promise.resolve(reading),
+    rulebook: {
+      judgeEvent: () => Promise.resolve(undefined),
+      findingsOf: (_repo, file, content) =>
+        Promise.resolve(
+          file === null || content === null
+            ? { findings: null, unchecked: [{ rule_id: rule.id, reason: 'file_too_large' as const }] }
+            : {
+                findings: content.includes('BANNED') ? [{ rule, approved_way: { text: 'no' }, facts: [], target: file, key: 'k' }] : [],
+                unchecked: [],
+              },
+        ) as never,
+    },
+  });
+  t.after(() => guide.close());
+  const session = { surface: 'claude-code', session_id: 's1', caller: 'agent', worktree: '/fake' };
+  const tell = async (id: string, kind: string, action?: string): Promise<Told> => {
+    const args = { id, kind, ...(action === undefined ? {} : { action }), session };
+    return (await guide.tell({ protocol: PROTOCOL_VERSION, kind: 'tell', args }, { origin: 'hook', allowBuild: false })).data as Told;
+  };
+  const command = async (id: string, file: string, text: string): Promise<Told> => {
+    await tell(id, 'before_action', 'command');
+    working[file] = text;
+    return tell(id, 'after_action', 'command');
+  };
+  const undecided = [{ rule_id: rule.id, reason: 'rule_unreadable' }];
+
+  assert.equal((await command('c1', 'src/a.ts', 'BANNED\n')).kind, 'redirect');
+  reading = unread;
+  const second = await command('c2', 'src/b.ts', 'BANNED\n');
+  assert.deepEqual([second.kind, second.unchecked], ['proceed', undecided]);
+  working['src/a.ts'] = '// a\n';
+  const stop = await tell('s1', 'stop');
+  assert.deepEqual([stop.kind, stop.unchecked], ['proceed', undecided]);
+
+  // Once git answers again, what the second command wrote is still held, and the corrected file is not.
+  reading = confirmed;
+  const held = await tell('s2', 'stop');
+  assert.deepEqual([held.kind, held.path], ['redirect', 'src/b.ts']);
+});
+

@@ -669,7 +669,10 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     }
     const engines = enginesOf(profile);
     const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
-    const changes = [{ path: file, before: null, after: content }];
+    // A folder rule or an exception may be about where the file lands, as it is for an edit.
+    const root = landsOn(repo.worktree);
+    const lands = below(root, landsOn(path.join(repo.worktree, file))) ?? file;
+    const changes = [{ path: file, before: null, after: content, ...(lands === file ? {} : { reaches: lands }) }];
     const input = { lane: 'fast', enforcing: true, changes, platform: PROJECT_PLATFORM, engines, rules, today: todayBy(clock) } as const;
     let uses: readonly ApiUse[] = [];
     const reading: Pick<UseAnalyser, 'analyse'> = {

@@ -815,14 +815,25 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
           ? { breaks: [], ...(await diffCheck.atStop(at, event.session)) }
           : await diffCheck.after(at, event.session, event.id);
       const { breaks, open, unread, resolved, unchecked, elsewhere } = found;
-      return { breaks, open, unread, resolved, elsewhere, advice: [], unchecked, checked: [] };
+      const looked = { breaks, open, unread, elsewhere, advice: [], unchecked, checked: [] };
+      if (reading === undefined || !maybeInForce(reading)) return { ...looked, resolved };
+      // The committed profile may be in force: nothing is proved gone and no rule counts as decided.
+      const undecided = await everyRule(at, reading, 'rule_unreadable');
+      const said = unchecked.filter((each) => !undecided.some((other) => other.rule_id === each.rule_id && other.reason === each.reason));
+      return { ...looked, unchecked: [...said, ...undecided] };
+    };
+    /** Every rule that reads a file, as unchecked for one reason. */
+    const everyRule = async (at: Resolved, under: ProfileReading, reason: 'look_unfinished' | 'rule_unreadable') => {
+      const rules = await rulebook?.findingsOf?.(at, null, null, under).catch(() => undefined);
+      return (rules?.unchecked ?? []).map(({ rule_id }) => ({ rule_id, reason }));
     };
     /** A look that did not finish: nothing it would have found is known, and every rule is said to be unchecked. */
-    const unlooked = async (at: Resolved, under: ProfileReading) => {
-      const rules = await rulebook?.findingsOf?.(at, null, null, under).catch(() => undefined);
-      const unchecked = (rules?.unchecked ?? []).map(({ rule_id }) => ({ rule_id, reason: 'look_unfinished' as const }));
-      return { breaks: [], advice: [], unchecked, checked: [] };
-    };
+    const unlooked = async (at: Resolved, under: ProfileReading) => ({
+      breaks: [],
+      advice: [],
+      unchecked: await everyRule(at, under, 'look_unfinished'),
+      checked: [],
+    });
     const judgeFor = async (at: Resolved, under: ProfileReading, event: TellEvent) => {
       try {
         if (event.kind !== 'before_action') {
@@ -981,6 +992,9 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     noteFiles: () => undefined,
   });
 
+  /** The working tree's profile is not confirmed and the committed one could not be read. */
+  const maybeInForce = (reading: ProfileReading): boolean => reading.status === 'unconfirmed' && reading.committed_unread === true;
+
   const resolve = keptResolver(options.resolveRepo);
 
   return {
@@ -1011,7 +1025,9 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const reading = await readingOf(readProfile, repo);
       if (reading !== undefined) options.onReading?.(reading, repo);
       const event = parsed.data;
-      const diffCheck = reading === undefined ? undefined : diffCheckFor(reading, async () => own);
+      // A record finished while the committed profile may be in force is kept, so that a later look holds what it found.
+      const records: Ledger = reading !== undefined && maybeInForce(reading) ? { ...own, takeSnapshot: () => undefined } : own;
+      const diffCheck = reading === undefined ? undefined : diffCheckFor(reading, async () => records);
       // Recorded before the reply lets the command run, and only once: a second delivery may come after it ran. A diff
       // check that fails holds nothing up, and without its record nothing is held against the session.
       if (event.kind === 'before_action' && event.action === 'command' && ledger.get(eventKey(event, repo.worktree)) === undefined) {
