@@ -64,6 +64,7 @@ const snapshotSchema = z.record(
   z.object({
     hash: z.string().nullable(),
     breaks: z.array(z.object({ rule: z.string(), key: z.string(), count: z.number() })).nullable(),
+    unchecked: z.array(z.object({ rule_id: z.string(), reason: z.string() })).optional(),
   }),
 );
 const openBreaksSchema = z.array(z.object({ rule: z.string(), target: z.string(), key: z.string(), baseline: z.number().optional() }));
@@ -71,7 +72,8 @@ const openBreaksSchema = z.array(z.object({ rule: z.string(), target: z.string()
 /**
  * The files as they were just before a command, by path from the worktree root. `hash` is of the content, null for a
  * deleted file. `breaks` is null for a file that matched the last commit, so what it had is read from the commit; a
- * changed file lists what it had, which may be nothing.
+ * changed file lists what it had, which may be nothing, and `unchecked` the rules that could not tell. A key that
+ * starts with `/` is no file but a note of the diff check about the record.
  */
 export type Snapshot = z.infer<typeof snapshotSchema>;
 
@@ -100,6 +102,16 @@ export interface Ledger {
   repeats(repository: string, sessionId: string, rule: string, target: string): Repeats;
   /** Replaces the command's snapshot. A session over `SNAPSHOTS_PER_SESSION` loses its oldest. */
   putSnapshot(repository: string, sessionId: string, commandId: string, snapshot: Snapshot): void;
+  /**
+   * The session's snapshots that hold the key `holding` or are of `commandId`, oldest first. Nothing is removed, and no
+   * other snapshot is parsed: one may list every file of a large tree.
+   */
+  snapshots(
+    repository: string,
+    sessionId: string,
+    holding: string,
+    commandId?: string,
+  ): ReadonlyArray<{ readonly commandId: string; readonly snapshot: Snapshot }>;
   /** The command's snapshot, removed as it is read; undefined when there is none that can be read. */
   takeSnapshot(repository: string, sessionId: string, commandId: string): Snapshot | undefined;
   openBreaks(repository: string, sessionId: string): readonly OpenBreak[];
@@ -241,6 +253,10 @@ export async function openLedger(options: LedgerOptions): Promise<Ledger> {
       (SELECT command_id FROM snapshots WHERE repository = ? AND session_id = ? ORDER BY stored_seq DESC LIMIT ?)`,
   );
   const readSnapshot = db.prepare('SELECT snapshot FROM snapshots WHERE repository = ? AND session_id = ? AND command_id = ?');
+  const listSnapshots = db.prepare(
+    `SELECT command_id, snapshot FROM snapshots WHERE repository = ? AND session_id = ? AND (command_id = ? OR instr(snapshot, ?) > 0)
+      ORDER BY stored_seq`,
+  );
   const dropSnapshot = db.prepare('DELETE FROM snapshots WHERE repository = ? AND session_id = ? AND command_id = ?');
   const readBreaks = db.prepare('SELECT breaks FROM open_breaks WHERE repository = ? AND session_id = ?');
   const writeBreaks = db.prepare(
@@ -293,6 +309,11 @@ export async function openLedger(options: LedgerOptions): Promise<Ledger> {
         trimSnapshots.run(repository, sessionId, repository, sessionId, SNAPSHOTS_PER_SESSION);
       });
     },
+    snapshots: (repository, sessionId, holding, commandId) =>
+      listSnapshots.all(repository, sessionId, commandId ?? '', `${JSON.stringify(holding)}:`).flatMap((row) => {
+        const snapshot = parseStored(snapshotSchema, row.snapshot);
+        return snapshot === undefined ? [] : [{ commandId: String(row.command_id), snapshot }];
+      }),
     takeSnapshot(repository, sessionId, commandId) {
       return db.transaction(() => {
         const text = readSnapshot.get(repository, sessionId, commandId)?.snapshot;

@@ -101,6 +101,7 @@ export const UNCHECKED_CODES = [
   'shared_rules_unreadable',
   'user_config_ignored',
   'rule_unreadable',
+  'look_unfinished',
 ] as const;
 export type UncheckedCode = (typeof UNCHECKED_CODES)[number];
 

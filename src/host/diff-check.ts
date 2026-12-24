@@ -7,6 +7,11 @@
  * that a move adds none. A file that matches HEAD after a command brings no break: what it holds is committed, so commit
  * and CI judge it, and HEAD may have moved because the command brought commits in.
  *
+ * A look that does not finish, at its deadline or by a fault, loses nothing. One before a command leaves a note, so
+ * that the look after it says the rules were not checked and calls no file another's. One after a command keeps the
+ * record, which the next look or Stop finishes: only files still as the command left them, or as the session itself
+ * left them since, are counted then.
+ *
  * The protected files are not counted: any change of one that the command leaves differing from HEAD is a break. A file
  * Atlas wrote because a person asked is not the command's (plan 05-29).
  */
@@ -14,7 +19,7 @@ import { createHash } from 'node:crypto';
 
 import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
-import type { JudgedBreak, Ledger, OpenBreak, Snapshot } from '../guide/index.ts';
+import type { Judged, JudgedBreak, Ledger, OpenBreak, Snapshot } from '../guide/index.ts';
 import { isCodeFile, PROFILE_CONCEPT_PATH, PROTECTED_RULE_ID, protectedFindings } from '../rulebook/index.ts';
 import type { FileChange, Finding } from '../rulebook/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
@@ -28,6 +33,8 @@ export interface DiffRepo {
   readonly worktree: string;
 }
 
+type Unchecked = Judged['unchecked'];
+
 interface InSession {
   readonly session_id: string;
 }
@@ -38,6 +45,10 @@ export interface StopResult {
   readonly open: readonly JudgedBreak[];
   /** Breaks recorded open in a file the rules cannot read now. They stay recorded and hold nobody. */
   readonly unread: readonly OpenBreak[];
+  /** Breaks recorded open that are proved gone. */
+  readonly resolved: readonly OpenBreak[];
+  /** The rules that could not be checked for a file that was looked at. */
+  readonly unchecked: Unchecked;
   /** Files differing from HEAD that this session did not leave that way, each said once. */
   readonly elsewhere: readonly { readonly path: string }[];
 }
@@ -56,28 +67,41 @@ export interface LeftFile {
 }
 
 export interface DiffCheck<R extends DiffRepo> {
-  /** Records the files as they are now, under the command's id. Over the deadline it records nothing and rejects. */
+  /** Records the files as they are now, under the command's id. Over the deadline it notes that alone, and rejects. */
   before(repo: R, session: InSession, commandId: string): Promise<void>;
-  /** What changed since `before`, taking its record. Without one, nothing is held against the session. */
+  /**
+   * What changed since `before`, taking its record once that is worked out. Without one, nothing is held against the
+   * session.
+   */
   after(repo: R, session: InSession, commandId: string): Promise<DiffResult>;
   atStop(repo: R, session: InSession): Promise<StopResult>;
   /** Notes what an edit that was let through is about to leave, so that it counts as the session's own. No git runs. */
   letThrough(repo: R, session: InSession, files: readonly LeftFile[]): Promise<void>;
 }
 
+/**
+ * Every use in a text that a rule would block, one entry for each use, and the rules that could not tell: nothing is
+ * known of what the file has for those. Null findings: nothing is known of the file at all. Asked without a text, the
+ * rules name themselves as unchecked for the file, and without a file for every one.
+ */
+export interface FileFindings {
+  readonly findings: readonly JudgedBreak[] | null;
+  readonly unchecked: Unchecked;
+}
+
 export interface DiffCheckDeps<R extends DiffRepo> {
   sourceTree(repo: R): SourceTree;
   ledgerOf(): Promise<Ledger | undefined>;
-  /**
-   * Every use in `content` that a rule would block, one entry for each use. Null: the rules could not read the file, so
-   * nothing is known of it.
-   */
-  findingsOf(repo: R, path: string, content: string): Promise<readonly JudgedBreak[] | null>;
+  /** What the rules say of one text; see `FileFindings`. */
+  findingsOf(repo: R, path: string | null, content: string | null): Promise<FileFindings>;
   readonly clock?: Pick<Clock, 'after'>;
   readonly deadlineMs?: number;
 }
 
 type Counts = NonNullable<Snapshot[string]['breaks']>;
+
+/** A record a look has to finish. */
+type Due = ReturnType<Ledger['snapshots']>[number];
 
 /** The files at one moment. */
 interface State {
@@ -89,7 +113,18 @@ interface State {
   readonly committed: ReadonlyMap<string, string>;
 }
 
-const NOTHING: DiffResult = { changes: [], breaks: [], open: [], unread: [], elsewhere: [] };
+const NOTHING: DiffResult = { changes: [], breaks: [], open: [], unread: [], resolved: [], unchecked: [], elsewhere: [] };
+
+/** Keys of a record that name no file: a path from the worktree root never starts with `/`. */
+const MARK: Snapshot[string] = { hash: null, breaks: null };
+/** The look before the command did not finish: the record says nothing of the files. */
+const UNREAD = '/unread';
+/** The command has run, and no look has finished the record yet. */
+const RAN = '/ran';
+/** A look read the files after the command; `/left/<path>` holds what each changed one was then. */
+const LEFT = '/left';
+const leftKey = (file: string): string => `${LEFT}/${file}`;
+const filesOf = (record: Snapshot): string[] => Object.keys(record).filter((key) => !key.startsWith('/'));
 
 /**
  * The places a command's changes are held to. The shared folder is not one: as a rule it lies outside the worktree, where git
@@ -111,6 +146,11 @@ const asBreak = ({ rule, approved_way, facts, path: target, key, draft }: Findin
 const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const fingerprintOfText = (text: string): string => createHash('sha256').update(text).digest('hex');
 const counterOf = (rule: string, key: string | undefined): string => `${rule}\n${key ?? ''}`;
+const identityOf = ({ rule, target, key }: JudgedBreak): string => JSON.stringify([rule.id, target, key ?? '']);
+
+const eachOnce = <T>(items: readonly T[], of: (item: T) => string): T[] => [...new Map(items.map((item) => [of(item), item])).values()];
+const onceEach = (unchecked: Unchecked): Unchecked =>
+  eachOnce(unchecked, (each) => `${each.rule_id}\n${each.reason}`).sort((a, b) => order(a.rule_id, b.rule_id) || order(a.reason, b.reason));
 
 /** The uses of each rule and key, with one of the findings that says what it is. */
 function tally(findings: readonly JudgedBreak[]): Map<string, { readonly finding: JudgedBreak; count: number }> {
@@ -201,10 +241,16 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     return read.kind === 'ok' ? read.text : undefined;
   }
 
+  /** What the rules say was not checked when a look could not read what it needed. */
+  async function notLooked(repo: R, file: string | null, reason: Unchecked[number]['reason'] = 'look_unfinished'): Promise<Unchecked> {
+    return (await deps.findingsOf(repo, file, null)).unchecked.map(({ rule_id }) => ({ rule_id, reason }));
+  }
+
   /** What `findingsOf` says of a text. A deleted file and a file that is no code hold nothing. */
-  async function findingsIn(repo: R, file: string, text: string | null | undefined): Promise<readonly JudgedBreak[] | null> {
-    if (!isCodeFile(file) || text === null) return [];
-    return text === undefined ? null : deps.findingsOf(repo, file, text);
+  async function findingsIn(repo: R, file: string, text: string | null | undefined, tooLarge = false): Promise<FileFindings> {
+    if (!isCodeFile(file) || text === null) return { findings: [], unchecked: [] };
+    if (text !== undefined) return deps.findingsOf(repo, file, text);
+    return { findings: null, unchecked: await notLooked(repo, file, tooLarge ? 'file_too_large' : 'look_unfinished') };
   }
 
   /** What tells one text of a file from another across events: its own hash, which needs no git. */
@@ -217,20 +263,23 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
   const noted = (repo: R, state: State, files: readonly string[]) =>
     Promise.all(files.map(async (file) => ({ path: file, hash: await fingerprint(repo, file, state.hashes.get(file) ?? null) })));
 
-  /** The session's open breaks, parted into those still there and those in a file that cannot be read now. */
+  /** The session's open breaks, parted into those still there, those that are gone and those nothing can tell of. */
   async function stillOpen(
     repo: R,
     ledger: Ledger,
     session: string,
     state: State,
     moment: 'after' | 'stop',
-  ): Promise<Pick<DiffResult, 'open' | 'unread'>> {
+  ): Promise<Pick<DiffResult, 'open' | 'unread' | 'resolved' | 'unchecked'>> {
     const open: JudgedBreak[] = [];
     const unread: OpenBreak[] = [];
-    const files = new Map<string, Promise<readonly JudgedBreak[] | null>>();
-    const readNow = async (file: string): Promise<readonly JudgedBreak[] | null> => {
+    const resolved: OpenBreak[] = [];
+    const unchecked: Unchecked[number][] = [];
+    const files = new Map<string, Promise<FileFindings>>();
+    const readNow = async (file: string): Promise<FileFindings> => {
       const read = await deps.sourceTree(repo).readText(repo.worktree, file);
-      return read.kind === 'missing' ? [] : findingsIn(repo, file, read.kind === 'ok' ? read.text : undefined);
+      if (read.kind === 'missing') return { findings: [], unchecked: [] };
+      return findingsIn(repo, file, read.kind === 'ok' ? read.text : undefined, read.kind === 'too_large');
     };
     const recorded = ledger.openBreaks(repo.worktree, session);
     const guarded = await guardedIn(
@@ -242,20 +291,23 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       if (broken.rule === PROTECTED_RULE_ID) {
         const now = guarded.find((each) => each.target === broken.target);
         if (now !== undefined) open.push({ ...now, baseline: 0, moment });
+        if (now === undefined || (now.key ?? '') !== broken.key) resolved.push(broken);
         continue;
       }
-      let findings = files.get(broken.target);
-      if (findings === undefined) files.set(broken.target, (findings = readNow(broken.target)));
-      const found = await findings;
-      if (found === null) {
+      let judged = files.get(broken.target);
+      if (judged === undefined) files.set(broken.target, (judged = readNow(broken.target)));
+      const { findings, unchecked: skipped } = await judged;
+      unchecked.push(...skipped);
+      if (findings === null || skipped.some((each) => each.rule_id === broken.rule)) {
         unread.push(broken);
         continue;
       }
-      const now = tally(found).get(counterOf(broken.rule, broken.key));
+      const now = tally(findings).get(counterOf(broken.rule, broken.key));
       const baseline = broken.baseline ?? 0;
       if (now !== undefined && now.count > baseline) open.push({ ...now.finding, baseline, moment });
+      else resolved.push(broken);
     }
-    return { open, unread };
+    return { open, unread, resolved, unchecked };
   }
 
   /** The changed files that are not the session's own, or not as it left them, and not said before. Notes them as said. */
@@ -285,15 +337,15 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
   }
 
   /** What changed against the record, and the uses that were added. */
-  async function compare(repo: R, record: Snapshot, state: State): Promise<Pick<DiffResult, 'changes' | 'breaks'> & { readonly paths: readonly string[] }> {
+  async function compare(
+    repo: R,
+    record: Snapshot,
+    state: State,
+    counts: (file: string) => boolean,
+  ): Promise<Pick<DiffResult, 'changes' | 'breaks' | 'unchecked'> & { readonly paths: readonly string[] }> {
     const entryOf = (file: string) => (Object.hasOwn(record, file) ? record[file] : undefined);
-    const differing = [...state.hashes]
-      .filter(([file, hash]) => {
-        const entry = entryOf(file);
-        return entry === undefined ? hash !== null : entry.hash !== hash;
-      })
-      .map(([file]) => file)
-      .sort(order);
+    const differing = differingIn(record, state).filter(counts);
+    const unchecked: Unchecked[number][] = [];
     const texts = await committedTexts(repo, record, differing);
     const dirty = new Set(state.dirty);
     const paths: string[] = [];
@@ -309,14 +361,21 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       changes.push({ path: file, before: clean ?? null, after: after ?? null });
       if (!dirty.has(file)) continue;
       let was: Counts | null;
+      // A rule that could not tell of either text is not counted: what the file had or has for it is not known.
+      let unknown = (entry?.unchecked ?? []) as Unchecked;
       if (entry === undefined || entry.hash === null) was = [];
       else if (entry.breaks !== null) was = entry.breaks;
       else {
         const found = await findingsIn(repo, file, clean);
-        was = found === null ? null : countsOf(found);
+        was = found.findings === null ? null : countsOf(found.findings);
+        unknown = [...unknown, ...found.unchecked];
       }
       const is = await findingsIn(repo, file, after);
-      if (was !== null && is !== null) counted.push({ was, is: tally(is) });
+      unknown = [...unknown, ...is.unchecked];
+      unchecked.push(...unknown);
+      if (was === null || is.findings === null) continue;
+      const skipped = new Set(unknown.map((each) => each.rule_id));
+      counted.push({ was: was.filter(({ rule }) => !skipped.has(rule)), is: tally(is.findings.filter(({ rule }) => !skipped.has(rule.id))) });
     }
 
     const before = new Map<string, number>();
@@ -337,48 +396,139 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       }
     }
     for (const broken of await guardedIn(repo, state, paths)) breaks.push({ ...broken, baseline: 0, moment: 'after' });
-    return { changes, breaks, paths };
+    return { changes, breaks, paths, unchecked };
+  }
+
+  /** The files that are not as the record has them. */
+  const differingIn = (record: Snapshot, state: State): string[] =>
+    [...state.hashes]
+      .filter(([file, hash]) => (Object.hasOwn(record, file) ? record[file]?.hash !== hash : hash !== null))
+      .map(([file]) => file)
+      .sort(order);
+
+  /** Notes in each record what its changed files are now, the first time a look reads the files after its command. */
+  function noteLeft(ledger: Ledger, repo: R, session: string, due: readonly Due[], state: State): void {
+    const kept = new Set(ledger.snapshots(repo.worktree, session, RAN).map((each) => each.commandId));
+    for (const { commandId, snapshot } of due) {
+      if (!kept.has(commandId) || Object.hasOwn(snapshot, UNREAD) || Object.hasOwn(snapshot, LEFT)) continue;
+      const left = differingIn(snapshot, state).map((file) => [leftKey(file), { hash: state.hashes.get(file) ?? null, breaks: null }] as const);
+      ledger.putSnapshot(repo.worktree, session, commandId, { ...snapshot, ...Object.fromEntries(left), [LEFT]: MARK });
+    }
+  }
+
+  /**
+   * What the commands of `due` changed and broke. `current` is the command that was just looked at, whose files are all
+   * its own; of an older one only what is still as it was left, or as the session left it since, is counted. A record
+   * without the look before it gives nothing, and the changed files are then noted as the session's, so that none is
+   * called another's.
+   */
+  async function finish(repo: R, ledger: Ledger, session: string, due: readonly Due[], state: State, current?: string) {
+    const known = ledger.knownFiles(repo.worktree, session);
+    const paths = new Set<string>();
+    const breaks: JudgedBreak[] = [];
+    const unchecked: Unchecked[number][] = [];
+    let changes: readonly FileChange[] = [];
+    let unread = false;
+    // The current command first: what it changed is the session's own for the older records.
+    const ordered = [...due].sort((a, b) => Number(b.commandId === current) - Number(a.commandId === current));
+    for (const { commandId, snapshot } of ordered) {
+      if (Object.hasOwn(snapshot, UNREAD)) {
+        unread = true;
+        for (const file of state.dirty) paths.add(file);
+        continue;
+      }
+      const narrowed = commandId !== current && Object.hasOwn(snapshot, LEFT);
+      const since = new Set<string>();
+      if (narrowed) {
+        for (const file of differingIn(snapshot, state)) {
+          const hash = state.hashes.get(file) ?? null;
+          const left = snapshot[leftKey(file)];
+          if (paths.has(file) || (left !== undefined && left.hash === hash)) since.add(file);
+          else if (known.has(file) && known.get(file) === (await fingerprint(repo, file, hash))) since.add(file);
+        }
+      }
+      const found = await compare(repo, snapshot, state, (file) => !narrowed || since.has(file));
+      if (commandId === current) changes = found.changes;
+      for (const file of found.paths) paths.add(file);
+      breaks.push(...found.breaks);
+      unchecked.push(...found.unchecked);
+    }
+    if (unread) unchecked.push(...(await notLooked(repo, null)));
+    return { changes, breaks: eachOnce(breaks, identityOf), paths, unchecked };
+  }
+
+  /** The records to finish: of the command that was just looked at, and of those no look has finished. */
+  const dueIn = (ledger: Ledger, repo: R, session: string, current?: string): readonly Due[] =>
+    ledger.snapshots(repo.worktree, session, RAN, current);
+
+  function drop(ledger: Ledger, repo: R, session: string, due: readonly Due[]): void {
+    for (const { commandId } of due) ledger.takeSnapshot(repo.worktree, session, commandId);
   }
 
   return {
-    before: (repo, session, commandId) =>
-      bounded(async (expired) => {
+    async before(repo, session, commandId) {
+      try {
+        await bounded(async (expired) => {
+          const ledger = await deps.ledgerOf();
+          if (ledger === undefined) return;
+          const state = await stateOf(repo, []);
+          const record: Snapshot = Object.fromEntries([...state.hashes].map(([file, hash]) => [file, { hash, breaks: null }]));
+          for (const file of state.dirty) {
+            const hash = state.hashes.get(file) ?? null;
+            const found = await findingsIn(repo, file, hash === null ? null : await textOf(repo, file));
+            // Null uses of a changed file: its content is not in git, so it is never counted.
+            record[file] = {
+              hash,
+              breaks: found.findings === null ? null : countsOf(found.findings),
+              ...(found.unchecked.length === 0 ? {} : { unchecked: [...found.unchecked] }),
+            };
+          }
+          if (!expired()) ledger.putSnapshot(repo.worktree, session.session_id, commandId, record);
+        });
+      } catch (error) {
         const ledger = await deps.ledgerOf();
-        if (ledger === undefined) return;
-        const state = await stateOf(repo, []);
-        const record: Snapshot = Object.fromEntries([...state.hashes].map(([file, hash]) => [file, { hash, breaks: null }]));
-        for (const file of state.dirty) {
-          const hash = state.hashes.get(file) ?? null;
-          const found = await findingsIn(repo, file, hash === null ? null : await textOf(repo, file));
-          // Null uses of a changed file: its content is not in git, so it is never counted.
-          record[file] = { hash, breaks: found === null ? null : countsOf(found) };
-        }
-        if (!expired()) ledger.putSnapshot(repo.worktree, session.session_id, commandId, record);
-      }),
+        ledger?.putSnapshot(repo.worktree, session.session_id, commandId, { [UNREAD]: MARK });
+        throw error;
+      }
+    },
 
     after: (repo, session, commandId) =>
       bounded(async (expired) => {
         const ledger = await deps.ledgerOf();
         if (ledger === undefined) return NOTHING;
-        const record = ledger.takeSnapshot(repo.worktree, session.session_id, commandId);
-        const state = await stateOf(repo, record === undefined ? [] : Object.keys(record));
-        const { changes, breaks, paths } = record === undefined ? { ...NOTHING, paths: [] } : await compare(repo, record, state);
-        const own = await noted(repo, state, paths);
+        const { session_id: id } = session;
+        // Marked before anything slow, so that a look that does not finish leaves the record to be finished.
+        const own = ledger.snapshots(repo.worktree, id, RAN, commandId).find((each) => each.commandId === commandId);
+        if (own !== undefined) ledger.putSnapshot(repo.worktree, id, commandId, { ...own.snapshot, [RAN]: MARK });
+        const due = dueIn(ledger, repo, id, commandId);
+        const state = await stateOf(repo, due.flatMap(({ snapshot }) => filesOf(snapshot)));
+        noteLeft(ledger, repo, id, due, state);
+        const { changes, breaks, paths, unchecked } = await finish(repo, ledger, id, due, state, commandId);
+        const mine = await noted(repo, state, [...paths]);
         if (expired()) return NOTHING;
-        ledger.noteFiles(repo.worktree, session.session_id, own);
-        const open = await stillOpen(repo, ledger, session.session_id, state, 'after');
-        const elsewhere = await elsewhereIn(repo, ledger, session.session_id, state, new Set(paths), expired);
-        return { changes, breaks, ...open, elsewhere };
+        ledger.noteFiles(repo.worktree, id, mine);
+        const open = await stillOpen(repo, ledger, id, state, 'after');
+        const elsewhere = await elsewhereIn(repo, ledger, id, state, paths, expired);
+        if (!expired()) drop(ledger, repo, id, due);
+        return { changes, breaks, ...open, unchecked: onceEach([...unchecked, ...open.unchecked]), elsewhere };
       }),
 
     atStop: (repo, session) =>
       bounded(async (expired) => {
         const ledger = await deps.ledgerOf();
         if (ledger === undefined) return NOTHING;
-        const state = await stateOf(repo, []);
-        const open = await stillOpen(repo, ledger, session.session_id, state, 'stop');
-        const elsewhere = await elsewhereIn(repo, ledger, session.session_id, state, new Set(), expired);
-        return { ...open, elsewhere };
+        const { session_id: id } = session;
+        const due = dueIn(ledger, repo, id);
+        const state = await stateOf(repo, due.flatMap(({ snapshot }) => filesOf(snapshot)));
+        const { breaks, paths, unchecked } = await finish(repo, ledger, id, due, state);
+        const mine = await noted(repo, state, [...paths]);
+        if (expired()) return NOTHING;
+        ledger.noteFiles(repo.worktree, id, mine);
+        const found = await stillOpen(repo, ledger, id, state, 'stop');
+        const elsewhere = await elsewhereIn(repo, ledger, id, state, paths, expired);
+        if (!expired()) drop(ledger, repo, id, due);
+        const open = eachOnce([...breaks.map((broken) => ({ ...broken, moment: 'stop' as const })), ...found.open], identityOf);
+        return { ...found, open, unchecked: onceEach([...unchecked, ...found.unchecked]), elsewhere };
       }),
 
     async letThrough(repo, session, files) {
