@@ -952,3 +952,19 @@ test('with 200 rule files the set is loaded when the profile is read, and judgin
   assert.ok(denied.permissionDecisionReason?.includes('repo/banned-199'), denied.permissionDecisionReason);
   assert.deepEqual(made.recorder.starts, []);
 });
+
+test('no edit starts the linter', async (t) => {
+  const check = 'x-atlas-check: { kind: required_lint_rule, linter_rule: no-eval }\nx-atlas-approved-way: { text: Call the parser. }\n';
+  const made = await world(t, {
+    committed: {
+      'okf/atlas/rules/no-eval.md': approvedByHand(`type: Governed Rule\ntitle: No eval\n${check}`),
+      'eslint.config.js': "export default [{ rules: { 'no-eval': 'error' } }];\n",
+    },
+  });
+  const content = 'export const run = (text) => eval(text);\n';
+  const output = await write(made, content, 'src/run.js');
+  assert.equal(output.permissionDecision, undefined);
+  // T-05-63: the rule was seen and left to the full lane, and the host started nothing for it.
+  assert.ok(output.additionalContext?.includes('Not judged by the edit hook: repo/no-eval.'), output.additionalContext);
+  assert.deepEqual(made.recorder.starts, []);
+});

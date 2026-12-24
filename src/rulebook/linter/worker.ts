@@ -10,7 +10,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { linterRequestSchema } from './protocol.ts';
+import { LINTABLE_FILE, linterRequestSchema } from './protocol.ts';
 import type { LinterFileResult, LinterReply, LinterRequest, LinterRule } from './protocol.ts';
 
 // The real standard output is kept for the reply before any repository code loads; what that code writes goes nowhere.
@@ -54,7 +54,6 @@ interface TypeScriptEslint {
 
 const PLUGIN = '@typescript-eslint';
 const TYPESCRIPT_FILE = /\.(?:ts|tsx|mts|cts)$/;
-const SOURCE_FILE = /\.(?:js|mjs|cjs|jsx|ts|tsx|mts|cts)$/;
 const SOURCE_GLOB = '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts}';
 const CONFIG_ERROR: LinterReply = { state: 'config_error' };
 const NOT_INSTALLED: LinterReply = { state: 'not_installed' };
@@ -90,7 +89,7 @@ function additionFor(file: string, config: CalculatedConfig | undefined, rules: 
   return {
     uncovered,
     plugin: rules.some((rule) => rule.id.startsWith(`${PLUGIN}/`)) && !Object.hasOwn(config?.plugins ?? {}, PLUGIN),
-    parser: uncovered ? SOURCE_FILE.test(file) && (TYPESCRIPT_FILE.test(file) || file.endsWith('.jsx')) : TYPESCRIPT_FILE.test(file) && readsNoTypes,
+    parser: uncovered ? LINTABLE_FILE.test(file) && (TYPESCRIPT_FILE.test(file) || file.endsWith('.jsx')) : TYPESCRIPT_FILE.test(file) && readsNoTypes,
     off: rules.filter((rule) => !isOn(config?.rules !== undefined && Object.hasOwn(config.rules, rule.id) ? config.rules[rule.id] : undefined)),
   };
 }
@@ -164,7 +163,8 @@ async function answer(request: LinterRequest): Promise<LinterReply> {
     const findings = parseError
       ? []
       : messages.flatMap(({ ruleId, line }) => (ruleId !== null && wanted.has(ruleId) ? [{ rule: ruleId, line: line ?? 0 }] : []));
-    results.push({ path: file.path, findings, parse_error: parseError });
+    // With `warnIgnored: false`, a file the configuration ignores has no result at all.
+    results.push({ path: file.path, findings, parse_error: parseError, ...(linted === undefined ? { ignored: true as const } : {}) });
   }
   return { state: 'ok', files: results };
 }

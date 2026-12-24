@@ -55,7 +55,12 @@ export interface ConceptBase {
 export type RuleCheck =
   | { readonly kind: 'banned_import'; readonly specifier: string; readonly folders: readonly string[] | null }
   | { readonly kind: 'banned_symbol'; readonly symbol: string }
-  | { readonly kind: 'required_lint_rule'; readonly linter_rule: string; readonly options: readonly unknown[] | null };
+  | {
+      readonly kind: 'required_lint_rule';
+      readonly linter_rule: string;
+      readonly options: readonly unknown[] | null;
+      readonly folders: readonly string[] | null;
+    };
 
 export interface ApprovedWay {
   readonly text: string;
@@ -136,6 +141,7 @@ const CHECKS = {
     kind: z.literal('required_lint_rule'),
     linter_rule: z.string().max(200).regex(LINTER_RULE),
     options: z.array(z.unknown()).optional(),
+    folders: z.array(repoPath).min(1).optional(),
   }),
 };
 
@@ -225,7 +231,10 @@ function checkOf(value: unknown): ConceptResult<RuleCheck | null> {
     case 'banned_symbol':
       return { ok: true, value: check };
     case 'required_lint_rule':
-      return { ok: true, value: { kind: check.kind, linter_rule: check.linter_rule, options: check.options ?? null } };
+      return {
+        ok: true,
+        value: { kind: check.kind, linter_rule: check.linter_rule, options: check.options ?? null, folders: check.folders ?? null },
+      };
   }
 }
 

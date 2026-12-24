@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { compilerWorkerShape, createRealRunner, decide } from '../command-runner/index.ts';
+import { compilerWorkerShape, createRealRunner, decide, eslintWorkerShape } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
 import { SchemaTooNew, catalogFile, findExistingStore, probeStore } from '../fact-store/index.ts';
 import type { ResolveStoreLocationInput } from '../fact-store/index.ts';
@@ -27,7 +27,7 @@ import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
 import { ERROR_SCHEMA, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
 import type { GuideStatus, GuidedRefusal } from '../query/index.ts';
-import { readProfileStatus } from '../rulebook/index.ts';
+import { readProfileStatus, resolveLinterWorkerPath } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
@@ -122,10 +122,11 @@ export function createHost(options: HostOptions): Host {
   const userList = options.userPermissions ?? ((): UserPermissions | undefined => config.permissions);
   const grantedTo = (context: RequestContext): UserPermissions | undefined => permissionsFor(context.origin, context.allowBuild, userList());
   const transport = options.transport ?? (composedContext.origin === 'cli' ? 'in-process' : 'stdio');
-  // The compiler worker is started only through the runner's exact built-in shape (plan 03-19), built here from the running
-  // Node and the package's own worker file. A Host given its own runner was composed with the same shape.
-  const builtinShapes = (): [ReturnType<typeof compilerWorkerShape>] => [
+  // The compiler and linter workers are started only through the runner's exact built-in shapes (plans 03-19 and 05-28),
+  // built here from the running Node and the package's own worker files. A Host given its own runner was composed with them.
+  const builtinShapes = (): ReturnType<typeof compilerWorkerShape>[] => [
     compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() }),
+    eslintWorkerShape({ execPath: process.execPath, workerPath: resolveLinterWorkerPath() }),
   ];
   // Git and the built-in workers: this runner needs no user list.
   const getRunner = (): CommandRunner => (runner ??= createRealRunner({ builtinShapes: builtinShapes() }));

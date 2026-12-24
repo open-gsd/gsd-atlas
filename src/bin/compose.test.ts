@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { TestContext } from 'node:test';
 import { runCli } from '../cli/index.ts';
-import { allowAll, commandHash, createRealRunner } from '../command-runner/index.ts';
+import { allowAll, commandHash, createRealRunner, ESLINT_WORKER_ID } from '../command-runner/index.ts';
 import type { CommandRunner, CommandSpec, UserPermissions } from '../command-runner/index.ts';
 import { PROTOCOL_VERSION } from '../facts/index.ts';
 import { serveHostSocket } from '../host-transport/index.ts';
@@ -12,6 +12,7 @@ import type { HostSocketServer } from '../host-transport/index.ts';
 import { loadUserConfig, needsApprovalFrom } from '../host/index.ts';
 import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
+import { resolveLinterWorkerPath } from '../rulebook/index.ts';
 import { createTempGitRepo, makeTempDir, realPath } from '../test-kit/index.ts';
 import { runCliMain } from './cli-main.ts';
 import { KNOWN_ADAPTERS, composeCliClient, composeHost, makeRunner, parseMcpFlags, readVersion, residentHostPaths } from './compose.ts';
@@ -595,5 +596,31 @@ describe('gsd-atlas and the resident host (Q6 = through-host)', { skip: process.
     assert.equal(done.code, 2, done.stdout);
     assert.deepEqual(codesOf(done.stdout), ['host_unreachable']);
     assert.equal(fs.existsSync(path.join(world.repo, '.git', 'gsd-atlas')), false);
+  });
+});
+
+describe('makeRunner: the linter worker', () => {
+  it('starts it by its exact shape for either origin, and refuses any other argument', async (t) => {
+    const tmp = makeTempDir();
+    t.after(() => {
+      tmp.cleanup();
+    });
+    const repo = realPath(tmp.path);
+    const worker = {
+      executable: process.execPath,
+      args: [resolveLinterWorkerPath()],
+      builtinId: ESLINT_WORKER_ID,
+      env: { GSD_ATLAS_WORKER: '1' },
+      cwd: repo,
+      stdin: JSON.stringify({ repoDir: repo, rules: [{ id: 'no-eval' }], files: [] }),
+    };
+    for (const origin of ['cli', 'mcp'] as const) {
+      const runner = makeRunner({ env: process.env, origin });
+      const started = await runner.run(worker, { repo });
+      assert.equal(started.denied, undefined, JSON.stringify(started.denied));
+      assert.equal(started.ok, true, origin);
+      const other = await runner.run({ ...worker, args: [...worker.args, '--extra'] }, { repo });
+      assert.equal(other.denied?.code, 'command_denied', origin);
+    }
   });
 });

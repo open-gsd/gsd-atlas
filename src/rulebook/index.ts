@@ -4,6 +4,11 @@ export type { FileChange, Finding, JudgeDeps, JudgeInput, Judgement, RuleId, Unc
 export type { ApiFacts, Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
 export { BUILTIN_FAMILIES } from './families/wording.ts';
 export type { BuiltinFamily } from './families/wording.ts';
+export { lintChanges, linterFindings } from './linter/findings.ts';
+export type { LinterFindings, LinterFindingsInput, LintPort, LintPortOutcome, LintRequest } from './linter/findings.ts';
+export { runLinter } from './linter/run.ts';
+export type { LinterFailure, LinterOutcome, RunLinterOptions } from './linter/run.ts';
+export { resolveLinterWorkerPath } from './linter/worker-url.ts';
 export { applicableRules, authoredFindings } from './authored.ts';
 export type { ActiveRule, ApplicableRules } from './authored.ts';
 export { applyPrecedence, emptyRuleSet, factHash } from './precedence.ts';

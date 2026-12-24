@@ -9,6 +9,7 @@ import { approvalOf } from './bundle/concepts.ts';
 import type { RuleConcept } from './bundle/concepts.ts';
 import type { Fact } from './families/index.ts';
 import type { Finding } from './judge.ts';
+import { LINTABLE_FILE } from './linter/protocol.ts';
 import type { ApiUse, UseForm } from './uses/analyse.ts';
 
 /** A rule of the repository or the shared folder, as the caller hands it in. */
@@ -66,7 +67,8 @@ export const below = (path: string, folder: string): boolean => path.startsWith(
 export function concerns({ concept }: ActiveRule, path: string): boolean {
   const { check } = concept;
   if (check === null) return false;
-  if (check.kind !== 'banned_import' || check.folders === null) return true;
+  if (check.kind === 'required_lint_rule' && !LINTABLE_FILE.test(path)) return false;
+  if (check.kind === 'banned_symbol' || check.folders === null) return true;
   return check.folders.some((folder) => below(path, folder));
 }
 
@@ -101,7 +103,7 @@ function cited(place: string): Fact {
 }
 
 /** The finding of one rule and key: the rule's own words, the use itself and what the rule cites. */
-function findingOf(rule: ActiveRule, key: string, path: string): Finding {
+export function findingOf(rule: ActiveRule, key: string, path: string): Finding {
   const { concept } = rule;
   const { check, approved_way: way } = concept;
   const id = shownId(rule);
@@ -111,7 +113,8 @@ function findingOf(rule: ActiveRule, key: string, path: string): Finding {
   const day = approval.state === 'approved' ? DAY.exec(approval.at)?.[0] : undefined;
   const signed = approval.state === 'approved' ? { verified_by: approval.by } : {};
   const text = way?.text ?? `${concept.title}. This rule names no approved way, so it only advises.`;
-  const statement = `${key} is ${check?.kind === 'banned_import' ? 'imported' : 'used'} here.`;
+  const found = check?.kind === 'required_lint_rule' ? "reported by the project's linter" : check?.kind === 'banned_import' ? 'imported' : 'used';
+  const statement = `${key} is ${found} here.`;
   return {
     rule: {
       id,
@@ -164,7 +167,7 @@ export interface ApplicableRules {
 /** Whether a folder rule is about `path`, which may name a file or a folder. */
 function applies({ concept: { check, platforms } }: ActiveRule, path: string | undefined, platform: string): boolean {
   if (platforms.length > 0 && !platforms.includes(platform)) return false;
-  if (path === undefined || check?.kind !== 'banned_import' || check.folders === null) return true;
+  if (path === undefined || check === null || check.kind === 'banned_symbol' || check.folders === null) return true;
   return check.folders.some((folder) => path === folder || below(path, folder));
 }
 
