@@ -480,6 +480,8 @@ const WIDGETS = {
         { type: 'method', name: 'polish', textRaw: '`widgets.polish()`', stability: 2 },
         // Missing in the first versions that the range below allows.
         { type: 'method', name: 'burnish', textRaw: '`widgets.burnish()`', stability: 2, meta: { added: ['v24.5.0'] } },
+        // Deprecated with a replacement, which its text names.
+        { type: 'method', name: 'tarnish', textRaw: '`widgets.tarnish()`', stability: 0, stabilityText: 'Deprecated: Use `widgets.polish()` instead.' },
       ],
     },
     // Invented members of modules that Node gives under more than one name, and an invented global.
@@ -657,6 +659,27 @@ test('a rule without facts does not silence the others after a command', async (
   assert.ok(after.unchecked?.some((each) => each.reason === 'sdk_facts_missing'), JSON.stringify(after));
   assert.equal(after.kind, 'redirect', JSON.stringify(after));
   assert.equal((await world.stop('s1')).kind, 'redirect');
+});
+
+test('a deprecated Node API is told after a command and holds Stop where no TypeScript is installed', async (t) => {
+  const tarnished = "import * as widgets from 'node:widgets';\nwidgets.tarnish();\n";
+  const world = await diffWorld(t);
+  assert.equal((await world.edit('e1', 'src/a.ts', tarnished)).kind, 'redirect');
+
+  const after = await world.command('c1', () => world.write('src/b.ts', tarnished));
+  assert.deepEqual([after.kind, after.already_written, after.path], ['redirect', true, 'src/b.ts'], JSON.stringify(after));
+  assert.ok(
+    after.unchecked?.some((each) => each.rule_id === 'atlas/deprecated-api' && each.reason === 'typescript_facts_missing'),
+    JSON.stringify(after),
+  );
+  assert.equal((await world.stop('s1')).kind, 'redirect');
+
+  // The same change in the file of the refused edit is another way to it.
+  const denied = await world.command('c2', () => world.write('src/a.ts', tarnished));
+  assert.deepEqual([denied.kind, denied.escalation?.because], ['escalate', 'another_way'], JSON.stringify(denied));
+  world.write('src/a.ts', PLAIN);
+  world.write('src/b.ts', PLAIN);
+  assert.equal((await world.stop('s2')).kind, 'proceed');
 });
 
 test('a break written after the last command does not hold the session', async (t) => {
