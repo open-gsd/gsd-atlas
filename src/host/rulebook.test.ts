@@ -6,11 +6,13 @@ import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { createRealRunner } from '../command-runner/index.ts';
+import { openCatalog } from '../fact-store/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import { systemClock } from '../facts/index.ts';
 import type { TellEvent } from '../guide/index.ts';
 import { emptyRuleSet, readRuleConcept } from '../rulebook/index.ts';
 import type { ActiveRule, ProfileReading } from '../rulebook/index.ts';
+import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
 import { composeRulebook } from './rulebook.ts';
@@ -87,7 +89,7 @@ function world(t: TestContext, files: Readonly<Record<string, string>> = {}, rul
     }) as TellEvent;
   const write = (file: string, content: string, cwd = root) =>
     rulebook.judgeEvent(repo, event({ paths: [file], changes: [{ path: file, operation: 'write', content }] }, cwd), PROFILE);
-  return { base, root, repo, rulebook, event, write };
+  return { base, root, repo, rulebook, event, write, catalogFile: path.join(base, 'cache', 'catalog.db') };
 }
 
 test('the words of a rule that no person approved are not given as the answer of Atlas', async (t) => {
@@ -155,4 +157,34 @@ test('while the grammars load, a protected file is protected and the rules of th
   assert.deepEqual(judged?.breaks.map(({ rule }) => rule.id), ['atlas/protected-files']);
   assert.ok(judged?.unchecked.some(({ rule_id, reason }) => rule_id === 'repo/helper' && reason === 'sdk_facts_missing'), JSON.stringify(judged));
   assert.equal(judged?.failed, true);
+});
+
+const WIDGETS = {
+  type: 'module',
+  source: 'doc/api/widgets.md',
+  modules: [
+    {
+      type: 'module',
+      name: 'widgets',
+      textRaw: 'Widgets',
+      methods: [{ type: 'method', name: 'frobnicate', textRaw: '`widgets.frobnicate()`', stability: 1.1, meta: { added: ['v24.0.0'] } }],
+    },
+  ],
+};
+
+test('a catalog that was replaced is read anew', async (t) => {
+  const { write, catalogFile } = world(t);
+  const unread = async (file: string): Promise<boolean> =>
+    (await write(file, "import 'node:widgets';\n"))?.unchecked.some(({ reason }) => reason === 'sdk_facts_missing') === true;
+  assert.ok(await unread('src/a.js'), 'the first catalog holds no facts');
+
+  // As a refresh repairs a damaged catalog: the file is removed and built again.
+  for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${catalogFile}${suffix}`, { force: true });
+  const parsed = parseNodeApi(WIDGETS, { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt: '2026-12-23T00:00:00.000Z' });
+  assert.ok(!('error' in parsed), JSON.stringify(parsed));
+  const built = await openCatalog({ file: catalogFile });
+  built.replaceSdk(parsed.sdk, parsed.symbols);
+  built.close();
+
+  assert.equal(await unread('src/b.js'), false);
 });

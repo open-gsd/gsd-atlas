@@ -533,15 +533,36 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   /** How often the grammar engine threw. */
   let faults = 0;
   let opening: Promise<Catalog> | undefined;
+  /** Which file the open catalog is. */
+  let opened: string | undefined;
+  /** Catalogs of files that were replaced. A running judgement may still read one, so they are closed with the rest. */
+  const replaced: Catalog[] = [];
   let analyser: UseAnalyser | undefined;
   let closed = false;
 
-  /** The catalog, opened by the first edit. A failed open is tried again by the next one. */
+  const fileNow = (): string | undefined => {
+    const stat = fs.statSync(options.catalogFile, { throwIfNoEntry: false });
+    return stat === undefined ? undefined : `${String(stat.dev)}:${String(stat.ino)}`;
+  };
+
+  /**
+   * The catalog, opened by the first edit. A failed open is tried again by the next one, and a file that was replaced, as
+   * a refresh does with a damaged catalog, is opened anew.
+   */
   async function catalogNow(): Promise<Catalog | undefined> {
     if (closed) return undefined;
+    const held = opening;
+    const now = opened === undefined ? undefined : fileNow();
+    if (held !== undefined && now !== undefined && now !== opened) {
+      opening = undefined;
+      opened = undefined;
+      void held.then((catalog) => replaced.push(catalog)).catch(() => undefined);
+    }
     const wanted = (opening ??= openCatalog({ file: options.catalogFile }));
     try {
-      return await wanted;
+      const catalog = await wanted;
+      if (opening === wanted) opened ??= fileNow();
+      return catalog;
     } catch {
       // A later call may have started an open of its own meanwhile, which stays.
       if (opening === wanted) opening = undefined;
@@ -708,6 +729,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
       const catalog = await opening?.catch(() => undefined);
       opening = undefined;
       catalog?.close();
+      for (const each of replaced.splice(0)) each.close();
       await analyser?.dispose();
       analyser = undefined;
     },
