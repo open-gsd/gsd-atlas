@@ -71,8 +71,8 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **GUIDE-05**: A Claude Code `PreToolUse` hook on file edits (`Write`, `Edit`, `MultiEdit`) and on Xcode MCP write tools turns a `redirect` into a deny whose reason holds the rule, the approved way and the facts, judged against the proposed content; the agent's compliant retry passes. [PRD 4.3; ADR 31 d5; ADR 34 d2]
 - [x] **GUIDE-06**: Whether a change is blocked depends on the change, not on whether the agent asked first, and reads and searches are never blocked (Atlas's answer is attached as context only). [ADR 31 d5; FEATURES 4.3 anti-features]
 - [x] **GUIDE-07**: No facts, no block: when facts stay stale or Atlas has no approved way to offer, the verdict is `proceed` with the reason in `degraded`. [ADR 31 d4]
-- [ ] **GUIDE-08**: When the same session, rule and target have been redirected twice, the next verdict is `escalate` (still a block, handed to the planner or a person); repeats are also counted per session and rule; the session ledger is persisted and survives a host restart. [ADR 31 d6; Pitfall 3]
-- [ ] **GUIDE-09**: Writes made another way (shell commands, MCP write tools, subagents) are judged by a diff check against the Source Tree snapshot after shell tool calls and at Stop, and writing a redirected target another way escalates. [ADR 31 d5; Pitfall 1]
+- [x] **GUIDE-08**: When the same session, rule and target have been redirected twice, the next verdict is `escalate` (still a block, handed to the planner or a person); repeats are also counted per session and rule; the session ledger is persisted and survives a host restart. [ADR 31 d6; Pitfall 3]
+- [x] **GUIDE-09**: Writes made another way (shell commands, MCP write tools, subagents) are judged by a diff check against the Source Tree snapshot after shell tool calls and at Stop, and writing a redirected target another way escalates. [ADR 31 d5; Pitfall 1]
 - [ ] **GUIDE-10**: Atlas merges its findings (diff check, checklist, coordination) into at most one Stop redirect per stop attempt and escalates on the second consecutive one, verified with MemPalace's own Stop and PreCompact hooks enabled. [Pitfall 3]
 - [x] **GUIDE-11**: The same event gets the same verdict on every surface and in every deployment; there are no enforcement modes, and the surface changes only who receives grilling questions. [ADR 31 d7, answer 7]
 - [x] **GUIDE-12**: When a hook cannot reach Atlas it fails open, and the outage shows in the next SessionStart context and in `status`; each host adapter sets an explicit short timeout, emits valid JSON or nothing, and is tested with malformed-output, timeout and Atlas-down fixtures. [ADR 31 d8; Pitfalls 2, 4]
@@ -162,7 +162,7 @@ Note for planning: gsd-core's own `mempalace` capability already writes a wing p
 - [ ] **COORD-05**: The pre-commit check honours other agents' leases, checking lease generation numbers at commit. [FEATURES 4.8; Pitfall 16]
 - [ ] **COORD-06**: Leases are recorded in Memory's event log. [ADR 38 d2]
 - [ ] **COORD-07**: `status` states that coordination covers one machine until the team-store evaluation (EVAL-03) reports. [ADR 38 d5]
-- [ ] **COORD-08**: `ask({intent: 'check'})` over a diff or pull request returns the same verdicts as the hooks, with citations. [PRD 4.8 item 2; ADR 30 d3; ADR 38 d6]
+- [x] **COORD-08**: `ask({intent: 'check'})` over a diff or pull request returns the same verdicts as the hooks, with citations. [PRD 4.8 item 2; ADR 30 d3; ADR 38 d6]
 - [ ] **COORD-09**: Review verdicts are published in a schema that gsd-core's `code-review` lane and Warden can read; Atlas posts no review comments itself. [PRD 4.8, 7]
 
 ### Deployments (DEPL)
@@ -326,8 +326,8 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | GUIDE-05 | Phase 5 | Pending |
 | GUIDE-06 | Phase 5 | Complete |
 | GUIDE-07 | Phase 4 | Complete |
-| GUIDE-08 | Phase 5 | Pending |
-| GUIDE-09 | Phase 5 | Pending |
+| GUIDE-08 | Phase 5 | Complete |
+| GUIDE-09 | Phase 5 | Complete |
 | GUIDE-10 | Phase 7 | Pending |
 | GUIDE-11 | Phase 4 | Complete |
 | GUIDE-12 | Phase 4 | Complete |
@@ -394,7 +394,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | COORD-05 | Phase 12 | Pending |
 | COORD-06 | Phase 12 | Pending |
 | COORD-07 | Phase 12 | Pending |
-| COORD-08 | Phase 5 | Pending |
+| COORD-08 | Phase 5 | Complete |
 | COORD-09 | Phase 12 | Pending |
 | DEPL-01 | Phase 13 | Pending |
 | DEPL-02 | Phase 13 | Pending |
