@@ -7,8 +7,10 @@
  *
  * A use that no published form guards is `unread`, which is advice, where the file asks anywhere whether that API, or
  * what holds it, is there (D-59): Atlas does not work out which question reaches which use. A question is matched to its
- * API through the bindings of the file, never by how a name is spelled. A test of the running version names no API, so it
- * makes advice of what it stands around, and of what follows where it ends the program; so does a `try` that catches.
+ * API through the bindings of the file. Two questions do not say which API they are about: a test by a computed name,
+ * and a call in a condition that is given a name. They ask for the members whose exact name a string of the file, or of
+ * that call, says. A test of the running version names no API, so it makes advice of what it stands around, and of what
+ * follows where it may end the program; so does a `try` that catches.
  *
  * Every construct of the file is read once, and leaves behind the parts of the file it guards. A use is then looked up in
  * them by where it stands, so deep nesting is not walked again for each use. A proven part never reaches into a function
@@ -86,6 +88,8 @@ export interface Runtime {
   versionsOf(text: string, at: Span, expressions: Expressions): string | undefined;
   /** The versions that are in both ranges, or null where none is. */
   bothRanges(outer: string, inner: string): string | null;
+  /** Whether a range of a published test lets the newer versions through, and not the older ones alone. */
+  newer(range: string): boolean;
   /** A word that a file which reads the running version has, so that no other file is searched for comparisons. */
   readonly versionWord: RegExp;
   /** Whether a word, with the two that follow it, reads the running version. */
@@ -218,6 +222,14 @@ function syntaxOfTests(matches: readonly Match[]) {
   /** The values of the `skip` properties. */
   const skips: string[] = [];
   const returns: Interval[] = [];
+  /** What each member is taken of, and where the literal names that end a member end. */
+  const objects = new Map<string, string>();
+  const named = new Set<number>();
+  /** The strings of the file, in file order, and each once. */
+  const strings: { readonly at: number; readonly text: string }[] = [];
+  const said = new Set<string>();
+  /** The lists, sets and maps that are written in the file. */
+  const held = new Set<string>();
   /** What is given a value by assignment to its name, and that value. */
   const assigned: { readonly pattern: string; readonly value: string }[] = [];
 
@@ -271,13 +283,24 @@ function syntaxOfTests(matches: readonly Match[]) {
       else if (name === 'holder.node') holders.push(node);
       else if (name === 'barrier.node') barriers.push(intervalOf(capture.span));
       else if (name === 'optional.chain') optionals.push(intervalOf(capture.span).start);
-      else if (name === 'member.node') ending(capture.span);
-      else if (name === 'name.node') {
+      else if (name === 'member.node') {
+        ending(capture.span);
+        objects.set(node, of('member.object'));
+      } else if (name === 'name.node') {
         ending(capture.span);
         token(capture.span, capture.text, true);
         identifiers.set(node, capture.text);
-      } else if (name === 'property.name') token(capture.span, capture.text, false);
-      else if (name === 'string.node') token(capture.span, unquote(capture.text), false);
+      } else if (name === 'property.name') {
+        named.add(intervalOf(capture.span).end);
+        token(capture.span, capture.text, false);
+      } else if (name === 'index.string') {
+        if (!capture.text.includes('${')) named.add(intervalOf(other('index.close').span).end);
+      } else if (name === 'string.node') {
+        const text = unquote(capture.text);
+        token(capture.span, text, false);
+        strings.push({ at: intervalOf(capture.span).start, text });
+        said.add(text);
+      } else if (name === 'held.value') held.add(node);
       else if (name === 'declarator.value') declarators.push({ pattern: of('declarator.name'), value: node });
       else if (name === 'declare.node') declared.push({ name: other('declare.name').text, span: other('declare.name').span, from: intervalOf(capture.span) });
       else if (name === 'leaf.name') leafNames.push({ name: capture.text, span: capture.span, at: intervalOf(capture.span).start });
@@ -286,6 +309,7 @@ function syntaxOfTests(matches: readonly Match[]) {
   }
   operatorTokens.sort((a, b) => a.start - b.start);
   tokens.sort((a, b) => a.at - b.at);
+  strings.sort((a, b) => a.at - b.at);
   // Nested parts end at one place, so each list is searched and not walked.
   for (const parts of followers.values()) parts.sort((a, b) => intervalOfNode(a).start - intervalOfNode(b).start);
   leafNames.sort((a, b) => a.at - b.at);
@@ -296,7 +320,7 @@ function syntaxOfTests(matches: readonly Match[]) {
   return {
     nots, typeofs, binaries, texts, operatorTokens, followers, ifs, ternaries, loops, tries, catches, elses, exits, leaving,
     blocks, holders, barriers, optionals, endings, tokens, identifiers, passed, bindings, declared, leafNames, invokes,
-    arguments_, stops, chains, fills, lasts, skips, returns, bags,
+    arguments_, stops, chains, fills, lasts, skips, returns, bags, objects, named, strings, said, held,
   }; // prettier-ignore
 }
 
@@ -371,6 +395,8 @@ const IN_TEST = /^(['"])([^'"\\]*)\1\s+in\b/;
 const MAX_MENTIONS = 200;
 /** The longest member path whose holders are looked up. */
 const MAX_PARENTS = 8;
+/** Stands for a name that the code computes: no name that a file can write. */
+const ANY_NAME = '\u0000';
 
 /** What holds a member: `m#a` and `m#a.b` for `m#a.b.c`. Testing one of them asks for what the member is taken of. */
 function parentsOf(key: string): string[] {
@@ -487,12 +513,27 @@ export function conditionsOf(
   function note(key: string | undefined): void {
     if (key?.includes('#') === true) asked.add(key);
   }
+  /** The holders, as the start of their members' keys, that a test asks by a computed name. */
+  const askedIn = new Set<string>();
+  /** The names that a condition gives a call. */
+  const given = new Set<string>();
+  /** Say that a test asks for a member of what is at `holder` by a name that the code computes. */
+  function askAny(holder: string): void {
+    const key = apiOf(unwrap(holder), [ANY_NAME])?.key;
+    if (key?.endsWith(ANY_NAME) === true) askedIn.add(key.slice(0, -ANY_NAME.length));
+  }
+  /** `ns[name]`: a member that is taken by no literal name. */
+  function computed(node: string): void {
+    const object = tests.objects.get(node);
+    if (object !== undefined && !tests.named.has(intervalOfNode(node).end)) askAny(object);
+  }
   /**
    * Say that the expression at `node` is read to be tested. `typed`: by `typeof`, which may read what is not there.
    * `silent`: the read is no use.
    */
   function probe(node: string, typed: boolean, silent = true): void {
     const at = unwrap(node);
+    computed(at);
     const api = apiOf(at);
     if (api === undefined || (api.bare && !typed)) return;
     note(api.key);
@@ -518,6 +559,7 @@ export function conditionsOf(
     if (node === undefined) return;
     noteName(node);
     const at = unwrap(node);
+    computed(at);
     const api = apiOf(at);
     if (api === undefined || api.bare || !api.key.includes('#')) return;
     probes.set(at, api.key);
@@ -540,8 +582,41 @@ export function conditionsOf(
     const member = operator?.op === 'in' ? IN_TEST.exec(tests.texts.get(node) ?? '')?.[2] : undefined;
     return member === undefined ? undefined : apiOf(unwrap((operator as Operator).right), [member])?.key;
   }
-  for (const node of operators.keys()) note(memberIn(node));
-  for (const target of tests.fills) note(apiOf(unwrap(target))?.key);
+  for (const [node, { op, right }] of operators) {
+    if (op !== 'in') continue;
+    const key = memberIn(node);
+    if (key === undefined) askAny(right);
+    else note(key);
+  }
+  for (const target of tests.fills) {
+    computed(unwrap(target));
+    note(apiOf(unwrap(target))?.key);
+  }
+
+  /** The names that are declared as a list, a set or a map of the file. */
+  const collections = new Set<unknown>();
+  for (const { pattern, value } of tests.bindings) {
+    const found = tests.held.has(unwrap(value)) ? named(pattern) : undefined;
+    if (found !== undefined) collections.add(found);
+  }
+  /**
+   * A call that a condition asks, given a name as a string, as `canUse('spin')`. A method of a list, a set or a map of
+   * the file asks what it holds, and a question that names the holder is read by that holder.
+   */
+  function noteGiven(leaf: string): void {
+    const call = tests.invokes.get(leaf);
+    if (call === undefined || runtime.hasMember.test(call.text)) return;
+    const dot = call.text.indexOf('.');
+    if (dot !== -1 && collections.has(expressions.declarationOf(call.text.slice(0, dot), spanOfNode(call.callee)))) return;
+    const { strings } = tests;
+    const { end } = intervalOfNode(leaf);
+    let index = firstFrom(strings.length, (at) => (strings[at] as { at: number }).at, intervalOfNode(call.callee).end);
+    for (let seen = 0; seen < MAX_MENTIONS; seen += 1, index += 1) {
+      const string = strings[index];
+      if (string === undefined || string.at >= end) return;
+      given.add(string.text);
+    }
+  }
 
   /** The first argument of the call at `node`. */
   const argumentOf = (node: string): string | undefined => tests.arguments_.get(intervalOfNode(node).end);
@@ -550,10 +625,15 @@ export function conditionsOf(
     const argument = argumentOf(node);
     if (argument === undefined) continue;
     const truth = text === runtime.truth && resolve(text, spanOfNode(callee)) === undefined;
-    if (truth || runtime.runsIf.test(text) || asserts(callee, text)) ask(argument);
+    if (truth || runtime.runsIf.test(text) || asserts(callee, text)) {
+      ask(argument);
+      for (const leaf of leavesOf(argument, true)) noteGiven(leaf.node);
+    }
     if (!runtime.hasMember.test(text) || resolve(text.slice(0, text.indexOf('.')), spanOfNode(callee)) !== undefined) continue;
     const word = tests.tokens[firstFrom(tests.tokens.length, (at) => (tests.tokens[at] as Word).at, intervalOfNode(argument).end)];
-    if (word !== undefined && !word.name && word.at < intervalOfNode(node).end) note(apiOf(unwrap(argument), [word.text])?.key);
+    if (word === undefined || word.at >= intervalOfNode(node).end) continue;
+    if (word.name) askAny(argument);
+    else note(apiOf(unwrap(argument), [word.text])?.key);
   }
 
   /** The sides of a test on the way where it has the value `holds`. */
@@ -598,6 +678,7 @@ export function conditionsOf(
   /** A leaf of a test asks for the name that it is, or for the members that its call is given. */
   function noteLeaf(leaf: string): void {
     if (!tests.invokes.has(leaf)) return noteName(leaf);
+    noteGiven(leaf);
     const { passed } = tests;
     const { start, end } = intervalOfNode(leaf);
     let index = firstFrom(passed.length, (at) => intervalOfNode(passed[at] as string).start, start);
@@ -734,16 +815,42 @@ export function conditionsOf(
     if (rest !== undefined) around(argument as string, rest);
   }
   ending.sort((a, b) => a - b);
-  // `a || process.exit(1)` and `a && process.exit(1)`.
+  const ends = (branch: string): boolean => leaves(branch) || holdsOne(ending, intervalOfNode(branch));
+  // A call of a plain name may end the program, as `fail()` often does. Atlas does not follow it.
+  const plain = (callee: string): boolean => tests.identifiers.has(unwrap(callee));
+  const calls = tests.stops.filter(({ callee }) => plain(callee)).map(({ node }) => node);
+  const called = new Set(calls);
+  const callEnds = new Set(calls.map((node) => tests.lasts.get(node)));
+  const endsInCall = (branch: string): boolean => called.has(branch) || (blocks.has(branch) && callEnds.has(intervalOfNode(branch).end));
+  /**
+   * Whether what runs where `test` has the value `holds` is for the newer versions, as with `major >= 22` and
+   * `!(major < 22)`. Such a branch protects nothing after it, whatever it calls.
+   */
+  function forNewer(test: string, holds: boolean): boolean {
+    return leavesOf(test, holds).some((leaf) => {
+      const range = runtime.versionsOf(tests.texts.get(leaf.node) ?? '', spanOfNode(leaf.node), expressions);
+      if (range !== undefined) return leaf.holds && runtime.newer(range);
+      const comparison = comparisons.get(leaf.node);
+      if (version === undefined || comparison === undefined || !/^[<>]/.test(comparison.op)) return false;
+      const onLeft = version.reads(comparison.left);
+      if (!onLeft && !version.reads(comparison.right)) return false;
+      return leaf.holds === (comparison.op.startsWith('>') === onLeft);
+    });
+  }
+  /** Whether the branch may end the program for the versions that its test lets through to it. */
+  const mayEnd = (test: string, holds: boolean, branch: string): boolean => ends(branch) || (endsInCall(branch) && !forNewer(test, holds));
+
+  // `a || process.exit(1)` and `a && process.exit(1)`, and the same with a call of a plain name.
   for (const { node, binary } of tests.chains) {
     const operator = operators.get(unwrap(binary));
     if (operator === undefined || (operator.op !== '||' && operator.op !== '&&')) continue;
     const call = tests.invokes.get(unwrap(operator.right));
-    const rest = call !== undefined && runtime.exits(apiOf(unwrap(call.callee))?.key) ? restOf(node) : undefined;
+    if (call === undefined) continue;
+    const stops = runtime.exits(apiOf(unwrap(call.callee))?.key) || (plain(call.callee) && !forNewer(operator.left, operator.op === '&&'));
+    const rest = stops ? restOf(node) : undefined;
     if (rest !== undefined) around(operator.left, rest);
   }
 
-  const ends = (branch: string): boolean => leaves(branch) || holdsOne(ending, intervalOfNode(branch));
   for (const [node, { test, then, alternative }] of tests.ifs) {
     if (test === undefined || then === undefined) continue;
     guard(test, true, intervalOfNode(then));
@@ -756,7 +863,7 @@ export function conditionsOf(
     if (parent?.block !== true) continue;
     const rest = { start: intervalOfNode(node).end, end: parent.end };
     if (leaves(then)) guard(test, false, rest);
-    if (ends(then) || (alternative !== undefined && ends(alternative))) around(test, rest);
+    if (mayEnd(test, true, then) || (alternative !== undefined && mayEnd(test, false, alternative))) around(test, rest);
   }
 
   // A test that a test runner skips: by its options, by the function that is chosen for it, or by `skipIf` and `runIf`.
@@ -841,6 +948,20 @@ export function conditionsOf(
     if (both !== null && both.length <= MAX_COMBINED && both.split('||').length <= MAX_ALTERNATIVES) region.range = both;
   });
 
+  /** Whether a computed or a given name may ask for `key`, or for what holds it. */
+  function askedByName(key: string): boolean {
+    const hash = key.indexOf('#');
+    if (hash === -1) return false;
+    const path = key.slice(hash + 1).split('.');
+    if (path.length > MAX_PARENTS) return false;
+    let holder = key.slice(0, hash + 1);
+    for (const member of path) {
+      if (given.has(member) || (askedIn.has(holder) && tests.said.has(member))) return true;
+      holder = `${holder}${member}.`;
+    }
+    return false;
+  }
+
   return {
     probes,
     present: (key, at) => holds(presence.get(key), at),
@@ -850,7 +971,7 @@ export function conditionsOf(
     },
     // Around a comparison with the version nothing is proven, so it reaches into the functions declared there.
     unread: (key, at) =>
-      asked.has(key) || parentsOf(key).some((parent) => asked.has(parent)) || regionAt(compared, at) !== undefined || holds(tried, at),
+      asked.has(key) || parentsOf(key).some((parent) => asked.has(parent)) || askedByName(key) || regionAt(compared, at) !== undefined || holds(tried, at),
   };
 }
 

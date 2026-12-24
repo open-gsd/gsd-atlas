@@ -1,0 +1,275 @@
+/**
+ * What the built-in families decide about the APIs of an SDK, written once (D-60; RULE-01, PROF-06; ADR 32 decisions 4, 5
+ * and 7, Proposed). Each decision is a pure function of one use and the facts. What differs between SDKs comes from the
+ * facts and from the SDK's description (`sdk.ts`):
+ *
+ * - available in the whole target, unless a proven guard keeps the older versions away (D-07, D-03);
+ * - not experimental, at any sub-level (D-01), but a whole import that takes stable members alone passes (D-58);
+ * - not deprecated when a replacement is named; without one, and for a legacy API, it is advice (D-05).
+ *
+ * A replacement is named as the approved way only when an agent may be sent there: it passes the same three tests
+ * (PROF-06), and a built-in of the language, which has no level, is in every version of the target (D-53). An API that is
+ * gone is never named, and is missing where the target has no version with it (D-55). A finding about a name that another
+ * platform has too says so, and the judge decides by the file (D-54).
+ *
+ * What is not known is never a finding, but for one level: a name that no document has an entry for, in a module that is
+ * experimental on the target, has the module's level (D-57). In a typed file such a name may be a type, so an import of it
+ * blocks only where the file shows a value, and is advice otherwise.
+ */
+import type { ApiUse } from '../uses/analyse.ts';
+import type { ApiFacts, Context, Decision, Fact, FactsPort, Family, Found } from './index.ts';
+import type { Marks, Sdk } from './sdk.ts';
+import { fill, policyWords } from './wording.ts';
+
+/** Whether the facts hold every line the target needs. Without one of them, nothing can be said to be missing. */
+const linesReady = ({ needed, ready }: FactsPort): boolean => needed.length > 0 && needed.every((line) => ready.includes(line));
+
+/** Whether the facts hold every line of the target itself, which is what says whether the whole target has an API. */
+const reachedReady = ({ reached, needed, ready }: FactsPort): boolean => {
+  const lines = reached ?? needed;
+  return lines.length > 0 && lines.every((line) => ready.includes(line));
+};
+
+/** The nearest member that holds the member of `key` and that the facts know, or null. */
+function knownAbove(sdk: Sdk, key: string, facts: FactsPort): ApiFacts | null {
+  for (const holder of sdk.holdersOf(key)) {
+    const api = facts.api(holder);
+    if (api !== null) return api;
+  }
+  return null;
+}
+
+/**
+ * Whether no document of the target's own lines describes the member of `key` while its module is experimental there, so
+ * that the module's level is the member's. With a line of the target missing, that line might describe it. A name that the
+ * facts do not know at all (`api` is null) is described by none, unless they know what holds it, whose answer is its own.
+ */
+function experimentalByModule(sdk: Sdk, key: string, api: ApiFacts | null, facts: FactsPort): boolean {
+  const said = api ?? knownAbove(sdk, key, facts);
+  if ((said !== null && said.undescribed !== true) || !reachedReady(facts)) return false;
+  const module = sdk.moduleOf(key) ?? key;
+  const holder = module === key ? null : facts.api(module);
+  return holder !== null && sdk.levelOf(holder) === 'experimental';
+}
+
+/** Whether every version of the target has the built-in of `key`; false for a key that is none. */
+function builtinEverywhere(sdk: Sdk, key: string, facts: FactsPort, context: Context): boolean {
+  const since = facts.builtinSince?.(key) ?? null;
+  const target = sdk.targetOf(context);
+  // Without a target there is no version that could lack it.
+  return since !== null && (target === null || sdk.over({ added: [since], removed: [] }, target).state === 'present');
+}
+
+/**
+ * Whether an agent may be sent to `key`: it is known, no level speaks against it, and it is not missing where the target
+ * reaches. It asks no family, so two APIs that name each other do not go round.
+ */
+export function usable(sdk: Sdk, key: string, facts: FactsPort, context: Context): boolean {
+  const api = facts.api(key);
+  if (api === null) return builtinEverywhere(sdk, key, facts, context);
+  // No agent is sent to an API that is gone, whichever versions the target allows.
+  if (api.gone === true) return false;
+  const level = sdk.levelOf(api);
+  if (level !== null && level !== 'stable') return false;
+  if (experimentalByModule(sdk, key, api, facts)) return false;
+  const target = sdk.targetOf(context);
+  // Without a target there is no version that could lack it.
+  return target === null || (reachedReady(facts) && sdk.over(api, target).state !== 'absent');
+}
+
+const replacementOf = (sdk: Sdk, api: ApiFacts, facts: FactsPort, context: Context): string | null =>
+  api.replacement !== null && usable(sdk, api.replacement, facts, context) ? api.replacement : null;
+
+/** A sentence about an API, with the document it was read from. */
+function cited(statement: string, { source, version, read_at }: ApiFacts): Fact {
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(read_at)?.[0];
+  return { statement, citation: { source, url: source, read_at_version: version, ...(day === undefined ? {} : { read_at: day }) } };
+}
+
+const sharedMark = (shared: boolean): { readonly shared?: true } => (shared ? { shared: true } : {});
+
+/** What a finding about a level names: the module when the level is its page's, so that one exception covers it. */
+function levelled(sdk: Sdk, key: string, api: ApiFacts): { readonly key: string; readonly subject: string } {
+  const named = api.stability_from === 'page' ? (sdk.moduleOf(key) ?? key) : key;
+  return { key: named, subject: named === key ? key : fill(policyWords(sdk.nouns).comesFrom, { api: key, module: named }) };
+}
+
+/**
+ * Whether some version of `target` lacks the whole module of `key`, so that no test for a member helps. Of a name of no
+ * module, and of a module that no fact knows, nothing is said.
+ */
+function moduleLacked(sdk: Sdk, key: string, facts: FactsPort, target: string): boolean {
+  const name = sdk.moduleOf(key);
+  const module = name === null ? null : facts.api(name);
+  return module !== null && sdk.over(module, target).state === 'absent';
+}
+
+/**
+ * The approved way that leads away from an API that was removed: what its document names instead, when an agent may be sent
+ * there (D-55), or that it is gone. Null: the way keeps the API, so following it loads the API's module.
+ */
+function wayElsewhere(sdk: Sdk, api: ApiFacts, facts: FactsPort, context: Context): string | null {
+  if (api.removed.length === 0) return null;
+  const words = policyWords(sdk.nouns);
+  const replacement = replacementOf(sdk, api, facts, context);
+  if (replacement !== null) return fill(words.replacement, { replacement });
+  return api.gone === true ? words.gone : null;
+}
+
+/** The finding that the API of a use is not in every version of the target that reaches it. */
+function missing(sdk: Sdk, use: ApiUse, facts: FactsPort, context: Context): Found | 'pass' {
+  const api = facts.api(use.key);
+  const target = sdk.targetOf(context);
+  const { guard } = use;
+  if (api === null || target === null || guard?.kind === 'presence') return 'pass';
+  // A version test lets only some versions through; where the target allows none of them, nothing is reached.
+  const reached = guard?.kind === 'version' ? sdk.narrowed(target, guard.range) : target;
+  if (reached === null) return 'pass';
+  const found = sdk.over(api, reached);
+  if (found.state !== 'absent') return 'pass';
+  const words = policyWords(sdk.nouns);
+  const lacking = found.lacking.join(', ');
+  // From the highest removal on no version has the API.
+  const since = [...api.removed].sort(sdk.compare).at(-1) ?? '';
+  const statement =
+    api.gone === true
+      ? fill(words.goneFact, { api: use.key, since, lacking })
+      : fill(api.lower_bound ? words.heldFact : words.missingFact, { api: use.key, lacking });
+  const elsewhere = wayElsewhere(sdk, api, facts, context);
+  return {
+    found: guard?.kind === 'unread' ? 'advice' : 'break',
+    key: use.key,
+    approved_way: elsewhere === null ? sdk.keepWay(use, moduleLacked(sdk, use.key, facts, reached)) : { text: elsewhere },
+    facts: [cited(statement, api)],
+    ...sharedMark(sdk.shared(use.key)),
+  };
+}
+
+/** Why availability cannot be said for these facts and this call, or null. */
+function missingUnchecked(sdk: Sdk, facts: FactsPort, context: Context): ReturnType<Family['unchecked']> {
+  if (sdk.targetOf(context) === null) return sdk.noTarget;
+  return linesReady(facts) ? null : 'sdk_facts_missing';
+}
+
+/** The finding that `used`, or the module its level comes from, is experimental. */
+function experimentalOf(sdk: Sdk, found: Found['found'], used: string, api: ApiFacts, facts: FactsPort, context: Context): Found {
+  const words = policyWords(sdk.nouns);
+  const { key, subject } = levelled(sdk, used, api);
+  const replacement = replacementOf(sdk, api, facts, context);
+  const statement = fill(words.experimentalFact, { subject, stability: String(api.stability), version: api.version });
+  return {
+    found,
+    key,
+    approved_way: { text: replacement === null ? words.anyWay : fill(words.replacement, { replacement }) },
+    facts: [cited(statement, api)],
+    ...sharedMark(sdk.shared(used)),
+  };
+}
+
+/**
+ * The finding on the module of a member, for its module's level. Where availability finds something for the member and
+ * the approved way loads the module, following the way would be refused for that level, so it is told at once, whether or
+ * not the member has a level of its own, and it is advice where the other finding is. Where availability finds nothing, a
+ * member that no line of the target describes has its module's level, which no guard excuses, and so does a name that the
+ * facts do not know at all, which is advice where it may be a type.
+ */
+function onModule(sdk: Sdk, use: ApiUse, facts: FactsPort, context: Context): Found | 'pass' {
+  const module = sdk.moduleOf(use.key) ?? use.key;
+  // A module that is used itself, and a name of no module, have no level but their own.
+  const loaded = module === use.key ? null : facts.api(module);
+  const api = facts.api(use.key);
+  if (loaded === null || sdk.levelOf(loaded) !== 'experimental') return 'pass';
+  // The making of an instance of a name that no fact knows stands beside the use of the name, which is judged.
+  if (api === null && use.form === 'construct') return 'pass';
+  const lacked = missingUnchecked(sdk, facts, context) === null ? missing(sdk, use, facts, context) : 'pass';
+  if (api === null || lacked === 'pass') {
+    if (!experimentalByModule(sdk, use.key, api, facts)) return 'pass';
+    return experimentalOf(sdk, api === null && use.maybe_type === true ? 'advice' : 'break', module, loaded, facts, context);
+  }
+  return wayElsewhere(sdk, api, facts, context) === null ? experimentalOf(sdk, lacked.found, module, loaded, facts, context) : 'pass';
+}
+
+/** Whether all that a file takes of a whole import is stable, so that the level of its module is not what it uses (D-58). */
+const takesStable = (sdk: Sdk, { members }: ApiUse, facts: FactsPort): boolean =>
+  members?.every((key) => {
+    const api = facts.api(key);
+    return api !== null && sdk.levelOf(api) === 'stable';
+  }) === true;
+
+function experimental(sdk: Sdk, use: ApiUse, facts: FactsPort, context: Context): Decision {
+  const api = facts.api(use.key);
+  const own =
+    api !== null && sdk.levelOf(api) === 'experimental' && !takesStable(sdk, use, facts)
+      ? experimentalOf(sdk, 'break', use.key, api, facts, context)
+      : null;
+  const module = onModule(sdk, use, facts, context);
+  if (own === null) return module;
+  // A level of the module's page is the module's finding already.
+  return module === 'pass' || module.key === own.key ? own : { ...own, also: module };
+}
+
+/** The one rule on deprecation, over the marks of one source: a break when a replacement may be named, else advice. */
+export function deprecation(sdk: Sdk, marks: Marks): Pick<Family, 'id' | 'platforms' | 'decide'> {
+  return {
+    id: 'atlas/deprecated-api',
+    platforms: [sdk.platform],
+    decide(use, facts, context): Decision {
+      const marked = marks.of(use, facts);
+      if (marked === null) return 'pass';
+      const { key, subject, api } = marked;
+      const level = sdk.levelOf(api);
+      if (level !== 'deprecated' && level !== 'legacy') return 'pass';
+      // A legacy API keeps working, so nothing is named in its place.
+      const replacement = level === 'deprecated' && api.replacement !== null && marks.usable(api.replacement, facts, context) ? api.replacement : null;
+      const words = policyWords(sdk.nouns);
+      const statement = fill(marks.stated[level], { subject, api: key, version: api.version });
+      return {
+        found: replacement === null ? 'advice' : 'break',
+        key,
+        approved_way: { text: replacement === null ? marks.general[level] : marks.instead(use, replacement, facts, context) },
+        facts: [cited(statement, api), ...(api.note === null ? [] : [cited(fill(words.noteFact, { note: api.note }), api)])],
+        ...sharedMark(marks.shared(use, marked, facts)),
+      };
+    },
+  };
+}
+
+/** The deprecations that the SDK's own facts state. */
+function ownMarks(sdk: Sdk): Marks {
+  const words = policyWords(sdk.nouns);
+  return {
+    of(use, facts) {
+      const api = facts.api(use.key);
+      return api === null ? null : { ...levelled(sdk, use.key, api), api };
+    },
+    stated: { deprecated: words.deprecatedFact, legacy: words.legacyFact },
+    general: { deprecated: words.notDeprecated, legacy: words.legacy },
+    usable: (key, facts, context) => usable(sdk, key, facts, context),
+    instead({ key }, replacement, facts, context) {
+      const sized = sdk.pairOf(key, replacement);
+      return sized !== undefined && usable(sdk, sized, facts, context)
+        ? fill(words.bySize, { replacement, sized })
+        : fill(words.replacement, { replacement });
+    },
+    shared: ({ key }) => sdk.shared(key),
+  };
+}
+
+/** The three families of an SDK: availability, experimental and deprecated. */
+export function familiesOf(sdk: Sdk): readonly Family[] {
+  return [
+    {
+      id: 'atlas/api-availability',
+      platforms: [sdk.platform],
+      unchecked: (facts, context) => missingUnchecked(sdk, facts, context),
+      decide: (use, facts, context) => missing(sdk, use, facts, context),
+    },
+    {
+      id: 'atlas/experimental-api',
+      platforms: [sdk.platform],
+      unchecked: () => null,
+      decide: (use, facts, context) => experimental(sdk, use, facts, context),
+    },
+    { ...deprecation(sdk, ownMarks(sdk)), unchecked: () => null },
+  ];
+}

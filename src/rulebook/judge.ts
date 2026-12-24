@@ -21,11 +21,10 @@ import { isBuiltin } from 'node:module';
 
 import { allowCommand, authoredFindings, concerns, IMPORTS, landed, shownId, takenThrough } from './authored.ts';
 import type { ActiveRule, AuthoredDecision } from './authored.ts';
-import { FAMILIES } from './families/index.ts';
+import { FAMILIES, SDKS } from './families/index.ts';
 import type { Context, Fact, FactsPort, Family, Found } from './families/index.ts';
-import { isReplaced } from './families/node.ts';
-import { markedUnder } from './families/typescript.ts';
-import { BUILTIN_FAMILIES, fill, WORDING } from './families/wording.ts';
+import type { Sdk } from './families/sdk.ts';
+import { BUILTIN_FAMILIES, fill } from './families/wording.ts';
 import { lintChanges, linterFindings, requiresLinter } from './linter/findings.ts';
 import type { LintPort } from './linter/findings.ts';
 import { applyPrecedence, emptyRuleSet, throughKey } from './precedence.ts';
@@ -146,7 +145,6 @@ export interface JudgeDeps {
 
 const SOURCE = 'a built-in rule of gsd-atlas';
 const VERIFIER = 'gsd-atlas';
-const NODE_FAMILIES = FAMILIES.filter((family) => family.platforms.includes('node'));
 /** The files a rule about code is about. The analyser says which of these it cannot read. */
 const CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
 /** Where the drafts of exceptions are written. */
@@ -177,31 +175,42 @@ const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 /** What one rule says of one file, by key, with how many uses would block. A use that would block stands for its key. */
 type InFile = AuthoredDecision['byKey'];
 
-/** Whether Node's facts or an installed mark say something of `key`. */
-const knows = (facts: FactsPort, key: string): boolean =>
-  facts.api(key) !== null || markedUnder(key).some((each) => (facts.types?.deprecated(each) ?? null) !== null);
+/** The built-in families of the platform that is judged, and the description of its SDK. */
+interface Platform {
+  readonly families: readonly Family[];
+  readonly sdk: Sdk | undefined;
+}
+
+const platformOf = (platform: string): Platform => ({
+  families: FAMILIES.filter((family) => family.platforms.includes(platform)),
+  sdk: SDKS.get(platform),
+});
+
+/** Whether the SDK's facts, or a source of a family's own, say something of `key`. */
+const knows = ({ families }: Platform, facts: FactsPort, key: string): boolean =>
+  facts.api(key) !== null || families.some((family) => family.knows?.(facts, key) === true);
 
 /**
  * The use as the families judge it: under its own key when that is known, else as the nearest API above it that is, with
  * that one's guard. `read` then names the expression and the API, so that it counts once however often it is taken.
  */
-function judgedAs(use: ApiUse, facts: FactsPort): { readonly judged: ApiUse; readonly read?: string } {
-  if (use.within === undefined || knows(facts, use.key)) return { judged: use };
-  const holding = use.within.find(({ key }) => knows(facts, key));
+function judgedAs(use: ApiUse, facts: FactsPort, on: Platform): { readonly judged: ApiUse; readonly read?: string } {
+  if (use.within === undefined || knows(on, facts, use.key)) return { judged: use };
+  const holding = use.within.find(({ key }) => knows(on, facts, key));
   if (holding === undefined) return { judged: use };
   return { judged: { ...use, key: holding.key, guard: holding.guard }, read: `${holding.read} ${holding.key}` };
 }
 
-function inFile(family: Family, uses: readonly ApiUse[], path: string, facts: FactsPort, context: Context): InFile {
+function inFile(family: Family, on: Platform, uses: readonly ApiUse[], path: string, facts: FactsPort, context: Context): InFile {
   const byKey: InFile = new Map();
   /** What is counted already of the expressions that read an API above a member. */
   const counted = new Set<string>();
   for (const use of uses) {
     // A load that is not awaited is for the hand-written bans alone: it takes no API of the module that a family judges.
     if (use.form === 'deferred_import') continue;
-    // A global of Node's that the file replaces is judged by the hand-written rules alone.
-    if (isReplaced(use)) continue;
-    const { judged, read } = judgedAs(use, facts);
+    // A name of the SDK that the file puts its own thing under is judged by the hand-written rules alone.
+    if (use.assigned === true && on.sdk?.replaceable(use.key) === true) continue;
+    const { judged, read } = judgedAs(use, facts, on);
     const decided = family.decide(judged, facts, context);
     if (decided === 'pass') continue;
     const repeated = read !== undefined && counted.has(read);
@@ -266,12 +275,13 @@ interface Counted extends AuthoredDecision {
   readonly path: string;
   readonly before: InFile;
   readonly proven: boolean;
-  /** The text after the change loads a module of Node. */
-  readonly inNode?: boolean;
+  /** The text after the change loads a module of the SDK. */
+  readonly inSdk?: boolean;
 }
 
-/** Whether some use loads a module of Node. A type loads nothing, and a member of `process` is a global's. */
-const loadsNode = (uses: readonly ApiUse[]): boolean => uses.some(({ form, key }) => IMPORTS.has(form) && key.startsWith('node:'));
+/** Whether some use loads a module of the SDK. A type loads nothing, and a member of a global is the global's. */
+const loadsSdk = (uses: readonly ApiUse[], sdk: Sdk | undefined): boolean =>
+  uses.some(({ form, key }) => IMPORTS.has(form) && (sdk?.moduleOf(key) ?? null) !== null);
 
 function findingOf(family: Family, { key, approved_way, facts }: Found, path: string): Finding {
   const title = BUILTIN_FAMILIES.find((each) => each.id === family.id)?.title ?? family.id;
@@ -293,17 +303,17 @@ function findingOf(family: Family, { key, approved_way, facts }: Found, path: st
   };
 }
 
-/** The finding as the advice it is in a file that may be meant for a browser, saying why. */
-const browsersToo = (finding: Finding): Finding => {
-  // `import.meta` is no global of a browser, so it has words of its own.
-  const words = finding.key.startsWith('global#import.meta.') ? WORDING.sharedMeta : WORDING.sharedGlobal;
-  return { ...finding, approved_way: { ...finding.approved_way, text: fill(words, { way: finding.approved_way.text }) }, shared: true };
+/** The finding as the advice it is in a file that may be meant for another platform, saying why. */
+const sharedAdvice = (finding: Finding, sdk: Sdk | undefined): Finding => {
+  const way = finding.approved_way.text;
+  const text = sdk === undefined ? way : fill(sdk.sharedWords(finding.key), { way });
+  return { ...finding, approved_way: { ...finding.approved_way, text }, shared: true };
 };
 
 const counter = (rule: string, key: string): string => `${rule}\n${key}`;
 
 /** The findings of the whole call: what grew is a break in the files that gained it, and everything else is advice. */
-function findingsOf(files: readonly Counted[], enforcing: boolean): Pick<Judgement, 'breaks' | 'advice'> & { through: Through } {
+function findingsOf(files: readonly Counted[], enforcing: boolean, sdk: Sdk | undefined): Pick<Judgement, 'breaks' | 'advice'> & { through: Through } {
   const was = new Map<string, number>();
   const is = new Map<string, number>();
   const add = (totals: Map<string, number>, rule: string, byKey: InFile): void => {
@@ -318,7 +328,7 @@ function findingsOf(files: readonly Counted[], enforcing: boolean): Pick<Judgeme
   const breaks: Finding[] = [];
   const advice: Finding[] = [];
   const through = new Map<string, string>();
-  for (const { id, mayBlock, byKey, before, proven, inNode, path } of files) {
+  for (const { id, mayBlock, byKey, before, proven, inSdk, path } of files) {
     for (const [key, { finding, blocking, shared, through: module }] of byKey) {
       if (typeof module === 'string') through.set(throughKey(id, key, path), module);
       if (!proven || blocking === 0) {
@@ -328,7 +338,7 @@ function findingsOf(files: readonly Counted[], enforcing: boolean): Pick<Judgeme
       const used: Finding = { ...finding, uses: blocking };
       const grew = (is.get(counter(id, key)) ?? 0) > (was.get(counter(id, key)) ?? 0);
       if (!grew || blocking <= (before.get(key)?.blocking ?? 0)) advice.push({ ...used, already_there: true });
-      else if (shared === true && inNode !== true) advice.push(browsersToo(used));
+      else if (shared === true && inSdk !== true) advice.push(sharedAdvice(used, sdk));
       else if (!enforcing || !mayBlock) advice.push(used);
       // A draft in this repository could not open a shared rule.
       else if (used.rule.bundle !== undefined) breaks.push(used);
@@ -382,11 +392,12 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   const authored = concerned.filter((rule) => !requiresLinter(rule));
 
   const context: Context = { engines: input.engines };
+  const on = platformOf(input.platform);
   let active: readonly Family[] = [];
   if (facts === undefined || facts.ready.length === 0) {
-    skip(NODE_FAMILIES, facts === undefined ? 'catalog_unavailable' : 'sdk_facts_missing');
+    skip(on.families, facts === undefined ? 'catalog_unavailable' : 'sdk_facts_missing');
   } else {
-    active = NODE_FAMILIES.filter((family) => {
+    active = on.families.filter((family) => {
       const reason = family.unchecked(facts, context);
       if (reason !== null) skip([family], reason);
       return reason === null;
@@ -400,7 +411,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   // uses before and after are counted once for the rule. The parts never find the same key.
   const builtin = (uses: readonly ApiUse[], path: string, known: FactsPort): AuthoredDecision[] => {
     const byId = new Map<string, InFile>();
-    for (const family of active) byId.set(family.id, new Map([...(byId.get(family.id) ?? []), ...inFile(family, uses, path, known, context)]));
+    for (const family of active) byId.set(family.id, new Map([...(byId.get(family.id) ?? []), ...inFile(family, on, uses, path, known, context)]));
     return [...byId].map(([id, byKey]) => ({ id, mayBlock: true, byKey }));
   };
   const decide = (uses: readonly ApiUse[], change: FileChange): AuthoredDecision[] => [
@@ -412,7 +423,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   const read = await Promise.all(
     (parsing ? changed : []).map(async (change) => {
       const now = await readText(codeName(change) ?? change.path, change.after, environment, analyser);
-      return { change, now, found: decide(now.uses, change), inNode: loadsNode(now.uses) };
+      return { change, now, found: decide(now.uses, change), inSdk: loadsSdk(now.uses, on.sdk) };
     }),
   );
   // Only a call that has such a use now can have gained one, so the texts before are read only then.
@@ -424,7 +435,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   }
 
   const files: Counted[] = [];
-  for (const { change, now, found, inNode } of read) {
+  for (const { change, now, found, inSdk } of read) {
     const { path } = change;
     const before = stood.get(path) ?? NO_TEXT;
     const unread = now.unread ?? before.unread;
@@ -432,7 +443,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
     for (const each of found) {
       if (unread === null) checked.add(each.id);
       else skip([each], unread);
-      files.push({ ...each, path, before: earlier.get(each.id) ?? new Map(), proven: unread === null, inNode });
+      files.push({ ...each, path, before: earlier.get(each.id) ?? new Map(), proven: unread === null, inSdk });
     }
   }
   // What a deleted file held counts as there before, so that moving it adds nothing.
@@ -450,7 +461,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
     for (const id of found.checked) checked.add(id);
     for (const { rule_id, reason } of found.unchecked) skip([{ id: rule_id }], reason);
   }
-  return judgement(findingsOf(files, input.enforcing));
+  return judgement(findingsOf(files, input.enforcing, on.sdk));
 }
 
 export async function judge(input: JudgeInput, deps: JudgeDeps): Promise<Judgement> {

@@ -1,10 +1,13 @@
 /**
  * The built-in rule families as the judge asks them (RULE-01; ADR 32 decision 7, Proposed): data, plus one decide
- * function each, over facts the caller supplies. A family reads nothing and writes nothing.
+ * function each, over facts the caller supplies. A family reads nothing and writes nothing. What a family decides is
+ * written once (`policy.ts`, D-60), and each SDK is a description of its facts (`sdk.ts`).
  */
 import type { ApiUse } from '../uses/analyse.ts';
-import { NODE_FAMILIES } from './node.ts';
-import { TYPESCRIPT_FAMILY } from './typescript.ts';
+import { NODE } from './node.ts';
+import { familiesOf } from './policy.ts';
+import type { Sdk } from './sdk.ts';
+import { typescriptFamily } from './typescript.ts';
 
 /**
  * What is known about one API: from the Node lines of the range and the newer ones that the catalog holds (every held
@@ -86,7 +89,7 @@ export interface Found {
   readonly key: string;
   readonly approved_way: { readonly text: string; readonly example?: string };
   readonly facts: readonly Fact[];
-  /** The use is of a global that browsers have too, so it blocks only in a file that loads a Node module (D-54). */
+  /** The use is of a name that another platform has too, so it blocks only in a file that loads a module of the SDK (D-54). */
   readonly shared?: true;
   /** A second finding of the same rule about the use, under another key: the module of a member that is itself named. */
   readonly also?: Found;
@@ -101,10 +104,15 @@ export interface Family {
   /** Why the family cannot be decided with these facts at all, or null when it can. */
   unchecked(facts: FactsPort, context: Context): 'sdk_facts_missing' | 'engines_range_missing' | 'typescript_facts_missing' | null;
   decide(use: ApiUse, facts: FactsPort, context: Context): Decision;
+  /** Whether a source of the family's own, beside the SDK's facts, says something of `key`. Absent: it has none. */
+  knows?(facts: FactsPort, key: string): boolean;
 }
 
 /**
  * A rule with facts from two sources has a part for each, under one id: a part that cannot be decided is listed unchecked
  * while the other still decides. The parts of a rule never find the same key.
  */
-export const FAMILIES: readonly Family[] = [...NODE_FAMILIES, TYPESCRIPT_FAMILY];
+export const FAMILIES: readonly Family[] = [...familiesOf(NODE), typescriptFamily(NODE)];
+
+/** The description of each platform's SDK. */
+export const SDKS: ReadonlyMap<string, Sdk> = new Map([[NODE.platform, NODE]]);

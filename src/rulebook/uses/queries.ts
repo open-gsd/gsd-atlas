@@ -189,9 +189,9 @@ const GUARDS = `
 
 (augmented_assignment_expression left: (_) @fill.target operator: ["||=" "??="])
 
-((expression_statement (call_expression)) @last.statement . "}" @last.close)
+((expression_statement [(call_expression) (await_expression (call_expression))]) @last.statement . "}" @last.close)
 
-((expression_statement (call_expression)) @last.statement . (comment)+ . "}" @last.close)
+((expression_statement [(call_expression) (await_expression (call_expression))]) @last.statement . (comment)+ . "}" @last.close)
 
 (pair key: (property_identifier) @skip.key value: (_) @skip.value (#eq? @skip.key "skip"))
 
@@ -199,6 +199,12 @@ const GUARDS = `
 
 ; A name that an assignment gives a value.
 (assignment_expression left: (identifier) @assigned.name right: (_) @assigned.value)
+
+; A list, and a set or a map, whose methods ask what it holds.
+(array) @held.value
+
+((new_expression constructor: (identifier) @held.made) @held.value
+  (#match? @held.made "^(Weak)?(Set|Map)$"))
 
 ; A value that only holds what is written in it, which a declarator or a call is given.
 (variable_declarator value: [(object) (array) (template_string)] @bag.value)

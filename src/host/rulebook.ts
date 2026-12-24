@@ -32,6 +32,7 @@ import {
   emptyRuleSet,
   isCodeFile,
   judge,
+  kept,
   linesBefore,
   linesFrom,
   linesIn,
@@ -166,20 +167,8 @@ interface Documented {
 /** The `added` version of an API that Node removed and that no document says when it came: it is before every range. */
 const SINCE_EVER = '0.0.0';
 
-/** How many answers about names one port holds: the names come from repository text. */
-const KEPT_NAMES = 50_000;
-
 const majorOf = (version: string): number => Number(version.split('.', 1)[0]);
 const newestFirst = (a: SdkRecord, b: SdkRecord): number => b.version.localeCompare(a.version, 'en', { numeric: true });
-
-function kept<T>(memo: Map<string, T>, key: string, read: () => T): T {
-  const known = memo.get(key);
-  if (known !== undefined) return known;
-  if (memo.size >= KEPT_NAMES) memo.clear();
-  const value = read();
-  memo.set(key, value);
-  return value;
-}
 
 /** What holds `key`, nearest first: `m#A.b` is held by `m#A`, which is held by `m`. */
 function holdersOf(key: string): readonly string[] {
