@@ -12,7 +12,7 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
-import { verdictSchema } from '../host-client/index.ts';
+import { takesException, verdictSchema } from '../host-client/index.ts';
 import type { Envelope } from '../host-client/index.ts';
 import { EXIT_FAILURE, EXIT_OK, checkExitCode, exitCodeFor } from './exit.ts';
 import { ask, definedOf, warn } from './profile.ts';
@@ -65,6 +65,7 @@ const RESULT = z.looseObject({
   approvals: z.array(z.looseObject({ kind: z.string(), path: z.string(), by: z.string().nullable(), state: z.string() })),
   failures: z.array(z.looseObject({ source: z.string(), reason: z.string() })),
   not_read: z.looseObject({ count: z.number(), files: z.array(z.looseObject({ path: z.string(), why: z.string() })) }).optional(),
+  profile_pending: z.string().optional(),
 });
 
 type Result = z.infer<typeof RESULT>;
@@ -118,6 +119,10 @@ const NOT_ENFORCED =
 const PROFILE_MOVED =
   "The project's files have changed since the profile was confirmed; the confirmed profile applies until a person confirms it again.";
 
+/** In the words of `gsd-atlas profile`. */
+const pendingLine = (why: string): string =>
+  `A change to the profile waits for a person (${plain(why)}); the committed profile applies until a person confirms again.`;
+
 function exampleLines(example: string | undefined): string[] {
   if (example === undefined) return [];
   const [first = '', ...more] = example.trimEnd().split(/\r\n|[\r\n\u2028\u2029]/).map((line) => plain(line));
@@ -159,9 +164,9 @@ function breakLines({ rule, approved_way, facts, path: file, key }: Break): stri
 const numbered = (what: string, breaks: readonly Break[], total: number): string[] =>
   breaks.flatMap((each, at) => [...(total === 1 ? [] : [`${what} ${String(at + 1)} of ${String(total)}:`]), ...breakLines(each)]);
 
-/** How to ask for an exception, for the first break that takes one: a protected file and a shared rule take none. */
+/** How to ask for an exception, for the first break that takes one. Nothing when none does. */
 function exceptionLines(breaks: readonly Break[], total: number, draftPath: string | undefined): string[] {
-  const at = breaks.findIndex(({ rule }) => rule.id !== 'atlas/protected-files' && rule.bundle === undefined);
+  const at = breaks.findIndex(({ rule }) => takesException(rule));
   if (at === -1) return [];
   // The verdict's draft is the first break's. That of another break is not named.
   const draft = at === 0 ? draftPath : undefined;
@@ -231,6 +236,7 @@ function summary(result: Result): string {
 function report(result: Result): string[] {
   return [
     result.enforcing ? ENFORCED : NOT_ENFORCED,
+    ...(result.profile_pending === undefined ? [] : [pendingLine(result.profile_pending)]),
     ...(result.verdict.profile.status === 'changed' ? [PROFILE_MOVED] : []),
     ...part(
       'Approvals and exceptions in this change:',

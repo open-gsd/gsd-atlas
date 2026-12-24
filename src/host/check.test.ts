@@ -438,6 +438,16 @@ test('before the profile is confirmed every break is advice', async (t) => {
     [['src/a.js', 'repo/logger']],
   );
   assert.ok(found.verdict.kind === 'proceed' && found.verdict.degraded?.includes('profile_unconfirmed'));
+  assert.equal('profile_pending' in found, false);
+});
+
+test('a profile change that waits for a person is said, while the committed one is in force', async (t) => {
+  const made = await confirmed(t);
+  assert.equal('profile_pending' in (await made.check()), false);
+  made.repo.write(PROFILE, fs.readFileSync(path.join(made.repo.dir, PROFILE), 'utf8').replace('node: 24.0.0', 'node: 99.0.0'));
+  const found = await made.check();
+  assert.equal(found.enforcing, true);
+  assert.equal(found.profile_pending, 'edited_after_confirmation');
 });
 
 test('older breaks are counted and listed only on request', async (t) => {

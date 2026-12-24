@@ -21,7 +21,7 @@ import { errorEnvelope } from '../query/index.ts';
 import { VERDICT_MAX_BREAKS, blockVerdict, judgementContext, report, verdictBreak } from '../guide/index.ts';
 import type { JudgedBreak, Verdict, VerdictBreak } from '../guide/index.ts';
 import { APPROVAL_RULE_ID, approvalFindings, isCodeFile } from '../rulebook/index.ts';
-import type { ApprovalChange, ApprovalFindings, FileChange, Finding, LintPort, ProfileReading } from '../rulebook/index.ts';
+import type { ApprovalChange, ApprovalFindings, FileChange, Finding, LintPort, ProfileReading, ProfileUnconfirmedReason } from '../rulebook/index.ts';
 import { SOURCE_TREE_CODES, SourceTreeError } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { factsRange } from './facts.ts';
@@ -105,6 +105,11 @@ export interface CheckResult {
   readonly failures: readonly SourceFailure[];
   /** The files of the diff that were not read. Absent when every one was. */
   readonly not_read?: { readonly count: number; readonly files: readonly { readonly path: string; readonly why: NotReadWhy }[] };
+  /**
+   * Why the profile of the working tree or branch is not confirmed, while the committed one is in force and was judged
+   * under. Absent when no change waits for a person.
+   */
+  readonly profile_pending?: ProfileUnconfirmedReason;
 }
 
 /** A check that was asked for wrongly. `code` is the one of the request's error. */
@@ -486,6 +491,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     approvals: approvals.found.notes,
     failures: [...held.failures, ...factFailures],
     ...(notRead === undefined ? {} : { not_read: notRead }),
+    ...(reading.status === 'unconfirmed' || reading.pending === undefined ? {} : { profile_pending: reading.pending }),
   };
 }
 

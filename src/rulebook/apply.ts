@@ -11,7 +11,6 @@ import type { Pair, ParsedNode, Scalar } from 'yaml';
 
 import type { Clock } from '../facts/index.ts';
 import type { ProjectFs } from '../project-model/index.ts';
-import { APPROVAL_RULE_ID } from './approvals.ts';
 import { plainKey, shownId } from './authored.ts';
 import {
   approvalOf,
@@ -26,12 +25,12 @@ import {
 import type { ConceptBase, ExceptionConcept, LoweringConcept } from './bundle/concepts.ts';
 import { inForce } from './bundle/in-force.ts';
 import { DRAFT_PROBLEMS, readDraft, targetOfDraft } from './drafts.ts';
+import { NO_EXCEPTION_RULE_IDS } from './exceptions.ts';
 import { exceptionFileName, RULE_IDS } from './judge.ts';
 import { parseConcept, renderConcept } from './okf/frontmatter.ts';
 import type { RuleSet } from './precedence.ts';
 import { PROFILE_CONCEPT_PATH, PROFILE_CONCEPT_TYPE } from './profile/concept.ts';
 import { HUMAN_ID } from './profile/confirm.ts';
-import { PROTECTED_RULE_ID } from './protected.ts';
 import type { ConfirmOrigin, RepositoryWriter } from './profile/confirm.ts';
 
 export type ApplyRequest =
@@ -292,7 +291,7 @@ function plan(preview: Omit<ApplyPreview, 'ok' | 'sha256'>, over: readonly (stri
 function notAllowable(rule: unknown, set: RuleSet): ApplyRefusalReason | undefined {
   if (typeof rule !== 'string') return 'unknown_rule';
   // An exception to them would open the change that only a person makes (D-26, D-34, D-35).
-  if (rule === PROTECTED_RULE_ID || rule === APPROVAL_RULE_ID) return 'protected_rule';
+  if (NO_EXCEPTION_RULE_IDS.includes(rule)) return 'protected_rule';
   // Nothing in a repository opens a shared rule (D-18).
   if (rule.startsWith('shared/')) return 'business_rule';
   return (RULE_IDS as readonly string[]).includes(rule) || set.rules.some((each) => shownId(each) === rule) ? undefined : 'unknown_rule';
@@ -302,7 +301,7 @@ function notAllowable(rule: unknown, set: RuleSet): ApplyRefusalReason | undefin
 function notLowerable(rule: unknown): ApplyRefusalReason | undefined {
   if (typeof rule !== 'string') return 'unknown_rule';
   if (rule.startsWith('shared/') || rule.startsWith('repo/')) return 'not_a_builtin_rule';
-  if (rule === PROTECTED_RULE_ID || rule === APPROVAL_RULE_ID) return 'protected_rule';
+  if (NO_EXCEPTION_RULE_IDS.includes(rule)) return 'protected_rule';
   return (RULE_IDS as readonly string[]).includes(rule) ? undefined : 'unknown_rule';
 }
 

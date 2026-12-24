@@ -124,6 +124,7 @@ A question that names a symbol in a repository with no index is refused with `no
 | `result.compared` | `base` (the commit of the old side), `files` (how many differ) and `no_common_commit` when `base` shares no commit with the branch. |
 | `result.failures[]` | `source` and `reason` of a source of rules or facts that failed. |
 | `result.not_read` | Present when a file of the change was not read: `count` and `files[]` with `path` and `why`. |
+| `result.profile_pending` | Present when the profile of the working tree or branch is not confirmed and the committed one applies: why, such as `edited_after_confirmation`. |
 
 `degraded` has the codes of the verdict: `no_rules` when no rule applies and `profile_unconfirmed`. A `base` that names no commit of the repository is refused with `invalid_args`.
 

@@ -5,6 +5,7 @@ export { isProtectedPath, PROTECTED_RULE_ID, PROTECTED_TYPES, protectedFindings 
 export type { ProtectedPlaces } from './protected.ts';
 export { APPROVAL_RULE_ID, approvalFindings } from './approvals.ts';
 export type { ApprovalChange, ApprovalFindings } from './approvals.ts';
+export { takesException } from './exceptions.ts';
 export type { ApiFacts, Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
 export { BUILTIN_FAMILIES } from './families/wording.ts';
 export type { BuiltinFamily } from './families/wording.ts';

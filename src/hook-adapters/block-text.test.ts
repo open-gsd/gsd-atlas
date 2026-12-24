@@ -136,10 +136,11 @@ describe('the block text', () => {
     assert.equal(whole(escalated), [already, 'Stop this change.', ...section(1), ANY_DRAFT].join('\n'));
   });
 
-  it('a block on a protected file or of a shared rule offers no exception', () => {
+  it('a block on a protected file, of a missing approval or of a shared rule offers no exception', () => {
     const guarded = { ...RULE, id: 'atlas/protected-files' };
+    const unreviewed = { ...RULE, id: 'atlas/unreviewed-approval' };
     const shared = { ...RULE, id: 'shared/widgets', bundle: 'team-rules' };
-    for (const rule of [guarded, shared]) {
+    for (const rule of [guarded, unreviewed, shared]) {
       // A protected rule file names the draft of the rule, which is no draft of an exception.
       const verdict = redirect({ rule, draft_path: 'okf/atlas/drafts/rules/widgets.md' });
       assert.doesNotMatch(whole(verdict), /exception/i, rule.id);
