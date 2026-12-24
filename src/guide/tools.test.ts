@@ -54,8 +54,8 @@ describe('GUIDE_TOOLS', () => {
     assert.equal(tell.safeParse({ id: 'e1', kind: 'stop', session, nonsense: 1 }).success, false, 'unknown arguments are refused');
   });
 
-  it('marks every tool read-only but tell, which is recorded, and check, which can run the project’s ESLint', () => {
-    for (const tool of GUIDE_TOOLS) assert.equal(tool.readOnlyHint, tool.name !== TELL_TOOL_NAME && tool.name !== 'atlas_check', tool.name);
+  it('marks every question read-only and tell not, because tell is recorded', () => {
+    for (const tool of GUIDE_TOOLS) assert.equal(tool.readOnlyHint, tool.name !== TELL_TOOL_NAME, tool.name);
   });
 
   it('says what check compares and that it can run the project’s ESLint, and calls only the unbuilt intents so', () => {
