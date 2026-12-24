@@ -310,6 +310,51 @@ describe('gsd-atlas init and the hooks of Codex', () => {
     assert.deepEqual(listing(other.repo), ['.codex', '.git']);
   });
 
+  it('puts the MCP entry in the folder CODEX_HOME names, beside the hooks', async () => {
+    const rig = makeRig(false);
+    const codexHome = path.join(path.dirname(rig.home), 'codex-home');
+    fs.mkdirSync(codexHome);
+    const env = { CODEX_HOME: codexHome };
+    const config = path.join(codexHome, 'config.toml');
+
+    const out = await rig.run(INSTALL, { env });
+
+    assert.equal(out.code, 0, out.stderr);
+    assert.deepEqual(out.hosts, [{ agent: 'codex', file: config, action: 'created' }]);
+    assert.match(fs.readFileSync(config, 'utf8'), /^\[mcp_servers\.gsd-atlas\]$/m);
+    assert.ok(!fs.existsSync(rig.config));
+
+    const removed = await rig.run(REMOVE, { env });
+    assert.deepEqual(removed.hosts, [{ agent: 'codex', file: config, action: 'removed' }]);
+    assert.doesNotMatch(fs.readFileSync(config, 'utf8'), /gsd-atlas/);
+  });
+
+  it('--remove with CODEX_HOME also takes out the entry an earlier version wrote to ~/.codex', async () => {
+    const rig = makeRig();
+    const theirs = 'model = "o3"\n';
+    fs.writeFileSync(rig.config, theirs);
+    await rig.run(INSTALL);
+    const codexHome = path.join(path.dirname(rig.home), 'codex-home');
+    fs.mkdirSync(codexHome);
+
+    const removed = await rig.run(REMOVE, { env: { CODEX_HOME: codexHome } });
+
+    assert.equal(removed.code, 0, removed.stderr);
+    assert.deepEqual(removed.hosts, [
+      { agent: 'codex', file: path.join(codexHome, 'config.toml'), action: 'skipped', reason: 'not_registered' },
+      { agent: 'codex', file: rig.config, action: 'removed' },
+    ]);
+    assert.equal(fs.readFileSync(rig.config, 'utf8'), theirs);
+  });
+
+  it('writes no MCP entry into a repository that CODEX_HOME names', { skip: process.platform === 'win32' }, async () => {
+    const rig = makeRig();
+    const out = await rig.run(INSTALL, { env: { CODEX_HOME: path.join(rig.repo, '.codex') }, platform: 'win32' });
+    assert.equal(out.code, 2);
+    assert.match(out.stderr, /in the \.codex folder of the repository/);
+    assert.deepEqual(listing(rig.repo), ['.codex', '.git']);
+  });
+
   it('a dry run prints the file and writes nothing', async () => {
     const rig = makeRig();
 

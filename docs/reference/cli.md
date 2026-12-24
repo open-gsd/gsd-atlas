@@ -363,14 +363,14 @@ gsd-atlas init [--agent claude|cursor|codex|xcode-claude] [--dry-run] [--remove]
 - Options: `--agent`, `--dry-run`, `--remove`, `--hook-port`, `--rotate-hook-token`. Takes no arguments. `--remove` takes neither `--hook-port` nor `--rotate-hook-token`.
 - Result schema: `gsd-atlas.init/1`. `data`: `dryRun`, `hosts[]` and `files[]`. `hosts[]` has one entry per selected agent for its MCP entry, each with `agent`, `file`, `action` and, when there is one, `reason`. `files[]` has one entry for each other file that `init` handles (Claude Code's hooks, hook port and skills, and Codex's hooks and skills), with `agent`, `file`, `action`, `change` (what the action does) and, when there is one, `reason`.
 - Actions: `created`, `updated`, `unchanged`, `removed`, `skipped`, `refused`.
-- It edits user-scope files under the home directory, and Codex's `hooks.json` in the folder `CODEX_HOME` names when that is set. It starts no program. The command it registers is an absolute path of the Node executable that runs `init`, with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. [Which Node path](#the-registered-node-path) is registered is described below. The host files in the table below hold the MCP entry. [Claude Code](#hooks-for-claude-code) and [Codex](#hooks-for-codex) also get hooks, and both get [skills](#skills-for-claude-code-and-codex).
+- It edits user-scope files under the home directory, and Codex's `config.toml` and `hooks.json` in the folder `CODEX_HOME` names when that is set. It starts no program. The command it registers is an absolute path of the Node executable that runs `init`, with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. [Which Node path](#the-registered-node-path) is registered is described below. The host files in the table below hold the MCP entry. [Claude Code](#hooks-for-claude-code) and [Codex](#hooks-for-codex) also get hooks, and both get [skills](#skills-for-claude-code-and-codex).
 - The first time it changes an existing file it saves the original beside it as `<file>.gsd-atlas-backup`. A write replaces the file atomically and keeps its byte-order mark, line endings and permission bits.
 
 | Agent | File | Detected when | `init` creates the file | Entry |
 | --- | --- | --- | --- | --- |
 | `claude` | `~/.claude.json` | the file or the `~/.claude` folder exists | no | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
 | `cursor` | `~/.cursor/mcp.json` | the file or the `~/.cursor` folder exists | yes | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
-| `codex` | `~/.codex/config.toml` | the file or the `~/.codex` folder exists | yes | table `[mcp_servers.gsd-atlas]` with `command` and `args` |
+| `codex` | `config.toml` in `$CODEX_HOME`, else in `~/.codex` | the file or that folder exists | yes | table `[mcp_servers.gsd-atlas]` with `command` and `args` |
 | `xcode-claude` | `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig/.claude.json` | the `ClaudeAgentConfig` folder exists | yes | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
 
 Skipped reasons: `not_detected` (neither the file nor the folder exists); `config_not_found` (only the folder exists and the host creates its own file; a manual command is printed on stderr); `not_registered` (with `--remove`, there is no file to take the entry out of).
@@ -383,7 +383,8 @@ Refusal reasons (action `refused`, diagnostic `config_refused`, exit 2, file lef
 - the file is not valid JSON, its top-level value is not an object, or `mcpServers` is not an object;
 - a Codex table that cannot be edited safely as text (the message names the line and says to edit it by hand);
 - `config_in_use`: the operating system refused to replace the file, because another process holds it open or its folder is not writable; nothing was changed;
-- `config_changed_during_init`: the file changed while `init` was running; nothing was written.
+- `config_changed_during_init`: the file changed while `init` was running; nothing was written;
+- `settings_in_repository`: the Codex `config.toml` is, itself or through a symbolic link, in the `.codex` folder of a git repository.
 
 `launch_command_invalid` (exit 2, no hosts listed) is reported when the Node executable or the server entry is not an absolute path.
 
@@ -455,7 +456,7 @@ Every entry is a `command` hook. None holds a token or a port. What each command
 
 - **Trust.** Codex runs none of these entries before a person trusts them with `/hooks` in Codex. It records trust for the exact entry, so a changed entry, for example after gsd-atlas has moved, waits to be trusted again ([Codex hooks](https://learn.chatgpt.com/docs/hooks), read 2026-12-23). `init` writes no trust record. After an install that is not a dry run it prints `gsd-atlas: init codex: open Codex, run /hooks and trust the Atlas entries; they do nothing before that`. [`status`](#gsd-atlas-status) shows whether a Codex hook call was ever seen.
 - **Hooks in `config.toml`.** When `config.toml` in the same folder declares hooks of its own, `init` also prints that Codex applies both those and `hooks.json`. The trust records under `[hooks.state]` are not hooks.
-- **`CODEX_HOME` moves only the hooks.** The MCP entry stays in `~/.codex/config.toml`, and Codex's [skills](#skills-for-claude-code-and-codex) stay where they are.
+- **`CODEX_HOME` moves the hooks and the MCP entry.** Both go by that folder; Codex's [skills](#skills-for-claude-code-and-codex) stay where they are. With `CODEX_HOME` set, `--remove` also takes out an MCP entry that is in `~/.codex/config.toml`, where earlier versions wrote it, and `hosts[]` then has a second `codex` entry for that file.
 - **Dry run.** `--dry-run` prints on stderr the text `hooks.json` would hold, when it would change.
 - **Removing.** `--remove` takes out every entry whose command runs `hook codex <event>` of a `gsd-atlas` file, whatever path it was installed from. Everything else in the file stays. A file that holds nothing else is deleted, unless it existed before `init` first changed it (its `hooks.json.gsd-atlas-backup` says so) or is a symbolic link.
 - **No folder.** Without the folder no hooks are written. When `CODEX_HOME` names it, stderr says so.
@@ -993,7 +994,7 @@ A degraded answer still carries its data. The `degraded` codes, their order and 
 | Name | Meaning |
 | --- | --- |
 | `GSD_ATLAS_USER_DIR` | The user configuration folder. Default `<home>/.config/gsd-atlas`. |
-| `CODEX_HOME` | Read by `init` only: the folder of the [Codex hooks](#hooks-for-codex). Default `<home>/.codex`. A relative value is refused. |
+| `CODEX_HOME` | Read by `init` only: the folder of Codex's MCP entry and [hooks](#hooks-for-codex). Default `<home>/.codex`. A relative value is refused. |
 | `GSD_ATLAS_STORE_DIR` | Absolute directory under which each repository's store lives, in a folder named by its store id. Wins over `store.dir` in the configuration file. A relative value is ignored with a warning. |
 | `XDG_CACHE_HOME` | Absolute path, used as the cache root. Default `<home>/.cache`. A relative value is ignored. `bug` writes its bundles below it. |
 | `XDG_STATE_HOME` | Absolute path, used as the state root. Default `<home>/.local/state`. The state folder `<state root>/gsd-atlas` holds saved diagnostics reports and the session ledger of `ask` and `tell`. |

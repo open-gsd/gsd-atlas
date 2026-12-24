@@ -189,7 +189,7 @@ async function writeConfig(
 
 /** Register the MCP server with one host, or with `remove` take its entry out. */
 async function registerWith(target: Target, options: InitOptions, env: InitEnvironment): Promise<HostOutcome> {
-  const file = target.file(env.home);
+  const file = target.file(env.home, env.env);
   const remove = options.remove === true;
   const done = (action: InitAction, reason?: string, stderr: readonly string[] = []): HostOutcome => ({
     result: { agent: target.agent, file, action, ...(reason === undefined ? {} : { reason }) },
@@ -200,7 +200,7 @@ async function registerWith(target: Target, options: InitOptions, env: InitEnvir
 
   let existing: UserFile | null = null;
   try {
-    const detection = await target.detect(env.home);
+    const detection = await target.detect(env.home, env.env);
     if (detection === 'none') {
       return done('skipped', 'not_detected');
     }
@@ -239,6 +239,13 @@ async function registerWith(target: Target, options: InitOptions, env: InitEnvir
   }
   if (!rendered.changed) {
     return done('unchanged');
+  }
+  // `CODEX_HOME` can name a folder of a repository, which init never writes.
+  const repository = !remove && target.agent === 'codex' ? await repositoryCodexFolder(env.home, file) : null;
+  if (repository !== null) {
+    return refuse(
+      `settings_in_repository: this file is in the .codex folder of the repository at ${repository}, which init never writes; point CODEX_HOME or the link at a folder of your own, then run init again`,
+    );
   }
   if (!options.dryRun) {
     const refusal = await writeConfig(file, rendered.text, existing, env);
@@ -817,6 +824,16 @@ async function changeCodex(
   return { files, stderr: [...refused.stderr, ...stderr], diagnostics: refused.diagnostics };
 }
 
+/**
+ * With `--remove`, take out the entry an earlier version wrote to the usual place although the environment names another.
+ * Nothing is said when that place holds none.
+ */
+async function removeEarlierEntry(target: Target, options: InitOptions, env: InitEnvironment): Promise<HostOutcome | null> {
+  if (options.remove !== true || path.resolve(target.file(env.home, env.env)) === path.resolve(target.file(env.home))) return null;
+  const outcome = await registerWith(target, options, { ...env, env: {} });
+  return outcome.result.action === 'removed' || outcome.result.action === 'refused' ? outcome : null;
+}
+
 /** What a person should know after init worked on a host it changes only when named. */
 function namedHostNotes(target: Target, options: InitOptions, action: InitAction): string[] {
   if (action === 'skipped' || action === 'refused' || action === 'unchanged' || options.dryRun) return [];
@@ -828,14 +845,14 @@ function namedHostNotes(target: Target, options: InitOptions, action: InitAction
  * is still there. Null when there is nothing to say. Reads the host's file and writes nothing.
  */
 async function leftAloneNote(target: Target, name: string, options: InitOptions, env: InitEnvironment): Promise<string | null> {
-  const file = target.file(env.home);
+  const file = target.file(env.home, env.env);
   const removing = options.remove === true;
   const say = (text: string): string => `gsd-atlas: init: ${text}`;
   const command = `gsd-atlas init --agent ${target.agent}`;
   const offer = removing ? null : say(`${name} was left alone; to register Atlas with it, run \`${command}\``);
   const unchecked = removing ? say(`could not check ${file} for a ${SERVER_NAME} entry; --remove without --agent leaves ${name} alone`) : offer;
   try {
-    const detection = await target.detect(env.home);
+    const detection = await target.detect(env.home, env.env);
     if (detection === 'none') return null;
     if (detection === 'folder') return offer;
     const read = await readUserFile(file);
@@ -880,7 +897,7 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
     const refusal = plan.kind === 'refused' ? plan.refusal : codex.kind === 'refused' ? codex.refusal : null;
     if (refusal !== null) {
       const { file, reason } = refusal;
-      hosts.push({ agent: target.agent, file: target.file(env.home), action: 'skipped', reason: `another_${target.agent}_file_refused` });
+      hosts.push({ agent: target.agent, file: target.file(env.home, env.env), action: 'skipped', reason: `another_${target.agent}_file_refused` });
       const refused = [fileResult(target.agent, file, 'refused', `change ${target.agent === 'claude' ? 'Claude Code' : 'Codex'}`, reason)];
       const report = reportRefused(refused);
       files.push(...refused);
@@ -892,6 +909,13 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
     hosts.push(outcome.result);
     stderrLines.push(...outcome.stderr);
     if (target.onlyWhenNamed !== undefined) stderrLines.push(...namedHostNotes(target, options, outcome.result.action));
+    const earlier = await removeEarlierEntry(target, options, env);
+    if (earlier !== null) {
+      hosts.push(earlier.result);
+      stderrLines.push(...earlier.stderr);
+      const { action, reason = 'refused', file } = earlier.result;
+      if (action === 'refused') diagnostics.push({ code: 'config_refused', severity: 'error', message: `${target.agent}: ${reason}`, subject: file });
+    }
     if (outcome.result.action === 'refused') {
       diagnostics.push({
         code: 'config_refused',
