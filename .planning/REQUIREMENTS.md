@@ -57,7 +57,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **RULE-10**: Prose-interpreted rules (HIG per platform, App Store Review Guidelines cited by number, swift.org guidelines) are served as cited guidance and enforced only after a person signs them, from a sign-off queue ordered by how often a rule would fire and grouped by source page and platform. [ADR 32 d3; ADR 23 amendment; Pitfall 11]
 - [ ] **RULE-11**: A signed rule stays signed after Atlas's own lifecycle writes; lifecycle-only writes never reset its verification. [Pitfall 11]
 - [ ] **RULE-12**: Agents can propose rules only as `status: draft` with `generated.by` naming the agent; only a person makes a prose-interpreted or authored rule stable; Atlas never rewrites the text of a stable rule and writes only proposed rules, review records and `x-atlas-*` lifecycle keys. [ADR 32 d10]
-- [ ] **RULE-13**: `apply` is the one writer per repository and runs one change at a time; it refuses approvals sent by an agent (`not_permitted`); `judge` never writes, never uses the network and never waits on `apply`. [ADR 32 d2]
+- [x] **RULE-13**: `apply` is the one writer per repository and runs one change at a time; it refuses approvals sent by an agent (`not_permitted`); `judge` never writes, never uses the network and never waits on `apply`. [ADR 32 d2]
 - [ ] **RULE-14**: An agent session's edit to a rule, profile or checklist file is redirected to `apply` as a draft, and a CI check requires a person's verification for status raises, profile changes and checklist removals. [Pitfall 12]
 - [ ] **RULE-15**: Atlas reads OKF v0.3 concepts with its own reader, and reports every OKF file it cannot read by name and count in `status` and CI instead of skipping it silently. [ADR 23; Pitfall 22]
 - [ ] **RULE-16**: `apply` lists each source's failure separately, and a source that disappears marks its rules stale without deleting them. [ADR 32 d11]
@@ -315,7 +315,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | RULE-10 | Phase 10 | Pending |
 | RULE-11 | Phase 5 | Pending |
 | RULE-12 | Phase 5 | Pending |
-| RULE-13 | Phase 5 | Pending |
+| RULE-13 | Phase 5 | Complete |
 | RULE-14 | Phase 5 | Pending |
 | RULE-15 | Phase 5 | Pending |
 | RULE-16 | Phase 5 | Pending |
