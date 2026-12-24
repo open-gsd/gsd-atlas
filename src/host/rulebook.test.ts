@@ -507,6 +507,108 @@ test('a member that only a later line has names the level of the module that its
   ]);
 });
 
+/** A catalog of two invented lines, each with the modules and the list of deprecations that are given for it. */
+async function twoLines(t: TestContext, documents: Readonly<Record<number, object>>) {
+  const catalog = await rangeCatalog(t, [], Object.keys(documents).map(Number));
+  for (const [line, document] of Object.entries(documents)) {
+    const version = `${line}.99.0`;
+    const sourceUrl = `https://docs.example.invalid/${version}/all.json`;
+    const parsed = parseNodeApi(document, { version, sourceUrl, readAt: '2026-12-23T00:00:00.000Z' });
+    assert.ok(!('error' in parsed), JSON.stringify(parsed));
+    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  }
+  return catalog;
+}
+
+test('a member that no line of the range describes has the level of its module', async (t) => {
+  const call = (name: string, added: string, more: Readonly<Record<string, unknown>> = {}) => ({
+    type: 'method',
+    name,
+    textRaw: `\`gears.${name}()\``,
+    meta: { added: [added] },
+    ...more,
+  });
+  const wheel = { type: 'class', name: 'Wheel', textRaw: 'Class: `Wheel`', meta: { added: ['v22.0.0'] } };
+  const gears = (level: number | null, members: Readonly<Record<string, unknown>>) => ({
+    type: 'module',
+    name: 'gears',
+    textRaw: 'gears',
+    source: 'doc/api/gears.md',
+    ...(level === null ? {} : { stability: level }),
+    meta: { added: ['v22.0.0'] },
+    ...members,
+  });
+  const rust = { type: 'module', textRaw: 'DEP9001: `gears.rust()`', desc: '<p>Type: End-of-Life</p>', meta: { changes: [{ version: 'v22.0.0', description: 'End-of-Life.' }] } };
+  const deprecations = { type: 'misc', textRaw: 'Deprecated things', source: 'doc/api/deprecations.md', miscs: [{ type: 'misc', textRaw: 'The list', modules: [rust] }] };
+  /** What the older line says. `level` is the module's there; `false` for a line without the module. */
+  const older = (level: number | null | false) => ({
+    modules: level === false ? [] : [gears(level, { methods: [call('grind', 'v22.0.0', { stability: 2 }), call('hum', 'v22.0.0')] })],
+    miscs: [deprecations],
+  });
+  /** The newer line names the same class anew, with the version of the old name. */
+  const newer = {
+    modules: [gears(1, { classes: [wheel], methods: [call('grind', 'v22.0.0', { stability: 2 }), call('hum', 'v22.0.0'), call('mesh', 'v24.5.0')] })],
+    miscs: [deprecations],
+  };
+  const catalog = await twoLines(t, { 22: older(1), 24: newer });
+  const analyser = createUseAnalyser({ engine, moduleDirs: [path.join(BUILTIN, 'typescript'), path.join(BUILTIN, 'javascript')] });
+  t.after(() => analyser.dispose());
+  const judged = async (after: string, engines = '^22.0.0', from: Parameters<typeof factsFrom>[0] = catalog) => {
+    const input = { lane: 'fast', enforcing: true, changes: [{ path: 'src/a.ts', before: null, after }], platform: 'node', engines } as const;
+    const { breaks, advice } = await judge(input, { facts: factsFrom(from, engines), analyser });
+    assert.deepEqual(advice, [], after);
+    return breaks;
+  };
+  const named = async (after: string, engines?: string, from?: Parameters<typeof factsFrom>[0]) =>
+    (await judged(after, engines, from)).map(({ rule, key }) => `${rule.id} ${key}`);
+  const module = ['atlas/experimental-api node:gears'];
+
+  const test_ = "Number(process.versions.node.split('.')[0]) >= 22";
+  const taken = [
+    "import { Wheel } from 'node:gears';\nnew Wheel();\n",
+    "const { Wheel } = require('node:gears');\nnew Wheel();\n",
+    "const { Wheel } = await import('node:gears');\nnew Wheel();\n",
+    `import { Wheel } from 'node:gears';\nif (${test_}) new Wheel();\n`,
+    `if (${test_}) {\n  const { Wheel } = require('node:gears');\n  new Wheel();\n}\n`,
+    `if (${test_}) {\n  const { Wheel } = await import('node:gears');\n  new Wheel();\n}\n`,
+  ];
+  for (const code of taken) {
+    const breaks = await judged(code);
+    assert.deepEqual(breaks.map(({ rule, key }) => `${rule.id} ${key}`), module, code);
+    assert.deepEqual(breaks[0]?.facts.map(({ statement }) => statement), ['node:gears has stability 1 (experimental) in Node 22.99.0.'], code);
+    assert.equal(breaks[0]?.facts[0]?.citation.source, 'https://docs.example.invalid/22.99.0/all.json', code);
+  }
+
+  // The facts say it of the range whose lines do not describe it, and of no other.
+  const facts = factsFrom(catalog, '^22.0.0');
+  assert.equal(facts.api('node:gears#Wheel')?.stability, null);
+  assert.equal(facts.api('node:gears#Wheel')?.undescribed, true);
+  assert.equal(facts.api('node:gears#hum')?.undescribed, undefined);
+  assert.equal(factsFrom(catalog, '^22.0.0 || ^24.0.0').api('node:gears#Wheel')?.undescribed, undefined);
+  assert.equal(factsFrom(catalog, null).api('node:gears#Wheel')?.undescribed, undefined);
+
+  // A module that is stable in the range, one without a level and one that the range does not have add nothing.
+  for (const level of [2, null, false] as const) {
+    const other = await twoLines(t, { 22: older(level), 24: newer });
+    assert.deepEqual(await named(taken[0] ?? '', '^22.0.0', other), [], String(level));
+  }
+  // What a line of the range describes keeps what that line gives it: a level of its own, or the page's.
+  assert.deepEqual(await named("import { grind } from 'node:gears';\ngrind();\n"), []);
+  assert.deepEqual(await named("import { hum } from 'node:gears';\nhum();\n"), module);
+  // A member that is missing on the range is told as before, and nothing twice.
+  const missing = await judged("import { mesh } from 'node:gears';\nmesh();\n");
+  assert.deepEqual(
+    missing.map(({ rule, key, uses }) => `${rule.id} ${key} ${String(uses)}`),
+    ['atlas/api-availability node:gears#mesh 1', 'atlas/experimental-api node:gears 1'],
+  );
+  // What Node removed is told as before.
+  assert.deepEqual(await named("import { rust } from 'node:gears';\nrust();\n"), ['atlas/api-availability node:gears#rust']);
+  // A range that both lines belong to: the newer line describes the class, and its page gives the level as before.
+  assert.deepEqual(await named(taken[0] ?? '', '^22.0.0 || ^24.0.0'), module);
+  const calm = await twoLines(t, { 22: older(2), 24: newer });
+  assert.deepEqual(await named(taken[0] ?? '', '^22.0.0 || ^24.0.0', calm), []);
+});
+
 test('what else the catalog holds changes nothing of what is said on a range', async (t) => {
   const all = await rangeCatalog(t, RANGE_LINES, RELEASED);
   const without = await rangeCatalog(t, RANGE_LINES.slice(1), RELEASED);

@@ -361,6 +361,67 @@ test('a missing member names the level of the module that its way loads', async 
   assert.deepEqual(await said("require('node:gears').late();\n", { engines: null }), NOTHING);
 });
 
+test("a member that no line of the range describes is told with its module's level", async () => {
+  const none = { stability: null, stability_from: null, undescribed: true } as const;
+  const gears = api({ stability: '1', version: '24.50.0' });
+  const apis = {
+    'node:gears': gears,
+    'node:gears#fresh': api(none),
+    'node:gears#late': api({ ...none, added: NEW }),
+    'node:gears#spun': api({ ...none, added: NEW, removed: ['24.0.0'], replacement: 'node:widgets#turn' }),
+    'node:gears#unread': api({ stability: null, stability_from: null }),
+    'node:widgets': api(),
+    'node:widgets#fresh': api(none),
+    'node:widgets#turn': api(),
+    'node:widgets#old': api({ stability: '0', replacement: 'node:gears#fresh' }),
+  };
+  const said = (code: string, asked: Asked = {}) => told(apis, code, asked);
+  const module = `experimental-api node:gears ${ANY_WAY}`;
+  const taken = "const { fresh } = require('node:gears');\nfresh();\n";
+
+  // No guard excuses it, as none excuses a level of its own.
+  for (const code of [
+    "import { fresh } from 'node:gears';\nfresh();",
+    "export { fresh } from 'node:gears';",
+    "require('node:gears').fresh();",
+    "import semver from 'semver';\nif (semver.gte(process.versions.node, '22.0.0')) require('node:gears').fresh();",
+    "const gears = require('node:gears');\nif (gears.fresh) gears.fresh();",
+    "try { require('node:gears').fresh(); } catch {}",
+  ]) {
+    assert.deepEqual(await said(`${code}\n`), { breaks: [module], advice: [] }, code);
+  }
+  const { breaks } = await judged(apis, [added(taken)]);
+  assert.deepEqual(breaks[0]?.facts.map((fact) => fact.statement), ['node:gears has stability 1 (experimental) in Node 24.50.0.']);
+
+  // A member that is missing on the range: the two findings it had, and the module once.
+  assert.deepEqual(await said("require('node:gears').late();\n"), { breaks: [`api-availability node:gears#late ${WORDING.availability}`, module], advice: [] });
+  assert.deepEqual(await said("require('node:gears').late?.fast;\n"), {
+    breaks: [],
+    advice: [`api-availability node:gears#late ${WORDING.availability}`, module],
+  });
+  // A stable module, a member that a line of the range describes, and a removed API with a way elsewhere gain nothing.
+  assert.deepEqual(await said("require('node:widgets').fresh();\n"), NOTHING);
+  assert.deepEqual(await said("require('node:gears').unread();\n"), NOTHING);
+  assert.deepEqual(await said("require('node:gears').spun();\n"), { breaks: ['api-availability node:gears#spun Use node:widgets#turn instead.'], advice: [] });
+  // It is no replacement to send an agent to.
+  assert.deepEqual(await said("require('node:widgets').old();\n"), { breaks: [], advice: [`deprecated-api node:widgets#old ${WORDING.notDeprecated}`] });
+
+  // Newer lines that are not held take nothing from it; without a line of the range nothing says that none describes it.
+  const some = (ready: readonly number[], reached: readonly number[]): Asked => ({ facts: { ...factsOf(apis, { ready }), reached } });
+  assert.deepEqual(await said(taken, some([22], [22])), { breaks: [module], advice: [] });
+  assert.deepEqual(await said(taken, some([23, 24], [22, 23])), NOTHING);
+
+  const read = readExceptionConcept(
+    'gears',
+    '---\ntype: Rule Exception\nx-atlas-exception:\n  rule: atlas/experimental-api\n  api: "node:gears"\ngenerated: {by: "agent:claude-code", at: "2026-12-20T08:00:00Z"}\nverified: {by: "human:owner-id", at: "2026-12-21T09:00:00Z"}\n---\nUntil the rewrite.\n',
+  );
+  assert.ok(read.ok, JSON.stringify(read));
+  const rules = { ...emptyRuleSet(), exceptions: [{ id: 'gears', scope: 'repository' as const, concept: read.value }] };
+  const input = { lane: 'fast', enforcing: true, changes: [added(taken)], platform: 'node', engines: RANGE, rules, today: '2026-12-24' } as const;
+  const excused = await judge(input, { facts: factsOf(apis), analyser });
+  assert.deepEqual([excused.breaks, excused.advice, excused.allowed.length], [[], [], 1]);
+});
+
 test('a deprecated API with a replacement that passes is a break', async () => {
   const note = 'Deprecated: an invented note.';
   const apis = {
