@@ -7,6 +7,9 @@
  * Keys are `node:<module>`, `node:<module>#<Member.path>`, `global#<name>` and `node:process#<name>`. A member no import
  * can reach (an instance member or an event) has a second `#`, which no import produces. What an entry holds below a
  * property or a method has a key below that member's, when code can write it after the member's name.
+ *
+ * The page of deprecations gives rows to the names that no other page has: the kind `deprecated`, or `removed` for an API
+ * that it says was removed. A key that ends with `.new` stands for making an instance of the class before it.
  */
 import { createHash } from 'node:crypto';
 
@@ -15,6 +18,7 @@ import {
   GLOBAL_OBJECTS,
   isNoGlobal,
   keysOfObject,
+  listedKey,
   MIRRORS,
   objectOfLostPrefix,
   ownerOf,
@@ -23,7 +27,7 @@ import {
   sectionModule,
   staticsOf,
 } from './owners.ts';
-import { builtinSince, replacementIn } from './replacement.ts';
+import { builtinSince, listedReplacement, replacementIn } from './replacement.ts';
 import { stabilityMajor } from './stability.ts';
 
 export interface ParseNodeApiOptions {
@@ -35,6 +39,10 @@ export interface ParseNodeApiOptions {
 }
 
 export type NodeApiError = 'invalid_version' | 'not_a_document' | 'no_apis';
+
+/** The kinds of the rows that the deprecations page alone gives: an API that is deprecated, and one that was removed. */
+export const LISTED_KIND = 'deprecated';
+export const REMOVED_KIND = 'removed';
 
 export type ParsedNodeApi =
   | {
@@ -74,6 +82,24 @@ const TAG = /<\/?[A-Za-z][^<>]*>/g;
 /** A heading of the deprecations page that names one API and nothing else about it. */
 const LISTED = /^(DEP\d{4}): `([A-Za-z_$][\w$.:]*)(?:\([\w$,.\s[\]]*\))?`$/;
 const REVOKED = /Type:\s*(?:Deprecation revoked|Revoked)/i;
+/**
+ * A heading that gives rows: code spans, each one name, and at the end nothing or a word that says what the name is. One
+ * span that is called a class may be led by `the`. A heading that says anything else is about a way of using an API.
+ */
+const PLAIN_HEADING = /^DEP\d{4}: (?:the (?=`[^`]+` class$))?(`[^`]+`(?:(?:,? and |, )`[^`]+`)*)( constructor| class)?$/;
+/** One name: dotted, with or without empty or named arguments and a `new`, or a module of Node's that is loaded. */
+const PLAIN_SPAN = /^(new )?(?:([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(?:\([\w$,.\s[\]]*\))?|require\('(node:[\w/]+)'\))$/;
+/** The paragraph an entry starts with, which says its type. */
+const TYPE_LINE = /^\s*<p>Type:([\s\S]*?)<\/p>/;
+const MARKED_TYPE = /^(?:Documentation-only|Runtime|Application|Compile-time)\b/;
+const REMOVED_TYPE = /^End-of-Life\b/i;
+/** A change that removed the whole API. One that says for what it did so removed only a part. */
+const END_OF_LIFE = /^End-of-Life(?: deprecation)?\.?$/i;
+/** Where the text that says what to do ends. */
+const BLOCK = /<(?:ul|ol|pre|table)\b/i;
+const CODE_TAG = /<\/?code\b[^<>]*>/g;
+const REFERENCE = /&(?:lt|gt|quot|amp|#39);/g;
+const REFERRED: Readonly<Record<string, string>> = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&amp;': '&', '&#39;': "'" };
 /** A heading of the global object's page that is one bare name, which a class's or a call may be said of. */
 const GLOBAL_HEADING = /^(Class:? )?`([A-Za-z_$][A-Za-z0-9_$]*)(\([^`]*\))?`$/;
 /** A key of a member written straight on a module. */
@@ -126,12 +152,16 @@ function isLifted(page: Entry): boolean {
 const byVersion = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
 const highestFirst = (versions: readonly string[]): readonly string[] => [...new Set(versions)].sort((a, b) => byVersion(b, a));
 
-/** `meta.added`, `meta.deprecated` or `meta.removed`, each one version or a list of them. */
-function versionsOf(entry: Entry, name: 'added' | 'deprecated' | 'removed'): readonly string[] {
-  const value = own(entryOf(own(entry, 'meta')) ?? {}, name);
+/** One version or a list of them. */
+function versionsIn(value: unknown): readonly string[] {
   const listed = Array.isArray(value) ? value : [value];
   return highestFirst(listed.flatMap((item) => (typeof item === 'string' ? (VERSION.exec(item)?.[1] ?? []) : [])));
 }
+
+const metaOf = (entry: Entry): Entry => entryOf(own(entry, 'meta')) ?? {};
+
+/** `meta.added`, `meta.deprecated` or `meta.removed`. */
+const versionsOf = (entry: Entry, name: 'added' | 'deprecated' | 'removed'): readonly string[] => versionsIn(own(metaOf(entry), name));
 
 /** Text of the document as one plain line of at most 200 characters, without markup or control characters. */
 function plainLine(text: string | null): string | null {
@@ -180,6 +210,54 @@ function memberParts(entry: Entry, list: MemberList): readonly string[] | undefi
 function eventName(entry: Entry): string | undefined {
   const name = headingCode(entry)?.replace(/^'(.*)'$/, '$1');
   return name !== undefined && name.length <= MAX_NAME_LENGTH && EVENT_NAME.test(name) ? name : undefined;
+}
+
+/** What an entry of the deprecations page says of the APIs its heading names. */
+interface Deprecation {
+  readonly heading: string;
+  readonly names: readonly string[];
+  /** It is about making an instance of the class it names. */
+  readonly makes: boolean;
+  /** The versions that removed the API, or none for one that is only deprecated. */
+  readonly removed: readonly string[];
+  /** Its text up to the first list, example or table, with code still between backticks. */
+  readonly note: string | null;
+}
+
+/** The entry, when its heading is plain and it says that the API is deprecated, or in which version it was removed. */
+function deprecationOf(entry: Entry): Deprecation | undefined {
+  const heading = textOf(entry, 'textRaw') ?? '';
+  if (heading.length > MAX_NAME_LENGTH) return undefined;
+  const [, spans, word] = PLAIN_HEADING.exec(heading) ?? [];
+  if (spans === undefined) return undefined;
+  const found = [...spans.matchAll(/`([^`]+)`/g)].map((span) => PLAIN_SPAN.exec(span[1] as string));
+  const names = found.flatMap((span) => span?.[2] ?? span?.[3] ?? []);
+  if (names.length < found.length) return undefined;
+
+  const text = (textOf(entry, 'desc') ?? '').slice(0, MAX_TEXT_LENGTH);
+  const line = TYPE_LINE.exec(text);
+  const type = (line?.[1] ?? '').replace(TAG, '').trim();
+  let removed: readonly string[] = [];
+  if (REMOVED_TYPE.test(type)) {
+    const ended = listOf(metaOf(entry), 'changes').flatMap((value) => {
+      const change = entryOf(value);
+      return change !== undefined && END_OF_LIFE.test(textOf(change, 'description') ?? '') ? [own(change, 'version')] : [];
+    });
+    removed = versionsIn(ended.flat());
+    if (removed.length === 0) return undefined;
+  } else if (!MARKED_TYPE.test(type)) return undefined;
+
+  const said = text
+    .slice(line?.[0].length)
+    .split(BLOCK, 1)[0]
+    ?.replace(CODE_TAG, '`')
+    .replace(TAG, '')
+    // What the bound has cut a tag to.
+    .replace(/<[^<>]*$/, '')
+    .replace(REFERENCE, (reference) => REFERRED[reference] as string)
+    .trim();
+  const makes = word === ' constructor' || found.some((span) => span?.[1] !== undefined);
+  return { heading, names, makes, removed, note: said === undefined || said === '' ? null : said };
 }
 
 interface Context {
@@ -243,6 +321,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
   const sectionLevels = new Map<string, string>();
   const written = new Map<string, Set<string>>();
   const listed: { code: string; name: string }[] = [];
+  const deprecations: Deprecation[] = [];
   let skipped = 0;
   const documentStem = stemOf(document);
 
@@ -305,6 +384,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
   function listedEntry(entry: Entry): void {
     const [, code, name] = LISTED.exec(textOf(entry, 'textRaw') ?? '') ?? [];
     if (code !== undefined && name !== undefined && !REVOKED.test(textOf(entry, 'desc') ?? '')) listed.push({ code, name });
+    const deprecation = deprecationOf(entry);
+    if (deprecation !== undefined) deprecations.push(deprecation);
   }
 
   /** The key of a name written on a page outside a class, and the module it is imported from. */
@@ -532,9 +613,58 @@ function walk(document: Entry, sourceUrl: string): Walked {
     const pageStability = sectionLevels.get(specifier) ?? (levels.size === 1 ? ([...levels][0] as string | null) : null);
     if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability, held: null });
   }
+  addDeprecations(rows, deprecations, { sourceUrl, written, modules });
   mirror(rows);
   shareWithGlobals(rows);
   return { rows, skipped, written, listed };
+}
+
+/**
+ * A row for each name of the deprecations page that has none, so that a name which another page describes keeps its own.
+ * Where two entries give one key, the removal is told.
+ */
+function addDeprecations(
+  rows: Map<string, SdkSymbolRow[]>,
+  deprecations: readonly Deprecation[],
+  document: { readonly sourceUrl: string; readonly written: Walked['written']; readonly modules: ReadonlySet<string> },
+): void {
+  const { sourceUrl, written, modules } = document;
+  const isClass = (key: string): boolean => rows.get(key)?.some((row) => row.kind === 'class') === true;
+
+  /** The key of making an instance: of the module's class when a global shares it, so that the copy follows. */
+  function madeKey(name: string, spelt: string | undefined): string | undefined {
+    const found = [...new Set([...(written.get(name) ?? []), ...(spelt === undefined ? [] : [spelt])])].filter(isClass);
+    const ofModules = found.filter((key) => key.startsWith('node:'));
+    const [made, ...more] = ofModules.length > 0 ? ofModules : found;
+    return made === undefined || more.length > 0 ? undefined : `${made}.new`;
+  }
+
+  // The order of the page's entries changes no row.
+  const told = [...deprecations].sort((a, b) => b.removed.length - a.removed.length || byVersion(a.heading, b.heading));
+  for (const { heading, names, makes, removed, note } of told) {
+    for (const name of names) {
+      const spelt = listedKey(name, (specifier) => modules.has(specifier));
+      const key = makes ? madeKey(name, spelt) : spelt;
+      if (key === undefined || rows.has(key)) continue;
+      const gone = removed.length > 0;
+      rows.set(key, [
+        {
+          key,
+          kind: gone ? REMOVED_KIND : LISTED_KIND,
+          declaration: plainLine(heading),
+          stability: gone ? null : '0',
+          stabilityFrom: gone ? null : 'own',
+          note,
+          replacement: null,
+          added: [],
+          deprecated: [],
+          removed,
+          sourceUrl,
+          privacyReason: null,
+        },
+      ]);
+    }
+  }
 }
 
 /** The rows of each module under the other names Node gives it. A row that the document has under a name stays. */
@@ -649,12 +779,12 @@ export function parseNodeApi(json: unknown, { version: given, sourceUrl, readAt 
   const chosen = new Map([...rows.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, candidates]) => [key, merged(candidates)]));
   dateModules(chosen);
   const symbols = [...chosen.values()].map((row): SdkSymbolRow => {
-    if (row.note === null) return row;
     const other = (name: string): string | undefined => {
       const key = keyFor(name, row.key, chosen, written);
       return key === row.key ? undefined : key;
     };
-    return { ...row, note: plainLine(row.note), replacement: replacementIn(row.note, other) };
+    const named = row.note === null ? null : replacementIn(row.note, other);
+    return { ...row, note: plainLine(row.note), replacement: named ?? listedReplacement(row.key) };
   });
   const unshown = listed.filter(({ name }) => {
     const key = keyFor(name, undefined, chosen, written);

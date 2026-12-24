@@ -232,6 +232,22 @@ export function partKey(key: string): string {
   return key;
 }
 
+/** Names before a dot under which the page of deprecations means a value, not the module of that name. */
+const VALUES: ReadonlySet<string> = new Set(['buffer', 'module', 'zlib']);
+
+/**
+ * The key of a name that the page of deprecations heads an entry with, or undefined for one that names no module. A module
+ * that code loads is its own key. Two spellings leave their module out: `Module` of `node:module`, and `SlowBuffer`.
+ */
+export function listedKey(name: string, isModule: (specifier: string) => boolean): string | undefined {
+  if (name.startsWith('node:')) return name;
+  if (name === 'SlowBuffer') return `node:buffer#${name}`;
+  const [first = '', ...rest] = name.split('.');
+  if (rest.length === 0) return undefined;
+  if (first === 'Module') return `node:module#${rest.join('.')}`;
+  return !VALUES.has(first) && isModule(first) ? partKey(`node:${first}#${rest.join('.')}`) : undefined;
+}
+
 const MODULE_NAME = /^[A-Za-z][A-Za-z0-9_]*(?:\/[A-Za-z0-9_]+)*$/;
 
 export type Page =
