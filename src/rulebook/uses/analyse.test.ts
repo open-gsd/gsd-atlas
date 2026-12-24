@@ -196,7 +196,7 @@ test('a member of an imported name is a use', async () => {
       [`${NS}ns['spin']();\nns?.['Gear'].make();`, [IMPORTED, member('spin'), member('Gear.make')]],
       [`${NS}(ns).spin();\n(ns /* all of it */).turn();`, [IMPORTED, member('spin'), member('turn')]],
       [`${NS}ns.spin().then(go);\nns.Gear[which]();`, [IMPORTED, member('spin'), member('Gear')]],
-      [`${NS}const mine = { turn: ns.spin };\nns.speed = 2;`, [IMPORTED, member('spin'), member('speed')]],
+      [`${NS}const mine = { turn: ns.spin };\nns.speed = 2;`, [IMPORTED, member('spin')]],
       [`${NS}const { spin, Gear: { make } } = ns;`, [IMPORTED, member('spin'), member('Gear.make')]],
       ["import { Gear } from 'node:widgets';\nGear.make();", [['node:widgets#Gear', 'named_import'], member('Gear.make')]],
       [
@@ -371,7 +371,7 @@ test('a declared name is not the global', async () => {
       ['function f(globalThis) { globalThis.frobGlobal(); }', []],
       ["function require() {}\nrequire('node:widgets');", []],
       // Giving a global a value, as a stand-in for one that is missing does, is no use of it.
-      ['frobGlobal = mine;\nglobalThis.frobGlobal = mine;\nprocess.frob = mine;', [['node:process#frob', 'global']]],
+      ['frobGlobal = mine;\nglobalThis.frobGlobal = mine;\nprocess.frob = mine;', []],
       [
         "import process from 'node:process';\nprocess.frob;",
         [['node:process', 'module_import'], ['node:process#frob', 'member']],
@@ -491,8 +491,8 @@ test('a use says what its member was taken of', async () => {
     // A global is a use already, and so is the module that is loaded.
     [`${NS}ns.spin();\nfrobGlobal();\nfrobGlobal.make();\nglobalThis.frobGlobal.make();\nimport.meta.spin;`, []],
     [`${NS}ns.default.spin();`, []],
-    // No API has more than six members above one of its own.
-    [`${NS}ns.a.b.c.d.e.f.g.h;`, [[a('a.b.c.d.e.f.g.h'), ['a.b.c.d.e.f.g', 'a.b.c.d.e.f', 'a.b.c.d.e', 'a.b.c.d', 'a.b.c', 'a.b'].map(a)]]],
+    // What is above is looked for among the first eight members.
+    [`${NS}ns.a.b.c.d.e.f.g.h.i.j;`, [[a('a.b.c.d.e.f.g.h.i.j'), ['a.b.c.d.e.f.g.h', 'a.b.c.d.e.f.g', 'a.b.c.d.e.f', 'a.b.c.d.e', 'a.b.c.d', 'a.b.c', 'a.b', 'a'].map(a)]]],
   ];
   /** The guard of what stands furthest above the last use: `ns.a`. */
   const guards: readonly (readonly [code: string, kind: string | null])[] = [
@@ -669,4 +669,81 @@ test('every way to write one member or one default export is one use', async () 
     ],
     EVERY,
   );
+});
+
+/** The key and the guard's kind of every use after the import of the module, which is used by nothing else. */
+async function guardedUses(code: string, file: string): Promise<unknown> {
+  return (await usesOf(code, file)).filter((use) => use.form !== 'module_import').map((use) => [use.key, use.guard?.kind ?? null]);
+}
+
+async function guardTable(table: readonly (readonly [code: string, expected: unknown])[], extensions: readonly string[] = EVERY): Promise<void> {
+  for (const extension of extensions) {
+    for (const [code, expected] of table) assert.deepEqual(await guardedUses(code, `src/x${extension}`), expected, `${extension}: ${code}`);
+  }
+}
+
+const spinKey = (name: string): string => `node:widgets#${name}`;
+
+test('a member that the code says may be missing has a guard of its own that is not read', async () => {
+  await guardTable([
+    // A default in the pattern takes the member's place, or that of what holds it.
+    [`${NS}const { spin = other() } = ns;`, [[spinKey('spin'), 'unread']]],
+    [`const { spin: turn = null } = require('widgets');`, [[spinKey('spin'), 'unread']]],
+    ['const { spin = x() } = import.meta;', [['global#import.meta.spin', 'unread']]],
+    [`${NS}const { Gear: { spin } = {} } = ns;`, [[spinKey('Gear.spin'), 'unread']]],
+    // A `?.` after a member that stands above the use.
+    [`${NS}ns.Gear?.spin(1);`, [[spinKey('Gear.spin'), 'unread']]],
+    [`${NS}ns.Gear?.a.spin;`, [[spinKey('Gear.a.spin'), 'unread']]],
+    [`${NS}ns.Gear?.['spin'];`, [[spinKey('Gear.spin'), 'unread']]],
+    [`const gear = require('widgets').Gear;\ngear?.spin();`, [[spinKey('Gear'), null], [spinKey('Gear.spin'), 'unread']]],
+    ['process.frob?.spin();', [['node:process#frob.spin', 'unread']]],
+    ['import.meta.frob?.spin;', [['global#import.meta.frob.spin', 'unread']]],
+    // Directly after a module, `import.meta` or a global it says nothing of the member.
+    [`${NS}ns?.spin();`, [[spinKey('spin'), null]]],
+    [`${NS}ns.default?.spin();`, [[spinKey('spin'), null]]],
+    [`require('widgets')?.spin();`, [[spinKey('spin'), null]]],
+    ['process?.frob();', [['node:process#frob', null]]],
+    ['import.meta?.spin;', [['global#import.meta.spin', null]]],
+    ['frobGlobal?.make();', [['global#frobGlobal', null], ['global#frobGlobal.make', null]]],
+    ['globalThis.frobGlobal?.make();', [['global#frobGlobal', null], ['global#frobGlobal.make', null]]],
+    // Whether the use is what the member holds.
+    [`${NS}ns.spin?.fast;`, [[spinKey('spin.fast'), 'unread']]],
+    // A read that tests what it assigns.
+    [`${NS}ns.spin ??= mine;`, [[spinKey('spin'), 'unread']]],
+    [`${NS}ns.spin ||= mine;`, [[spinKey('spin'), 'unread']]],
+    ['process.frob &&= mine;', [['node:process#frob', 'unread']]],
+    // Any other assignment with an operator reads.
+    [`${NS}ns.spin += 1;`, [[spinKey('spin'), null]]],
+    [`${NS}ns.spin++;`, [[spinKey('spin'), null]]],
+  ]);
+});
+
+test('a member that is only written is no use of it', async () => {
+  await guardTable([
+    [`${NS}ns.spin = mine;`, []],
+    [`${NS}(ns.spin) = mine;`, []],
+    [`${NS}ns['spin'] = mine;`, []],
+    ['import.meta.dirname = mine;', []],
+    ['process.frob = mine;\nprocess.other = 1;', []],
+    [`${NS}[ns.spin] = list;`, []],
+    [`${NS}[...ns.spin] = list;`, []],
+    [`${NS}[ns.spin = 1] = list;`, []],
+    [`${NS}({ a: ns.spin } = other);`, []],
+    [`${NS}({ a: ns.spin = 1 } = other);`, []],
+    [`${NS}for (ns.spin of list) {}`, []],
+    // What holds it is read.
+    [`${NS}ns.Gear.spin = mine;`, [[spinKey('Gear'), null]]],
+    ['frobGlobal.make.deep = 1;', [['global#frobGlobal', null], ['global#frobGlobal.make', null]]],
+    // The value is read.
+    [`${NS}mine = ns.spin;`, [[spinKey('spin'), null]]],
+    [`${NS}[ns.spin[0]] = list;`, [[spinKey('spin'), null]]],
+  ]);
+  // The module that is loaded stays used.
+  await check([["require('widgets').spin = mine;", [['node:widgets', 'require']]]], EVERY);
+});
+
+test('a member far below a known one still says what it was taken of', async () => {
+  const [use] = (await usesOf(`${NS}ns.spin${'.a'.repeat(20)};`)).slice(1);
+  assert.equal(use?.within?.at(-1)?.key, spinKey('spin'));
+  assert.equal(use?.within?.length, 8);
 });

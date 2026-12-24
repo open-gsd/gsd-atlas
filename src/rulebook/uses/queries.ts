@@ -86,7 +86,7 @@ const REFS = `
 
 (object_pattern (shorthand_property_identifier_pattern) @entry.name) @entry.pattern
 
-(object_pattern (object_assignment_pattern left: (shorthand_property_identifier_pattern) @entry.name)) @entry.pattern
+(object_pattern (object_assignment_pattern left: (shorthand_property_identifier_pattern) @entry.name) @entry.defaulted) @entry.pattern
 
 (object_pattern (pair_pattern key: (_) @entry.key value: (_) @entry.value)) @entry.pattern
 
@@ -95,6 +95,18 @@ const REFS = `
 [(identifier) (shorthand_property_identifier)] @name.node
 
 (assignment_expression left: (_) @written.node)
+
+(array_pattern [(member_expression) (subscript_expression)] @written.node)
+
+(rest_pattern [(member_expression) (subscript_expression)] @written.node)
+
+(pair_pattern value: [(member_expression) (subscript_expression)] @written.node)
+
+(assignment_pattern left: [(member_expression) (subscript_expression)] @written.node)
+
+(for_in_statement left: [(member_expression) (subscript_expression)] @written.node)
+
+(augmented_assignment_expression left: (_) @tested.node operator: ["&&=" "||=" "??="])
 
 [(import_statement) (export_clause) (namespace_export)] @ignored.names
 
