@@ -35,6 +35,6 @@ export type { AskBackend, Guide, GuideDeps, Judged, JudgedBreak } from './guide.
 export { eventKey, openLedger } from './ledger.ts';
 export type { EventKey, Ledger, LedgerOptions, OpenBreak, Snapshot } from './ledger.ts';
 export { CONTEXT_MAX_CHARS, renderSessionContext } from './context.ts';
-export type { SessionContext } from './context.ts';
+export type { SessionContext, SessionRules } from './context.ts';
 export { CONFIG_NOT_COMMITTED, DEFAULT_BUDGET_TOKENS, NOTHING_ENFORCED } from './ask.ts';
 export type { Advice, Answer, ApiAnswer, CheckedChange, Requirement, RuleException, RulesAnswer, RulesPort, UncheckedRule } from './ask.ts';

@@ -138,6 +138,48 @@ export interface GuideStatus {
    * by this host or one before it; `pending` is what no session has been told of yet.
    */
   readonly outages: GuideOutages & { readonly pending: GuideOutages };
+  /** The rules of the repository (RULE-15). Absent without a confirmed profile, unless a rule file cannot be read. */
+  readonly rules?: RuleStatus;
+  /**
+   * When the hooks of each agent host were last heard, noted at most once a minute. Null: never, so its hooks may not be
+   * installed, or not trusted. Absent: this host keeps no ledger.
+   */
+  readonly surfaces?: Readonly<Record<'claude_code' | 'codex', { readonly last_seen: string | null }>>;
+}
+
+/** A source of rules or of facts that failed, by the source's name, with a reason code of Atlas's own. */
+export interface RuleSourceFailure {
+  readonly source: string;
+  readonly reason: string;
+}
+
+/**
+ * What is in force, what waits for a person and what is broken. Ids and paths are cleaned repository text. Without a
+ * confirmed profile nothing is enforced: only `unreadable` is filled and `facts` is absent.
+ */
+export interface RuleStatus {
+  /** The rules that can block, the built-in ones included, and those that only advise. */
+  readonly enforced: number;
+  readonly advice: number;
+  /** Where Node's data for the rules stands. `read_at`: when the oldest document it needs was read. */
+  readonly facts?: {
+    readonly state: 'ready' | 'building' | 'missing' | 'off';
+    readonly read_at: string | null;
+    /** What the last download could not get. */
+    readonly failed: readonly RuleSourceFailure[];
+  };
+  /** Every rule file that cannot be read. */
+  readonly unreadable: readonly { readonly path: string; readonly problem: string }[];
+  /** Files with a change that waits for approval while the committed version applies. */
+  readonly pending: readonly string[];
+  /** Exceptions whose recorded fact changed. They hold until a person decides (D-17). */
+  readonly review: readonly string[];
+  /** Exceptions whose last day has passed. */
+  readonly ended: readonly string[];
+  /** Proposals that wait for a person. */
+  readonly drafts: readonly string[];
+  /** Every source that failed: the rule sources and the downloads. */
+  readonly sources_failed: readonly RuleSourceFailure[];
 }
 
 /** A number of outages and the last of them. `since` starts the latest window in which no host ran. */

@@ -50,7 +50,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [x] **RULE-03**: Every rule carries its source, the version or date read, the platforms and environments it applies to, a status (draft, stable, deprecated, superseded), who verified it and how it is enforced, and these appear in verdict citations. [PRD 4.2]
 - [x] **RULE-04**: A rule's derivation class (exact fact, prose interpreted, authored) is set by its source adapter; a rule file cannot move itself to a looser class, and only user-level configuration can register an exact-fact source (repository configuration that tries is refused). [ADR 32 d3; ADR 3 amendment]
 - [x] **RULE-05**: A finding blocks only when the break is proven, the profile is confirmed, the rule may be enforced under its class and the rule names the approved way; otherwise it is served as advice, and guidance rules never block. [ADR 32 d4; ADR 31 d4]
-- [ ] **RULE-06**: Unknown is never a break: a missing source, stale map or missing Xcode lists the rule under `unchecked` with the reason, not under findings. [ADR 32 d5]
+- [x] **RULE-06**: Unknown is never a break: a missing source, stale map or missing Xcode lists the rule under `unchecked` with the reason, not under findings. [ADR 32 d5]
 - [x] **RULE-07**: Where business, repository and canonical rules overlap, the stricter rule wins, and a repository rule can never weaken a business rule. [ADR 32 d9]
 - [ ] **RULE-08**: `judge` has a `fast` lane that reads stored facts only and starts no process, and a `full` lane that also runs linters through the Command Runner (typescript-eslint for TypeScript; SwiftLint and swift-format for Swift), mapping linter rule ids to Atlas rules; a redirect for a linter-only rule says it is caught at commit and in CI. [ADR 32 d8; ADR 4 amendment]
 - [ ] **RULE-09**: When an exact-fact source changes, its rules move to the new revision at once and the change is listed; when a prose source changes, the signed revision keeps enforcing, flagged `source-changed`, until a person signs the new one. [PRD 4.2; ADR 32 d3]
@@ -59,8 +59,8 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **RULE-12**: Agents can propose rules only as `status: draft` with `generated.by` naming the agent; only a person makes a prose-interpreted or authored rule stable; Atlas never rewrites the text of a stable rule and writes only proposed rules, review records and `x-atlas-*` lifecycle keys. [ADR 32 d10]
 - [x] **RULE-13**: `apply` is the one writer per repository and runs one change at a time; it refuses approvals sent by an agent (`not_permitted`); `judge` never writes, never uses the network and never waits on `apply`. [ADR 32 d2]
 - [x] **RULE-14**: An agent session's edit to a rule, profile or checklist file is redirected to `apply` as a draft, and a CI check requires a person's verification for status raises, profile changes and checklist removals. [Pitfall 12]
-- [ ] **RULE-15**: Atlas reads OKF v0.3 concepts with its own reader, and reports every OKF file it cannot read by name and count in `status` and CI instead of skipping it silently. [ADR 23; Pitfall 22]
-- [ ] **RULE-16**: `apply` lists each source's failure separately, and a source that disappears marks its rules stale without deleting them. [ADR 32 d11]
+- [x] **RULE-15**: Atlas reads OKF v0.3 concepts with its own reader, and reports every OKF file it cannot read by name and count in `status` and CI instead of skipping it silently. [ADR 23; Pitfall 22]
+- [x] **RULE-16**: `apply` lists each source's failure separately, and a source that disappears marks its rules stale without deleting them. [ADR 32 d11]
 
 ### Guide and Enforcement (GUIDE)
 
@@ -308,7 +308,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | RULE-03 | Phase 5 | Complete |
 | RULE-04 | Phase 5 | Complete |
 | RULE-05 | Phase 5 | Complete |
-| RULE-06 | Phase 5 | Pending |
+| RULE-06 | Phase 5 | Complete |
 | RULE-07 | Phase 5 | Complete |
 | RULE-08 | Phase 5 | Pending |
 | RULE-09 | Phase 10 | Pending |
@@ -317,8 +317,8 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | RULE-12 | Phase 5 | Pending |
 | RULE-13 | Phase 5 | Complete |
 | RULE-14 | Phase 5 | Complete |
-| RULE-15 | Phase 5 | Pending |
-| RULE-16 | Phase 5 | Pending |
+| RULE-15 | Phase 5 | Complete |
+| RULE-16 | Phase 5 | Complete |
 | GUIDE-01 | Phase 4 | Complete |
 | GUIDE-02 | Phase 4 | Complete |
 | GUIDE-03 | Phase 4 | Complete |

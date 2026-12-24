@@ -6,7 +6,7 @@ import type { Envelope, Request } from '../facts/index.ts';
 import type { GovernorStatus } from '../governor/index.ts';
 import { createHarness } from './harness.test.ts';
 import type { Harness } from './harness.test.ts';
-import type { GuideStatus, IndexerStatusLike, StatusPort } from './index.ts';
+import type { GuideStatus, IndexerStatusLike, RuleStatus, StatusPort } from './index.ts';
 import { BUG_HINT, guideLines } from './status.ts';
 
 async function world(t: TestContext): Promise<Harness> {
@@ -473,5 +473,78 @@ describe('status: the resident host part', () => {
       assert.equal(envelope.ok, true, JSON.stringify(envelope.diagnostics));
       assert.equal('guide' in (envelope.data as object), false);
     }
+  });
+});
+
+const RULES: RuleStatus = {
+  enforced: 5,
+  advice: 1,
+  facts: { state: 'ready', read_at: '2026-12-23T00:00:00.000Z', failed: [] },
+  unreadable: [],
+  pending: [],
+  review: [],
+  ended: [],
+  drafts: [],
+  sources_failed: [],
+};
+
+/** The lines between the profile's and the host's: the rules part. */
+const ruleLinesOf = (guide: GuideStatus): string[] => {
+  const lines = guideLines(guide);
+  return lines.slice(1, lines.findIndex((line) => line.startsWith('host pid ')));
+};
+
+describe('status: the rules part', () => {
+  const confirmed: GuideStatus = { ...GUIDE, profile: 'confirmed', advising_only: false };
+  const facts = (given: Partial<NonNullable<RuleStatus['facts']>>): string[] =>
+    ruleLinesOf({ ...confirmed, rules: { ...RULES, facts: { state: 'ready', read_at: null, failed: [], ...given } } });
+
+  it('is in atlas_status and counts the rules, with no line for what there is none of', async (t) => {
+    const h = await world(t);
+    const guide = await guideOf(h, resident(h, { ...confirmed, rules: RULES }));
+    assert.deepEqual(guide.rules, RULES);
+    assert.deepEqual(ruleLinesOf(guide), ['rules: 5 enforced, 1 advice only', 'Node facts: ready, read 2026-12-23']);
+  });
+
+  it('an exception whose fact changed is listed for review', () => {
+    const rules = { ...RULES, review: ['repo/frobnicate'], ended: ['repo/old', 'shared/older'], drafts: ['okf/atlas/drafts/next.md'] };
+    assert.deepEqual(ruleLinesOf({ ...confirmed, rules }).slice(2), [
+      'drafts that wait for approval: okf/atlas/drafts/next.md',
+      'exceptions to review, because the fact behind them changed: repo/frobnicate',
+      'exceptions that ended: repo/old, shared/older',
+    ]);
+  });
+
+  it('says where the facts stand', () => {
+    assert.equal(facts({ state: 'building' })[1], 'Node facts: being downloaded');
+    assert.equal(facts({ state: 'off' })[1], 'Node facts: download turned off');
+    assert.equal(facts({ state: 'missing' })[1], 'Node facts: missing, none has been downloaded');
+    const failed = [{ source: 'https://example.invalid/index.json', reason: 'offline' }];
+    assert.equal(facts({ state: 'missing', failed })[1], 'Node facts: missing; https://example.invalid/index.json failed (offline)');
+  });
+
+  it('lists a source that failed once', () => {
+    const failed = [{ source: 'https://example.invalid/index.json', reason: 'offline' }];
+    const sources_failed = [...failed, { source: 'shared', reason: 'folder_missing' }];
+    const missing = ruleLinesOf({ ...confirmed, rules: { ...RULES, facts: { state: 'missing', read_at: null, failed }, sources_failed } });
+    assert.deepEqual(missing.slice(2), ['source failed: shared (folder_missing)']);
+    const ready = ruleLinesOf({ ...confirmed, rules: { ...RULES, facts: { state: 'ready', read_at: null, failed }, sources_failed } });
+    assert.deepEqual(ready.slice(2), ['source failed: https://example.invalid/index.json (offline)', 'source failed: shared (folder_missing)']);
+  });
+
+  it('holds only the unreadable files without a profile', () => {
+    const rules = { ...RULES, enforced: 0, advice: 0, facts: undefined, unreadable: [{ path: 'okf/a.md', problem: 'no_frontmatter' }] };
+    assert.deepEqual(ruleLinesOf({ ...GUIDE, rules }), ['rule files that cannot be read: 1', 'cannot read okf/a.md (no_frontmatter)']);
+  });
+});
+
+describe('status: the agent hosts that were heard', () => {
+  const seen = '2026-12-23T10:00:00.000Z';
+  const lines = (claude: string | null, codex: string | null): string[] =>
+    guideLines({ ...GUIDE, surfaces: { claude_code: { last_seen: claude }, codex: { last_seen: codex } } }).slice(2, 4);
+
+  it('says when each was last seen, and for Codex how a new hook is trusted', () => {
+    assert.deepEqual(lines(null, null), ['Claude Code: not seen yet', 'Codex: not seen yet; it runs a new hook only after it is trusted with /hooks']);
+    assert.deepEqual(lines(seen, seen), [`Claude Code: last seen ${seen}`, `Codex: last seen ${seen}`]);
   });
 });

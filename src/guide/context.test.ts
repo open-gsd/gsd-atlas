@@ -80,3 +80,34 @@ test('a cut never splits a surrogate pair', () => {
     assert.doesNotMatch(text, /[\uD800-\uDFFF]/u);
   }
 });
+
+const RULES = { unreadable: 2, review: 1, ended: 1, waiting: 3, failed: ['shared'] };
+
+test('rules and the notice are fixed sentences with counts, ahead of the open work', () => {
+  assert.deepEqual(renderSessionContext({ ...base, rules: { ...RULES, facts: 'building' }, notice: { enforced: 7 }, openFindings: ['first finding'] }).split('\n').slice(4), [
+    'Rules now block edits in this repository: 7 are enforced. `gsd-atlas rules lower <rule>` turns one into advice.',
+    'Rules: 2 rule files cannot be read; 1 exception to review; 1 exception that ended; 3 that wait for approval; source failed: shared. `gsd-atlas status` names them.',
+    'Node facts: being downloaded. Rules that need them are not checked until they are here.',
+    'Open findings:',
+    '- first finding',
+    'Open checklist items: none',
+  ]);
+});
+
+test('nothing to say of the rules adds no line', () => {
+  assert.equal(renderSessionContext({ ...base, rules: { unreadable: 0, review: 0, ended: 0, waiting: 0, failed: [] } }), renderSessionContext(base));
+});
+
+test('facts that are missing or turned off are said', () => {
+  const rules = { unreadable: 1, review: 0, ended: 0, waiting: 0, failed: [] };
+  assert.match(renderSessionContext({ ...base, rules: { ...rules, facts: 'missing' } }), /^Node facts: missing\. Rules that need them are not checked\.$/m);
+  assert.match(renderSessionContext({ ...base, rules: { ...rules, facts: 'off' } }), /^Node facts: download turned off\.$/m);
+  assert.match(renderSessionContext({ ...base, rules }), /^Rules: 1 rule file cannot be read\. `gsd-atlas status` names them\.$/m);
+});
+
+test('a long list of findings leaves the rules and the notice in place', () => {
+  const text = renderSessionContext({ ...base, rules: RULES, notice: { enforced: 1 }, openFindings: Array.from({ length: 1000 }, () => 'y'.repeat(100)) });
+  assert.equal(text.length, CONTEXT_MAX_CHARS);
+  assert.match(text, /^Rules now block edits in this repository: 1 is enforced\./m);
+  assert.match(text, /^Rules: 2 rule files cannot be read;/m);
+});
