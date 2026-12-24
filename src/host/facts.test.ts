@@ -332,6 +332,7 @@ test('the line below a range is read last, and a range is ready without it', asy
   made.site.answers.set(urlOf('20.1.0'), offline);
   const keeper = made.keeper();
   assert.equal(await keeper.ready('^24'), 'ready');
+  await until(() => keeper.lastReport()?.failed.length === 1, 'the older line to have had its try');
   assert.deepEqual(made.site.urls, [INDEX, urlOf('24.1.0'), urlOf('25.2.0'), urlOf('20.1.0')]);
   assert.deepEqual(keeper.lastReport(), {
     built: ['node:24.1.0', 'node:25.2.0'],
@@ -359,6 +360,36 @@ test('the line below a range is read last, and a range is ready without it', asy
   assert.equal(await two.ready('>=22'), 'ready');
   await until(() => both.site.urls.length === 5, 'the older line to be asked for');
   assert.deepEqual(both.site.urls, [INDEX, urlOf('22.1.0'), urlOf('24.1.0'), urlOf('25.2.0'), urlOf('20.1.0')]);
+});
+
+test('a range is ready while the line below it is still being read', async (t) => {
+  const made = kept(t);
+  made.site.releases = ['20.1.0', '22.1.0', '24.1.0', '25.2.0'];
+  made.site.answers.set(urlOf('20.1.0'), never);
+  const keeper = made.keeper();
+  assert.equal(await keeper.ready('^24'), 'ready');
+  assert.equal(keeper.state('^24'), 'ready');
+  await until(() => made.site.urls.length === 4, 'the older line to be asked for');
+  assert.deepEqual(made.site.urls, [INDEX, urlOf('24.1.0'), urlOf('25.2.0'), urlOf('20.1.0')]);
+  assert.equal(await keeper.ready('^24'), 'ready');
+
+  // A keeper that finds every needed line stored asks for nothing and waits for nothing.
+  made.site.urls.length = 0;
+  assert.equal(await made.keeper().ready('^24'), 'ready');
+  assert.deepEqual(made.site.urls, []);
+});
+
+test('a range whose needed line failed is missing while the line below it is still being read', async (t) => {
+  const made = kept(t);
+  made.site.releases = ['20.1.0', '22.1.0', '24.1.0', '25.2.0'];
+  made.site.answers.set(urlOf('25.2.0'), offline);
+  made.site.answers.set(urlOf('20.1.0'), never);
+  const keeper = made.keeper();
+  assert.equal(await keeper.ready('^24'), 'missing');
+  assert.equal(keeper.state('^24'), 'missing');
+  assert.deepEqual(keeper.lastReport()?.failed, [{ source: urlOf('25.2.0'), reason: 'offline' }]);
+  // Asked again while the older line is still out: the answer does not wait for it either.
+  assert.equal(await keeper.ready('^24'), 'missing');
 });
 
 test('a close aborts the build and leaves whole lines', async (t) => {

@@ -802,7 +802,12 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const shared = advice.filter((finding) => finding.shared === true);
     const decides: FileFindings['decides'] = (rule, key, missing) =>
       missing.every((each) => each.rule_id !== rule || decidedWithout(each.reason, key, facts));
-    return { findings: [...breaks.flatMap((each) => eachUse(each)), ...shared.flatMap((each) => eachUse(each, { advice_only: true }))], unchecked, decides };
+    // Where the rules of the repository or the shared folder are listed as a whole, those that did load still tell.
+    const loaded = unchecked.some(({ rule_id }) => rule_id === 'repo' || rule_id === 'shared')
+      ? { loaded: rules.rules.map(({ scope, id }) => `${scope === 'shared' ? 'shared' : 'repo'}/${id}`) }
+      : {};
+    const found = [...breaks.flatMap((each) => eachUse(each)), ...shared.flatMap((each) => eachUse(each, { advice_only: true }))];
+    return { findings: found, unchecked, decides, ...loaded };
   }
 
   async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {

@@ -870,6 +870,7 @@ export function createHost(options: HostOptions): Host {
     rulebook: background ? boundedByStart(rulebook, warm, clock) : rulebook,
     verdictMetrics,
     stateDir: options.stateDir,
+    diffDeadlineMs: options.diffDeadlineMs,
     clock,
     cwd: hostCwd,
     // The very path a `code_*` request takes, with the powers of whoever asked.

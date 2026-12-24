@@ -107,6 +107,8 @@ export interface ComposeGuideOptions {
   /** Undefined: this Host keeps no state, so it has no ledger and serves no Guide. */
   readonly stateDir: string | undefined;
   readonly clock: Clock;
+  /** See `HostOptions.diffDeadlineMs`. */
+  readonly diffDeadlineMs?: number | undefined;
   /** The directory a question that names no repository is about. */
   readonly cwd: string;
   /** The code tools as this caller may use them: the path a `code_*` request takes. */
@@ -808,6 +810,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       findingsOf: (repo, file, content) =>
         rulebook.findingsOf?.(repo, file, content, reading) ?? Promise.resolve({ findings: null, unchecked: [] }),
       clock,
+      ...(options.diffDeadlineMs === undefined ? {} : { deadlineMs: options.diffDeadlineMs }),
     });
   }
 

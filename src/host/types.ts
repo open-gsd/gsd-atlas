@@ -124,6 +124,8 @@ export interface HostOptions {
   readonly transport?: 'unix-socket';
   /** The version of this build, recorded in a new store. */
   readonly version?: string;
+  /** How long one look of the diff check may take, for tests on a busy machine. Default: `DIFF_CHECK_DEADLINE_MS`. */
+  readonly diffDeadlineMs?: number | undefined;
   /** False: record no metrics. Default true. */
   readonly metrics?: boolean;
   /**

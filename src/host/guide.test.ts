@@ -520,6 +520,7 @@ const SOURCES: Readonly<Record<string, string>> = {
 
 interface Told {
   readonly kind: string;
+  readonly rule?: { readonly id: string };
   readonly path?: string;
   readonly already_written?: boolean;
   readonly escalation?: { readonly because: string };
@@ -543,7 +544,14 @@ async function diffWorld(t: TestContext, { confirm = true, files = SOURCES, host
   const userDir = path.join(dirs.path, 'user');
   const { world } = await guideWorld(t, {
     files,
-    host: { cacheRoot, userDir, roots: { repoRoot: userDir, userDir, builtinDir: BUILTIN_MODULES, npmRoots: [] }, ...host },
+    // No case here is about the time a look may take, so a busy machine does not decide one.
+    host: {
+      cacheRoot,
+      userDir,
+      roots: { repoRoot: userDir, userDir, builtinDir: BUILTIN_MODULES, npmRoots: [] },
+      diffDeadlineMs: 60_000,
+      ...host,
+    },
   });
   const root = world.repo.dir;
   const catalog = await openCatalog({ file: catalogFile(cacheRoot) });
@@ -1130,3 +1138,22 @@ test('while the committed profile can not be read, a look after the change prove
   assert.deepEqual([held.kind, held.path], ['redirect', 'src/b.ts']);
 });
 
+test('a command that repairs one rule file is held to the other rules, which were loaded all along', async (t) => {
+  const banned = (title: string, specifier: string): string => governed(title, `{ kind: banned_import, specifier: ${specifier} }`, 'Use the team module.');
+  const world = await diffWorld(t, {
+    files: {
+      ...SOURCES,
+      'okf/atlas/rules/logger.md': banned('Use the team logger', 'invented-logger'),
+      'okf/atlas/rules/clock.md': banned('Use the team clock', 'invented-clock'),
+    },
+  });
+  // Already changed before the commands, so that the record keeps what it counted in it.
+  world.write('src/c.ts', `${PLAIN}// mine\n`);
+  await world.command('c1', () => world.write('okf/atlas/rules/clock.md', '---\ntype: Governed Rule\n'));
+  const after = await world.command('c2', () => {
+    world.write('okf/atlas/rules/clock.md', banned('Use the team clock', 'invented-clock'));
+    world.write('src/c.ts', "import 'invented-logger';\n");
+  });
+  assert.deepEqual([after.kind, after.rule?.id, after.path], ['redirect', 'repo/logger', 'src/c.ts'], JSON.stringify(after));
+  assert.equal((await world.stop('s1')).kind, 'redirect');
+});
