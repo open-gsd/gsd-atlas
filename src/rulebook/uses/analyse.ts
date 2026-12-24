@@ -521,8 +521,11 @@ interface Source {
 }
 
 /** The members of a global, by name: the global itself is a use already, where its name stands. */
-function membersOfGlobal(name: string, members: readonly string[]): Named[] {
-  return members.length === 0 ? [] : [{ key: `global#${name}.${members.join('.')}`, form: 'member' }];
+function membersOfGlobal(name: string, members: readonly string[], spend: Spend): Named[] {
+  if (members.length === 0) return [];
+  // Taken before the key is built: a long chain is copied into every key of it.
+  spend(members.reduce((length, each) => length + each.length + 1, name.length));
+  return [{ key: `global#${name}.${members.join('.')}`, form: 'member' }];
 }
 
 function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment: Environment): Source | undefined {
@@ -550,7 +553,7 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
   // Nothing can shadow it, so no binding is looked up.
   if (syntax.metas.has(root)) {
     if (isGlobal?.(IMPORT_META) !== true) return undefined;
-    return { load: null, name: IMPORT_META, globalObject: false, keys: (members) => membersOfGlobal(IMPORT_META, members) };
+    return { load: null, name: IMPORT_META, globalObject: false, keys: (members) => membersOfGlobal(IMPORT_META, members, spend) };
   }
 
   const written = syntax.names.get(root);
@@ -571,11 +574,11 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
       keys([first, ...rest]) {
         if (first === 'process') return ofProcess(rest);
         if (first === undefined || isGlobal?.(first) !== true) return [];
-        return [{ key: `global#${first}`, form: 'global' }, ...membersOfGlobal(first, rest)];
+        return [{ key: `global#${first}`, form: 'global' }, ...membersOfGlobal(first, rest, spend)];
       },
     };
   }
-  return isGlobal?.(name) === true ? { ...named, keys: (members) => membersOfGlobal(name, members) } : undefined;
+  return isGlobal?.(name) === true ? { ...named, keys: (members) => membersOfGlobal(name, members, spend) } : undefined;
 }
 
 /** The globals that stand by their own name. */

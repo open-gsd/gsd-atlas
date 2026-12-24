@@ -639,3 +639,11 @@ test('a name declared in many functions of an ordinary file stays within the bou
   const uses = await usesOf(`${NS}${functions.join('\n')}\nns.turn();`, 'src/x.js');
   assert.equal(uses.length, 2);
 });
+
+test('the work on a long chain of a global is bounded too', async () => {
+  const names = Array.from({ length: 2_000 }, (_, at) => `k${at.toString(36)}`).join(',');
+  const chain = `.${'a'.repeat(250)}`.repeat(200);
+  for (const base of ['frobGlobal', 'import.meta']) {
+    assert.deepEqual(await read(`const {${names}} = ${base}${chain};`), { unchecked: 'parse_failed' }, base);
+  }
+});
