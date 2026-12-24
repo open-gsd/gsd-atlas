@@ -285,6 +285,18 @@ test('only a built-in rule is lowered', async () => {
   });
 });
 
+test('the rule that protects the rule files is not opened', async () => {
+  await inRepo(async ({ root }) => {
+    const rule = 'atlas/protected-files';
+    const refused = refusedWith('not_permitted', 'protected_rule');
+    for (const request of [{ ...ALLOW, rule }, { ...LOWER, rule }]) {
+      assert.deepEqual(await previewApply(inputFor(root, request)), refused, request.op);
+      assert.deepEqual(await apply(root, request, { previewSha256: 'a'.repeat(64) }), refused, request.op);
+    }
+    assert.deepEqual(listing(root), []);
+  });
+});
+
 test("an agent's approval is refused", async () => {
   await inRepo(async ({ root }) => {
     const preview = await previewOf(root, ALLOW);

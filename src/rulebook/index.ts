@@ -1,6 +1,8 @@
 /** The Rulebook (ADR 30 and ADR 32, both Proposed): the environment profile, the rules and the judge. */
 export { exceptionFileName, isCodeFile, judge, RULE_IDS } from './judge.ts';
 export type { FileChange, Finding, JudgeDeps, JudgeInput, Judgement, RuleId, Unchecked, UncheckedReason } from './judge.ts';
+export { isProtectedPath, PROTECTED_RULE_ID, PROTECTED_TYPES, protectedFindings } from './protected.ts';
+export type { ProtectedPlaces } from './protected.ts';
 export type { ApiFacts, Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
 export { BUILTIN_FAMILIES } from './families/wording.ts';
 export type { BuiltinFamily } from './families/wording.ts';

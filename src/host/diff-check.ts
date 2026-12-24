@@ -6,15 +6,19 @@
  * A session is held only to uses it added. A use is counted per rule and key, and over all files a command changed, so
  * that a move adds none. A file that matches HEAD after a command brings no break: what it holds is committed, so commit
  * and CI judge it, and HEAD may have moved because the command brought commits in.
+ *
+ * The protected files are not counted: any change of one that the command leaves differing from HEAD is a break. A file
+ * Atlas wrote because a person asked is not the command's (plan 05-29).
  */
 import { createHash } from 'node:crypto';
 
 import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
 import type { JudgedBreak, Ledger, OpenBreak, Snapshot } from '../guide/index.ts';
-import { isCodeFile } from '../rulebook/index.ts';
-import type { FileChange } from '../rulebook/index.ts';
+import { isCodeFile, PROFILE_CONCEPT_PATH, PROTECTED_RULE_ID, protectedFindings } from '../rulebook/index.ts';
+import type { FileChange, Finding } from '../rulebook/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
+import { writtenForPerson } from './person-writes.ts';
 
 /** How long one look at the working tree may take before the event goes on without it. */
 export const DIFF_CHECK_DEADLINE_MS = 1_500;
@@ -81,9 +85,28 @@ interface State {
   readonly hashes: ReadonlyMap<string, string | null>;
   /** The paths that differ from HEAD of the worktree. */
   readonly dirty: readonly string[];
+  /** The blob id of each file HEAD has. */
+  readonly committed: ReadonlyMap<string, string>;
 }
 
 const NOTHING: DiffResult = { changes: [], breaks: [], open: [], unread: [], elsewhere: [] };
+
+/**
+ * The places a command's changes are held to. The shared folder is not one: as a rule it lies outside the worktree, where git
+ * sees nothing, and a rule file inside is protected by its front matter.
+ */
+const PLACES = { profilePath: PROFILE_CONCEPT_PATH };
+/** A file that may be protected, by its place or by its front matter: no other one is read for it. */
+const mayBeProtected = (file: string): boolean => /\.md$|^okf\/atlas\//i.test(file);
+
+const asBreak = ({ rule, approved_way, facts, path: target, key, draft }: Finding): JudgedBreak => ({
+  rule,
+  approved_way,
+  facts,
+  target,
+  key,
+  ...(draft === undefined ? {} : { draft }),
+});
 
 const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const fingerprintOfText = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -141,7 +164,36 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       for (const file of unlisted) if (!present.has(file)) hashes.set(file, null);
     }
     const dirty = [...hashes].filter(([file, hash]) => (committed.get(file) ?? null) !== hash).map(([file]) => file);
-    return { hashes, dirty: dirty.sort(order) };
+    return { hashes, dirty: dirty.sort(order), committed };
+  }
+
+  /** The texts of the blobs git has, by id. */
+  async function blobTexts(repo: R, ids: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    if (ids.length === 0) return new Map();
+    const { blobs } = await deps.sourceTree(repo).readBlobs([...new Set(ids)]);
+    const decoder = new TextDecoder();
+    return new Map([...blobs].flatMap(([id, bytes]) => (bytes === null ? [] : [[id, decoder.decode(bytes)]])));
+  }
+
+  /**
+   * The breaks of `atlas/protected-files` among `files`. Each is held to what HEAD has, not to how the command found it, so
+   * that a break stands until the file is back, a draft is one, or a person had Atlas write it.
+   */
+  async function guardedIn(repo: R, state: State, files: readonly string[]): Promise<readonly JudgedBreak[]> {
+    const dirty = new Set(state.dirty);
+    const wanted = files.filter((file) => dirty.has(file) && mayBeProtected(file));
+    if (wanted.length === 0) return [];
+    const texts = await blobTexts(repo, wanted.flatMap((file) => state.committed.get(file) ?? []));
+    const changes = await Promise.all(
+      wanted.map(async (file): Promise<FileChange> => {
+        const head = state.committed.get(file);
+        // A file that can not be read is still changed: its place alone may protect it.
+        const after = state.hashes.get(file) === null ? null : ((await textOf(repo, file)) ?? '');
+        return { path: file, before: head === undefined ? null : (texts.get(head) ?? ''), after };
+      }),
+    );
+    const theirs = changes.filter(({ path: file, after }) => after === null || !writtenForPerson(repo.worktree, file, after));
+    return protectedFindings(theirs, PLACES).findings.map(asBreak);
   }
 
   async function textOf(repo: R, file: string): Promise<string | undefined> {
@@ -166,7 +218,13 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     Promise.all(files.map(async (file) => ({ path: file, hash: await fingerprint(repo, file, state.hashes.get(file) ?? null) })));
 
   /** The session's open breaks, parted into those still there and those in a file that cannot be read now. */
-  async function stillOpen(repo: R, ledger: Ledger, session: string, moment: 'after' | 'stop'): Promise<Pick<DiffResult, 'open' | 'unread'>> {
+  async function stillOpen(
+    repo: R,
+    ledger: Ledger,
+    session: string,
+    state: State,
+    moment: 'after' | 'stop',
+  ): Promise<Pick<DiffResult, 'open' | 'unread'>> {
     const open: JudgedBreak[] = [];
     const unread: OpenBreak[] = [];
     const files = new Map<string, Promise<readonly JudgedBreak[] | null>>();
@@ -174,7 +232,18 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       const read = await deps.sourceTree(repo).readText(repo.worktree, file);
       return read.kind === 'missing' ? [] : findingsIn(repo, file, read.kind === 'ok' ? read.text : undefined);
     };
-    for (const broken of ledger.openBreaks(repo.worktree, session)) {
+    const recorded = ledger.openBreaks(repo.worktree, session);
+    const guarded = await guardedIn(
+      repo,
+      state,
+      recorded.filter((broken) => broken.rule === PROTECTED_RULE_ID).map((broken) => broken.target),
+    );
+    for (const broken of recorded) {
+      if (broken.rule === PROTECTED_RULE_ID) {
+        const now = guarded.find((each) => each.target === broken.target);
+        if (now !== undefined) open.push({ ...now, baseline: 0, moment });
+        continue;
+      }
       let findings = files.get(broken.target);
       if (findings === undefined) files.set(broken.target, (findings = readNow(broken.target)));
       const found = await findings;
@@ -207,35 +276,36 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
   }
 
   /** The texts the command's record names by hash: what clean files held, which git has. */
-  async function committedTexts(repo: R, record: Snapshot, files: readonly string[]): Promise<ReadonlyMap<string, string>> {
+  function committedTexts(repo: R, record: Snapshot, files: readonly string[]): Promise<ReadonlyMap<string, string>> {
     const wanted = files.flatMap((file) => {
       const entry = Object.hasOwn(record, file) ? record[file] : undefined;
       return entry?.breaks === null && entry.hash !== null ? [entry.hash] : [];
     });
-    if (wanted.length === 0) return new Map();
-    const { blobs } = await deps.sourceTree(repo).readBlobs([...new Set(wanted)]);
-    const decoder = new TextDecoder();
-    return new Map([...blobs].flatMap(([id, bytes]) => (bytes === null ? [] : [[id, decoder.decode(bytes)]])));
+    return blobTexts(repo, wanted);
   }
 
   /** What changed against the record, and the uses that were added. */
   async function compare(repo: R, record: Snapshot, state: State): Promise<Pick<DiffResult, 'changes' | 'breaks'> & { readonly paths: readonly string[] }> {
     const entryOf = (file: string) => (Object.hasOwn(record, file) ? record[file] : undefined);
-    const paths = [...state.hashes]
+    const differing = [...state.hashes]
       .filter(([file, hash]) => {
         const entry = entryOf(file);
         return entry === undefined ? hash !== null : entry.hash !== hash;
       })
       .map(([file]) => file)
       .sort(order);
-    const texts = await committedTexts(repo, record, paths);
+    const texts = await committedTexts(repo, record, differing);
     const dirty = new Set(state.dirty);
+    const paths: string[] = [];
     const changes: FileChange[] = [];
     const counted: { readonly was: Counts; readonly is: ReturnType<typeof tally> }[] = [];
-    for (const file of paths) {
+    for (const file of differing) {
       const entry = entryOf(file);
       const clean = entry?.breaks === null && entry.hash !== null ? texts.get(entry.hash) : undefined;
       const after = state.hashes.get(file) === null ? null : await textOf(repo, file);
+      // What Atlas wrote because a person asked is not the command's: it is said as changed elsewhere.
+      if (typeof after === 'string' && writtenForPerson(repo.worktree, file, after)) continue;
+      paths.push(file);
       changes.push({ path: file, before: clean ?? null, after: after ?? null });
       if (!dirty.has(file)) continue;
       let was: Counts | null;
@@ -266,6 +336,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         if (grown > 0 && count > had) breaks.push({ ...finding, baseline: Math.max(had, count - grown), moment: 'after' });
       }
     }
+    for (const broken of await guardedIn(repo, state, paths)) breaks.push({ ...broken, baseline: 0, moment: 'after' });
     return { changes, breaks, paths };
   }
 
@@ -295,7 +366,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         const own = await noted(repo, state, paths);
         if (expired()) return NOTHING;
         ledger.noteFiles(repo.worktree, session.session_id, own);
-        const open = await stillOpen(repo, ledger, session.session_id, 'after');
+        const open = await stillOpen(repo, ledger, session.session_id, state, 'after');
         const elsewhere = await elsewhereIn(repo, ledger, session.session_id, state, new Set(paths), expired);
         return { changes, breaks, ...open, elsewhere };
       }),
@@ -305,7 +376,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         const ledger = await deps.ledgerOf();
         if (ledger === undefined) return NOTHING;
         const state = await stateOf(repo, []);
-        const open = await stillOpen(repo, ledger, session.session_id, 'stop');
+        const open = await stillOpen(repo, ledger, session.session_id, state, 'stop');
         const elsewhere = await elsewhereIn(repo, ledger, session.session_id, state, new Set(), expired);
         return { ...open, elsewhere };
       }),

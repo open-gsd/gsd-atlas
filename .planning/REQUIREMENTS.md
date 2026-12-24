@@ -69,7 +69,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [x] **GUIDE-03**: `ask` writes nothing durable (only a disposable consulted mark in the session); memory, decisions, answers and checklists change only through `tell`. [ADR 31 d2]
 - [x] **GUIDE-04**: `tell` accepts session start and end, stop, before and after an action (edit, write, search, command, commit, push, pull request), a grilling answer, a decision and an external event, is idempotent by event id, and returns `proceed`, `redirect` or `escalate`, typed so that `redirect` and `escalate` cannot be built without the rule, the approved way and the facts. [ADR 31 d1, d3, d13]
 - [ ] **GUIDE-05**: A Claude Code `PreToolUse` hook on file edits (`Write`, `Edit`, `MultiEdit`) and on Xcode MCP write tools turns a `redirect` into a deny whose reason holds the rule, the approved way and the facts, judged against the proposed content; the agent's compliant retry passes. [PRD 4.3; ADR 31 d5; ADR 34 d2]
-- [ ] **GUIDE-06**: Whether a change is blocked depends on the change, not on whether the agent asked first, and reads and searches are never blocked (Atlas's answer is attached as context only). [ADR 31 d5; FEATURES 4.3 anti-features]
+- [x] **GUIDE-06**: Whether a change is blocked depends on the change, not on whether the agent asked first, and reads and searches are never blocked (Atlas's answer is attached as context only). [ADR 31 d5; FEATURES 4.3 anti-features]
 - [x] **GUIDE-07**: No facts, no block: when facts stay stale or Atlas has no approved way to offer, the verdict is `proceed` with the reason in `degraded`. [ADR 31 d4]
 - [ ] **GUIDE-08**: When the same session, rule and target have been redirected twice, the next verdict is `escalate` (still a block, handed to the planner or a person); repeats are also counted per session and rule; the session ledger is persisted and survives a host restart. [ADR 31 d6; Pitfall 3]
 - [ ] **GUIDE-09**: Writes made another way (shell commands, MCP write tools, subagents) are judged by a diff check against the Source Tree snapshot after shell tool calls and at Stop, and writing a redirected target another way escalates. [ADR 31 d5; Pitfall 1]
@@ -324,7 +324,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | GUIDE-03 | Phase 4 | Complete |
 | GUIDE-04 | Phase 4 | Complete |
 | GUIDE-05 | Phase 5 | Pending |
-| GUIDE-06 | Phase 5 | Pending |
+| GUIDE-06 | Phase 5 | Complete |
 | GUIDE-07 | Phase 4 | Complete |
 | GUIDE-08 | Phase 5 | Pending |
 | GUIDE-09 | Phase 5 | Pending |

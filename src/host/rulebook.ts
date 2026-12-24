@@ -8,6 +8,7 @@
  * rules left unchecked, with the reason. Calls for one event share one judgement while it runs, since the Guide reads its
  * ledger before and after it waits and two calls at the same time would otherwise both judge.
  */
+import fs from 'node:fs';
 import { isBuiltin } from 'node:module';
 import path from 'node:path';
 
@@ -21,6 +22,7 @@ import type { GuideDeps, JudgedBreak, TellEvent } from '../guide/index.ts';
 import { resolveModules } from '../lang/index.ts';
 import {
   BUILTIN_FAMILIES,
+  PROFILE_CONCEPT_PATH,
   applicableRules,
   createUseAnalyser,
   effectiveRange,
@@ -28,9 +30,23 @@ import {
   isCodeFile,
   judge,
   linesIn,
+  protectedFindings,
   withTypeFacts,
 } from '../rulebook/index.ts';
-import type { ApiFacts, ApiUse, FactsPort, FileChange, Finding, JudgeInput, LintPort, ProfileReading, RuleSet, UncheckedReason, UseAnalyser } from '../rulebook/index.ts';
+import type {
+  ApiFacts,
+  ApiUse,
+  FactsPort,
+  FileChange,
+  Finding,
+  JudgeInput,
+  LintPort,
+  ProfileReading,
+  ProtectedPlaces,
+  RuleSet,
+  UncheckedReason,
+  UseAnalyser,
+} from '../rulebook/index.ts';
 import { stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
 import type { LeftFile } from './diff-check.ts';
@@ -90,7 +106,7 @@ export interface ComposeRulebookOptions {
   /** The SDKs of the repository's installed compiler and type packages. Absent or null: their facts are not there. */
   typesOf?(repo: Resolved): readonly string[] | null;
   /** The rules of the repository and the shared folder. Absent: the built-in rules alone. */
-  readonly ruleSets?: Pick<RuleSets, 'forRepository' | 'reviewed'>;
+  readonly ruleSets?: Pick<RuleSets, 'forRepository' | 'reviewed' | 'sharedDir'>;
   /** Ends the sharing of a judgement, and says what day it is. Default: the system clock. */
   readonly clock?: Pick<Clock, 'after' | 'now'>;
 }
@@ -289,26 +305,82 @@ function describedBy({ action, changes, paths, proposed_content: content }: Tell
   return [{ path: file, operation: 'write', content }];
 }
 
+/** How many links are followed to a file that is not there. */
+const LINKS_MAX = 8;
+
+/** Where a path lands: through links, and in the case it has on disk, for as much of it as exists. */
+function landsOn(file: string, links = 0): string {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    // Not there: the folder it is in says where it would be.
+  }
+  const folder = path.dirname(file);
+  if (folder === file) return file;
+  try {
+    // A link to a file that is not there yet: a write goes where it points.
+    if (links < LINKS_MAX) return landsOn(path.resolve(landsOn(folder, links + 1), fs.readlinkSync(file)), links + 1);
+  } catch {
+    // No link.
+  }
+  return path.join(landsOn(folder, links), path.basename(file));
+}
+
+/** `file` as named from `root`, or undefined when it is not below it. */
+function below(root: string, file: string): string | undefined {
+  const named = path.relative(root, file).split(path.sep).join('/');
+  return named === '' || named === '..' || named.startsWith('../') || path.isAbsolute(named) ? undefined : named;
+}
+
+/** The places `atlas/protected-files` protects, as the worktree at `root` names them. */
+function placesOf(root: string, sharedDir: string | undefined): ProtectedPlaces {
+  const places = { profilePath: PROFILE_CONCEPT_PATH };
+  if (sharedDir === undefined) return places;
+  const shared = landsOn(sharedDir);
+  // A session inside the shared folder works in the business's own repository already.
+  if (root === shared || below(shared, root) !== undefined) return places;
+  return { ...places, sharedDir: below(root, shared) ?? shared };
+}
+
+interface EventChanges {
+  readonly changes: readonly FileChange[];
+  /** The code files that were not judged because they are too large to read. */
+  readonly tooLarge: readonly string[];
+  /** What only the protected files are about: files outside the worktree, and changes whose result is not known. */
+  readonly also: readonly FileChange[];
+}
+
 /**
  * Each file the event touches, as it stands and as the event would leave it. A path outside the worktree is neither read
- * nor judged, and a change that does not fit its file is left out: the agent's own tool fails on it. `tooLarge`: the code
- * files that were not judged because they are too large to read.
+ * nor judged, and a change that does not fit its file is left out: the agent's own tool fails on it. Both are still named
+ * in `also`, since a protected file is protected by its place alone.
  */
-async function changesOf(repo: Resolved, event: TellEvent): Promise<{ readonly changes: readonly FileChange[]; readonly tooLarge: readonly string[] }> {
-  const fs = projectFs(repo);
+async function changesOf(repo: Resolved, event: TellEvent): Promise<EventChanges> {
+  const reader = projectFs(repo);
   const files = new Map<string, FileChange>();
   const tooLarge = new Set<string>();
+  const also: FileChange[] = [];
+  const root = landsOn(repo.worktree);
+  const absolute = (named: string): string => path.resolve(repo.worktree, ...fromRoot(repo, event.session.worktree, [named]));
 
-  /** A path of the event, from the worktree root. Undefined: it is not in the worktree. */
+  /** A path of the event, from the worktree root. Undefined: it is not in the worktree, by name or through a link. */
   const within = (named: string): string | undefined => {
     const [file] = fromRoot(repo, event.session.worktree, [named]);
-    if (file === undefined || file === '' || file === '..' || file.startsWith('../') || path.isAbsolute(file)) return undefined;
-    return file;
+    if (file === undefined || file === '') return undefined;
+    if (file !== '..' && !file.startsWith('../') && !path.isAbsolute(file)) return file;
+    return below(root, landsOn(absolute(named)));
+  };
+
+  /** `change` with where its path lands, when that is not the path it names. */
+  const landed = (change: FileChange): FileChange => {
+    const real = landsOn(path.join(repo.worktree, change.path));
+    const reaches = below(root, real) ?? real;
+    return reaches === change.path ? change : { ...change, reaches };
   };
 
   /** The file as it stands. Undefined: it can not be read, so no change of it can be judged. */
   async function standing(file: string): Promise<FileChange | undefined> {
-    const current = await fs.readText(file);
+    const current = await reader.readText(file);
     if (current.kind === 'ok') return { path: file, before: current.text, after: current.text };
     if (current.kind === 'missing') return { path: file, before: null, after: null };
     if (current.kind === 'too_large' && isCodeFile(file)) tooLarge.add(file);
@@ -318,12 +390,21 @@ async function changesOf(repo: Resolved, event: TellEvent): Promise<{ readonly c
   for (const change of describedBy(event)) {
     const file = within(change.path);
     const to = change.to === undefined ? undefined : within(change.to);
-    if (file === undefined || (change.to !== undefined && to === undefined)) continue;
+    if (file === undefined || (change.to !== undefined && to === undefined)) {
+      for (const named of [change.path, ...(change.to === undefined ? [] : [change.to])]) {
+        if (within(named) === undefined) also.push({ path: landsOn(absolute(named)), before: null, after: '' });
+      }
+      continue;
+    }
     const held = files.get(file) ?? (await standing(file));
-    if (held === undefined) continue;
+    if (held === undefined) {
+      also.push(landed({ path: file, before: '', after: null }));
+      continue;
+    }
     const applied = applyChange(held.after, { ...change, path: file, ...(to === undefined ? {} : { to }) });
     if (!applied.ok) {
       files.delete(file);
+      also.push(landed({ path: file, before: held.before, after: null }));
       continue;
     }
     if (applied.moved_from === undefined) {
@@ -336,7 +417,7 @@ async function changesOf(repo: Resolved, event: TellEvent): Promise<{ readonly c
     files.set(file, { path: file, before: held.before, after: null });
     files.set(applied.path, { path: applied.path, before: there?.before ?? null, after: applied.after });
   }
-  return { changes: [...files.values()], tooLarge: [...tooLarge] };
+  return { changes: [...files.values()].map(landed), tooLarge: [...tooLarge], also };
 }
 
 /** What is said of code files that were not read: the built-in rules, and the hand-written ones about those files. */
@@ -468,20 +549,23 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     }
   }
 
-  /** The judgement of `changes`; `tooLarge` are the code files the event touches that were not read. */
+  /**
+   * The judgement of `changes`; `tooLarge` are the code files the event touches that were not read. `agent` is given for
+   * the changes of an agent's event alone, `extras` for the check of a diff alone.
+   */
   async function judgeChanges(
     repo: Resolved,
     changes: readonly FileChange[],
     profile: ProfileReading,
     lane: JudgeInput['lane'],
     tooLarge: readonly string[] = [],
-    extras?: DiffExtras,
+    { agent, extras }: { readonly agent?: JudgeInput['agent']; readonly extras?: DiffExtras | undefined } = {},
   ): Promise<DiffJudged> {
     const rules = await ruleSetOf(repo, extras?.ruleSets);
     const unread = [...unreadOf(tooLarge, rules), ...unreadOf(extras?.unparsed ?? [], rules, 'parse_failed')];
-    if (changes.length === 0) return { breaks: [], advice: [], unchecked: unread, checked: [] };
+    if (changes.length === 0 && (agent?.also ?? []).length === 0) return { breaks: [], advice: [], unchecked: unread, checked: [] };
     const engines = enginesOf(profile);
-    const input = { lane, enforcing: !profile.advising_only, changes, engines, rules, today: todayBy(clock) };
+    const input = { lane, enforcing: !profile.advising_only, changes, engines, rules, today: todayBy(clock), ...(agent === undefined ? {} : { agent }) };
     const before = faults;
     const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
     const lint = extras?.lint === undefined ? {} : { lint: extras.lint };
@@ -535,9 +619,11 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   }
 
   async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {
-    const { changes, tooLarge } = await changesOf(repo, event);
-    if (closed || (changes.length === 0 && tooLarge.length === 0)) return undefined;
-    const judged = await judgeChanges(repo, changes, profile, 'fast', tooLarge);
+    const { changes, tooLarge, also } = await changesOf(repo, event);
+    const places = placesOf(landsOn(repo.worktree), options.ruleSets?.sharedDir);
+    const more = also.filter((change) => protectedFindings([change], places).concerned);
+    if (closed || (changes.length === 0 && tooLarge.length === 0 && more.length === 0)) return undefined;
+    const judged = await judgeChanges(repo, changes, profile, 'fast', tooLarge, { agent: { ...places, also: more } });
     const breaks = judged.breaks.map((broken) => ({ ...broken, moment: 'before' as const }));
     return { ...judged, breaks, left: changes.map(({ path: file, after }) => ({ path: file, text: after })) };
   }
@@ -545,7 +631,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   return {
     judgeEvent: (repo, event, profile) =>
       shared(JSON.stringify(eventKey(event, repo.worktree)), () => judgeOnce(repo, event, profile)),
-    judgeChanges: (repo, changes, profile, lane, extras) => judgeChanges(repo, changes, profile, lane, extras?.tooLarge, extras),
+    judgeChanges: (repo, changes, profile, lane, extras) => judgeChanges(repo, changes, profile, lane, extras?.tooLarge, { extras }),
     findingsOf,
 
     async close() {
