@@ -480,6 +480,15 @@ Added in free text while choosing further areas: write all documentation updates
 
 **Decision:** Block when the same file also loads a Node module; advice in any other file
 
+### APIs that Node removed before the project's range
+
+| Option | Selected |
+|--------|----------|
+| Block them, reading some older Node lines | ✓ |
+| Keep as known limit |  |
+
+**Decision:** A new use blocks; Atlas downloads some older lines to know them
+
 ---
 
 ## To-dos reviewed
