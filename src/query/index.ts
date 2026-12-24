@@ -30,6 +30,7 @@ export type {
   QueryDeps,
   RecordedAnswer,
   RuleSourceFailure,
+  RuleCounts,
   RuleStatus,
   StatusPort,
   TierActive,

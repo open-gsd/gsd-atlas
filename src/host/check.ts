@@ -2,7 +2,8 @@
  * The check of a diff (RULE-06, RULE-08, GUIDE-13; D-02, D-11, D-40, D-50, D-51; plan 05-31): the one function behind
  * `ask check`, the command line, the commit hook and CI. It compares a staged change, a branch or the working tree with
  * a commit, hands the changed files to the same judgement as the edit hook, in the full lane, and says what could not be
- * judged. It changes nothing: no ledger counts it and nothing is written to the repository.
+ * judged. It changes nothing: no ledger counts a redirect of it and nothing is written to the repository. Local metrics
+ * count how it came out, by closed words only (plan 05-38).
  *
  * A staged change and a branch also need the approvals of the rule files and the profile they change (RULE-14, D-26;
  * plan 05-33): each is noted, and one that is missing or older than its content is a break.
@@ -10,6 +11,7 @@
  * Blob ids are compared first and only what differs is read. A file that was not read is named, and its rules are
  * unchecked: a check never calls clean what it did not look at.
  */
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 import { z } from 'zod';
@@ -34,6 +36,7 @@ import type { Resolved, Selection } from './route.ts';
 import type { HostRulebook } from './rulebook.ts';
 import type { RuleSets, SourceFailure } from './rules.ts';
 import type { RequestContext } from './types.ts';
+import type { CheckCounted, VerdictMetrics } from './verdict-metrics.ts';
 
 /** The most changed code files one check reads; the others are unchecked with `file_too_large`. */
 export const CHECK_MAX_FILES = 5000;
@@ -61,6 +64,8 @@ export interface CheckInput {
   readonly rulesDir?: string;
   /** List the older breaks, not only their number (D-40). */
   readonly includeOlder?: boolean;
+  /** How this run is counted. Absent: it is not. */
+  readonly moment?: CheckCounted['moment'];
 }
 
 /** What a host composes a check from. */
@@ -77,6 +82,8 @@ export interface CheckDeps {
   readonly disabled: readonly string[];
   /** Test seam for {@link CHECK_MAX_FILES}. */
   readonly maxFiles?: number;
+  /** Where the outcome is counted. Absent: nowhere. */
+  readonly verdictMetrics?: Pick<VerdictMetrics, 'committed'>;
 }
 
 export interface ApprovalNote {
@@ -471,15 +478,31 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   const checked = approvals.found.concerned ? [...judged.checked, APPROVAL_RULE_ID].sort(order) : judged.checked;
   // It comes first, for the reviewer. Without a confirmed profile it only advises, as every rule does (D-13).
   const asked = approvals.found.breaks.map(askedFor).filter(reports);
+  const breaks = [...(reading.advising_only ? [] : asked), ...judged.breaks.filter(reports)];
+  const advice = [...(reading.advising_only ? asked : []), ...judged.advice.filter((each) => reports(each) && !olderSet.has(each))];
   const verdict = verdictOf({
-    breaks: [...(reading.advising_only ? [] : asked), ...judged.breaks.filter(reports)],
-    advice: [...(reading.advising_only ? asked : []), ...judged.advice.filter((each) => reports(each) && !olderSet.has(each))],
+    breaks,
+    advice,
     unchecked,
     checked,
     reading,
     files: reported.length,
     notRead,
   });
+  if (input.moment !== undefined) {
+    // What was compared: the same change on the same commit gives the same value, which holds no name and no text.
+    const content = createHash('sha256')
+      .update(JSON.stringify([sides.base, changed.map((file) => [file, sides.before.get(file) ?? null, sides.after.get(file) ?? null])]))
+      .digest('hex');
+    deps.verdictMetrics?.committed(repo, {
+      moment: input.moment,
+      verdict: verdict.kind,
+      unchecked,
+      breaks: breaks.map((each) => each.rule.id),
+      advice: advice.map((each) => each.rule.id),
+      content,
+    });
+  }
   return {
     outcome: outcomeOf(checked, unchecked),
     verdict,
@@ -507,6 +530,8 @@ const REQUEST = z.strictObject({
   rules_dir: z.string().min(1).optional(),
   index_file: z.string().min(1).optional(),
   include_older: z.boolean().optional(),
+  /** Sent by `check --commit-hook`, so that the run is counted as a commit. */
+  commit_hook: z.boolean().optional(),
 });
 
 const PERSON_ONLY = 'rules_dir and index_file are named only by a person at a terminal; this server cannot take them.';
@@ -524,7 +549,7 @@ export interface CheckRequestDeps extends CheckDeps {
 export async function checkRequest(request: Request, context: RequestContext, deps: CheckRequestDeps): Promise<Envelope> {
   const parsed = REQUEST.safeParse(request.args ?? {});
   if (!parsed.success) return errorEnvelope('invalid_args', firstProblem(parsed.error));
-  const { staged, base, worktree, paths, rules_dir: rulesDir, index_file: indexFile, include_older: includeOlder } = parsed.data;
+  const { staged, base, worktree, paths, rules_dir: rulesDir, index_file: indexFile, include_older: includeOlder, commit_hook: commitHook } = parsed.data;
   const person = context.origin === 'cli';
   if (!person && (rulesDir !== undefined || indexFile !== undefined)) return errorEnvelope('not_permitted', PERSON_ONLY);
   if (staged === true && (base !== undefined || worktree === true)) return errorEnvelope('invalid_args', 'staged is not combined with base or worktree.');
@@ -535,9 +560,14 @@ export async function checkRequest(request: Request, context: RequestContext, de
   let mode: CheckMode = { worktree: true };
   if (staged === true) mode = { staged: true, ...(indexFile === undefined ? {} : { indexFile }) };
   else if (base !== undefined) mode = { base, ...(worktree === true ? { worktree } : {}) };
+  // Only a person's command says it runs in a commit hook or in CI; every other run was asked for.
+  let moment: CheckCounted['moment'] = 'asked';
+  if (person && staged === true && commitHook === true) moment = 'commit';
+  else if (person && base !== undefined && worktree !== true) moment = 'ci';
   const input: CheckInput = {
     repo,
     mode,
+    moment,
     askedThrough: person ? 'command' : 'ask',
     ...(paths === undefined ? {} : { paths }),
     ...(rulesDir === undefined ? {} : { rulesDir }),

@@ -276,7 +276,7 @@ export interface CheckCommandInput extends Selection {
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
-function requestArgs({ repo, cwd, staged, base, rulesDir, older, workdir, env }: CheckCommandInput): Record<string, unknown> {
+function requestArgs({ repo, cwd, staged, base, rulesDir, commitHook, older, workdir, env }: CheckCommandInput): Record<string, unknown> {
   // git gives a commit hook the index of the commit, which is not the worktree's own for `git commit -a`.
   const index = env['GIT_INDEX_FILE'];
   const named = { ...(index === undefined || index === '' ? {} : { index_file: path.resolve(workdir, index) }) };
@@ -285,6 +285,8 @@ function requestArgs({ repo, cwd, staged, base, rulesDir, older, workdir, env }:
     ...(staged ? { staged: true, ...named } : base === undefined ? { worktree: true } : { base }),
     ...(rulesDir === undefined ? {} : { rules_dir: path.resolve(workdir, rulesDir) }),
     ...(older ? { include_older: true } : {}),
+    // The host counts a commit hook's run as a commit.
+    ...(commitHook ? { commit_hook: true } : {}),
   };
 }
 

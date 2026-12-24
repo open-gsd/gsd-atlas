@@ -112,7 +112,7 @@ const rateSchema = z
 const selectionOnly = z.looseObject({ ...selection });
 
 /** 7 days: the default window of the `status` panels. */
-const DEFAULT_SINCE = '7d';
+export const DEFAULT_SINCE = '7d';
 const SINCE = /^([1-9][0-9]{0,3})([mhd])$/;
 const SINCE_UNIT_MS: Readonly<Record<string, number>> = { m: 60_000, h: 3_600_000, d: 86_400_000 };
 

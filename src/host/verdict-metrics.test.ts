@@ -7,7 +7,7 @@ import type { TestContext } from 'node:test';
 
 import { allowAll, createRealRunner } from '../command-runner/index.ts';
 import { catalogFile, openCatalog } from '../fact-store/index.ts';
-import { PROTOCOL_VERSION } from '../facts/index.ts';
+import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
 import { UNCHECKED_REASONS } from '../guide/index.ts';
 import type { Verdict } from '../guide/index.ts';
@@ -394,6 +394,26 @@ describe('through the Host', () => {
     assert.deepEqual((await world.counts('1h')).findings['experimental_api'], { followed_first_time: 2 });
   });
 
+  test("an indexed repository's report holds the counts, and --since bounds them", async (t) => {
+    const world = await hosted(t);
+    assert.equal((await world.send('build', { repo: world.root }, 'cli')).ok, true);
+    await world.edit('e1', 'src/a.ts', USES);
+    const panels = async (reply: Envelope) => reply.data as { report: { rules: { verdicts: object } }; guide: GuideStatus };
+    const { report, guide } = await panels(await world.send('status', { repo: world.root }, 'cli'));
+    assert.deepEqual(report.rules.verdicts, { before_edit: { redirect: 1 } });
+    assert.deepEqual(guide.counts?.verdicts, report.rules.verdicts);
+
+    // Three days later, on a new host over the same state.
+    await world.made.host.close();
+    const later = world.made.anotherHost({ clock: { ...systemClock, now: () => Date.now() + 3 * 86_400_000 } });
+    const counted = async (since: string) => {
+      const context = { origin: 'cli', allowBuild: false } as const;
+      return (await panels(await later.handle({ protocol: PROTOCOL_VERSION, kind: 'status', args: { repo: world.root, since } }, context))).report.rules.verdicts;
+    };
+    assert.deepEqual(await counted('1h'), {});
+    assert.deepEqual(await counted('7d'), { before_edit: { redirect: 1 } });
+  });
+
   test('what a person allows, lowers or approves is counted as overruled', async (t) => {
     const world = await hosted(t);
     const apply = async (change: Record<string, unknown>): Promise<void> => {
@@ -426,7 +446,6 @@ describe('through the Host', () => {
 
     // Another process holds the file for writing.
     const dirs = makeTempDir();
-    t.after(() => dirs.cleanup());
     const at = (name: string): string => path.join(dirs.path, name);
     fs.writeFileSync(
       at('lock.cjs'),
@@ -448,11 +467,17 @@ describe('through the Host', () => {
       cwd: dirs.path,
       timeoutMs: 60_000,
     });
+    let ended = false;
+    void holder.then(() => {
+      ended = true;
+    });
     t.after(async () => {
       fs.writeFileSync(at('release'), '');
       await holder;
+      dirs.cleanup();
     });
-    while (!fs.existsSync(at('ready'))) await new Promise((resolve) => setTimeout(resolve, 20));
+    while (!fs.existsSync(at('ready')) && !ended) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(fs.existsSync(at('ready')), 'the other process holds the file');
 
     assert.equal((await world.edit('e2', 'src/a.ts', USES)).kind, 'redirect');
     assert.equal((await world.edit('e3', 'src/b.ts', `${PLAIN}export const two = 2;\n`)).kind, 'proceed');

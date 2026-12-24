@@ -8,7 +8,7 @@ import type { DegradedCode, Envelope } from '../facts/index.ts';
 import { okEnvelope } from '../facts/index.ts';
 import { cleanField } from './cite.ts';
 import { ATLAS_STATUS_SCHEMA, errorEnvelope, withDegraded } from './envelope.ts';
-import type { GuideStatus, IndexerStatusLike, PolicyMode, RuleStatus, StatusPort } from './types.ts';
+import type { GuideStatus, IndexerStatusLike, PolicyMode, RuleCounts, RuleStatus, StatusPort } from './types.ts';
 
 /**
  * The policy mode until the Policy module lands in Phase 7 (the module does not exist yet). The Host's status port
@@ -177,13 +177,58 @@ function surfaceLines({ surfaces }: GuideStatus): string[] {
   ];
 }
 
+/** The moments of a verdict in words, in the order they are said. */
+const MOMENTS: Readonly<Record<string, string>> = {
+  before_edit: 'before an edit',
+  after_command: 'after a command',
+  stop: 'at stop',
+  commit: 'at a commit',
+  ci: 'in CI',
+  asked: 'when asked',
+};
+const KINDS = ['proceed', 'redirect', 'escalate'] as const;
+
+/**
+ * The counts in words: verdicts by moment, rules followed and breaks that reached a commit, then what a person overruled
+ * apart from the advice that was committed unchanged (D-22), and the rules left unchecked by reason.
+ */
+function countLines(counts: RuleCounts | undefined): string[] {
+  if (counts === undefined) return [];
+  const { recording, reason, verdicts, findings, unchecked } = counts;
+  const off = recording ? [] : [`rule counts: not recording (${String(reason)})`];
+  const moments = Object.entries(MOMENTS).flatMap(([moment, words]) => {
+    const kinds = KINDS.flatMap((kind) => {
+      const count = verdicts[moment]?.[kind] ?? 0;
+      return count === 0 ? [] : [`${String(count)} ${kind}`];
+    });
+    return kinds.length === 0 ? [] : [`${words}: ${kinds.join(', ')}`];
+  });
+  if (moments.length === 0 && Object.keys(findings).length === 0 && Object.keys(unchecked).length === 0) {
+    return recording ? ['rule counts: none yet'] : off;
+  }
+  const total = (outcome: string): number => Object.values(findings).reduce((sum, outcomes) => sum + (outcomes[outcome] ?? 0), 0);
+  const allowed = total('person_allowed');
+  const lowered = total('rule_lowered');
+  const reasons = Object.entries(unchecked)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([why, count]) => `${why} ${String(count)}`);
+  return [
+    ...off,
+    ...(moments.length === 0 ? [] : [`rule verdicts: ${moments.join('; ')}`]),
+    `rules followed: ${String(total('followed_first_time'))} at once, ${String(total('followed_after_redirect'))} after a redirect; breaks that reached a commit: ${String(total('reached_commit'))}`,
+    `a person overruled a rule: ${String(allowed + lowered)} (uses allowed ${String(allowed)}, rules lowered ${String(lowered)})`,
+    `advice committed unchanged: ${String(total('advice_committed_unchanged'))}`,
+    `rules not checked: ${reasons.length === 0 ? 'none' : reasons.join(', ')}`,
+  ];
+}
+
 /**
  * The text of `status`'s resident host part: one line for the profile, the lines of the rules, one for the host and one
  * for each agent host, any refused hook calls and the outages told, and last, while some wait, one for the outages no
  * session has been told of.
  */
 export function guideLines(guide: GuideStatus): string[] {
-  const said = [profileLine(guide), ...ruleLines(guide), hostLine(guide), ...surfaceLines(guide)];
+  const said = [profileLine(guide), ...ruleLines(guide), ...countLines(guide.counts), hostLine(guide), ...surfaceLines(guide)];
   return [...said, ...refusalLines(guide), outageLine(guide), ...pendingLines(guide)];
 }
 

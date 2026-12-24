@@ -4,11 +4,12 @@
 //
 // Recording never raises and never holds up an answer. Each call only queues work, which starts after the caller has had
 // its turn, and a file that cannot be written ends recording, not the verdict.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import type { Clock } from '../facts/index.ts';
-import type { JudgedBreak, Verdict } from '../guide/index.ts';
+import type { JudgedBreak, Ledger, TellEvent, Verdict } from '../guide/index.ts';
 import { UNCHECKED_CODES, createNoopMetrics, openMetrics } from '../metrics/index.ts';
 import type {
   FindingOutcome,
@@ -77,6 +78,8 @@ export interface VerdictCounts {
 }
 
 export interface VerdictMetrics {
+  /** False: the person turned metrics off, or there is no state folder, so nothing is ever recorded. */
+  readonly on: boolean;
   /** A verdict on an event. `checked` is the judge's list of rule ids, because the verdict only holds their number. */
   told(repo: CountedRepository, moment: VerdictMoment, verdict: Verdict, told: { readonly checked: readonly string[]; readonly before?: Before }): void;
   committed(repo: CountedRepository, result: CheckCounted): void;
@@ -143,6 +146,75 @@ function checkEvents({ moment, verdict, unchecked, breaks, advice }: CheckCounte
   const reached = [...familiesOf(breaks)].map((family) => finding(family, 'reached_commit'));
   const unchanged = verdict === 'proceed' ? [...familiesOf(advice)].map((family) => finding(family, 'advice_committed_unchanged')) : [];
   return [said, ...reached, ...unchanged];
+}
+
+const digest = (parts: unknown): string => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+
+/** An event and a verdict on it, as the Guide decided them. */
+export interface Decided {
+  readonly event: TellEvent;
+  readonly verdict: Verdict;
+  /** The judge's list of the rules it decided. */
+  readonly checked: readonly string[];
+  /** The files an edit or a write would leave, from the worktree root. */
+  readonly files: readonly string[];
+}
+
+const MOMENT_OF_EVENT: Partial<Record<TellEvent['kind'], NonNullable<JudgedBreak['moment']>>> = {
+  before_action: 'before',
+  after_action: 'after',
+  stop: 'stop',
+};
+
+/**
+ * Counts a decided event once, however often it is delivered, and follows up what the session was redirected for. The
+ * session ledger holds the marks, so a restart counts nothing twice. A command's end and a Stop are decided again each
+ * time they arrive, so only one that goes further, to an escalation, is counted a second time.
+ */
+export function countDecided(
+  metrics: VerdictMetrics,
+  ledger: Pick<Ledger, 'noticeGiven' | 'markNotice' | 'repeats'>,
+  repo: CountedRepository & { readonly worktree: string },
+  { event, verdict, checked, files }: Decided,
+): void {
+  const moment = MOMENT_OF_EVENT[event.kind];
+  if (!metrics.on || moment === undefined) return;
+  const { session_id: session, agent_id: agent } = event.session;
+  const first = (mark: string): boolean => {
+    if (ledger.noticeGiven(repo.worktree, mark)) return false;
+    ledger.markNotice(repo.worktree, mark);
+    return true;
+  };
+  const mark = digest([session, agent ?? null, event.kind, event.id]);
+  const fresh = first(`counted:${mark}`);
+  const further = verdict.kind === 'escalate' && first(`escalated:${mark}`);
+  if (!fresh && !further) return;
+
+  const open = new Set<string>();
+  const counted = new Set<string>();
+  if (moment === 'before' && verdict.kind === 'proceed') {
+    for (const rule of checked) {
+      for (const file of files) {
+        const times = ledger.repeats(repo.worktree, session, rule, file).target;
+        // A rule that redirects again after it was followed can be followed again.
+        if (times > 0) (first(`followed:${digest([session, rule, file, times])}`) ? open : counted).add(rule);
+      }
+    }
+  }
+  metrics.told(repo, momentOf(moment), verdict, { checked, before: { open: [...open], counted: [...counted] } });
+}
+
+/** Whether a file could be made in `directory`: its nearest entry that is there is a folder this process may write. */
+function writable(directory: string): boolean {
+  let at = directory;
+  while (!fs.existsSync(at) && path.dirname(at) !== at) at = path.dirname(at);
+  try {
+    if (!fs.statSync(at).isDirectory()) return false;
+    fs.accessSync(at, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function seenBefore(file: string): readonly string[] {
@@ -214,6 +286,7 @@ export function createVerdictMetrics({ stateDir, enabled, clock, queueMax }: Ver
   });
 
   return {
+    on: off === undefined,
     told(repo, moment, verdict, { checked, before }) {
       add(repo, () => [
         { kind: 'verdict', moment, verdict: verdict.kind, unchecked: codesOf(verdict.unchecked ?? []) },
@@ -234,6 +307,11 @@ export function createVerdictMetrics({ stateDir, enabled, clock, queueMax }: Ver
       if (closed || !STORE_ID.test(storeId)) return nothing(range, 'closed');
       try {
         return await inTurn(async () => {
+          // Asking makes no file: a repository nothing was counted for has none.
+          if (!files.has(storeId) && !fs.existsSync(path.join(directory as string, `${storeId}.db`))) {
+            const { rules } = await createNoopMetrics('empty').report(range);
+            return writable(directory as string) ? { recording: true, rules } : { recording: false, reason: 'open_failed', rules };
+          }
           const metrics = await open(storeId);
           const { rules } = await metrics.report(range);
           const { recording, reason, dropped } = metrics.status();
