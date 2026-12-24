@@ -143,7 +143,7 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | Comments that turn a rule off | Ignored |
 | An unknown rule id | Leaves every required linter rule of that run unchecked |
 
-The linter loads the repository's ESLint configuration, which is code, and runs it. That holds also when an agent asks for a check.
+The linter loads the repository's ESLint configuration, which is code, and runs it: in `gsd-atlas check`, at commit, in CI and also when an agent asks for a check. An edit hook never runs the linter.
 
 Through `ask` (the `atlas_check` tool and `gsd-atlas ask check`) the linter runs only while every ESLint configuration file is the same in the working tree, in the index and in `HEAD`. The files are `eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` and `eslint.config.cts`, in every folder from each checked file up to the repository root. `gsd-atlas check`, the commit hook and CI are not held to this, also when an agent runs `gsd-atlas check` in a shell.
 
