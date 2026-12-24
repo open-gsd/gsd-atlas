@@ -142,6 +142,8 @@ Dated amendment sections appended to Accepted ADRs, one line per amendment. The 
 - Amendment 2026-12-23: host-process-model - what counts as active
 - Amendment 2026-12-23: trust-boundaries - the first network read and the shared rules folder
 - Amendment 2026-12-23: command-runner - the ESLint worker, two git reads and the staged index file
+- Amendment 2026-12-23: trust-boundaries - an unreadable user configuration stops the download
+- Amendment 2026-12-23: command-runner - an unreadable user configuration keeps the linter off
 - Amendment 2026-12-23: fact-store-interface - the catalog as a second database
 - Amendment 2026-12-23: value-dashboard - counts of verdicts and findings
 - Amendment 2026-12-23: governed-rules-as-okf-concepts - the types, the folders and the shared folder
