@@ -124,7 +124,7 @@ Plans:
   4. Rules are OKF concepts: a handful of exact-fact rule families over the SDK tables, the repository's bundle and a business's shared bundle; the stricter rule wins and a repository rule cannot weaken a business rule; repository configuration that registers an exact-fact source is refused; unreadable OKF files are reported by name and count; an agent's edit to a rule, profile or checklist file is redirected to `apply` as a draft; `apply` refuses approvals sent by an agent, runs one change at a time, lists each source failure separately and marks a vanished source's rules stale; lifecycle writes never reset a signed rule's verification.
   5. No fetched or built SDK content is in the repository or the npm package (a CI check fails if it is); the Fact Store's new typed tables pass conformance on `node:sqlite` and `better-sqlite3`; local Metrics records verdicts, findings followed and overruled and `unchecked` counts with no source text, paths, symbols or prompts, so rules followed when first written and wrong-platform API use reaching a commit can be counted.
 **Research needed at plan time:** MEDIUM-LOW. A short check of the OKF v0.3 concept shapes for rule families and the profile; Node `all.json`, the TypeScript 6 and 7.x lib layouts and typescript-eslint metadata were read during milestone research. The Xcode MCP write-tool matcher in GUIDE-05 is tested here against synthetic payloads and exercised on a Mac in Phase 9.
-**Plans:** 26/46 plans executed in 13 waves
+**Plans:** 29/46 plans executed in 13 waves
 
 Plans:
 **Wave 1**
@@ -166,9 +166,9 @@ Plans:
 - [x] 05-25-PLAN.md — Repository and shared rule sets loaded in the host (wave 6)
 
 **Wave 7** *(blocked on Wave 6 completion)*
-- [ ] 05-26-PLAN.md — `gsd-atlas rules`, `allow`, `lower`, `approve` and `refresh` (wave 7)
-- [ ] 05-27-PLAN.md — Diff check core: shell writes and subagents held, changes by others named (wave 7)
-- [ ] 05-28-PLAN.md — The project's linter joins the full lane (wave 7)
+- [x] 05-26-PLAN.md — `gsd-atlas rules`, `allow`, `lower`, `approve` and `refresh` (wave 7)
+- [x] 05-27-PLAN.md — Diff check core: shell writes and subagents held, changes by others named (wave 7)
+- [x] 05-28-PLAN.md — The project's linter joins the full lane (wave 7)
 
 **Wave 8** *(blocked on Wave 7 completion)*
 - [ ] 05-29-PLAN.md — Rule, profile and checklist files protected from agents (wave 8)
@@ -321,7 +321,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 4. Resident Guide, Hook Path and Environment Profile | 29/29 | Complete    | 2026-12-23 |
-| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 26/46 | In Progress | - |
+| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 29/46 | In Progress | - |
 | 6. Code Map, codegraph Adapter and Code History | 0/TBD | Not started | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
 | 8. Grilling and Completeness through gsd-core | 0/TBD | Not started | - |
