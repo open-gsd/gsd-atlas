@@ -19,7 +19,7 @@ import { runAllow } from './allow.ts';
 import { runBug } from './bug.ts';
 import { runCheckCommand } from './check.ts';
 import { runDiagnostics } from './diagnostics.ts';
-import { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_NOTHING_CHECKED, EXIT_OK, EXIT_RULE_BREAK, EXIT_USAGE, exitCodeFor } from './exit.ts';
+import { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_NOTHING_CHECKED, EXIT_OK, EXIT_RULE_BREAK, EXIT_USAGE, brokenOffExit, exitCodeFor, isCommitHookCheck } from './exit.ts';
 import { INIT_SCHEMA, runInit } from './init.ts';
 import type { IndexState, InitEnvironment } from './init.ts';
 import { AGENT_IDS } from './init-targets.ts';
@@ -32,7 +32,7 @@ import type { Command, FlagValues } from './tool-commands.ts';
 
 export { INIT_SCHEMA };
 
-export { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_NOTHING_CHECKED, EXIT_OK, EXIT_RULE_BREAK, EXIT_USAGE, exitCodeFor };
+export { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_NOTHING_CHECKED, EXIT_OK, EXIT_RULE_BREAK, EXIT_USAGE, brokenOffExit, exitCodeFor, isCommitHookCheck };
 
 export interface CliIo {
   readonly client: HostClient;

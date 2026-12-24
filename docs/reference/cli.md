@@ -13,7 +13,7 @@ A command is answered by the resident host: one background process for each user
 
 ## Output contract
 
-- stdout carries exactly one JSON envelope, printed as the Host returned it, followed by a newline. `--version` and `--help` print text instead. `allow`, `bug`, `diagnostics`, `profile confirm`, `rules allow`, `rules lower`, `rules approve` and `rules refresh` print nothing on stdout when they stop before they ask the Host, or when the person declines a question. `profile` prints a report instead of an envelope unless `--json` is given; with `--json` it prints two envelopes, one per line (see [gsd-atlas profile](#gsd-atlas-profile)). `rules` and `rules refresh` also print a report unless `--json` is given; with `--json` each prints one envelope.
+- stdout carries exactly one JSON envelope, printed as the Host returned it, followed by a newline. `--version` and `--help` print text instead. `allow`, `bug`, `diagnostics`, `profile confirm`, `rules allow`, `rules lower`, `rules approve` and `rules refresh` print nothing on stdout when they stop before they ask the Host, or when the person declines a question. `profile` prints a report instead of an envelope unless `--json` is given; with `--json` it prints two envelopes, one per line (see [gsd-atlas profile](#gsd-atlas-profile)). `rules`, `rules refresh` and `check` also print a report unless `--json` is given; with `--json` each prints one envelope. `check --commit-hook` prints no envelope for a run it could not judge, only its warning on stderr (see [gsd-atlas check](#gsd-atlas-check)).
 - stderr carries one line per diagnostic whose severity is `error` or `warning`, in the form `gsd-atlas: <severity> <code>: <message>`. A `busy` answer appends ` (retry after <n> ms)`. Each entry of the envelope's `hints` is written as `gsd-atlas: hint: <sentence>`. An `info` diagnostic gets no stderr line, except the `diagnostics_*` notes of `diagnostics`.
 - A usage error prints `gsd-atlas: <reason>` and the usage text to stderr and nothing to stdout.
 - `init` prints its own envelope, with schema `gsd-atlas.init/1`. Its `data` is always present, even when a host is refused.
@@ -25,10 +25,12 @@ A command is answered by the resident host: one background process for each user
 
 | Code | Meaning | Diagnostic codes that select it |
 | --- | --- | --- |
-| 0 | The envelope is `ok`. | none |
+| 0 | The envelope is `ok`. For `check`, also: no rule break was found (see [the exit codes of `check`](#exit-codes-of-check)). | none |
 | 1 | Usage error, invalid arguments, or a `lang test` target that is neither a module folder nor a known module id. | the CLI's own usage errors; `invalid_args`; `module_not_found`; `profile_needs_terminal`; `rules_needs_terminal` |
 | 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `ledger_unavailable`, `host_unreachable`, `bad_request`, `not_permitted`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, and an envelope with `ok: false` and no code above. `allow`, `bug`, `diagnostics` and `profile confirm` add exit statuses of their own (see their sections). `rules refresh` also exits 2 when its envelope is `ok` and a source failed. |
 | 3 | Another process holds the writer lease, or the host is busy. | `lease_held`, `busy`; for `allow` only, `config_invalid` |
+| 4 | `check` only: the change breaks a rule. | none: the result of the check decides it |
+| 5 | `check` only: rules apply to the change and none of them could be checked. | none: the result of the check decides it |
 
 Precedence when an envelope carries several codes: usage (1), then lease held or busy (3, even when other errors ride along), then any other failure (2), then ok (0). A not-ok envelope without a diagnostic list exits 2.
 
@@ -42,7 +44,7 @@ Options are parsed strictly: an option that is not in the table for the command 
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm`, `rules`, `rules allow`, `rules lower`, `rules approve`, `rules refresh` | The repository or worktree to use. |
+| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm`, `rules`, `rules allow`, `rules lower`, `rules approve`, `rules refresh`, `check` | The repository or worktree to use. |
 | `--cwd` | directory | the same commands | A directory inside the worktree. Used when `--repo` is not given. On the code tools, results nearer to it rank first. `health` accepts `--cwd` and ignores it. |
 
 A relative `--repo` or `--cwd` resolves against the process working directory. When neither is given, the process working directory is used. The directory must exist and be inside a git repository whose `git worktree list` has an entry that contains it (checked after resolving links); otherwise the answer is `not_a_repo`.
@@ -111,7 +113,7 @@ Accepted by `rate`, `allow`, `diagnostics` and `bug`. The rating names and value
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--json` | none | `profile`, `status`, `rules`, `rules refresh` | `profile`: print the two envelopes of the Host instead of the report. `status`: leave out the text lines about the resident host. `rules`, `rules refresh`: print the envelope of the Host instead of the report. |
+| `--json` | none | `profile`, `status`, `rules`, `rules refresh`, `check` | `profile`: print the two envelopes of the Host instead of the report. `status`: leave out the text lines about the resident host. `rules`, `rules refresh`, `check`: print the envelope of the Host instead of the report. |
 | `--set` | `<field>=<value>` | `profile confirm` | Repeatable. Confirm this value instead of the proposed one (see [gsd-atlas profile confirm](#gsd-atlas-profile-confirm)). |
 
 ### Rules
@@ -121,6 +123,16 @@ Accepted by `rate`, `allow`, `diagnostics` and `bug`. The rating names and value
 | `--reason` | text | `rules allow`, `rules lower` | Why the exception or the lowered rule is needed. Without it the command asks. |
 | `--in` | folder or file | `rules allow` | The exception holds only there. Written from the repository's root, with forward slashes and without `..`. Default: the whole repository. |
 | `--until` | `YYYY-MM-DD` | `rules allow` | The last day the exception holds. A day that has passed is refused. Default: no last day. |
+
+### Check
+
+| Option | Value | Commands | Meaning |
+| --- | --- | --- | --- |
+| `--staged` | none | `check` | Judge what is staged against `HEAD`. Not with `--base`. |
+| `--base` | commit | `check` | Judge what `HEAD` adds to its merge base with this commit. Not with `--staged`. |
+| `--rules-dir` | directory | `check` | For this run, use this folder as the shared rules folder, in place of `rules.sharedDir` of the user configuration. A relative value resolves against the process working directory. Nothing is fetched. |
+| `--commit-hook` | none | `check` | The exit codes of a git commit hook (see [the exit codes of `check`](#exit-codes-of-check)). Needs `--staged`. |
+| `--older` | none | `check` | List the breaks that were in the changed files before the change, not only their number. |
 
 ### Module roots
 
@@ -657,6 +669,58 @@ gsd-atlas rules refresh [--json] [--repo <dir>] [--cwd <dir>]
 - The report on stdout counts the sources that were built, kept and failed, then has one line for each failed source with its name and reason. One failure hides no other.
 - With `--json`, stdout holds the envelope `gsd-atlas.rules-refresh/1`, whose `data` holds `built`, `kept`, `failed` (each entry `source` and `reason`) and, when the download is turned off, `off`.
 - Exit codes: 0 no source failed; 1 usage error or no terminal; 2 a source failed, or `not_a_repo`; 3 `busy`.
+
+### gsd-atlas check
+
+```
+gsd-atlas check [--staged | --base <commit>] [--rules-dir <folder>] [--commit-hook] [--older] [--json] [--repo <dir>] [--cwd <dir>]
+```
+
+- Judges a change against the rules that apply to the repository and says the result in its exit code. It needs no terminal, writes nothing to the repository and counts nothing against a session.
+- Options: `--repo`, `--cwd`, `--staged`, `--base`, `--rules-dir`, `--commit-hook`, `--older`, `--json`.
+
+What is compared:
+
+| Words | Judged | Compared with |
+| --- | --- | --- |
+| neither `--staged` nor `--base` | the working tree | `HEAD` |
+| `--staged` | what is staged | `HEAD`; before the first commit every staged file is new |
+| `--base <commit>` | `HEAD` | the merge base of `<commit>` and `HEAD`, or `<commit>` itself when they have no common commit |
+
+- With `--base`, the committed side of the rules and of the environment profile is that of the merge base, not of `HEAD`.
+- With `--staged`, the index is the file that `GIT_INDEX_FILE` names, as git sets it for a commit hook, else that of the worktree. A file that is not in the git directory of the worktree is refused with `invalid_args`.
+- Rules judge code files. Only new breaks count: a break that was in a changed file before the change is counted apart.
+- A check can take longer than the edit hook. When the catalog has no data for a Node line the repository declares, it first downloads it and waits. A rule that needs the project's linter runs it, with the repository's own ESLint configuration. `providers.disabled` in [the user configuration](#environment-and-user-configuration) turns the download off with `nodejs-api-data` and the linter with `typescript-eslint`.
+- Without a confirmed [environment profile](#gsd-atlas-profile) nothing is enforced: what is found is advice and no rule break is reported.
+
+The report on stdout has these parts, in this order. A part with nothing to say is left out.
+
+1. Whether rules are enforced. Where they are not, the line names `gsd-atlas profile confirm`. A second line says so when the project's files have changed since the profile was confirmed.
+2. The approvals and exceptions in the change: the path, the kind, the state and the typed id, or that there is none.
+3. The breaks, in the text of a block: for each the approved way, the rule, the file and the key, and the facts with their sources and dates. The line on how to ask for an exception follows them.
+4. Advice, which blocks nothing.
+5. The number of older breaks, and with `--older` the breaks themselves.
+6. The rules that could not be checked, each with its reason.
+7. Files that were not read, each with why, and sources that failed.
+8. One summary line: the number of rules checked and not checked and what was found, or that no file changed, that no Atlas rule applies to the files of the change, or that nothing was checked.
+
+- Paths, keys, rule texts and reasons come from the repository. Control and hidden characters in them are escaped as `\u` and four digits, none of them starts a line of the report, and marks that a CI system reads inside a line, such as `##[`, are escaped too.
+- With `--json`, stdout holds the envelope `gsd-atlas.check/1`, whose `data` holds `outcome` (`checked`, `nothing_checked` or `no_rule_applies`), `verdict` (the [verdict](mcp.md) of the change), `older`, `checked`, `unchecked`, `enforcing`, `compared`, `approvals`, `failures` and, when files were not read, `not_read`. The exit code is the same as without `--json`.
+
+#### Exit codes of `check`
+
+| Result | Code | With `--commit-hook` |
+| --- | --- | --- |
+| No rule break: every rule was checked, or some were and the others are listed, or no rule applies, or no file changed, or nothing is enforced | 0 | 0. When rules applied and none could be checked, stderr has the warning. |
+| A usage error, such as `--staged` with `--base` | 1 | 1, with the usage text and no warning |
+| The request was refused with `invalid_args` | 1 | 0 with the warning |
+| The check could not be made: the host could not be started or reached, a store failed, `not_a_repo`, or a reply that cannot be read | 2 | 0 with the warning |
+| The host is busy | 3 | 0 with the warning |
+| A rule break | 4 | 4 |
+| Enforced, rules apply to the change and none of them could be checked | 5 | 0 with the warning |
+
+- The warning is one line on stderr, `gsd-atlas: warning: this commit was not checked: <why>`.
+- With `--commit-hook`, a crash of the command ends with 0 and the warning, or with the code already decided, so a break that was found still stops the commit. A failure while Node is still loading the program, such as a module that cannot be loaded, ends with Node's own exit code 1.
 
 ### gsd-atlas lang list
 
