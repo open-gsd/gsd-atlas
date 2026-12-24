@@ -27,4 +27,6 @@ export type { TierDeps, TierFactory } from './tiers.ts';
 // The closed lists a rating may name (plan 03-17), for the CLI to check a flag with the Host's own lists.
 export { RATE_SCHEMA, RATING_FEATURES, RATING_SCOPES, RATING_VALUES } from '../tenant/index.ts';
 export type { LangListData } from './lang.ts';
+// Which rules take no exception, for the adapters that say how to ask for one.
+export { takesException } from '../rulebook/index.ts';
 export type { HookPortState, HookRefusals, Host, HostOptions, HostOrigin, RequestContext, UserConfig } from './types.ts';

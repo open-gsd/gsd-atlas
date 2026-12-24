@@ -4,6 +4,7 @@
  * are left. A value of a verdict is untrusted: each is kept on its line, behind words of Atlas's own, so none can pose as
  * a line of Atlas's.
  */
+import { takesException } from '../host-client/index.ts';
 import type { Verdict } from '../host-client/index.ts';
 
 type Block = Exclude<Verdict, { kind: 'proceed' }>;
@@ -22,8 +23,6 @@ const ALREADY_WRITTEN = 'This change is already in the file. Correct it there: A
 const AUTHOR = 'that names its author as `generated.by: agent:<name>`.';
 /** Where drafts go, when the verdict names no path. */
 const DRAFTS = 'okf/atlas/drafts/exceptions/';
-/** The Rulebook's id of the rule about the protected files. An adapter reads a verdict and not the Rulebook. */
-const PROTECTED_RULE = 'atlas/protected-files';
 
 /** At most `max` characters, ending with the marker when cut, and never between the halves of a surrogate pair. */
 export function cut(value: string, max: number): string {
@@ -87,15 +86,9 @@ function head(verdict: Block): string[] {
   return already.length > 0 ? already : ['Atlas blocked this change.'];
 }
 
-/**
- * Whether anything in the repository can allow a break. The protected files take no exception, and only the business's
- * own repository opens a rule of a shared bundle.
- */
-const takesException = ({ rule }: Break): boolean => rule.id !== PROTECTED_RULE && rule.bundle === undefined;
-
 /** How to ask for an exception, for the first shown break that takes one. Nothing when none does. */
 function exceptionLines(verdict: Block, breaks: readonly Break[], total: number): string[] {
-  const at = breaks.findIndex(takesException);
+  const at = breaks.findIndex(({ rule }) => takesException(rule));
   if (at === -1) return [];
   // The verdict's draft is the first break's. That of another break is not named.
   const draft = at === 0 ? verdict.draft_path : undefined;

@@ -12,7 +12,7 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
-import { verdictSchema } from '../host-client/index.ts';
+import { takesException, verdictSchema } from '../host-client/index.ts';
 import type { Envelope } from '../host-client/index.ts';
 import { EXIT_FAILURE, EXIT_OK, checkExitCode, exitCodeFor } from './exit.ts';
 import { ask, definedOf, warn } from './profile.ts';
@@ -159,9 +159,9 @@ function breakLines({ rule, approved_way, facts, path: file, key }: Break): stri
 const numbered = (what: string, breaks: readonly Break[], total: number): string[] =>
   breaks.flatMap((each, at) => [...(total === 1 ? [] : [`${what} ${String(at + 1)} of ${String(total)}:`]), ...breakLines(each)]);
 
-/** How to ask for an exception, for the first break that takes one: a protected file and a shared rule take none. */
+/** How to ask for an exception, for the first break that takes one. Nothing when none does. */
 function exceptionLines(breaks: readonly Break[], total: number, draftPath: string | undefined): string[] {
-  const at = breaks.findIndex(({ rule }) => rule.id !== 'atlas/protected-files' && rule.bundle === undefined);
+  const at = breaks.findIndex(({ rule }) => takesException(rule));
   if (at === -1) return [];
   // The verdict's draft is the first break's. That of another break is not named.
   const draft = at === 0 ? draftPath : undefined;

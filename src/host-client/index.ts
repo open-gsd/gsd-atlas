@@ -40,6 +40,7 @@ export {
   RATING_VALUES,
   hookPortOf,
   loadUserConfig,
+  takesException,
   writeHookPortSetting,
 } from '../host/index.ts';
 export type {
