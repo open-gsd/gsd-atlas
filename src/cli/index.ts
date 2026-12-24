@@ -19,6 +19,7 @@ import { runAllow } from './allow.ts';
 import { runBug } from './bug.ts';
 import { runCheckCommand } from './check.ts';
 import { runDiagnostics } from './diagnostics.ts';
+import { runGitHookInstall } from './git-hook.ts';
 import { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_NOTHING_CHECKED, EXIT_OK, EXIT_RULE_BREAK, EXIT_USAGE, brokenOffExit, exitCodeFor, isCommitHookCheck } from './exit.ts';
 import { INIT_SCHEMA, runInit } from './init.ts';
 import type { IndexState, InitEnvironment } from './init.ts';
@@ -40,7 +41,7 @@ export interface CliIo {
   readonly version: () => string;
   readonly stdout: { write(text: string): unknown };
   readonly stderr: { write(text: string): unknown };
-  /** Home, working directory, platform, environment and MCP launch command for `init`; the bin supplies it. */
+  /** Home, working directory, platform, environment and MCP launch command for `init`, and the paths `git-hook install` sends; the bin supplies it. */
   readonly init?: InitEnvironment;
   /** The working directory relative `--repo` and `--cwd` values are resolved against. Default: this process's. */
   readonly cwd?: string;
@@ -62,7 +63,7 @@ const USAGE = [
   'History flags (history): --at <revision> (required)  --path <file> (one file of that commit)  --limit <n>  --budget <tokens>. History reads git objects only: it never writes to the index and never contacts a remote.',
   'Root flags (where modules are searched; each one replaces its default):',
   '       --repo-root <dir>  --user-dir <dir>  --builtin-dir <dir>  --npm-root <dir> (repeatable)',
-  'Output: one JSON envelope on stdout (profile, rules, rules refresh and check print a report unless --json is given); reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy, 4 rule break (check), 5 no rule that applies could be checked (check).',
+  'Output: one JSON envelope on stdout (profile, rules, rules refresh and check print a report unless --json is given; git-hook install prints text); reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy, 4 rule break (check), 5 no rule that applies could be checked (check).',
   '',
 ].join('\n');
 
@@ -400,6 +401,16 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       return rules(io, command, rest, values);
     case 'check':
       return check(io, rest, values);
+    case 'git-hook': {
+      if (rest.length > 0) {
+        return usageError(io, `${command.name} takes no arguments, only flags`);
+      }
+      const base = io.cwd ?? path.resolve('.');
+      return runGitHookInstall(io, {
+        repo: typeof values.repo === 'string' ? path.resolve(base, values.repo) : undefined,
+        cwd: typeof values.cwd === 'string' ? path.resolve(base, values.cwd) : undefined,
+      });
+    }
     case 'bug': {
       if (rest.length > 0) {
         return usageError(io, 'bug takes no arguments, only flags');

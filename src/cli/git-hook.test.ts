@@ -75,7 +75,7 @@ test('the text for a hook manager is printed as it is', async () => {
   assert.equal(exit, EXIT_OK, stderr);
   assert.ok(stdout.endsWith(`\n\n${line}\n`), stdout);
   const said = stdout.slice(0, -line.length);
-  assert.match(said, /lefthook .*, so nothing was changed\./);
+  assert.match(said, /^This repository uses lefthook, so nothing was changed\.$/m);
   assert.ok(said.includes(file), said);
   assert.match(said, /lets a commit through with a warning where Atlas is not installed\./);
 });
