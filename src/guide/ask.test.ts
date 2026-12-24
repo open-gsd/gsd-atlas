@@ -100,7 +100,7 @@ test('the back-end gets a budget of 2000 tokens unless the request names one', a
 
 test('unbuilt intents answer not_built', async (t) => {
   const { guide, asked } = await setup(t);
-  for (const intent of ['history', 'check', 'plan', 'review'] as const) {
+  for (const intent of ['history', 'plan', 'review'] as const) {
     const reply = await guide.ask({ intent, session });
     assert.equal(reply.ok, true, intent);
     assert.deepEqual(reply.degraded, ['not_built'], intent);
@@ -318,7 +318,115 @@ test('rules that can not be read are not answered as none', async (t) => {
 });
 
 test('only how asks for the rules', async (t) => {
-  const { guide, wanted } = await ruled(t, rulesAnswer(), { backends: { impact: recording().backend } });
+  const { guide, wanted } = await ruled(t, rulesAnswer(), { backends: { impact: recording().backend, check: checking(change()).backend } });
   await guide.ask({ intent: 'impact', symbols: ['x'] });
+  await guide.ask({ intent: 'check', session });
   assert.deepEqual(wanted, []);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The intent `check`, from a given back-end that answers as the diff check does.
+
+const broken = (n: number) => ({
+  rule: { id: `atlas/rule-${String(n)}`, title: `Rule ${String(n)}`, source: 'a built-in rule of gsd-atlas' },
+  approved_way: { text: `The approved way ${String(n)}.` },
+  facts: [statement(`Fact ${String(n)}.`)],
+  path: `src/${String(n)}.ts`,
+  key: `key-${String(n)}`,
+});
+
+/** A result of the diff check with these new breaks, over `extra`. */
+function change(breaks: number = 0, extra: Record<string, unknown> = {}) {
+  const [first, ...more] = Array.from({ length: breaks }, (_, at) => broken(at + 1));
+  const verdict =
+    first === undefined
+      ? { kind: 'proceed', checked: 1, profile: CONFIRMED }
+      : { kind: 'redirect', ...first, ...(more.length === 0 ? {} : { more_breaks: more }), checked: 1, profile: CONFIRMED };
+  return { outcome: 'checked', verdict, older: { count: 0 }, checked: 1, unchecked: [], compared: { base: 'abc', files: 1 }, ...extra };
+}
+
+const checking = (result: unknown) => recording(() => okEnvelope('gsd-atlas.check/1', result));
+
+interface CheckData {
+  readonly rules: readonly { readonly id: string }[];
+  readonly approved_way: unknown;
+  readonly facts: readonly unknown[];
+  readonly unchecked?: unknown;
+  readonly enforcement?: string;
+  readonly omitted?: number;
+  readonly result: { readonly verdict: { readonly more_breaks?: readonly unknown[]; readonly advice?: readonly unknown[] }; readonly older: { readonly count: number; readonly breaks?: readonly unknown[] } };
+}
+
+async function answered(t: TestContext, result: unknown, request: Partial<AskRequest> = {}) {
+  const fake = checking(result);
+  const { guide } = await setup(t, { backends: { check: fake.backend } });
+  const reply = await guide.ask({ intent: 'check', session, ...request });
+  return { reply, data: reply.data as unknown as CheckData, asked: fake.asked };
+}
+
+test('check gives the new breaks in full, and the diff check’s result as it is', async (t) => {
+  const result = change(2);
+  const { reply, data, asked } = await answered(t, result, { base: 'main', paths: ['src/1.ts'], include_older: true });
+  assert.deepEqual(Object.keys(data), ['rules', 'approved_way', 'facts', 'result', 'profile']);
+  assert.deepEqual(data.rules, [1, 2].map((n) => ({ ...broken(n).rule, approved_way: broken(n).approved_way })));
+  assert.deepEqual(data.approved_way, broken(1).approved_way);
+  assert.deepEqual(data.facts, [...broken(1).facts, ...broken(2).facts]);
+  assert.deepEqual(data.result, result);
+  assert.equal(reply.hints, undefined);
+  assert.equal(reply.degraded, undefined);
+  assert.deepEqual([asked[0]?.base, asked[0]?.paths, asked[0]?.include_older], ['main', ['src/1.ts'], true]);
+});
+
+test('older breaks are one count', async (t) => {
+  const counted = await answered(t, change(0, { older: { count: 3 } }));
+  assert.deepEqual([counted.data.rules, counted.data.facts, counted.data.result.older], [[], [], { count: 3 }]);
+  assert.match(counted.reply.hints?.join(' ') ?? '', /include_older/);
+  const listed = await answered(t, change(0, { older: { count: 1, breaks: [broken(9)] } }), { include_older: true });
+  assert.deepEqual(listed.data.result.older.breaks, [broken(9)]);
+  assert.deepEqual(listed.data.rules, [], 'an older break is not a new one');
+  assert.equal(listed.reply.hints, undefined);
+});
+
+test('a check over the budget cuts whole breaks and says how many are left', async (t) => {
+  const { reply, data } = await answered(t, change(12, { older: { count: 2, breaks: [broken(20), broken(21)] } }), { budget_tokens: 600, include_older: true });
+  const kept = 1 + (data.result.verdict.more_breaks?.length ?? 0);
+  assert.ok(kept > 1 && kept < 12, String(kept));
+  assert.equal(data.rules.length, kept);
+  assert.equal(data.facts.length, kept);
+  assert.equal(data.result.older.breaks, undefined);
+  assert.equal(data.result.older.count, 2);
+  assert.equal(data.omitted, 12 - kept + 2);
+  assert.match(reply.hints?.join(' ') ?? '', new RegExp(`${String(14 - kept)} breaks did not fit`));
+  // A block is never given without its break.
+  const least = await answered(t, change(3), { budget_tokens: 1 });
+  assert.equal(least.data.rules.length, 1);
+  assert.equal(least.data.omitted, 2);
+});
+
+test('an ESLint config that is not the committed one is said in one fixed sentence', async (t) => {
+  const unchecked = [{ rule_id: 'repo/no-eval', reason: 'linter_config_not_committed' }];
+  const { reply, data } = await answered(t, change(0, { unchecked }));
+  assert.deepEqual(data.unchecked, unchecked);
+  assert.deepEqual(reply.hints, [
+    'The ESLint config is not the one of the last commit or could not be compared, so the linter did not run: the commit hook and CI judge the rules that need it.',
+  ]);
+});
+
+test('a check before the profile is confirmed says that nothing is enforced', async (t) => {
+  const profile = { status: 'unconfirmed', advising_only: true };
+  const verdict = { kind: 'proceed', checked: 1, degraded: ['profile_unconfirmed'], advice: [broken(1)], profile };
+  const { reply, data } = await answered(t, change(0, { verdict }));
+  assert.deepEqual(data.rules, []);
+  assert.match(data.enforcement ?? '', /enforces nothing/);
+  assert.deepEqual(reply.degraded, ['profile_unconfirmed']);
+});
+
+test('asking is not an attempt', async (t) => {
+  const made = await setup(t, {
+    backends: { check: checking(change(1)).backend },
+    judge: () => Promise.resolve({ breaks: [{ ...broken(1), target: 'src/1.ts' }], advice: [], unchecked: [], checked: ['atlas/rule-1'] }),
+  });
+  for (let i = 0; i < 3; i += 1) assert.equal((await made.guide.ask({ intent: 'check', session })).ok, true);
+  const reply = await made.guide.tell({ id: 'e_edit', kind: 'before_action', action: 'edit', paths: ['src/1.ts'], session });
+  assert.equal(reply.data?.kind, 'redirect');
 });

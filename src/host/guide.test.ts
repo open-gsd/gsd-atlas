@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { allowAll, createRealRunner } from '../command-runner/index.ts';
+import { allowAll, createRealRunner, createRecordingRunner, eslintWorkerShape } from '../command-runner/index.ts';
 import { catalogFile, openCatalog } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, okEnvelope, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
@@ -13,7 +13,7 @@ import { INTENTS } from '../guide/index.ts';
 import { createSocketHostClient, hostPaths } from '../host-client/index.ts';
 import { serveHostSocket } from '../host-transport/index.ts';
 import type { ProjectFs } from '../project-model/index.ts';
-import { confirmProfile, createRepositoryWriter, previewConfirm } from '../rulebook/index.ts';
+import { confirmProfile, createRepositoryWriter, previewConfirm, resolveLinterWorkerPath } from '../rulebook/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
@@ -479,14 +479,20 @@ interface Told {
   readonly degraded?: readonly string[];
 }
 
-async function diffWorld(t: TestContext, { confirm = true, files = SOURCES }: { readonly confirm?: boolean; readonly files?: Readonly<Record<string, string>> } = {}) {
+interface DiffWorldOptions {
+  readonly confirm?: boolean;
+  readonly files?: Readonly<Record<string, string>>;
+  readonly host?: WorldOptions['host'];
+}
+
+async function diffWorld(t: TestContext, { confirm = true, files = SOURCES, host = {} }: DiffWorldOptions = {}) {
   const dirs = makeTempDir();
   t.after(() => dirs.cleanup());
   const cacheRoot = path.join(dirs.path, 'cache');
   const userDir = path.join(dirs.path, 'user');
   const { world } = await guideWorld(t, {
     files,
-    host: { cacheRoot, userDir, roots: { repoRoot: userDir, userDir, builtinDir: BUILTIN_MODULES, npmRoots: [] } },
+    host: { cacheRoot, userDir, roots: { repoRoot: userDir, userDir, builtinDir: BUILTIN_MODULES, npmRoots: [] }, ...host },
   });
   const root = world.repo.dir;
   const catalog = await openCatalog({ file: catalogFile(cacheRoot) });
@@ -507,6 +513,8 @@ async function diffWorld(t: TestContext, { confirm = true, files = SOURCES }: { 
     tell,
     build: async () => assert.equal((await world.ask('build', { repo: root })).ok, true),
     ask: (args: Record<string, unknown>) => askIn(world, args),
+    send: (kind: string, args: unknown, origin?: HostOrigin) => send(world, kind, args, origin),
+    git: (args: readonly string[]) => world.repo.git([...args]),
     write: (file: string, text: string) => writeFiles(root, { [file]: text }),
     read: (file: string) => fs.readFileSync(path.join(root, file), 'utf8'),
     /** A command of the agent, run between its two events. */
@@ -691,4 +699,138 @@ test('ask how names what the hook enforces, the exceptions that matter and what 
 
   const protectedFile = await about({ paths: ['okf/atlas/rules/logger.md'] });
   assert.deepEqual(protectedFile.ids, ['atlas/protected-files']);
+});
+
+// ---------------------------------------------------------------------------------------------
+// `ask check`: the diff check, through the Guide.
+
+const SHAPES = [eslintWorkerShape({ execPath: process.execPath, workerPath: resolveLinterWorkerPath() })];
+/** Just enough of ESLint for the worker: it reports `no-eval` on every line that calls `eval`. */
+const STAND_IN = `
+class ESLint {
+  async findConfigFile() { return 'eslint.config.js'; }
+  async calculateConfigForFile() { return { rules: {} }; }
+  async lintText(code) {
+    return [{ messages: code.split('\\n').flatMap((text, at) => (text.includes('eval(') ? [{ ruleId: 'no-eval', line: at + 1 }] : [])) }];
+  }
+}
+module.exports = { ESLint };
+`;
+const LINTED: Readonly<Record<string, string>> = {
+  ...SOURCES,
+  '.gitignore': 'node_modules/\n',
+  'eslint.config.js': 'export default [{ rules: {} }];\n',
+  'okf/atlas/rules/no-eval.md': governed('No eval', '{ kind: required_lint_rule, linter_rule: no-eval }', 'Parse the text instead.'),
+  'okf/atlas/rules/logger.md': governed('Use the team logger', '{ kind: banned_import, specifier: invented-logger }', 'Use the team module.'),
+};
+const BOTH = "import log from 'invented-logger';\nexport const run = (text) => log(eval(text));\n";
+const NOT_COMMITTED = /ESLint config is not the one of the last commit or could not be compared.*commit hook and CI judge/;
+
+interface Broken {
+  readonly rule: { readonly id: string };
+  readonly approved_way: unknown;
+  readonly facts: unknown;
+}
+interface Checked {
+  readonly result: {
+    readonly verdict: Broken & { readonly kind: string; readonly more_breaks?: readonly Broken[] };
+    readonly unchecked: readonly { readonly rule_id: string; readonly reason: string }[];
+    readonly compared: { readonly files: number };
+  };
+}
+
+async function lintedWorld(t: TestContext, host: WorldOptions['host'] = {}) {
+  const linter = createRecordingRunner({ builtinShapes: SHAPES, delegate: createRealRunner({ builtinShapes: SHAPES }) });
+  const made = await diffWorld(t, { files: LINTED, host: { runner: linter, ...host } });
+  made.write('node_modules/eslint/package.json', '{ "name": "eslint", "version": "10.0.0", "main": "index.cjs" }\n');
+  made.write('node_modules/eslint/index.cjs', STAND_IN);
+  const lints = (): number => linter.starts.filter((each) => each.executable === process.execPath).length;
+  const check = async (args: Record<string, unknown> = {}, origin?: HostOrigin) => {
+    const reply = await made.send('ask', { intent: 'check', worktree: made.root, ...args }, origin);
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    const { result } = reply.data as Checked;
+    const { verdict } = result;
+    const breaks = verdict.kind === 'proceed' ? [] : [verdict, ...(verdict.more_breaks ?? [])];
+    return { reply, result, breaks, ids: breaks.map((each) => each.rule.id).sort() };
+  };
+  const notJudged = (result: Checked['result'], id: string): string[] =>
+    result.unchecked.filter(({ rule_id }) => rule_id === id).map(({ reason }) => reason);
+  return { ...made, lints, check, notJudged };
+}
+
+test('ask check judges a rule that needs the linter', async (t) => {
+  const made = await lintedWorld(t);
+  made.write('src/a.ts', BOTH);
+  const found = await made.check();
+  assert.deepEqual(found.ids, ['repo/logger', 'repo/no-eval']);
+  assert.deepEqual(found.notJudged(found.result, 'repo/no-eval'), []);
+  assert.equal(made.lints(), 1);
+  // The verdict the commit hook and CI get for the same change, and the same answer from `gsd-atlas ask`.
+  const command = await made.send('check', { repo: made.root, worktree: true }, 'cli');
+  assert.deepEqual(found.result, command.data);
+  assert.deepEqual((await made.check({}, 'cli')).result, found.result);
+});
+
+test('a told edit never starts the linter', async (t) => {
+  const made = await lintedWorld(t);
+  const told = await made.edit('e1', 'src/a.ts', BOTH);
+  assert.equal(made.lints(), 0);
+  assert.match(JSON.stringify(told), /"rule_id":"repo\/no-eval","reason":"full_lane_only"/);
+});
+
+test('ask check leaves the linter rules to commit and CI when the ESLint config is changed', async (t) => {
+  const made = await lintedWorld(t);
+  made.write('src/a.ts', BOTH);
+  made.write('eslint.config.js', 'export default [{ rules: {} }]; // changed\n');
+  for (const origin of ['mcp', 'cli'] as const) {
+    const found = await made.check({}, origin);
+    assert.equal(made.lints(), 0, origin);
+    assert.deepEqual(found.ids, ['repo/logger'], origin);
+    assert.deepEqual(found.notJudged(found.result, 'repo/no-eval'), ['linter_config_not_committed'], origin);
+    assert.match(found.reply.hints?.join(' ') ?? '', NOT_COMMITTED, origin);
+  }
+});
+
+test('ask check starts no linter that the person turned off', async (t) => {
+  const made = await lintedWorld(t, { config: { providers: { disabled: ['typescript-eslint'] } } });
+  made.write('src/a.ts', BOTH);
+  const found = await made.check();
+  assert.equal(made.lints(), 0);
+  assert.deepEqual(found.notJudged(found.result, 'repo/no-eval'), ['linter_disabled']);
+});
+
+test('ask check gives the edit hook’s verdict, and asking is not counted', async (t) => {
+  const made = await diffWorld(t);
+  made.write('src/a.ts', used(1));
+  let asked: Checked | undefined;
+  for (let i = 0; i < 3; i += 1) asked = (await made.ask({ intent: 'check', session: sessionIn(made.root) })).data as Checked;
+  made.write('src/a.ts', PLAIN);
+  const told = (await made.edit('e1', 'src/a.ts', used(1))) as unknown as Broken & { readonly kind: string };
+  assert.equal(told.kind, 'redirect');
+  const verdict = asked?.result.verdict;
+  assert.deepEqual([verdict?.rule, verdict?.approved_way, verdict?.facts], [told.rule, told.approved_way, told.facts]);
+});
+
+test('ask check compares with the last commit, or with the merge base of base, for the named paths', async (t) => {
+  const made = await diffWorld(t);
+  await made.git(['switch', '--quiet', '-c', 'feature']);
+  made.write('src/b.ts', used(1));
+  await made.git(['add', '--', 'src/b.ts']);
+  await made.git(['commit', '--quiet', '-m', 'a break on the branch']);
+  made.write('src/c.ts', used(1));
+  const paths = async (args: Record<string, unknown>): Promise<string[]> => {
+    const reply = await made.ask({ intent: 'check', ...args });
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    const { verdict } = (reply.data as Checked).result;
+    const breaks = verdict.kind === 'proceed' ? [] : [verdict, ...(verdict.more_breaks ?? [])];
+    return breaks.map((each) => (each as Broken & { readonly path: string }).path);
+  };
+  assert.deepEqual(await paths({}), ['src/c.ts']);
+  assert.deepEqual(await paths({ base: 'main' }), ['src/b.ts', 'src/c.ts']);
+  assert.deepEqual(await paths({ base: 'main', paths: ['src/b.ts'] }), ['src/b.ts']);
+
+  const output = path.join(made.root, 'written');
+  const refused = await made.ask({ intent: 'check', base: `--output=${output}` });
+  assert.deepEqual([refused.ok, refused.data, refused.diagnostics.map((each) => each.code)], [false, null, ['invalid_args']]);
+  assert.equal(fs.existsSync(output), false);
 });

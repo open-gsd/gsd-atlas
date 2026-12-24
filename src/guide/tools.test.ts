@@ -58,6 +58,14 @@ describe('GUIDE_TOOLS', () => {
     for (const tool of GUIDE_TOOLS) assert.equal(tool.readOnlyHint, tool.name !== TELL_TOOL_NAME, tool.name);
   });
 
+  it('says what check compares and that it can run the project’s ESLint, and calls only the unbuilt intents so', () => {
+    const about = Object.fromEntries(GUIDE_TOOLS.map((tool) => [tool.intent, tool.description]));
+    assert.match(about.check ?? '', /working tree with the last commit.*merge base with base/);
+    assert.match(about.check ?? '', /can run the project's ESLint/);
+    for (const built of ['how', 'impact', 'check']) assert.doesNotMatch(about[built] ?? '', /not built/i, built);
+    for (const unbuilt of ['history', 'plan', 'review']) assert.match(about[unbuilt] ?? '', /Not built yet/, unbuilt);
+  });
+
   it('keeps every description fixed, non-empty text that says repository text is data', () => {
     for (const tool of GUIDE_TOOLS) {
       assert.ok(tool.title !== '' && tool.description !== '', tool.name);
