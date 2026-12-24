@@ -3,7 +3,7 @@
  * with the person and with other tools, so only the entries recognised as Atlas's are added, replaced or removed; every
  * other key, event, group and hook is kept.
  *
- * The events, matcher, timeouts and token delivery are the Open GSD team's choices. No entry sets `onFailure`: each hook
+ * The events, matchers, timeouts and token delivery are the Open GSD team's choices. No entry sets `onFailure`: each hook
  * fails open, so Atlas being down never blocks an edit (team direction).
  */
 import path from 'node:path';
@@ -13,21 +13,39 @@ import type { UserFile } from './init-files.ts';
 import { isPlainObject, jsonEqual, parseJsonObject, serializeJson } from './init-targets.ts';
 import type { RenderResult } from './init-targets.ts';
 
-export type HookEvent = 'PreToolUse' | 'SessionStart' | 'PreCompact';
+export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'PostToolUseFailure' | 'Stop' | 'SessionStart' | 'PreCompact';
 
 type AtlasHook =
-  | { readonly event: HookEvent; readonly matcher: string; readonly kind: 'http'; readonly name: string }
+  | { readonly event: HookEvent; readonly matcher?: string; readonly kind: 'http'; readonly name: string }
   | { readonly event: HookEvent; readonly matcher?: undefined; readonly kind: 'command'; readonly name: string };
 
-/** What init registers. `name` is the route of the HTTP hook, or the argument of `gsd-atlas hook`. */
+/** The write tools of Xcode's MCP server, under whatever name it was added: a pattern, where the other matchers list names. */
+const XCODE_WRITE_TOOLS = 'mcp__.*__Xcode(Write|Update|MV|RM)';
+
+/**
+ * What init registers, one item for each entry. `name` is the route of the HTTP hook, or the argument of
+ * `gsd-atlas hook`. The entries of Atlas's that are recognised in a file are those of these names.
+ */
 export const ATLAS_HOOK_EVENTS: readonly AtlasHook[] = [
-  { event: 'PreToolUse', matcher: 'Write|Edit|MultiEdit', kind: 'http', name: 'pre-tool-use' },
+  { event: 'PreToolUse', matcher: 'Write|Edit|MultiEdit|Bash', kind: 'http', name: 'pre-tool-use' },
+  { event: 'PreToolUse', matcher: XCODE_WRITE_TOOLS, kind: 'http', name: 'pre-tool-use' },
+  { event: 'PostToolUse', matcher: 'Bash', kind: 'http', name: 'post-tool-use' },
+  // A command that exits with an error fires this event and not PostToolUse.
+  { event: 'PostToolUseFailure', matcher: 'Bash', kind: 'http', name: 'post-tool-use-failure' },
+  { event: 'Stop', kind: 'http', name: 'stop' },
   { event: 'SessionStart', kind: 'command', name: 'session-start' },
   { event: 'PreCompact', kind: 'command', name: 'pre-compact' },
 ];
 
 /** Seconds Claude Code waits for each hook. */
-export const HOOK_TIMEOUTS_S: Readonly<Record<HookEvent, number>> = { PreToolUse: 2, SessionStart: 5, PreCompact: 5 };
+export const HOOK_TIMEOUTS_S: Readonly<Record<HookEvent, number>> = {
+  PreToolUse: 2,
+  PostToolUse: 5,
+  PostToolUseFailure: 5,
+  Stop: 5,
+  SessionStart: 5,
+  PreCompact: 5,
+};
 
 /** The variable the HTTP hook reads the token from when it is not written into the settings. */
 export const HOOK_TOKEN_ENV = 'GSD_ATLAS_HOOK_TOKEN';
@@ -56,10 +74,12 @@ export type ClaudeHookOptions =
 type InstallOptions = Exclude<ClaudeHookOptions, { readonly remove: true }>;
 
 const HOOK_URL_PATH = '/hooks/claude-code/';
-const OUR_URL = /^http:\/\/127\.0\.0\.1:\d+\/hooks\/claude-code\/pre-tool-use$/;
+/** The names of one kind of entry, as alternatives of a pattern. Each is letters and hyphens. */
+const namesOf = (kind: AtlasHook['kind']): string => [...new Set(ATLAS_HOOK_EVENTS.filter((spec) => spec.kind === kind).map((spec) => spec.name))].join('|');
+const OUR_URL = new RegExp(`^http://127\\.0\\.0\\.1:\\d+${HOOK_URL_PATH}(?:${namesOf('http')})$`);
 const OUR_AUTHORIZATION = new RegExp(`^Bearer (?:[0-9a-f]{64}|\\$${HOOK_TOKEN_ENV})$`);
 /** `'<node>' '<entry>' hook <name>`, each path one single-quoted shell word. */
-const OUR_COMMAND = /^'(?:[^']|'\\'')*' '((?:[^']|'\\'')*)' hook (?:session-start|pre-compact)$/;
+const OUR_COMMAND = new RegExp(`${String.raw`^'(?:[^']|'\\'')*' '((?:[^']|'\\'')*)' hook `}(?:${namesOf('command')})$`);
 const OUR_ENTRIES: ReadonlySet<string> = new Set(['gsd-atlas.js', 'gsd-atlas.ts']);
 
 const shellWord = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
@@ -84,7 +104,7 @@ function atlasGroup(spec: AtlasHook, options: InstallOptions): Record<string, un
   }
   const byVariable = options.tokenDelivery === 'env';
   return {
-    matcher: spec.matcher,
+    ...(spec.matcher === undefined ? {} : { matcher: spec.matcher }),
     hooks: [
       {
         type: 'http',
@@ -168,15 +188,17 @@ export function renderClaudeHooks(existing: UserFile | null, options: ClaudeHook
   const hooks: Record<string, unknown> = { ...parsed.hooks };
   let found = false;
 
-  for (const spec of ATLAS_HOOK_EVENTS) {
-    const { kept, at } = withoutAtlas((hooks[spec.event] ?? []) as unknown[]);
+  // Once for each event: all of Atlas's groups on it are taken out, and then all that belong on it are put in.
+  for (const event of new Set(ATLAS_HOOK_EVENTS.map((spec) => spec.event))) {
+    const { kept, at } = withoutAtlas((hooks[event] ?? []) as unknown[]);
     found ||= at !== null;
     if (options.remove !== true) {
-      kept.splice(at ?? kept.length, 0, atlasGroup(spec, options));
-      hooks[spec.event] = kept;
+      const own = ATLAS_HOOK_EVENTS.filter((spec) => spec.event === event).map((spec) => atlasGroup(spec, options));
+      kept.splice(at ?? kept.length, 0, ...own);
+      hooks[event] = kept;
     } else if (at !== null) {
-      if (kept.length > 0 || originalHooks(options.original)?.[spec.event] !== undefined) hooks[spec.event] = kept;
-      else delete hooks[spec.event];
+      if (kept.length > 0 || originalHooks(options.original)?.[event] !== undefined) hooks[event] = kept;
+      else delete hooks[event];
     }
   }
 
