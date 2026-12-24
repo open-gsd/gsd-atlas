@@ -763,3 +763,19 @@ test('a static method written with its module keeps the class once', () => {
   const rows = rowsOf(nodeDocument({ modules: [widgets], globals: [], methods: [] }));
   assert.deepEqual([...rows.keys()].sort(), ['node:widgets', 'node:widgets#Gear', 'node:widgets#Gear.forge']);
 });
+
+test('a class inside a class below a property is reached through the property', () => {
+  const inner = klass('Class: `gadgets.Lid`', { methods: [method('`lid.lift()`')], classes: [klass('Class: `gadgets.Pin`')] });
+  const box = klass('Class: `ToolBox`', { classes: [inner], modules: [section('More', { classes: [klass('Class: `gadgets.Key`')] })] });
+  const widgets = page('widgets', { properties: [property('`widgets.tools`', { classes: [box] })] });
+  const rows = rowsOf(nodeDocument({ modules: [widgets, page('gadgets')] }));
+  assert.deepEqual(under(rows, 'node:widgets#'), [
+    ['node:widgets#tools', 'property'],
+    ['node:widgets#tools#ToolBox', 'class'],
+    ['node:widgets#tools#ToolBox#Key', 'class'],
+    ['node:widgets#tools#ToolBox#Lid', 'class'],
+    ['node:widgets#tools#ToolBox#Lid#Pin', 'class'],
+    ['node:widgets#tools#ToolBox#Lid#lift', 'instance-method'],
+  ]);
+  assert.deepEqual(under(rows, 'node:gadgets#'), []);
+});

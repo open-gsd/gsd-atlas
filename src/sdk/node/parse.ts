@@ -187,6 +187,8 @@ interface Context {
   /** The level of the nearest class, object or section that has one of its own, or null where the page's level holds. */
   readonly held: string | null;
   readonly inClass?: { readonly name: string; readonly key: string };
+  /** `inClass` stands below a property: it belongs to what holds it, under no module's or global's name of its own. */
+  readonly heldClass?: true;
   /** The object a section of the global page is named after: its bare members are members of that object. */
   readonly object?: string;
   /** The module a section is about, where it is another one than the page's. */
@@ -420,7 +422,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
     const key = heldBy === undefined ? outside(parts, context, true) : `${heldBy}#${parts.at(-1) as string}`;
     add(key, 'class', entry, context);
     const inClass = { name: parts.at(-1) as string, key };
-    children(entry, { ...context, inClass, held: stabilityOf(entry) ?? context.held, depth: context.depth + 1 });
+    const within = heldBy === undefined ? {} : { heldClass: true as const };
+    children(entry, { ...context, ...within, inClass, held: stabilityOf(entry) ?? context.held, depth: context.depth + 1 });
   }
 
   /** The row of a global that a section of the global page is headed by, and nothing else. */
@@ -458,7 +461,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
         });
       }
     }
-    for (const value of listOf(container, 'classes')) classEntry(value, context);
+    const holding = context.heldClass === true ? context.inClass?.key : undefined;
+    for (const value of listOf(container, 'classes')) classEntry(value, context, holding);
     for (const list of ['methods', 'properties', 'events'] as const) for (const value of listOf(container, list)) member(value, list, context);
     // Older lines list the loader among the variables of the module scope. The other variables are not read.
     if (context.stem === 'modules') {
