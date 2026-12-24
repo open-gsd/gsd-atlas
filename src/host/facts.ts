@@ -19,7 +19,7 @@ import { isCorruptionError, openCatalog } from '../fact-store/index.ts';
 import type { Catalog } from '../fact-store/index.ts';
 import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
-import { effectiveRange, linesIn } from '../rulebook/index.ts';
+import { effectiveRange, linesFrom } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
 import { NODE_PARSER_VERSION, buildNodeFacts, buildTypescriptFacts, typescriptInstall } from '../sdk/index.ts';
 import type { BuildReport } from '../sdk/index.ts';
@@ -108,11 +108,12 @@ function viewOf(catalog: Catalog): View {
 }
 
 /**
- * Every released line `range` reaches is in the catalog as this Atlas reads it, and there is at least one. What an earlier
- * parser read is still judged with until the build that this asks for has replaced it.
+ * Every released line `range` needs, from the lowest it reaches to the newest, is in the catalog as this Atlas reads it,
+ * and there is at least one. What an earlier parser read is still judged with until the build that this asks for has
+ * replaced it.
  */
 function covers({ newest, released, current }: View, range: string): boolean {
-  const lines = linesIn(range, newest).filter((line) => released.has(line));
+  const lines = linesFrom(range, newest).filter((line) => released.has(line));
   return lines.length > 0 && lines.every((line) => current.has(line));
 }
 
@@ -186,7 +187,7 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
       signal: abort.signal,
       linesFor: (newest) => {
         covered = [...wanted];
-        return [...new Set([...held, ...covered.flatMap((range) => linesIn(range, newest))])];
+        return [...new Set([...held, ...covered.flatMap((range) => linesFrom(range, newest))])];
       },
     });
     view = viewOf(catalog);
