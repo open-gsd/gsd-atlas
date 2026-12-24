@@ -20,6 +20,8 @@ import { lintChanges, linterFindings, requiresLinter } from './linter/findings.t
 import type { LintPort } from './linter/findings.ts';
 import { applyPrecedence, emptyRuleSet } from './precedence.ts';
 import type { Precedence, RuleSet } from './precedence.ts';
+import { PROTECTED_RULE_ID, protectedFindings } from './protected.ts';
+import type { ProtectedPlaces } from './protected.ts';
 import type { ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
 
 export const RULE_IDS = [
@@ -37,6 +39,8 @@ export interface FileChange {
   readonly path: string;
   readonly before: string | null;
   readonly after: string | null;
+  /** Where the path lands, when a link or the case of its letters makes that another one. */
+  readonly reaches?: string;
 }
 
 export interface Finding {
@@ -104,6 +108,11 @@ export interface JudgeInput {
   readonly rules?: RuleSet;
   /** Today in UTC, `YYYY-MM-DD`. */
   readonly today?: string;
+  /**
+   * Set by the host when the changes are those of an agent's event, never from what the event says: the places that
+   * `atlas/protected-files` protects. `beyond` are changes of files outside the worktree, which only that rule looks at.
+   */
+  readonly agent?: ProtectedPlaces & { readonly beyond?: readonly FileChange[] };
 }
 
 export interface JudgeDeps {
@@ -272,11 +281,20 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
     for (const { id } of ids) unchecked.set(`${id}\n${reason}`, { rule_id: id, reason });
   };
   const checked = new Set<string>();
-  const judgement = (found: Pick<Judgement, 'breaks' | 'advice'> = { breaks: [], advice: [] }): Judgement => ({
-    ...applyPrecedence(found, rules, input.today),
-    unchecked: [...unchecked.values()].sort((a, b) => order(a.rule_id, b.rule_id) || order(a.reason, b.reason)),
-    checked: [...checked].sort(order),
-  });
+  const guarded = input.agent === undefined ? undefined : protectedFindings([...input.changes, ...(input.agent.beyond ?? [])], input.agent);
+  if (guarded?.concerned === true) checked.add(PROTECTED_RULE_ID);
+  const judgement = (found: Pick<Judgement, 'breaks' | 'advice'> = { breaks: [], advice: [] }): Judgement => {
+    const left = applyPrecedence(found, rules, input.today);
+    // Added after the exceptions and lowered rules, so that none of them opens a protected file.
+    const own = guarded?.findings ?? [];
+    return {
+      ...left,
+      breaks: input.enforcing ? [...own, ...left.breaks] : left.breaks,
+      advice: input.enforcing ? left.advice : [...own, ...left.advice],
+      unchecked: [...unchecked.values()].sort((a, b) => order(a.rule_id, b.rule_id) || order(a.reason, b.reason)),
+      checked: [...checked].sort(order),
+    };
+  };
 
   // A deleted file and a file that is no code give no rule anything to be about.
   const changed = input.changes.filter((change) => change.after !== null && isCodeFile(change.path));

@@ -582,6 +582,7 @@ const REFUSALS: Readonly<Record<ApplyRefusalReason, string>> = {
   invalid_folder: "A folder or file is named from the repository's root, with forward slashes and without `..`.",
   invalid_date: 'The last day is written as YYYY-MM-DD and has not passed.',
   business_rule: 'A shared rule is not opened or changed from a repository.',
+  protected_rule: 'That rule takes no exception and is not lowered: a person changes the protected files themselves.',
   not_a_builtin_rule: 'Only a built-in rule can be lowered.',
   not_a_draft: 'That is no draft and no rule file under okf/ of this repository.',
   nothing_pending: 'Nothing in that file waits for an approval.',

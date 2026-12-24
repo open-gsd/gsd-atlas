@@ -30,6 +30,7 @@ import { parseConcept, renderConcept } from './okf/frontmatter.ts';
 import type { RuleSet } from './precedence.ts';
 import { PROFILE_CONCEPT_PATH, PROFILE_CONCEPT_TYPE } from './profile/concept.ts';
 import { HUMAN_ID } from './profile/confirm.ts';
+import { PROTECTED_RULE_ID } from './protected.ts';
 import type { ConfirmOrigin, RepositoryWriter } from './profile/confirm.ts';
 
 export type ApplyRequest =
@@ -81,6 +82,7 @@ export type ApplyRefusalReason =
   | 'invalid_folder'
   | 'invalid_date'
   | 'business_rule'
+  | 'protected_rule'
   | 'not_a_builtin_rule'
   | 'not_a_draft'
   | 'nothing_pending'
@@ -99,7 +101,7 @@ export interface ApplyRefusal {
 /** `draftLeft`: the file is written and the draft could not be removed. Approving the draft again removes it. */
 export type ApplyResult = { readonly ok: true; readonly path: string; readonly already?: true; readonly draftLeft?: true } | ApplyRefusal;
 
-const NOT_PERMITTED: ReadonlySet<ApplyRefusalReason> = new Set(['not_a_person', 'no_preview', 'stale_preview', 'business_rule']);
+const NOT_PERMITTED: ReadonlySet<ApplyRefusalReason> = new Set(['not_a_person', 'no_preview', 'stale_preview', 'business_rule', 'protected_rule']);
 const refuse = (reason: ApplyRefusalReason): ApplyRefusal => ({ ok: false, code: NOT_PERMITTED.has(reason) ? 'not_permitted' : 'bad_request', reason });
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -288,6 +290,8 @@ function plan(preview: Omit<ApplyPreview, 'ok' | 'sha256'>, over: readonly (stri
 /** Why `rule` takes no exception. */
 function notAllowable(rule: unknown, set: RuleSet): ApplyRefusalReason | undefined {
   if (typeof rule !== 'string') return 'unknown_rule';
+  // An exception to it would let an agent make the change that only a person makes (D-34, D-35).
+  if (rule === PROTECTED_RULE_ID) return 'protected_rule';
   // Nothing in a repository opens a shared rule (D-18).
   if (rule.startsWith('shared/')) return 'business_rule';
   return (RULE_IDS as readonly string[]).includes(rule) || set.rules.some((each) => shownId(each) === rule) ? undefined : 'unknown_rule';
@@ -297,6 +301,7 @@ function notAllowable(rule: unknown, set: RuleSet): ApplyRefusalReason | undefin
 function notLowerable(rule: unknown): ApplyRefusalReason | undefined {
   if (typeof rule !== 'string') return 'unknown_rule';
   if (rule.startsWith('shared/') || rule.startsWith('repo/')) return 'not_a_builtin_rule';
+  if (rule === PROTECTED_RULE_ID) return 'protected_rule';
   return (RULE_IDS as readonly string[]).includes(rule) ? undefined : 'unknown_rule';
 }
 
