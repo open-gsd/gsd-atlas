@@ -25,13 +25,13 @@ const IMPORTS = `
   source: (string) @import.source) @import.statement
 
 (import_statement
-  (import_clause (named_imports (import_specifier name: (_) @import.name alias: (_)? @import.alias) @import.specifier))
+  (import_clause (named_imports (import_specifier name: _ @import.name alias: (_)? @import.alias) @import.specifier))
   source: (string) @import.source) @import.statement
 
 (export_statement source: (string) @export.source) @export.statement
 
 (export_statement
-  (export_clause (export_specifier name: (_) @export.name) @export.specifier)
+  (export_clause (export_specifier name: _ @export.name) @export.specifier)
   source: (string) @export.source) @export.statement
 `;
 
@@ -65,7 +65,7 @@ const REFS = `
 
 [(property_identifier) (private_property_identifier)] @property.name
 
-("[" . (string) @index.string . "]" @index.close)
+("[" . [(string) (template_string)] @index.string . "]" @index.close)
 
 (call_expression
   function: (identifier) @require.name
@@ -82,9 +82,11 @@ const REFS = `
 
 (variable_declarator name: (_) @declarator.name value: (_) @declarator.value)
 
+(assignment_expression left: (object_pattern) @declarator.name right: (_) @declarator.value)
+
 (object_pattern (shorthand_property_identifier_pattern) @entry.name) @entry.pattern
 
-(object_pattern (object_assignment_pattern left: (shorthand_property_identifier_pattern) @entry.name)) @entry.pattern
+(object_pattern (object_assignment_pattern left: (shorthand_property_identifier_pattern) @entry.name) @entry.defaulted) @entry.pattern
 
 (object_pattern (pair_pattern key: (_) @entry.key value: (_) @entry.value)) @entry.pattern
 
@@ -93,6 +95,18 @@ const REFS = `
 [(identifier) (shorthand_property_identifier)] @name.node
 
 (assignment_expression left: (_) @written.node)
+
+(array_pattern [(member_expression) (subscript_expression)] @target.node)
+
+(rest_pattern [(member_expression) (subscript_expression)] @target.node)
+
+(pair_pattern value: [(member_expression) (subscript_expression)] @target.node)
+
+(assignment_pattern left: [(member_expression) (subscript_expression)] @target.node)
+
+(for_in_statement left: [(member_expression) (subscript_expression)] @target.node)
+
+(augmented_assignment_expression left: (_) @tested.node operator: ["&&=" "||=" "??="])
 
 [(import_statement) (export_clause) (namespace_export)] @ignored.names
 

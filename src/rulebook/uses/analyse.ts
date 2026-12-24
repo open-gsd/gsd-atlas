@@ -79,6 +79,8 @@ export interface ApiUse {
   readonly loaded?: string;
   /** What the member was taken of, the nearest first, when that is more than the module or the global itself. */
   readonly within?: readonly Holding[];
+  /** A use of a global that the file also gives a value by its name, which may be another thing than the environment's. */
+  readonly assigned?: true;
 }
 
 /** What a member of a use was taken of: a shorter chain of its members. */
@@ -90,8 +92,8 @@ export interface Holding {
   readonly read: string;
 }
 
-/** No API has more members above one of its own. */
-const MAX_HOLDINGS = 6;
+/** An API stands this far below its module or global at most, so what stands above a member is looked for no further. */
+const MAX_HOLDINGS = 8;
 
 /** Why a text could not be read. Each is a reason the judge may give for an unchecked rule. */
 export type UnanalysedReason = 'language_not_supported' | 'parse_failed' | 'file_too_large';
@@ -120,7 +122,10 @@ export interface UseAnalyser {
 }
 
 /** The text of a string literal without its quotes. A longer literal than a capture keeps is empty. */
-const unquote = (text: string): string => (/^(['"]).*\1$/s.test(text) ? text.slice(1, -1) : text);
+const unquote = (text: string): string => (/^(['"`]).*\1$/s.test(text) ? text.slice(1, -1) : text);
+
+/** A meta property may be written with space and comments around its dot. */
+const BETWEEN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|\s+/g;
 
 const at = (capture: Capture): string => nodeOf(capture.span);
 
@@ -176,6 +181,10 @@ interface Syntax {
   readonly patterns: ReadonlyMap<string, readonly Entry[]>;
   /** The nodes that are given a value by `=`, and the names of small-letter tags: none of them is read as a global. */
   readonly unread: ReadonlySet<string>;
+  /** The nodes that are given a value and not read for it, without their wrappers. */
+  readonly written: ReadonlySet<string>;
+  /** The nodes that `??=`, `||=` or `&&=` read to test them. */
+  readonly tested: ReadonlySet<string>;
   /** The node inside the wrappers that leave its value what it was. */
   unwrap(node: string): string;
   /** Whether a node stands where no name is a use: in a type, an import, an export list or a closing tag. */
@@ -223,9 +232,11 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const declarators: { name: Capture; value: Capture }[] = [];
   /** Where each `?.` of a member starts. */
   const optionals: number[] = [];
-  const entries: { readonly pattern: string; readonly name: string; readonly value: Capture }[] = [];
+  const entries: { readonly pattern: string; readonly name: string; readonly value: Capture; readonly defaulted: boolean }[] = [];
   const regions: Interval[] = [];
   const unread = new Set<string>();
+  const targets: string[] = [];
+  const assigning: string[] = [];
   const errors: Interval[] = [];
 
   const unwrap =(node: string): string => {
@@ -247,7 +258,8 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     }
     const index = match.get('index.string');
     if (index !== undefined) {
-      ending.set(endOf(match.get('index.close') as Capture), unquote(index.text));
+      // A template literal is a literal name only where nothing is put into it.
+      if (!index.text.includes('${')) ending.set(endOf(match.get('index.close') as Capture), unquote(index.text));
       continue;
     }
     const optional = match.get('member.optional');
@@ -263,7 +275,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     const meta = match.get('meta.node');
     if (meta !== undefined) {
       // `new.target` is a meta property too, and is no API.
-      if (meta.text === IMPORT_META) metas.add(at(meta));
+      if (meta.text.replace(BETWEEN, '') === IMPORT_META) metas.add(at(meta));
       continue;
     }
     const constructed = match.get('made.class');
@@ -306,7 +318,8 @@ function syntaxOf(matches: readonly Match[]): Syntax {
       const key = shorthand ?? (match.get('entry.key') as Capture);
       // `[name]:` is computed, so it proves no property.
       if (key.text !== '' && !key.text.startsWith('[')) {
-        entries.push({ pattern: at(pattern), name: unquote(key.text), value: shorthand ?? (match.get('entry.value') as Capture) });
+        const value = shorthand ?? (match.get('entry.value') as Capture);
+        entries.push({ pattern: at(pattern), name: unquote(key.text), value, defaulted: match.has('entry.defaulted') });
       }
       continue;
     }
@@ -323,6 +336,18 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     const written = match.get('written.node');
     if (written !== undefined) {
       unread.add(at(written));
+      targets.push(at(written));
+      continue;
+    }
+    // A member that a pattern or a loop assigns to.
+    const target = match.get('target.node');
+    if (target !== undefined) {
+      targets.push(at(target));
+      continue;
+    }
+    const assigns = match.get('tested.node');
+    if (assigns !== undefined) {
+      assigning.push(at(assigns));
       continue;
     }
     const tag = match.get('tag.name');
@@ -377,19 +402,22 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const deferred = [...dynamics].filter(([call, { specifier }]) => specifier !== '' && !taken.has(call)).map(([, load]) => load);
 
   const patterns = new Map<string, Entry[]>();
-  for (const { pattern, name, value } of entries) {
+  for (const { pattern, name, value, defaulted } of entries) {
     const bound = defaults.get(at(value)) ?? value;
     const local = /^[{[]/.test(bound.text) || bound.text === '' ? null : bound;
     const list = patterns.get(pattern) ?? [];
     patterns.set(pattern, list);
-    list.push({ name, value: at(bound), local, span: value.span, defaulted: defaults.has(at(value)) });
+    list.push({ name, value: at(bound), local, span: value.span, defaulted: defaulted || defaults.has(at(value)) });
   }
 
   declarators.sort((a, b) => a.name.span.startLine - b.name.span.startLine || a.name.span.startColumn - b.name.span.startColumn);
   const region = innermost(regions);
   const ignored = (span: Span): boolean => region(position(span.startLine, span.startColumn)) !== undefined;
 
-  return { loads, deferred, members, metas, made, names, declarators, patterns, unread, unwrap, ignored, broken: touching(errors) };
+  const written = new Set(targets.map(unwrap));
+  const tested = new Set(assigning.map(unwrap));
+
+  return { loads, deferred, members, metas, made, names, declarators, patterns, unread, written, tested, unwrap, ignored, broken: touching(errors) };
 }
 
 /** What an expression reads: the members it takes, and of what. `through` holds the node of each member. */
@@ -439,6 +467,8 @@ interface Above {
 
 type Found = Omit<ApiUse, 'in_error' | 'static_import' | 'guard' | 'within'> & {
   readonly static_import?: boolean;
+  /** The code says in some way that the member may be missing. */
+  readonly unsure?: boolean;
   readonly above?: readonly Above[];
 };
 
@@ -516,13 +546,18 @@ interface Source {
   readonly name: string | null;
   /** The root is the global object itself. */
   readonly globalObject: boolean;
+  /** The root is a name that was bound to a member of a module, not to the module. */
+  readonly member?: boolean;
   /** What taking `members` of it uses. */
   keys(members: readonly string[]): readonly Named[];
 }
 
 /** The members of a global, by name: the global itself is a use already, where its name stands. */
-function membersOfGlobal(name: string, members: readonly string[]): Named[] {
-  return members.length === 0 ? [] : [{ key: `global#${name}.${members.join('.')}`, form: 'member' }];
+function membersOfGlobal(name: string, members: readonly string[], spend: Spend): Named[] {
+  if (members.length === 0) return [];
+  // Taken before the key is built: a long chain is copied into every key of it.
+  spend(members.reduce((length, each) => length + each.length + 1, name.length));
+  return [{ key: `global#${name}.${members.join('.')}`, form: 'member' }];
 }
 
 function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment: Environment): Source | undefined {
@@ -550,7 +585,7 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
   // Nothing can shadow it, so no binding is looked up.
   if (syntax.metas.has(root)) {
     if (isGlobal?.(IMPORT_META) !== true) return undefined;
-    return { load: null, name: IMPORT_META, globalObject: false, keys: (members) => membersOfGlobal(IMPORT_META, members) };
+    return { load: null, name: IMPORT_META, globalObject: false, keys: (members) => membersOfGlobal(IMPORT_META, members, spend) };
   }
 
   const written = syntax.names.get(root);
@@ -559,7 +594,10 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
   const named = { load: null, name, globalObject: false };
   const target = bindings.resolve(name, written.span);
   if (target === null) return undefined;
-  if (target !== undefined) return { ...named, keys: through(target.specifier, module(target.specifier, target.members, 'member')) };
+  if (target !== undefined) {
+    const member = target.members.some((each) => each !== 'default');
+    return { ...named, member, keys: through(target.specifier, module(target.specifier, target.members, 'member')) };
+  }
 
   const ofProcess = (members: readonly string[]): readonly Named[] =>
     members.length > 0 && isNodeModule('node:process') ? module('node:process', [], 'global')(members) : [];
@@ -571,11 +609,11 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
       keys([first, ...rest]) {
         if (first === 'process') return ofProcess(rest);
         if (first === undefined || isGlobal?.(first) !== true) return [];
-        return [{ key: `global#${first}`, form: 'global' }, ...membersOfGlobal(first, rest)];
+        return [{ key: `global#${first}`, form: 'global' }, ...membersOfGlobal(first, rest, spend)];
       },
     };
   }
-  return isGlobal?.(name) === true ? { ...named, keys: (members) => membersOfGlobal(name, members) } : undefined;
+  return isGlobal?.(name) === true ? { ...named, keys: (members) => membersOfGlobal(name, members, spend) } : undefined;
 }
 
 /** The globals that stand by their own name. */
@@ -589,26 +627,44 @@ function globalUses(syntax: Syntax, bindings: Bindings, isGlobal: NonNullable<An
   return uses;
 }
 
+/** The key of `names` in `source` where that is a member: not a module, nor a global by itself. */
+function holdingOf(source: Source, names: readonly string[]): string | undefined {
+  const found = source.keys(names).at(-1);
+  if (found === undefined || found.key === moduleOfKey(found.key)) return undefined;
+  return found.form === 'global' && found.key.startsWith('global#') ? undefined : found.key;
+}
+
+/**
+ * How many of `names` stand above the first `?.` that says a member may be missing: one that is taken after a member.
+ * Directly after a module, `import.meta` or a global it says nothing of what is taken. Infinity where there is none.
+ */
+function missingFrom(source: Source, names: readonly string[], optional: (length: number) => boolean): number {
+  for (let length = 0; length < names.length && length <= MAX_HOLDINGS; length += 1) {
+    if (!optional(length)) continue;
+    if (length === 0 ? source.member === true : holdingOf(source, names.slice(0, length)) !== undefined) return length;
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
 /**
  * What stands above the last of `names` in `source`, the nearest first. The global itself is a use already, and a module
  * is one where it is loaded. `step` says where the chain of so many names stands.
  */
 function aboveOf(source: Source, names: readonly string[], read: string, step: (length: number) => Pick<Above, 'span' | 'unsure'>): Above[] {
   const above: Above[] = [];
-  for (let length = names.length - 1; length > 0 && length >= names.length - MAX_HOLDINGS; length -= 1) {
-    const found = source.keys(names.slice(0, length)).at(-1);
-    if (found === undefined || found.key === moduleOfKey(found.key)) continue;
-    if (found.form === 'global' && found.key.startsWith('global#')) continue;
-    above.push({ key: found.key, read, ...step(length) });
+  for (let length = Math.min(names.length - 1, MAX_HOLDINGS); length > 0; length -= 1) {
+    const key = holdingOf(source, names.slice(0, length));
+    if (key !== undefined) above.push({ key, read, ...step(length) });
   }
   return above;
 }
 
 /** The uses of one expression: what stands above is of the last of them, the member itself. */
-function usedBy(keys: readonly Named[], use: Pick<Found, 'span' | 'expression'>, above: () => readonly Above[]): Found[] {
+function usedBy(keys: readonly Named[], use: Pick<Found, 'span' | 'expression' | 'unsure'>, above: () => readonly Above[]): Found[] {
   return keys.map((each, index) => {
-    const held = index === keys.length - 1 ? above() : [];
-    return { ...each, ...use, ...(held.length === 0 ? {} : { above: held }) };
+    const last = index === keys.length - 1;
+    const held = last ? above() : [];
+    return { ...each, ...use, unsure: last && use.unsure === true, ...(held.length === 0 ? {} : { above: held }) };
   });
 }
 
@@ -643,12 +699,16 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
     }
     const taken = takenBy(syntax, pattern, members, environment.spend);
     for (const { path: names, entry, defaulted } of taken) {
+      const from = missingFrom(source, names, (length) => syntax.members.get(through[length] ?? '')?.optional === true);
+      // The step of the pattern that gives the name of so many: a default there says that it may be missing.
+      const byDefault = defaulted.indexOf(true);
+      const missing = Math.min(from, byDefault === -1 ? Number.POSITIVE_INFINITY : members.length + byDefault);
       // A chain of the expression stands at its member, and a longer one at the value that the pattern takes apart.
       const step = (length: number): Pick<Above, 'span' | 'unsure'> => ({
         span: syntax.members.get(through[length - 1] ?? '')?.span ?? value.span,
-        unsure: syntax.members.get(through[length] ?? '')?.optional === true || defaulted[length - 1 - members.length] === true,
+        unsure: from <= length || defaulted.slice(0, Math.max(0, length - members.length)).includes(true),
       });
-      const use = { span: entry.span, expression: entry.local?.text ?? null };
+      const use = { span: entry.span, expression: entry.local?.text ?? null, unsure: missing < names.length };
       uses.push(...usedBy(source.keys(names), use, () => aboveOf(source, names, syntax.unwrap(at(value)), step)));
       if (load !== null && entry.local !== null) bindings.bind(entry.local.span, { specifier: load.specifier, members: names });
     }
@@ -670,11 +730,14 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
     // `globalThis.name = …` gives the global a value, which is no use of it.
     if (apart.has(node) || (source.globalObject && members.length === 1 && syntax.unread.has(node))) continue;
     const expression = source.name === null ? null : [source.name, ...members].join('.');
+    const from = missingFrom(source, members, (length) => syntax.members.get(through[length] as string)?.optional === true);
     const step = (length: number): Pick<Above, 'span' | 'unsure'> => ({
       span: (syntax.members.get(through[length - 1] as string) as Member).span,
-      unsure: syntax.members.get(through[length] as string)?.optional === true,
+      unsure: from <= length,
     });
-    uses.push(...usedBy(source.keys(members), { span: member.span, expression }, () => aboveOf(source, members, node, step)));
+    // A member that is only written, or read to test it, may be missing: the code gives it its value.
+    const use = { span: member.span, expression, unsure: from < members.length || syntax.written.has(node) || syntax.tested.has(node) };
+    uses.push(...usedBy(source.keys(members), use, () => aboveOf(source, members, node, step)));
   }
 
   for (const [node, load] of syntax.loads) {
@@ -736,9 +799,9 @@ function expressionsOf(syntax: Syntax, bindings: Bindings, environment: Environm
 const byPlace = (a: ApiUse, b: ApiUse): number => a.span.startLine - b.span.startLine || a.span.startColumn - b.span.startColumn;
 
 /** The use with its guard, and with the guard of each thing above it. */
-function guarded({ above, ...use }: Found, syntax: Syntax, conditions: Conditions | undefined): ApiUse {
+function guarded({ above, unsure, ...use }: Found, syntax: Syntax, conditions: Conditions | undefined): ApiUse {
   const full = { static_import: false, ...use, in_error: syntax.broken(use.span) };
-  const guard = conditions === undefined ? null : guardOf(full, conditions);
+  const guard = (conditions === undefined ? null : guardOf(full, conditions)) ?? (unsure === true ? ({ kind: 'unread' } as const) : null);
   if (above === undefined) return { ...full, guard };
   // A test of the member proves that what holds it is there, but is no published form of a test of that.
   const tested = conditions?.present(use.key, position(use.span.startLine, use.span.startColumn)) === true;
@@ -759,6 +822,13 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput): ApiUse[] {
   const matches = matchesOf(captures);
   const bindings = bindingsOf(captures, environment.spend);
   const syntax = syntaxOf(matches);
+  // `globalThis.name = …` gives the global a value too.
+  for (const node of [...syntax.written, ...syntax.tested]) {
+    const member = syntax.members.get(node);
+    const object = member === undefined ? undefined : syntax.names.get(syntax.unwrap(member.object));
+    if (member === undefined || object === undefined || !/^(globalThis|global)$/.test(object.text)) continue;
+    if (bindings.resolve(object.text, object.span) === undefined) bindings.own(member.name);
+  }
   const found = statementUses(matches, bindings, environment.isNodeModule);
   // Before the members: a global stands before the member that is taken of it.
   if (environment.isGlobal !== undefined) found.push(...globalUses(syntax, bindings, environment.isGlobal));
@@ -767,7 +837,13 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput): ApiUse[] {
   found.push(...constructUses(syntax, bindings, environment));
   // Read last, when every load has given its names their meaning. A static import needs no test read for it.
   const conditions = found.every((use) => use.static_import === true) ? undefined : conditionsOf(matches, expressionsOf(syntax, bindings, environment));
-  return found.map((use): ApiUse => guarded(use, syntax, conditions)).sort(byPlace);
+  return found
+    .map((each): ApiUse => {
+      const use = guarded(each, syntax, conditions);
+      const global = /^global#([^.#]*)/.exec(use.key)?.[1];
+      return global !== undefined && bindings.owns(global) ? { ...use, assigned: true } : use;
+    })
+    .sort(byPlace);
 }
 
 export function createUseAnalyser(options: { readonly engine: GrammarEngine; readonly moduleDirs: readonly string[] }): UseAnalyser {

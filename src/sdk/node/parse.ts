@@ -110,6 +110,14 @@ const DIRECT = /^node:[^#]+#[^#.]+$/;
  * grow with its depth for every entry below.
  */
 const MAX_KEY_LENGTH = 256;
+/**
+ * The bounds on the versions of one list and on the names of one heading of the deprecations page. Each name of a heading
+ * is given each version of its entry, and each row is copied to the module's other names, so without them a crafted
+ * document of a few megabytes fills a gigabyte of catalog. Real lists have four versions and real headings six names.
+ */
+const MAX_VERSIONS = 32;
+const MAX_VERSION_LENGTH = 32;
+const MAX_HEADING_NAMES = 16;
 /** Real documents nest about five levels. */
 const MAX_DEPTH = 32;
 
@@ -151,12 +159,12 @@ function isLifted(page: Entry): boolean {
 }
 
 const byVersion = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
-const highestFirst = (versions: readonly string[]): readonly string[] => [...new Set(versions)].sort((a, b) => byVersion(b, a));
+const highestFirst = (versions: readonly string[]): readonly string[] => [...new Set(versions)].sort((a, b) => byVersion(b, a)).slice(0, MAX_VERSIONS);
 
 /** One version or a list of them. */
 function versionsIn(value: unknown): readonly string[] {
-  const listed = Array.isArray(value) ? value : [value];
-  return highestFirst(listed.flatMap((item) => (typeof item === 'string' ? (VERSION.exec(item)?.[1] ?? []) : [])));
+  const listed = Array.isArray(value) ? value.slice(0, MAX_VERSIONS) : [value];
+  return highestFirst(listed.flatMap((item) => (typeof item === 'string' && item.length <= MAX_VERSION_LENGTH ? (VERSION.exec(item)?.[1] ?? []) : [])));
 }
 
 const metaOf = (entry: Entry): Entry => entryOf(own(entry, 'meta')) ?? {};
@@ -233,7 +241,7 @@ function deprecationOf(entry: Entry): Deprecation | undefined {
   if (spans === undefined) return undefined;
   const found = [...spans.matchAll(/`([^`]+)`/g)].map((span) => PLAIN_SPAN.exec(span[1] as string));
   const names = found.flatMap((span) => span?.[2] ?? span?.[3] ?? []);
-  if (names.length < found.length) return undefined;
+  if (names.length < found.length || names.length > MAX_HEADING_NAMES) return undefined;
 
   const text = (textOf(entry, 'desc') ?? '').slice(0, MAX_TEXT_LENGTH);
   const line = TYPE_LINE.exec(text);

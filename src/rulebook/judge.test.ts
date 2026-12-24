@@ -685,3 +685,29 @@ test('an import() that is not awaited says nothing of the built-in rules', async
   const apis = { 'node:widgets': api({ stability: '1' }), 'node:widgets#then': api({ stability: '1' }) };
   assert.deepEqual(await told(apis, "import('node:widgets').then((m) => m);\nexport const load = () => import('node:widgets');\n"), NOTHING);
 });
+
+test('no agent is sent to an API that is gone, also where the project names no range', async () => {
+  const code = `${NS}widgets.spin();\n`;
+  const gone = api({ removed: ['22.0.0'], gone: true });
+  const apis = { [SPIN]: api({ stability: '0', replacement: 'node:widgets#turn' }), 'node:widgets#turn': gone };
+  assert.deepEqual(await told(apis, code, { engines: null }), { breaks: [], advice: [`deprecated-api ${SPIN} Use an API that Node does not mark as deprecated.`] });
+});
+
+test("an assigned global of Node's own is the file's for the built-in rules, and a person's ban still sees it", async () => {
+  const apis = { 'global#Buffer.slow': api({ stability: '1' }), 'global#frobFetch': api({ stability: '1' }) };
+  const facts = factsOf(apis, { globals: ['Buffer', 'frobFetch'] });
+  const ban = (symbol: string) => {
+    const read = readRuleConcept('ban', `---\ntype: Governed Rule\ntitle: Banned\nx-atlas-check: {kind: banned_symbol, symbol: '${symbol}'}\n---\n`);
+    assert.ok(read.ok, JSON.stringify(read));
+    return { ...emptyRuleSet(), rules: [{ id: 'ban', scope: 'repository' as const, concept: read.value, enforced: false }] };
+  };
+  const found = async (code: string, symbol: string): Promise<string[]> => {
+    const rules = ban(symbol);
+    const { breaks, advice } = await judge({ lane: 'fast', enforcing: true, changes: [added(code)], platform: 'node', engines: RANGE, rules }, { facts, analyser });
+    return [...breaks, ...advice].map(({ rule, key }) => `${rule.id.replace('atlas/', '')} ${key}`).sort();
+  };
+  // Node's own name: the built-in rules say nothing of it.
+  assert.deepEqual(await found('Buffer = mine;\nBuffer.slow();\n', 'global#Buffer'), ['repo/ban global#Buffer', 'repo/ban global#Buffer.slow']);
+  // Any other global is judged as before, whatever the file gives it.
+  assert.deepEqual(await found('globalThis.frobFetch = mine;\nfrobFetch();\n', 'global#frobFetch'), ['experimental-api global#frobFetch', 'repo/ban global#frobFetch']);
+});

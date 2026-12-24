@@ -909,6 +909,7 @@ test('a module that is its own export has its members under that export', () => 
         classMethods: [method('Static method: `EventEmitter.polish()`', added('v22.0.0'))],
         methods: [method('`emitter.turn()`')],
       }),
+      klass('Class: `events.Gear`', { methods: [method('`gear.mesh()`')] }),
     ],
   });
   const rows = rowsOf({
@@ -926,7 +927,7 @@ test('a module that is its own export has its members under that export', () => 
   // The export itself, what the document has under it and an instance member are not copied.
   assert.deepEqual(
     [...rows.keys()].filter((key) => key.startsWith('node:events#EventEmitter')),
-    ['node:events#EventEmitter', 'node:events#EventEmitter#turn', under, 'node:events#EventEmitter.polish'],
+    ['node:events#EventEmitter', 'node:events#EventEmitter#turn', 'node:events#EventEmitter.Gear', under, 'node:events#EventEmitter.polish'],
   );
   assert.deepEqual(rowAt(rows, 'node:events#EventEmitter.polish').added, ['22.0.0']);
   for (const [copy, original] of [
@@ -1025,4 +1026,68 @@ test("a module that only a section makes has the section's level, and an experim
   assert.deepEqual(rowAt(rowsOf({ modules: [page('widgets', { stability: 1, methods })] }), 'node:widgets').added, ['23.1.0']);
   // A stable module may be older than the members that say a version.
   assert.deepEqual(rowAt(rowsOf({ modules: [page('widgets', { stability: 2, methods })] }), 'node:widgets').added, []);
+});
+
+/** A page of deprecations and a module that has one method. Every name is invented. */
+const listedRows = (entries: readonly Entry[]): ReadonlyMap<string, SdkSymbolRow> =>
+  rowsOf({ modules: [page('widgets', { stability: 2, methods: [method('`widgets.spin()`')] })], miscs: [deprecationsPage(entries)] });
+
+test('the versions of an entry and the names of a heading are bounded, since each name is given each version', () => {
+  const ending = (versions: unknown): Entry => gone('`widgets.a()`', 'End-of-Life', 'It is gone.', [[versions as string, 'End-of-Life.']]);
+  const many = Array.from({ length: 5_000 }, (_, at) => `v24.0.${String(at)}`);
+  const removed = rowAt(listedRows([ending(many)]), 'node:widgets#a').removed;
+  assert.equal(removed.length, 32);
+  assert.equal(removed[0], '24.0.31');
+  // Entries that name one API together keep the highest of theirs.
+  const together = [ending(many.slice(0, 32)), ending(many.slice(32, 64))];
+  const overloads = together.map((entry) => method('`widgets.turn()`', { meta: { removed: (entry.meta as { changes: { version: unknown }[] }).changes[0]?.version } }));
+  const joined = rowAt(rowsOf({ modules: [page('widgets', { methods: overloads })] }), 'node:widgets#turn').removed;
+  assert.deepEqual([joined.length, joined[0]], [32, '24.0.63']);
+  // A version longer than any real one is none.
+  assert.equal(listedRows([ending(`v24.0.${'1'.repeat(40)}`)]).get('node:widgets#a'), undefined);
+  assert.equal(rowAt(rowsOf({ modules: [page('widgets', { methods: [method('`widgets.spin()`', added(...many))] })] }), 'node:widgets#spin').added.length, 32);
+
+  const names = (count: number): string => Array.from({ length: count }, (_, at) => `\`w.n${String(at)}\``).join(', ');
+  const named = (count: number): number =>
+    [...rowsOf({ modules: [page('w')], miscs: [deprecationsPage([gone(names(count), 'Runtime')])] }).keys()].filter((key) => /#n\d+$/.test(key)).length;
+  assert.equal(named(16), 16);
+  assert.equal(named(17), 0);
+});
+
+test('a heading and a text of the list of deprecations are read up to their bounds', () => {
+  const long = (letter: string): string => `\`widgets.${letter.repeat(100)}()\``;
+  const headed = listedRows([gone(`${long('a')} and ${long('b')}`, 'Runtime')]);
+  assert.deepEqual([...headed.keys()], ['node:widgets', 'node:widgets#spin']);
+
+  const said = 'Use <code>widgets.spin()</code> instead.';
+  const told = (text: string): string | null => rowAt(listedRows([gone('`widgets.a()`', 'Runtime', text)]), 'node:widgets#a').replacement;
+  assert.equal(told(said), 'node:widgets#spin');
+  assert.equal(told(`${'It is old. '.repeat(400)}${said}`), null);
+});
+
+test('the order of the entries of the list changes no row, and a removal is told before a deprecation', () => {
+  const marked = gone('`widgets.a()`', 'Runtime', 'It is old.');
+  const ended = gone('`widgets.a()`', 'End-of-Life', 'It is gone.', [['v22.0.0', 'End-of-Life.']]);
+  for (const entries of [
+    [marked, ended],
+    [ended, marked],
+  ]) {
+    const row = rowAt(listedRows(entries), 'node:widgets#a');
+    assert.deepEqual([row.kind, row.removed], ['removed', ['22.0.0']]);
+  }
+});
+
+test('making an instance of a class that two modules write by one name gives no row', () => {
+  const one = (name: string): Entry => page(name, { classes: [klass('Class: `Gear`')] });
+  const rows = rowsOf({ modules: [one('widgets'), one('gadgets')], miscs: [deprecationsPage([gone('`new Gear()`', 'Runtime')])] });
+  assert.ok(rows.has('node:widgets#Gear') && rows.has('node:gadgets#Gear'));
+  assert.deepEqual(
+    [...rows.keys()].filter((key) => key.endsWith('.new')),
+    [],
+  );
+});
+
+test('a character reference in the text of a deprecation is read as its character', () => {
+  const note = 'Pass &lt; 2 &amp;&amp; &gt; 0 as &quot;a&quot; or &#39;b&#39;.';
+  assert.equal(rowAt(listedRows([gone('`widgets.a()`', 'Runtime', note)]), 'node:widgets#a').note, `Pass < 2 && > 0 as "a" or 'b'.`);
 });

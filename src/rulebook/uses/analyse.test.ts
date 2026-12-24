@@ -292,7 +292,7 @@ test('a computed member proves nothing', async () => {
   await check(
     [
       [`${NS}ns[name]();`, [IMPORTED]],
-      [`${NS}ns[\`spin\`]();`, [IMPORTED]],
+      [`${NS}ns[\`sp\${name}\`]();`, [IMPORTED]],
       [`${NS}const other = ns;\nother.spin();`, [IMPORTED]],
       [`${NS}const { ...rest } = ns;\nrest.spin();`, [IMPORTED]],
       [`${NS}const mine = { ...ns };\nmine.spin();`, [IMPORTED]],
@@ -491,8 +491,8 @@ test('a use says what its member was taken of', async () => {
     // A global is a use already, and so is the module that is loaded.
     [`${NS}ns.spin();\nfrobGlobal();\nfrobGlobal.make();\nglobalThis.frobGlobal.make();\nimport.meta.spin;`, []],
     [`${NS}ns.default.spin();`, []],
-    // No API has more than six members above one of its own.
-    [`${NS}ns.a.b.c.d.e.f.g.h;`, [[a('a.b.c.d.e.f.g.h'), ['a.b.c.d.e.f.g', 'a.b.c.d.e.f', 'a.b.c.d.e', 'a.b.c.d', 'a.b.c', 'a.b'].map(a)]]],
+    // What is above is looked for among the first eight members.
+    [`${NS}ns.a.b.c.d.e.f.g.h.i.j;`, [[a('a.b.c.d.e.f.g.h.i.j'), ['a.b.c.d.e.f.g.h', 'a.b.c.d.e.f.g', 'a.b.c.d.e.f', 'a.b.c.d.e', 'a.b.c.d', 'a.b.c', 'a.b', 'a'].map(a)]]],
   ];
   /** The guard of what stands furthest above the last use: `ns.a`. */
   const guards: readonly (readonly [code: string, kind: string | null])[] = [
@@ -638,4 +638,137 @@ test('a name declared in many functions of an ordinary file stays within the bou
   const functions = Array.from({ length: 800 }, (_, at) => `function f${String(at)}(x) { const value = x.load${String(at)}(); if (value) { value.run(); } }`);
   const uses = await usesOf(`${NS}${functions.join('\n')}\nns.turn();`, 'src/x.js');
   assert.equal(uses.length, 2);
+});
+
+test('the work on a long chain of a global is bounded too', async () => {
+  const names = Array.from({ length: 2_000 }, (_, at) => `k${at.toString(36)}`).join(',');
+  const chain = `.${'a'.repeat(250)}`.repeat(200);
+  for (const base of ['frobGlobal', 'import.meta']) {
+    assert.deepEqual(await read(`const {${names}} = ${base}${chain};`), { unchecked: 'parse_failed' }, base);
+  }
+});
+
+test('every way to write one member or one default export is one use', async () => {
+  const used = [IMPORTED, member('spin')];
+  await check(
+    [
+      [`${NS}ns[\`spin\`]();`, used],
+      ["import { default as ns } from 'node:widgets';\nns.spin();", used],
+      ["const { default: ns } = await import('node:widgets');\nns.spin();", [['node:widgets', 'dynamic_import'], member('spin')]],
+      ["export { default as ns } from 'node:widgets';", [['node:widgets', 'reexport']]],
+      [`${NS}({ spin: mine } = ns);`, used],
+      [`${NS}({ spin } = ns);`, used],
+    ],
+    EVERY,
+  );
+  await check(
+    [
+      ['import . meta . spin;', [['global#import.meta.spin', 'member']]],
+      ['const { spin } = import . meta;', [['global#import.meta.spin', 'member']]],
+      [`${NS}ns[\`\${name}\`]();`, [IMPORTED]],
+    ],
+    EVERY,
+  );
+});
+
+/** The key and the guard's kind of every use after the import of the module, which is used by nothing else. */
+async function guardedUses(code: string, file: string): Promise<unknown> {
+  return (await usesOf(code, file)).filter((use) => use.form !== 'module_import').map((use) => [use.key, use.guard?.kind ?? null]);
+}
+
+async function guardTable(table: readonly (readonly [code: string, expected: unknown])[], extensions: readonly string[] = EVERY): Promise<void> {
+  for (const extension of extensions) {
+    for (const [code, expected] of table) assert.deepEqual(await guardedUses(code, `src/x${extension}`), expected, `${extension}: ${code}`);
+  }
+}
+
+const spinKey = (name: string): string => `node:widgets#${name}`;
+
+test('a member that the code says may be missing has a guard of its own that is not read', async () => {
+  await guardTable([
+    // A default in the pattern takes the member's place, or that of what holds it.
+    [`${NS}const { spin = other() } = ns;`, [[spinKey('spin'), 'unread']]],
+    [`const { spin: turn = null } = require('widgets');`, [[spinKey('spin'), 'unread']]],
+    ['const { spin = x() } = import.meta;', [['global#import.meta.spin', 'unread']]],
+    [`${NS}const { Gear: { spin } = {} } = ns;`, [[spinKey('Gear.spin'), 'unread']]],
+    // A `?.` after a member that stands above the use.
+    [`${NS}ns.Gear?.spin(1);`, [[spinKey('Gear.spin'), 'unread']]],
+    [`${NS}ns.Gear?.a.spin;`, [[spinKey('Gear.a.spin'), 'unread']]],
+    [`${NS}ns.Gear?.['spin'];`, [[spinKey('Gear.spin'), 'unread']]],
+    [`const gear = require('widgets').Gear;\ngear?.spin();`, [[spinKey('Gear'), null], [spinKey('Gear.spin'), 'unread']]],
+    ['process.frob?.spin();', [['node:process#frob.spin', 'unread']]],
+    ['import.meta.frob?.spin;', [['global#import.meta.frob.spin', 'unread']]],
+    // Directly after a module, `import.meta` or a global it says nothing of the member.
+    [`${NS}ns?.spin();`, [[spinKey('spin'), null]]],
+    [`${NS}ns.default?.spin();`, [[spinKey('spin'), null]]],
+    [`require('widgets')?.spin();`, [[spinKey('spin'), null]]],
+    ['process?.frob();', [['node:process#frob', null]]],
+    ['import.meta?.spin;', [['global#import.meta.spin', null]]],
+    ['frobGlobal?.make();', [['global#frobGlobal', null], ['global#frobGlobal.make', null]]],
+    ['globalThis.frobGlobal?.make();', [['global#frobGlobal', null], ['global#frobGlobal.make', null]]],
+    // Whether the use is what the member holds.
+    [`${NS}ns.spin?.fast;`, [[spinKey('spin.fast'), 'unread']]],
+    // A read that tests what it assigns.
+    [`${NS}ns.spin ??= mine;`, [[spinKey('spin'), 'unread']]],
+    [`${NS}ns.spin ||= mine;`, [[spinKey('spin'), 'unread']]],
+    ['process.frob &&= mine;', [['node:process#frob', 'unread']]],
+    // Any other assignment with an operator reads.
+    [`${NS}ns.spin += 1;`, [[spinKey('spin'), null]]],
+    [`${NS}ns.spin++;`, [[spinKey('spin'), null]]],
+  ]);
+});
+
+test('a member that is only written is a use whose guard is not read', async () => {
+  const written = [[spinKey('spin'), 'unread']];
+  await guardTable([
+    [`${NS}ns.spin = mine;`, written],
+    [`${NS}(ns.spin) = mine;`, written],
+    [`${NS}ns['spin'] = mine;`, written],
+    ['import.meta.dirname = mine;', [['global#import.meta.dirname', 'unread']]],
+    ['process.frob = mine;\nprocess.other = 1;', [['node:process#frob', 'unread'], ['node:process#other', 'unread']]],
+    [`${NS}[ns.spin] = list;`, written],
+    [`${NS}[...ns.spin] = list;`, written],
+    [`${NS}[ns.spin = 1] = list;`, written],
+    [`${NS}({ a: ns.spin } = other);`, written],
+    [`${NS}({ a: ns.spin = 1 } = other);`, written],
+    [`${NS}for (ns.spin of list) {}`, written],
+    [`${NS}ns.Gear.spin = mine;`, [[spinKey('Gear.spin'), 'unread']]],
+    ['frobGlobal.make.deep = 1;', [['global#frobGlobal', null], ['global#frobGlobal.make.deep', 'unread']]],
+    // The value is read.
+    [`${NS}mine = ns.spin;`, [[spinKey('spin'), null]]],
+    [`${NS}[ns.spin[0]] = list;`, [[spinKey('spin'), null]]],
+  ]);
+  await check(
+    [
+      ["require('widgets').spin = mine;", [['node:widgets#spin', 'require']]],
+      // A global that is given a value is no use of it.
+      ['globalThis.frobGlobal = mine;', []],
+    ],
+    EVERY,
+  );
+});
+
+test('a member far below a known one still says what it was taken of', async () => {
+  const [use] = (await usesOf(`${NS}ns.spin${'.a'.repeat(20)};`)).slice(1);
+  assert.equal(use?.within?.at(-1)?.key, spinKey('spin'));
+  assert.equal(use?.within?.length, 8);
+});
+
+test('a use of a global that the file assigns by its name says so', async () => {
+  const marked = async (code: string, file: string): Promise<unknown> => (await usesOf(code, file)).map((use) => [use.key, use.assigned === true]);
+  const make = 'global#frobGlobal.make';
+  const table: readonly (readonly [code: string, expected: unknown])[] = [
+    ['frobGlobal = mine;\nfrobGlobal.make();', [['global#frobGlobal', true], [make, true]]],
+    ['globalThis.frobGlobal = mine;\nglobalThis.frobGlobal.make();', [['global#frobGlobal', true], [make, true]]],
+    ["frobGlobal.make();\nglobal['frobGlobal'] = mine;", [['global#frobGlobal', true], [make, true]]],
+    ['frobGlobal ??= mine;', [['global#frobGlobal', true]]],
+    ['function f() { frobGlobal = 1; }\nfrobGlobal.make();', [['global#frobGlobal', true], [make, true]]],
+    ['({ frobGlobal } = mine);\nfrobGlobal.make();', [['global#frobGlobal', true], [make, true]]],
+    // Not a name of the file's own, nor a member of the global.
+    ['function f() { let frobGlobal; frobGlobal = 1; }\nfrobGlobal();', [['global#frobGlobal', false]]],
+    ['frobGlobal.make = mine;', [['global#frobGlobal', false], [make, false]]],
+  ];
+  for (const extension of EVERY) {
+    for (const [code, expected] of table) assert.deepEqual(await marked(code, `src/x${extension}`), expected, `${extension}: ${code}`);
+  }
 });
