@@ -314,6 +314,16 @@ const PLAIN_REFS = `
 
 /** The wrappers that leave a value what it was, and the places that hold types, where no name is a use. */
 const TYPED_REFS = `
+; A name in a type, and one that an export clause gives on as it stands.
+(type_identifier) @typed.name
+(type_query (identifier) @typed.name)
+(type_query (member_expression object: (identifier) @typed.name))
+(nested_type_identifier module: (identifier) @typed.name)
+(nested_type_identifier module: (_ object: (identifier) @typed.name))
+(export_statement "type" (export_clause (export_specifier name: (_) @typed.name)))
+(export_specifier "type" name: (_) @typed.name)
+(export_specifier name: (_) @clause.name)
+
 ; A name that is given on as it stands, which may be a type as well as a value.
 (export_statement value: (identifier) @handed.name)
 

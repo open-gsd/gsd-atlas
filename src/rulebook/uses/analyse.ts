@@ -87,6 +87,8 @@ export interface ApiUse {
    * loads nothing. Of a name without an entry, such a use is advice.
    */
   readonly maybe_type?: true;
+  /** An import of a TypeScript file whose name types use and no value does, so that it is advice (D-57). */
+  readonly type_only?: true;
 }
 
 /** What a member of a use was taken of: a shorter chain of its members. */
@@ -513,8 +515,9 @@ function statementUses(matches: readonly Match[], bindings: Bindings, isNodeModu
     const specifier = match.get('import.specifier') ?? match.get('export.specifier');
     if (whole !== undefined) {
       bound.add(node);
-      bindings.bind(whole.span, { specifier: source, members: [] });
-      uses.push({ key: apiKey(source, [], isNodeModule), form: 'module_import', span: statement.span, expression: whole.text, static_import: true });
+      const target = { specifier: source, members: [] };
+      bindings.bind(whole.span, target);
+      uses.push({ bound: target, key: apiKey(source, [], isNodeModule), form: 'module_import', span: statement.span, expression: whole.text, static_import: true });
     } else if (specifier !== undefined) {
       bound.add(node);
       if (typed.has(at(specifier))) continue;
@@ -544,8 +547,9 @@ function statementUses(matches: readonly Match[], bindings: Bindings, isNodeModu
     const source = unquote((match.get('equals.source') as Capture).text);
     const local = match.get('equals.local') as Capture;
     if (source === '') continue;
-    bindings.bind(local.span, { specifier: source, members: [] });
-    uses.push({ key: apiKey(source, [], isNodeModule), form: 'require', span: statement.span, expression: local.text });
+    const target = { specifier: source, members: [] };
+    bindings.bind(local.span, target);
+    uses.push({ bound: target, key: apiKey(source, [], isNodeModule), form: 'require', span: statement.span, expression: local.text });
   }
   return uses;
 }
@@ -553,18 +557,42 @@ function statementUses(matches: readonly Match[], bindings: Bindings, isNodeModu
 /**
  * The statements' uses of a TypeScript file, with those marked that may be of a type: a name that is exported again, and an
  * import that no name reads where only a value can stand. A name in a type, one that an inner scope declares and one that
- * is only given on show no value.
+ * is only given on show no value. An import that a type does name, and that nothing reads as a value or gives on, is of a
+ * type only.
  */
-function markedTypes(statements: readonly Found[], syntax: Syntax, bindings: Bindings): Found[] {
+function markedTypes(statements: readonly Found[], matches: readonly Match[], syntax: Syntax, bindings: Bindings): Found[] {
   // Only these names are looked up: every other one would add to the work of a large file.
   const imported = new Set(statements.flatMap(({ bound, expression }) => (bound && expression !== null ? [expression] : [])));
   const values = new Set<Target>();
-  for (const [node, { text, span }] of syntax.names) {
-    if (!imported.has(text) || syntax.ignored(span) || syntax.handedOn.has(node)) continue;
-    const target = bindings.resolve(text, span);
-    if (target) values.add(target);
+  const typed = new Set<Target>();
+  const given = new Set<Target>();
+  const note = (targets: Set<Target>, { text, span }: { readonly text: string; readonly span: Span }): void => {
+    const target = imported.has(text) ? bindings.resolve(text, span) : null;
+    if (target) targets.add(target);
+  };
+
+  for (const [node, name] of syntax.names) {
+    if (syntax.handedOn.has(node)) note(given, name);
+    else if (imported.has(name.text) && !syntax.ignored(name.span)) note(values, name);
   }
-  return statements.map((use) => (use.bound === undefined || (use.bound !== null && values.has(use.bound)) ? use : { ...use, maybe_type: true }));
+  const inTypes = new Set<string>();
+  for (const match of matches) {
+    const name = match.get('typed.name');
+    if (name === undefined) continue;
+    inTypes.add(at(name));
+    note(typed, name);
+  }
+  for (const match of matches) {
+    const name = match.get('clause.name');
+    if (name !== undefined && !inTypes.has(at(name))) note(given, name);
+  }
+
+  return statements.map((use) => {
+    const { bound } = use;
+    if (bound === undefined || (bound !== null && values.has(bound))) return use;
+    const only = bound !== null && typed.has(bound) && !given.has(bound) ? { type_only: true as const } : {};
+    return { ...use, ...only, maybe_type: true as const };
+  });
 }
 
 /** One key that an expression names, and how it uses it. */
@@ -867,7 +895,7 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput, typed: boolea
     if (bindings.resolve(object.text, object.span) === undefined) bindings.own(member.name);
   }
   const statements = statementUses(matches, bindings, environment.isNodeModule);
-  const found = typed ? markedTypes(statements, syntax, bindings) : statements;
+  const found = typed ? markedTypes(statements, matches, syntax, bindings) : statements;
   // Before the members: a global stands before the member that is taken of it.
   if (environment.isGlobal !== undefined) found.push(...globalUses(syntax, bindings, environment.isGlobal));
   found.push(...expressionUses(syntax, bindings, environment));
