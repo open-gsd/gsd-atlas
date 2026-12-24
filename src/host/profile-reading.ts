@@ -10,11 +10,14 @@ import { atHead } from './head.ts';
 import type { AtHead, HeadOf } from './head.ts';
 import { projectFs } from './profile.ts';
 
+/**
+ * What stands for a profile whose reading failed altogether: one may be in force, so no rule counts as decided and a
+ * commit or a base does not pass as advised only.
+ */
+export const UNREAD_PROFILE: ProfileReading = { status: 'unconfirmed', advising_only: true, reason: 'unreadable', committed_unread: true };
+
 export interface ProfileReader {
-  /**
-   * Where the profile of `repo` stands. `committed`: the commit a check compares with, read in place of HEAD. It rejects
-   * only when the project's own files can not be compared with a confirmed profile.
-   */
+  /** Where the profile of `repo` stands. `committed`: the commit a check compares with, read in place of HEAD. */
   read(repo: HeadOf, committed?: string): Promise<ProfileReading>;
 }
 

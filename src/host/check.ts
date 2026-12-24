@@ -30,6 +30,7 @@ import { factsRange } from './facts.ts';
 import type { FactsKeeper } from './facts.ts';
 import { guardLinterPort } from './linter-config.ts';
 import { LINTER_PROVIDER, createLinterPort } from './linter.ts';
+import { UNREAD_PROFILE } from './profile-reading.ts';
 import { projectFs } from './profile.ts';
 import { firstProblem } from './route.ts';
 import type { Resolved, Selection } from './route.ts';
@@ -431,7 +432,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
 
   // A check against a base counts what that commit holds, so a branch can not unconfirm the profile it is judged under.
   const committed = 'base' in mode && sides.base !== null ? sides.base : undefined;
-  const reading = (await deps.readingOf(repo, committed)) ?? { status: 'unconfirmed', advising_only: true, reason: 'unreadable' };
+  const reading = (await deps.readingOf(repo, committed)) ?? UNREAD_PROFILE;
   // The whole diff is judged, since a use that moved counts where it was. With no named code file nothing is.
   const code = reported.some(isCodeFile) ? changed.filter(isCodeFile) : [];
   const sound = code.filter((file) => !sides.conflicted.has(file) && !sides.unlisted.has(file));

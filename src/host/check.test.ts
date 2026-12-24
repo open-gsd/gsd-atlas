@@ -373,6 +373,14 @@ test('a committed profile that can not be read leaves a check with nothing judge
   assert.ok(edit.unchecked.some((each) => each.rule_id === 'repo/logger' && each.reason === 'rule_unreadable'), JSON.stringify(edit.unchecked));
 });
 
+test('a profile whose reading fails leaves a commit check with nothing judged, not advised only', async (t) => {
+  const made = await confirmed(t, { 'okf/atlas/rules/logger.md': NO_LOGGER });
+  await made.stage({ 'src/a.js': LOGS });
+  const found = await runCheck({ repo: made.resolved, mode: { staged: true }, askedThrough: 'command' }, { ...made.deps, readingOf: () => Promise.resolve(null) });
+  assert.deepEqual([found.outcome, found.enforcing, found.checked], ['nothing_checked', true, 0]);
+  assert.ok(reasonsFor(found, 'repo/logger').includes('rule_unreadable'), JSON.stringify(found.unchecked));
+});
+
 test('a branch is compared with its merge base, and the working tree on request', async (t) => {
   const made = await confirmed(t);
   const fork = (await made.repo.git(['rev-parse', 'HEAD'])).trim();

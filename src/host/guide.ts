@@ -56,7 +56,7 @@ import type { DiffCheck, LeftFile } from './diff-check.ts';
 import { factsRange } from './facts.ts';
 import type { FactsKeeper } from './facts.ts';
 import type { HeadOf } from './head.ts';
-import { confirmedBy, createProfileReader } from './profile-reading.ts';
+import { UNREAD_PROFILE, confirmedBy, createProfileReader } from './profile-reading.ts';
 import type { ProfileReader } from './profile-reading.ts';
 import type { Resolved } from './route.ts';
 import { ruleStatus } from './rule-status.ts';
@@ -845,9 +845,10 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
             repositoryOf: () => repo.worktree,
             staleness: (paths: readonly string[], directory: string) => options.freshness(repo, fromRoot(repo, directory, paths)),
           }),
-      ...(rulebook === undefined || repo === undefined || reading === undefined
+      // A profile whose reading failed may be in force, so the event is still judged, as that one.
+      ...(rulebook === undefined || repo === undefined
         ? {}
-        : { judge: (event: TellEvent) => judgeFor(repo, reading, event) }),
+        : { judge: (event: TellEvent) => judgeFor(repo, reading ?? UNREAD_PROFILE, event) }),
       ...(outageNote === undefined ? {} : { outageNote }),
       ...(ruleNews === undefined ? {} : { ruleNews }),
     });
