@@ -1,0 +1,392 @@
+/**
+ * The rule set of a repository (RULE-02, RULE-04, RULE-16; D-24, D-35): its own rules in the version in force, the shared
+ * folder the person named, what could not be read, and the copy the catalog gets. Every rule, module and text is invented.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import type { TestContext } from 'node:test';
+import { allowAll, createRealRunner, createRecordingRunner } from '../command-runner/index.ts';
+import { catalogFile, openCatalog } from '../fact-store/index.ts';
+import type { Catalog, RuleRow, RuleScope } from '../fact-store/index.ts';
+import { BUILTIN_FAMILIES, createFolderReader } from '../rulebook/index.ts';
+import { createSourceTree } from '../source-tree/index.ts';
+import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
+import { resolveRepository } from './route.ts';
+import type { Resolved } from './route.ts';
+import { createRuleSets } from './rules.ts';
+import type { RuleSets, RuleSetsOptions } from './rules.ts';
+
+const AT = '2026-01-01T00:00:00Z';
+const TODAY = Date.parse('2026-06-15T12:00:00Z');
+
+/** An approval written by hand (D-25). */
+const APPROVED = `generated: { by: "human:owner-id", at: "${AT}" }\nverified:\n  - { by: "human:owner-id", at: "${AT}" }\n`;
+
+const concept = (keys: string, body = '', approval = APPROVED): string => `---\n${keys}${approval}---\n${body}`;
+
+const rule = (title: string, specifier: string, approval = APPROVED): string =>
+  concept(
+    `type: Governed Rule\ntitle: ${title}\nx-atlas-check: { kind: banned_import, specifier: ${specifier} }\nx-atlas-approved-way: { text: Use the team module. }\n`,
+    '',
+    approval,
+  );
+
+const exception = (of: string, extra = ''): string =>
+  concept(`type: Rule Exception\nx-atlas-exception: { rule: ${of}, api: invented-logger${extra} }\n`, 'A reason.\n');
+
+const RULE_FILE = 'okf/atlas/rules/logger.md';
+const LOGGER = rule('Use the team logger', 'invented-logger');
+
+interface Made {
+  readonly repo: Awaited<ReturnType<typeof createTempGitRepo>>;
+  readonly resolved: Resolved;
+  /** The git runs of the source tree, so that a test can see that none was started. */
+  readonly starts: () => number;
+}
+
+async function repository(t: TestContext, committed: Readonly<Record<string, string>>): Promise<Made> {
+  const repo = await createTempGitRepo({ runner: createRealRunner({ decide: allowAll }), world: { committed: { 'README.md': '# demo\n', ...committed } } });
+  t.after(() => repo.cleanup());
+  const runner = createRecordingRunner({ delegate: createRealRunner() });
+  const resolved = await resolveRepository({ repo: repo.dir }, repo.dir, (repoDir) => createSourceTree({ runner, repoDir, envOverlay: repo.envOverlay }));
+  assert.ok(resolved !== null);
+  runner.reset();
+  return { repo, resolved, starts: () => runner.starts.length };
+}
+
+/** A folder outside every repository, with the given files. */
+function folder(t: TestContext, files: Readonly<Record<string, string>> = {}): string {
+  const tmp = makeTempDir();
+  t.after(() => tmp.cleanup());
+  const dir = path.join(tmp.path, 'team-rules');
+  fill(dir, files);
+  return dir;
+}
+
+function fill(dir: string, files: Readonly<Record<string, string>>): void {
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), text);
+  }
+}
+
+interface Sets {
+  readonly sets: RuleSets;
+  /** The files the folder readers were asked for. */
+  readonly reads: string[];
+  /** Every write to the catalog, as `<scope> <what>`. */
+  readonly writes: string[];
+  readonly file: string;
+  rows(scope: RuleScope): Promise<readonly RuleRow[]>;
+}
+
+function ruleSets(t: TestContext, options: Partial<Omit<RuleSetsOptions, 'catalog'>> & { file?: string } = {}): Sets {
+  const cache = makeTempDir();
+  t.after(() => cache.cleanup());
+  const file = options.file ?? catalogFile(cache.path);
+  const reads: string[] = [];
+  const writes: string[] = [];
+  const counted = async (input: { readonly file: string }): Promise<Catalog> => {
+    const catalog = await openCatalog(input);
+    return {
+      ...catalog,
+      replaceRules(scope, rows) {
+        writes.push(`${scope} replace`);
+        catalog.replaceRules(scope, rows);
+      },
+      markStale(scope, stale) {
+        writes.push(`${scope} stale`);
+        catalog.markStale(scope, stale);
+      },
+    };
+  };
+  const sets = createRuleSets({
+    configIgnored: false,
+    clock: { now: () => TODAY },
+    readerFor: (dir) => {
+      const reader = createFolderReader(dir);
+      return {
+        list: () => reader.list(),
+        readText: (name) => {
+          reads.push(name);
+          return reader.readText(name);
+        },
+      };
+    },
+    ...options,
+    catalog: { file, open: counted },
+  });
+  t.after(() => sets.close());
+  return {
+    sets,
+    reads,
+    writes,
+    file,
+    async rows(scope) {
+      const catalog = await openCatalog({ file });
+      try {
+        return catalog.rules([scope]);
+      } finally {
+        catalog.close();
+      }
+    },
+  };
+}
+
+const titles = (set: { readonly rules: ReadonlyArray<{ readonly id: string; readonly scope: string; readonly enforced: boolean; readonly concept: { readonly title: string } }> }) =>
+  set.rules.map(({ scope, id, enforced, concept: { title } }) => `${scope}/${id}: ${title}${enforced ? '' : ' (advises)'}`);
+
+describe('the rule set of a repository', () => {
+  it('holds its rules, its exception and each file that could not be read, by name', async (t) => {
+    const made = await repository(t, {
+      [RULE_FILE]: LOGGER,
+      'okf/atlas/rules/broken.md': '---\ntype: Governed Rule\n---\n',
+      'okf/atlas/exceptions/old-worker.md': exception('repo/logger', ', until: "2026-06-14"'),
+      'okf/atlas/drafts/rules/next.md': rule('A proposal', 'invented-next'),
+    });
+    const { sets } = ruleSets(t);
+    const found = await sets.forRepository(made.resolved);
+
+    assert.deepEqual(titles(found.set), ['repository/logger: Use the team logger']);
+    assert.equal(found.set.rules[0]?.concept.path, RULE_FILE);
+    assert.deepEqual(found.set.exceptions.map(({ id }) => id), ['old-worker']);
+    assert.equal(found.set.unreadable, 1);
+    assert.equal(found.set.shared, 'none');
+    assert.deepEqual(found.bundle, {
+      repository: {
+        rules: 1,
+        exceptions: 1,
+        lowerings: 0,
+        drafts: ['okf/atlas/drafts/rules/next.md'],
+        unreadable: [{ path: 'okf/atlas/rules/broken.md', problem: 'missing_field' }],
+        ended: ['repo/old-worker'],
+        review: [],
+        pending: [],
+      },
+      shared: null,
+    });
+    // No shared folder in the settings is no failure.
+    assert.deepEqual(found.failures, []);
+  });
+
+  it('reads no file again until one changes, and starts no process until HEAD moves', async (t) => {
+    const made = await repository(t, { [RULE_FILE]: LOGGER });
+    const { sets, reads } = ruleSets(t);
+    await sets.forRepository(made.resolved);
+    assert.ok(reads.length > 0 && made.starts() > 0, 'the first call reads and asks git');
+
+    const quiet = async (): Promise<void> => {
+      const before = [reads.length, made.starts()];
+      await sets.forRepository(made.resolved);
+      assert.deepEqual([reads.length, made.starts()], before);
+    };
+    const seen = async (expected: readonly string[]): Promise<void> => {
+      const [read, started] = [reads.length, made.starts()];
+      assert.deepEqual(titles((await sets.forRepository(made.resolved)).set), expected);
+      assert.ok(reads.length > read, 'the changed folder was read');
+      assert.equal(made.starts(), started, 'the commit is the same');
+      await quiet();
+    };
+    await quiet();
+    made.repo.write('okf/atlas/rules/clock.md', rule('Use the team clock', 'invented-clock'));
+    await seen(['repository/clock: Use the team clock', 'repository/logger: Use the team logger']);
+    made.repo.write('okf/atlas/rules/clock.md', rule('Use the team clock, always', 'invented-clock'));
+    await seen(['repository/clock: Use the team clock, always', 'repository/logger: Use the team logger']);
+    made.repo.remove('okf/atlas/rules/clock.md');
+    await seen(['repository/logger: Use the team logger']);
+
+    // A new commit reloads the committed side: the deletion is now what was approved.
+    made.repo.remove(RULE_FILE);
+    assert.deepEqual(titles((await sets.forRepository(made.resolved)).set), ['repository/logger: Use the team logger']);
+    await made.repo.commitAll('retire the rule');
+    assert.deepEqual(titles((await sets.forRepository(made.resolved)).set), []);
+  });
+
+  it('keeps the approved committed rule while the working copy holds an unapproved change', async (t) => {
+    const made = await repository(t, { [RULE_FILE]: LOGGER });
+    const { sets } = ruleSets(t);
+    made.repo.write(RULE_FILE, rule('Use any logger', 'invented-other'));
+    const found = await sets.forRepository(made.resolved);
+    assert.deepEqual(titles(found.set), ['repository/logger: Use the team logger']);
+    assert.deepEqual(found.bundle.repository.pending, [RULE_FILE]);
+
+    // Line endings alone are no change that waits for anybody.
+    made.repo.write(RULE_FILE, LOGGER.replaceAll('\n', '\r\n'));
+    const same = await sets.forRepository(made.resolved);
+    assert.deepEqual(titles(same.set), ['repository/logger: Use the team logger']);
+    assert.deepEqual(same.bundle.repository.pending, []);
+
+    // A rule nobody approved is advice.
+    made.repo.write('okf/atlas/rules/clock.md', rule('Use the team clock', 'invented-clock', ''));
+    assert.deepEqual(titles((await sets.forRepository(made.resolved)).set), [
+      'repository/clock: Use the team clock (advises)',
+      'repository/logger: Use the team logger',
+    ]);
+  });
+
+  it('applies the approved working copy in a folder without git, and only advises what nobody approved', async (t) => {
+    const made = await repository(t, {});
+    const dir = folder(t, { [RULE_FILE]: LOGGER, 'okf/atlas/rules/clock.md': rule('Use the team clock', 'invented-clock', '') });
+    const plain: Resolved = { ...made.resolved, identity: { ...made.resolved.identity, storeId: 'plain', commonDir: dir }, repoDir: dir, worktree: dir };
+    const { sets } = ruleSets(t);
+    const found = await sets.forRepository(plain);
+    assert.deepEqual(titles(found.set), ['repository/clock: Use the team clock (advises)', 'repository/logger: Use the team logger']);
+    assert.deepEqual([found.failures, made.starts()], [[], 0]);
+  });
+
+  it('applies the shared folder as it stands: it has no committed version', async (t) => {
+    const made = await repository(t, {});
+    const sharedDir = folder(t, { 'clock.md': rule('Use the team clock', 'invented-clock'), 'draft.md': rule('Not yet', 'invented-next', '') });
+    const { sets } = ruleSets(t, { sharedDir });
+    const found = await sets.forRepository(made.resolved);
+    assert.deepEqual(titles(found.set), ['shared/clock: Use the team clock', 'shared/draft: Not yet (advises)']);
+    assert.equal(found.set.rules[0]?.bundle, 'team-rules');
+    assert.equal(found.set.shared, 'ready');
+    assert.equal(found.bundle.shared?.rules, 2);
+    assert.deepEqual(found.failures, []);
+  });
+
+  it('a vanished folder leaves its rules marked stale', async (t) => {
+    const made = await repository(t, {});
+    const files = { 'clock.md': rule('Use the team clock', 'invented-clock') };
+    const sharedDir = folder(t, files);
+    const { sets, rows, writes } = ruleSets(t, { sharedDir });
+    await sets.forRepository(made.resolved);
+    assert.deepEqual((await rows('shared')).map(({ id, stale }) => [id, stale]), [['clock', false]]);
+
+    fs.rmSync(sharedDir, { recursive: true });
+    const gone = await sets.forRepository(made.resolved);
+    assert.equal(gone.set.shared, 'unreadable');
+    assert.deepEqual(gone.failures, [{ source: 'shared', reason: 'folder_missing' }]);
+    assert.deepEqual((await rows('shared')).map(({ id, stale }) => [id, stale]), [['clock', true]]);
+    // Syncing again without a change writes nothing, and a host started afterwards keeps the rows too.
+    const before = writes.length;
+    await sets.forRepository(made.resolved);
+    assert.equal(writes.length, before);
+
+    fill(sharedDir, files);
+    const back = await sets.forRepository(made.resolved);
+    assert.deepEqual(titles(back.set), ['shared/clock: Use the team clock']);
+    assert.deepEqual([back.set.shared, back.failures], ['ready', []]);
+    assert.deepEqual((await rows('shared')).map(({ id, stale }) => [id, stale]), [['clock', false]]);
+  });
+
+  it('keeps the row of a shared rule whose file can no longer be read', async (t) => {
+    const made = await repository(t, {});
+    const sharedDir = folder(t, { 'clock.md': rule('Use the team clock', 'invented-clock'), 'logger.md': LOGGER });
+    const { sets, rows } = ruleSets(t, { sharedDir });
+    await sets.forRepository(made.resolved);
+    fill(sharedDir, { 'clock.md': '---\ntype: Governed Rule\n---\n' });
+    const found = await sets.forRepository(made.resolved);
+    assert.equal(found.set.shared, 'unreadable');
+    assert.equal(found.set.unreadable, 0, 'only repository files are counted');
+    assert.deepEqual(found.failures, [{ source: 'shared', reason: 'rule_unreadable' }]);
+    assert.deepEqual(found.bundle.shared?.unreadable, [{ path: 'clock.md', problem: 'missing_field' }]);
+    assert.deepEqual((await rows('shared')).map(({ id, stale }) => [id, stale]), [['clock', true], ['logger', false]]);
+  });
+
+  it('each failed source is its own entry', async (t) => {
+    const made = await repository(t, {});
+    const elsewhere = folder(t, { 'atlas/rules/logger.md': LOGGER });
+    try {
+      fs.symlinkSync(elsewhere, path.join(made.repo.dir, 'okf'), 'dir');
+    } catch {
+      t.skip('this system needs privileges to create a link');
+      return;
+    }
+    const { sets } = ruleSets(t, { sharedDir: path.join(elsewhere, 'absent') });
+    const found = await sets.forRepository(made.resolved);
+    assert.deepEqual(found.failures, [
+      { source: 'repo', reason: 'refused' },
+      { source: 'shared', reason: 'folder_missing' },
+    ]);
+    assert.deepEqual(await sets.failures(made.resolved), found.failures);
+    // A link out of the worktree is not followed.
+    assert.deepEqual(found.set.rules, []);
+    assert.equal(found.set.unreadable, 1);
+  });
+
+  it('a repository file cannot register a fact source', async (t) => {
+    const made = await repository(t, {
+      'okf/sources/invented.md': concept('type: SDK Source\ntitle: Invented facts\nresource: https://docs.example.invalid/api.json\n'),
+    });
+    const { sets } = ruleSets(t);
+    const found = await sets.forRepository(made.resolved);
+    assert.deepEqual(found.bundle.repository.unreadable, [{ path: 'okf/sources/invented.md', problem: 'source_not_allowed' }]);
+    assert.deepEqual(found.set.rules, []);
+    // It is no rule file, so no rule is left unchecked by it.
+    assert.equal(found.set.unreadable, 0);
+  });
+
+  it('leaves the shared rules unchecked, not absent, when the settings file was ignored', async (t) => {
+    const made = await repository(t, {});
+    const { sets } = ruleSets(t, { configIgnored: true });
+    const found = await sets.forRepository(made.resolved);
+    assert.equal(found.set.shared, 'unreadable');
+    assert.equal(found.set.configIgnored, true);
+    assert.deepEqual(found.failures, [{ source: 'shared', reason: 'user_config_ignored' }]);
+  });
+
+  it('copies the rules of each scope to the catalog, and writes only what changed', async (t) => {
+    const made = await repository(t, { [RULE_FILE]: LOGGER });
+    const sharedDir = folder(t, { 'clock.md': rule('Use the team clock', 'invented-clock') });
+    const { sets, rows, writes, file } = ruleSets(t, { sharedDir });
+    const found = await sets.forRepository(made.resolved);
+    const scope: RuleScope = `repo:${made.resolved.identity.storeId}`;
+
+    const [logger] = await rows(scope);
+    assert.equal(logger?.id, 'logger');
+    assert.deepEqual(logger?.check, found.set.rules[0]?.concept.check);
+    assert.deepEqual(logger?.approvedWay, { text: 'Use the team module.' });
+    assert.deepEqual([logger?.class, logger?.source, logger?.verifiedBy, logger?.verifiedAt, logger?.stale], ['authored', RULE_FILE, 'human:owner-id', AT, false]);
+    assert.deepEqual((await rows('shared')).map(({ id, source }) => [id, source]), [['clock', 'clock.md']]);
+    assert.deepEqual(
+      (await rows('builtin')).map(({ id }) => id),
+      BUILTIN_FAMILIES.map(({ id }) => id).sort(),
+    );
+    assert.deepEqual([...writes].sort(), ['builtin replace', `${scope} replace`, 'shared replace'].sort());
+
+    await sets.forRepository(made.resolved);
+    assert.equal(writes.length, 3);
+    // A host that starts over the same catalog finds the rows as they are.
+    const again = ruleSets(t, { sharedDir, file });
+    await again.sets.forRepository(made.resolved);
+    assert.deepEqual(again.writes, []);
+  });
+
+  it('two repositories at once each keep their own scope, and the shared one is written once', async (t) => {
+    const first = await repository(t, { [RULE_FILE]: LOGGER });
+    const second = await repository(t, { 'okf/atlas/rules/clock.md': rule('Use the team clock', 'invented-clock'), 'second.txt': 'another history\n' });
+    const sharedDir = folder(t, { 'zone.md': rule('Use the team zone', 'invented-zone') });
+    const { sets, rows, writes } = ruleSets(t, { sharedDir });
+    await Promise.all([sets.forRepository(first.resolved), sets.forRepository(second.resolved), sets.forRepository(first.resolved)]);
+    assert.deepEqual((await rows(`repo:${first.resolved.identity.storeId}`)).map(({ id }) => id), ['logger']);
+    assert.deepEqual((await rows(`repo:${second.resolved.identity.storeId}`)).map(({ id }) => id), ['clock']);
+    assert.equal(writes.filter((write) => write.startsWith('shared ')).length, 1);
+  });
+
+  it('a view with another folder reads that folder and writes nothing to the catalog', async (t) => {
+    const made = await repository(t, {});
+    const sharedDir = folder(t, { 'clock.md': rule('Use the team clock', 'invented-clock') });
+    const other = folder(t, { 'zone.md': rule('Use the team zone', 'invented-zone') });
+    const { sets, rows, writes } = ruleSets(t, { sharedDir, configIgnored: true });
+    const view = sets.withShared(other);
+    const found = await view.forRepository(made.resolved);
+    // The folder was named for this check, so an ignored settings file says nothing about it.
+    assert.deepEqual([titles(found.set), found.set.shared, found.failures], [['shared/zone: Use the team zone'], 'ready', []]);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(await rows('shared'), []);
+  });
+
+  it('serves the rules when the catalog can not be written, and says so', async (t) => {
+    const made = await repository(t, { [RULE_FILE]: LOGGER });
+    const broken = folder(t, { 'catalog.db': 'this is not a database\n'.repeat(200) });
+    const { sets } = ruleSets(t, { file: path.join(broken, 'catalog.db') });
+    const found = await sets.forRepository(made.resolved);
+    assert.deepEqual(titles(found.set), ['repository/logger: Use the team logger']);
+    assert.deepEqual(found.failures, [{ source: 'catalog', reason: 'catalog_unavailable' }]);
+  });
+});
