@@ -81,6 +81,6 @@ If `profile` and `profile confirm` both refuse with `existing_unreadable`, Atlas
 
 `advising_only` becomes `false`, and the Claude Code hook stops adding its line about the profile before an edit. From then on a rule break blocks: the edit hooks that [`init` registers](register-the-mcp-server.md#what-else-init-does) refuse the edit, and [the check at commit and in CI](check-commits-and-pull-requests.md) fails.
 
-Unless the download is turned off, Atlas also starts to download Node's API data from nodejs.org, for the Node lines from the lowest one that your project declares to the newest. Nothing about your project is sent. Until the data has arrived, the rules that need it are listed as not checked; once it is there, they block too.
+Unless the download is turned off, Atlas also starts to download Node's API data from nodejs.org, for the Node lines from the lowest one that your project declares to the newest, and for line 20 if your project starts above it. Nothing about your project is sent. Until the data has arrived, the rules that need it are listed as not checked; once it is there, they block too.
 
 For the fields, the accepted values and the exit codes, see [`gsd-atlas profile`](../reference/cli.md#gsd-atlas-profile) and [`gsd-atlas profile confirm`](../reference/cli.md#gsd-atlas-profile-confirm).

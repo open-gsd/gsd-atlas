@@ -68,6 +68,8 @@ A path in `folders` or in `in` is relative to the repository root and uses `/`, 
 | `node:<module>#<name>` | A member of it, with dots for a member of a member |
 | `node:process#<name>` | A member of `process` |
 | `global#<name>` | A global |
+| `global#import.meta.<name>` | A member of `import.meta` |
+| `<class key>.new` | Making an instance of a class of Node's or of a global, such as `node:buffer#Buffer.new`. For a class of a package, such a key never matches. |
 | `<specifier>` and `<specifier>#<name>` | A package or one of its exports |
 | `lib#<name>` | A name of the TypeScript library, in an exception. The use in code is read as `global#<name>`, so a `banned_symbol` of `lib#<name>` is refused as `invalid_value`. |
 | A key with a second `#` | An instance member or an event. Such a rule loads and never matches. |
@@ -75,7 +77,7 @@ A path in `folders` or in `in` is relative to the repository root and uses `/`, 
 | Check | Matches |
 | --- | --- |
 | `banned_import` | An `import`, `export … from`, `require` or `import()` of the specifier, awaited or not, where the specifier is written as a string. For a module of Node, the name with and without `node:` is one. |
-| `banned_symbol` | A use of the key or of a member below it. A module covers its members. |
+| `banned_symbol` | A use of the key or of a member below it. A module covers its members, and a class covers making an instance of it. |
 
 A key is read as a use of it is spelt. A key of a part of a module that is a module itself is read as the part's own module: `fs#promises.x` as `node:fs/promises#x`, `util#types.x` as `node:util/types#x`, `node:fs#promises` as `node:fs/promises`. `global#process.x` is read as `node:process#x`, and `#default.` before a name is dropped. A `banned_symbol` that ends in `#default` alone names nothing that code is read as, and is refused as `invalid_value`.
 
