@@ -13,7 +13,7 @@ A command is answered by the resident host: one background process for each user
 
 ## Output contract
 
-- stdout carries exactly one JSON envelope, printed as the Host returned it, followed by a newline. `--version` and `--help` print text instead. `allow`, `bug`, `diagnostics`, `profile confirm`, `rules allow`, `rules lower`, `rules approve` and `rules refresh` print nothing on stdout when they stop before they ask the Host, or when the person declines a question. `profile` prints a report instead of an envelope unless `--json` is given; with `--json` it prints two envelopes, one per line (see [gsd-atlas profile](#gsd-atlas-profile)). `rules`, `rules refresh` and `check` also print a report unless `--json` is given; with `--json` each prints one envelope. `check --commit-hook` prints no envelope for a run it could not judge, only its warning on stderr (see [gsd-atlas check](#gsd-atlas-check)).
+- stdout carries exactly one JSON envelope, printed as the Host returned it, followed by a newline. `--version` and `--help` print text instead, and `git-hook install` prints text, with an envelope only when the request failed. `allow`, `bug`, `diagnostics`, `profile confirm`, `rules allow`, `rules lower`, `rules approve` and `rules refresh` print nothing on stdout when they stop before they ask the Host, or when the person declines a question. `profile` prints a report instead of an envelope unless `--json` is given; with `--json` it prints two envelopes, one per line (see [gsd-atlas profile](#gsd-atlas-profile)). `rules`, `rules refresh` and `check` also print a report unless `--json` is given; with `--json` each prints one envelope. `check --commit-hook` prints no envelope for a run it could not judge, only its warning on stderr (see [gsd-atlas check](#gsd-atlas-check)).
 - stderr carries one line per diagnostic whose severity is `error` or `warning`, in the form `gsd-atlas: <severity> <code>: <message>`. A `busy` answer appends ` (retry after <n> ms)`. Each entry of the envelope's `hints` is written as `gsd-atlas: hint: <sentence>`. An `info` diagnostic gets no stderr line, except the `diagnostics_*` notes of `diagnostics`.
 - A usage error prints `gsd-atlas: <reason>` and the usage text to stderr and nothing to stdout.
 - `init` prints its own envelope, with schema `gsd-atlas.init/1`. Its `data` is always present, even when a host is refused.
@@ -27,7 +27,7 @@ A command is answered by the resident host: one background process for each user
 | --- | --- | --- |
 | 0 | The envelope is `ok`. For `check`, also: no rule break was found (see [the exit codes of `check`](#exit-codes-of-check)). | none |
 | 1 | Usage error, invalid arguments, or a `lang test` target that is neither a module folder nor a known module id. | the CLI's own usage errors; `invalid_args`; `module_not_found`; `profile_needs_terminal`; `rules_needs_terminal` |
-| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `ledger_unavailable`, `host_unreachable`, `bad_request`, `not_permitted`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, and an envelope with `ok: false` and no code above. `allow`, `bug`, `diagnostics` and `profile confirm` add exit statuses of their own (see their sections). `rules refresh` also exits 2 when its envelope is `ok` and a source failed. |
+| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `ledger_unavailable`, `host_unreachable`, `bad_request`, `not_permitted`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, `git_hook_failed`, `git_hook_reply_unreadable`, `git_hook_unavailable`, and an envelope with `ok: false` and no code above. `allow`, `bug`, `diagnostics` and `profile confirm` add exit statuses of their own (see their sections). `rules refresh` also exits 2 when its envelope is `ok` and a source failed. |
 | 3 | Another process holds the writer lease, or the host is busy. | `lease_held`, `busy`; for `allow` only, `config_invalid` |
 | 4 | `check` only: the change breaks a rule. | none: the result of the check decides it |
 | 5 | `check` only: rules apply to the change and none of them could be checked. | none: the result of the check decides it |
@@ -44,7 +44,7 @@ Options are parsed strictly: an option that is not in the table for the command 
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm`, `rules`, `rules allow`, `rules lower`, `rules approve`, `rules refresh`, `check` | The repository or worktree to use. |
+| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm`, `rules`, `rules allow`, `rules lower`, `rules approve`, `rules refresh`, `check`, `git-hook install` | The repository or worktree to use. |
 | `--cwd` | directory | the same commands | A directory inside the worktree. Used when `--repo` is not given. On the code tools, results nearer to it rank first. `health` accepts `--cwd` and ignores it. |
 
 A relative `--repo` or `--cwd` resolves against the process working directory. When neither is given, the process working directory is used. The directory must exist and be inside a git repository whose `git worktree list` has an entry that contains it (checked after resolving links); otherwise the answer is `not_a_repo`.
@@ -722,6 +722,74 @@ The report on stdout has these parts, in this order. A part with nothing to say 
 - The warning is one line on stderr, `gsd-atlas: warning: this commit was not checked: <why>`.
 - With `--commit-hook`, a crash of the command ends with 0 and the warning, or with the code already decided, so a break that was found still stops the commit. A failure while Node is still loading the program, such as a module that cannot be loaded, ends with Node's own exit code 1.
 
+### gsd-atlas git-hook install
+
+```
+gsd-atlas git-hook install [--repo <dir>] [--cwd <dir>]
+```
+
+- Installs a git pre-commit hook that runs [`gsd-atlas check --staged --commit-hook`](#gsd-atlas-check), so each commit is judged against the rules. It needs no terminal. There is no tool for it: the Host refuses the request with `not_permitted` when it comes from an agent's server or hook.
+- Options: `--repo`, `--cwd`.
+- It writes a hook only where the repository has none. The script is `pre-commit` in the folder git takes hooks from, which all linked worktrees share. Run again, the command renews its own script, for example after Node or Atlas moved. A script that was edited is left as it is. Deleting the file removes the hook.
+- stdout is text. For an installed hook it has two lines: the path, and how to remove it. Else it says what was found, which file the text belongs in, and the text to add, and nothing is changed. Exit codes: 0 in both cases; 1 usage error; 2 `not_a_repo` or `git_hook_failed`; 3 `busy`.
+- `git commit --no-verify` skips every pre-commit hook, this one too.
+
+When one of these is found, nothing is written. The first that applies is named:
+
+| Found | Condition |
+| --- | --- |
+| husky | a `.husky` folder at the root of the worktree |
+| lefthook | `lefthook`, `.lefthook` or `.config/lefthook` with the ending `.yml`, `.yaml`, `.toml`, `.json` or `.jsonc` |
+| the pre-commit framework | `.pre-commit-config.yaml` at the root of the worktree |
+| a hooks path | `core.hooksPath` is set in any git configuration, or the `hooks` folder of the repository is a link |
+| a pre-commit hook | a `pre-commit` file, folder or link that is not the unchanged script of Atlas |
+
+What the installed script does with a commit:
+
+| When | The commit |
+| --- | --- |
+| The check finds no rule break | goes ahead |
+| The check finds a rule break | stops |
+| Atlas runs and refuses the words the script passes | stops, and the message names `gsd-atlas git-hook install` |
+| Node or Atlas is no longer at the path in the script, Atlas does not start, or the check ends in any other way | goes ahead, with a warning on stderr that says it was not checked |
+
+The check itself lets a commit through with a warning when it cannot judge it (see [the exit codes of `check`](#exit-codes-of-check)).
+
+For a hook that others maintain, the text runs `gsd-atlas` from the path. It stops the commit when the check exits 1 or 4. Where `gsd-atlas` is missing or does not start, the commit goes ahead with a warning. These are the texts for the three hook managers.
+
+husky, in `.husky/pre-commit`:
+
+```sh
+if gsd-atlas --version >/dev/null 2>&1; then gsd-atlas check --staged --commit-hook || case $? in 1|4) exit 1;; *) echo "gsd-atlas broke off, so this commit was not checked" >&2;; esac; else echo "gsd-atlas is missing or does not start here, so this commit was not checked" >&2; fi
+```
+
+lefthook, in its configuration file:
+
+```yaml
+pre-commit:
+  commands:
+    gsd-atlas:
+      run: |-
+        if gsd-atlas --version >/dev/null 2>&1; then gsd-atlas check --staged --commit-hook || case $? in 1|4) exit 1;; *) echo "gsd-atlas broke off, so this commit was not checked" >&2;; esac; else echo "gsd-atlas is missing or does not start here, so this commit was not checked" >&2; fi
+```
+
+the pre-commit framework, an entry of the list under `repos` in `.pre-commit-config.yaml`:
+
+```yaml
+  - repo: local
+    hooks:
+      - id: gsd-atlas
+        name: gsd-atlas
+        language: system
+        entry: >-
+          sh -c 'if gsd-atlas --version >/dev/null 2>&1; then gsd-atlas check --staged --commit-hook || case $? in 1|4) exit 1;; *) echo "gsd-atlas broke off, so this commit was not checked" >&2;; esac; else echo "gsd-atlas is missing or does not start here, so this commit was not checked" >&2; fi'
+        always_run: true
+        pass_filenames: false
+        verbose: true
+```
+
+For a hooks path or an existing hook, the text is the line shown for husky with a comment that says where it belongs. For an existing hook it also has, as a comment, the same line with the absolute paths of Node and Atlas, for a machine where git finds no `gsd-atlas` on the path.
+
 ### gsd-atlas lang list
 
 ```
@@ -805,6 +873,9 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `rules_needs_terminal` | error | `rules allow`, `rules lower`, `rules approve` or `rules refresh` was run without a terminal. | 1 |
 | `rules_reply_unreadable` | error | A `rules` command could not read the Host's answer. | 2 |
 | `not_permitted` | error | `profile confirm` or a `rules` change was refused, for example because the files changed after the preview. | 2 |
+| `git_hook_failed` | error | `git-hook install` could not learn where git takes its hooks from, or could not look at or write them. No hook was installed. | 2 |
+| `git_hook_reply_unreadable` | error | `git-hook install` could not read the Host's answer. | 2 |
+| `git_hook_unavailable` | error | This build of the command cannot tell where it is installed, so `git-hook install` sends nothing. | 2 |
 | `diagnostics_needs_terminal` | error | `diagnostics enable` or `diagnostics types` was run without a terminal. | 2 |
 | `bug_needs_text` | error | `bug` without a terminal was given none of `--what`, `--expected` and `--steps`. | 2 |
 | `raw_not_confirmed` | error | `bug --mode raw` without a terminal and without `--confirm-raw`. | 2 |
@@ -819,7 +890,7 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `atlasignore_unusable` | warning | A `.atlasignore` was not used: it is over 64 KiB in total, is not valid text, or is not a regular file. | 0 |
 | `user_config_ignored` | warning | The user configuration file, or `GSD_ATLAS_STORE_DIR`, was ignored. | 0 |
 
-When the connection to the resident host breaks while a request is under way, a question, `tell`, `status`, `health`, `history` and reading a profile are sent once more. `build`, `maintain`, `rate`, `profile confirm`, `diagnostics`, `bug`, `rules allow`, `rules lower`, `rules approve` and `rules refresh` are not, because they change something, and `rules` is not sent again either: the text of `host_unreachable` then says that it is not known whether the command was carried out. A host that falls silent is sent nothing again, and no second host is started beside it.
+When the connection to the resident host breaks while a request is under way, a question, `tell`, `status`, `health`, `history` and reading a profile are sent once more. `build`, `maintain`, `rate`, `profile confirm`, `diagnostics`, `bug`, `rules allow`, `rules lower`, `rules approve`, `rules refresh` and `git-hook install` are not, because they change something, and `rules` is not sent again either: the text of `host_unreachable` then says that it is not known whether the command was carried out. A host that falls silent is sent nothing again, and no second host is started beside it.
 
 ## Degraded codes
 

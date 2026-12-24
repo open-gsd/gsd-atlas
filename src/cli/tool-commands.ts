@@ -121,10 +121,10 @@ export const HISTORY_TOOLS = ['find', 'refs', 'context', 'impact'] as const;
 const ASK_INTENTS: readonly string[] = GUIDE_TOOLS.flatMap((tool) => (tool.intent === 'tell' ? [] : [tool.intent]));
 
 export interface Command {
-  /** What the user types; `lang list`, `lang test`, `profile confirm` and four `rules` commands have two words. */
+  /** What the user types; `lang list`, `lang test`, `profile confirm`, `git-hook install` and four `rules` commands have two words. */
   readonly name: string;
-  /** `tool`: an MCP tool's twin. `guide`: a Guide tool's twin. `index`: a Host request with no MCP tool. `history`: a code tool as of a commit. `lang`, `init`, `allow`, `diagnostics`, `bug`, `profile`, `rules` and `check` have their own handlers. */
-  readonly kind: 'tool' | 'guide' | 'index' | 'history' | 'lang' | 'init' | 'allow' | 'diagnostics' | 'bug' | 'profile' | 'rules' | 'check';
+  /** `tool`: an MCP tool's twin. `guide`: a Guide tool's twin. `index`: a Host request with no MCP tool. `history`: a code tool as of a commit. `lang`, `init`, `allow`, `diagnostics`, `bug`, `profile`, `rules`, `check` and `git-hook` have their own handlers. */
+  readonly kind: 'tool' | 'guide' | 'index' | 'history' | 'lang' | 'init' | 'allow' | 'diagnostics' | 'bug' | 'profile' | 'rules' | 'check' | 'git-hook';
   /** The MCP tool whose schema and request builder this command shares. */
   readonly tool?: ToolName;
   /** The Host request kind an `index` command sends. */
@@ -348,6 +348,15 @@ export const COMMANDS: readonly Command[] = [
       'gsd-atlas check [--staged | --base <commit>] [--rules-dir <folder>] [--commit-hook] [--older] [--json] [--repo <dir>] [--cwd <dir>]   (judge a change against the rules: what is staged, what differs from the merge base with a commit, or else the working tree against the last commit; exit 4 on a rule break, 5 when no rule that applies could be checked)',
   },
   {
+    name: 'git-hook install',
+    kind: 'git-hook',
+    request: 'git_hook_install',
+    positional: 'none',
+    flags: [...SELECTION],
+    usage:
+      'gsd-atlas git-hook install [--repo <dir>] [--cwd <dir>]   (installs a pre-commit hook that judges each commit against the rules, where the repository has no hook and no hook manager; else it prints the text to add and changes nothing)',
+  },
+  {
     name: 'lang list',
     kind: 'lang',
     positional: 'none',
@@ -370,7 +379,11 @@ const RULES_SUBCOMMANDS: readonly string[] = ['allow', 'lower', 'approve', 'refr
 export function resolveCommand(positionals: readonly string[]): { readonly command: Command; readonly rest: readonly string[] } | undefined {
   const [first, second] = positionals;
   if (first === undefined) return undefined;
-  const two = first === 'lang' || (first === 'profile' && second === 'confirm') || (first === 'rules' && RULES_SUBCOMMANDS.includes(second ?? ''));
+  const two =
+    first === 'lang' ||
+    (first === 'profile' && second === 'confirm') ||
+    (first === 'git-hook' && second === 'install') ||
+    (first === 'rules' && RULES_SUBCOMMANDS.includes(second ?? ''));
   const words = two ? 2 : 1;
   const name = words === 2 ? `${first} ${second ?? ''}` : first;
   const command = COMMANDS.find((candidate) => candidate.name === name);
