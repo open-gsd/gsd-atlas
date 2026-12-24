@@ -349,6 +349,29 @@ describe('gsd-atlas check: the report', () => {
     assert.equal(linesOf(ran.out).at(-1), 'No file changed, so there was nothing to check.');
   });
 
+  it('offers no exception for a rule that takes none, and names the first break that takes one', async () => {
+    const without = [{ id: 'atlas/protected-files' }, { id: 'atlas/unreviewed-approval' }, { id: 'shared/widgets', bundle: 'team-rules' }];
+    for (const over of without) {
+      const rule = { ...RULE, ...over };
+      const alone = await run(['check'], reply({ verdict: redirect({ rule, draft_path: 'okf/atlas/drafts/rules/x.md' }) }));
+      assert.doesNotMatch(alone.out, /exception,/, rule.id);
+      const mixed = await run(['check'], reply({ verdict: redirect({ rule, more_breaks: [aBreak({ path: 'src/b.js' })] }) }));
+      assert.match(mixed.out, /^To ask for an exception to break 2, write a draft under /m, rule.id);
+    }
+  });
+
+  it('says that a change to the profile waits for a person, after the enforcement line', async () => {
+    const ran = await run(['check'], reply({ profile_pending: 'edited_after_confirmation' }));
+    assert.equal(ran.exit, 0);
+    assert.equal(
+      linesOf(ran.out)[1],
+      'A change to the profile waits for a person (edited_after_confirmation); the committed profile applies until a person confirms again.',
+    );
+    assert.doesNotMatch((await run(['check'])).out, /waits for a person/);
+    const hostile = await run(['check'], reply({ profile_pending: 'x\n::error::made' }));
+    assert.doesNotMatch(hostile.out, /^\s*::/m);
+  });
+
   it('escapes what comes from the repository, so no value starts a line of its own', async () => {
     const evil = 'x\n::error::made up ##vso[task.made]\u001b[31m\u202e';
     const spoiled = aBreak({

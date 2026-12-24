@@ -21,7 +21,8 @@ import { inForce } from './bundle/in-force.ts';
 import { loadBundle } from './bundle/load.ts';
 import { createFolderReader } from './bundle/reader.ts';
 import { targetOfDraft } from './drafts.ts';
-import { exceptionFileName } from './judge.ts';
+import { takesException } from './exceptions.ts';
+import { exceptionFileName, RULE_IDS } from './judge.ts';
 import type { Finding } from './judge.ts';
 import { parseConcept } from './okf/frontmatter.ts';
 import { applyPrecedence, emptyRuleSet, factHash } from './precedence.ts';
@@ -296,6 +297,17 @@ test('the rules that protect the rule files are not opened', async () => {
       }
     }
     assert.deepEqual(listing(root), []);
+  });
+});
+
+test('a block offers an exception only where one is not refused', async () => {
+  await inRepo(async ({ root }) => {
+    for (const id of [...RULE_IDS, 'atlas/protected-files', 'atlas/unreviewed-approval']) {
+      const preview = await previewApply(inputFor(root, { ...ALLOW, rule: id }));
+      assert.equal(takesException({ id }), preview.ok || preview.reason !== 'protected_rule', id);
+    }
+    assert.equal(takesException({ id: 'shared/house/logger', bundle: 'house' }), false);
+    assert.equal(takesException({ id: 'repo/logger' }), true);
   });
 });
 

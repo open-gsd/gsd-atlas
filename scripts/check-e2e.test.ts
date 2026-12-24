@@ -234,6 +234,35 @@ test('a shared rules folder given with --rules-dir adds its rules for this run',
   assert.match(judged.stdout, /^Approved way: Use the team module\./m);
 });
 
+test('a changed rule file without a new approval exits 4, lists the approval first and offers no exception', async (t) => {
+  const w = await world(t);
+  const file = 'okf/atlas/rules/logger.md';
+  const rule = (module: string): string =>
+    [
+      '---',
+      'type: Governed Rule',
+      'title: Use the team logger',
+      `x-atlas-check: { kind: banned_import, specifier: ${module} }`,
+      'x-atlas-approved-way: { text: Use the team module. }',
+      'generated: { by: "human:owner-id", at: "2026-01-01T00:00:00Z" }',
+      'verified:',
+      '  - { by: "human:owner-id", at: "2026-01-01T00:00:00Z" }',
+      '---',
+      '',
+    ].join('\n');
+  await w.commit({ [file]: rule('invented-logger') });
+  await w.repo.git(['branch', '--force', 'base']);
+  await w.commit({ [file]: rule('invented-other') });
+
+  const ran = await w.run(['check', '--base', 'base']);
+  assert.equal(ran.exit, 4, ran.stderr + ran.stdout);
+  const lines = linesOf(ran.stdout);
+  assert.equal(lines[1], 'Approvals and exceptions in this change:', ran.stdout);
+  assert.match(lines[2] ?? '', /^ {2}"okf\/atlas\/rules\/logger\.md": rule, (missing|outdated), /, ran.stdout);
+  assert.match(ran.stdout, /\(atlas\/unreviewed-approval, /);
+  assert.doesNotMatch(ran.stdout, /To ask for an exception/);
+});
+
 test('nothing staged and no difference to the base pass and say so, also before the first commit, which is all new', async (t) => {
   const w = await world(t);
   for (const args of [['check', '--staged'], ['check', '--base', 'base'], ['check']]) {

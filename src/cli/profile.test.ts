@@ -179,6 +179,14 @@ describe('gsd-atlas profile', () => {
     assert.ok(!h.stdout.join('').includes('confirmed "'), 'there is no difference section');
   });
 
+  it('says that a change to the profile waits for a person', async () => {
+    const pending = statusReply({ status: 'confirmed', advising_only: false, profile: {}, pending: 'edited_after_confirmation' });
+    const h = harness({ replies: [pending, previewReply()] });
+    assert.equal(await h.run(['profile']), EXIT_OK);
+    const line = '  a change to the profile waits for a person (edited_after_confirmation); the committed profile applies until a person confirms again';
+    assert.ok(linesOf(h.stdout).includes(line), h.stdout.join(''));
+  });
+
   it('passes --repo and --cwd on both requests', async () => {
     const h = harness({ replies: [UNCONFIRMED, previewReply()] });
     assert.equal(await h.run(['profile', '--repo', 'r', '--cwd', 'r/sub']), EXIT_OK);
