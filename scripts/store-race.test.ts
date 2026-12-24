@@ -63,7 +63,8 @@ function opener(file: string, timeoutMs: number): { readonly held: Promise<void>
 
 /** Hold the write lock of a new database, as the process that creates it does before it is in WAL mode. */
 async function holding(file: string): Promise<{ release(): void }> {
-  const db = (await loadDriver('node:sqlite')).open(file, { readOnly: false, timeoutMs: 0, bigints: 'number' });
+  // With a busy timeout, as the openers have: COMMIT waits out one that is reading the file for a moment.
+  const db = (await loadDriver('node:sqlite')).open(file, { readOnly: false, timeoutMs: 5000, bigints: 'number' });
   db.exec('BEGIN IMMEDIATE');
   db.exec('CREATE TABLE made (x TEXT)');
   return {
