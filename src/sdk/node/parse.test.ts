@@ -186,7 +186,9 @@ test('what stands below a property is reached through it', () => {
   // A part of a module that is a module of its own has the part's keys, and the part is listed as a module.
   const types = property('`util.types`', { methods: [method('`util.types.isCog(value)`')] });
   const util = rowsOf({ modules: [page('util', { stability: 2, properties: [types] })] });
-  assert.deepEqual([...util.keys()], ['node:util', 'node:util#types', 'node:util/types', 'node:util/types#isCog']);
+  // `sys` is the same module under its older name.
+  const sys = ['node:sys', 'node:sys#types', 'node:sys#types.isCog'];
+  assert.deepEqual([...util.keys()], [...sys, 'node:util', 'node:util#types', 'node:util/types', 'node:util/types#isCog']);
   assert.equal(rowAt(util, 'node:util/types').kind, 'module');
 });
 

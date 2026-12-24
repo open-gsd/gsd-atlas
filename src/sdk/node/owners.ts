@@ -47,19 +47,115 @@ const ANY_PAGE: ReadonlyMap<string, string> = new Map([
   ['streamConsumers', 'stream/consumers'],
 ]);
 
-/** Per page, receivers that are objects a module exports: the specifier, and the object's path in that module. */
-const EXPORTED_OBJECTS: ReadonlyMap<string, ReadonlyMap<string, { readonly specifier: string; readonly path: string }>> = new Map([
+/**
+ * Per page, receivers that are objects a module exports: the specifier, and the object's path in that module, which an
+ * object that is the module itself does not have.
+ */
+const EXPORTED_OBJECTS: ReadonlyMap<string, ReadonlyMap<string, { readonly specifier: string; readonly path?: string }>> = new Map([
   ['perf_hooks', new Map([['performance', { specifier: 'perf_hooks', path: 'performance' }]])],
   ['permissions', new Map([['permission', { specifier: 'process', path: 'permission' }]])],
-  ['test', new Map(['describe', 'it', 'mock', 'suite', 'test'].map((name) => [name, { specifier: 'test', path: name }]))],
+  ['test', new Map(['assert', 'describe', 'it', 'mock', 'snapshot', 'suite', 'test'].map((name) => [name, { specifier: 'test', path: name }]))],
   ['v8', new Map([['promiseHooks', { specifier: 'v8', path: 'promiseHooks' }]])],
+  ['webstreams', new Map([['ReadableStream', { specifier: 'stream/web', path: 'ReadableStream' }]])],
+  ['worker_threads', new Map([['worker', { specifier: 'worker_threads' }]])],
 ]);
 
 /**
  * Objects a module exports that are modules of their own, as the start of their members' keys and of the same keys in the
  * part's module. Both spellings name one API, and its one key is the second.
  */
-const PARTS: ReadonlyMap<string, string> = new Map([['node:util#types.', 'node:util/types#']]);
+const PARTS: ReadonlyMap<string, string> = new Map([
+  ['node:util#types.', 'node:util/types#'],
+  ['node:path#posix.', 'node:path/posix#'],
+  ['node:path#win32.', 'node:path/win32#'],
+  ['node:assert#strict.', 'node:assert/strict#'],
+]);
+
+/** The sections of a page, by their `name` in the document, that are about another module than the page's. */
+const SECTION_MODULES: ReadonlyMap<string, string> = new Map([
+  ['inspector#promises_api', 'inspector/promises'],
+  ['zlib#iterable_compression', 'zlib/iter'],
+]);
+
+export const sectionModule = (page: string, name: string): string | undefined => SECTION_MODULES.get(`${page}#${name}`);
+
+/** A module that Node gives under another name too. */
+export interface Mirror {
+  readonly of: string;
+  readonly as: string;
+  /** Where the members of `of` stand under `as`, when not directly on it. The module itself is then not copied. */
+  readonly under?: string;
+  /** Members of `as` that are another member of `of` than the one of their name. */
+  readonly takes?: ReadonlyMap<string, string>;
+  /** A member of `of` that `as` does not share, nor what is below it. */
+  readonly without?: string;
+}
+
+export const MIRRORS: readonly Mirror[] = [
+  { of: 'util', as: 'sys' },
+  { of: 'util/types', as: 'sys', under: 'types.' },
+  { of: 'path', as: 'path/posix' },
+  { of: 'path', as: 'path/win32' },
+  {
+    of: 'assert',
+    as: 'assert/strict',
+    takes: new Map([
+      ['equal', 'strictEqual'],
+      ['notEqual', 'notStrictEqual'],
+      ['deepEqual', 'deepStrictEqual'],
+      ['notDeepEqual', 'notDeepStrictEqual'],
+    ]),
+  },
+  // Its `Session` is a class of its own.
+  { of: 'inspector', as: 'inspector/promises', without: 'Session' },
+];
+
+/** The objects whose members the instance members of a class are, by page and class. */
+const CLASS_OBJECTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['test#MockTracker', ['node:test#mock']],
+  ['test#MockTimers', ['node:test#mock.timers']],
+  ['webcrypto#Crypto', ['node:crypto#webcrypto', 'global#crypto']],
+  ['webcrypto#SubtleCrypto', ['node:crypto#subtle', 'node:crypto#webcrypto.subtle', 'global#crypto.subtle']],
+  ['worker_threads#LockManager', ['node:worker_threads#locks', 'global#navigator.locks']],
+]);
+
+export const keysOfObject = (page: string, className: string): readonly string[] => CLASS_OBJECTS.get(`${page}#${className}`) ?? [];
+
+/** Per page, the object whose name some bare headings have lost, and those headings. */
+const LOST_PREFIXES: ReadonlyMap<string, { readonly object: string; readonly names: ReadonlySet<string> }> = new Map([
+  [
+    'inspector',
+    {
+      object: 'DOMStorage',
+      names: new Set(['domStorageItemAdded', 'domStorageItemRemoved', 'domStorageItemUpdated', 'domStorageItemsCleared', 'registerStorage']),
+    },
+  ],
+  [
+    'process',
+    {
+      object: 'features',
+      names: new Set([
+        'cached_builtins',
+        'debug',
+        'inspector',
+        'ipv6',
+        'openssl_is_boringssl',
+        'require_module',
+        'tls',
+        'tls_alpn',
+        'tls_ocsp',
+        'tls_sni',
+        'typescript',
+        'uv',
+      ]),
+    },
+  ],
+]);
+
+export function objectOfLostPrefix(page: string, name: string): string | undefined {
+  const lost = LOST_PREFIXES.get(page);
+  return lost?.names.has(name) === true ? lost.object : undefined;
+}
 
 /** `key` as the part's own module spells it, when it is a member of such a part. */
 export function partKey(key: string): string {

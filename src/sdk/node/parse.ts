@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 
 import type { SdkRecord, SdkSymbolRow } from '../../fact-store/index.ts';
-import { ownerOf, pageOf, partKey } from './owners.ts';
+import { keysOfObject, MIRRORS, objectOfLostPrefix, ownerOf, pageOf, partKey, sectionModule } from './owners.ts';
 import { replacementIn } from './replacement.ts';
 import { stabilityMajor } from './stability.ts';
 
@@ -162,6 +162,8 @@ interface Context {
   readonly inClass?: { readonly name: string; readonly key: string };
   /** The object a section of the global page is named after: its bare members are members of that object. */
   readonly object?: string;
+  /** The module a section is about, where it is another one than the page's. */
+  readonly part?: string;
   /** The property or method whose entry this one stands below. */
   readonly holder?: Holder;
   readonly depth: number;
@@ -267,11 +269,17 @@ function walk(document: Entry, sourceUrl: string): Walked {
   /** The key of a name written on a page outside a class, and the module it is imported from. */
   function ownedKey(parts: readonly string[], context: Context, isClass: boolean): { readonly key: string; readonly specifier?: string } {
     const receiver = parts.length > 1 ? (parts[0] as string) : (context.object ?? '');
-    const path = parts.length > 1 ? parts.slice(1).join('.') : (parts[0] as string);
+    const lost = parts.length === 1 && context.object === undefined ? objectOfLostPrefix(context.stem, parts[0] as string) : undefined;
+    const path = parts.length > 1 ? parts.slice(1).join('.') : lost === undefined ? (parts[0] as string) : `${lost}.${parts[0] as string}`;
     // The loader's page heads the loader by its own name, which a heading may also write before a member of it.
     const loader = context.stem === 'modules' && parts[0] === 'require';
     let owner = ownerOf(loader ? 'require' : receiver, context.stem);
     if (isClass && 'instance' in owner && modules.has(receiver)) owner = { specifier: receiver };
+    const about = pageOf(context.stem);
+    // Below a section about another module, what the page's module would own is that module's.
+    if (context.part !== undefined && 'specifier' in owner && 'specifier' in about && owner.specifier === about.specifier && owner.path === undefined) {
+      owner = { specifier: context.part };
+    }
     if ('global' in owner) return { key: `global#${loader ? parts.join('.') : path}` };
     if ('instance' in owner) return { key: `${context.pageKey}#${receiver === '' ? context.stem : receiver}#${path}` };
     const inside = owner.path === undefined ? '' : `${owner.path}.`;
@@ -306,8 +314,9 @@ function walk(document: Entry, sourceUrl: string): Walked {
 
   /** What stands below a property or a method. Its events are not read. */
   function below(entry: Entry, holder: Holder, context: Context): void {
-    const { stem, pageKey, pageStability } = context;
-    const inside = { stem, pageKey, pageStability, held: stabilityOf(entry) ?? context.held, depth: context.depth + 1 };
+    const { stem, pageKey, pageStability, part } = context;
+    const held = stabilityOf(entry) ?? context.held;
+    const inside = { stem, pageKey, pageStability, held, ...(part === undefined ? {} : { part }), depth: context.depth + 1 };
     // A class below a property is what the property holds.
     const classes = holder.called ? [] : listOf(entry, 'classes');
     if (inside.depth > MAX_DEPTH) {
@@ -357,6 +366,11 @@ function walk(document: Entry, sourceUrl: string): Walked {
       else {
         key = `${inClass.key}#${rest}`;
         kind = `instance-${kind}`;
+        // The class of an object that code reaches by name. A global takes no level but the entry's own.
+        for (const object of keysOfObject(context.stem, inClass.name)) {
+          const around = object.startsWith('global#') ? null : (context.held ?? context.pageStability);
+          add(`${object}.${rest}`, KINDS[list], entry, { pageStability: null, held: around }, false);
+        }
       }
     }
     add(key, kind, entry, context, holder === undefined || parts.length > 1);
@@ -392,8 +406,10 @@ function walk(document: Entry, sourceUrl: string): Walked {
         const level = stabilityOf(nested);
         const differs = level !== null && stabilityMajor(level) !== stabilityMajor(context.pageStability);
         const held = level === null ? context.held : differs ? level : null;
+        const part = sectionModule(context.stem, textOf(nested, 'name') ?? '');
         children(nested, {
           ...context,
+          ...(part === undefined ? {} : { part }),
           // The level of a section about a global object is the object's: its members do not take it, nor the page's.
           ...(object === undefined ? { held } : { object, held: null, pageStability: differs ? null : context.pageStability }),
           depth: context.depth + 1,
@@ -454,7 +470,27 @@ function walk(document: Entry, sourceUrl: string): Walked {
     const pageStability = levels.size === 1 ? ([...levels][0] as string | null) : null;
     if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability, held: null });
   }
+  mirror(rows);
   return { rows, skipped, written, listed };
+}
+
+/** The rows of each module under the other names Node gives it. A row that the document has under a name stays. */
+function mirror(rows: Map<string, SdkSymbolRow[]>): void {
+  for (const { of, as, under, takes, without } of MIRRORS) {
+    const from = `node:${of}`;
+    const to = `node:${as}#${under ?? ''}`;
+    const copies: (readonly [string, readonly SdkSymbolRow[]])[] = [];
+    for (const [key, candidates] of rows) {
+      if (key === from && under === undefined) copies.push([`node:${as}`, candidates]);
+      if (!key.startsWith(`${from}#`)) continue;
+      const member = key.slice(from.length + 1);
+      const first = member.split(/[.#]/, 1)[0] as string;
+      if (first === without) continue;
+      if (takes?.has(first) !== true) copies.push([`${to}${member}`, candidates]);
+      for (const [name, source] of takes ?? []) if (source === first) copies.push([`${to}${name}${member.slice(first.length)}`, candidates]);
+    }
+    for (const [key, candidates] of copies) if (!rows.has(key)) rows.set(key, candidates.map((row) => ({ ...row, key })));
+  }
 }
 
 /** Whether an entry, or its class, object or section, marks its API as something other than stable. */
