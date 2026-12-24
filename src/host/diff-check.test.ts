@@ -1,0 +1,358 @@
+/**
+ * The diff check on a fake and on one real source tree. The rules are stood in for by one invented API, `widgets`: every
+ * call of `widgets.frobnicate` is one use, and a text holding `UNREADABLE` is one the rules cannot read.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+
+import { openLedger } from '../guide/index.ts';
+import type { JudgedBreak, Ledger } from '../guide/index.ts';
+import { createFakeSourceTree, createSourceTree } from '../source-tree/index.ts';
+import type { SourceTree } from '../source-tree/index.ts';
+import { createTempGitRepo, FakeClock, makeTempDir } from '../test-kit/index.ts';
+import { createDiffCheck, DIFF_CHECK_DEADLINE_MS } from './diff-check.ts';
+import type { DiffCheck, DiffRepo, DiffResult } from './diff-check.ts';
+import { setupRunner } from './harness.test.ts';
+
+const RULE = 'atlas/experimental-api';
+const KEY = 'node:widgets#frobnicate';
+const CALL = 'widgets.frobnicate();\n';
+const HEAD = "import widgets from 'node:widgets';\n";
+const calls = (times: number): string => HEAD + CALL.repeat(times);
+
+const use = (target: string): JudgedBreak => ({
+  rule: {
+    id: RULE,
+    title: 'No experimental API',
+    source: 'a built-in rule of gsd-atlas',
+    status: 'stable',
+    enforced_as: 'exact_fact',
+    applies_to: ['node'],
+    verified_by: 'gsd-atlas',
+  },
+  approved_way: 'call widgets.tidy instead',
+  facts: {},
+  target,
+  key: KEY,
+});
+
+const findingsOf = (_repo: DiffRepo, file: string, content: string): Promise<readonly JudgedBreak[] | null> =>
+  Promise.resolve(content.includes('UNREADABLE') ? null : Array.from(content.split(CALL.trim()).slice(1), () => use(file)));
+
+async function ledgerIn(t: TestContext): Promise<{ readonly ledger: Ledger; readonly dir: string }> {
+  const dir = makeTempDir();
+  t.after(() => dir.cleanup());
+  const ledger = dir.adopt(await openLedger({ file: path.join(dir.path, 'ledger.db'), clock: new FakeClock() }));
+  return { ledger, dir: dir.path };
+}
+
+/** A diff check over `repo`, and what a test does to and asks of it in the session `s1`. */
+async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock()) {
+  const { ledger, dir } = await ledgerIn(t);
+  const check: DiffCheck<DiffRepo> = createDiffCheck({
+    sourceTree: (at) => at.tree,
+    ledgerOf: () => Promise.resolve(ledger),
+    findingsOf,
+    clock,
+    deadlineMs: DIFF_CHECK_DEADLINE_MS,
+  });
+  const session = { session_id: 's1' };
+  return {
+    check,
+    ledger,
+    dir,
+    before: (id = 'c1') => check.before(repo, session, id),
+    after: (id = 'c1') => check.after(repo, session, id),
+    atStop: () => check.atStop(repo, session),
+    letThrough: (files: readonly { readonly path: string; readonly text: string | null }[]) => check.letThrough(repo, session, files),
+    /** Keeps what a command broke open, as the Guide does. */
+    keep: (result: Pick<DiffResult, 'breaks'>) =>
+      ledger.setOpenBreaks(
+        repo.worktree,
+        's1',
+        result.breaks.map((broken) => ({ rule: broken.rule.id, target: broken.target ?? '', key: broken.key ?? '', baseline: broken.baseline ?? 0 })),
+      ),
+  };
+}
+
+/** A fake tree whose working files a test changes as it goes: a text writes a file, null deletes a committed one. */
+async function faked(t: TestContext, committed: Record<string, string>, ignored: readonly string[] = []) {
+  const working: Record<string, string | null> = {};
+  const tree = createFakeSourceTree({ committed, working, ignored });
+  const asked: string[] = [];
+  const watched: SourceTree = {
+    ...tree,
+    readBlobs: (ids) => {
+      asked.push(...ids);
+      return tree.readBlobs(ids);
+    },
+  };
+  return { ...(await checking(t, { tree: watched, worktree: '/fake' })), working, asked };
+}
+
+const paths = (files: readonly { readonly path: string }[]): string[] => files.map((file) => file.path);
+const brokenIn = (breaks: readonly JudgedBreak[]): (string | undefined)[] => breaks.map((broken) => broken.target);
+
+test('a clean file changed by the command is one change with its committed text', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  const result = await world.after();
+  assert.deepEqual(result.changes, [{ path: 'src/a.ts', before: calls(0), after: calls(1) }]);
+  assert.deepEqual(brokenIn(result.breaks), ['src/a.ts']);
+  assert.deepEqual([result.breaks[0]?.moment, result.breaks[0]?.baseline], ['after', 0]);
+  assert.deepEqual(result.elsewhere, []);
+});
+
+test('a dirty file is held only to what was added', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  world.working['src/a.ts'] = calls(1);
+  world.working['src/b.ts'] = calls(2);
+  await world.before();
+  world.working['src/a.ts'] = calls(2);
+  world.working['src/b.ts'] = `${calls(2)}// touched\n`;
+  const result = await world.after();
+  assert.deepEqual(brokenIn(result.breaks), ['src/a.ts']);
+  assert.equal(result.breaks[0]?.baseline, 1);
+  assert.deepEqual(
+    result.changes.map(({ before }) => before),
+    [null, null],
+    'the old text of a file that was already changed is not kept',
+  );
+  assert.deepEqual(world.asked, [], 'and it is not read from git');
+});
+
+test('an added use that is gone again holds nothing, though an old one is left', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  world.working['src/a.ts'] = calls(1);
+  await world.before();
+  world.working['src/a.ts'] = calls(2);
+  world.keep(await world.after());
+  assert.deepEqual(brokenIn((await world.atStop()).open), ['src/a.ts']);
+  world.working['src/a.ts'] = `${calls(1)}// corrected\n`;
+  assert.deepEqual((await world.atStop()).open, []);
+});
+
+test('a file changed before the command and left alone is not a change of it', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  world.working['src/b.ts'] = calls(1);
+  await world.before();
+  world.working['src/a.ts'] = `${calls(0)}// mine\n`;
+  const result = await world.after();
+  assert.deepEqual(paths(result.changes), ['src/a.ts']);
+  assert.deepEqual(result.breaks, []);
+  assert.deepEqual(result.elsewhere, [{ path: 'src/b.ts' }]);
+});
+
+test('a new file has no old text, and everything it uses is new', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  await world.before();
+  world.working['src/new.ts'] = calls(1);
+  const result = await world.after();
+  assert.deepEqual(result.changes, [{ path: 'src/new.ts', before: null, after: calls(1) }]);
+  assert.deepEqual(brokenIn(result.breaks), ['src/new.ts']);
+});
+
+test('a deleted file brings no break', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(1) });
+  await world.before();
+  world.working['src/a.ts'] = null;
+  const result = await world.after();
+  assert.deepEqual(result.changes, [{ path: 'src/a.ts', before: calls(1), after: null }]);
+  assert.deepEqual(result.breaks, []);
+});
+
+test('a renamed file with its old break brings none, and one that gains a use brings one', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(1), 'src/c.ts': calls(1) });
+  await world.before();
+  world.working['src/a.ts'] = null;
+  world.working['src/b.ts'] = calls(1);
+  assert.deepEqual((await world.after()).breaks, []);
+
+  await world.before('c2');
+  world.working['src/c.ts'] = null;
+  world.working['src/d.ts'] = calls(2);
+  const moved = await world.after('c2');
+  assert.deepEqual(brokenIn(moved.breaks), ['src/d.ts']);
+  assert.equal(moved.breaks[0]?.baseline, 1, 'the use that moved in is not one the command wrote');
+});
+
+test('a file the rules cannot read, before or after, holds nothing', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  world.working['src/a.ts'] = `${calls(0)}UNREADABLE\n`;
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  world.working['src/b.ts'] = `${calls(1)}UNREADABLE\n`;
+  const result = await world.after();
+  assert.deepEqual(result.breaks, []);
+  assert.deepEqual(paths(result.changes), ['src/a.ts', 'src/b.ts']);
+});
+
+test('without a record nothing is held against the session', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  world.working['src/a.ts'] = calls(1);
+  const result = await world.after('never recorded');
+  assert.deepEqual(result.changes, []);
+  assert.deepEqual(result.breaks, []);
+  assert.deepEqual(result.elsewhere, [{ path: 'src/a.ts' }]);
+});
+
+test('a record is taken once, and two commands that overlap each keep their own', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  await world.before('first');
+  world.working['src/a.ts'] = calls(1);
+  await world.before('second');
+  world.working['src/b.ts'] = calls(1);
+  assert.deepEqual(brokenIn((await world.after('second')).breaks), ['src/b.ts']);
+  assert.deepEqual(brokenIn((await world.after('first')).breaks), ['src/a.ts', 'src/b.ts']);
+  const again = await world.after('first');
+  assert.deepEqual([again.changes, again.breaks], [[], []]);
+});
+
+test('a listing over the deadline leaves no record, so nothing is a break', async (t) => {
+  const committed = { 'src/a.ts': calls(0) };
+  const working: Record<string, string> = {};
+  const tree = createFakeSourceTree({ committed, working });
+  const listing = Promise.withResolvers<void>();
+  let held = true;
+  const slow: SourceTree = {
+    ...tree,
+    snapshot: async (worktree) => {
+      if (held) await listing.promise;
+      return tree.snapshot(worktree);
+    },
+  };
+  const clock = new FakeClock();
+  const world = await checking(t, { tree: slow, worktree: '/fake' }, clock);
+  let ended = false;
+  const recording = assert.rejects(
+    world.before().finally(() => {
+      ended = true;
+    }),
+    /deadline/,
+  );
+  // The clock moves only once the deadline is armed.
+  while (clock.pending() === 0 && !ended) await new Promise((resolve) => setImmediate(resolve));
+  await clock.advance(DIFF_CHECK_DEADLINE_MS);
+  await recording;
+  // The listing ends after the command ran: it must not be kept as what was there before.
+  working['src/a.ts'] = calls(1);
+  held = false;
+  listing.resolve();
+  for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  const result = await world.after();
+  assert.deepEqual([result.changes, result.breaks, result.elsewhere], [[], [], [{ path: 'src/a.ts' }]]);
+});
+
+test('Stop holds only for an open break that is still in its file', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  world.keep(await world.after());
+  const still = await world.atStop();
+  assert.deepEqual(brokenIn(still.open), ['src/a.ts']);
+  assert.equal(still.open[0]?.moment, 'stop');
+  assert.deepEqual(still.elsewhere, []);
+  world.working['src/a.ts'] = `${calls(0)}// corrected\n`;
+  assert.deepEqual((await world.atStop()).open, []);
+});
+
+test('Stop does not hold for a break somebody else wrote', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = `${calls(0)}// mine\n`;
+  world.keep(await world.after());
+  world.working['src/b.ts'] = calls(1);
+  world.working['src/a.ts'] = calls(1);
+  const stop = await world.atStop();
+  assert.deepEqual(stop.open, []);
+  assert.deepEqual(stop.elsewhere, [{ path: 'src/a.ts' }, { path: 'src/b.ts' }]);
+});
+
+test('a record without its event after holds nothing at Stop', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  const stop = await world.atStop();
+  assert.deepEqual([stop.open, stop.elsewhere], [[], [{ path: 'src/a.ts' }]]);
+});
+
+test('what a command and a let-through edit wrote is the session\'s own until somebody changes it', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0), 'src/gone.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = `${calls(0)}// by the command\n`;
+  await world.after();
+  await world.letThrough([
+    { path: 'src/b.ts', text: `${calls(0)}// by an edit\n` },
+    { path: 'src/gone.ts', text: null },
+  ]);
+  world.working['src/b.ts'] = `${calls(0)}// by an edit\n`;
+  world.working['src/gone.ts'] = null;
+  assert.deepEqual((await world.atStop()).elsewhere, []);
+  world.working['src/a.ts'] = `${calls(0)}// by a test run\n`;
+  world.working['src/b.ts'] = `${calls(0)}// by a test run\n`;
+  assert.deepEqual((await world.atStop()).elsewhere, [{ path: 'src/a.ts' }, { path: 'src/b.ts' }]);
+});
+
+test('a change of another program is listed once', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'notes.md': 'old\n' }, ['build/']);
+  world.working['notes.md'] = 'new\n';
+  world.working['build/out.ts'] = calls(1);
+  assert.deepEqual((await world.atStop()).elsewhere, [{ path: 'notes.md' }], 'an ignored file is left out');
+  assert.deepEqual((await world.atStop()).elsewhere, []);
+  await world.before();
+  assert.deepEqual((await world.after()).elsewhere, []);
+  world.working['notes.md'] = 'newer\n';
+  assert.deepEqual((await world.atStop()).elsewhere, [{ path: 'notes.md' }]);
+});
+
+test('no source text is stored', async (t) => {
+  const marker = 'marker-that-only-the-source-holds';
+  const world = await faked(t, { 'src/a.ts': `// ${marker} committed\n` });
+  world.working['src/b.ts'] = `${calls(1)}// ${marker} dirty\n`;
+  await world.before();
+  world.working['src/a.ts'] = `${calls(1)}// ${marker} after\n`;
+  world.keep(await world.after());
+  await world.before('c2');
+  await world.letThrough([{ path: 'src/c.ts', text: `// ${marker} let through\n` }]);
+  await world.atStop();
+  const stored = Buffer.concat(fs.readdirSync(world.dir).map((name) => fs.readFileSync(path.join(world.dir, name))));
+  assert.equal(stored.includes('src/a.ts'), true, 'the ledger was read');
+  assert.equal(stored.includes(marker), false);
+});
+
+test('on a real source tree, a command is held to what it wrote in its own worktree', async (t) => {
+  const runner = setupRunner;
+  const repo = await createTempGitRepo({ runner, files: { 'src/a.ts': calls(0), 'src/b.ts': calls(1), 'src/c.ts': calls(0) } });
+  t.after(() => repo.cleanup());
+  const linked = path.join(path.dirname(repo.dir), 'linked');
+  await repo.git(['worktree', 'add', '--quiet', '-b', 'side', linked]);
+  const write = (file: string, text: string): void => fs.writeFileSync(path.join(linked, file), text);
+  // The linked worktree has a commit of its own: what it holds is clean there.
+  write('src/c.ts', `${calls(0)}// on the side branch\n`);
+  await repo.git(['-C', linked, 'commit', '--quiet', '--no-verify', '-am', 'side']);
+
+  const tree = createSourceTree({ runner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  const world = await checking(t, { tree, worktree: fs.realpathSync.native(linked) });
+  await world.before();
+  write('src/a.ts', calls(1));
+  write('src/new.ts', calls(1));
+  fs.rmSync(path.join(linked, 'src/b.ts'));
+  const result = await world.after();
+  assert.deepEqual(paths(result.changes), ['src/a.ts', 'src/b.ts', 'src/new.ts']);
+  assert.equal(result.changes[0]?.before, calls(0));
+  assert.deepEqual(result.changes[1], { path: 'src/b.ts', before: calls(1), after: null });
+  // One use moved out with the deleted file, so only one of the two that came in is new.
+  assert.equal(result.breaks.length, 2);
+  assert.deepEqual(result.elsewhere, []);
+
+  // A command that commits, or brings commits in, leaves clean files, which commit and CI judge.
+  await world.before('commit');
+  write('src/c.ts', calls(3));
+  await repo.git(['-C', linked, 'commit', '--quiet', '--no-verify', '-am', 'more', '--', 'src/c.ts']);
+  const committed = await world.after('commit');
+  assert.deepEqual([committed.breaks, committed.elsewhere], [[], []]);
+});
