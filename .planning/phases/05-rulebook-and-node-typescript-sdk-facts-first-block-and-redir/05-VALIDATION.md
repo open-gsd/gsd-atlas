@@ -103,3 +103,7 @@ Test files are targets from research. Each plan's own `<automated>` command is t
 ### Gap plans 05-47 to 05-52
 
 Their requirements are SDK-01, RULE-01, RULE-06 and PROF-06, which the map above lists. Each task has an automated command, and each was run. New cases stand in `src/sdk/node/*.test.ts`, `src/rulebook/**/*.test.ts`, `src/host/facts.test.ts`, `src/host/rulebook.test.ts`, `src/host/guide.test.ts`, `src/host/diff-check.test.ts`, `scripts/first-block-e2e.test.ts` and `scripts/verdict-parity.test.ts`. The comparison with Node's real documents is run by hand, because these documents do not go into the repository.
+
+### Gap plans 05-53 to 05-57
+
+Their requirements are SDK-01, SDK-03, RULE-01, RULE-02, RULE-05, RULE-06, PROF-06, GUIDE-05, GUIDE-06, GUIDE-08, GUIDE-09, GUIDE-13, INTG-01 and COORD-08, which the map above lists. Each of the 13 tasks has an automated command, and each was run. `scripts/verdict-parity.test.ts` now takes every kind of break through every route, in a repository without TypeScript. Other new cases stand in the test files that the section above names, and in `src/rulebook/node-range.test.ts` and `src/rulebook/authored.test.ts`. The comparison with Node's real documents is run by hand here too.

@@ -166,3 +166,27 @@ _Depth: deep_
 | WR-02 | fixed: a replacement is judged by the lines of the range | 4db9fcc |
 | IN-01 | fixed: a mark on a browser global follows D-54 | 00b819d |
 | Note on `ask how` | no change: the answer for a browser global says when it only advises | none |
+
+---
+
+# Gap closure 05-53 to 05-56, code review
+
+Reviewed on 2026-12-24 at c49403f, 28 files of `src/`: 1 critical finding, 4 warnings and 6 notes. The findings U1 to U6 are those of the security audit of the same state. Each was shown by a run before it was fixed.
+
+| Finding | What happened | Disposition | Commit |
+|---|---|---|---|
+| CR-1 | A missing API blocked although the code gives a default for it, takes it below a `?.`, or only writes it | fixed: such a use is advice (D-03) | bd5bd50, bf7858a |
+| U1 | A rule file that was damaged and repaired hid a new break of another rule of its bundle | fixed: each rule is asked, not its bundle | ba43c22 |
+| WR-1 | A mended break stayed open while any other rule file could not be read | fixed | ba43c22 |
+| WR-2, U5 | A caller waited for the older line | fixed: it waits for the lines of its range | 85fced4 |
+| WR-3 | Eight faults that no test noticed | fixed: each now fails a test | ba43c22, 103ef7b, 54f5ef9 |
+| WR-4, IN-1 | A moved use was told as new when facts arrived, and a new use in a clean file was not told when a rule became readable | fixed | ba43c22 |
+| U2 | A pattern of thousands of names on a global took 12.5 s and 867 MB | fixed: it counts against the bound of work | bab8416 |
+| U3 | The versions of a removal had no bound | fixed | 103ef7b |
+| U4 | Removing a rule ends its open break without a word | left, older than these plans; listed in 05-SECURITY.md | none |
+| U6 | `import { default as u }`, a template literal as index and a destructuring assignment gave no use | fixed | 7359499 |
+| IN-2 | A file that assigns `Buffer` its own value was judged as using Node's | fixed for Node's own globals; a hand-written rule still sees it | 35ff214, 6841c96 |
+| IN-3 | A member many levels below a known API is silent | left: the first eight members are read | none |
+| IN-4 | Whether the bare name of an internal module such as `_stream_wrap` is Node's depends on the Node that runs Atlas | left | none |
+| IN-5 | `fs.F_OK` and `process.assert` get the general way although the note names a module | left | none |
+| IN-6 | A catalog written by an earlier build of this branch lacks the new rows | left: nothing of it was released | none |

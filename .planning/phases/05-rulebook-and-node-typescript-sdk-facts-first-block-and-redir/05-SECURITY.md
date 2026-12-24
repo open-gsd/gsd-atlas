@@ -155,6 +155,22 @@ created: "2026-12-23"
 | T-05-120 | Denial of Service | a range that names a very old line | low | accept | At most one document for each released line, one after the other, each under the size and time limits of `src/sdk/node/fetch.ts`. An open range from the same line asks for as many today. (05-52) | closed |
 | T-05-121 | Tampering | a level dropped as lifted although it is the page's own | low | mitigate | The level and its words must both be those of one `miscs` entry of the same page. No page of Node 18 to 26 that code can import loses a level of its own (Task 3, step 3). (05-52) | closed |
 | T-05-122 | Information Disclosure | the releases that are asked for show the lowest line of the range | low | accept | As the amendment of 2026-12-23 to ADR 3 says of the lines today; no request carries anything else of a project. (05-52) | closed |
+| T-05-123 | Elevation of Privilege | a refused API written by a shell command instead | high | mitigate | Task 1: the look after a command and Stop count every finding whose facts were there; the case in guide.test.ts goes through the host. Since ba43c22 the question is asked for each rule and not for its bundle, so a rule file that is damaged and repaired hides no other rule. (05-53) | closed |
+| T-05-124 | Tampering | an agent that breaks a rule file to end its open breaks | medium | mitigate | Task 2: a break of a bundle that cannot be read stays as unread and is never called resolved. A mended break of a rule that did load ends since ba43c22, also beside a rule file that cannot be read. (05-53) | closed |
+| T-05-125 | Denial of Service | old uses that hold a session after a source of facts comes back | medium | mitigate | Both looks are filtered by the reasons of both, and a bundle that was unread before adds nothing new. (05-53) | closed |
+| T-05-126 | Denial of Service | a crafted heading or text that makes a pattern run long | medium | mitigate | Heading and text are cut to `MAX_NAME_LENGTH` and `MAX_TEXT_LENGTH` before a pattern runs, and the case `hostile input gives a result and never throws` covers the page. Both bounds have tests since 54f5ef9. The versions and names of an entry are bounded since 103ef7b. (05-54) | closed |
+| T-05-127 | Tampering | a name that is wrongly called removed and then blocks | high | mitigate | Only an End-of-Life entry with a version makes the row, a name with a row of its own keeps it, and every such key is tried on the running Node. (05-54) | closed |
+| T-05-128 | Information Disclosure | text of Node's documentation in the public repository | medium | mitigate | The tables hold names and Atlas's reasons, the tests invented texts, and `scripts/sdk-content.test.ts` runs in both tasks. (05-54) | closed |
+| T-05-129 | Elevation of Privilege | a refused API reached through a member below it | medium | mitigate | Task 3 judges the nearest known API; the cases cover an expression, a pattern and a guard. (05-55) | closed |
+| T-05-130 | Denial of Service | a very long member chain | medium | mitigate | At most six members above a use are kept, and the bound of work for one file stays. Its two cases run in Task 3. The members of a pattern on a global count against the bound of work since bab8416. (05-55) | closed |
+| T-05-131 | Denial of Service | correct front-end code refused for `import.meta` | medium | mitigate | D-54: outside a file that loads a Node module a built-in rule only advises. The three members that block everywhere are in no browser (D-56). (05-55) | closed |
+| T-05-132 | Denial of Service | a wrong block of an API that Node still has | high | mitigate | Only a row of kind `removed` blocks, a line that documents the API again takes it back, and the comparison of Task 2 tries every such name on the running Node. (05-56) | closed |
+| T-05-133 | Denial of Service | a failed download of line 20 that leaves the rules unchecked | medium | mitigate | `covers`, `ready` and `needed` do not know of it; it is built last. The case of Task 1 lets it fail. Since 85fced4 a caller waits only for the lines of its range. (05-56) | closed |
+| T-05-134 | Information Disclosure | one more request to nodejs.org | low | accept | It carries no name, path or setting of the project, like the others, and `nodejs-api-data` turns it off. (05-56) | closed |
+| T-05-135 | Spoofing | a replacement that the range lacks | medium | mitigate | The replacement passes `usable` over the project's range, whichever line named it. (05-56) | closed |
+| T-05-136 | Elevation of Privilege | a route that loses a kind of break again | high | mitigate | Task 1 drives every kind through every route with the real bins and compares it with the edit hook. (05-57) | closed |
+| T-05-137 | Information Disclosure | text of Node's documentation or a person's name in a public page | medium | mitigate | The pages describe Atlas's own behaviour in its own words, and `scripts/sdk-content.test.ts` runs in Task 2. (05-57) | closed |
+| T-05-138 | Repudiation | a page that promises a block the code does not give | low | mitigate | Each statement is checked against the source files under `read_first`; the limits that stay are listed. (05-57) | closed |
 
 *Status: open · closed · open — below high threshold (non-blocking)*
 *Severity: critical > high > medium > low — only open threats at or above workflow.security_block_on count toward threats_open*
@@ -177,6 +193,7 @@ created: "2026-12-23"
 | R-05-09 | T-05-118 | A question names at most a fixed number of symbols, and each gives one pass over the modules. | the Open GSD team, in the phase plans | 2026-12-24 |
 | R-05-10 | T-05-120 | One document for each released line, one after the other, each under the size and time limits of the download. | the Open GSD team, in the phase plans | 2026-12-24 |
 | R-05-11 | T-05-122 | A request shows the lowest Node line of the range and nothing else of a project. | the Open GSD team, in the phase plans | 2026-12-24 |
+| R-05-12 | T-05-134 | The request for line 20 carries no name, path or setting of a project, like the others, and `nodejs-api-data` turns it off. | the Open GSD team, in the phase plans | 2026-12-24 |
 
 *Accepted risks do not resurface in future audit runs.*
 
@@ -202,10 +219,18 @@ Below the blocking threshold, and known:
 | 2026-12-23 | 105 | 105 | 0 | orchestrator, after the fixes |
 | 2026-12-24 | 123 | 121 | 2 (T-05-106, T-05-107) | gsd-security-auditor over the gap plans, at 1a313a1 |
 | 2026-12-24 | 123 | 123 | 0 | orchestrator, after the fixes, at 8ef7be1; T-05-116 to T-05-118 read by the orchestrator |
+| 2026-12-24 | 139 | 136 | 3 (T-05-123, T-05-130, T-05-134) | gsd-security-auditor over plans 05-53 to 05-56, at c49403f |
+| 2026-12-24 | 139 | 139 | 0 | orchestrator, after the fixes, at c3b17ae; the bypass scripts of the audit run again; T-05-136 to T-05-138 read by the orchestrator |
 
 The first audit counted T-05-101 as closed. The code review then showed a way around it, which f0ece7d closes. After the fixes only the open items and the weak points of the audit were looked at again, not the whole register.
 
 The audit of 2026-12-24 also found that nothing bounded the length of a key: a crafted document of 2.5 MB took 882 MB of memory. It is fixed in aaa3702 and noted at T-05-105. Two consequences of decisions stay: while a newer Node line is missing, the availability rule is unchecked for a closed range, and a browser global that is written before the file loads a Node module is blocked by the check against the base commit and not by the edit hook.
+
+The second audit of 2026-12-24 found three more things that no threat named. The versions of a removal had no bound, so a crafted document of 3.1 MB gave a catalog of 1,018 MB: fixed in 103ef7b. A download of line 20 that hangs held `atlas check`: fixed in 85fced4. An import of `default` under a name gave no use: fixed in 7359499. These limits stay after a shell command and at Stop:
+
+- While the whole shared folder is away, its rules judge nothing. A use written then is not told later. The verdict lists the rules as not checked.
+- A rule that a command removes and commits, and a shared rule file that is deleted, end the breaks of that rule without a word.
+- A use of a rule that was not loaded before the command is not told when the command writes it into a file that was already changed.
 
 ---
 
