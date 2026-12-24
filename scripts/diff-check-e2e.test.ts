@@ -40,6 +40,8 @@ const DOCUMENT = {
       methods: [{ type: 'method', name: 'frobnicate', textRaw: '`widgets.frobnicate()`', stability: 1.1, meta: { added: ['v24.0.0'] } }],
     },
   ],
+  // An experimental global that is not one of Node's own.
+  classes: [{ type: 'class', name: 'Sprocket', textRaw: 'Class: `Sprocket`', source: 'doc/api/globals.md', stability: 1, meta: { added: ['v24.0.0'] } }],
 };
 
 const PLAIN = "export const farewell = 'bye';\n";
@@ -341,4 +343,34 @@ test('Stop still holds after a restart', async (t) => {
   const first = await atStop(made);
   assert.equal(first.decision, 'block');
   assert.match(String(first.reason), ALREADY_WRITTEN);
+});
+
+test('a global that browsers have too is told after a command only in a file that loads a Node module', async (t) => {
+  const made = await world(t);
+  const BARE = 'new Sprocket();\n';
+  const NODE = `import 'node:fs';\n${BARE}`;
+
+  // The answer may still name rules that could not be checked, so it is only asked not to name the global.
+  assert.doesNotMatch(await command(made, () => put(made, 'src/page.ts', BARE)), /Sprocket/);
+  assert.deepEqual(await atStop(made), {});
+
+  // The use was counted before, so loading a Node module later makes it no new one.
+  assert.doesNotMatch(await command(made, () => put(made, 'src/page.ts', NODE)), /Sprocket/);
+  assert.deepEqual(await atStop(made), {});
+
+  const told = await command(made, () => put(made, 'src/server.ts', NODE));
+  assert.match(told, ALREADY_WRITTEN);
+  assert.match(told, /global#Sprocket/);
+  const first = await atStop(made);
+  assert.equal(first.decision, 'block');
+  assert.match(String(first.reason), /global#Sprocket/);
+
+  assert.doesNotMatch(await command(made, () => put(made, 'src/server.ts', BARE)), ALREADY_WRITTEN);
+  assert.deepEqual(await atStop(made), {});
+
+  // The edit hook says the same of the same two texts.
+  const advised = await written(made, 'src/view.ts', BARE);
+  assert.doesNotMatch(advised, /permissionDecision/);
+  assert.match(advised, /global#Sprocket in src\/view\.ts: .*browsers have this global too\./);
+  assert.match(await written(made, 'src/worker.ts', NODE), /"permissionDecision":"deny"/);
 });

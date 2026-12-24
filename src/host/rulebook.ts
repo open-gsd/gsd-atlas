@@ -52,7 +52,7 @@ import type {
 } from '../rulebook/index.ts';
 import { stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
-import type { FileFindings, LeftFile } from './diff-check.ts';
+import type { FileFindings, FoundUse, LeftFile } from './diff-check.ts';
 import { fromRoot } from './guide.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
@@ -94,8 +94,9 @@ export interface HostRulebook {
   /** What the rules say about these texts before and after, under `profile`: what grew over all of them is a break. */
   judgeChanges(repo: Resolved, changes: readonly FileChange[], profile: ProfileReading, lane: JudgeInput['lane'], extras?: DiffExtras): Promise<DiffJudged>;
   /**
-   * Every use in `content`, as the file at `path`, that a rule would block, one entry for each use, and the rules that
-   * could not tell; a use an exception allows is not one. Without a content or a path, see `FileFindings`.
+   * Every use in `content`, as the file at `path`, that a rule would block, and every one of a global that browsers have
+   * too where it only advises, one entry for each use, and the rules that could not tell; a use an exception allows is not
+   * one. Without a content or a path, see `FileFindings`.
    */
   findingsOf(repo: Resolved, path: string | null, content: string | null, profile: ProfileReading): Promise<FileFindings>;
   /**
@@ -188,7 +189,9 @@ function holdersOf(key: string): readonly string[] {
 
 /**
  * The versions that added and removed an API, over every line that documents it. A line's document that names only older
- * lines had the API from its start. One that names no version says nothing of its line, and then nothing is known.
+ * lines had the API from its start. One that names no version says nothing of its line, and then nothing is known. A line
+ * whose document does not head the API, and that no document names, had it from its start too when a newer line's
+ * document names only lines before it.
  */
 function versionsOf(documented: readonly Documented[], needed: readonly number[]): Pick<ApiFacts, 'added' | 'removed'> {
   const added = new Set(documented.flatMap(({ symbol }) => symbol.added));
@@ -199,6 +202,14 @@ function versionsOf(documented: readonly Documented[], needed: readonly number[]
     if (!needed.includes(line) || listed.has(line) || added.size === 0) continue;
     if (symbol.added.length === 0) return { added: [], removed: [] };
     if (symbol.added.every((version) => majorOf(version) < line)) added.add(`${String(line)}.0.0`);
+  }
+  const headed = new Set(documented.map(({ sdk }) => majorOf(sdk.version)));
+  for (const line of needed) {
+    if (listed.has(line) || headed.has(line)) continue;
+    const wasThere = documented.some(
+      ({ sdk, symbol }) => majorOf(sdk.version) > line && symbol.added.length > 0 && symbol.added.every((version) => majorOf(version) < line),
+    );
+    if (wasThere) added.add(`${String(line)}.0.0`);
   }
   return { added: [...added], removed: [...removed] };
 }
@@ -678,30 +689,13 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const lands = below(root, landsOn(path.join(repo.worktree, file))) ?? file;
     const changes = [{ path: file, before: null, after: content, ...(lands === file ? {} : { reaches: lands }) }];
     const input = { lane: 'fast', enforcing: true, changes, platform: PROJECT_PLATFORM, engines, rules, today: todayBy(clock) } as const;
-    let uses: readonly ApiUse[] = [];
-    const reading: Pick<UseAnalyser, 'analyse'> = {
-      analyse: async (asked) => {
-        const analysis = await analyserNow().analyse(asked);
-        uses = analysis.uses ?? [];
-        return analysis;
-      },
-    };
-    const { breaks, unchecked } = await judge(input, { facts, analyser: reading });
-    if (breaks.length === 0) return { findings: [], unchecked };
-    // The judge names a rule and key once for a file, so each kind of use is judged alone and counted as often as it is there.
-    const kinds = new Map<string, { readonly use: ApiUse; times: number }>();
-    for (const use of uses) {
-      const kind = JSON.stringify({ ...use, span: undefined });
-      const known = kinds.get(kind);
-      if (known === undefined) kinds.set(kind, { use, times: 1 });
-      else known.times += 1;
-    }
-    const found: JudgedBreak[] = [];
-    for (const { use, times } of kinds.values()) {
-      const alone = await judge(input, { facts, analyser: { analyse: () => Promise.resolve({ uses: [use] }) } });
-      for (const each of alone.breaks) found.push(...Array.from({ length: times }, () => told(each)));
-    }
-    return { findings: found, unchecked };
+    const { breaks, advice, unchecked } = await judge(input, { facts, analyser: analyserNow() });
+    // The judge names a rule and key once for a file, so each is repeated as often as it is used there.
+    const eachUse = (finding: Finding, mark: Pick<FoundUse, 'advice_only'> = {}): FoundUse[] =>
+      Array.from({ length: finding.uses ?? 1 }, () => ({ ...told(finding), ...mark }));
+    // What only advises because the file may be meant for a browser is counted too, so that it is not new later (D-54).
+    const shared = advice.filter((finding) => finding.shared === true);
+    return { findings: [...breaks.flatMap((each) => eachUse(each)), ...shared.flatMap((each) => eachUse(each, { advice_only: true }))], unchecked };
   }
 
   async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {

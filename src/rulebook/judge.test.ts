@@ -244,7 +244,80 @@ test('a require and a global are judged like an import', async () => {
   const apis = { [SPIN]: api({ stability: '1' }), 'global#FrobSignal': api({ stability: '1' }) };
   assert.equal((await told(apis, `${REQUIRE}widgets.spin();\n`)).breaks.length, 1);
   const facts = factsOf(apis, { globals: ['FrobSignal'] });
-  assert.deepEqual((await told(apis, 'new FrobSignal();\n', { facts })).breaks, [`experimental-api global#FrobSignal ${ANY_WAY}`]);
+  const { breaks } = await told(apis, "import 'node:widgets';\nnew FrobSignal();\n", { facts });
+  assert.deepEqual(breaks, [`experimental-api global#FrobSignal ${ANY_WAY}`]);
+});
+
+const SIGNAL = 'global#FrobSignal';
+const NEW_SIGNAL = 'new FrobSignal();\n';
+const LOADS = "import 'node:widgets';\n";
+const BROWSERS = 'In a file that loads no Node module this is only advice: browsers have this global too.';
+
+/** A global that is no stable API, one of Node's own, and a stable function of a Node module. */
+const SHARED = { [SIGNAL]: api({ stability: '1' }), 'global#Buffer.frob': api({ stability: '1' }), [SPIN]: api() };
+const GLOBALS = ['FrobSignal', 'Buffer'];
+const shared = (apis: Readonly<Record<string, ApiFacts>> = SHARED): Asked => ({ facts: factsOf(apis, { globals: GLOBALS }) });
+
+test('a global that browsers have too blocks only where a Node module is loaded', async () => {
+  const alone = await told(SHARED, NEW_SIGNAL, shared());
+  assert.deepEqual(alone, { breaks: [], advice: [`experimental-api ${SIGNAL} ${ANY_WAY} ${BROWSERS}`] });
+
+  for (const load of [
+    LOADS,
+    "import { spin } from 'widgets';\n",
+    "export * from 'node:widgets';\n",
+    "const w = require('node:widgets');\n",
+    "await import('node:widgets');\n",
+    "import('node:widgets').then(run);\n",
+  ]) {
+    const found = await told(SHARED, `${load}${NEW_SIGNAL}`, shared());
+    assert.deepEqual(found, { breaks: [`experimental-api ${SIGNAL} ${ANY_WAY}`], advice: [] }, load);
+  }
+  // A type, a member of `process` and a module that is not Node's load no Node module.
+  for (const other of ["import type { Spin } from 'node:widgets';\n", 'process.version;\n', "import ui from 'example-ui';\n"]) {
+    assert.deepEqual(await told(SHARED, `${other}${NEW_SIGNAL}`, shared()), alone, other);
+  }
+
+  // The same for a missing API, for a deprecated one with a replacement and for a member of the global.
+  const others: readonly { readonly rule: string; readonly key: string; readonly code: string; readonly apis: Readonly<Record<string, ApiFacts>> }[] = [
+    { rule: 'api-availability', key: SIGNAL, code: NEW_SIGNAL, apis: { [SIGNAL]: api({ added: NEW }) } },
+    { rule: 'deprecated-api', key: SIGNAL, code: NEW_SIGNAL, apis: { ...SHARED, [SIGNAL]: api({ stability: '0', replacement: SPIN }) } },
+    { rule: 'experimental-api', key: `${SIGNAL}.parse`, code: 'FrobSignal.parse(x);\n', apis: { [`${SIGNAL}.parse`]: api({ stability: '1' }) } },
+  ];
+  for (const { rule, key, code, apis } of others) {
+    const front = await judged(apis, [added(code)], shared(apis));
+    assert.deepEqual(front.breaks, [], rule);
+    assert.deepEqual(front.advice.map((found) => [found.rule.id, found.key]), [[`atlas/${rule}`, key]], rule);
+    assert.ok(front.advice[0]?.approved_way.text.endsWith(` ${BROWSERS}`), rule);
+    const server = await judged(apis, [added(`${LOADS}${code}`)], shared(apis));
+    assert.deepEqual(server.breaks.map((found) => [found.rule.id, found.key]), [[`atlas/${rule}`, key]], rule);
+  }
+
+  // Node's own globals are judged in every file.
+  assert.deepEqual((await told(SHARED, 'Buffer.frob();\n', shared())).breaks, [`experimental-api global#Buffer.frob ${ANY_WAY}`]);
+
+  // A finding that would block on its own says how many uses it stands for.
+  const twice = await judged(SHARED, [added(`${LOADS}${NEW_SIGNAL}${NEW_SIGNAL}`)], shared());
+  assert.deepEqual(twice.breaks.map((found) => found.uses), [2]);
+  const front = await judged(SHARED, [added(`${NEW_SIGNAL}${NEW_SIGNAL}`)], shared());
+  assert.deepEqual(front.advice.map((found) => [found.uses, found.shared]), [[2, true]]);
+
+  // Judgements that run together each answer for their own text.
+  const together = await Promise.all([NEW_SIGNAL, `${LOADS}${NEW_SIGNAL}`, NEW_SIGNAL].map((code) => judged(SHARED, [added(code)], shared())));
+  assert.deepEqual(together.map((found) => [found.breaks.length, found.advice.length]), [[0, 1], [1, 0], [0, 1]]);
+});
+
+test('a Node module that is loaded later makes no older use new', async () => {
+  const loaded = await judged(SHARED, [{ path: 'src/x.ts', before: NEW_SIGNAL, after: `${LOADS}${NEW_SIGNAL}` }], shared());
+  assert.deepEqual(loaded.breaks, []);
+  assert.deepEqual(placed(loaded.advice), [`src/x.ts experimental-api ${SIGNAL} (already there)`]);
+  const more = await judged(SHARED, [{ path: 'src/x.ts', before: NEW_SIGNAL, after: `${LOADS}${NEW_SIGNAL}${NEW_SIGNAL}` }], shared());
+  assert.deepEqual(placed(more.breaks), [`src/x.ts experimental-api ${SIGNAL}`]);
+
+  // One change of a front-end file and a server file: the server's use alone is a break.
+  const both = await judged(SHARED, [added(NEW_SIGNAL, 'src/page.ts'), added(`${LOADS}${NEW_SIGNAL}`, 'src/server.ts')], shared());
+  assert.deepEqual(placed(both.breaks), [`src/server.ts experimental-api ${SIGNAL}`]);
+  assert.deepEqual(placed(both.advice), [`src/page.ts experimental-api ${SIGNAL}`]);
 });
 
 test('the required-reason family is listed and applies to no node platform', () => {

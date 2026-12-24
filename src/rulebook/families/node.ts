@@ -7,7 +7,7 @@
  * - not deprecated when a replacement is named; without one, and for a Legacy API, it is advice (D-05).
  *
  * A replacement is named as the approved way only when it passes the same three tests (PROF-06). What is not known is never
- * a finding.
+ * a finding. A finding about a global that browsers have too says so, and the judge decides by the file (D-54).
  */
 import { availabilityOver } from '../node-range.ts';
 import type { Availability } from '../node-range.ts';
@@ -29,6 +29,26 @@ const moduleOf = (key: string): string => (key.startsWith('node:') ? key.replace
 
 /** Whether the facts hold every line the range reaches. Without one of them, nothing can be said to be missing. */
 const linesReady = ({ needed, ready }: FactsPort): boolean => needed.length > 0 && needed.every((line) => ready.includes(line));
+
+/** The globals that Node alone has. Every other global may be a browser's too. */
+const OWN_GLOBALS: ReadonlySet<string> = new Set([
+  'Buffer',
+  '__dirname',
+  '__filename',
+  'clearImmediate',
+  'exports',
+  'global',
+  'module',
+  'process',
+  'require',
+  'setImmediate',
+]);
+
+/** Marks the decision about a global that browsers have too, or about a member of one (D-54). */
+const sharedOf = (key: string): { readonly shared?: true } => {
+  const name = /^global#([^.#]*)/.exec(key)?.[1];
+  return name === undefined || OWN_GLOBALS.has(name) ? {} : { shared: true };
+};
 
 const over = ({ added, removed }: ApiFacts, engines: string): Availability => availabilityOver({ added, removed, engines });
 
@@ -95,6 +115,7 @@ const availability: Family = {
       key: use.key,
       approved_way: availableWay(use),
       facts: [cited(statement, api)],
+      ...sharedOf(use.key),
     };
   },
 };
@@ -115,6 +136,7 @@ const experimental: Family = {
       key,
       approved_way: { text: replacement === null ? WORDING.anyWay : fill(WORDING.replacement, { replacement }) },
       facts: [cited(statement, api)],
+      ...sharedOf(use.key),
     };
   },
 };
@@ -137,6 +159,7 @@ const deprecated: Family = {
       key,
       approved_way: { text: replacement === null ? general : fill(WORDING.replacement, { replacement }) },
       facts: [cited(statement, api), ...(api.note === null ? [] : [cited(fill(WORDING.noteFact, { note: api.note }), api)])],
+      ...sharedOf(use.key),
     };
   },
 };

@@ -1,6 +1,7 @@
 /**
  * The diff check on a fake and on one real source tree. The rules are stood in for by one invented API, `widgets`: every
- * call of `widgets.frobnicate` is one use, and a text holding `UNREADABLE` is one the rules cannot read.
+ * call of `widgets.frobnicate` is one use, a text holding `UNREADABLE` is one the rules cannot read, and in a text holding
+ * `PAGE` a use only advises.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,6 +23,9 @@ const KEY = 'node:widgets#frobnicate';
 const CALL = 'widgets.frobnicate();\n';
 const HEAD = "import widgets from 'node:widgets';\n";
 const calls = (times: number): string => HEAD + CALL.repeat(times);
+/** A text whose uses only advise, as those of a global that browsers have too do where no Node module is loaded (D-54). */
+const PAGE = '// for a browser\n';
+const page = (times: number): string => PAGE + CALL.repeat(times);
 
 const use = (target: string): JudgedBreak => ({
   rule: {
@@ -43,7 +47,10 @@ const findingsOf = (_repo: DiffRepo, file: string | null, content: string | null
   Promise.resolve(
     file === null || content === null || content.includes('UNREADABLE')
       ? { findings: null, unchecked: [{ rule_id: RULE, reason: 'parse_failed' }] }
-      : { findings: Array.from(content.split(CALL.trim()).slice(1), () => use(file)), unchecked: [] },
+      : {
+          findings: Array.from(content.split(CALL.trim()).slice(1), () => ({ ...use(file), ...(content.includes(PAGE) ? { advice_only: true as const } : {}) })),
+          unchecked: [],
+        },
   );
 
 async function ledgerIn(t: TestContext): Promise<{ readonly ledger: Ledger; readonly dir: string }> {
@@ -109,6 +116,42 @@ test('a clean file changed by the command is one change with its committed text'
   assert.deepEqual(brokenIn(result.breaks), ['src/a.ts']);
   assert.deepEqual([result.breaks[0]?.moment, result.breaks[0]?.baseline], ['after', 0]);
   assert.deepEqual(result.elsewhere, []);
+});
+
+test('a use that only advises is counted and never told as a break', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = page(1);
+  const written = await world.after();
+  assert.deepEqual(written.breaks, []);
+  world.keep(written);
+  assert.deepEqual((await world.atStop()).open, []);
+
+  // The file now loads a Node module, so the use loses the mark. It was counted before, so it is not new.
+  await world.before('c2');
+  world.working['src/a.ts'] = calls(1);
+  assert.deepEqual((await world.after('c2')).breaks, []);
+
+  await world.before('c3');
+  world.working['src/a.ts'] = calls(2);
+  const more = await world.after('c3');
+  assert.deepEqual(brokenIn(more.breaks), ['src/a.ts']);
+  assert.equal(more.breaks[0]?.baseline, 1);
+});
+
+test('an open break whose use only advises now is resolved', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  world.keep(await world.after());
+  assert.deepEqual(brokenIn((await world.atStop()).open), ['src/a.ts']);
+  world.working['src/a.ts'] = page(1);
+  const now = await world.atStop();
+  assert.deepEqual(now.open, []);
+  assert.deepEqual(
+    now.resolved.map((broken) => broken.target),
+    ['src/a.ts'],
+  );
 });
 
 test('a dirty file is held only to what was added', async (t) => {

@@ -129,6 +129,27 @@ test('a trailing /* matches every path below it', async () => {
   }
 });
 
+test('a hand-written rule about a global blocks in every file', async () => {
+  // Node's facts call the global experimental, which is only advice in a file that loads no Node module (D-54).
+  const experimental = {
+    added: ['24.0.0'],
+    removed: [],
+    stability: '1',
+    stability_from: 'own',
+    note: null,
+    replacement: null,
+    version: '24.99.0',
+    source: 'https://docs.example.invalid/api/widgets.json',
+    read_at: '2026-12-23T08:00:00.000Z',
+    lower_bound: false,
+  } as const;
+  const facts: FactsPort = { ...FACTS, api: (key) => (key === 'global#FrobSignal' ? experimental : null), isGlobal: (name) => name === 'FrobSignal' };
+  const rules = setOf(rule('signal', bannedSymbol('global#FrobSignal')));
+  const found = await judged(rules, [added('new FrobSignal();\n')], { facts });
+  assert.deepEqual(placed(found.breaks), ['src/x.ts repo/signal global#FrobSignal']);
+  assert.deepEqual(placed(found.advice), ['src/x.ts atlas/experimental-api global#FrobSignal']);
+});
+
 test('every kind of import counts, and a type-only one does not', async () => {
   const forms = [
     "import { log } from 'example-logger';\n",
