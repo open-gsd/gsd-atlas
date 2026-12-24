@@ -371,6 +371,50 @@ test('import.meta blocks where a Node module is loaded, and what no browser has 
   assert.deepEqual(await told(apis, `${LOADS}if (import.meta.turn) import.meta.turn();\n`, asked), NOTHING);
 });
 
+test('a member below a known API is a use of that API', async () => {
+  const turn = 'node:widgets#turn';
+  const gone = api({ stability: '0', replacement: turn });
+  const apis = { [SPIN]: gone, [turn]: api() };
+  const denied = `deprecated-api ${SPIN} Use ${turn} instead.`;
+  const counted = async (code: string): Promise<unknown> =>
+    (await judged(apis, [added(`${NS}${code}\n`)])).breaks.map((found) => [found.rule.id, found.key, found.uses]);
+  const once = [['atlas/deprecated-api', SPIN, 1]];
+
+  assert.deepEqual(await told(apis, `${NS}widgets.spin.fast;\n`), { breaks: [denied], advice: [] });
+  // Several members that one expression reads are one use, in whatever order they stand.
+  assert.deepEqual(await counted('const { spin: { fast, slow } } = widgets;'), once);
+  assert.deepEqual(await counted('const { spin: { slow, fast } } = widgets;'), once);
+  assert.deepEqual(await counted('widgets.spin.fast;\nwidgets.spin.slow;'), [['atlas/deprecated-api', SPIN, 2]]);
+  // A key that has facts is judged by them and never by what stands above it.
+  const fast = 'node:widgets#spin.fast';
+  assert.deepEqual(await told({ ...apis, [fast]: api() }, `${NS}widgets.spin.fast;\n`), NOTHING);
+  assert.deepEqual(await told({ ...apis, [fast]: api({ stability: '1' }) }, `${NS}widgets.spin.fast;\n`), {
+    breaks: [`experimental-api ${fast} ${ANY_WAY}`],
+    advice: [],
+  });
+  // An installed mark knows a key as Node's data does.
+  const marking = (marked: string): FactsPort => ({
+    ...factsOf({ [turn]: api() }),
+    types: { sdks: ['typescript:0.0.0'], deprecated: (key) => (key === marked ? gone : null) },
+  });
+  assert.deepEqual(await told(apis, `${NS}widgets.spin.fast;\n`, { facts: marking(SPIN) }), { breaks: [denied], advice: [] });
+
+  // A guard of the API that is judged excuses a missing one as elsewhere.
+  const newer = { [SPIN]: api({ added: NEW }) };
+  const lacking = await judged(newer, [added(`${NS}widgets.spin.fast;\n`)]);
+  assert.deepEqual(lacking.breaks.map((found) => [found.rule.id, found.key]), [['atlas/api-availability', SPIN]]);
+  assert.deepEqual(await told(newer, `${NS}if (widgets.spin) widgets.spin.fast;\n`), NOTHING);
+  const optional = await told(newer, `${NS}widgets.spin?.fast;\n`);
+  assert.deepEqual([optional.breaks, optional.advice.length], [[], 1]);
+  // A test of the member below says the API is there, so what it guards is no break.
+  assert.deepEqual((await told(newer, `${NS}if (widgets.spin?.fast) widgets.spin.fast();\n`)).breaks, []);
+
+  // Files that are judged together do not share which expressions were read.
+  const code = `${NS}widgets.spin.fast;\n`;
+  const both = await judged(apis, [added(code, 'src/a.ts'), added(code, 'src/b.ts')]);
+  assert.deepEqual(placed(both.breaks), [`src/a.ts deprecated-api ${SPIN}`, `src/b.ts deprecated-api ${SPIN}`]);
+});
+
 test('a Node module that is loaded later makes no older use new', async () => {
   const loaded = await judged(SHARED, [{ path: 'src/x.ts', before: NEW_SIGNAL, after: `${LOADS}${NEW_SIGNAL}` }], shared());
   assert.deepEqual(loaded.breaks, []);

@@ -475,6 +475,55 @@ test('making an instance is a use beside the use of the class', async () => {
   assert.deepEqual(instanced?.span, { startLine: 1, startColumn: 4, endLine: 1, endColumn: 11 });
 });
 
+test('a use says what its member was taken of', async () => {
+  /** Each use that has something above it, as its key and the keys above it. */
+  const above = async (code: string, file: string): Promise<unknown> =>
+    (await usesOf(code, file)).flatMap((use) => (use.within === undefined ? [] : [[use.key, use.within.map((holding) => holding.key)]]));
+  const a = (name: string): string => `node:widgets#${name}`;
+  const table: readonly (readonly [code: string, expected: unknown])[] = [
+    [`${NS}ns.a.b.c();`, [[a('a.b.c'), [a('a.b'), a('a')]]]],
+    [`${NS}const { a: { b, c } } = ns;`, [[a('a.b'), [a('a')]], [a('a.c'), [a('a')]]]],
+    ["const { fast } = require('widgets').spin;", [[a('spin.fast'), [a('spin')]]]],
+    ['process.frob.deep;', [['node:process#frob.deep', ['node:process#frob']]]],
+    ['globalThis.process.frob.deep;', [['node:process#frob.deep', ['node:process#frob']]]],
+    ['frobGlobal.make.deep;', [['global#frobGlobal.make.deep', ['global#frobGlobal.make']]]],
+    ['import.meta.spin.deep;', [['global#import.meta.spin.deep', ['global#import.meta.spin']]]],
+    // A global is a use already, and so is the module that is loaded.
+    [`${NS}ns.spin();\nfrobGlobal();\nfrobGlobal.make();\nglobalThis.frobGlobal.make();\nimport.meta.spin;`, []],
+    [`${NS}ns.default.spin();`, []],
+    // No API has more than six members above one of its own.
+    [`${NS}ns.a.b.c.d.e.f.g.h;`, [[a('a.b.c.d.e.f.g.h'), ['a.b.c.d.e.f.g', 'a.b.c.d.e.f', 'a.b.c.d.e', 'a.b.c.d', 'a.b.c', 'a.b'].map(a)]]],
+  ];
+  /** The guard of what stands nearest above the last use. */
+  const guards: readonly (readonly [code: string, kind: string | null])[] = [
+    ['ns.a.b();', null],
+    ['if (ns.a) ns.a.b();', 'presence'],
+    ['ns.a?.b();', 'unread'],
+    ["ns.a?.['b'];", 'unread'],
+    // Where the member is missing, what is taken of it next still fails: only a `?.` directly after it says otherwise.
+    ['ns.a.b?.c;', null],
+    ['const { a: { b } } = ns;', null],
+    ['const { a: { b } = {} } = ns;', 'unread'],
+    // A test of the member proves that what holds it is there, in no published form of a test of that.
+    ['if (ns.a?.b) ns.a.b();', 'unread'],
+  ];
+  for (const extension of EVERY) {
+    const file = `src/x${extension}`;
+    for (const [code, expected] of table) assert.deepEqual(await above(code, file), expected, `${extension}: ${code}`);
+    for (const [code, kind] of guards) {
+      const use = (await usesOf(`${NS}${code}`, file)).filter((each) => each.within !== undefined).at(-1);
+      const nearest = code === 'ns.a.b?.c;' ? use?.within?.[0] : use?.within?.at(-1);
+      assert.equal(nearest?.guard === null ? null : nearest?.guard.kind, kind, `${extension}: ${code}`);
+    }
+  }
+  // What one expression reads says so, and two expressions are told apart.
+  const reads = async (code: string): Promise<number> =>
+    new Set((await usesOf(`${NS}${code}`)).flatMap((use) => (use.within ?? []).map((holding) => holding.read))).size;
+  assert.equal(await reads('const { a: { b, c } } = ns;'), 1);
+  assert.equal(await reads('ns.a.b.c;'), 1);
+  assert.equal(await reads('ns.a.b;\nns.a.b;'), 2);
+});
+
 test('without the lists of the environment, a name is neither a global nor a module of Node', async () => {
   const code = 'frobGlobal();\nprocess.frob();';
   const keys = async (input: { isNodeModule(specifier: string): boolean }): Promise<unknown> => {
