@@ -7,20 +7,23 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
-import { createRealRunner } from '../command-runner/index.ts';
+import { allowAll, createRealRunner } from '../command-runner/index.ts';
 import { catalogFile, openCatalog } from '../fact-store/index.ts';
-import { PROTOCOL_VERSION } from '../facts/index.ts';
+import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
+import { openLedger } from '../guide/index.ts';
+import { CLAUDE_CODE_SURFACE, CODEX_SURFACE } from '../hook-adapters/index.ts';
 import { guideLines } from '../query/index.ts';
 import type { GuideStatus, GuidedRefusal } from '../query/index.ts';
 import * as rulebook from '../rulebook/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
-import { statusGuide } from './guide.ts';
+import { composeGuide, statusGuide } from './guide.ts';
 import { makeWorld, writeFiles } from './harness.test.ts';
 import type { HostOptions, HostOrigin } from './index.ts';
 import { projectFs } from './profile.ts';
+import { resolveRepository } from './route.ts';
 
 const FIXTURE = path.join(import.meta.dirname, '..', 'project-model', '__fixtures__', 'profile', 'core-like');
 
@@ -393,4 +396,96 @@ test('without a profile a session is told of unreadable files and no notice', as
   const told = await contextOf(world, 's1');
   assert.match(told, /^Rules: 1 rule file cannot be read\./m);
   assert.doesNotMatch(told, /Rules now block|^Node facts:/m);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Which agent host was ever heard (D-32).
+
+/** A session start of `surface`, as the given caller tells it. */
+async function heard(world: Hosted, surface: string, id: string, origin: HostOrigin = 'hook'): Promise<void> {
+  const reply = await world.send('tell', { id, kind: 'session_start', session: world.session(id, surface) }, origin);
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+}
+
+test('Codex is not seen yet until its first hook call', async (t) => {
+  const world = await hosted(t, { confirmedBy: false });
+  const before = await world.status();
+  assert.deepEqual(before.surfaces, { claude_code: { last_seen: null }, codex: { last_seen: null } });
+  assert.ok(guideLines(before).includes('Codex: not seen yet; it runs a new hook only after it is trusted with /hooks'));
+  assert.ok(guideLines(before).includes('Claude Code: not seen yet'));
+  assert.equal(fs.existsSync(path.join(world.stateDir, 'guide')), false, 'status makes no ledger');
+
+  await heard(world, CODEX_SURFACE, 's1');
+  const after = await world.status();
+  const seen = after.surfaces?.codex.last_seen ?? '';
+  assert.ok(Math.abs(Date.parse(seen) - Date.now()) < 60_000, seen);
+  assert.equal(after.surfaces?.claude_code.last_seen, null);
+  assert.ok(guideLines(after).includes(`Codex: last seen ${seen}`));
+
+  await world.restart();
+  assert.equal((await world.status()).surfaces?.codex.last_seen, seen);
+  await heard(world, CLAUDE_CODE_SURFACE, 's2');
+  const both = await world.status();
+  assert.deepEqual([both.surfaces?.codex.last_seen, typeof both.surfaces?.claude_code.last_seen], [seen, 'string']);
+});
+
+test('only a hook marks an agent host, also with an event already answered', async (t) => {
+  const world = await hosted(t, { confirmedBy: false });
+  const edit = { id: 'e1', kind: 'before_action', action: 'write', paths: ['src/a.ts'], proposed_content: PLAIN, session: world.session('s1', CODEX_SURFACE) };
+  assert.equal((await world.send('tell', edit, 'mcp')).ok, true);
+  assert.equal((await world.send('tell', edit, 'cli')).ok, true);
+  await heard(world, CLAUDE_CODE_SURFACE, 's2', 'mcp');
+  assert.deepEqual((await world.status()).surfaces, { claude_code: { last_seen: null }, codex: { last_seen: null } });
+
+  assert.equal((await world.send('tell', edit, 'hook')).ok, true);
+  assert.equal(typeof (await world.status()).surfaces?.codex.last_seen, 'string');
+});
+
+test('the mark is written at most once a minute, and a ledger that cannot write it changes no verdict', async (t) => {
+  const { root, repo } = world(t);
+  await createRealRunner({ decide: allowAll }).run({ cmd: 'git', args: ['init', '-q'], cwd: root });
+  const state = makeTempDir();
+  t.after(() => state.cleanup());
+  let now = Date.parse('2026-12-23T10:00:00.000Z');
+  const marked: string[] = [];
+  let broken = false;
+  const guide = composeGuide({
+    stateDir: state.path,
+    clock: { ...systemClock, now: () => now },
+    cwd: root,
+    query: () => Promise.reject(new Error('not asked')),
+    resolveRepo: (directory) => resolveRepository({ repo: directory }, root, () => repo.tree),
+    freshness: () => Promise.resolve('fresh'),
+    openLedger: async (options) => {
+      const ledger = await openLedger(options);
+      return {
+        ...ledger,
+        markSurface(surface) {
+          if (broken) throw new Error('disk is full');
+          marked.push(surface);
+          ledger.markSurface(surface);
+        },
+      };
+    },
+  });
+  t.after(() => guide.close());
+  const tell = (id: string, surface: string) =>
+    guide.tell(
+      { protocol: PROTOCOL_VERSION, kind: 'tell', args: { id, kind: 'session_start', session: { surface, session_id: id, caller: 'agent', worktree: root } } },
+      { origin: 'hook', allowBuild: false },
+    );
+
+  await tell('s1', CODEX_SURFACE);
+  now += 59_000;
+  await tell('s2', CODEX_SURFACE);
+  await tell('s3', CLAUDE_CODE_SURFACE);
+  await tell('s4', 'another-surface');
+  now += 1_000;
+  const written = await tell('s5', CODEX_SURFACE);
+  assert.deepEqual(marked, [CODEX_SURFACE, CLAUDE_CODE_SURFACE, CODEX_SURFACE]);
+
+  broken = true;
+  now += 60_000;
+  const unwritten = await tell('s6', CODEX_SURFACE);
+  assert.deepEqual([unwritten.ok, unwritten.data], [true, written.data]);
 });

@@ -537,3 +537,14 @@ describe('status: the rules part', () => {
     assert.deepEqual(ruleLinesOf({ ...GUIDE, rules }), ['rule files that cannot be read: 1', 'cannot read okf/a.md (no_frontmatter)']);
   });
 });
+
+describe('status: the agent hosts that were heard', () => {
+  const seen = '2026-12-23T10:00:00.000Z';
+  const lines = (claude: string | null, codex: string | null): string[] =>
+    guideLines({ ...GUIDE, surfaces: { claude_code: { last_seen: claude }, codex: { last_seen: codex } } }).slice(2, 4);
+
+  it('says when each was last seen, and for Codex how a new hook is trusted', () => {
+    assert.deepEqual(lines(null, null), ['Claude Code: not seen yet', 'Codex: not seen yet; it runs a new hook only after it is trusted with /hooks']);
+    assert.deepEqual(lines(seen, seen), [`Claude Code: last seen ${seen}`, `Codex: last seen ${seen}`]);
+  });
+});
