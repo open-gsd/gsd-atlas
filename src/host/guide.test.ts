@@ -484,6 +484,15 @@ const WIDGETS = {
         { type: 'method', name: 'tarnish', textRaw: '`widgets.tarnish()`', stability: 0, stabilityText: 'Deprecated: Use `widgets.polish()` instead.' },
       ],
     },
+    // An invented module that is missing in the first versions that the range below allows.
+    {
+      type: 'module',
+      name: 'gears',
+      textRaw: 'Gears',
+      source: 'doc/api/gears.md',
+      meta: { added: ['v24.5.0'] },
+      methods: [{ type: 'method', name: 'turn', textRaw: '`gears.turn()`', stability: 2, meta: { added: ['v24.5.0'] } }],
+    },
     // Invented members of modules that Node gives under more than one name, and an invented global.
     {
       type: 'module',
@@ -811,6 +820,9 @@ test('ask how names what the hook enforces, the exceptions that matter and what 
     named.data.exceptions?.map(({ id, folder, until }) => [id, folder, until]),
     [['repo/frobnicate', 'src/server', '2099-01-01']],
   );
+  // A member of a module that the range lacks has the way of the module, as its finding does.
+  const turned = await about({ symbols: ['gears.turn'] });
+  assert.match(turned.data.approved_way?.text ?? '', /^Do not use node:gears#turn\b.*load this module with `await import\(\)` behind a version test\.$/);
 
   // A link below the exception's folder that lands elsewhere is not in it, as for the judgement.
   fs.mkdirSync(path.join(made.root, 'src', 'server'), { recursive: true });
