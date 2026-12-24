@@ -39,7 +39,14 @@ export function parseConcept(text: string): Concept | { readonly error: ConceptE
   return { frontmatter: value as Record<string, unknown>, body: rest.slice(closing.index + closing[0].length), source };
 }
 
-const timeOf = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : Number.NaN);
+/** A date, or a date and time that name their zone. A date alone is the same instant everywhere. */
+const ZONED_TIME = /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2}))?$/;
+
+/**
+ * The instant a concept's time names, or `NaN` when it cannot be read. A time without a zone would be read as local time,
+ * so that an approval would stand on one machine and not on another: it is unreadable. Atlas writes UTC with a `Z`.
+ */
+export const timeOf = (value: unknown): number => (typeof value === 'string' && ZONED_TIME.test(value) ? Date.parse(value) : Number.NaN);
 const at = (value: unknown): number => timeOf((value as { readonly at?: unknown } | null | undefined)?.at);
 
 /**

@@ -65,7 +65,10 @@ export function createProfileReader(): ProfileReader {
       if (kept.size <= KEPT_WORKTREES) break;
       kept.delete(oldest);
     }
-    return (await next).value;
+    const { value, failed } = await next;
+    // With nothing kept from before, a failure says nothing of what HEAD holds: that is not the same as no profile.
+    if (failed && value === null) throw new Error('head_unread');
+    return value;
   }
 
   return {

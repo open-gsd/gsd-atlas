@@ -88,7 +88,7 @@ const REASONS: Readonly<Record<string, string>> = {
   linter_parse_error: 'the linter could not parse a file',
   shared_rules_unreadable: 'the shared rules folder can not be read',
   user_config_ignored: 'the user settings are invalid and were ignored',
-  rule_unreadable: 'a rule file can not be read',
+  rule_unreadable: 'a rule file or the committed profile can not be read',
 };
 
 const NOT_READ: Readonly<Record<string, string>> = {

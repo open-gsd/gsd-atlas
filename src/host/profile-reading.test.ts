@@ -126,7 +126,7 @@ test('when git can not be asked, nothing is claimed and what was read before is 
   await made.repo.commitAll('confirm');
   made.change();
   made.failGit(true);
-  assert.equal((await createProfileReader().read(made.resolved)).status, 'unconfirmed');
+  assert.deepEqual(await createProfileReader().read(made.resolved), { status: 'unconfirmed', advising_only: true, reason: 'edited_after_confirmation', committed_unread: true });
   made.failGit(false);
   const profiles = createProfileReader();
   assert.equal((await profiles.read(made.resolved)).status, 'confirmed');

@@ -124,9 +124,9 @@ export function linterFindings({ rules, changes, platform, outcomeBefore, outcom
   const files: Linted[] = [];
   const checked = new Set<string>();
   const unchecked: Unchecked[] = [];
-  const failed = !outcomeAfter.ok ? outcomeAfter : !outcomeBefore.ok ? outcomeBefore : undefined;
-  if (failed !== undefined || !outcomeAfter.ok || !outcomeBefore.ok) {
-    for (const rule of rules) if (failed !== undefined) unchecked.push({ rule_id: shownId(rule), reason: failed.reason });
+  if (!outcomeAfter.ok || !outcomeBefore.ok) {
+    const { reason } = !outcomeAfter.ok ? outcomeAfter : (outcomeBefore as Extract<LintPortOutcome, { ok: false }>);
+    for (const rule of rules) unchecked.push({ rule_id: shownId(rule), reason });
     return { files, checked: [], unchecked };
   }
   const now = byPath(outcomeAfter);

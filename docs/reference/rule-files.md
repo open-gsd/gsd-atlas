@@ -56,7 +56,7 @@ A check with a key that its kind does not have, or of a kind that is not listed,
 | `required_lint_rule` | `options` | no | A list. It is used where the linter configuration does not turn the rule on. |
 | `required_lint_rule` | `folders` | no | Folders or files the rule holds in |
 
-A path in `folders` or in `in` is relative to the repository root and uses `/`, with no `.`, `..` or empty part. An entry of `folders` takes in the path it names and every path below it, so a folder's name is no prefix of another's.
+A path in `folders` or in `in` is relative to the repository root and uses `/`, with no `.`, `..` or empty part. An entry of `folders` takes in the path it names and every path below it, so a folder's name is no prefix of another's. Where a link or the case of a letter gives a file a second path inside the repository, `folders` takes the file in when either path is in it, and `in` only when both are.
 
 `required_lint_rule` runs in the linter. It is judged by `check`, the commit hook and CI, not by an edit hook. The setting that turns the linter off is in [What gsd-atlas checks](what-atlas-checks.md#the-linter).
 
@@ -69,13 +69,15 @@ A path in `folders` or in `in` is relative to the repository root and uses `/`, 
 | `node:process#<name>` | A member of `process` |
 | `global#<name>` | A global |
 | `<specifier>` and `<specifier>#<name>` | A package or one of its exports |
-| `lib#<name>` | A name of the TypeScript library. A ban on it never matches: the use is read as `global#<name>`. |
+| `lib#<name>` | A name of the TypeScript library, in an exception. The use in code is read as `global#<name>`, so a `banned_symbol` of `lib#<name>` is refused as `invalid_value`. |
 | A key with a second `#` | An instance member or an event. Such a rule loads and never matches. |
 
 | Check | Matches |
 | --- | --- |
-| `banned_import` | An `import`, `export … from`, `require` or awaited `import()` of the specifier. For a module of Node, the name with and without `node:` is one. |
+| `banned_import` | An `import`, `export … from`, `require` or `import()` of the specifier, awaited or not, where the specifier is written as a string. For a module of Node, the name with and without `node:` is one. |
 | `banned_symbol` | A use of the key or of a member below it. A module covers its members. |
+
+A key is read as a use of it is spelt: `fs#promises.x` as `node:fs/promises#x`, `node:fs#promises` as `node:fs/promises`, `global#process.x` as `node:process#x`, and `#default.` before a name is dropped. A `banned_symbol` that ends in `#default` alone names nothing that code is read as, and is refused as `invalid_value`.
 
 A ban on `node:fs` does not match `require('node:fs').promises.x`, which is read as a use of `node:fs/promises` alone.
 
@@ -115,6 +117,7 @@ An approval is current when all of this holds:
 
 - `status` is absent or `stable`.
 - `generated.at` is a time.
+- Every time is a date and time with `Z` or an offset such as `+09:00`, or a date alone, which is read as UTC. A time without a zone cannot be read, since each machine would take it as its own local time.
 - `verified` holds an entry whose `by` is `human:<id>` and whose `at` is the same as `generated.at` or later.
 - Where `x-atlas-approval` is present, its `content-sha256` is the hash of the file's content: the front matter without `verified`, `x-atlas-approval` and `x-atlas-lifecycle*`, and the body.
 

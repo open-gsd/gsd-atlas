@@ -98,7 +98,16 @@ test('a specifier that is not a literal proves nothing', async () => {
       ['await import(`node:widgets`);', []],
       // It loads nothing. What it uses is a member of the loader, a global where the file declares no `require`.
       ["require.resolve('node:widgets');", [['global#require.resolve', 'member']]],
-      ["import('node:widgets');", []],
+    ],
+    EVERY,
+  );
+});
+
+test('a literal import() that is not awaited names the module and no member of it', async () => {
+  await check(
+    [
+      ["import('node:widgets');", [['node:widgets', 'deferred_import']]],
+      ["import('widgets').then((w) => w.spin());", [['node:widgets', 'deferred_import']]],
     ],
     EVERY,
   );

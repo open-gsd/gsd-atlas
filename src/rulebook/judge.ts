@@ -10,6 +10,7 @@
  */
 import { createHash } from 'node:crypto';
 import { isBuiltin } from 'node:module';
+import { isAbsolute } from 'node:path';
 
 import { allowCommand, authoredFindings, concerns, shownId } from './authored.ts';
 import type { ActiveRule, AuthoredDecision } from './authored.ts';
@@ -23,6 +24,7 @@ import type { Precedence, RuleSet } from './precedence.ts';
 import { PROTECTED_RULE_ID, protectedFindings } from './protected.ts';
 import type { ProtectedPlaces } from './protected.ts';
 import type { ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
+import { foldKey } from './uses/key.ts';
 
 export const RULE_IDS = [
   'atlas/api-availability',
@@ -153,6 +155,12 @@ export function exceptionFileName(rule: string, key: string): string {
   return `${plain.slice(0, NAME_MAX - hash.length - 1)}-${hash}`;
 }
 
+/** Where a change lands, when that is another name inside the worktree. One outside is the absolute path. */
+const landed = ({ reaches }: FileChange): string | undefined => (reaches === undefined || isAbsolute(reaches) ? undefined : reaches);
+
+/** The name the text of a change is read by, or undefined when neither of its names is that of code: where it lands, first. */
+const codeName = (change: FileChange): string | undefined => [landed(change), change.path].find((name) => name !== undefined && isCodeFile(name));
+
 /** Code unit order, which no locale changes. */
 const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -164,6 +172,8 @@ type InFile = AuthoredDecision['byKey'];
 function inFile(family: Family, uses: readonly ApiUse[], path: string, facts: FactsPort, context: Context): InFile {
   const byKey: InFile = new Map();
   for (const use of uses) {
+    // A load that is not awaited is for the hand-written bans alone: it takes no API of the module that a family judges.
+    if (use.form === 'deferred_import') continue;
     const found = family.decide(use, facts, context);
     if (found === 'pass') continue;
     const known = byKey.get(found.key) ?? { finding: findingOf(family, found, path), blocking: 0 };
@@ -194,9 +204,10 @@ type Environment = Parameters<UseAnalyser['analyse']>[0];
  */
 function environmentOf(facts: FactsPort | undefined, rules: readonly ActiveRule[]): Pick<Environment, 'isNodeModule' | 'isGlobal'> {
   const named = new Set(
-    rules.flatMap(({ concept: { check } }) =>
-      check?.kind === 'banned_symbol' && check.symbol.startsWith('global#') ? [check.symbol.slice('global#'.length).split(/[.#]/, 1)[0]] : [],
-    ),
+    rules.flatMap(({ concept: { check } }) => {
+      const symbol = check?.kind === 'banned_symbol' ? foldKey(check.symbol) : '';
+      return symbol.startsWith('global#') ? [symbol.slice('global#'.length).split(/[.#]/, 1)[0]] : [];
+    }),
   );
   return {
     isNodeModule: (specifier) => facts?.isNodeModule(specifier) === true || isBuiltin(specifier),
@@ -286,8 +297,9 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   const checked = new Set<string>();
   const guarded = input.agent === undefined ? undefined : protectedFindings([...input.changes, ...(input.agent.also ?? [])], input.agent);
   if (guarded?.concerned === true) checked.add(PROTECTED_RULE_ID);
+  const lands = new Map(input.changes.flatMap((change) => [landed(change)].flatMap((to) => (to === undefined ? [] : [[change.path, to] as const]))));
   const judgement = (found: Pick<Judgement, 'breaks' | 'advice'> = { breaks: [], advice: [] }): Judgement => {
-    const left = applyPrecedence(found, rules, input.today);
+    const left = applyPrecedence(found, rules, input.today, lands);
     // Added after the exceptions and lowered rules, so that none of them opens a protected file.
     const own = guarded?.findings ?? [];
     return {
@@ -300,7 +312,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   };
 
   // A deleted file and a file that is no code give no rule anything to be about.
-  const changed = input.changes.filter((change) => change.after !== null && isCodeFile(change.path));
+  const changed = input.changes.filter((change) => change.after !== null && codeName(change) !== undefined);
   if (changed.length === 0) return judgement();
 
   // Every kind of check reads code, so a source that is missing matters to every change of a code file (D-23).
@@ -308,7 +320,10 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   else if (rules.shared === 'unreadable') skip([{ id: 'shared' }], 'shared_rules_unreadable');
   if (rules.unreadable > 0) skip([{ id: 'repo' }], 'rule_unreadable');
 
-  const concerned = rules.rules.filter((rule) => changed.some(({ path }) => concerns(rule, path, input.platform)));
+  // A link or the case of a letter gives one file two names, and a rule about either is about the file.
+  const concerned = rules.rules.filter((rule) =>
+    changed.some((change) => concerns(rule, change.path, input.platform) || concerns(rule, landed(change) ?? change.path, input.platform)),
+  );
   // The edit hook starts no linter: it is in the fast lane, and it has no port to start one with.
   const linted = concerned.filter(requiresLinter);
   const linter = input.lane === 'full' ? lint : undefined;
@@ -330,30 +345,39 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   const parsing = active.length > 0 || authored.length > 0;
   if (!parsing && (linter === undefined || linted.length === 0)) return judgement();
 
-  const decide = (uses: readonly ApiUse[], path: string): AuthoredDecision[] => [
-    ...(facts === undefined ? [] : active.map((family) => ({ id: family.id, mayBlock: true, byKey: inFile(family, uses, path, facts, context) }))),
-    ...authoredFindings(uses, path, authored, input.platform),
+  // A rule with facts from two sources has a part for each, under one id. Its parts are answered as one here, so that the
+  // uses before and after are counted once for the rule. The parts never find the same key.
+  const builtin = (uses: readonly ApiUse[], path: string, known: FactsPort): AuthoredDecision[] => {
+    const byId = new Map<string, InFile>();
+    for (const family of active) byId.set(family.id, new Map([...(byId.get(family.id) ?? []), ...inFile(family, uses, path, known, context)]));
+    return [...byId].map(([id, byKey]) => ({ id, mayBlock: true, byKey }));
+  };
+  const decide = (uses: readonly ApiUse[], change: FileChange): AuthoredDecision[] => [
+    ...(facts === undefined ? [] : builtin(uses, change.path, facts)),
+    ...authoredFindings(uses, change.path, authored, input.platform, landed(change)),
   ];
 
   const environment = environmentOf(facts, authored);
   const read = await Promise.all(
-    (parsing ? changed : []).map(async ({ path, after }) => {
-      const now = await readText(path, after, environment, analyser);
-      return { path, now, found: decide(now.uses, path) };
+    (parsing ? changed : []).map(async (change) => {
+      const now = await readText(codeName(change) ?? change.path, change.after, environment, analyser);
+      return { change, now, found: decide(now.uses, change) };
     }),
   );
   // Only a call that has such a use now can have gained one, so the texts before are read only then.
   const counting = read.some(({ found }) => found.some(({ byKey }) => byKey.size > 0));
   const stood = new Map<string, Read>();
-  for (const { path, before } of counting ? input.changes : []) {
-    if (isCodeFile(path)) stood.set(path, await readText(path, before, environment, analyser));
+  for (const change of counting ? input.changes : []) {
+    const name = codeName(change);
+    if (name !== undefined) stood.set(change.path, await readText(name, change.before, environment, analyser));
   }
 
   const files: Counted[] = [];
-  for (const { path, now, found } of read) {
+  for (const { change, now, found } of read) {
+    const { path } = change;
     const before = stood.get(path) ?? NO_TEXT;
     const unread = now.unread ?? before.unread;
-    const earlier = new Map(decide(before.uses, path).map(({ id, byKey }) => [id, byKey]));
+    const earlier = new Map(decide(before.uses, change).map(({ id, byKey }) => [id, byKey]));
     for (const each of found) {
       if (unread === null) checked.add(each.id);
       else skip([each], unread);
@@ -361,10 +385,11 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
     }
   }
   // What a deleted file held counts as there before, so that moving it adds nothing.
-  for (const { path, after } of input.changes) {
+  for (const change of input.changes) {
+    const { path, after } = change;
     const before = stood.get(path);
     if (after !== null || before === undefined || before.unread !== null) continue;
-    for (const each of decide(before.uses, path)) files.push({ ...each, path, byKey: new Map(), before: each.byKey, proven: true });
+    for (const each of decide(before.uses, change)) files.push({ ...each, path, byKey: new Map(), before: each.byKey, proven: true });
   }
   // Last, so that a second attempt without facts does not run the linter twice.
   const code = input.changes.filter((change) => isCodeFile(change.path));

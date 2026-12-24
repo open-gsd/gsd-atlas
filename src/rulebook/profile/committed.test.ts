@@ -125,5 +125,5 @@ test('a committed profile that can not be asked for is no confirmation', async (
   const made = await confirmed(t);
   fs.rmSync(made.file);
   const reading = await rulebook.readProfileStatus({ fs: diskFs(made.root), root: '', committed: () => Promise.reject(new Error('invented')) });
-  assert.deepEqual(reading, { status: 'unconfirmed', advising_only: true, reason: 'no_concept' });
+  assert.deepEqual(reading, { status: 'unconfirmed', advising_only: true, reason: 'no_concept', committed_unread: true });
 });

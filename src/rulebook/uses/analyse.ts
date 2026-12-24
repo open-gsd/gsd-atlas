@@ -21,6 +21,7 @@ import { bindingsOf, innermost, intervalOf, nodeOf, position } from './bindings.
 import type { Bindings, Interval } from './bindings.ts';
 import { conditionsOf, guardOf } from './guards.ts';
 import type { Expressions, Guard } from './guards.ts';
+import { apiKey } from './key.ts';
 import { matchesOf, USE_QUERIES } from './queries.ts';
 import type { Match, UseQueries } from './queries.ts';
 
@@ -36,7 +37,11 @@ export const USE_MAX_BYTES = GRAMMAR_LIMITS.sourceBytes;
  */
 const NOT_A_USE = new Set(['globalThis', 'global', 'require', 'process']);
 
-export type UseForm = 'named_import' | 'reexport' | 'module_import' | 'member' | 'require' | 'dynamic_import' | 'global';
+/**
+ * `deferred_import`: a literal `import()` that no `await` stands directly before, such as one behind `.then` or in a
+ * function that is called later. It loads the module and says nothing of its members.
+ */
+export type UseForm = 'named_import' | 'reexport' | 'module_import' | 'member' | 'require' | 'dynamic_import' | 'deferred_import' | 'global';
 
 export interface ApiUse {
   /** `node:<module>[#<member>]` for Node's, `<specifier>[#<name>]` for any other module. */
@@ -87,21 +92,6 @@ const at = (capture: Capture): string => nodeOf(capture.span);
 /** Where a node ends. A member ends with its property, or with the bracket after its index. */
 const endOf = ({ span }: Capture): string => `${String(span.endLine)}:${String(span.endColumn)}`;
 
-/** The key of `members` of the module `specifier`. */
-function apiKey(specifier: string, members: readonly string[], isNodeModule: AnalyseInput['isNodeModule']): string {
-  const node = isNodeModule(specifier);
-  let module = node ? specifier.replace(/^node:/, '') : specifier;
-  // The default export is the module itself.
-  let rest = members[0] === 'default' ? members.slice(1) : members;
-  // `fs.promises.x` and `node:fs/promises#x` are one key: the second.
-  if (node && rest.length > 1 && rest[0] === 'promises' && isNodeModule(`node:${module}/promises`)) {
-    module = `${module}/promises`;
-    rest = rest.slice(1);
-  }
-  const base = node ? `node:${module}` : module;
-  return rest.length === 0 ? base : `${base}#${rest.join('.')}`;
-}
-
 /** A `require` or an awaited `import()` with a literal name. */
 interface Load {
   readonly specifier: string;
@@ -127,6 +117,8 @@ interface Entry {
 /** What the matches say about the expressions of one file. */
 interface Syntax {
   readonly loads: Map<string, Load>;
+  /** The literal `import()` calls that no `await` takes. They give no name a meaning. */
+  readonly deferred: readonly { readonly specifier: string; readonly span: Span }[];
   readonly members: ReadonlyMap<string, Member>;
   /** Every plain name read or written, by where it stands. */
   readonly names: ReadonlyMap<string, Capture>;
@@ -175,7 +167,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const ending = new Map<string, string>();
   const names = new Map<string, Capture>();
   const loads = new Map<string, Load>();
-  const dynamics = new Map<string, string>();
+  const dynamics = new Map<string, { readonly specifier: string; readonly span: Span }>();
   const awaits: { readonly node: Capture; readonly inner: string }[] = [];
   const declarators: { name: Capture; value: string }[] = [];
   const entries: { readonly pattern: string; readonly name: string; readonly value: Capture }[] = [];
@@ -218,7 +210,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     }
     const dynamic = match.get('dynamic.call');
     if (dynamic !== undefined) {
-      dynamics.set(at(dynamic), unquote((match.get('dynamic.source') as Capture).text));
+      dynamics.set(at(dynamic), { specifier: unquote((match.get('dynamic.source') as Capture).text), span: dynamic.span });
       continue;
     }
     const awaited = match.get('await.node');
@@ -278,10 +270,15 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     if (name !== undefined && name !== '') members.set(at(member), { object: at(object), name, span: member.span });
   }
 
+  const taken = new Set<string>();
   for (const { node, inner } of awaits) {
-    const specifier = dynamics.get(unwrap(inner));
-    if (specifier !== undefined && specifier !== '') loads.set(at(node), { specifier, form: 'dynamic_import', span: node.span });
+    const call = unwrap(inner);
+    const specifier = dynamics.get(call)?.specifier;
+    if (specifier === undefined || specifier === '') continue;
+    taken.add(call);
+    loads.set(at(node), { specifier, form: 'dynamic_import', span: node.span });
   }
+  const deferred = [...dynamics].filter(([call, { specifier }]) => specifier !== '' && !taken.has(call)).map(([, load]) => load);
 
   const patterns = new Map<string, Entry[]>();
   for (const { pattern, name, value } of entries) {
@@ -296,7 +293,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const region = innermost(regions);
   const ignored = (span: Span): boolean => region(position(span.startLine, span.startColumn)) !== undefined;
 
-  return { loads, members, names, declarators, patterns, unread, unwrap, ignored, broken: touching(errors) };
+  return { loads, deferred, members, names, declarators, patterns, unread, unwrap, ignored, broken: touching(errors) };
 }
 
 /** What an expression reads: the members it takes, and of what. */
@@ -454,7 +451,7 @@ function globalUses(syntax: Syntax, bindings: Bindings, isGlobal: NonNullable<An
   return uses;
 }
 
-/** The uses of what `require` and an awaited `import()` load, and of the members of every bound or global name. */
+/** The uses of what `require` and `import()` load, and of the members of every bound or global name. */
 function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environment): Found[] {
   // A `require` the file declares itself is not the loader.
   for (const [node, load] of syntax.loads) {
@@ -514,6 +511,10 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
       const key = apiKey(load.specifier, [], environment.isNodeModule);
       uses.push({ key, form: load.form, span: load.span, expression: named.get(node) ?? null });
     }
+  }
+  for (const { specifier, span } of syntax.deferred) {
+    // `typeof import('x')` is a type, which loads nothing.
+    if (!syntax.ignored(span)) uses.push({ key: apiKey(specifier, [], environment.isNodeModule), form: 'deferred_import', span, expression: null });
   }
   return uses;
 }

@@ -653,7 +653,11 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const unsaid = unread.filter((each) => !unchecked.some((said) => said.rule_id === each.rule_id && said.reason === each.reason));
     const advised = advice.map(told);
     const older = extras === undefined ? {} : { older: advised.filter((_, at) => advice[at]?.already_there === true) };
-    const judged = { breaks: breaks.map(told), advice: advised, unchecked: [...unchecked, ...unsaid], checked, ...older };
+    // Where the committed profile could not be read, it may be in force: what only advised here was not decided.
+    const unsure = profile.status === 'unconfirmed' && profile.committed_unread === true;
+    const undecided = unsure ? checked.map((id) => ({ rule_id: id, reason: 'rule_unreadable' as const })) : [];
+    const all = [...unchecked, ...unsaid, ...undecided.filter((each) => !unchecked.some((said) => said.rule_id === each.rule_id && said.reason === each.reason))];
+    const judged = { breaks: breaks.map(told), advice: advised, unchecked: all, checked: unsure ? [] : checked, ...older };
     return faults === before ? judged : { ...judged, failed: true };
   }
 
