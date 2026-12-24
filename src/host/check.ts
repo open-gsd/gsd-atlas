@@ -20,7 +20,8 @@ import type { SourceTree } from '../source-tree/index.ts';
 import { factsRange } from './facts.ts';
 import type { FactsKeeper } from './facts.ts';
 import { fromRoot } from './guide.ts';
-import { createLinterPort } from './linter.ts';
+import { guardLinterPort } from './linter-config.ts';
+import { LINTER_PROVIDER, createLinterPort } from './linter.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
 import type { HostRulebook } from './rulebook.ts';
@@ -274,10 +275,15 @@ function oneAtATime(repository: string, port: LintPort): LintPort {
   };
 }
 
-/** The project's linter for this check. */
-function linterFor(input: CheckInput, deps: CheckDeps): LintPort {
-  const port = createLinterPort({ runner: deps.runner(), disabled: deps.disabled, repoDir: input.repo.worktree });
-  return oneAtATime(input.repo.identity.storeId, port);
+/**
+ * The project's linter for this check, behind the condition on its config files (D-51). Turned off by the person, it
+ * answers so without anything being compared.
+ */
+function linterFor(input: CheckInput, deps: CheckDeps, tree: SourceTree): LintPort {
+  const repoDir = input.repo.worktree;
+  const port = createLinterPort({ runner: deps.runner(), disabled: deps.disabled, repoDir });
+  if (deps.disabled.includes(LINTER_PROVIDER)) return port;
+  return oneAtATime(input.repo.identity.storeId, guardLinterPort(port, { askedThrough: input.askedThrough, sourceTree: tree, repoDir }));
 }
 
 /** Wait for the facts the judgement needs: each is built once, and a failed build is not repeated. */
@@ -388,7 +394,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   });
   const held = await view.forRepository(repo);
   const judged = await deps.rulebook.judgeChanges(repo, changes, reading, 'full', {
-    lint: linterFor(input, deps),
+    lint: linterFor(input, deps, tree),
     tooLarge: codeWith('too_large', 'over_the_file_limit'),
     unparsed: codeWith('merge_conflict', 'unreadable'),
     ruleSets: { forRepository: () => Promise.resolve(held) },
