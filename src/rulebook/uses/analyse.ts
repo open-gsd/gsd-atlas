@@ -21,7 +21,7 @@ import { readManifest, readModuleInputs } from '../../lang/index.ts';
 import { bindingsOf, innermost, intervalOf, nodeOf, position } from './bindings.ts';
 import type { Bindings, Interval } from './bindings.ts';
 import { conditionsOf, guardOf } from './guards.ts';
-import type { Expressions, Guard } from './guards.ts';
+import type { Conditions, Expressions, Guard } from './guards.ts';
 import { apiKey, moduleOfKey } from './key.ts';
 import { matchesOf, USE_QUERIES } from './queries.ts';
 import type { Match, UseQueries } from './queries.ts';
@@ -77,7 +77,21 @@ export interface ApiUse {
   readonly guard: Guard | null;
   /** The module a part was taken through, when the key is of that part: `require('x').part.y`, or `x.part.y` of a name bound to `x`. */
   readonly loaded?: string;
+  /** What the member was taken of, the nearest first, when that is more than the module or the global itself. */
+  readonly within?: readonly Holding[];
 }
+
+/** What a member of a use was taken of: a shorter chain of its members. */
+export interface Holding {
+  readonly key: string;
+  /** What protects this API, as `guard` of a use says. */
+  readonly guard: Guard | null;
+  /** The expression that reads it: the same for every use that one expression or pattern gives. */
+  readonly read: string;
+}
+
+/** No API has more members above one of its own. */
+const MAX_HOLDINGS = 6;
 
 /** Why a text could not be read. Each is a reason the judge may give for an unchecked rule. */
 export type UnanalysedReason = 'language_not_supported' | 'parse_failed' | 'file_too_large';
@@ -124,6 +138,8 @@ interface Member {
   readonly object: string;
   readonly name: string;
   readonly span: Span;
+  /** It is taken with `?.`. */
+  readonly optional: boolean;
 }
 
 /** One property an object pattern takes by a literal name. */
@@ -133,6 +149,8 @@ interface Entry {
   /** The local name it binds, when it binds one, and where that name stands. */
   readonly local: Capture | null;
   readonly span: Span;
+  /** A default takes the place of the property where it is missing. */
+  readonly defaulted: boolean;
 }
 
 /** An expression that an instance is made of, by where it stands without its wrappers. */
@@ -154,7 +172,7 @@ interface Syntax {
   /** Every plain name read or written, by where it stands. */
   readonly names: ReadonlyMap<string, Capture>;
   /** In the order they stand in the file. */
-  readonly declarators: readonly { readonly name: Capture; readonly value: string }[];
+  readonly declarators: readonly { readonly name: Capture; readonly value: Capture }[];
   readonly patterns: ReadonlyMap<string, readonly Entry[]>;
   /** The nodes that are given a value by `=`, and the names of small-letter tags: none of them is read as a global. */
   readonly unread: ReadonlySet<string>;
@@ -202,7 +220,9 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const loads = new Map<string, Load>();
   const dynamics = new Map<string, { readonly specifier: string; readonly span: Span }>();
   const awaits: { readonly node: Capture; readonly inner: string }[] = [];
-  const declarators: { name: Capture; value: string }[] = [];
+  const declarators: { name: Capture; value: Capture }[] = [];
+  /** Where each `?.` of a member starts. */
+  const optionals: number[] = [];
   const entries: { readonly pattern: string; readonly name: string; readonly value: Capture }[] = [];
   const regions: Interval[] = [];
   const unread = new Set<string>();
@@ -228,6 +248,11 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     const index = match.get('index.string');
     if (index !== undefined) {
       ending.set(endOf(match.get('index.close') as Capture), unquote(index.text));
+      continue;
+    }
+    const optional = match.get('member.optional');
+    if (optional !== undefined) {
+      optionals.push(intervalOf(optional.span).start);
       continue;
     }
     const plain = match.get('name.node');
@@ -272,7 +297,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     }
     const value = match.get('declarator.value');
     if (value !== undefined) {
-      declarators.push({ name: match.get('declarator.name') as Capture, value: at(value) });
+      declarators.push({ name: match.get('declarator.name') as Capture, value });
       continue;
     }
     const pattern = match.get('entry.pattern');
@@ -309,10 +334,24 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     if (error !== undefined) errors.push(intervalOf(error.span));
   }
 
+  optionals.sort((x, y) => x - y);
+  /** Whether a member's own `?.` stands in it, after what it is taken of. */
+  const takenOptionally = (member: Capture, object: Capture): boolean => {
+    const { end } = intervalOf(object.span);
+    let low = 0;
+    let high = optionals.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((optionals[middle] as number) < end) low = middle + 1;
+      else high = middle;
+    }
+    return (optionals[low] ?? Number.POSITIVE_INFINITY) < intervalOf(member.span).end;
+  };
   // A computed member ends with no literal name, so it is none that can be followed.
   for (const { member, object } of objects) {
     const name = ending.get(endOf(member));
-    if (name !== undefined && name !== '') members.set(at(member), { object: at(object), name, span: member.span });
+    if (name === undefined || name === '') continue;
+    members.set(at(member), { object: at(object), name, span: member.span, optional: takenOptionally(member, object) });
   }
 
   // A name or a member is all that can be followed. A call makes an instance only of what is named like a class.
@@ -343,7 +382,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     const local = /^[{[]/.test(bound.text) || bound.text === '' ? null : bound;
     const list = patterns.get(pattern) ?? [];
     patterns.set(pattern, list);
-    list.push({ name, value: at(bound), local, span: value.span });
+    list.push({ name, value: at(bound), local, span: value.span, defaulted: defaults.has(at(value)) });
   }
 
   declarators.sort((a, b) => a.name.span.startLine - b.name.span.startLine || a.name.span.startColumn - b.name.span.startColumn);
@@ -353,34 +392,55 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   return { loads, deferred, members, metas, made, names, declarators, patterns, unread, unwrap, ignored, broken: touching(errors) };
 }
 
-/** What an expression reads: the members it takes, and of what. */
-function referent(syntax: Syntax, node: string): { readonly root: string; readonly members: readonly string[] } {
+/** What an expression reads: the members it takes, and of what. `through` holds the node of each member. */
+function referent(syntax: Syntax, node: string): { readonly root: string; readonly members: readonly string[]; readonly through: readonly string[] } {
   const members: string[] = [];
+  const through: string[] = [];
   let current = syntax.unwrap(node);
   for (let member = syntax.members.get(current); member !== undefined; member = syntax.members.get(current)) {
     members.push(member.name);
+    through.push(current);
     current = syntax.unwrap(member.object);
   }
-  return { root: current, members: members.reverse() };
+  return { root: current, members: members.reverse(), through: through.reverse() };
+}
+
+/** A name that a pattern takes. `defaulted` says of each step of the pattern whether a default may take its place. */
+interface Taken {
+  readonly path: readonly string[];
+  readonly entry: Entry;
+  readonly defaulted: readonly boolean[];
 }
 
 /** Every name a pattern takes, however deep, as the path from what is taken apart. */
-function takenBy(syntax: Syntax, pattern: string, from: readonly string[], spend: Spend): { readonly path: readonly string[]; readonly entry: Entry }[] {
-  const taken: { path: readonly string[]; entry: Entry }[] = [];
-  const open = [{ pattern, from }];
+function takenBy(syntax: Syntax, pattern: string, from: readonly string[], spend: Spend): Taken[] {
+  const taken: Taken[] = [];
+  const open = [{ pattern, from, above: [] as readonly boolean[] }];
   for (let next = open.pop(); next !== undefined; next = open.pop()) {
     for (const entry of syntax.patterns.get(next.pattern) ?? []) {
       // Each entry copies the path that leads to it.
       spend(next.from.length + 1);
       const names = [...next.from, entry.name];
-      if (syntax.patterns.has(entry.value)) open.push({ pattern: entry.value, from: names });
-      else taken.push({ path: names, entry });
+      const defaulted = [...next.above, entry.defaulted];
+      if (syntax.patterns.has(entry.value)) open.push({ pattern: entry.value, from: names, above: defaulted });
+      else taken.push({ path: names, entry, defaulted });
     }
   }
   return taken;
 }
 
-type Found = Omit<ApiUse, 'in_error' | 'static_import' | 'guard'> & { readonly static_import?: boolean };
+/** A holding before its guard is read: where it stands, and whether the code says in some way that it may be missing. */
+interface Above {
+  readonly key: string;
+  readonly span: Span;
+  readonly read: string;
+  readonly unsure: boolean;
+}
+
+type Found = Omit<ApiUse, 'in_error' | 'static_import' | 'guard' | 'within'> & {
+  readonly static_import?: boolean;
+  readonly above?: readonly Above[];
+};
 
 /** The uses of the `import` and `export … from` statements. What an import binds is told to `bindings`. */
 function statementUses(matches: readonly Match[], bindings: Bindings, isNodeModule: AnalyseInput['isNodeModule']): Found[] {
@@ -529,6 +589,29 @@ function globalUses(syntax: Syntax, bindings: Bindings, isGlobal: NonNullable<An
   return uses;
 }
 
+/**
+ * What stands above the last of `names` in `source`, the nearest first. The global itself is a use already, and a module
+ * is one where it is loaded. `step` says where the chain of so many names stands.
+ */
+function aboveOf(source: Source, names: readonly string[], read: string, step: (length: number) => Pick<Above, 'span' | 'unsure'>): Above[] {
+  const above: Above[] = [];
+  for (let length = names.length - 1; length > 0 && length >= names.length - MAX_HOLDINGS; length -= 1) {
+    const found = source.keys(names.slice(0, length)).at(-1);
+    if (found === undefined || found.key === moduleOfKey(found.key)) continue;
+    if (found.form === 'global' && found.key.startsWith('global#')) continue;
+    above.push({ key: found.key, read, ...step(length) });
+  }
+  return above;
+}
+
+/** The uses of one expression: what stands above is of the last of them, the member itself. */
+function usedBy(keys: readonly Named[], use: Pick<Found, 'span' | 'expression'>, above: () => readonly Above[]): Found[] {
+  return keys.map((each, index) => {
+    const held = index === keys.length - 1 ? above() : [];
+    return { ...each, ...use, ...(held.length === 0 ? {} : { above: held }) };
+  });
+}
+
 /** The uses of what `require` and `import()` load, and of the members of every bound or global name. */
 function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environment): Found[] {
   // A `require` the file declares itself is not the loader.
@@ -546,7 +629,7 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
 
   for (const { name, value } of syntax.declarators) {
     const pattern = at(name);
-    const { root, members } = referent(syntax, value);
+    const { root, members, through } = referent(syntax, at(value));
     const source = sourceOf(syntax, bindings, root, environment);
     if (source === undefined) continue;
     const { load } = source;
@@ -559,13 +642,19 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
       continue;
     }
     const taken = takenBy(syntax, pattern, members, environment.spend);
-    for (const { path: names, entry } of taken) {
-      for (const each of source.keys(names)) uses.push({ ...each, span: entry.span, expression: entry.local?.text ?? null });
+    for (const { path: names, entry, defaulted } of taken) {
+      // A chain of the expression stands at its member, and a longer one at the value that the pattern takes apart.
+      const step = (length: number): Pick<Above, 'span' | 'unsure'> => ({
+        span: syntax.members.get(through[length - 1] ?? '')?.span ?? value.span,
+        unsure: syntax.members.get(through[length] ?? '')?.optional === true || defaulted[length - 1 - members.length] === true,
+      });
+      const use = { span: entry.span, expression: entry.local?.text ?? null };
+      uses.push(...usedBy(source.keys(names), use, () => aboveOf(source, names, syntax.unwrap(at(value)), step)));
       if (load !== null && entry.local !== null) bindings.bind(entry.local.span, { specifier: load.specifier, members: names });
     }
     if (taken.length > 0) {
       if (load !== null) read.add(load.node);
-      apart.add(syntax.unwrap(value));
+      apart.add(syntax.unwrap(at(value)));
     }
   }
 
@@ -574,14 +663,18 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
   for (const [node, member] of syntax.members) {
     // Only the outermost member of a chain names the API.
     if (inner.has(node) || syntax.ignored(member.span)) continue;
-    const { root, members } = referent(syntax, node);
+    const { root, members, through } = referent(syntax, node);
     const source = sourceOf(syntax, bindings, root, environment);
     if (source === undefined) continue;
     if (source.load !== null) read.add(source.load.node);
     // `globalThis.name = …` gives the global a value, which is no use of it.
     if (apart.has(node) || (source.globalObject && members.length === 1 && syntax.unread.has(node))) continue;
     const expression = source.name === null ? null : [source.name, ...members].join('.');
-    for (const each of source.keys(members)) uses.push({ ...each, span: member.span, expression });
+    const step = (length: number): Pick<Above, 'span' | 'unsure'> => ({
+      span: (syntax.members.get(through[length - 1] as string) as Member).span,
+      unsure: syntax.members.get(through[length] as string)?.optional === true,
+    });
+    uses.push(...usedBy(source.keys(members), { span: member.span, expression }, () => aboveOf(source, members, node, step)));
   }
 
   for (const [node, load] of syntax.loads) {
@@ -642,6 +735,20 @@ function expressionsOf(syntax: Syntax, bindings: Bindings, environment: Environm
 
 const byPlace = (a: ApiUse, b: ApiUse): number => a.span.startLine - b.span.startLine || a.span.startColumn - b.span.startColumn;
 
+/** The use with its guard, and with the guard of each thing above it. */
+function guarded({ above, ...use }: Found, syntax: Syntax, conditions: Conditions | undefined): ApiUse {
+  const full = { static_import: false, ...use, in_error: syntax.broken(use.span) };
+  const guard = conditions === undefined ? null : guardOf(full, conditions);
+  if (above === undefined) return { ...full, guard };
+  // A test of the member proves that what holds it is there, but is no published form of a test of that.
+  const tested = conditions?.present(use.key, position(use.span.startLine, use.span.startColumn)) === true;
+  const within = above.map(({ key, span, read, unsure }): Holding => {
+    const own = conditions === undefined ? null : guardOf({ key, span, static_import: false }, conditions);
+    return { key, read, guard: own ?? (unsure || tested ? { kind: 'unread' } : null) };
+  });
+  return { ...full, guard, within };
+}
+
 function usesOf(captures: readonly Capture[], input: AnalyseInput): ApiUse[] {
   // Called, not spread: the two questions may be methods of the input.
   const environment: Environment = {
@@ -660,12 +767,7 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput): ApiUse[] {
   found.push(...constructUses(syntax, bindings, environment));
   // Read last, when every load has given its names their meaning. A static import needs no test read for it.
   const conditions = found.every((use) => use.static_import === true) ? undefined : conditionsOf(matches, expressionsOf(syntax, bindings, environment));
-  return found
-    .map((use): ApiUse => {
-      const full = { static_import: false, ...use, in_error: syntax.broken(use.span) };
-      return { ...full, guard: conditions === undefined ? null : guardOf(full, conditions) };
-    })
-    .sort(byPlace);
+  return found.map((use): ApiUse => guarded(use, syntax, conditions)).sort(byPlace);
 }
 
 export function createUseAnalyser(options: { readonly engine: GrammarEngine; readonly moduleDirs: readonly string[] }): UseAnalyser {

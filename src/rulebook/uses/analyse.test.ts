@@ -494,13 +494,13 @@ test('a use says what its member was taken of', async () => {
     // No API has more than six members above one of its own.
     [`${NS}ns.a.b.c.d.e.f.g.h;`, [[a('a.b.c.d.e.f.g.h'), ['a.b.c.d.e.f.g', 'a.b.c.d.e.f', 'a.b.c.d.e', 'a.b.c.d', 'a.b.c', 'a.b'].map(a)]]],
   ];
-  /** The guard of what stands nearest above the last use. */
+  /** The guard of what stands furthest above the last use: `ns.a`. */
   const guards: readonly (readonly [code: string, kind: string | null])[] = [
     ['ns.a.b();', null],
     ['if (ns.a) ns.a.b();', 'presence'],
     ['ns.a?.b();', 'unread'],
     ["ns.a?.['b'];", 'unread'],
-    // Where the member is missing, what is taken of it next still fails: only a `?.` directly after it says otherwise.
+    // Where `ns.a` is missing, taking `b` of it fails: only a `?.` directly after `a` says otherwise.
     ['ns.a.b?.c;', null],
     ['const { a: { b } } = ns;', null],
     ['const { a: { b } = {} } = ns;', 'unread'],
@@ -512,9 +512,12 @@ test('a use says what its member was taken of', async () => {
     for (const [code, expected] of table) assert.deepEqual(await above(code, file), expected, `${extension}: ${code}`);
     for (const [code, kind] of guards) {
       const use = (await usesOf(`${NS}${code}`, file)).filter((each) => each.within !== undefined).at(-1);
-      const nearest = code === 'ns.a.b?.c;' ? use?.within?.[0] : use?.within?.at(-1);
-      assert.equal(nearest?.guard === null ? null : nearest?.guard.kind, kind, `${extension}: ${code}`);
+      const furthest = use?.within?.at(-1);
+      assert.equal(furthest?.guard === null ? null : furthest?.guard.kind, kind, `${extension}: ${code}`);
     }
+    // The `?.` is about the member directly before it.
+    const [nearest] = (await usesOf(`${NS}ns.a.b?.c;`, file)).at(-1)?.within ?? [];
+    assert.deepEqual([nearest?.key, nearest?.guard], [a('a.b'), { kind: 'unread' }], extension);
   }
   // What one expression reads says so, and two expressions are told apart.
   const reads = async (code: string): Promise<number> =>

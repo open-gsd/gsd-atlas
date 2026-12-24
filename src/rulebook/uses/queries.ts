@@ -55,6 +55,8 @@ const REFS = `
 
 (meta_property) @meta.node
 
+(optional_chain) @member.optional
+
 (new_expression constructor: (_) @made.class)
 
 (call_expression function: (_) @called.class)

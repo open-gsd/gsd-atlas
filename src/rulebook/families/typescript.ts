@@ -98,7 +98,7 @@ function usableInstead(key: string, facts: FactsPort, types: TypeFactsPort, cont
 }
 
 /** The keys under which a use of `key` may be marked. */
-function markedUnder(key: string): readonly string[] {
+export function markedUnder(key: string): readonly string[] {
   if (key.startsWith('global#')) return [`lib#${key.slice('global#'.length)}`, key];
   // A module that is only called `lib`, such as a path alias, is not the library.
   return key === 'lib' || key.startsWith('lib#') ? [] : [key];
