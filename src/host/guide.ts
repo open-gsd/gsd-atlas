@@ -63,6 +63,8 @@ import { factsFrom } from './rulebook.ts';
 import type { HostRulebook } from './rulebook.ts';
 import type { RuleSets } from './rules.ts';
 import type { HookPortState, HookRefusals, RequestContext } from './types.ts';
+import { countDecided } from './verdict-metrics.ts';
+import type { VerdictMetrics } from './verdict-metrics.ts';
 
 export const ASK_KIND = 'ask';
 export const TELL_KIND = 'tell';
@@ -117,6 +119,8 @@ export interface ComposeGuideOptions {
    * before and after, and Stop, as well.
    */
   readonly rulebook?: (Pick<HostRulebook, 'judgeEvent'> & Partial<Pick<HostRulebook, 'findingsOf'>>) | undefined;
+  /** Where verdicts are counted, after the ledger stored them. Absent: nowhere. */
+  readonly verdictMetrics?: VerdictMetrics | undefined;
   /** Opens the session ledger. */
   readonly openLedger?: typeof openLedger | undefined;
   /** This Atlas, as a confirmation of a profile names it. Absent: no notice is given. */
@@ -629,7 +633,8 @@ function rulesOf(
 
 /**
  * It is asked through `ask` on every surface, so the linter runs only while the ESLint config files are those of the
- * last commit (D-51), and every other rule is judged as the command judges it. Nothing is counted or written.
+ * last commit (D-51), and every other rule is judged as the command judges it. Nothing is written to the repository; local
+ * metrics count how it came out.
  */
 function checkBackend({ check }: NonNullable<ComposeGuideOptions['asking']>, repo: Resolved, directory: string): AskBackend {
   return ({ base, paths, include_older: includeOlder }) =>
@@ -640,6 +645,7 @@ function checkBackend({ check }: NonNullable<ComposeGuideOptions['asking']>, rep
             repo,
             mode: { worktree: true, ...(base === undefined ? {} : { base }) },
             askedThrough: 'ask',
+            moment: 'asked',
             ...(paths === undefined || paths.length === 0 ? {} : { paths: fromRoot(repo, directory, paths) }),
             ...(includeOlder === undefined ? {} : { includeOlder }),
           },
@@ -763,6 +769,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     readonly diffCheck?: DiffCheck<Resolved> | undefined;
     /** Given the files an edit or a write would leave, as the judgement built them. */
     onJudged?(left: readonly LeftFile[]): void;
+    /** Given a verdict on a judged event once the ledger holds it, with the rules that were decided for it. */
+    onDecided?(verdict: Verdict, checked: readonly string[]): void;
   }
 
   /** A Guide for one request: `reading` was read from its repository, and `backends` ask with its caller's powers. */
@@ -770,7 +778,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     ledger: Ledger,
     repo: Resolved | undefined,
     reading: ProfileReading | undefined,
-    { backends = {}, rulesFor, outageNote, ruleNews, diffCheck, onJudged }: Brought = {},
+    { backends = {}, rulesFor, outageNote, ruleNews, diffCheck, onJudged, onDecided }: Brought = {},
   ) {
     const profile = statusOf(reading);
     const { rulebook } = options;
@@ -778,13 +786,17 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     // same event is judged anew.
     let failed = false;
     const keeps = (verdict: Verdict): boolean => !failed || verdict.kind !== 'proceed';
+    /** The rules decided for the event. Undefined: it was not judged, so there is nothing to count. */
+    let checked: readonly string[] | undefined;
     const stored: Ledger = {
       ...ledger,
       put: (key, verdict) => {
         if (keeps(verdict)) ledger.put(key, verdict);
       },
       settle: (key, verdict, redirected) => {
-        if (keeps(verdict)) ledger.settle(key, verdict, redirected);
+        if (!keeps(verdict)) return;
+        ledger.settle(key, verdict, redirected);
+        if (checked !== undefined) onDecided?.(verdict, checked);
       },
     };
     /** What a command changed, or what the session left open at Stop, in the Guide's words. */
@@ -799,9 +811,14 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     };
     const judgeFor = async (at: Resolved, under: ProfileReading, event: TellEvent) => {
       try {
-        if (event.kind !== 'before_action') return await lookedAt(at, event);
+        if (event.kind !== 'before_action') {
+          const looked = await lookedAt(at, event);
+          checked = looked?.checked;
+          return looked;
+        }
         const judged = await rulebook?.judgeEvent(at, event, under);
         failed = judged?.failed === true;
+        checked = judged?.checked;
         if (judged?.left !== undefined) onJudged?.(judged.left);
         return judged;
       } catch (error) {
@@ -967,10 +984,21 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
           left = files;
         };
         const brought = { ...(outageNote === undefined ? {} : { outageNote }), ...(ruleNews === undefined ? {} : { ruleNews }) };
-        const guide = guideFor(kept, repo, reading, { diffCheck, onJudged, ...brought });
+        let decided: { readonly verdict: Verdict; readonly checked: readonly string[] } | undefined;
+        const onDecided = (verdict: Verdict, checked: readonly string[]): void => {
+          decided = { verdict, checked };
+        };
+        const guide = guideFor(kept, repo, reading, { diffCheck, onJudged, onDecided, ...brought });
         const reply = await guide.tell(event);
         if (left !== undefined && reply.data?.kind === 'proceed') {
           await diffCheck?.letThrough(repo, event.session, left).catch(() => undefined);
+        }
+        if (decided !== undefined && options.verdictMetrics !== undefined) {
+          try {
+            countDecided(options.verdictMetrics, ledger, repo, { event, ...decided, files: (left ?? []).map((file) => file.path) });
+          } catch {
+            // A count that can not be made changes no answer.
+          }
         }
         return reply;
       };

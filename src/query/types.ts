@@ -140,11 +140,26 @@ export interface GuideStatus {
   readonly outages: GuideOutages & { readonly pending: GuideOutages };
   /** The rules of the repository (RULE-15). Absent without a confirmed profile, unless a rule file cannot be read. */
   readonly rules?: RuleStatus;
+  /** What the rules did in the window `status` shows (MEAS-01). Absent: this host counts nothing. */
+  readonly counts?: RuleCounts;
   /**
    * When the hooks of each agent host were last heard, noted at most once a minute. Null: never, so its hooks may not be
    * installed, or not trusted. Absent: this host keeps no ledger.
    */
   readonly surfaces?: Readonly<Record<'claude_code' | 'codex', { readonly last_seen: string | null }>>;
+}
+
+/**
+ * What the rules did in a repository, as counts kept on this machine: verdicts by moment and kind, findings by rule family
+ * and outcome, and rules left unchecked by reason. Every name is one of Atlas's own, and an absent key means 0.
+ */
+export interface RuleCounts {
+  readonly recording: boolean;
+  /** Why nothing is recorded, or not all of it: a fixed code. */
+  readonly reason?: string;
+  readonly verdicts: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  readonly findings: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  readonly unchecked: Readonly<Record<string, number>>;
 }
 
 /** A source of rules or of facts that failed, by the source's name, with a reason code of Atlas's own. */

@@ -26,7 +26,7 @@ import { resolveModules } from '../lang/index.ts';
 import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
 import { ERROR_SCHEMA, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
-import type { GuideStatus, GuidedRefusal } from '../query/index.ts';
+import type { GuideStatus, GuidedRefusal, RuleCounts } from '../query/index.ts';
 import { resolveLinterWorkerPath } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
@@ -54,13 +54,14 @@ import { GIT_HOOK_KIND, gitHookRequest } from './git-hook.ts';
 import type { GitHookDeps } from './git-hook.ts';
 import { handleProfile, isProfileKind } from './profile.ts';
 import type { ProfileKind } from './profile.ts';
-import { classFor, firstProblem, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
+import { DEFAULT_SINCE, classFor, firstProblem, isAdmissionOnly, isRepoKind, parseRepoArgs, parseSince, resolveRepository, short } from './route.ts';
 import type { RepoArgs, RepoKind, Resolved, Selection } from './route.ts';
 import { composeRulebook } from './rulebook.ts';
 import { createRuleSets, rulesRequest } from './rules.ts';
 import type { RulesRequestDeps } from './rules.ts';
 import { CHECK_KIND } from './types.ts';
 import type { Host, HostOptions, RequestContext } from './types.ts';
+import { createVerdictMetrics } from './verdict-metrics.ts';
 import { boundedByStart, loadJudgingGrammars, shareLoads } from './warm.ts';
 
 const ignore = (): void => {};
@@ -107,6 +108,8 @@ export interface IndexStateData {
 export function createHost(options: HostOptions): Host {
   const tenants = new Map<string, Promise<Tenant>>();
   const clock = options.clock ?? systemClock;
+  // What the rules did, as counts in a file for each repository under the state folder (MEAS-01). `metrics: false` stops it.
+  const verdictMetrics = createVerdictMetrics({ stateDir: options.stateDir, enabled: options.metrics !== false, clock });
   const config = options.config ?? {};
   const hostCwd = options.cwd ?? options.roots.repoRoot;
   const cacheRoot = options.cacheRoot ?? path.join(options.userDir ?? options.roots.userDir, 'cache');
@@ -360,7 +363,7 @@ export function createHost(options: HostOptions): Host {
           if (kind === 'rate' && parsed.rate !== undefined && parsed.rate.scope !== 'feature' && parsed.rate.answerId === undefined) {
             return noRecentEnvelope(parsed.rate.scope);
           }
-          return kind === 'status' || kind === 'atlas_status' ? unindexedStatus(kind, resolved) : notIndexedNoStore();
+          return kind === 'status' || kind === 'atlas_status' ? unindexedStatus(kind, resolved, parsed.sinceMs) : notIndexedNoStore();
         }
       } catch (error) {
         return tenantFailure(error);
@@ -398,11 +401,25 @@ export function createHost(options: HostOptions): Host {
     return reply;
   }
 
+  /**
+   * What the rules did in `repo` in the last `sinceMs`. The counts of verdicts are a file of their own (plan 05-38).
+   * Undefined: this Host keeps no state, so it counts nothing and says nothing of counts.
+   */
+  async function countsOf(repo: Resolved, sinceMs: number): Promise<RuleCounts | undefined> {
+    if (options.stateDir === undefined) return undefined;
+    const now = clock.now();
+    const { recording, reason, rules } = await verdictMetrics.report(repo, { since: now - sinceMs, until: now });
+    const { verdicts, findings, unchecked } = rules;
+    return { recording, ...(reason === undefined ? {} : { reason }), verdicts, findings, unchecked };
+  }
+
   /** The resident host's part of a status answer. Only that host records a start to report. */
-  async function guideStatus(repo: Resolved): Promise<GuideStatus | undefined> {
+  async function guideStatus(repo: Resolved, counts?: RuleCounts): Promise<GuideStatus | undefined> {
     const start = options.hostStart;
     if (start === undefined) return undefined;
-    return statusGuide(repo, {
+    // The window of an `atlas_status`, which names none.
+    const counted = counts ?? (await countsOf(repo, parseSince(DEFAULT_SINCE) as number));
+    const shown = await statusGuide(repo, {
       start,
       transport: options.transport ?? 'unix-socket',
       hookPort: options.hookPort?.() ?? 'off',
@@ -411,6 +428,7 @@ export function createHost(options: HostOptions): Host {
       readProfile: profiles.read,
       ...(await guide.statusParts(repo)),
     });
+    return counted === undefined ? shown : { ...shown, counts: counted };
   }
 
   const withHookPortWarning = (reply: Envelope): Envelope =>
@@ -418,9 +436,18 @@ export function createHost(options: HostOptions): Host {
 
   async function statusWithHooks(tenant: Tenant, resolved: Resolved, sinceMs: number): Promise<Envelope> {
     const answered = await tenant.statusEnvelope(sinceMs);
-    const shown = await guideStatus(resolved);
-    const reply =
-      shown === undefined || answered.data === null ? answered : { ...answered, data: { ...(answered.data as object), guide: shown } };
+    const counts = await countsOf(resolved, sinceMs);
+    const shown = await guideStatus(resolved, counts);
+    let reply = answered;
+    if (answered.data !== null && counts !== undefined) {
+      const data = answered.data as { readonly report?: { readonly rules?: object } };
+      const { verdicts, findings, unchecked } = counts;
+      // The panel's own rules part holds the counts too, so a reader of `report` finds them where it looked.
+      const report = data.report?.rules === undefined ? {} : { report: { ...data.report, rules: { ...data.report.rules, verdicts, findings, unchecked } } };
+      reply = { ...answered, data: { ...data, ...report, ...(shown === undefined ? {} : { guide: shown }) } };
+    } else if (answered.data !== null && shown !== undefined) {
+      reply = { ...answered, data: { ...(answered.data as object), guide: shown } };
+    }
     return withHookPortWarning(reply);
   }
 
@@ -428,8 +455,10 @@ export function createHost(options: HostOptions): Host {
    * `status` and `atlas_status` with no index: the same refusal, with the resident host's part beside it, which needs no
    * index to know (PROF-05). Like the refusal itself it opens no tenant and writes nothing.
    */
-  async function unindexedStatus(kind: 'status' | 'atlas_status', resolved: Resolved): Promise<GuidedRefusal> {
-    const shown = await guideStatus(resolved).catch(() => undefined);
+  async function unindexedStatus(kind: 'status' | 'atlas_status', resolved: Resolved, sinceMs: number): Promise<GuidedRefusal> {
+    const shown = await countsOf(resolved, sinceMs)
+      .then((counts) => guideStatus(resolved, counts))
+      .catch(() => undefined);
     const reply: GuidedRefusal = shown === undefined ? notIndexedNoStore() : { ...notIndexedNoStore(), guide: shown };
     return kind === 'status' ? withHookPortWarning(reply) : reply;
   }
@@ -783,6 +812,7 @@ export function createHost(options: HostOptions): Host {
   };
 
   const rulesDeps: RulesRequestDeps = {
+    verdictMetrics,
     sets: rules,
     resolve: (selection) => resolveRepository(selection, hostCwd, makeTree),
     facts,
@@ -804,6 +834,7 @@ export function createHost(options: HostOptions): Host {
 
   // The check of a diff (plan 05-31): the same judgement as an edit's, in the full lane, with the linter.
   const checkDeps: CheckRequestDeps = {
+    verdictMetrics,
     rulebook,
     ruleSets: rules,
     facts,
@@ -833,6 +864,7 @@ export function createHost(options: HostOptions): Host {
   const guide = composeGuide({
     // Where nothing is loaded ahead, the first edit loads what it needs and waits for it.
     rulebook: background ? boundedByStart(rulebook, warm, clock) : rulebook,
+    verdictMetrics,
     stateDir: options.stateDir,
     clock,
     cwd: hostCwd,
@@ -975,6 +1007,8 @@ export function createHost(options: HostOptions): Host {
       historyModules.clear();
       await Promise.all(modules.map((each) => each.dispose().catch(ignore)));
       await guide.close().catch(ignore);
+      // Writes the counts that are still queued.
+      await verdictMetrics.close().catch(ignore);
       // Aborts a download that still runs, so that closing never waits for one.
       await facts.close().catch(ignore);
       await rulebook.close().catch(ignore);

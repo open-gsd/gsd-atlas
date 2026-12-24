@@ -53,6 +53,8 @@ import { firstProblem, short } from './route.ts';
 import type { Resolved, Selection } from './route.ts';
 import { factsFrom } from './rulebook.ts';
 import type { RequestContext } from './types.ts';
+import { familyOf } from './verdict-metrics.ts';
+import type { VerdictMetrics } from './verdict-metrics.ts';
 
 /** A source of rules that failed, by the name of the source: `repo`, `shared` or `catalog`. */
 export interface SourceFailure {
@@ -556,6 +558,8 @@ export interface RulesRequestDeps {
   factsRangeOf(repo: Resolved): Promise<string | null>;
   /** Run a job in the interactive slot. */
   held(job: () => Promise<Envelope>): Promise<Envelope>;
+  /** Where what a person overruled is counted. Absent: nowhere. */
+  readonly verdictMetrics?: Pick<VerdictMetrics, 'overruled'>;
 }
 
 interface ListedRule {
@@ -712,6 +716,24 @@ async function previewRequest(request: Request, deps: RulesRequestDeps): Promise
   return okEnvelope(PREVIEW_SCHEMA, shown);
 }
 
+/** An exception or a lowering as it is written, by the folder of its kind. */
+const OVERRULING = /^okf\/atlas\/(exceptions|lowered)\/(.+)\.md$/;
+
+/**
+ * Counts what a person overruled: a use they allowed or a rule they lowered, also by approving a proposal for one. Only
+ * the rule's family is counted.
+ */
+function countOverruled(deps: RulesRequestDeps, repo: Resolved, change: ApplyRequest, written: string, inForce: RuleSet | undefined): void {
+  if (change.op !== 'approve') {
+    deps.verdictMetrics?.overruled(repo, change.op, familyOf(change.rule));
+    return;
+  }
+  const [, folder, id] = OVERRULING.exec(written) ?? [];
+  const list = folder === 'exceptions' ? inForce?.exceptions : folder === 'lowered' ? inForce?.lowerings : undefined;
+  const rule = list?.find((each) => each.scope === 'repository' && each.id === id)?.concept.rule;
+  if (rule !== undefined) deps.verdictMetrics?.overruled(repo, folder === 'exceptions' ? 'allow' : 'lower', familyOf(rule));
+}
+
 async function applyRequest(request: Request, context: RequestContext, deps: RulesRequestDeps): Promise<Envelope> {
   const parsed = APPLY_ARGS.safeParse(request.args ?? {});
   if (!parsed.success) return errorEnvelope('invalid_args', firstProblem(parsed.error));
@@ -733,7 +755,8 @@ async function applyRequest(request: Request, context: RequestContext, deps: Rul
     if (now.kind === 'ok') notePersonWrite(repo.worktree, written.path, now.text);
   }
   // The catalog's copy follows the files. A copy that can not be written takes nothing back.
-  await deps.sets.forRepository(repo).catch(ignore);
+  const inForce = await deps.sets.forRepository(repo).catch(() => undefined);
+  if (written.already !== true) countOverruled(deps, repo, change as ApplyRequest, written.path, inForce?.set);
   const { ok: _ok, ...done } = written;
   return okEnvelope(APPLIED_SCHEMA, done);
 }

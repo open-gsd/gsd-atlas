@@ -189,7 +189,7 @@ Note for planning: gsd-core's own `mempalace` capability already writes a wing p
 
 ### Success Measures (MEAS)
 
-- [ ] **MEAS-01**: Local Metrics records verdicts (`proceed`, `redirect`, `escalate`), findings followed and overruled, `unchecked` counts, shadow-back-end disagreements and grilling lookups against questions, with no source text, paths, symbols or prompts, and a Metrics write failure never blocks an answer. [ADR 14 amendment; ADR 34 d5]
+- [x] **MEAS-01**: Local Metrics records verdicts (`proceed`, `redirect`, `escalate`), findings followed and overruled, `unchecked` counts, shadow-back-end disagreements and grilling lookups against questions, with no source text, paths, symbols or prompts, and a Metrics write failure never blocks an answer. [ADR 14 amendment; ADR 34 d5]
 - [ ] **MEAS-02**: `gsd-atlas status` reports per repository the PRD section 12 measures Atlas can count: completeness against the request checklist, vague points that reached code unresolved, rules followed when first written, wrong-platform API use reaching a commit, dismissed findings, work that does not complete for a reason Atlas should have answered, and memory questions answered with a cited source. [PRD 12]
 - [ ] **MEAS-03**: Reverted pull requests are counted from GitHub events, and each is marked when Atlas held a rule or finding that covered the reverted change. [PRD 12.5]
 
@@ -412,7 +412,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | TELE-06 | Phase 11 | Pending |
 | TELE-07 | Phase 11 | Pending |
 | TELE-08 | Phase 11 | Pending |
-| MEAS-01 | Phase 5 | Pending |
+| MEAS-01 | Phase 5 | Complete |
 | MEAS-02 | Phase 8 | Pending |
 | MEAS-03 | Phase 7 | Pending |
 | EVAL-01 | Phase 6 | Pending |
