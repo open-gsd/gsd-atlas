@@ -80,12 +80,19 @@ export interface DiffCheck<R extends DiffRepo> {
 }
 
 /**
- * Every use in a text that a rule would block, one entry for each use, and the rules that could not tell: nothing is
- * known of what the file has for those. Null findings: nothing is known of the file at all. Asked without a text, the
- * rules name themselves as unchecked for the file, and without a file for every one.
+ * A use as it is counted. `advice_only`: it is counted like any other and never told as a break, as a global that
+ * browsers have too is in a file that loads no Node module (D-54).
+ */
+export type FoundUse = JudgedBreak & { readonly advice_only?: true };
+
+/**
+ * Every use in a text that a rule would block, and every one that only advises in such a file, one entry for each use,
+ * and the rules that could not tell: nothing is known of what the file has for those. Null findings: nothing is known of
+ * the file at all. Asked without a text, the rules name themselves as unchecked for the file, and without a file for
+ * every one.
  */
 export interface FileFindings {
-  readonly findings: readonly JudgedBreak[] | null;
+  readonly findings: readonly FoundUse[] | null;
   readonly unchecked: Unchecked;
 }
 
@@ -153,8 +160,8 @@ const onceEach = (unchecked: Unchecked): Unchecked =>
   eachOnce(unchecked, (each) => `${each.rule_id}\n${each.reason}`).sort((a, b) => order(a.rule_id, b.rule_id) || order(a.reason, b.reason));
 
 /** The uses of each rule and key, with one of the findings that says what it is. */
-function tally(findings: readonly JudgedBreak[]): Map<string, { readonly finding: JudgedBreak; count: number }> {
-  const counted = new Map<string, { readonly finding: JudgedBreak; count: number }>();
+function tally(findings: readonly FoundUse[]): Map<string, { readonly finding: FoundUse; count: number }> {
+  const counted = new Map<string, { readonly finding: FoundUse; count: number }>();
   for (const finding of findings) {
     const counter = counterOf(finding.rule.id, finding.key);
     const known = counted.get(counter);
@@ -164,7 +171,7 @@ function tally(findings: readonly JudgedBreak[]): Map<string, { readonly finding
   return counted;
 }
 
-const countsOf = (findings: readonly JudgedBreak[]): Counts =>
+const countsOf = (findings: readonly FoundUse[]): Counts =>
   [...tally(findings).values()].map(({ finding, count }) => ({ rule: finding.rule.id, key: finding.key ?? '', count }));
 
 export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): DiffCheck<R> {
@@ -304,7 +311,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       }
       const now = tally(findings).get(counterOf(broken.rule, broken.key));
       const baseline = broken.baseline ?? 0;
-      if (now !== undefined && now.count > baseline) open.push({ ...now.finding, baseline, moment });
+      if (now !== undefined && now.finding.advice_only !== true && now.count > baseline) open.push({ ...now.finding, baseline, moment });
       else resolved.push(broken);
     }
     return { open, unread, resolved, unchecked };
@@ -392,7 +399,9 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         const grown = (now.get(counter) ?? 0) - (before.get(counter) ?? 0);
         const had = held.get(counter) ?? 0;
         // A use that moved in from another file of the command is not one it added.
-        if (grown > 0 && count > had) breaks.push({ ...finding, baseline: Math.max(had, count - grown), moment: 'after' });
+        if (grown > 0 && count > had && finding.advice_only !== true) {
+          breaks.push({ ...finding, baseline: Math.max(had, count - grown), moment: 'after' });
+        }
       }
     }
     for (const broken of await guardedIn(repo, state, paths)) breaks.push({ ...broken, baseline: 0, moment: 'after' });
