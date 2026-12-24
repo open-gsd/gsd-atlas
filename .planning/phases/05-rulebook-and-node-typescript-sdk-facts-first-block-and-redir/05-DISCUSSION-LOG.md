@@ -534,6 +534,16 @@ Raised by the project owner during the work, not as a question with options: the
 
 **Decision:** One rule logic for all SDKs; an SDK gives facts and a description
 
+### A check of the version that may or may not protect a use
+
+| Option | Selected |
+|--------|----------|
+| The same rule as for tests of an API, when the number is high enough | ✓ |
+| Follow checking functions, class members and other exits more closely |  |
+| Keep blocking unless the check stands directly around or before the use |  |
+
+**Decision:** One comparison with a high enough number is enough for advice
+
 ---
 
 ## To-dos reviewed
