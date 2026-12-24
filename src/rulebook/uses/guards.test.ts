@@ -475,3 +475,11 @@ test('every published form has a case that it guards and a near miss that it doe
     }
   }
 });
+
+test('an exit that belongs to a nested statement does not guard what follows the if', async () => {
+  await check([
+    ['function run(a) { if (!widgets.spin) for (const x of a) { break; } widgets.spin(); }', [P, null]],
+    ['function run(a) { if (!widgets.spin) if (a) { return; } widgets.spin(); }', [P, null]],
+    ['function run(a) { if (!widgets.spin) while (a) { a--; continue; } widgets.spin(); }', [P, null]],
+  ]);
+});

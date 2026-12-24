@@ -644,8 +644,10 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     },
   );
 
-  // A statement that leaves, or a block whose last statement does: its closing brace is where the block ends.
-  const leaves = (node: string): boolean => tests.exits.has(node) || tests.leaving.has(intervalOfNode(node).end);
+  // A statement that leaves, or a block whose last statement does: its closing brace is where the block ends. Only a
+  // block's own brace counts: another statement may end in the brace of a loop or an `if` that does not run.
+  const blocks = new Set(tests.blocks);
+  const leaves = (node: string): boolean => tests.exits.has(node) || (blocks.has(node) && tests.leaving.has(intervalOfNode(node).end));
 
   for (const [node, { test, then, alternative }] of tests.ifs) {
     if (test === undefined || then === undefined) continue;
