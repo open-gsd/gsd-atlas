@@ -21,7 +21,7 @@ import { bindingsOf, innermost, intervalOf, nodeOf, position } from './bindings.
 import type { Bindings, Interval } from './bindings.ts';
 import { conditionsOf, guardOf } from './guards.ts';
 import type { Expressions, Guard } from './guards.ts';
-import { apiKey } from './key.ts';
+import { apiKey, moduleOfKey } from './key.ts';
 import { matchesOf, USE_QUERIES } from './queries.ts';
 import type { Match, UseQueries } from './queries.ts';
 import { workBound } from './work.ts';
@@ -58,6 +58,8 @@ export interface ApiUse {
   readonly static_import: boolean;
   /** What protects the use from a Node that lacks the API, or null. A guard excuses nothing but a missing API. */
   readonly guard: Guard | null;
+  /** The module that is loaded, when the key is of a part of it: `require('x').part.y` loads `x`. */
+  readonly loaded?: string;
 }
 
 /** Why a text could not be read. Each is a reason the judge may give for an unchecked rule. */
@@ -390,6 +392,7 @@ function statementUses(matches: readonly Match[], bindings: Bindings, isNodeModu
 interface Named {
   readonly key: string;
   readonly form: UseForm;
+  readonly loaded?: string;
 }
 
 /** What the root of an expression stands for: a load, a name that was bound to a module, or a global. */
@@ -421,7 +424,13 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
     };
   const load = syntax.loads.get(root);
   if (load !== undefined) {
-    return { load: { ...load, node: root }, name: null, globalObject: false, keys: module(load.specifier, [], load.form) };
+    const whole = apiKey(load.specifier, [], isNodeModule);
+    const taken = module(load.specifier, [], load.form);
+    // A key of a part names another module than the one the expression loads. A bound name needs no such word: the
+    // statement that bound it is a use of the module already.
+    const keys = (members: readonly string[]): readonly Named[] =>
+      taken(members).map((each) => (moduleOfKey(each.key) === whole ? each : { ...each, loaded: whole }));
+    return { load: { ...load, node: root }, name: null, globalObject: false, keys };
   }
 
   const written = syntax.names.get(root);
