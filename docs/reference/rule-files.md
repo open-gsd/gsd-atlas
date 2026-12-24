@@ -39,7 +39,7 @@ An `x-atlas-*` key that means nothing for the type is ignored and reported.
 | --- | --- | --- |
 | `title` | yes | Text |
 | `sources` | no | A list of texts or mappings |
-| `x-atlas-platforms` | no | A list of platform names, such as `node`. `ask how` and `status` leave out a rule whose list lacks `node`. The checks do not read this key. |
+| `x-atlas-platforms` | no | A list of platform names, such as `node`. A rule whose list lacks `node` is left out of `ask how` and `status`, and no check judges it. Without the key a rule holds on every platform. |
 | `x-atlas-check` | no | One check, described below. Without it the rule is guidance and blocks nothing. |
 | `x-atlas-approved-way` | no | `text`, required, and `example`. A rule without an approved way only advises. |
 
@@ -50,13 +50,13 @@ A check with a key that its kind does not have, or of a kind that is not listed,
 | `kind` | Key | Required | Values |
 | --- | --- | --- | --- |
 | `banned_import` | `specifier` | yes | An import specifier without spaces. A trailing `/*` stands for every path below it. |
-| `banned_import` | `folders` | no | Folders the ban holds in. A file named here matches nothing. |
+| `banned_import` | `folders` | no | Folders or files the ban holds in |
 | `banned_symbol` | `symbol` | yes | An API key, as below |
 | `required_lint_rule` | `linter_rule` | yes | The id of a rule of the project's linter, at most 200 characters |
 | `required_lint_rule` | `options` | no | A list. It is used where the linter configuration does not turn the rule on. |
-| `required_lint_rule` | `folders` | no | Folders the rule holds in. A file named here matches nothing. |
+| `required_lint_rule` | `folders` | no | Folders or files the rule holds in |
 
-A path in `folders` or in `in` is relative to the repository root and uses `/`, with no `.`, `..` or empty part.
+A path in `folders` or in `in` is relative to the repository root and uses `/`, with no `.`, `..` or empty part. An entry of `folders` takes in the path it names and every path below it, so a folder's name is no prefix of another's.
 
 `required_lint_rule` runs in the linter. It is judged by `check`, the commit hook and CI, not by an edit hook. The setting that turns the linter off is in [What gsd-atlas checks](what-atlas-checks.md#the-linter).
 

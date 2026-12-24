@@ -54,12 +54,13 @@ function lintRuns(rules: readonly ActiveRule[]): readonly LintRun[] {
 export async function lintChanges(
   rules: readonly ActiveRule[],
   changes: readonly FileChange[],
+  platform: string,
   lint: LintPort,
 ): Promise<readonly LinterFindingsInput[]> {
   const answered: LinterFindingsInput[] = [];
   // One after the other: each run loads the whole configuration of the project.
   for (const run of lintRuns(rules)) {
-    const asked = changes.filter(({ path }) => run.rules.some((rule) => concerns(rule, path)));
+    const asked = changes.filter(({ path }) => run.rules.some((rule) => concerns(rule, path, platform)));
     // A file that is only deleted gives the linter nothing to be asked about.
     if (!asked.some(({ after }) => after !== null)) continue;
     const after = asked.flatMap(({ path, after: content }) => (content === null ? [] : [{ path, content }]));
@@ -72,7 +73,7 @@ export async function lintChanges(
     }
     const side = (from: number, to?: number): LintPortOutcome =>
       outcome.ok ? { ok: true, files: outcome.files.slice(from, to) } : outcome;
-    answered.push({ rules: run.rules, changes: asked, outcomeAfter: side(0, after.length), outcomeBefore: side(after.length) });
+    answered.push({ rules: run.rules, changes: asked, platform, outcomeAfter: side(0, after.length), outcomeBefore: side(after.length) });
   }
   return answered;
 }
@@ -80,6 +81,8 @@ export async function lintChanges(
 export interface LinterFindingsInput {
   readonly rules: readonly ActiveRule[];
   readonly changes: readonly FileChange[];
+  /** The platform of the judged project. */
+  readonly platform: string;
   /** The answer about the contents before the change, and about those after it. */
   readonly outcomeBefore: LintPortOutcome;
   readonly outcomeAfter: LintPortOutcome;
@@ -117,7 +120,7 @@ function reported(rule: RequiredRule, path: string, result: LinterFileResult | u
 const byPath = (outcome: Extract<LintPortOutcome, { ok: true }>): ReadonlyMap<string, LinterFileResult> =>
   new Map(outcome.files.map((file) => [file.path, file]));
 
-export function linterFindings({ rules, changes, outcomeBefore, outcomeAfter }: LinterFindingsInput): LinterFindings {
+export function linterFindings({ rules, changes, platform, outcomeBefore, outcomeAfter }: LinterFindingsInput): LinterFindings {
   const files: Linted[] = [];
   const checked = new Set<string>();
   const unchecked: Unchecked[] = [];
@@ -133,7 +136,7 @@ export function linterFindings({ rules, changes, outcomeBefore, outcomeAfter }: 
     const id = shownId(rule);
     const mayBlock = rule.enforced && rule.concept.approved_way !== null;
     for (const { path, before, after } of changes) {
-      if (!concerns(rule, path)) continue;
+      if (!concerns(rule, path, platform)) continue;
       const earlier = before === null ? undefined : stood.get(path);
       const unreadBefore = before === null ? null : unreadOf(earlier);
       const was = reported(rule, path, earlier);

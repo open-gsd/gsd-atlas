@@ -40,6 +40,7 @@ import {
   judge,
   loadBundle,
   previewApply,
+  PROJECT_PLATFORM,
   withTypeFacts,
 } from '../rulebook/index.ts';
 import type { ActiveRule, ApiUse, ApplyRefusal, ApplyRefusalReason, ApplyRequest, Bundle, BundleProblem, BundleReader, PreviewInput, RuleSet } from '../rulebook/index.ts';
@@ -673,7 +674,7 @@ async function factOf(repo: Resolved, { rule, api }: Allowed, deps: RulesRequest
       const nowhere = { startLine: 0, startColumn: 0, endLine: 0, endColumn: 0 };
       const use: ApiUse = { key: findingKey(api), form: 'named_import', span: nowhere, expression: null, in_error: false, static_import: true, guard: null };
       const { breaks, advice } = await judge(
-        { lane: 'fast', enforcing: true, changes: [{ path: ALLOWED_USE, before: null, after: '' }], engines },
+        { lane: 'fast', enforcing: true, changes: [{ path: ALLOWED_USE, before: null, after: '' }], platform: PROJECT_PLATFORM, engines },
         { facts, analyser: { analyse: () => Promise.resolve({ uses: [use] }) } },
       );
       const found = [...breaks, ...advice].find((each) => each.rule.id === rule && each.key === use.key);

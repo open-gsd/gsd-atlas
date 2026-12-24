@@ -23,6 +23,7 @@ import { resolveModules } from '../lang/index.ts';
 import {
   BUILTIN_FAMILIES,
   PROFILE_CONCEPT_PATH,
+  PROJECT_PLATFORM,
   applicableRules,
   createUseAnalyser,
   effectiveRange,
@@ -424,7 +425,7 @@ async function changesOf(repo: Resolved, event: TellEvent): Promise<EventChanges
 function unreadOf(files: readonly string[], rules: RuleSet, reason: UncheckedReason = 'file_too_large'): Judged['unchecked'] {
   if (files.length === 0) return [];
   const about = files.flatMap((file) => {
-    const { rules: blocking, guidance } = applicableRules(rules, { path: file, platform: 'node' });
+    const { rules: blocking, guidance } = applicableRules(rules, { path: file, platform: PROJECT_PLATFORM });
     return [...blocking, ...guidance].filter(({ concept }) => concept.check !== null);
   });
   const ids = [...new Set(about.map(({ scope, id }) => `${scope === 'shared' ? 'shared' : 'repo'}/${id}`))].sort();
@@ -565,7 +566,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const unread = [...unreadOf(tooLarge, rules), ...unreadOf(extras?.unparsed ?? [], rules, 'parse_failed')];
     if (changes.length === 0 && (agent?.also ?? []).length === 0) return { breaks: [], advice: [], unchecked: unread, checked: [] };
     const engines = enginesOf(profile);
-    const input = { lane, enforcing: !profile.advising_only, changes, engines, rules, today: todayBy(clock), ...(agent === undefined ? {} : { agent }) };
+    const input = { lane, enforcing: !profile.advising_only, changes, platform: PROJECT_PLATFORM, engines, rules, today: todayBy(clock), ...(agent === undefined ? {} : { agent }) };
     const before = faults;
     const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
     const lint = extras?.lint === undefined ? {} : { lint: extras.lint };
@@ -590,7 +591,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const before = faults;
     const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
     const changes = [{ path: file, before: null, after: content }];
-    const input = { lane: 'fast', enforcing: true, changes, engines, rules, today: todayBy(clock) } as const;
+    const input = { lane: 'fast', enforcing: true, changes, platform: PROJECT_PLATFORM, engines, rules, today: todayBy(clock) } as const;
     let uses: readonly ApiUse[] = [];
     const reading: Pick<UseAnalyser, 'analyse'> = {
       analyse: async (asked) => {

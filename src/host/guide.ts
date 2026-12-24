@@ -39,6 +39,7 @@ import type { GuideStatus, RuleStatus } from '../query/index.ts';
 import {
   BUILTIN_FAMILIES,
   PROFILE_CONCEPT_PATH,
+  PROJECT_PLATFORM,
   PROTECTED_RULE_ID,
   applicableRules,
   approvalOf,
@@ -475,7 +476,7 @@ function rulesOf(
     const blocking = new Map<string, ActiveRule>();
     const advising = new Map<string, ActiveRule>();
     for (const file of paths.length === 0 ? [undefined] : paths) {
-      const found = applicableRules(set, { platform: 'node', ...(file === undefined ? {} : { path: file }) });
+      const found = applicableRules(set, { platform: PROJECT_PLATFORM, ...(file === undefined ? {} : { path: file }) });
       const about = (rule: ActiveRule): boolean => file === undefined || rule.concept.check === null || mayBeCode(file);
       for (const rule of found.rules.filter(about)) blocking.set(shownRuleId(rule), rule);
       for (const rule of found.guidance.filter(about)) advising.set(shownRuleId(rule), rule);

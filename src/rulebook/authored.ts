@@ -60,16 +60,28 @@ export function covers(named: string, key: string): boolean {
   return moduleOfKey(named) === named && key.startsWith(`${named}#`);
 }
 
-/** Whether `path` is a file below the folder. A folder's name is no prefix of another's. */
-export const below = (path: string, folder: string): boolean => path.startsWith(`${folder}/`);
+/** The platform of the projects Atlas judges. A caller hands it on to whatever asks what a rule is about. */
+export const PROJECT_PLATFORM = 'node';
 
-/** Whether the rule has a check that is about a changed code file at `path`. */
-export function concerns({ concept }: ActiveRule, path: string): boolean {
-  const { check } = concept;
+/** Whether `path` is the entry itself or lies below it. A folder's name is no prefix of another's. */
+export const within = (path: string, entry: string): boolean => path === entry || path.startsWith(`${entry}/`);
+
+/**
+ * Whether what a rule says of its scope takes in `platform` and `path`: its platforms (none: every one) and the folders
+ * or files its check names. Without a path, only the platform is asked about.
+ */
+function inScope({ concept: { check, platforms } }: ActiveRule, path: string | undefined, platform: string): boolean {
+  if (platforms.length > 0 && !platforms.includes(platform)) return false;
+  if (path === undefined || check === null || check.kind === 'banned_symbol' || check.folders === null) return true;
+  return check.folders.some((entry) => within(path, entry));
+}
+
+/** Whether the rule has a check that is about a changed code file at `path`, in a project of `platform`. */
+export function concerns(rule: ActiveRule, path: string, platform: string): boolean {
+  const { check } = rule.concept;
   if (check === null) return false;
   if (check.kind === 'required_lint_rule' && !LINTABLE_FILE.test(path)) return false;
-  if (check.kind === 'banned_symbol' || check.folders === null) return true;
-  return check.folders.some((folder) => below(path, folder));
+  return inScope(rule, path, platform);
 }
 
 /** The forms that load a module. A member of a name that was already bound, and a global, load nothing. */
@@ -141,9 +153,14 @@ export function findingOf(rule: ActiveRule, key: string, path: string): Finding 
 }
 
 /** One answer for each rule with a banned import or symbol that concerns `path`, whether or not it found a use. */
-export function authoredFindings(uses: readonly ApiUse[], path: string, rules: readonly ActiveRule[]): AuthoredDecision[] {
+export function authoredFindings(
+  uses: readonly ApiUse[],
+  path: string,
+  rules: readonly ActiveRule[],
+  platform: string,
+): AuthoredDecision[] {
   return rules
-    .filter((rule) => rule.concept.check?.kind !== 'required_lint_rule' && concerns(rule, path))
+    .filter((rule) => rule.concept.check?.kind !== 'required_lint_rule' && concerns(rule, path, platform))
     .map((rule) => {
       const byKey: AuthoredDecision['byKey'] = new Map();
       for (const use of uses) {
@@ -164,13 +181,6 @@ export interface ApplicableRules {
   readonly guidance: readonly ActiveRule[];
 }
 
-/** Whether a folder rule is about `path`, which may name a file or a folder. */
-function applies({ concept: { check, platforms } }: ActiveRule, path: string | undefined, platform: string): boolean {
-  if (platforms.length > 0 && !platforms.includes(platform)) return false;
-  if (path === undefined || check === null || check.kind === 'banned_symbol' || check.folders === null) return true;
-  return check.folders.some((folder) => path === folder || below(path, folder));
-}
-
 /**
  * The rules and guidance of the repository and the shared folder for one platform, and for `path` when one is asked
  * about, each sorted by the id they are shown with.
@@ -180,7 +190,7 @@ export function applicableRules(
   { path, platform }: { readonly path?: string; readonly platform: string },
 ): ApplicableRules {
   const applying = set.rules
-    .filter((rule) => applies(rule, path, platform))
+    .filter((rule) => inScope(rule, path, platform))
     .sort((a, b) => (shownId(a) < shownId(b) ? -1 : shownId(a) > shownId(b) ? 1 : 0));
   const blocks = ({ concept, enforced }: ActiveRule): boolean => concept.check !== null && concept.approved_way !== null && enforced;
   return { rules: applying.filter(blocks), guidance: applying.filter((rule) => !blocks(rule)) };

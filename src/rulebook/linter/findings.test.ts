@@ -24,16 +24,18 @@ interface Written {
   readonly folders?: readonly string[];
   readonly approved?: boolean;
   readonly way?: boolean;
+  readonly platforms?: readonly string[];
 }
 
 /** A rule that requires `linterRule`, read from its file as the host reads it. */
-function rule(id: string, linterRule: string, { options, folders, approved = true, way = true }: Written = {}): ActiveRule {
+function rule(id: string, linterRule: string, { options, folders, approved = true, way = true, platforms }: Written = {}): ActiveRule {
   const check = { kind: 'required_lint_rule', linter_rule: linterRule, ...(options === undefined ? {} : { options }), ...(folders === undefined ? {} : { folders }) };
   const text = [
     '---\ntype: Governed Rule\n',
     `title: The ${id} rule\n`,
     `x-atlas-check: ${JSON.stringify(check)}\n`,
     way ? `x-atlas-approved-way: {text: ${WAY}}\n` : '',
+    platforms === undefined ? '' : `x-atlas-platforms: ${JSON.stringify(platforms)}\n`,
     GENERATED,
     approved ? VERIFIED : '',
     '---\nWhy the rule is there.\n',
@@ -83,7 +85,7 @@ interface Asked {
 
 const judged = (rules: RuleSet, changes: readonly FileChange[], { lane = 'full', enforcing = true, lint = linter() }: Asked = {}): Promise<Judgement> =>
   judge(
-    { lane, enforcing, changes, engines: null, rules, today: '2026-12-23' },
+    { lane, enforcing, changes, platform: 'node', engines: null, rules, today: '2026-12-23' },
     // Without facts the built-in rules are unchecked, and a linter rule needs no parser of Atlas's own.
     { facts: undefined, analyser: { analyse: () => Promise.reject(new Error('no file is parsed for a linter rule')) }, lint },
   );
@@ -180,6 +182,21 @@ test('a rule that no changed file concerns is neither checked nor unchecked', as
   assert.deepEqual(asked.flatMap((each) => each.files.map((file) => file.path)), ['src/web/x.ts']);
 });
 
+test('a rule for another platform starts no linter and is not named', async () => {
+  const rules = setOf(rule('phone', 'no-eval', { platforms: ['ios'] }));
+  const asked: LintRequest[] = [];
+  for (const lane of ['fast', 'full'] as const) assert.deepEqual(told(await judged(rules, [added(ONE)], { lane, lint: linter(asked) })), NOTHING, lane);
+  assert.deepEqual(asked, []);
+});
+
+test('a file named in folders is sent to the linter', async () => {
+  const rules = setOf(rule('one', 'no-eval', { folders: ['src/legacy.ts'] }));
+  const asked: LintRequest[] = [];
+  const result = await judged(rules, [added(ONE, 'src/legacy.ts'), added(ONE, 'src/x.ts')], { lint: linter(asked) });
+  assert.deepEqual(placed(result.breaks), ['src/legacy.ts repo/one eslint:no-eval']);
+  assert.deepEqual(asked.flatMap((each) => each.files.map((file) => file.path)), ['src/legacy.ts']);
+});
+
 test('in the fast lane each rule that applies is full_lane_only', async () => {
   const rules = setOf(NO_EVAL, rule('web', 'no-var', { folders: ['src/web'] }));
   const asked: LintRequest[] = [];
@@ -243,7 +260,7 @@ test('linter results before and after become findings of the Atlas rules', () =>
     ok: true,
     files: [{ path: 'src/x.ts', findings: rules.map((name, at) => ({ rule: name, line: at + 1 })), parse_error: false }],
   });
-  const result = linterFindings({ rules: [NO_EVAL], changes: [held('a', 'b')], outcomeBefore: file(['no-eval']), outcomeAfter: file(['no-eval', 'no-var', 'no-eval']) });
+  const result = linterFindings({ rules: [NO_EVAL], changes: [held('a', 'b')], platform: 'node', outcomeBefore: file(['no-eval']), outcomeAfter: file(['no-eval', 'no-var', 'no-eval']) });
   assert.deepEqual(result.checked, ['repo/no-eval']);
   assert.deepEqual(result.unchecked, []);
   assert.deepEqual(

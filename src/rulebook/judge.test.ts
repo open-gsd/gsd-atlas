@@ -83,7 +83,7 @@ interface Asked {
 const judged = (apis: Readonly<Record<string, ApiFacts>>, changes: readonly FileChange[], asked: Asked = {}): Promise<Judgement> => {
   const { engines = RANGE, enforcing = true } = asked;
   const facts = 'facts' in asked ? asked.facts : factsOf(apis);
-  return judge({ lane: 'fast', enforcing, changes, engines }, { facts, analyser });
+  return judge({ lane: 'fast', enforcing, changes, platform: 'node', engines }, { facts, analyser });
 };
 
 /** What a finding says in short: the rule's own name, the key and the approved way. */
@@ -438,7 +438,7 @@ test('the fast lane never starts the linter', async () => {
   };
   const own = ({ unchecked }: Judgement) => unchecked.filter((each) => each.rule_id === 'repo/vars').map((each) => each.reason);
   const ask = (lane: 'fast' | 'full') =>
-    judge({ lane, enforcing: true, changes: [added('var a = 1;\n')], engines: RANGE, rules }, { facts: factsOf({}), analyser, lint });
+    judge({ lane, enforcing: true, changes: [added('var a = 1;\n')], platform: 'node', engines: RANGE, rules }, { facts: factsOf({}), analyser, lint });
 
   assert.deepEqual(own(await ask('fast')), ['full_lane_only']);
   assert.equal(asked.length, 0);

@@ -140,3 +140,11 @@ Dated amendment sections appended to Accepted ADRs, one line per amendment. The 
 - Amendment 2026-12-21: guide-role-in-the-software-factory - block and redirect, and success measures
 - Amendment 2026-12-21: governed-rules-as-okf-concepts - the settled sign-off split and rule families
 - Amendment 2026-12-23: host-process-model - what counts as active
+- Amendment 2026-12-23: trust-boundaries - the first network read and the shared rules folder
+- Amendment 2026-12-23: command-runner - the ESLint worker, two git reads and the staged index file
+- Amendment 2026-12-23: fact-store-interface - the catalog as a second database
+- Amendment 2026-12-23: value-dashboard - counts of verdicts and findings
+- Amendment 2026-12-23: governed-rules-as-okf-concepts - the types, the folders and the shared folder
+- Amendment 2026-12-23: guide-ask-and-tell - several breaks, repeats, the diff check, Stop and an asked check
+- Amendment 2026-12-23: rulebook-and-rule-lifecycle - the rule file, approval, exceptions, protected files and the asked check
+- Amendment 2026-12-23: sdk-catalog - Node and TypeScript facts as built
