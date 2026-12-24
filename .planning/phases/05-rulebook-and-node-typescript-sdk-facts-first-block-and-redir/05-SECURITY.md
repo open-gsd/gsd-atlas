@@ -175,6 +175,8 @@ created: "2026-12-23"
 | T-05-140 | Elevation of Privilege | a type assertion that hides a use | low | mitigate | A value in angle brackets is read like one under `as`. (05-58) | closed |
 | T-05-141 | Denial of Service | a second refusal for a reason that was known at the first, which uses up the tries before a person is asked | medium | mitigate | The module that the way loads is named at the first refusal. Every way printed for a documented API was written back over ten ranges, and none met a reason that was not told. (05-59) | closed |
 | T-05-142 | Denial of Service | a stable API that is refused because of its module | medium | mitigate | The added finding stands only beside one about availability; the comparison with the base shows no other. (05-59) | closed |
+| T-05-143 | Elevation of Privilege | a name that only newer documents describe, or none, and that passes every route | high | mitigate | The name has the level of its module on the range. A check that reads Node's documents by itself lists what stays silent, by cause. (05-60, 655d40f) | closed |
+| T-05-144 | Denial of Service | a stable API that is refused by its module | medium | mitigate | A member that a line of the range describes keeps its own level. Every newly refused name is in a module whose whole import was refused before. (05-60, 655d40f) | closed |
 
 *Status: open · closed · open — below high threshold (non-blocking)*
 *Severity: critical > high > medium > low — only open threats at or above workflow.security_block_on count toward threats_open*
@@ -227,6 +229,7 @@ Below the blocking threshold, and known:
 | 2026-12-24 | 139 | 139 | 0 | orchestrator, after the fixes, at c3b17ae; the bypass scripts of the audit run again; T-05-136 to T-05-138 read by the orchestrator |
 | 2026-12-24 | 141 | 141 | 0 | orchestrator, at 4f766ee; T-05-139 and T-05-140 read by the orchestrator and tried on real documents |
 | 2026-12-24 | 143 | 143 | 0 | orchestrator, at 6edd1c6; T-05-141 and T-05-142 read by the orchestrator, with the counts of the check over the real documents |
+| 2026-12-24 | 145 | 145 | 0 | orchestrator, at 0b8837a; T-05-143 and T-05-144 read by the orchestrator and tried on real documents |
 
 The first audit counted T-05-101 as closed. The code review then showed a way around it, which f0ece7d closes. After the fixes only the open items and the weak points of the audit were looked at again, not the whole register.
 

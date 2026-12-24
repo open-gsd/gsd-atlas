@@ -115,3 +115,7 @@ Its requirements are PROF-06, GUIDE-05 and RULE-01, which the map above lists. B
 ### Gap plan 05-59
 
 Its requirements are GUIDE-05 and PROF-06, which the map above lists. Its task has an automated command, and it was run. New cases stand in `src/rulebook/judge.test.ts` and `src/host/rulebook.test.ts`. The check that writes every printed way back runs by hand over Node's real documents.
+
+### Gap plan 05-60
+
+Its requirements are RULE-01, SDK-01 and GUIDE-13, which the map above lists. Its task has an automated command, and it was run. New cases stand in `src/rulebook/judge.test.ts` and `src/host/rulebook.test.ts`. The reverse check, which lists documented names that pass silently, runs by hand over Node's real documents.

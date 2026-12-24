@@ -211,3 +211,15 @@ Read on 2026-12-24 by the orchestrator from 1fc1d5f to 6edd1c6, 3 files of `src/
 | An exception for one rule | Where a person excepted or lowered `atlas/api-availability` for a missing member of an experimental module, a new use is now refused by `atlas/experimental-api` on the module | left: each rule has its own exception, and nothing of these rules was released | none |
 | Nested version tests | Two version tests around a destructured member are read by their order, so one order is refused | left, older than this plan; no printed way asks for nesting | none |
 | Date of `node:sea` | Node's page dates the module from the feature, so on `^20.0.0` the example is a static import that fails on 20.0 to 20.11. The refusal as experimental comes with it | left: the date is Node's | none |
+
+# Gap closure 05-60, reading of the change
+
+Read on 2026-12-24 by the orchestrator from f604aa9 to 0b8837a, 3 files of `src/` without the tests. No separate reviewer ran; the sixth verification looks at it.
+
+| Finding | What happened | Disposition | Commit |
+|---|---|---|---|
+| A name that no document has | `import { Broadcast } from 'node:stream/iter'` said nothing, although the import of the whole module is refused as experimental. The reverse check of the plan showed it | fixed: such a name has the level of its module | 655d40f |
+| `ask how` for such a name | It answers only for names that have facts, so it does not tell this finding | left | none |
+| Names without a row in stable modules | `test.only`, `test.skip` and `test.todo` of `node:test` and `constants` of `node:fs/promises` have no entry of their own, so a range from line 18 does not tell that they are missing there | left | none |
+| New names with an older date in stable modules | A name that only a newer document describes, with a date from before the range, counts as there. An example is `crypto.Cipheriv` | left: the documents do not show since when the name is there | none |
+| Two members of one experimental module | Replacing one missing member by another of the same module counts as a use that was there, because both count under the module | left: the module was in use before | none |
