@@ -87,3 +87,6 @@ export const BUILTIN_FAMILIES: readonly BuiltinFamily[] = [
     class: 'exact_fact',
   },
 ];
+
+/** The built-in families that hold for `platform`. */
+export const builtinFamilies = (platform: string): readonly BuiltinFamily[] => BUILTIN_FAMILIES.filter((family) => family.platforms.includes(platform));

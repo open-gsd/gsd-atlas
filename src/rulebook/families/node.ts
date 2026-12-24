@@ -5,6 +5,7 @@
 import { compare } from 'semver';
 
 import { availabilityOver } from '../node-range.ts';
+import { holdersOfKey } from '../uses/key.ts';
 import { guardedRange } from '../uses/node-runtime.ts';
 import type { Level, Sdk } from './sdk.ts';
 import { fill, WORDING } from './wording.ts';
@@ -15,13 +16,8 @@ const LEVELS: readonly Level[] = ['deprecated', 'experimental', 'stable', 'legac
 /** The module of a `node:` key. A global has no module. */
 const moduleOf = (key: string): string | null => (key.startsWith('node:') ? key.replace(/#.*$/s, '') : null);
 
-/** A member is written after `#`, and a member of a member after `.`. */
-function holdersOf(key: string): readonly string[] {
-  const hash = key.indexOf('#');
-  const holders: string[] = [];
-  for (let at = key.lastIndexOf('.'); hash !== -1 && at > hash; at = key.lastIndexOf('.', at - 1)) holders.push(key.slice(0, at));
-  return holders;
-}
+/** The members that hold a member. Its module is not one of them: the level of a module is asked by itself. */
+const holdersOf = (key: string): readonly string[] => holdersOfKey(key).filter((holder) => holder.includes('#'));
 
 /** The globals that Node alone has. Every other global may be a browser's too. */
 const OWN_GLOBALS: ReadonlySet<string> = new Set([

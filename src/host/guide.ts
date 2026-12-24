@@ -37,17 +37,23 @@ import type { HostStart, Outage, OutageLog, OutageReason } from '../host-transpo
 import { buildRequest, cleanField, errorEnvelope, fenceText, newNonce, replaceInvisible, weakestTier } from '../query/index.ts';
 import type { GuideStatus, RuleStatus } from '../query/index.ts';
 import {
-  BUILTIN_FAMILIES,
+  NODE,
   PROFILE_CONCEPT_PATH,
   PROJECT_PLATFORM,
   PROTECTED_RULE_ID,
+  SINCE_EVER,
   applicableRules,
   approvalOf,
   availabilityOver,
+  builtinFamilies,
+  familiesOf,
   foldKey,
   isCodeFile,
   isProtectedPath,
+  linesReady,
   protectedFindings,
+  uncheckedBy,
+  usable,
 } from '../rulebook/index.ts';
 import type { ActiveException, ActiveRule, ApiFacts, FactsPort, FileChange, ProfileReading } from '../rulebook/index.ts';
 import { originalOf } from '../sdk/index.ts';
@@ -480,8 +486,7 @@ function useOf(key: string): string | null {
 
 /** What the catalog says of an API that no rule finds anything about. */
 function stated(key: string, api: ApiFacts, lacking: readonly string[], present: boolean): CitedFact {
-  // `0.0.0` stands for an API that was removed and that no document says when it came.
-  const unsaid = api.added.every((version) => version === '0.0.0');
+  const unsaid = api.added.every((version) => version === SINCE_EVER);
   const added = unsaid ? 'with no version that added it' : `added in ${api.added.join(', ')}`;
   const range = present ? ' It is in every Node version that the confirmed `engines` range allows.' : '';
   const missing = lacking.length === 0 ? range : ` It is missing in ${lacking.join(', ')}, which the confirmed \`engines\` range allows.`;
@@ -568,7 +573,7 @@ function rulesOf(
     const lowered = new Set(
       set.lowerings.filter((each) => each.scope === 'repository' && approvalOf(each.concept).state === 'approved').map((each) => each.concept.rule),
     );
-    const families = code ? BUILTIN_FAMILIES.filter((family) => family.platforms.includes('node') && family.id !== PROTECTED_RULE_ID) : [];
+    const families = code ? builtinFamilies('node') : [];
     const range = engines === null ? undefined : `The confirmed \`engines\` range is \`${cleanField(engines)}\`.`;
     for (const { id, title, approved_way: own } of families) {
       const way = id === 'atlas/deprecated-api' || own === null ? { text: NOT_DEPRECATED } : own;
@@ -588,13 +593,10 @@ function rulesOf(
     const catalog = await openCatalog({ file: ruleSets.catalogFile }).catch(() => undefined);
     try {
       const facts = catalog === undefined ? undefined : factsFrom(catalog, engines);
-      const linesReady = facts !== undefined && facts.needed.length > 0 && facts.needed.every((line) => facts.ready.includes(line));
-      for (const { id } of families) {
-        const rule_id = id;
-        if (facts === undefined) unchecked.push({ rule_id, reason: 'catalog_unavailable' });
-        else if (facts.ready.length === 0) unchecked.push({ rule_id, reason: 'sdk_facts_missing' });
-        else if (id === 'atlas/api-availability' && engines === null) unchecked.push({ rule_id, reason: 'engines_range_missing' });
-        else if (id === 'atlas/api-availability' && !linesReady) unchecked.push({ rule_id, reason: 'sdk_facts_missing' });
+      const complete = facts !== undefined && linesReady(facts);
+      for (const family of code ? familiesOf(NODE) : []) {
+        const reason = uncheckedBy(family, facts, { engines });
+        if (reason !== null) unchecked.push({ rule_id: family.id, reason });
       }
 
       const symbols = [...new Set(asked.symbols)].slice(0, MAX_SYMBOLS);
@@ -609,7 +611,7 @@ function rulesOf(
           if (keys.has(key)) continue;
           keys.add(key);
           const api = facts.api(key) as ApiFacts;
-          const found = engines === null || !linesReady ? undefined : availabilityOver({ added: api.added, removed: api.removed, engines });
+          const found = engines === null || !complete ? undefined : availabilityOver({ added: api.added, removed: api.removed, engines });
           const lacking = found?.state === 'absent' ? found.lacking : [];
           const use = useOf(key);
           const change: FileChange[] = use === null ? [] : [{ path: file, before: null, after: use }];
@@ -619,12 +621,13 @@ function rulesOf(
               : await check.rulebook.judgeChanges(repo, change, reading, 'fast', { ruleSets: view });
           const findings = [...(judged?.breaks ?? []), ...(judged?.advice ?? [])];
           const way = findings.find((each) => each.rule.id !== PROTECTED_RULE_ID)?.approved_way;
-          const usable = found?.state === 'present' && (api.stability === null || Math.floor(Number(api.stability)) === 2);
+          // Without a range it can not be said that every version has the API; where an agent may be sent, the policy says.
+          const sendable = found?.state === 'present' && usable(NODE, key, facts, { engines });
           const facted = [...new Map(findings.flatMap((each) => each.facts).map((fact) => [fact.statement, fact])).values()];
           apis.push({
             api: cleanField(key),
             ...(lacking.length === 0 ? {} : { lacking }),
-            approved_way: way ?? (usable && judged !== undefined ? { text: USABLE } : null),
+            approved_way: way ?? (sendable && judged !== undefined ? { text: USABLE } : null),
             facts: facted.length > 0 ? facted : [stated(key, api, lacking, found?.state === 'present')],
           });
         }

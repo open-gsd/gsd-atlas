@@ -23,14 +23,14 @@ import type { ApiFacts, Context, Decision, Fact, FactsPort, Family, Found } from
 import type { Marks, Sdk } from './sdk.ts';
 import { fill, policyWords } from './wording.ts';
 
+/** Whether there are lines to hold, and the facts hold every one of them. */
+export const allHeld = (lines: readonly number[], { ready }: FactsPort): boolean => lines.length > 0 && lines.every((line) => ready.includes(line));
+
 /** Whether the facts hold every line the target needs. Without one of them, nothing can be said to be missing. */
-const linesReady = ({ needed, ready }: FactsPort): boolean => needed.length > 0 && needed.every((line) => ready.includes(line));
+export const linesReady = (facts: FactsPort): boolean => allHeld(facts.needed, facts);
 
 /** Whether the facts hold every line of the target itself, which is what says whether the whole target has an API. */
-const reachedReady = ({ reached, needed, ready }: FactsPort): boolean => {
-  const lines = reached ?? needed;
-  return lines.length > 0 && lines.every((line) => ready.includes(line));
-};
+const reachedReady = (facts: FactsPort): boolean => allHeld(facts.reached ?? facts.needed, facts);
 
 /** The nearest member that holds the member of `key` and that the facts know, or null. */
 function knownAbove(sdk: Sdk, key: string, facts: FactsPort): ApiFacts | null {

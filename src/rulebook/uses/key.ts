@@ -10,6 +10,20 @@ export function moduleOfKey(key: string): string {
   return hash === -1 ? key : key.slice(0, hash);
 }
 
+/**
+ * What holds `key`, nearest first: `m#A.b` is held by `m#A`, which is held by the module `m`. No global is held by
+ * `global`.
+ */
+export function holdersOfKey(key: string): readonly string[] {
+  const holders: string[] = [];
+  for (let rest = key; ; ) {
+    const cut = Math.max(rest.lastIndexOf('#'), rest.lastIndexOf('.'));
+    rest = rest.slice(0, Math.max(cut, 0));
+    if (rest === '' || rest === 'global') return holders;
+    holders.push(rest);
+  }
+}
+
 /** The key of `members` of the module `specifier`. */
 export function apiKey(specifier: string, members: readonly string[], isNodeModule: (specifier: string) => boolean): string {
   const node = isNodeModule(specifier);
