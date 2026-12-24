@@ -50,8 +50,13 @@ const OWN_GLOBALS: ReadonlySet<string> = new Set([
   'setImmediate',
 ]);
 
+/** The members of `import.meta` that no browser has, so they are judged in every file (D-56). */
+const OWN_META: ReadonlySet<string> = new Set(['main', 'dirname', 'filename']);
+
 /** Marks the decision about a global that browsers have too, or about a member of one (D-54). */
 export const sharedOf = (key: string): { readonly shared?: true } => {
+  const meta = /^global#import\.meta\.([^.#]*)/.exec(key)?.[1];
+  if (meta !== undefined) return OWN_META.has(meta) ? {} : { shared: true };
   const name = /^global#([^.#]*)/.exec(key)?.[1];
   return name === undefined || OWN_GLOBALS.has(name) ? {} : { shared: true };
 };

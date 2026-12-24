@@ -24,6 +24,7 @@ export const WORDING = {
   notDeprecated: 'Use an API that Node does not mark as deprecated.',
   legacy: 'Prefer a newer API for new code. This one keeps working.',
   sharedGlobal: '{way} In a file that loads no Node module this is only advice: browsers have this global too.',
+  sharedMeta: '{way} In a file that loads no Node module this is only advice: browsers and bundlers have `import.meta` too.',
   comesFrom: '{api} comes from {module}, which',
   missingFact: '{api} is not in every Node version that `engines` allows. It is missing in {lacking}.',
   heldFact: '{api} is held by something that is missing in {lacking}, so it is missing there too.',

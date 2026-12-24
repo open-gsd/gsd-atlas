@@ -10,7 +10,11 @@
  *
  * A global that browsers have too blocks only in a file that loads a Node module, and is advice in any other, since such
  * a file may be meant for a browser (D-54). Its uses are counted like all others, so that a module loaded later makes
- * none of them new. A hand-written rule blocks in every file.
+ * none of them new. A hand-written rule blocks in every file. A member of `import.meta` is judged the same way, but for
+ * those that no browser has (D-56).
+ *
+ * A member that neither Node's facts nor an installed mark knows is judged as the nearest API above it that they know. A
+ * rule that a person wrote covers what is below its key already.
  */
 import { createHash } from 'node:crypto';
 import { isBuiltin } from 'node:module';
@@ -19,6 +23,7 @@ import { allowCommand, authoredFindings, concerns, IMPORTS, landed, shownId, tak
 import type { ActiveRule, AuthoredDecision } from './authored.ts';
 import { FAMILIES } from './families/index.ts';
 import type { Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
+import { markedUnder } from './families/typescript.ts';
 import { BUILTIN_FAMILIES, fill, WORDING } from './families/wording.ts';
 import { lintChanges, linterFindings, requiresLinter } from './linter/findings.ts';
 import type { LintPort } from './linter/findings.ts';
@@ -173,19 +178,38 @@ type Found = Exclude<Decision, 'pass'>;
 /** What one rule says of one file, by key, with how many uses would block. A use that would block stands for its key. */
 type InFile = AuthoredDecision['byKey'];
 
+/** Whether Node's facts or an installed mark say something of `key`. */
+const knows = (facts: FactsPort, key: string): boolean =>
+  facts.api(key) !== null || markedUnder(key).some((each) => (facts.types?.deprecated(each) ?? null) !== null);
+
+/**
+ * The use as the families judge it: under its own key when that is known, else as the nearest API above it that is, with
+ * that one's guard. `read` then names the expression and the API, so that it counts once however often it is taken.
+ */
+function judgedAs(use: ApiUse, facts: FactsPort): { readonly judged: ApiUse; readonly read?: string } {
+  if (use.within === undefined || knows(facts, use.key)) return { judged: use };
+  const holding = use.within.find(({ key }) => knows(facts, key));
+  if (holding === undefined) return { judged: use };
+  return { judged: { ...use, key: holding.key, guard: holding.guard }, read: `${holding.read} ${holding.key}` };
+}
+
 function inFile(family: Family, uses: readonly ApiUse[], path: string, facts: FactsPort, context: Context): InFile {
   const byKey: InFile = new Map();
+  /** What is counted already of the expressions that read an API above a member. */
+  const counted = new Set<string>();
   for (const use of uses) {
     // A load that is not awaited is for the hand-written bans alone: it takes no API of the module that a family judges.
     if (use.form === 'deferred_import') continue;
-    const found = family.decide(use, facts, context);
+    const { judged, read } = judgedAs(use, facts);
+    const found = family.decide(judged, facts, context);
     if (found === 'pass') continue;
     const known = byKey.get(found.key) ?? { finding: findingOf(family, found, path), blocking: 0, ...(found.shared === true ? { shared: true } : {}) };
     takenThrough(known, use);
     // A use in text that did not parse can only advise.
-    if (found.found === 'break' && !use.in_error) {
+    if (found.found === 'break' && !use.in_error && (read === undefined || !counted.has(read))) {
       if (known.blocking === 0) known.finding = findingOf(family, found, path);
       known.blocking += 1;
+      if (read !== undefined) counted.add(read);
     }
     byKey.set(found.key, known);
   }
@@ -211,7 +235,9 @@ function environmentOf(facts: FactsPort | undefined, rules: readonly ActiveRule[
   const named = new Set(
     rules.flatMap(({ concept: { check } }) => {
       const symbol = check?.kind === 'banned_symbol' ? foldKey(check.symbol) : '';
-      return symbol.startsWith('global#') ? [symbol.slice('global#'.length).split(/[.#]/, 1)[0]] : [];
+      // The name of a global ends at the first `.` or `#`, but for `import.meta`, which holds one.
+      const name = /^global#(import\.meta|[^.#]*)/.exec(symbol)?.[1];
+      return name === undefined ? [] : [name];
     }),
   );
   return {
@@ -264,11 +290,11 @@ function findingOf(family: Family, { key, approved_way, facts }: Found, path: st
 }
 
 /** The finding as the advice it is in a file that may be meant for a browser, saying why. */
-const browsersToo = (finding: Finding): Finding => ({
-  ...finding,
-  approved_way: { ...finding.approved_way, text: fill(WORDING.sharedGlobal, { way: finding.approved_way.text }) },
-  shared: true,
-});
+const browsersToo = (finding: Finding): Finding => {
+  // `import.meta` is no global of a browser, so it has words of its own.
+  const words = finding.key.startsWith('global#import.meta.') ? WORDING.sharedMeta : WORDING.sharedGlobal;
+  return { ...finding, approved_way: { ...finding.approved_way, text: fill(words, { way: finding.approved_way.text }) }, shared: true };
+};
 
 const counter = (rule: string, key: string): string => `${rule}\n${key}`;
 
