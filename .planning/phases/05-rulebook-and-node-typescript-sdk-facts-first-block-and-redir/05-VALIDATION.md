@@ -107,3 +107,7 @@ Their requirements are SDK-01, RULE-01, RULE-06 and PROF-06, which the map above
 ### Gap plans 05-53 to 05-57
 
 Their requirements are SDK-01, SDK-03, RULE-01, RULE-02, RULE-05, RULE-06, PROF-06, GUIDE-05, GUIDE-06, GUIDE-08, GUIDE-09, GUIDE-13, INTG-01 and COORD-08, which the map above lists. Each of the 13 tasks has an automated command, and each was run. `scripts/verdict-parity.test.ts` now takes every kind of break through every route, in a repository without TypeScript. Other new cases stand in the test files that the section above names, and in `src/rulebook/node-range.test.ts` and `src/rulebook/authored.test.ts`. The comparison with Node's real documents is run by hand here too.
+
+### Gap plan 05-58
+
+Its requirements are PROF-06, GUIDE-05 and RULE-01, which the map above lists. Both tasks have an automated command, and each was run. New cases stand in `src/rulebook/judge.test.ts`, `src/rulebook/uses/analyse.test.ts`, `src/host/guide.test.ts`, `src/sdk/node/stability.test.ts` and `src/host/rulebook.test.ts`. The comparison with Node's real documents is run by hand.

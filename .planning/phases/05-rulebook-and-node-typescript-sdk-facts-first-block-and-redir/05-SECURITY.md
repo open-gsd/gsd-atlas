@@ -171,6 +171,8 @@ created: "2026-12-23"
 | T-05-136 | Elevation of Privilege | a route that loses a kind of break again | high | mitigate | Task 1 drives every kind through every route with the real bins and compares it with the edit hook. (05-57) | closed |
 | T-05-137 | Information Disclosure | text of Node's documentation or a person's name in a public page | medium | mitigate | The pages describe Atlas's own behaviour in its own words, and `scripts/sdk-content.test.ts` runs in Task 2. (05-57) | closed |
 | T-05-138 | Repudiation | a page that promises a block the code does not give | low | mitigate | Each statement is checked against the source files under `read_first`; the limits that stay are listed. (05-57) | closed |
+| T-05-139 | Denial of Service | an approved way that is denied when it is followed, so that the third try goes to a person | medium | mitigate | The way is chosen by whether the module is in the range, a case writes the printed way back, and an experimental module is named at the first try. (05-58, c77d81a) | closed |
+| T-05-140 | Elevation of Privilege | a type assertion that hides a use | low | mitigate | A value in angle brackets is read like one under `as`. (05-58) | closed |
 
 *Status: open · closed · open — below high threshold (non-blocking)*
 *Severity: critical > high > medium > low — only open threats at or above workflow.security_block_on count toward threats_open*
@@ -221,6 +223,7 @@ Below the blocking threshold, and known:
 | 2026-12-24 | 123 | 123 | 0 | orchestrator, after the fixes, at 8ef7be1; T-05-116 to T-05-118 read by the orchestrator |
 | 2026-12-24 | 139 | 136 | 3 (T-05-123, T-05-130, T-05-134) | gsd-security-auditor over plans 05-53 to 05-56, at c49403f |
 | 2026-12-24 | 139 | 139 | 0 | orchestrator, after the fixes, at c3b17ae; the bypass scripts of the audit run again; T-05-136 to T-05-138 read by the orchestrator |
+| 2026-12-24 | 141 | 141 | 0 | orchestrator, at 4f766ee; T-05-139 and T-05-140 read by the orchestrator and tried on real documents |
 
 The first audit counted T-05-101 as closed. The code review then showed a way around it, which f0ece7d closes. After the fixes only the open items and the weak points of the audit were looked at again, not the whole register.
 

@@ -190,3 +190,14 @@ Reviewed on 2026-12-24 at c49403f, 28 files of `src/`: 1 critical finding, 4 war
 | IN-4 | Whether the bare name of an internal module such as `_stream_wrap` is Node's depends on the Node that runs Atlas | left | none |
 | IN-5 | `fs.F_OK` and `process.assert` get the general way although the note names a module | left | none |
 | IN-6 | A catalog written by an earlier build of this branch lacks the new rows | left: nothing of it was released | none |
+
+---
+
+# Gap closure 05-58, reading of the change
+
+Read on 2026-12-24 by the orchestrator from ab62243 to 4f766ee, 3 files of `src/` without the tests. No separate reviewer ran on this small change. The fourth verification looks at it on its own.
+
+| Finding | What happened | Disposition | Commit |
+|---|---|---|---|
+| Two steps to one refusal | On `>=20.0.0` a member of `node:sqlite` got only the finding about missing versions. The way it named was then refused as experimental, because a lowest line without the module counted as one that does not agree on the level | fixed: the lowest line that has the page is asked | c77d81a |
+| Cited version | The finding about `node:sqlite#DatabaseSync` cites Node 25.9.0 although 26.15.1 is held, whose list of deprecations describes the renamed class | left | none |
