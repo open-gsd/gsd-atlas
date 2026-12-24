@@ -50,7 +50,7 @@ import type {
   UncheckedReason,
   UseAnalyser,
 } from '../rulebook/index.ts';
-import { stabilityAcross } from '../sdk/index.ts';
+import { builtinSince, stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
 import type { FileFindings, FoundUse, LeftFile } from './diff-check.ts';
 import { fromRoot } from './guide.ts';
@@ -276,6 +276,7 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
     isNodeModule: (specifier) =>
       specifier.startsWith('node:') ? modules.has(specifier.slice('node:'.length)) : isBuiltin(specifier) && modules.has(specifier),
     isGlobal: (name) => kept(globals, name, () => documentedIn(across(`global#${name}`)).length > 0),
+    builtinSince,
   };
 }
 
