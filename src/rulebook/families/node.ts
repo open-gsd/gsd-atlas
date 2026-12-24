@@ -130,8 +130,21 @@ function levelled(key: string, api: ApiFacts): { readonly key: string; readonly 
 
 const MEMBER = /^[A-Za-z_$][\w$]*$/;
 
-/** A static import fails before any test runs, so its approved way is another kind of import. */
-function availableWay({ key, static_import }: ApiUse): { readonly text: string; readonly example?: string } {
+/**
+ * Whether some version of `range` lacks the whole module of `key`, so that no test for a member helps. A global has no
+ * module, and of a module that no fact knows nothing is said.
+ */
+function moduleLacked(key: string, facts: FactsPort, range: string): boolean {
+  const module = key.startsWith('node:') ? facts.api(moduleOf(key)) : null;
+  return module !== null && over(module, range).state === 'absent';
+}
+
+/**
+ * Where the module itself is not there, the way is to load it behind a version test, however the use was written. Else a
+ * static import fails before any test runs, so its approved way is another kind of import.
+ */
+function availableWay({ key, static_import }: ApiUse, facts: FactsPort, range: string): { readonly text: string; readonly example?: string } {
+  if (moduleLacked(key, facts, range)) return { text: WORDING.loadThenTest };
   if (!static_import) return { text: WORDING.availability };
   const hash = key.indexOf('#');
   if (hash === -1) return { text: WORDING.loadThenTest };
@@ -144,14 +157,14 @@ function availableWay({ key, static_import }: ApiUse): { readonly text: string; 
 const lastOf = (versions: readonly string[]): string => [...versions].sort(compare).at(-1) ?? '';
 
 /**
- * The approved way of an API that is not in the whole range. For one with a removed version it is what Node names instead,
- * when an agent may be sent there (D-55).
+ * The approved way of an API that is not in the whole `range`. For one with a removed version it is what Node names
+ * instead, when an agent may be sent there (D-55).
  */
-function missingWay(use: ApiUse, api: ApiFacts, facts: FactsPort, context: Context): { readonly text: string; readonly example?: string } {
-  if (api.removed.length === 0) return availableWay(use);
+function missingWay(use: ApiUse, api: ApiFacts, facts: FactsPort, context: Context, range: string): { readonly text: string; readonly example?: string } {
+  if (api.removed.length === 0) return availableWay(use, facts, range);
   const replacement = replacementOf(api, facts, context);
   if (replacement !== null) return { text: fill(WORDING.replacement, { replacement }) };
-  return api.gone === true ? { text: WORDING.gone } : availableWay(use);
+  return api.gone === true ? { text: WORDING.gone } : availableWay(use, facts, range);
 }
 
 const availability: Family = {
@@ -181,7 +194,7 @@ const availability: Family = {
     return {
       found: guard?.kind === 'unread' ? 'advice' : 'break',
       key: use.key,
-      approved_way: missingWay(use, api, facts, context),
+      approved_way: missingWay(use, api, facts, context, range),
       facts: [cited(statement, api)],
       ...sharedOf(use.key),
     };

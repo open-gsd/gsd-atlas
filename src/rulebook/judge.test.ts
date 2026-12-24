@@ -210,10 +210,18 @@ test('a member of a module that the range lacks is not sent to a static import',
     way(`${module}#${member}`, WORDING.importThenTest, `import * as api from '${module}';\nif (typeof api.${member} !== 'undefined') api.${member};`);
 
   // No test for a member helps where the module itself is not there, however the module was loaded.
-  const both = [way('node:gears', WORDING.loadThenTest), way('node:gears#turn', WORDING.loadThenTest)];
-  assert.deepEqual(await ways(apis, "import { turn } from 'node:gears';\nturn();\n"), [way('node:gears#turn', WORDING.loadThenTest)]);
-  for (const code of ["import * as gears from 'node:gears';\ngears.turn();", "require('node:gears').turn();", "(await import('node:gears')).turn();"]) {
-    assert.deepEqual(await ways(apis, `${code}\n`), both, code);
+  const member = way('node:gears#turn', WORDING.loadThenTest);
+  const both = [way('node:gears', WORDING.loadThenTest), member];
+  // A load that binds no name is a use of the member alone.
+  for (const [code, found] of [
+    ["import { turn } from 'node:gears';\nturn();", [member]],
+    ["import * as gears from 'node:gears';\ngears.turn();", both],
+    ["require('node:gears').turn();", [member]],
+    ["const gears = require('node:gears');\ngears.turn();", both],
+    ["(await import('node:gears')).turn();", [member]],
+    ["const gears = await import('node:gears');\ngears.turn();", both],
+  ] as const) {
+    assert.deepEqual(await ways(apis, `${code}\n`), found, code);
   }
 
   // A member that came later than its module keeps its way.
@@ -225,10 +233,7 @@ test('a member of a module that the range lacks is not sent to a static import',
   // A global has no module.
   assert.deepEqual(await ways(apis, `${LOADS}FrobSignal();\n`), [way('global#FrobSignal', WORDING.availability)]);
   // A removed member still names what Node names instead.
-  assert.deepEqual(await ways(apis, "require('node:gears').spun();\n"), [
-    way('node:gears', WORDING.loadThenTest),
-    way('node:gears#spun', 'Use node:widgets#turn instead.'),
-  ]);
+  assert.deepEqual(await ways(apis, "require('node:gears').spun();\n"), [way('node:gears#spun', 'Use node:widgets#turn instead.')]);
   // The module is asked about in the range that the use is judged with.
   const tested = (code: string): string => `import semver from 'semver';\nif (semver.gte(process.versions.node, '24.0.0')) {\n  ${code}\n}\n`;
   assert.deepEqual(await ways(apis, tested("(await import('node:gears')).late();")), [way('node:gears#late', WORDING.availability)]);
