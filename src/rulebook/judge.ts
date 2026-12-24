@@ -330,8 +330,15 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   const parsing = active.length > 0 || authored.length > 0;
   if (!parsing && (linter === undefined || linted.length === 0)) return judgement();
 
+  // A rule with facts from two sources has a part for each, under one id. Its parts are answered as one here, so that the
+  // uses before and after are counted once for the rule. The parts never find the same key.
+  const builtin = (uses: readonly ApiUse[], path: string, known: FactsPort): AuthoredDecision[] => {
+    const byId = new Map<string, InFile>();
+    for (const family of active) byId.set(family.id, new Map([...(byId.get(family.id) ?? []), ...inFile(family, uses, path, known, context)]));
+    return [...byId].map(([id, byKey]) => ({ id, mayBlock: true, byKey }));
+  };
   const decide = (uses: readonly ApiUse[], path: string): AuthoredDecision[] => [
-    ...(facts === undefined ? [] : active.map((family) => ({ id: family.id, mayBlock: true, byKey: inFile(family, uses, path, facts, context) }))),
+    ...(facts === undefined ? [] : builtin(uses, path, facts)),
     ...authoredFindings(uses, path, authored, input.platform),
   ];
 

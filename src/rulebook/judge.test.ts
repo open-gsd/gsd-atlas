@@ -446,3 +446,23 @@ test('the fast lane never starts the linter', async () => {
   assert.deepEqual(own(await ask('full')), ['linter_disabled']);
   assert.equal(asked.length, 1);
 });
+
+test('a deprecated use that was there before is not new while both parts of the rule are active', async () => {
+  const apis = { 'node:widgets#old': api({ stability: '0', replacement: 'node:widgets#fresh' }), 'node:widgets#fresh': api() };
+  const code = "import { old } from 'node:widgets';\nold();\n";
+
+  const touched = await judged(apis, [{ path: 'a.ts', before: code, after: `// a comment\n${code}` }]);
+  assert.deepEqual(touched.breaks, []);
+  assert.deepEqual(touched.advice.map(({ key, already_there }) => [key, already_there]), [['node:widgets#old', true]]);
+
+  const moved = await judged(apis, [{ path: 'a.ts', before: code, after: null }, { path: 'b.ts', before: null, after: code }]);
+  assert.deepEqual(moved.breaks, []);
+
+  // One more use is still a break: what was there is counted once.
+  const two = "import * as widgets from 'node:widgets';\nwidgets.old();\n";
+  const grown = await judged(apis, [
+    { path: 'a.ts', before: two, after: two },
+    { path: 'b.ts', before: null, after: two },
+  ]);
+  assert.deepEqual(grown.breaks.map(({ path: file, key }) => [file, key]), [['b.ts', 'node:widgets#old']]);
+});
