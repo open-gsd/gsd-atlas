@@ -5,13 +5,16 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 
+import { createRealRunner } from '../command-runner/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
+import { systemClock } from '../facts/index.ts';
 import type { TellEvent } from '../guide/index.ts';
 import { emptyRuleSet, readRuleConcept } from '../rulebook/index.ts';
 import type { ActiveRule, ProfileReading } from '../rulebook/index.ts';
-import { readConfinedText } from '../source-tree/read-text.ts';
+import { createSourceTree } from '../source-tree/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
 import { composeRulebook } from './rulebook.ts';
+import { boundedByStart } from './warm.ts';
 import type { Resolved } from './route.ts';
 
 const BUILTIN = path.resolve(import.meta.dirname, '..', '..', 'modules');
@@ -61,7 +64,7 @@ function world(t: TestContext, files: Readonly<Record<string, string>> = {}, rul
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), text);
   }
-  const repo = { tree: { readText: (w: string, f: string) => readConfinedText(w, f, 2 ** 21) }, worktree: root, repoDir: root, identity: { storeId: 's' } } as unknown as Resolved;
+  const repo = { tree: createSourceTree({ runner: createRealRunner(), repoDir: root }), worktree: root, repoDir: root, identity: { storeId: 's' } } as unknown as Resolved;
   const rulebook = composeRulebook({
     engine,
     roots: { repoRoot: root, userDir: path.join(base, 'user'), builtinDir: BUILTIN, npmRoots: [] },
@@ -102,4 +105,54 @@ test('the words of an approved rule stay as they are', async (t) => {
   const [broken] = judged?.breaks.filter(({ rule }) => rule.id === 'repo/helper') ?? [];
   assert.equal(broken?.approved_way.text, `${WORDS} (way)`, JSON.stringify(judged));
   assert.equal(broken?.rule.title, `${WORDS} (title)`);
+});
+
+const banned = (judged: Awaited<ReturnType<ReturnType<typeof world>['write']>>): (string | undefined)[] =>
+  judged?.breaks.map(({ target }) => target) ?? [];
+const unworked = (judged: Awaited<ReturnType<ReturnType<typeof world>['write']>>): boolean =>
+  judged?.unchecked.some(({ rule_id, reason }) => rule_id === 'repo/helper' && reason === 'parse_failed') === true;
+
+test('a write through a link inside the worktree is judged on the file it points at', async (t) => {
+  const { root, write } = world(t, { 'src/impl.js': '// x\n' }, [ruleOf({ enforced: true })]);
+  fs.symlinkSync('impl.js', path.join(root, 'src', 'link.js'));
+  assert.deepEqual(banned(await write('src/link.js', BANNED)), ['src/impl.js']);
+});
+
+test('a change of a code file that cannot be worked out is said to be unchecked', async (t) => {
+  const { base, root, repo, rulebook, event, write } = world(t, { 'src/a.js': '// x\n' }, [ruleOf({ enforced: true })]);
+  fs.writeFileSync(path.join(base, 'outside.js'), '// x\n');
+  fs.symlinkSync(path.join(base, 'outside.js'), path.join(root, 'src', 'out.js'));
+  assert.ok(unworked(await write('src/out.js', BANNED)), 'a link out of the worktree');
+
+  const edit = (old_text: string) =>
+    rulebook.judgeEvent(repo, event({ action: 'edit', paths: ['src/a.js'], changes: [{ path: 'src/a.js', operation: 'edit', edits: [{ old_text, new_text: 'y' }] }] }), PROFILE);
+  assert.ok(unworked(await edit('not there')), 'no match');
+  assert.ok(unworked(await edit(' ')) === false, 'a change that applies is judged');
+});
+
+test('a file named by its real path, from a folder that is reached through a link, is judged', async (t) => {
+  const { base, root, write } = world(t, {}, [ruleOf({ enforced: true })]);
+  const link = path.join(base, 'link');
+  fs.symlinkSync(root, link);
+  // As an adapter names it: from the folder as the agent host gives it.
+  assert.deepEqual(banned(await write(path.relative(link, path.join(root, 'src', 'new.js')), BANNED, link)), ['src/new.js']);
+  assert.deepEqual(banned(await write('src/other.js', BANNED, link)), ['src/other.js']);
+});
+
+test('an edit told by its paths alone is unchecked, and a protected file stays protected', async (t) => {
+  const { repo, rulebook, event } = world(t, {}, [ruleOf({ enforced: true })]);
+  const judged = await rulebook.judgeEvent(repo, event({ action: 'edit', paths: ['src/a.js', 'okf/atlas/exceptions/e.md'] }), PROFILE);
+  assert.ok(unworked(judged), JSON.stringify(judged));
+  assert.deepEqual(judged?.breaks.map(({ rule }) => rule.id), ['atlas/protected-files']);
+});
+
+test('while the grammars load, a protected file is protected and the rules of the repository are listed', async (t) => {
+  const { repo, rulebook, event } = world(t, {}, [ruleOf({ enforced: true })]);
+  const loading = boundedByStart(rulebook, () => new Promise<void>(() => {}), { after: (_ms, run) => systemClock.after(0, run) });
+  const files = ['src/a.js', 'okf/atlas/exceptions/e.md'];
+  const changes = files.map((file) => ({ path: file, operation: 'write' as const, content: BANNED }));
+  const judged = await loading.judgeEvent(repo, event({ paths: files, changes }), PROFILE);
+  assert.deepEqual(judged?.breaks.map(({ rule }) => rule.id), ['atlas/protected-files']);
+  assert.ok(judged?.unchecked.some(({ rule_id, reason }) => rule_id === 'repo/helper' && reason === 'sdk_facts_missing'), JSON.stringify(judged));
+  assert.equal(judged?.failed, true);
 });
