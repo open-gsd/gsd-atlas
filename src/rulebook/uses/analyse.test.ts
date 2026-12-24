@@ -747,3 +747,31 @@ test('a member far below a known one still says what it was taken of', async () 
   assert.equal(use?.within?.at(-1)?.key, spinKey('spin'));
   assert.equal(use?.within?.length, 8);
 });
+
+test('a global that the file assigns by its name is its own', async () => {
+  const code = [
+    "frobGlobal = require('./own').frobGlobal;\nfrobGlobal();\nfrobGlobal.make();\nnew frobGlobal();",
+    "globalThis.frobGlobal = mine;\nfrobGlobal.make();\nglobalThis.frobGlobal.make();",
+    "frobGlobal.make();\nglobal['frobGlobal'] = mine;",
+    'frobGlobal ??= mine;\nfrobGlobal.make();',
+    'frobGlobal ||= mine;\nfrobGlobal.make();',
+    '({ frobGlobal } = mine);\nfrobGlobal.make();',
+    'function f() { frobGlobal = 1; }\nfrobGlobal.make();',
+  ];
+  await check(
+    code.slice(1, -1).map((each) => [each, []] as const),
+    EVERY,
+  );
+  await check([[code.at(-1) as string, []]], EVERY);
+  await check([[code[0] as string, [['./own#frobGlobal', 'require']]]], EVERY);
+  // Only an assignment of the global: not one of the file's own name, and not of a member.
+  await check(
+    [
+      ['function f() { let frobGlobal; frobGlobal = 1; }\nfrobGlobal();', [global('frobGlobal')]],
+      ['frobGlobal.make = mine;\nfrobGlobal();', [global('frobGlobal'), global('frobGlobal')]],
+      // The loader stays the loader.
+      ["global.require = require;\nrequire('widgets').spin();", [member('spin').with(1, 'require') as [string, ApiUse['form']]]],
+    ],
+    EVERY,
+  );
+});

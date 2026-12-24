@@ -600,7 +600,7 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
       globalObject: true,
       keys([first, ...rest]) {
         if (first === 'process') return ofProcess(rest);
-        if (first === undefined || isGlobal?.(first) !== true) return [];
+        if (first === undefined || bindings.owns(first) || isGlobal?.(first) !== true) return [];
         return [{ key: `global#${first}`, form: 'global' }, ...membersOfGlobal(first, rest, spend)];
       },
     };
@@ -820,6 +820,13 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput): ApiUse[] {
   const matches = matchesOf(captures);
   const bindings = bindingsOf(captures, environment.spend);
   const syntax = syntaxOf(matches);
+  // `globalThis.name = …` gives the global a value too. Only then is the name the file's own: before anything reads it.
+  for (const node of [...syntax.written, ...syntax.tested]) {
+    const member = syntax.members.get(node);
+    const object = member === undefined ? undefined : syntax.names.get(syntax.unwrap(member.object));
+    if (member === undefined || object === undefined || !/^(globalThis|global)$/.test(object.text)) continue;
+    if (bindings.resolve(object.text, object.span) === undefined) bindings.own(member.name);
+  }
   const found = statementUses(matches, bindings, environment.isNodeModule);
   // Before the members: a global stands before the member that is taken of it.
   if (environment.isGlobal !== undefined) found.push(...globalUses(syntax, bindings, environment.isGlobal));
