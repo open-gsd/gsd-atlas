@@ -1,0 +1,11 @@
+{
+  "session_id": "session-demo-1",
+  "transcript_path": "/work/demo/.transcripts/session-demo-1.jsonl",
+  "cwd": "/work/demo",
+  "permission_mode": "default",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": { "command": "printf 'demo-secret-value' > notes.txt", "description": "Write a demo note" },
+  "tool_response": { "stdout": "", "stderr": "", "interrupted": false },
+  "tool_use_id": "toolu_demo_bash_1"
+}
