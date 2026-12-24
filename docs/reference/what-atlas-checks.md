@@ -130,7 +130,7 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | `linter_parse_error` | The linter could not parse a file. | A file that the configured parser reads |
 | `shared_rules_unreadable` | The shared rule folder is missing or holds a file that cannot be read. | The folder or the file repaired |
 | `user_config_ignored` | The person's `config.json` is not valid, so a shared rule folder it may name is unknown. | A valid [user configuration](cli.md#environment-and-user-configuration) |
-| `rule_unreadable` | A rule file of the repository cannot be read. `gsd-atlas status` names it. | The file repaired |
+| `rule_unreadable` | A rule file of the repository cannot be read, and `gsd-atlas status` names it. Or the profile of the working tree is not confirmed and git could not read the committed one, so no rule counts as decided. | The file repaired, or the check run again once git answers |
 
 ## The linter
 
