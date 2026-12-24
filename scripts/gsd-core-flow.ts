@@ -17,7 +17,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -31,6 +30,7 @@ import { factsFrom } from '../src/host/rulebook.ts';
 import { resolveModules } from '../src/lang/index.ts';
 import { PROJECT_PLATFORM, createUseAnalyser, effectiveRange, isCodeFile, judge } from '../src/rulebook/index.ts';
 import type { FactsPort, Finding, Judgement, UseAnalyser } from '../src/rulebook/index.ts';
+import { openDatabase } from '../src/sqlite/index.ts';
 import type { TempGitRepo } from '../src/test-kit/index.ts';
 import { CLI_BIN } from './test-helpers/fixture-repo.ts';
 import { ruleWorld } from './test-helpers/rule-world.ts';
@@ -267,8 +267,8 @@ async function approvedFor(key: string, found: Finding, keys: readonly string[],
 }
 
 /** The functions the catalog knows of Node, by key. The store has no list of them, so it is read beside the host. */
-function functionKeys(file: string): readonly string[] {
-  const db = new DatabaseSync(file, { readOnly: true });
+async function functionKeys(file: string): Promise<readonly string[]> {
+  const db = await openDatabase(file, { readOnly: true, timeoutMs: 10_000 });
   try {
     const rows = db
       .prepare(
@@ -564,7 +564,7 @@ export async function runFlow(argv: readonly string[], io: FlowIo, options: { re
       cleanups.push(() => analyser.dispose());
       const engines = enginesOf(world.repo);
       const judging = { facts: factsFrom(catalog, engines), analyser, engines };
-      const keys = functionKeys(file);
+      const keys = await functionKeys(file);
       const picks = new Map<FamilyId, BrokenWay>();
       for (const rule of FAMILIES) picks.set(rule, await pickFor(rule, keys, judging));
       Object.assign(made, { judging, keys, picks });
