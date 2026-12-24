@@ -457,6 +457,31 @@ Added in free text while choosing further areas: write all documentation updates
 
 ---
 
+## Gap planning after the first verification
+
+**Date:** 2026-12-24
+
+### Deprecated API whose note names a JavaScript built-in
+
+| Option | Selected |
+|--------|----------|
+| Block these too | ✓ |
+| Keep advising |  |
+
+**Decision:** A JavaScript built-in counts as a replacement; only new uses block
+
+### Globals that browsers also have
+
+| Option | Selected |
+|--------|----------|
+| Block only in Node code | ✓ |
+| Block everywhere |  |
+| Only advise |  |
+
+**Decision:** Block when the same file also loads a Node module; advice in any other file
+
+---
+
 ## To-dos reviewed
 
 Four matched by keyword; none was added to the phase.

@@ -95,6 +95,10 @@ The goal, requirements and success criteria are in ROADMAP.md, Phase 5. Nothing 
 - **D-51:** In an `ask check`, Atlas runs the linter only while the repository's ESLint config files match the last commit. When one is changed, added or removed, the linter's rules are `unchecked` with that reason, and the commit hook and CI judge them. This stops an agent that may edit files but not run commands from having Atlas run a config it just changed. It does not cover a local file or package that the config loads, and the docs say so. It is the one exception to the equal verdicts of D-50.
 - **D-52:** One exception to D-14. When Atlas fails to load once and starts again right after, the commit hook cannot tell this from a refused command line, so that one commit stops and the message says to commit again. A failure that lasts still lets the commit go ahead with a warning.
 
+### Decided at gap planning, after the first verification
+- **D-53:** A deprecated Node API whose note names a JavaScript built-in, such as `Array.isArray` or `Object.assign`, has a replacement in the sense of D-05. A new use of it blocks. Older uses stay advice (D-02).
+- **D-54:** Some globals exist both in Node and in browsers, such as `Worker`, `EventSource`, `localStorage`, `navigator` and `URL.parse`. A new use of one blocks only in a file that also loads a Node module, such as `node:fs`. In any other file it is advice, because the file may be meant for a browser. This is an exception to D-06, as D-49 is. Node's own modules and globals are judged as before.
+
 ### Left to research and planning
 No choice was handed over as "you decide". These technical points were not discussed and are open: the OKF type names and file paths for rules, exceptions and lowered rules; the exact list of guard forms; how the use of an API is proven from the code in the fast lane; exit code numbers; names of the commands for refreshing facts and for the git hook; the recheck interval; store tables.
 
