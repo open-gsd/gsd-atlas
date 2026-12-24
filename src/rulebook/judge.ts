@@ -15,15 +15,15 @@
 import { createHash } from 'node:crypto';
 import { isBuiltin } from 'node:module';
 
-import { allowCommand, authoredFindings, concerns, IMPORTS, landed, shownId } from './authored.ts';
+import { allowCommand, authoredFindings, concerns, IMPORTS, landed, shownId, takenThrough } from './authored.ts';
 import type { ActiveRule, AuthoredDecision } from './authored.ts';
 import { FAMILIES } from './families/index.ts';
 import type { Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
 import { BUILTIN_FAMILIES, fill, WORDING } from './families/wording.ts';
 import { lintChanges, linterFindings, requiresLinter } from './linter/findings.ts';
 import type { LintPort } from './linter/findings.ts';
-import { applyPrecedence, emptyRuleSet } from './precedence.ts';
-import type { Precedence, RuleSet } from './precedence.ts';
+import { applyPrecedence, emptyRuleSet, throughKey } from './precedence.ts';
+import type { Precedence, RuleSet, Through } from './precedence.ts';
 import { PROTECTED_RULE_ID, protectedFindings } from './protected.ts';
 import type { ProtectedPlaces } from './protected.ts';
 import type { ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
@@ -181,6 +181,7 @@ function inFile(family: Family, uses: readonly ApiUse[], path: string, facts: Fa
     const found = family.decide(use, facts, context);
     if (found === 'pass') continue;
     const known = byKey.get(found.key) ?? { finding: findingOf(family, found, path), blocking: 0, ...(found.shared === true ? { shared: true } : {}) };
+    takenThrough(known, use);
     // A use in text that did not parse can only advise.
     if (found.found === 'break' && !use.in_error) {
       if (known.blocking === 0) known.finding = findingOf(family, found, path);
@@ -272,7 +273,7 @@ const browsersToo = (finding: Finding): Finding => ({
 const counter = (rule: string, key: string): string => `${rule}\n${key}`;
 
 /** The findings of the whole call: what grew is a break in the files that gained it, and everything else is advice. */
-function findingsOf(files: readonly Counted[], enforcing: boolean): Pick<Judgement, 'breaks' | 'advice'> {
+function findingsOf(files: readonly Counted[], enforcing: boolean): Pick<Judgement, 'breaks' | 'advice'> & { through: Through } {
   const was = new Map<string, number>();
   const is = new Map<string, number>();
   const add = (totals: Map<string, number>, rule: string, byKey: InFile): void => {
@@ -286,8 +287,10 @@ function findingsOf(files: readonly Counted[], enforcing: boolean): Pick<Judgeme
 
   const breaks: Finding[] = [];
   const advice: Finding[] = [];
-  for (const { id, mayBlock, byKey, before, proven, inNode } of files) {
-    for (const [key, { finding, blocking, shared }] of byKey) {
+  const through = new Map<string, string>();
+  for (const { id, mayBlock, byKey, before, proven, inNode, path } of files) {
+    for (const [key, { finding, blocking, shared, through: module }] of byKey) {
+      if (typeof module === 'string') through.set(throughKey(id, key, path), module);
       if (!proven || blocking === 0) {
         advice.push(finding);
         continue;
@@ -302,7 +305,7 @@ function findingsOf(files: readonly Counted[], enforcing: boolean): Pick<Judgeme
       else breaks.push({ ...used, draft: `${DRAFTS}/${exceptionFileName(id, key)}.md` });
     }
   }
-  return { breaks, advice };
+  return { breaks, advice, through };
 }
 
 /** One attempt at a judgement, with these facts. It throws only when the facts do. */
@@ -316,8 +319,8 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   const guarded = input.agent === undefined ? undefined : protectedFindings([...input.changes, ...(input.agent.also ?? [])], input.agent);
   if (guarded?.concerned === true) checked.add(PROTECTED_RULE_ID);
   const lands = new Map(input.changes.flatMap((change) => [landed(change)].flatMap((to) => (to === undefined ? [] : [[change.path, to] as const]))));
-  const judgement = (found: Pick<Judgement, 'breaks' | 'advice'> = { breaks: [], advice: [] }): Judgement => {
-    const left = applyPrecedence(found, rules, input.today, lands);
+  const judgement = (found: Pick<Judgement, 'breaks' | 'advice'> & { through?: Through } = { breaks: [], advice: [] }): Judgement => {
+    const left = applyPrecedence(found, rules, input.today, lands, found.through);
     // Added after the exceptions and lowered rules, so that none of them opens a protected file.
     const own = guarded?.findings ?? [];
     return {

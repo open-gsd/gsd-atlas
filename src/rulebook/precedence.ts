@@ -82,22 +82,29 @@ const approved = (concept: ExceptionConcept | LoweringConcept): boolean => appro
 /** A repository never opens a shared rule, and the shared folder's exceptions are not about a repository's own rules. */
 const opens = (scope: 'repository' | 'shared', rule: string): boolean => !rule.startsWith(scope === 'repository' ? 'shared/' : 'repo/');
 
+/** The module each finding's uses were all taken through, by `throughKey`. */
+export type Through = ReadonlyMap<string, string>;
+
+export const throughKey = (rule: string, key: string, path: string): string => `${rule}\n${key}\n${path}`;
+
 /** An exception for a folder takes in a file only when both its names, as named and as it lands, are in the folder. */
-const covering = ({ scope, concept }: ActiveException, { rule, key, path }: Finding, landed: string): boolean =>
+const covering = ({ scope, concept }: ActiveException, { rule, key, path }: Finding, landed: string, through: Through): boolean =>
   concept.rule === rule.id &&
   opens(scope, rule.id) &&
-  covers(concept.api, key) &&
+  // A part that was taken through a module is a use of that module too, as it is for a ban.
+  [key, through.get(throughKey(rule.id, key, path))].some((each) => each !== undefined && covers(concept.api, each)) &&
   (concept.in === null || (within(path, concept.in) && within(landed, concept.in)));
 
 /**
  * `today` is a day as `YYYY-MM-DD` in UTC. Without it no exception with an end date holds. `lands` says where the path of
- * a finding lands, when that is another name.
+ * a finding lands, when that is another name. `through` names the module a finding's part was taken through.
  */
 export function applyPrecedence(
   found: Pick<Precedence, 'breaks' | 'advice'>,
   set: RuleSet,
   today: string | undefined,
   lands: ReadonlyMap<string, string> = new Map(),
+  through: Through = new Map(),
 ): Precedence {
   const standing = set.exceptions.filter((each) => approved(each.concept));
   const live = standing.filter(({ concept: { until } }) => until === null || (today !== undefined && today <= until));
@@ -114,7 +121,7 @@ export function applyPrecedence(
 
   /** Whether an exception lets the finding through, noting which. */
   const excepted = (finding: Finding): boolean => {
-    const by = live.filter((each) => covering(each, finding, lands.get(finding.path) ?? finding.path));
+    const by = live.filter((each) => covering(each, finding, lands.get(finding.path) ?? finding.path, through));
     for (const each of by) {
       const exception = shownId(each);
       allowed.set(`${finding.rule.id}\n${finding.key}\n${exception}`, { rule: finding.rule.id, key: finding.key, exception });

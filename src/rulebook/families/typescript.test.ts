@@ -42,6 +42,10 @@ interface GearConstructor {
 }
 declare var Gear: GearConstructor;
 `;
+const DOM = `/** @deprecated Use frobPaintNew */
+declare function frobPaint(): void;
+declare function frobPaintNew(): void;
+`;
 const WIDGETS = `/** @deprecated Use spinFast */
 export function spin(): void;
 export function spinFast(): void;
@@ -66,12 +70,13 @@ before(async () => {
   };
   write('node_modules/typescript/package.json', JSON.stringify({ name: 'typescript', version: '6.0.9' }));
   write('node_modules/typescript/lib/lib.es5.d.ts', LIBRARY);
+  write('node_modules/typescript/lib/lib.dom.d.ts', DOM);
   for (const [name, version, text] of [['widgets', '1.2.3', WIDGETS], ['node', '24.9.9', NODE_TYPES]] as const) {
     write(`node_modules/@types/${name}/package.json`, JSON.stringify({ name: `@types/${name}`, version }));
     write(`node_modules/@types/${name}/index.d.ts`, text);
   }
   catalog = tmp.adopt(await openCatalog({ file: path.join(tmp.path, 'catalog.db') }));
-  const built = await buildTypescriptFacts({ catalog, projectRoot: path.join(tmp.path, 'project'), lib: ['ES5'], target: null, clock: new FakeClock(0) });
+  const built = await buildTypescriptFacts({ catalog, projectRoot: path.join(tmp.path, 'project'), lib: ['ES5', 'DOM'], target: null, clock: new FakeClock(0) });
   assert.deepEqual(built.failed, []);
   installed = built.sdks;
 });
@@ -217,4 +222,14 @@ test('without an installed compiler the part is unchecked, and ids the catalog l
     assert.deepEqual(unchecked, [MISSING]);
   }
   assert.deepEqual((await judged('export {};\n')).unchecked, []);
+});
+
+test('a mark on a global that browsers have too is advice in a file that loads no Node module', async () => {
+  const inBrowser = await judged('frobPaint();\n');
+  assert.deepEqual([inBrowser.breaks, inBrowser.advice.map((found) => [found.key, found.shared])], [[], [['lib#frobPaint', true]]]);
+  assert.deepEqual((await told("import 'gears';\nfrobPaint();\n")).breaks, ['deprecated-api lib#frobPaint Use lib#frobPaintNew instead.']);
+  // A library global that Node's data documents under a member of the name is one Node has too.
+  const apis = { 'global#Gear': api() };
+  assert.deepEqual((await told('Gear.make();\n', { apis })).breaks, []);
+  assert.deepEqual((await told("import 'gears';\nGear.make();\n", { apis })).breaks, ['deprecated-api lib#Gear.make Use lib#Gear.build instead.']);
 });

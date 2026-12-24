@@ -30,6 +30,12 @@ const moduleOf = (key: string): string => (key.startsWith('node:') ? key.replace
 /** Whether the facts hold every line the range needs. Without one of them, nothing can be said to be missing. */
 const linesReady = ({ needed, ready }: FactsPort): boolean => needed.length > 0 && needed.every((line) => ready.includes(line));
 
+/** Whether the facts hold every line of the range itself, which is what says whether the whole range has an API. */
+const reachedReady = ({ reached, needed, ready }: FactsPort): boolean => {
+  const lines = reached ?? needed;
+  return lines.length > 0 && lines.every((line) => ready.includes(line));
+};
+
 /** The globals that Node alone has. Every other global may be a browser's too. */
 const OWN_GLOBALS: ReadonlySet<string> = new Set([
   'Buffer',
@@ -45,7 +51,7 @@ const OWN_GLOBALS: ReadonlySet<string> = new Set([
 ]);
 
 /** Marks the decision about a global that browsers have too, or about a member of one (D-54). */
-const sharedOf = (key: string): { readonly shared?: true } => {
+export const sharedOf = (key: string): { readonly shared?: true } => {
   const name = /^global#([^.#]*)/.exec(key)?.[1];
   return name === undefined || OWN_GLOBALS.has(name) ? {} : { shared: true };
 };
@@ -70,7 +76,7 @@ export function usable(key: string, facts: FactsPort, context: Context): boolean
   const level = levelOf(api);
   if (level !== null && level !== STABLE) return false;
   // Without a range there is no target that could lack it.
-  return engines === null || (linesReady(facts) && over(api, engines).state !== 'absent');
+  return engines === null || (reachedReady(facts) && over(api, engines).state !== 'absent');
 }
 
 const replacementOf = (api: ApiFacts, facts: FactsPort, context: Context): string | null =>

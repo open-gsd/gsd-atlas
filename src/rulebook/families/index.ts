@@ -36,6 +36,8 @@ export interface FactsPort {
   readonly ready: readonly number[];
   /** The Node majors the range needs: every released one from its lowest to the newest. Without a range, none. */
   readonly needed: readonly number[];
+  /** The released Node majors the range itself reaches. Absent: every one of `needed`. */
+  readonly reached?: readonly number[];
   api(key: string): ApiFacts | null;
   isNodeModule(specifier: string): boolean;
   isGlobal(name: string): boolean;

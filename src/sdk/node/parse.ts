@@ -78,6 +78,11 @@ const REVOKED = /Type:\s*(?:Deprecation revoked|Revoked)/i;
 const GLOBAL_HEADING = /^(Class:? )?`([A-Za-z_$][A-Za-z0-9_$]*)(\([^`]*\))?`$/;
 /** A key of a member written straight on a module. */
 const DIRECT = /^node:[^#]+#[^#.]+$/;
+/**
+ * Real keys stay far below this. Nested names are joined into one key, so without a bound the keys of a crafted document
+ * grow with its depth for every entry below.
+ */
+const MAX_KEY_LENGTH = 256;
 /** Real documents nest about five levels. */
 const MAX_DEPTH = 32;
 
@@ -187,6 +192,8 @@ interface Context {
   /** The level of the nearest class, object or section that has one of its own, or null where the page's level holds. */
   readonly held: string | null;
   readonly inClass?: { readonly name: string; readonly key: string };
+  /** `inClass` stands below a property: it belongs to what holds it, under no module's or global's name of its own. */
+  readonly heldClass?: true;
   /** The object a section of the global page is named after: its bare members are members of that object. */
   readonly object?: string;
   /** The module a section is about, where it is another one than the page's. */
@@ -232,6 +239,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
    * pages whose level holds for one of those members.
    */
   const derived = new Map<string, Set<string | null>>();
+  /** The level of the section that is about another module, which is that module's. */
+  const sectionLevels = new Map<string, string>();
   const written = new Map<string, Set<string>>();
   const listed: { code: string; name: string }[] = [];
   let skipped = 0;
@@ -257,7 +266,11 @@ function walk(document: Entry, sourceUrl: string): Walked {
   }
 
   /** `named` is false for a bare heading below a member: that name alone does not stand for its API in a note. */
-  function add(key: string, kind: string, entry: Entry, context: Pick<Context, 'pageStability' | 'held'>, named = true): void {
+  function add(key: string, kind: string, entry: Entry, context: Pick<Context, 'pageStability' | 'held'>, named = true): boolean {
+    if (key.length > MAX_KEY_LENGTH) {
+      skipped += 1;
+      return false;
+    }
     const mine = stabilityOf(entry);
     // The entry's own level, else that of the nearest class, object or section, else its page's.
     const [stability, stabilityFrom]: readonly [string | null, SdkSymbolRow['stabilityFrom']] =
@@ -286,6 +299,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
 
     const name = named && isImportable(key) ? dottedName(entry)?.join('.') : undefined;
     if (name !== undefined) written.set(name, (written.get(name) ?? new Set()).add(key));
+    return true;
   }
 
   function listedEntry(entry: Entry): void {
@@ -405,7 +419,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
         }
       }
     }
-    add(key, kind, entry, context, holder === undefined || parts.length > 1);
+    // What is below a key that is over the bound has a longer one, and is not read.
+    if (!add(key, kind, entry, context, holder === undefined || parts.length > 1)) return;
     below(entry, { name: parts.at(-1) as string, written: parts.join('.'), key, called: list !== 'properties' }, context);
   }
 
@@ -418,9 +433,10 @@ function walk(document: Entry, sourceUrl: string): Walked {
       return;
     }
     const key = heldBy === undefined ? outside(parts, context, true) : `${heldBy}#${parts.at(-1) as string}`;
-    add(key, 'class', entry, context);
+    if (!add(key, 'class', entry, context)) return;
     const inClass = { name: parts.at(-1) as string, key };
-    children(entry, { ...context, inClass, held: stabilityOf(entry) ?? context.held, depth: context.depth + 1 });
+    const within = heldBy === undefined ? {} : { heldClass: true as const };
+    children(entry, { ...context, ...within, inClass, held: stabilityOf(entry) ?? context.held, depth: context.depth + 1 });
   }
 
   /** The row of a global that a section of the global page is headed by, and nothing else. */
@@ -449,6 +465,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
         const differs = level !== null && stabilityMajor(level) !== stabilityMajor(context.pageStability);
         const held = level === null ? context.held : differs ? level : null;
         const part = sectionModule(context.stem, textOf(nested, 'name') ?? '');
+        if (part !== undefined && level !== null) sectionLevels.set(part, level);
         children(nested, {
           ...context,
           ...(part === undefined ? {} : { part }),
@@ -458,7 +475,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
         });
       }
     }
-    for (const value of listOf(container, 'classes')) classEntry(value, context);
+    const holding = context.heldClass === true ? context.inClass?.key : undefined;
+    for (const value of listOf(container, 'classes')) classEntry(value, context, holding);
     for (const list of ['methods', 'properties', 'events'] as const) for (const value of listOf(container, list)) member(value, list, context);
     // Older lines list the loader among the variables of the module scope. The other variables are not read.
     if (context.stem === 'modules') {
@@ -511,7 +529,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
 
   for (const [specifier, levels] of derived) {
     // Pages that do not agree give none.
-    const pageStability = levels.size === 1 ? ([...levels][0] as string | null) : null;
+    const pageStability = sectionLevels.get(specifier) ?? (levels.size === 1 ? ([...levels][0] as string | null) : null);
     if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability, held: null });
   }
   mirror(rows);
@@ -581,6 +599,26 @@ function merged(candidates: readonly SdkSymbolRow[]): SdkSymbolRow {
 }
 
 /**
+ * An experimental module that says no version of its own came with the first of its members, so that importing it alone
+ * is judged by when they came. Another module may be older than its members that say a version.
+ */
+function dateModules(rows: Map<string, SdkSymbolRow>): void {
+  const earliest = (versions: readonly string[]): string => versions.at(-1) as string;
+  for (const [key, row] of rows) {
+    if (row.kind !== 'module' || row.added.length > 0 || stabilityMajor(row.stability) !== 1) continue;
+    const start = `${key}#`;
+    let first: readonly string[] = [];
+    for (const [other, { added }] of rows) {
+      if (added.length === 0 || !other.startsWith(start) || !isImportable(other)) continue;
+      // Of two lists that start alike, the longer one names more lines.
+      const order = first.length === 0 ? -1 : byVersion(earliest(added), earliest(first));
+      if (order < 0 || (order === 0 && added.length > first.length)) first = added;
+    }
+    rows.set(key, { ...row, added: first });
+  }
+}
+
+/**
  * The importable key that a name in the document's own words stands for, or undefined. `from` is the key of the entry
  * that says it: a bare name on a module's member means another member of that module. Last, a dotted name that no row of
  * a module stands for may be a member of a global that has a row, or a built-in of JavaScript's own.
@@ -609,6 +647,7 @@ export function parseNodeApi(json: unknown, { version: given, sourceUrl, readAt 
   const { rows, skipped, written, listed } = walk(document, sourceUrl);
   if (rows.size === 0) return { error: 'no_apis' };
   const chosen = new Map([...rows.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, candidates]) => [key, merged(candidates)]));
+  dateModules(chosen);
   const symbols = [...chosen.values()].map((row): SdkSymbolRow => {
     if (row.note === null) return row;
     const other = (name: string): string | undefined => {

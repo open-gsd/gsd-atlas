@@ -558,3 +558,48 @@ test('an exception for a folder covers a file only when both its names are in th
     assert.deepEqual(placed((await judged(set, [landing(file, reaches)])).breaks), [`${file} repo/logger example-logger`], `${file} -> ${reaches}`);
   }
 });
+
+/** The statement that was there, the use that is added to it, the whole module, and the key the use has. */
+const THROUGH_A_NAME = [
+  ["import path from 'node:path';\n", 'path.posix.join(a);\n', 'path', 'node:path/posix#join'],
+  ["const path = require('path');\n", 'path.win32.join(a);\n', 'path', 'node:path/win32#join'],
+  ["const { posix } = require('path');\n", 'posix.join(a);\n', 'path', 'node:path/posix#join'],
+  ["import * as path from 'node:path';\n", 'const { posix: { join } } = path;\n', 'path', 'node:path/posix#join'],
+  ["import util from 'node:util';\n", 'util.types.isDate(a);\n', 'util', 'node:util/types#isDate'],
+  ["import assert from 'node:assert';\n", 'assert.strict.equal(a, b);\n', 'assert', 'node:assert/strict#equal'],
+  ["import fs from 'node:fs';\n", 'fs.promises.readFile(a);\n', 'fs', 'node:fs/promises#readFile'],
+] as const;
+
+test('a ban on a module finds a part that is taken through a name bound to it', async () => {
+  const facts = { ...FACTS, isNodeModule: isBuiltin };
+  for (const [before, use, module, key] of THROUGH_A_NAME) {
+    const result = await judged(setOf(rule('parts', bannedSymbol(module))), [held('src/x.ts', before, `${before}${use}`)], { facts });
+    assert.deepEqual(result.breaks.map((found) => found.key), [key], `${module} against ${before}${use}`);
+    // A member is no import, so a banned import gains nothing from the use.
+    const imports = await judged(setOf(rule('parts', bannedImport(module))), [held('src/x.ts', before, `${before}${use}`)], { facts });
+    assert.deepEqual(imports.breaks, [], `import of ${module} against ${before}${use}`);
+  }
+});
+
+test('an exception for a module lets a part through that is taken through it', async () => {
+  const facts = { ...FACTS, isNodeModule: isBuiltin };
+  const excepted = (module: string): RuleSet => ({
+    ...setOf(rule('parts', bannedSymbol(module))),
+    exceptions: [{ id: 'mine', scope: 'repository', concept: exceptionOf('mine', `{rule: repo/parts, api: "${module}"}`) }],
+  });
+  for (const [before, use, module, key] of THROUGH_A_NAME) {
+    const result = await judged(excepted(module), [held('src/x.ts', before, `${before}${use}`)], { facts });
+    assert.deepEqual([result.breaks, result.allowed.some((each) => each.key === key)], [[], true], `${module} against ${before}${use}`);
+  }
+});
+
+test('an exception for a module does not reach a part that is also imported by its own name', async () => {
+  const facts = { ...FACTS, isNodeModule: isBuiltin };
+  const set: RuleSet = {
+    ...setOf(rule('join', bannedSymbol('node:path/posix#join'))),
+    exceptions: [{ id: 'mine', scope: 'repository', concept: exceptionOf('mine', '{rule: repo/join, api: "path"}') }],
+  };
+  const code = "import path from 'node:path';\nimport { join } from 'node:path/posix';\npath.posix.join(a);\n";
+  const result = await judged(set, [added(code)], { facts });
+  assert.deepEqual([result.breaks.map((found) => found.key), result.allowed], [['node:path/posix#join'], []]);
+});

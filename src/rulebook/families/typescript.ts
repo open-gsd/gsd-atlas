@@ -8,7 +8,7 @@
  */
 import type { Catalog } from '../../fact-store/index.ts';
 import type { ApiFacts, Context, Decision, FactsPort, Family, TypeFactsPort } from './index.ts';
-import { cited, usable } from './node.ts';
+import { cited, sharedOf, usable } from './node.ts';
 import { fill, WORDING } from './wording.ts';
 
 /** Members reached only through a value, which no import or global name gives (D-08). */
@@ -79,6 +79,15 @@ export function withTypeFacts(facts: FactsPort, catalog: Rows, sdks: readonly st
 /** The name of a global, whether the library or a type package declares it, or undefined for a key of a module. */
 const globalName = (key: string): string | undefined => /^(?:global|lib)#(.*)$/s.exec(key)?.[1];
 
+/** The files of the compiler's library that describe a browser. */
+const BROWSER_LIBRARY = /\/lib\.(?:dom|webworker)(?:\.[a-z]+)*\.d\.ts$/;
+
+/** Whether a browser may have the marked global too: the DOM library declares it, or Node's data has it as a global. */
+function browsersMay({ source }: ApiFacts, key: string, facts: FactsPort): boolean {
+  const name = globalName(key)?.split('.', 1)[0];
+  return name !== undefined && (BROWSER_LIBRARY.test(source) || facts.api(`global#${name}`) !== null);
+}
+
 /** Whether an agent may be sent to `key`: by Node's tests where Node documents it, and else when nothing marks it. */
 function usableInstead(key: string, facts: FactsPort, types: TypeFactsPort, context: Context): boolean {
   const name = globalName(key);
@@ -115,6 +124,7 @@ export const TYPESCRIPT_FAMILY: Family = {
         key,
         approved_way: { text: replacement === null ? WORDING.notMarked : fill(WORDING.replacement, { replacement }) },
         facts: [cited(statement, api), ...(api.note === null ? [] : [cited(fill(WORDING.noteFact, { note: api.note }), api)])],
+        ...(browsersMay(api, key, facts) ? sharedOf(use.key) : {}),
       };
     }
     return 'pass';

@@ -299,6 +299,7 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
   return {
     ready,
     needed,
+    reached: releasedOf(catalog, reached),
     api: (key) => kept(apis, key, () => read(key)),
     // Without `node:`, a name is Node's only if this Node resolves it to itself: `sqlite` alone is an npm package.
     isNodeModule: (specifier) =>

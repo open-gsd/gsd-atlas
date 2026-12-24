@@ -763,3 +763,49 @@ test('a static method written with its module keeps the class once', () => {
   const rows = rowsOf(nodeDocument({ modules: [widgets], globals: [], methods: [] }));
   assert.deepEqual([...rows.keys()].sort(), ['node:widgets', 'node:widgets#Gear', 'node:widgets#Gear.forge']);
 });
+
+test('a class inside a class below a property is reached through the property', () => {
+  const inner = klass('Class: `gadgets.Lid`', { methods: [method('`lid.lift()`')], classes: [klass('Class: `gadgets.Pin`')] });
+  const box = klass('Class: `ToolBox`', { classes: [inner], modules: [section('More', { classes: [klass('Class: `gadgets.Key`')] })] });
+  const widgets = page('widgets', { properties: [property('`widgets.tools`', { classes: [box] })] });
+  const rows = rowsOf(nodeDocument({ modules: [widgets, page('gadgets')] }));
+  assert.deepEqual(under(rows, 'node:widgets#'), [
+    ['node:widgets#tools', 'property'],
+    ['node:widgets#tools#ToolBox', 'class'],
+    ['node:widgets#tools#ToolBox#Key', 'class'],
+    ['node:widgets#tools#ToolBox#Lid', 'class'],
+    ['node:widgets#tools#ToolBox#Lid#Pin', 'class'],
+    ['node:widgets#tools#ToolBox#Lid#lift', 'instance-method'],
+  ]);
+  assert.deepEqual(under(rows, 'node:gadgets#'), []);
+});
+
+test('nested names give no key without end, and what is over the bound is counted', () => {
+  const long = (letter: string): string => letter.repeat(200);
+  const leaves = Array.from({ length: 50 }, (_, index) => property(`\`leaf${String(index)}\` Type: {number}`));
+  let held = property(`\`${long('a')}\` Type: {number}`, { properties: leaves });
+  for (let depth = 0; depth < 20; depth += 1) held = property(`\`${long('b')}\` Type: {number}`, { properties: [held, ...leaves] });
+  const made = parse({ modules: [page('widgets', { properties: [held], classes: [klass(`Class: \`${long('c')}\``, { methods: [method(`\`x.${long('d')}()\``)] })] })] });
+  const longest = Math.max(...made.symbols.map((row) => row.key.length));
+  assert.ok(longest <= 256, String(longest));
+  // The module, the outermost property, its leaves and the class are what is left. The rest is counted where it starts.
+  assert.equal(made.symbols.length, 53);
+  assert.equal(made.skipped, 2);
+});
+
+test("a module that only a section makes has the section's level, and an experimental one the version of its first member", () => {
+  const packed = section('Iterable Compression', {
+    name: 'iterable_compression',
+    stability: 1,
+    methods: [method('`zlib.packGzip(source)`', added('v24.5.0', 'v23.9.0')), method('`zlib.unpackGzip(source)`', added('v24.9.0'))],
+  });
+  const zlib = rowsOf({ modules: [page('zlib', { stability: 2, modules: [packed] })] });
+  const part = rowAt(zlib, 'node:zlib/iter');
+  assert.deepEqual([part.stability, part.stabilityFrom, part.added], ['1', 'page', ['24.5.0', '23.9.0']]);
+
+  // A page of its own that says no version has the first one of its members, when it is experimental.
+  const methods = [method('`widgets.spin()`', added('v24.2.0')), method('`widgets.turn()`', added('v23.1.0')), method('`widgets.stop()`')];
+  assert.deepEqual(rowAt(rowsOf({ modules: [page('widgets', { stability: 1, methods })] }), 'node:widgets').added, ['23.1.0']);
+  // A stable module may be older than the members that say a version.
+  assert.deepEqual(rowAt(rowsOf({ modules: [page('widgets', { stability: 2, methods })] }), 'node:widgets').added, []);
+});
