@@ -11,12 +11,14 @@ import { allowAll, createRealRunner, createRecordingRunner } from '../command-ru
 import { catalogFile, openCatalog } from '../fact-store/index.ts';
 import type { Catalog, RuleRow, RuleScope } from '../fact-store/index.ts';
 import { BUILTIN_FAMILIES, createFolderReader } from '../rulebook/index.ts';
+import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
 import { resolveRepository } from './route.ts';
 import type { Resolved } from './route.ts';
 import { createRuleSets, rulesRequest } from './rules.ts';
-import type { RuleSets, RuleSetsOptions } from './rules.ts';
+import type { RulesRequestDeps, RuleSets, RuleSetsOptions } from './rules.ts';
+import type { HostOrigin } from './types.ts';
 
 const AT = '2026-01-01T00:00:00Z';
 const TODAY = Date.parse('2026-06-15T12:00:00Z');
@@ -469,5 +471,142 @@ describe('the rules_ requests', () => {
 
     assert.equal((await asked('rules_refresh', 'mcp')).diagnostics[0]?.code, 'not_permitted');
     assert.equal((await asked('rules_nothing', 'cli')).diagnostics[0]?.code, 'unknown_kind');
+  });
+});
+
+/** Every file of `dir` outside git's own, with its text. */
+function contents(dir: string): Record<string, string> {
+  const names = fs
+    .readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .map((name) => name.split(path.sep).join('/'))
+    .filter((name) => name !== '.git' && !name.startsWith('.git/') && fs.statSync(path.join(dir, name)).isFile())
+    .sort();
+  return Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]));
+}
+
+/** The requests about rules over one repository, as the host answers them. */
+function requests(made: Made, sets: RuleSets) {
+  const deps: RulesRequestDeps = {
+    sets,
+    resolve: (selection) => Promise.resolve(selection.repo === made.repo.dir ? made.resolved : null),
+    facts: { refresh: () => Promise.reject(new Error('a change downloads nothing')), typesOf: () => null },
+    factsRangeOf: () => Promise.resolve('>=24.0.0'),
+    held: (job) => job(),
+  };
+  return (kind: string, args: Record<string, unknown>, origin: HostOrigin = 'cli') =>
+    rulesRequest({ protocol: 1, kind, args: { repo: made.repo.dir, ...args } }, { origin, allowBuild: false }, deps);
+}
+
+interface Previewed {
+  readonly path: string;
+  readonly text: string;
+  readonly sha256: string;
+  readonly replaces: boolean;
+  readonly removes?: string;
+}
+
+const LOWER = { op: 'lower', rule: 'atlas/deprecated-api', reason: 'Too much at once.' };
+const ALLOW = { op: 'allow', rule: 'atlas/experimental-api', api: 'node:widgets#frobnicate', reason: 'Kept until the rewrite.' };
+const DRAFT = 'okf/atlas/drafts/rules/next.md';
+const PROPOSED = '---\ntype: Governed Rule\ntitle: A proposal\nstatus: draft\ngenerated: { by: "agent:test-agent", at: "2026-01-01T00:00:00Z" }\n---\n';
+
+describe('a change a person makes', () => {
+  it('a preview of each of the three changes writes nothing', async (t) => {
+    const made = await repository(t, { [DRAFT]: PROPOSED });
+    const ask = requests(made, ruleSets(t).sets);
+    const before = contents(made.repo.dir);
+    const expected: ReadonlyArray<readonly [Record<string, string>, string, string | undefined]> = [
+      [ALLOW, 'okf/atlas/exceptions/', undefined],
+      [LOWER, 'okf/atlas/lowered/deprecated-api.md', undefined],
+      [{ op: 'approve', path: DRAFT }, 'okf/atlas/rules/next.md', DRAFT],
+    ];
+    for (const [change, file, removes] of expected) {
+      const reply = await ask('rules_preview', { change });
+      assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+      assert.equal(reply.schema, 'gsd-atlas.rules-preview/1');
+      const preview = reply.data as Previewed;
+      assert.ok(preview.path.startsWith(file), preview.path);
+      assert.ok(preview.text.startsWith('---\ntype: '), preview.text);
+      assert.match(preview.sha256, /^[0-9a-f]{64}$/);
+      assert.deepEqual([preview.replaces, preview.removes], [false, removes]);
+    }
+    assert.deepEqual(contents(made.repo.dir), before);
+  });
+
+  it('a person applies what the preview showed, and the next listing shows it', async (t) => {
+    const made = await repository(t, {});
+    const { sets, writes } = ruleSets(t);
+    const ask = requests(made, sets);
+    const listed = async () => ((await ask('rules_list', {})).data as { lowerings: { rule: string }[] }).lowerings.map(({ rule: of }) => of);
+    assert.deepEqual(await listed(), []);
+
+    const { sha256 } = (await ask('rules_preview', { change: LOWER })).data as Previewed;
+    const reply = await ask('rules_apply', { change: LOWER, sha256, human_id: 'owner-id' });
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    assert.equal(reply.schema, 'gsd-atlas.rules-applied/1');
+    assert.deepEqual(reply.data, { path: 'okf/atlas/lowered/deprecated-api.md' });
+    assert.match(contents(made.repo.dir)['okf/atlas/lowered/deprecated-api.md'] ?? '', /by: human:owner-id/);
+    assert.deepEqual(await listed(), ['atlas/deprecated-api']);
+    assert.ok(writes.length > 0, 'the catalog copy was brought up to date');
+  });
+
+  it("an agent's apply is not permitted and changes nothing", async (t) => {
+    const made = await repository(t, { [DRAFT]: PROPOSED });
+    const ask = requests(made, ruleSets(t).sets);
+    const { sha256 } = (await ask('rules_preview', { change: LOWER })).data as Previewed;
+    const before = contents(made.repo.dir);
+    for (const origin of ['mcp', 'hook'] as const) {
+      // The second call is no request at all: the origin is refused before anything of it is read.
+      for (const args of [{ change: LOWER, sha256, human_id: 'owner-id' }, { nonsense: true, repo: 7 }]) {
+        const reply = await ask('rules_apply', args, origin);
+        assert.equal(reply.diagnostics[0]?.code, 'not_permitted', JSON.stringify(reply));
+      }
+    }
+    assert.deepEqual(contents(made.repo.dir), before);
+  });
+
+  it('a folder without a repository is refused as a confirmation is', async (t) => {
+    const made = await repository(t, {});
+    const ask = requests(made, ruleSets(t).sets);
+    for (const kind of ['rules_preview', 'rules_apply']) {
+      assert.equal((await ask(kind, { repo: '/no/repository/here', change: LOWER })).diagnostics[0]?.code, 'not_a_repo');
+    }
+  });
+
+  it('a refusal is one sentence with its reason, and a request of another shape is not read', async (t) => {
+    const made = await repository(t, {});
+    const ask = requests(made, ruleSets(t).sets);
+    const refused = async (kind: string, args: Record<string, unknown>) => {
+      const [first] = (await ask(kind, args)).diagnostics;
+      assert.match(first?.message ?? '', /^[A-Z].*\.$/);
+      return [first?.code, first?.subject];
+    };
+    assert.deepEqual(await refused('rules_preview', { change: { ...LOWER, reason: ' ' } }), ['bad_request', 'missing_reason']);
+    assert.deepEqual(await refused('rules_preview', { change: { ...ALLOW, rule: 'shared/clock' } }), ['not_permitted', 'business_rule']);
+    assert.deepEqual(await refused('rules_apply', { change: LOWER, sha256: 'a'.repeat(64), human_id: 'owner-id' }), ['not_permitted', 'stale_preview']);
+    for (const args of [{}, { change: { op: 'erase' } }, { change: { ...LOWER, 'fact-sha256': 'a' } }]) {
+      assert.equal((await ask('rules_preview', args)).diagnostics[0]?.code, 'invalid_args', JSON.stringify(args));
+    }
+    assert.deepEqual(contents(made.repo.dir), { 'README.md': '# demo\n' });
+  });
+
+  it('an allow records the fact of the use from the catalog, when it is known', async (t) => {
+    const made = await repository(t, {});
+    const { sets, file } = ruleSets(t);
+    const document = {
+      type: 'module',
+      source: 'doc/api/widgets.md',
+      modules: [{ type: 'module', name: 'widgets', textRaw: 'Widgets', methods: [{ type: 'method', name: 'frobnicate', textRaw: '`widgets.frobnicate()`', stability: 1.1 }] }],
+    };
+    const parsed = parseNodeApi(document, { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/widgets.json', readAt: '2026-01-01T00:00:00.000Z' });
+    assert.ok(!('error' in parsed), JSON.stringify(parsed));
+    const catalog = await openCatalog({ file });
+    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+    catalog.close();
+
+    const ask = requests(made, sets);
+    const textOfPreview = async (api: string) => ((await ask('rules_preview', { change: { ...ALLOW, api } })).data as Previewed).text;
+    assert.match(await textOfPreview('node:widgets#frobnicate'), /\n {2}fact-sha256: [0-9a-f]{64}\n/);
+    assert.doesNotMatch(await textOfPreview('node:widgets#unheard'), /fact-sha256/);
   });
 });
