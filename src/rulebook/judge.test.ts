@@ -185,6 +185,65 @@ test('a static import is a break whose approved way is to import the module and 
   assert.equal(breaks[0]?.approved_way.example, "import * as api from 'node:widgets';\nif (typeof api.spin !== 'undefined') api.spin;");
 });
 
+test('a member of a module that the range lacks is not sent to a static import', async () => {
+  const apis = {
+    'node:gears': api({ added: NEW }),
+    'node:gears#turn': api({ added: NEW }),
+    'node:gears#late': api({ added: ['24.5.0'] }),
+    'node:gears#spun': api({ added: NEW, removed: ['24.0.0'], replacement: 'node:widgets#turn' }),
+    'node:widgets': api(),
+    'node:widgets#turn': api(),
+    'node:widgets#newer': api({ added: NEW }),
+    'global#FrobSignal': api({ added: NEW }),
+  };
+  const ways = async (known: Readonly<Record<string, ApiFacts>>, code: string) => {
+    const { breaks } = await judged(known, [added(code)], { facts: factsOf(known, { globals: ['FrobSignal'] }) });
+    return breaks.map(({ rule, key, approved_way }) => ({ rule: rule.id, key, ...approved_way }));
+  };
+  const way = (key: string, text: string, example?: string) => ({
+    rule: 'atlas/api-availability',
+    key,
+    text,
+    ...(example === undefined ? {} : { example }),
+  });
+  const importThenTest = (module: string, member: string) =>
+    way(`${module}#${member}`, WORDING.importThenTest, `import * as api from '${module}';\nif (typeof api.${member} !== 'undefined') api.${member};`);
+
+  // No test for a member helps where the module itself is not there, however the module was loaded.
+  const member = way('node:gears#turn', WORDING.loadThenTest);
+  const both = [way('node:gears', WORDING.loadThenTest), member];
+  // A load that binds no name is a use of the member alone.
+  for (const [code, found] of [
+    ["import { turn } from 'node:gears';\nturn();", [member]],
+    ["import * as gears from 'node:gears';\ngears.turn();", both],
+    ["require('node:gears').turn();", [member]],
+    ["const gears = require('node:gears');\ngears.turn();", both],
+    ["(await import('node:gears')).turn();", [member]],
+    ["const gears = await import('node:gears');\ngears.turn();", both],
+  ] as const) {
+    assert.deepEqual(await ways(apis, `${code}\n`), found, code);
+  }
+
+  // A member that came later than its module keeps its way.
+  assert.deepEqual(await ways(apis, "import { newer } from 'node:widgets';\nnewer();\n"), [importThenTest('node:widgets', 'newer')]);
+  // Where no fact knows the module, the way is that of today.
+  const { 'node:gears': _unknown, ...unnamed } = apis;
+  assert.deepEqual(await ways(unnamed, "import { turn } from 'node:gears';\nturn();\n"), [importThenTest('node:gears', 'turn')]);
+  assert.deepEqual(await ways(unnamed, "require('node:gears').turn();\n"), [way('node:gears#turn', WORDING.availability)]);
+  // A global has no module.
+  assert.deepEqual(await ways(apis, `${LOADS}FrobSignal();\n`), [way('global#FrobSignal', WORDING.availability)]);
+  // A removed member still names what Node names instead.
+  assert.deepEqual(await ways(apis, "require('node:gears').spun();\n"), [way('node:gears#spun', 'Use node:widgets#turn instead.')]);
+  // The module is asked about in the range that the use is judged with.
+  const tested = (code: string): string => `import semver from 'semver';\nif (semver.gte(process.versions.node, '24.0.0')) {\n  ${code}\n}\n`;
+  assert.deepEqual(await ways(apis, tested("(await import('node:gears')).late();")), [way('node:gears#late', WORDING.availability)]);
+
+  // The printed way, written back, passes.
+  assert.deepEqual(await ways(apis, tested("const gears = await import('node:gears');\n  gears.turn();")), []);
+  const [printed] = await ways(apis, "import { newer } from 'node:widgets';\nnewer();\n");
+  assert.deepEqual(await ways(apis, `${printed?.example}\n`), []);
+});
+
 test('a deprecated API with a replacement that passes is a break', async () => {
   const note = 'Deprecated: an invented note.';
   const apis = {

@@ -311,6 +311,9 @@ const TYPED_REFS = `
 
 (satisfies_expression . (_) @wrap.inner) @wrap.node
 
+; A type assertion in angle brackets. The value is its last part, after the type and any comment.
+(type_assertion (_) @wrap.inner .) @wrap.node
+
 ("?." @optional.chain . (arguments))
 `;
 

@@ -213,6 +213,8 @@ test('a member of an imported name is a use', async () => {
       ["const Gear = require('widgets').Gear;\nGear.make();", [['node:widgets#Gear', 'require'], member('Gear.make')]],
       ["const { Gear } = require('widgets');\nGear.make();", [['node:widgets#Gear', 'require'], member('Gear.make')]],
       ["import * as gears from 'acme-gears';\ngears.turn();", [['acme-gears', 'module_import'], ['acme-gears#turn', 'member']]],
+      // A name that is declared first and assigned later is not proven to be the module.
+      ["let u;\nu = require('widgets');\nu.spin();", [['node:widgets', 'require']]],
     ],
     EVERY,
   );
@@ -224,6 +226,26 @@ test('a member of an imported name is a use', async () => {
     ],
     TYPESCRIPT,
   );
+  // A type assertion in angle brackets leaves a value what `as` leaves it: the same uses, with the same guards.
+  const asserted: readonly (readonly [angle: string, as: string])[] = [
+    ['(<any>ns).spin();\n(<Tools>ns.gear).turn();', '(ns as any).spin();\n(ns.gear as Tools).turn();'],
+    ['(<any>ns) /* why */ .spin();\n(<any> /* why */ ns.gear).turn();', '(ns as any) /* why */ .spin();\n(ns.gear /* why */ as any).turn();'],
+    ["(<any>require('widgets')).spin();", "(require('widgets') as any).spin();"],
+    ["const w = <any>require('widgets');\nw.spin();", "const w = require('widgets') as any;\nw.spin();"],
+    ['if (<unknown>ns.spin) ns.spin();', 'if (ns.spin as unknown) ns.spin();'],
+    ["typeof (<any>ns).spin === 'function' && ns.spin();", "typeof (ns as any).spin === 'function' && ns.spin();"],
+    ['(<any>ns.spin)?.();', '(ns.spin as any)?.();'],
+  ];
+  for (const extension of TYPESCRIPT) {
+    const read = async (code: string) =>
+      (await usesOf(`${NS}${code}`, `src/x${extension}`)).map(({ key, form, guard, expression }) => ({ key, form, guard: guard?.kind, expression }));
+    for (const [angle, as] of asserted) assert.deepEqual(await read(angle), await read(as), `${extension}: ${angle}`);
+    assert.deepEqual(
+      (await read(asserted[0]?.[0] ?? '')).map(({ key }) => key),
+      ['node:widgets', 'node:widgets#spin', 'node:widgets#gear.turn'],
+      extension,
+    );
+  }
   const [, spun] = await usesOf(`${NS}ns?.['spin']();`);
   assert.equal(spun?.expression, 'ns.spin');
   assert.equal(spun?.static_import, false);
