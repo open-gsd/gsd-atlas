@@ -225,12 +225,8 @@ function syntaxOfTests(matches: readonly Match[]) {
   /** The values that only hold what is written in them: an object, a list or a template. */
   const bags = new Set<string>();
   const functions = new Set<string>();
-  /** Where `this` stands. */
-  const selves = new Set<string>();
-  const classes: Interval[] = [];
   /** What a function gives back: after `return`, or as the body of an arrow, which is named with it. */
   const returned: { readonly node: string; readonly arrow?: string }[] = [];
-  const objectsReturned = new Set<string>();
   const awaits = new Map<string, string>();
   /** The names that their declaration exports. */
   const exported = new Set<string>();
@@ -297,11 +293,11 @@ function syntaxOfTests(matches: readonly Match[]) {
       } else if (name === 'number.node') {
         literals.set(node, capture.text);
         if (capture.text.includes('.')) fractions.add(node);
-      } else if (name === 'this.node') selves.add(node);
-      else if (name === 'class.node') classes.push(intervalOf(capture.span));
-      else if (name === 'function.node') functions.add(node);
-      else if (name === 'returned.value') returned.push({ node, ...(match.has('returned.arrow') ? { arrow: of('returned.arrow') } : {}) });
-      else if (name === 'returned.object') objectsReturned.add(node);
+      } else if (name === 'function.node') functions.add(node);
+      else if (name === 'returned.value') {
+        // A block is no value, and an object that is given back holds what is in it in its properties.
+        if (!/^[\s(]*\{/.test(capture.text)) returned.push({ node, ...(match.has('function.node') ? { arrow: of('function.node') } : {}) });
+      }
       else if (name === 'exported.name') exported.add(node);
       else if (name === 'await.inner') awaits.set(of('await.node'), node);
       else if (name === 'case.value') cases.push(node);
@@ -362,7 +358,7 @@ function syntaxOfTests(matches: readonly Match[]) {
     nots, typeofs, binaries, texts, operatorTokens, followers, ifs, ternaries, loops, tries, catches, elses, exits, leaving,
     blocks, holders, barriers, optionals, endings, tokens, identifiers, passed, bindings, declared, leafNames, invokes,
     arguments_, stops, fills, lasts, bags, objects, named, said, held, literals, gives, cases,
-    functions, selves, classes, returned, objectsReturned, awaits, exported, fractions,
+    functions, returned, awaits, exported, fractions,
   }; // prettier-ignore
 }
 
@@ -480,7 +476,7 @@ function literalsIn(literals: ReadonlyMap<string, string>): (at: Interval) => st
 
 /** An operator as `semver.cmp` takes it. */
 const OPERATOR_TEXT = /^[<>=!]*$/;
-/** Stands for `this`, which the properties of the classes and objects of the file are read of. */
+/** Stands for what has no name, as `this`, which the properties of the classes and objects of the file are read of. */
 const THIS = Symbol('this');
 
 /** What the tests of the file are, as the comparisons of the version read them. */
@@ -563,15 +559,13 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
 
   /** The declaration that the first name in `node` means, as `a` of `a.b`, `new a()` and `a()`. */
   function declarationIn(node: string): unknown {
-    const at = unwrap(node);
-    if (tests.selves.has(at)) return THIS;
-    const { start, end } = intervalOfNode(at);
+    const { start, end } = intervalOfNode(unwrap(node));
     for (let index = starting(start), seen = 0; seen < MAX_PARENTS; index += 1, seen += 1) {
       const word = tokens[index];
       if (word === undefined || word.at >= end) break;
       if (word.name) return declarationOf(word.text, word.span);
     }
-    return undefined;
+    return THIS;
   }
   /** The declaration that each name got its value from. */
   const madeBy = new Map<unknown, unknown>();
@@ -614,8 +608,7 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
     let index = firstFrom(tests.returned.length, starts, from.start);
     for (let seen = 0; seen < MAX_MENTIONS && index < tests.returned.length && starts(index) < from.end; seen += 1, index += 1) {
       const { node } = tests.returned[index] as { node: string };
-      const at = unwrap(node);
-      if (!tests.objectsReturned.has(at) && !bags.has(at) && !tests.blocks.includes(at) && reads(intervalOfNode(node))) return true;
+      if (!bags.has(unwrap(node)) && reads(intervalOfNode(node))) return true;
     }
     return false;
   };
@@ -641,9 +634,9 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
     }),
     ...tests.declared.map(({ name, span, from }) => ({ declaration: declarationOf(name, span), ...from })),
   ];
+  const declaredAt = innermost(tests.declared.map(({ from }) => from));
   const above = new Map<object, (typeof owners)[number] | undefined>();
   const ownerAt = innermost(owners, (each, parent) => above.set(each, parent));
-  const classAt = innermost(tests.classes);
   const around = (at: number): unknown[] => {
     const found: unknown[] = [];
     for (let owner = ownerAt(at); owner !== undefined && found.length < MAX_PARENTS; owner = above.get(owner)) found.push(owner.declaration);
@@ -679,7 +672,8 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
         if (value === undefined ? !returned(from) : bags.has(value) || !(functions.has(unwrap(value)) ? returned(from) : reads(intervalOfNode(value)))) return;
         if (name === undefined) return assignTo(from, value as string);
         for (const each of around(from.start)) has(each, name);
-        if (value === undefined || classAt(from.start) !== undefined) has(THIS, name);
+        // A method, and a field of a class that is declared, are read of `this`.
+        if (value === undefined || declaredAt(from.start) !== undefined) has(THIS, name);
       },
     })),
   ].sort((a, b) => a.start - b.start);

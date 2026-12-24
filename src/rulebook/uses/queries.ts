@@ -184,20 +184,13 @@ const GUARDS = `
 
 (unary_expression operator: "-" argument: (number)) @number.node
 
-; What the running version may pass through: \`this\`, a class, a function and what it gives back.
-(this) @this.node
+; What the running version may pass through: a function and what it gives back.
 
-[(class_declaration) (class)] @class.node
+(function_expression) @function.node
 
-[(arrow_function) (function_expression)] @function.node
-
-(arrow_function body: (_) @returned.value) @returned.arrow
+(arrow_function body: (_) @returned.value) @function.node
 
 (return_statement (_) @returned.value)
-
-(return_statement (object) @returned.object)
-
-(arrow_function body: (parenthesized_expression (object) @returned.object))
 
 (switch_case value: (_) @case.value)
 

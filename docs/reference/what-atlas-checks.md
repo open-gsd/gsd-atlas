@@ -107,7 +107,7 @@ A test in the code that protects a use from a Node version without the API excus
 | It excuses a missing API only | An experimental or deprecated use is judged whatever guards it. |
 | A static `import` is resolved before any code runs | No test guards it. |
 | The test is of the same API through the same binding | A test of a parent member does not prove a member below it. A test of a module itself, or of a bare global by its own name, proves nothing. |
-| A version test narrows the `engines` range that the use is judged over | The version is a literal, and `semver` is bound from the `semver` package. |
+| A version test narrows the `engines` range that the use is judged over | The version is a literal, and `semver` is bound from the `semver` package or the file of the function, such as `semver/functions/gte.js`. |
 | A guarded region does not reach into a function declared inside it | The test does not prove the use in that function. |
 
 ### Asking is no use
@@ -149,8 +149,10 @@ export function run() {
 | A test by a computed name, for the members of what it tests whose exact name is a string of the file | `const name = 'spin'; if (name in widgets) …` |
 | A call that is the test, given what holds the member and the member's name, or the holder's own `hasOwnProperty` | `if (has(widgets, 'spin')) …`, `widgets.hasOwnProperty('spin')` |
 | A plain function that is the test, given the member's own name and nothing else | `if (canUse('spin')) …` |
+| A function of the file that is the test and returns a call given the member | `const hasSpin = () => isFunction(widgets.spin); if (hasSpin()) …` |
+| The list of a module's names, asked with `includes`, `has`, `indexOf`, `some` or lodash's `includes` | `Object.keys(widgets).includes('spin')`, `new Set(Reflect.ownKeys(widgets)).has(name)` |
 
-The answer may be kept in a name that is then tested, as in `const ok = canUse('spin'); if (ok) …`. Apart from a computed name and the last row, the question is matched to the API through the bindings of the file, never by how a name is spelled. A question about `widgets.spin` counts for `widgets.spin` and for members below it, not for `widgets`, for another member, or for the member above a member that is asked about. A test of a variable, of a result such as `res.ok`, of a parameter or of a shadowed name asks nothing. Neither does a test that another file makes, or a call that is given neither the member nor its name, as in `if (hasSpin()) widgets.spin();`. A method asks about what it is called on, so `args.includes('spin')` and `tags.has('spin')` ask nothing, and nor do a string inside another argument, as in `path.join(dir, 'spin')`, or a call with other arguments, as `canUse('spin', 1)`. Loading is no question: `if (require('node:gears'))`, `typeof require('node:gears')` and `if (await import('node:gears'))` load the module, so they are uses of it. Without a question, the use blocks.
+The answer may be kept in a name that is then tested, as in `const ok = canUse('spin'); if (ok) …`. Apart from a computed name and the last row, the question is matched to the API through the bindings of the file, never by how a name is spelled. A question about `widgets.spin` counts for `widgets.spin` and for members below it, not for `widgets`, for another member, or for the member above a member that is asked about. A list of names is what `Object.keys()`, `Object.getOwnPropertyNames()` or `Reflect.ownKeys()` gives. A test of a variable, of a result such as `res.ok`, of a parameter or of a shadowed name asks nothing. Neither does a test that another file makes, or a call that is given neither the member nor its name, as in `if (hasSpin()) widgets.spin();` where `hasSpin` is imported. A helper that asks its own parameter, as `hasSpin(widgets)` with `typeof w.spin` inside, is not followed. A method asks about what it is called on, so `args.includes('spin')` and `tags.has('spin')` ask nothing, and nor do a string inside another argument, as in `path.join(dir, 'spin')`, or a call with other arguments, as `canUse('spin', 1)`. Loading is no question: `if (require('node:gears'))`, `typeof require('node:gears')` and `if (await import('node:gears'))` load the module, so they are uses of it. Without a question, the use blocks.
 
 Advice too, without a question:
 
@@ -177,11 +179,20 @@ widgets.turn(); // blocks: 22 lacks turn
 | A comparison is | Example |
 | --- | --- |
 | `<`, `<=`, `>`, `>=`, `==`, `===`, `!=` or `!==` with the running version, or a part of it, on one side, or a `case` of a `switch` on it | `if (major < 22) fail();`, `process.version >= 'v22'` |
-| A call that is given the running version and a version or range written as text or number | `semver.satisfies(process.version, '>=18 <22')`, `atLeast(process.versions.node, 22)` |
+| A call whose result is tested and that is given the running version and a version or range written as text or number | `if (!semver.satisfies(process.version, '>=22')) …`, `assert(atLeast(process.versions.node, 22));` |
+| A tested call that is given the running version and one more argument that Atlas cannot read | `if (compareVersions(process.versions.node, MIN) < 0) …` |
 
-The running version is `process.version`, `process.versions.node` or another entry of `process.versions` than `bun`, `deno`, `electron`, `chrome` and `nw`. It may come through names, `split`, `slice`, `replace`, `Number`, `parseInt`, `semver.major` and the like, a property or a function of the file. A call that is given the version and no version number compares nothing, as `send(process.version)` or `path.join(dir, process.version)`, and nor does `{ ua: process.version }`.
+A result is tested when the call stands in a condition, is negated or compared, is returned by a function, is exported, or is kept in a name that is then tested. So `send(process.version, 30);` and `Buffer.alloc(32, process.version)` compare nothing, and neither does a call that only stands as a statement, as `requireNode(process.version, '22.0.0');` of another file.
 
-A number is high enough when the newest version that the comparison names has the API, and so has every newer version of the range. A comparison of the major alone names its whole line, so `22` covers what came in 22.3. With an open side the bound is what is left: `> 21`, `<= 21` and `< 22` all name 22, and so does `'>=18 <22'`. A later line that lacks the API counts: for an API that came in 22.12.0 and 23.4.0, `major >= 22` does not cover 23.0. For an API that Node removed, the number may name the removal or a later version, where the range still has versions with the API. A lower number changes nothing: `if (major >= 20)` leaves `spin` a break. A number that Atlas cannot read covers every API, as with `major < MIN` where `MIN` is imported, or `semver.satisfies(process.version, pkg.engines.node)`.
+The running version is `process.version` or `process.versions.node`. Another entry of `process.versions`, such as `modules` or `bun`, is not it. It may come through a name or a pattern, as `const { versions } = process;`, through `split`, `slice`, `replace`, `Number`, `parseInt`, `semver.major` and the like, through a function of the file, or through a property of an object that the file declares and that holds it. A property of another object with the same name is not it: after `res.json({ version: process.version })`, `manifest.version !== cache.version` compares nothing. A `length` is not the version either.
+
+A number is high enough when the newest version that the comparison names has the API, and so has every newer version of the range. A comparison of the major alone names its whole line, so `22` covers what came in 22.3. With an open side the bound is what is left: `> 21`, `<= 21` and `< 22` all name 22, and so does `'>=18 <22'`. A comparison for being equal, a `case`, and a range of `semver.satisfies` without `<` or `>`, such as `'^22.13.0'`, let only those versions through, so they cover what those versions have.
+
+`major >= 22` does not cover an API that Node 23 got only in a later release, because 23.0 lacks it: for an API that came in 22.12.0 and 23.4.0, it stays a break.
+
+For an API that Node removed, a number above the lowest version of the range and not above the removal covers it too, as `if (major < 22)` before an API that was removed in 23.
+
+A lower number changes nothing: `if (major >= 20)` leaves `spin` a break. A number over 99, such as the status in `res.status !== 200`, is no Node version and compares nothing. A number that Atlas cannot read covers every API, as with `major < MIN` where `MIN` is imported, or `semver.satisfies(process.version, pkg.engines.node)` in a condition.
 
 ### What no question excuses
 
