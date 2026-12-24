@@ -317,6 +317,21 @@ test('a patch in a shell command is denied before it runs', { skip: SKIP }, asyn
   assert.match(deniedBy(await made.codex('pre-tool-use', payload)), /atlas\/experimental-api/);
 });
 
+test('an allowed patch run through the shell is not foreign after it or at Stop', { skip: SKIP }, async (t) => {
+  const made = await world(t);
+  const after = {
+    ...fixture(made.repo, 'codex', 'post-tool-use-bash.json'),
+    tool_use_id: nextId(),
+    tool_input: { command: `apply_patch <<'EOF'\n${adding('src/added.ts', 'export const added = 1;\n')}\nEOF` },
+  } as Record<string, unknown>;
+  const { tool_response: _response, ...before } = after;
+  passes(await made.codex('pre-tool-use', { ...before, hook_event_name: 'PreToolUse' }));
+  put(made, 'src/added.ts', 'export const added = 1;\n');
+
+  assert.equal(await made.codex('post-tool-use', after), '');
+  assert.deepEqual(await atStop(made), {});
+});
+
 test('the denied change written by a command escalates, and Stop holds once', { skip: SKIP }, async (t) => {
   const made = await world(t);
   deniedBy(await patching(made, BREAK_PATCH));
