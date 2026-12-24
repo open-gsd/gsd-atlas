@@ -474,3 +474,33 @@ test('a missing newer line leaves only the missing versions unknown', async (t) 
   assert.deepEqual(factsFrom(skipped, '^22.0.0').needed, [22, 24]);
   assert.deepEqual((await judgedUse(t, skipped, '^22.0.0', 'glow')).missing, []);
 });
+
+test('a closed range names a replacement from its own lines alone, whatever newer lines are held', async (t) => {
+  const method = (name: string, stability: number, more: Readonly<Record<string, unknown>> = {}) => ({
+    type: 'method',
+    name,
+    textRaw: `\`widgets.${name}()\``,
+    stability,
+    meta: { added: ['v20.0.0'] },
+    ...more,
+  });
+  const methods = [method('soot', 0, { stabilityText: 'Deprecated: Use `widgets.glow()` instead.' }), method('glow', 2)];
+  const document = { modules: [{ type: 'module', name: 'widgets', textRaw: 'widgets', source: 'doc/api/widgets.md', methods }] };
+  const holding = async (versions: readonly string[]) => {
+    const catalog = await rangeCatalog(t, [], RELEASED);
+    for (const version of versions) {
+      const parsed = parseNodeApi(document, { version, sourceUrl: `https://docs.example.invalid/${version}/all.json`, readAt: '2026-12-23T00:00:00.000Z' });
+      assert.ok(!('error' in parsed), JSON.stringify(parsed));
+      catalog.replaceSdk(parsed.sdk, parsed.symbols);
+    }
+    return catalog;
+  };
+  const own = await holding(RANGE_LINES.slice(0, 1));
+  const all = await holding(RANGE_LINES);
+
+  const said = await judgedUse(t, own, '^20.0.0', 'soot');
+  assert.deepEqual(said.breaks, ['atlas/deprecated-api']);
+  assert.deepEqual((await judgedUse(t, all, '^20.0.0', 'soot')).breaks, said.breaks);
+  // An open range reaches the newer lines, so without them it is not known that the replacement is in all of it.
+  assert.deepEqual((await judgedUse(t, own, '>=20.0.0', 'soot')).breaks, []);
+});
