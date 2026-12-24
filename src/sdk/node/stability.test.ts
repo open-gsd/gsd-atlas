@@ -233,6 +233,31 @@ test('a marker in the lowest line counts when the newest does not document the p
   });
 });
 
+test('a lowest line without the page leaves the word to the lowest line that has it', () => {
+  // The lowest line's document is held and has neither a row of the API nor the module's page.
+  const without = { version: '22.9.0' };
+  const newest = { version: '26.1.0', row: fromPage('1.2'), page: { stability: '1.2' } };
+  const agreed = { stability: '1.2', from: 'page', version: '26.1.0' };
+  assert.deepEqual(across(without, { version: '24.9.0', row: fromPage('1') }, newest), agreed);
+  assert.deepEqual(across(without, { version: '24.9.0', page: { stability: '1' } }, newest), agreed);
+  // The two that have the page disagree, or the lower of them says no level.
+  assert.deepEqual(across(without, { version: '24.9.0', row: fromPage('2') }, newest), UNKNOWN);
+  assert.deepEqual(across(without, { version: '24.9.0', page: { stability: null } }, newest), UNKNOWN);
+  assert.deepEqual(across(without, { version: '24.9.0', row: { stability: null, stabilityFrom: null } }, newest), UNKNOWN);
+  // Only one line of the range has the page: it decides.
+  assert.deepEqual(across(without, newest), agreed);
+  assert.deepEqual(across(without, { version: '24.9.0', row: fromPage('1'), page: { stability: '1' } }, { version: '26.1.0' }), {
+    stability: '1',
+    from: 'page',
+    version: '24.9.0',
+  });
+  // No line has a row for the module, as for a global: a line without the API's row may still have the page.
+  assert.deepEqual(across(without, { version: '26.1.0', row: fromPage('1') }), UNKNOWN);
+  // Without the lowest line's document nothing is known, and a line below the range does not stand in for it.
+  assert.deepEqual(across({ version: '24.9.0', row: fromPage('1') }, newest), UNKNOWN);
+  assert.deepEqual(across({ version: '20.9.0', row: fromPage('1') }, newest), UNKNOWN);
+});
+
 test("the newest line that documents an API has the word on its own level", () => {
   assert.deepEqual(across({ version: '22.9.0', row: own('1') }, { version: '26.1.0', row: own('2') }, { version: '24.0.0', row: own('1.1') }), {
     stability: '2',

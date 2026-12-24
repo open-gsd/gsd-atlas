@@ -440,6 +440,32 @@ async function judgedUse(t: TestContext, catalog: Parameters<typeof factsFrom>[0
   };
 }
 
+test('an experimental module that the lowest line lacks is said to be both missing and experimental', async (t) => {
+  const released = [20, 22, 24];
+  const catalog = await rangeCatalog(t, [], released);
+  const bake = { type: 'method', name: 'bake', textRaw: '`kiln.bake()`', meta: { added: ['v22.0.0'] } };
+  const kiln = { type: 'module', name: 'kiln', textRaw: 'kiln', source: 'doc/api/kiln.md', stability: 1, meta: { added: ['v22.0.0'] }, methods: [bake] };
+  for (const line of released) {
+    const version = `${String(line)}.99.0`;
+    const document = { modules: [...lineDocument(line).modules, ...(line === 20 ? [] : [kiln])] };
+    const sourceUrl = `https://docs.example.invalid/${version}/all.json`;
+    const parsed = parseNodeApi(document, { version, sourceUrl, readAt: '2026-12-23T00:00:00.000Z' });
+    assert.ok(!('error' in parsed), JSON.stringify(parsed));
+    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  }
+  const analyser = createUseAnalyser({ engine, moduleDirs: [path.join(BUILTIN, 'typescript'), path.join(BUILTIN, 'javascript')] });
+  t.after(() => analyser.dispose());
+  const rulesOn = async (after: string) => {
+    const input = { lane: 'fast', enforcing: true, changes: [{ path: 'src/a.ts', before: null, after }], platform: 'node', engines: '>=20.0.0' } as const;
+    const { breaks } = await judge(input, { facts: factsFrom(catalog, input.engines), analyser });
+    return breaks.map(({ rule }) => rule.id).sort();
+  };
+
+  assert.deepEqual(await rulesOn("import { bake } from 'node:kiln';\nbake();\n"), ['atlas/api-availability', 'atlas/experimental-api']);
+  const tested = "if (Number(process.versions.node.split('.')[0]) >= 22) {\n  const { bake } = await import('node:kiln');\n  bake();\n}\n";
+  assert.deepEqual(await rulesOn(tested), ['atlas/experimental-api']);
+});
+
 test('what else the catalog holds changes nothing of what is said on a range', async (t) => {
   const all = await rangeCatalog(t, RANGE_LINES, RELEASED);
   const without = await rangeCatalog(t, RANGE_LINES.slice(1), RELEASED);
