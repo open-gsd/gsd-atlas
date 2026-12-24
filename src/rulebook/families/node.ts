@@ -27,7 +27,7 @@ const levelOf = ({ stability }: ApiFacts): number | null => (stability === null 
 /** The module of a Node key. A global has no module, so it stands for itself. */
 const moduleOf = (key: string): string => (key.startsWith('node:') ? key.replace(/#.*$/s, '') : key);
 
-/** Whether the facts hold every line the range reaches. Without one of them, nothing can be said to be missing. */
+/** Whether the facts hold every line the range needs. Without one of them, nothing can be said to be missing. */
 const linesReady = ({ needed, ready }: FactsPort): boolean => needed.length > 0 && needed.every((line) => ready.includes(line));
 
 /** The globals that Node alone has. Every other global may be a browser's too. */

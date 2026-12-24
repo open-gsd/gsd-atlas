@@ -32,6 +32,7 @@ import {
   emptyRuleSet,
   isCodeFile,
   judge,
+  linesFrom,
   linesIn,
   protectedFindings,
   withTypeFacts,
@@ -188,23 +189,23 @@ function holdersOf(key: string): readonly string[] {
 }
 
 /**
- * The versions that added and removed an API, over every line that documents it. A line's document that names only older
- * lines had the API from its start. One that names no version says nothing of its line, and then nothing is known. A line
- * whose document does not head the API, and that no document names, had it from its start too when a newer line's
- * document names only lines before it.
+ * The versions that added and removed an API, over every document given. `reached` are the lines the range reaches. The
+ * document of one of them that names only older lines had the API from its start. One that names no version says nothing
+ * of its line, and then nothing is known. A line of the range whose document does not head the API, and that no document
+ * names, had it from its start too when a newer line's document names only lines before it.
  */
-function versionsOf(documented: readonly Documented[], needed: readonly number[]): Pick<ApiFacts, 'added' | 'removed'> {
+function versionsOf(documented: readonly Documented[], reached: readonly number[]): Pick<ApiFacts, 'added' | 'removed'> {
   const added = new Set(documented.flatMap(({ symbol }) => symbol.added));
   const removed = new Set(documented.flatMap(({ symbol }) => symbol.removed));
   const listed = new Set([...added].map(majorOf));
   for (const { sdk, symbol } of documented) {
     const line = majorOf(sdk.version);
-    if (!needed.includes(line) || listed.has(line) || added.size === 0) continue;
+    if (!reached.includes(line) || listed.has(line) || added.size === 0) continue;
     if (symbol.added.length === 0) return { added: [], removed: [] };
     if (symbol.added.every((version) => majorOf(version) < line)) added.add(`${String(line)}.0.0`);
   }
   const headed = new Set(documented.map(({ sdk }) => majorOf(sdk.version)));
-  for (const line of needed) {
+  for (const line of reached) {
     if (listed.has(line) || headed.has(line)) continue;
     const wasThere = documented.some(
       ({ sdk, symbol }) => majorOf(sdk.version) > line && symbol.added.length > 0 && symbol.added.every((version) => majorOf(version) < line),
@@ -214,24 +215,45 @@ function versionsOf(documented: readonly Documented[], needed: readonly number[]
   return { added: [...added], removed: [...removed] };
 }
 
+/** The majors of `wanted` that a stored list of releases names. Without a list, or with one that names none, all. */
+function releasedOf(catalog: NodeCatalog, wanted: readonly number[]): readonly number[] {
+  const named = wanted.filter((major) => catalog.symbolAcross('node-releases', String(major)).some(({ symbol }) => symbol !== undefined));
+  return named.length === 0 ? wanted : named;
+}
+
 /**
- * The facts the judge asks for, for a project whose range is `engines` (ADR 33, Proposed): every Node line the catalog
- * holds, read one name at a time and kept.
+ * The facts the judge asks for, for a project whose range is `engines` (ADR 33, Proposed), read one name at a time and
+ * kept. With a range, no line below the lowest one it reaches has a say, and only the lines it reaches give a level, so
+ * that what else the catalog holds changes nothing. The newer lines say where an API is missing. Without a range every
+ * held line counts.
  */
 export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPort {
-  const lines = [...catalog.sdks('node')].sort(newestFirst);
-  const ready = lines.map((sdk) => majorOf(sdk.version));
+  const held = [...catalog.sdks('node')].sort(newestFirst);
   const released = catalog.sdks('node-releases')[0]?.version;
-  const needed = linesIn(engines, Math.max(0, ...ready, ...(released === undefined ? [] : [majorOf(released)])));
+  const newestMajor = Math.max(0, ...held.map(({ version }) => majorOf(version)), ...(released === undefined ? [] : [majorOf(released)]));
+  const reached = linesIn(engines, newestMajor);
+  const needed = releasedOf(catalog, linesFrom(engines, newestMajor));
+  const lowest = reached[0];
+  const counts = ({ version }: SdkRecord): boolean => engines === null || (lowest !== undefined && majorOf(version) >= lowest);
+  const own = ({ version }: SdkRecord): boolean => engines === null || reached.includes(majorOf(version));
+  // Without a line of the range no level is known, so nothing is ready to judge with.
+  const ready = held.some(own) ? held.filter(counts).map(({ version }) => majorOf(version)) : [];
   // The line a level of a page must be agreed by: the lowest of the range, or the newest one without a range.
-  const lowestMajor = needed[0] ?? ready[0] ?? 0;
+  const lowestMajor = lowest ?? ready[0] ?? 0;
   const modules = new Set(catalog.modules('node'));
   const apis = new Map<string, ApiFacts | null>();
   const globals = new Map<string, boolean>();
+  const imported = new Map<string, boolean>();
 
-  const across = (key: string) => [...catalog.symbolAcross('node', key)].sort((a, b) => newestFirst(a.sdk, b.sdk));
+  const across = (key: string) =>
+    catalog
+      .symbolAcross('node', key)
+      .filter(({ sdk }) => counts(sdk))
+      .sort((a, b) => newestFirst(a.sdk, b.sdk));
   const documentedIn = (entries: ReturnType<typeof across>): Documented[] =>
     entries.flatMap(({ sdk, symbol }) => (symbol === undefined ? [] : [{ sdk, symbol }]));
+  const headed = (key: string): boolean => documentedIn(across(key)).length > 0;
+  const isModule = (name: string): boolean => modules.has(name) && (engines === null || kept(imported, name, () => headed(`node:${name}`)));
 
   function read(key: string): ApiFacts | null {
     const entries = across(key);
@@ -241,17 +263,23 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
     const module = key.replace(/#.*$/s, '');
     const pages = module === key ? undefined : new Map(across(module).map(({ sdk, symbol }) => [sdk.id, symbol]));
     const level = stabilityAcross(
-      entries.map(({ sdk, symbol }) => ({ version: sdk.version, row: symbol, page: pages === undefined ? symbol : pages.get(sdk.id) })),
+      entries
+        .filter(({ sdk }) => own(sdk))
+        .map(({ sdk, symbol }) => ({ version: sdk.version, row: symbol, page: pages === undefined ? symbol : pages.get(sdk.id) })),
       { lowestMajor },
     );
-    const { sdk, symbol } = documented.find((each) => each.sdk.version === level.version) ?? newest;
+    // What is cited, and gives note and replacement: the document of the level, else the newest of the range's own lines.
+    // With none of those, the newest line that has the API is cited, and it gives neither.
+    const inRange = documented.filter((each) => own(each.sdk));
+    const said = inRange.find((each) => each.sdk.version === level.version) ?? inRange[0];
+    const { sdk, symbol } = said ?? newest;
 
-    let versions = versionsOf(documented, needed);
+    let versions = versionsOf(documented, reached);
     let lower_bound = false;
     for (const holder of versions.added.length === 0 && documented.every((each) => each.symbol.added.length === 0) ? holdersOf(key) : []) {
-      const held = versionsOf(documentedIn(across(holder)), needed);
-      if (held.added.length === 0) continue;
-      versions = held;
+      const around = versionsOf(documentedIn(across(holder)), reached);
+      if (around.added.length === 0) continue;
+      versions = around;
       lower_bound = true;
       break;
     }
@@ -259,8 +287,8 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
       ...versions,
       stability: level.stability,
       stability_from: level.from,
-      note: symbol.note,
-      replacement: symbol.replacement,
+      note: said === undefined ? null : symbol.note,
+      replacement: said === undefined ? null : symbol.replacement,
       version: sdk.version,
       source: symbol.sourceUrl,
       read_at: sdk.readAt,
@@ -274,8 +302,8 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
     api: (key) => kept(apis, key, () => read(key)),
     // Without `node:`, a name is Node's only if this Node resolves it to itself: `sqlite` alone is an npm package.
     isNodeModule: (specifier) =>
-      specifier.startsWith('node:') ? modules.has(specifier.slice('node:'.length)) : isBuiltin(specifier) && modules.has(specifier),
-    isGlobal: (name) => kept(globals, name, () => documentedIn(across(`global#${name}`)).length > 0),
+      specifier.startsWith('node:') ? isModule(specifier.slice('node:'.length)) : isBuiltin(specifier) && isModule(specifier),
+    isGlobal: (name) => kept(globals, name, () => headed(`global#${name}`)),
     builtinSince,
   };
 }

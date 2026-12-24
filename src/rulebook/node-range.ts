@@ -161,3 +161,13 @@ export function linesIn(engines: string | null, newestMajor: number): readonly n
   }
   return lines;
 }
+
+/**
+ * Every major from the lowest one `engines` reaches up to the newest known one; none when `linesIn` gives none. The lines
+ * above a range are needed too: that an API came after the range is said by them alone.
+ */
+export function linesFrom(engines: string | null, newestMajor: number): readonly number[] {
+  const lowest = linesIn(engines, newestMajor)[0];
+  if (lowest === undefined) return [];
+  return Array.from({ length: Math.min(newestMajor, MAX_MAJOR) - lowest + 1 }, (_, index) => lowest + index);
+}
