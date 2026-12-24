@@ -33,6 +33,7 @@ import {
 import type { ApiFacts, ApiUse, FactsPort, FileChange, Finding, JudgeInput, ProfileReading, RuleSet, UncheckedReason, UseAnalyser } from '../rulebook/index.ts';
 import { stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
+import type { LeftFile } from './diff-check.ts';
 import { fromRoot } from './guide.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
@@ -42,8 +43,11 @@ import type { HostOptions } from './types.ts';
 /** The answer of the Guide's judge port. */
 type Judged = NonNullable<Awaited<ReturnType<NonNullable<GuideDeps['judge']>>>>;
 
-/** `failed`: the grammar engine threw during the judgement, so letting the action through says nothing about it. */
-export type HostJudged = Judged & { readonly failed?: true };
+/**
+ * `failed`: the grammar engine threw during the judgement, so letting the action through says nothing about it. `left`:
+ * the files as the event would leave them, for a judgement of an event.
+ */
+export type HostJudged = Judged & { readonly failed?: true; readonly left?: readonly LeftFile[] };
 
 /** How long a call waits for another's judgement of the same event, and the longest a running one is shared. */
 export const SHARED_JUDGEMENT_MS = 1000;
@@ -514,7 +518,8 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const { changes, tooLarge } = await changesOf(repo, event);
     if (closed || (changes.length === 0 && tooLarge.length === 0)) return undefined;
     const judged = await judgeChanges(repo, changes, profile, 'fast', tooLarge);
-    return { ...judged, breaks: judged.breaks.map((broken) => ({ ...broken, moment: 'before' as const })) };
+    const breaks = judged.breaks.map((broken) => ({ ...broken, moment: 'before' as const }));
+    return { ...judged, breaks, left: changes.map(({ path: file, after }) => ({ path: file, text: after })) };
   }
 
   return {

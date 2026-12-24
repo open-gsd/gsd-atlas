@@ -457,8 +457,8 @@ const WIDGETS = {
   ],
 };
 const PLAIN = "export const farewell = 'bye';\n";
-const IMPORT = "import { frobnicate } from 'node:widgets';\n";
-const used = (times: number): string => IMPORT + 'frobnicate();\n'.repeat(times);
+/** Each call is a use of its own: a named import would be the one use, however often it is called. */
+const used = (times: number): string => "import * as widgets from 'node:widgets';\n" + 'widgets.frobnicate();\n'.repeat(times);
 
 const SOURCES: Readonly<Record<string, string>> = {
   'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=24.0.0' } })}\n`,
