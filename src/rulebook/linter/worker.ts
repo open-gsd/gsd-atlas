@@ -65,6 +65,20 @@ function inside(directory: string, target: string): boolean {
 
 const notFound = (error: unknown): boolean => (error as { code?: unknown } | null)?.code === 'MODULE_NOT_FOUND';
 
+/**
+ * The manifest and the entry of the package `name` as the repository installed it: below a `node_modules` folder inside
+ * the repository, by real path, so that a package manager's links within it count. Resolution also gives the repository
+ * itself, when it has that name, and a folder above it: both are undefined, and nothing of them is loaded. Throws as
+ * resolution does.
+ */
+function installed(repo: string, fromRepo: NodeJS.Require, name: string): { readonly manifest: string; readonly entry: string } | undefined {
+  const manifest = realpathSync(fromRepo.resolve(`${name}/package.json`));
+  const folder = path.dirname(manifest);
+  if (!inside(repo, folder) || !path.relative(repo, folder).split(path.sep).includes('node_modules')) return undefined;
+  const entry = realpathSync(fromRepo.resolve(name));
+  return inside(folder, entry) ? { manifest, entry } : undefined;
+}
+
 /** A calculated rule entry is `[severity, ...options]`; absent and severity 0 both mean the rule does not run. */
 function isOn(entry: unknown): boolean {
   const severity: unknown = Array.isArray(entry) ? entry[0] : entry;
@@ -108,19 +122,20 @@ async function answer(request: LinterRequest): Promise<LinterReply> {
   const fromRepo = createRequire(path.join(repo, 'package.json'));
 
   // The version is read from the package's manifest, so an ESLint without flat configuration is never loaded.
-  let manifest: string;
+  let eslint: ReturnType<typeof installed>;
   try {
-    manifest = fromRepo.resolve('eslint/package.json');
+    eslint = installed(repo, fromRepo, 'eslint');
   } catch (error) {
     return notFound(error) ? NOT_INSTALLED : CONFIG_ERROR;
   }
-  const { version } = JSON.parse(readFileSync(manifest, 'utf8')) as { version?: unknown };
+  if (eslint === undefined) return NOT_INSTALLED;
+  const { version } = JSON.parse(readFileSync(eslint.manifest, 'utf8')) as { version?: unknown };
   if (!(Number.parseInt(String(version), 10) >= 9)) return CONFIG_ERROR;
 
   const files = request.files.map((file) => ({ ...file, absolute: path.resolve(repo, file.path) }));
   if (files.some((file) => path.isAbsolute(file.path) || !inside(repo, file.absolute))) return CONFIG_ERROR;
 
-  const { ESLint } = fromRepo('eslint') as { ESLint: LinterClass };
+  const { ESLint } = fromRepo(eslint.entry) as { ESLint: LinterClass };
   const inspector = new ESLint({ cwd: repo });
   if (typeof inspector.findConfigFile !== 'function') return CONFIG_ERROR;
 
@@ -133,7 +148,8 @@ async function answer(request: LinterRequest): Promise<LinterReply> {
 
   let typescript: TypeScriptEslint | undefined;
   try {
-    typescript = fromRepo('typescript-eslint') as TypeScriptEslint;
+    const found = installed(repo, fromRepo, 'typescript-eslint');
+    if (found !== undefined) typescript = fromRepo(found.entry) as TypeScriptEslint;
   } catch (error) {
     if (!notFound(error)) return CONFIG_ERROR;
   }

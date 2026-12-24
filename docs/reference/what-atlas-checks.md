@@ -123,7 +123,7 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | `file_too_large` | The file is over 2 MiB, or the change holds more than 5000 files. | A smaller file or change |
 | `full_lane_only` | A required linter rule was met by an edit hook or after a command. | `ask check`, the commit hook or CI |
 | `linter_disabled` | `providers.disabled` turns the linter off. | The setting removed |
-| `linter_not_installed` | The repository has no ESLint installed, or lacks `typescript-eslint` where a rule needs it. | Both installed in the repository |
+| `linter_not_installed` | The repository has no ESLint installed, or lacks `typescript-eslint` where a rule needs it. Only a package below a `node_modules` folder inside the repository counts, by its real path: not one in a folder above it, one linked from outside it, or the repository itself. | Both installed in the repository |
 | `linter_config_error` | The repository has no ESLint configuration for a checked file, it does not load, it names an unknown rule, or the installed ESLint is older than 9. A configuration above the repository is not used. A file that the configuration ignores counts too. | An ESLint configuration in the repository that loads and covers the file |
 | `linter_config_not_committed` | Asked through `ask`, and an ESLint configuration file differs from the last commit. | The configuration committed, or the rule left to the commit hook and CI |
 | `linter_timeout` | The linter ran longer than 120 seconds. | A smaller change |
@@ -142,6 +142,8 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | Rules run | The rules that rule files name, and no other. A rule that the configuration does not turn on is turned on, with the options of the rule file. |
 | Comments that turn a rule off | Ignored |
 | An unknown rule id | Leaves every required linter rule of that run unchecked |
+
+Atlas loads as ESLint, and as `typescript-eslint`, only a package below a `node_modules` folder inside the repository, by its real path. A hoisted package of a workspace and the links of a package manager such as pnpm count. A package in a folder above the repository, one linked from outside it, and the repository itself do not: the rule is then reported as `linter_not_installed`.
 
 The linter loads the repository's ESLint configuration, which is code, and runs it: in `gsd-atlas check`, at commit, in CI and also when an agent asks for a check. An edit hook never runs the linter.
 
