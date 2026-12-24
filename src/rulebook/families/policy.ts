@@ -107,6 +107,16 @@ function moduleLacked(sdk: Sdk, key: string, facts: FactsPort, target: string): 
 }
 
 /**
+ * The way that keeps a missing API behind a test. Where some version of the target lacks its module, the module is loaded
+ * behind a version test, however the use was written. Else a static import fails before any test runs, so it takes another
+ * kind of import.
+ */
+function keeping({ keep }: Sdk, { key, static_import }: ApiUse, moduleLacked: boolean): Found['approved_way'] {
+  if (moduleLacked) return { text: keep.load };
+  return static_import ? keep.importWhole(key) : { text: keep.test };
+}
+
+/**
  * The approved way that leads away from an API that was removed: what its document names instead, when an agent may be sent
  * there (D-55), or that it is gone. Null: the way keeps the API, so following it loads the API's module.
  */
@@ -159,7 +169,7 @@ function missing(sdk: Sdk, use: ApiUse, facts: FactsPort, context: Context): Fou
   return {
     found: guard?.kind === 'unread' || comparedEnough(sdk, api, use.versions, target) ? 'advice' : 'break',
     key: use.key,
-    approved_way: elsewhere === null ? sdk.keepWay(use, moduleLacked(sdk, use.key, facts, reached)) : { text: elsewhere },
+    approved_way: elsewhere === null ? keeping(sdk, use, moduleLacked(sdk, use.key, facts, reached)) : { text: elsewhere },
     facts: [cited(statement, api)],
     ...sharedMark(sdk.shared(use.key)),
   };
