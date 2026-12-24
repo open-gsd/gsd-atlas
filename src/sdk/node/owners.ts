@@ -90,6 +90,8 @@ export function ownerOf(receiver: string, page: string): Owner {
     if ('global' in about) return { global: true };
     return 'specifier' in about ? { specifier: about.specifier } : { instance: true };
   }
+  // The loader's members are members of the global `require`.
+  if (receiver === 'require' && page === 'modules') return { global: true };
   const anywhere = ANY_PAGE.get(receiver);
   if (anywhere !== undefined) return { specifier: anywhere };
   const exported = EXPORTED_OBJECTS.get(page)?.get(receiver);
