@@ -617,3 +617,42 @@ test('a long test that reaches many places is held once', async () => {
   const { user, system } = process.cpuUsage(started);
   assert.ok((user + system) / 1000 < 8_000, `${String((user + system) / 1000)} ms`);
 });
+
+test('an answer that is kept by assignment reaches the tests of it', async () => {
+  await check([
+    ['let has;\nhas = !!widgets.spin;\nif (has) widgets.spin();', [P, U]],
+    ['let has = false;\ntry { has = !!widgets.spin; } catch {}\nif (has) widgets.spin();', [P, U]],
+    ["let has;\nhas = typeof widgets.spin === 'function';\nif (has) widgets.spin();", [P, U]],
+    ["let has;\nhas = 'spin' in widgets;\nif (has) widgets.spin();", [U]],
+    ['class A { constructor() { this.has = !!widgets.spin; } run() { if (this.has) return widgets.spin(); } }', [P, U]],
+    // Another member's answer says nothing of this one, and a use outside the test of the answer is not reached by it.
+    ['let has;\nhas = !!widgets.turn;\nif (has) widgets.spin();', [null]],
+    ['let has;\nhas = !!widgets.spin;\nwidgets.spin();', [P, null]],
+  ]);
+});
+
+test('a question about the API that stops the file or a test reaches the uses elsewhere', async () => {
+  const stop = 'if (!widgets.spin) throw new Error();';
+  await check([
+    ["describe('g', () => { before(function () { if (!widgets.spin) this.skip(); }); it('x', () => { widgets.spin(); }); });", [P, U]],
+    ["beforeEach((t) => { if (!widgets.spin) t.skip(); });\ntest('x', () => { widgets.spin(); });", [P, U]],
+    [`class A { constructor() { ${stop} }\n run() { widgets.spin(); } }`, [P, U]],
+    ['class A { constructor() { if (!widgets.spin) process.exit(1); }\n run() { widgets.spin(); } }', [P, U]],
+    [`const env = { check() { ${stop} } };\nenv.check();\nwidgets.spin();`, [P, U]],
+    [`class A { static check() { ${stop} } }\nA.check();\nwidgets.spin();`, [P, U]],
+    [`function need() { ${stop} return 1; }\nconst v = need();\nwidgets.spin();`, [P, U]],
+    [`async function ensure() { ${stop} }\nensure().then(() => widgets.spin());`, [P, U]],
+    [`async function ensure() { ${stop} }\nawait ensure();\nwidgets.spin();`, [P, U]],
+    ['function need() { assert(widgets.spin); }\nenv.run(need);\nwidgets.spin();', [P, U]],
+    // The use stands before the question in the same block.
+    [`widgets.spin();\nfunction need() { ${stop} }`, [null, P]],
+    [`function f() { widgets.spin(); ${stop} }`, [null, P]],
+    // Another member, a file check and the module in general are not this API.
+    ['class A { constructor() { if (!widgets.turn) throw 1; }\n run() { widgets.spin(); } }', [null]],
+    ["function need() { if (!widgets.has('d')) throw 1; }\nrun(need);\nwidgets.spin();", [null]],
+    // A branch that runs where the member is there stops nothing that lacks it.
+    ['function need() { if (widgets.spin) throw 1; }\nrun(need);\nwidgets.spin();', [P, null]],
+    // A function that only returns stops nothing.
+    ['function need() { if (!widgets.spin) return; }\nrun(need);\nwidgets.spin();', [P, null]],
+  ]);
+});

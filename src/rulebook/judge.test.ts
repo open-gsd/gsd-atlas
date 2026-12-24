@@ -1216,9 +1216,22 @@ const ASKED: Readonly<Record<'nothing' | 'advice' | 'break', readonly string[]>>
     'export function f() { if (!widgets.spin) return; function g() { widgets.spin(); } g(); }',
     'function main() { widgets.spin(); }\nif (!widgets.spin) process.exit(1);\nmain();',
     'const main = () => widgets.spin();\nif (!widgets.spin) process.exit(1);\nmain();',
+    // An answer kept by assignment, and a question that stops a hook, a constructor, a method or a helper.
+    'let has;\nhas = !!widgets.spin;\nif (has) widgets.spin();',
+    'class A { constructor() { this.has = !!widgets.spin; } run() { if (this.has) widgets.spin(); } }',
+    "before(function () { if (!widgets.spin) this.skip(); });\nit('x', () => { widgets.spin(); });",
+    'class A { constructor() { if (!widgets.spin) throw new Error(); } run() { widgets.spin(); } }',
+    'const env = { check() { if (!widgets.spin) throw 1; } };\nenv.check();\nwidgets.spin();',
+    'async function ensure() { if (!widgets.spin) throw 1; }\nensure().then(() => widgets.spin());',
   ],
   break: [
     'widgets.spin();\nif (!widgets.spin) process.exit(1);',
+    "if (!widgets.exists('d')) widgets.make('d');\nwidgets.spin();",
+    "if (process.versions.node >= '22') enable();\nwidgets.spin();",
+    'function list() { if (!widgets.spin) { fallback(); return; } }\nlist();\nwidgets.spin();',
+    'const find = widgets.spin;\nfind();\nexport const other = (find) => find === undefined;',
+    "const io = options.widgets || widgets;\nio.walk('.', () => widgets.spin());",
+    'class A { constructor() { if (!widgets.turn) throw 1; } run() { widgets.spin(); } }',
     "it('x', { skip: !widgets.spin }, () => {});\nwidgets.spin();",
     'if (!widgets.turn) process.exit(1);\nwidgets.spin();',
     "import * as gears from 'node:gears';\nif (!gears.spin) process.exit(1);\nwidgets.spin();",
@@ -1391,6 +1404,8 @@ test('a whole import passes where only stable members are used', async () => {
       'const { Wheel: Round, Cog = null } = g;',
       'let Wheel;\n({ Wheel } = g);',
       'export class Fast extends g.Wheel {}',
+      // A test with `in` of a literal name reads nothing.
+      "new g.Wheel(); if ('turn' in g) run();",
     ]) {
       assert.deepEqual(await found(`${load}\n${code}`, file), NOTHING, `${load} ${code}`);
     }
@@ -1412,7 +1427,9 @@ test('a whole import passes where only stable members are used', async () => {
       'const { Wheel, [name]: other } = g;',
       'const [first] = g; new g.Wheel();',
       'const h = g; new g.Wheel();',
-      "new g.Wheel(); if ('turn' in g) run();",
+      "if ('turn' in g) run();",
+      "new g.Wheel(); if ('turn' in g) g.turn();",
+      'new g.Wheel(); if (name in g) run();',
       'for (const k in g) run(k); new g.Wheel();',
     ]) {
       assert.deepEqual(await found(`${load}\n${code}`, file), block, `${load} ${code}`);

@@ -877,7 +877,11 @@ function withMembers(found: readonly Found[], matches: readonly Match[], syntax:
   const qualified = new Map<string, string>();
   /** The names that an export declares, which hands them on. */
   const exported = new Set<string>();
+  /** The names that `'member' in ns` asks, which reads nothing of them. */
+  const asked = new Set<string>();
   for (const match of matches) {
+    const tested = match.get('asked.in');
+    if (tested !== undefined) asked.add(at(tested));
     const handed = match.get('exported.name');
     if (handed !== undefined) exported.add(at(handed));
     const declaration = match.get('import.default') ?? match.get('import.namespace') ?? match.get('equals.local');
@@ -889,7 +893,7 @@ function withMembers(found: readonly Found[], matches: readonly Match[], syntax:
   }
 
   for (const [node, { text, span }] of syntax.names) {
-    if (!names.has(text) || (declared.has(node) && !exported.has(node))) continue;
+    if (!names.has(text) || asked.has(node) || (declared.has(node) && !exported.has(node))) continue;
     const target = bindings.resolve(text, span);
     const sight = target ? sights.get(target) : undefined;
     if (sight === undefined) continue;

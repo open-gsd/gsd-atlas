@@ -215,6 +215,10 @@ function syntaxOfTests(matches: readonly Match[]) {
   /** The functions that a declarator names. */
   const laters: Interval[] = [];
   const writes: string[] = [];
+  /** What is given a value by assignment, and that value. */
+  const kept: { readonly name: string; readonly value: string }[] = [];
+  /** Every function and method. */
+  const bodies: Interval[] = [];
 
   const ending = (span: Span): void => {
     const { start, end } = intervalOf(span);
@@ -256,6 +260,8 @@ function syntaxOfTests(matches: readonly Match[]) {
       else if (name === 'skip.value' || name === 'skip.short') skips.push(node);
       else if (name === 'later.node') laters.push(intervalOf(capture.span));
       else if (name === 'written.node') writes.push(node);
+      else if (name === 'kept.name') kept.push({ name: node, value: of('kept.value') });
+      else if (name === 'body.node') bodies.push(intervalOf(capture.span));
       else if (name === 'loop.test') loops.set(of('loop.node'), node);
       else if (name === 'try.body') tries.set(of('try.node'), node);
       else if (name === 'catch.node') catches.push(intervalOf(capture.span));
@@ -300,7 +306,7 @@ function syntaxOfTests(matches: readonly Match[]) {
   return {
     nots, typeofs, binaries, texts, operatorTokens, followers, ifs, ternaries, loops, tries, catches, elses, exits, leaving,
     blocks, holders, barriers, optionals, endings, tokens, reached, identifiers, passed, declarators, declared, leafNames,
-    invokes, arguments_, stops, chains, fills, lasts, throws, skips, laters, writes, bags,
+    invokes, arguments_, stops, chains, fills, lasts, throws, skips, laters, writes, bags, kept, bodies,
   }; // prettier-ignore
 }
 
@@ -382,6 +388,8 @@ const CONDITIONAL_RUN = /(\.(skipIf|runIf)|(^|\.)(it|test|describe)(If|Unless))$
 const CONDITIONAL_CHAIN = /\.(skipIf|runIf)\s*\(/;
 /** A name that is called as a test runner is: by itself, or through `each`, `only` and the like. */
 const RUNNER_CALL = /^([\w$]+)(?:\s*\.\s*(?:each|only|skip|concurrent|sequential|serial|todo|failing)\b.*)?$/s;
+/** A hook of a test runner, which runs for every test of its suite or file. */
+const HOOK = /(^|\.)(before|beforeAll|beforeEach)$/;
 /** A call of a test runner, whose options may skip it. */
 const TEST_CALL = /\b(it|test|describe|suite)\b/;
 const IN_TEST = /^(['"])([^'"\\]*)\1\s+in\b/;
@@ -440,6 +448,21 @@ function mentionsOf(tests: Tests, expressions: Expressions) {
   const { tokens } = tests;
   /** What a declared name was declared from. */
   const derived = new Map<string, Set<string>>();
+  /** What an answer that a property keeps is about, as `this.has = !!ns.spin` keeps one. */
+  const properties = new Map<string, Set<string>>();
+  function hold(into: Map<string, Set<string>>, name: string, topics: ReadonlySet<string>): void {
+    let held = into.get(name);
+    if (held === undefined) into.set(name, (held = new Set()));
+    // Added to what the name already holds, and not copied with it: a name may be declared many times.
+    expressions.spend(topics.size * ENTRY_WORK);
+    for (const topic of topics) held.add(topic);
+  }
+  /** Say that what the node at `target` names, a name or a property, keeps an answer about `topics`. */
+  function keep(target: string, topics: ReadonlySet<string>): void {
+    const { end } = intervalOfNode(target);
+    const last = tokens[firstFrom(tokens.length, (at) => (tokens[at] as Token).at, end) - 1];
+    if (last !== undefined && last.at >= intervalOfNode(target).start) hold(last.name ? derived : properties, last.text, topics);
+  }
   /** The topics of each text, split once: one name is read by every test around it. */
   const split = new Map<string, readonly string[]>();
   function topicsOfText(text: string): readonly string[] {
@@ -467,7 +490,13 @@ function mentionsOf(tests: Tests, expressions: Expressions) {
       if ((next === 'version' || (next === 'versions' && !OTHER_VERSIONS.has(tokens[index + 2]?.text ?? ''))) && isProcess(target, token.text)) {
         topics.add(VERSION);
       }
-      if (!token.name) continue;
+      if (!token.name) {
+        const answers = properties.get(token.text);
+        if (answers === undefined) continue;
+        expressions.spend(answers.size * ENTRY_WORK);
+        for (const topic of answers) topics.add(topic);
+        continue;
+      }
       if (target !== undefined && target !== null) {
         // `ns.other()` is about `other`. The module is mentioned where it stands for itself: passed on, or `ns[name]`.
         if (target.members.length === 0 && !tests.reached.has(nodeOf(token.span))) topics.add(`module:${expressions.keyOf(target.specifier, [])}`);
@@ -510,15 +539,9 @@ function mentionsOf(tests: Tests, expressions: Expressions) {
     const topics = mentions(from);
     // A version that an object or a string only holds, as in `{ ua: process.version }`, is no version test.
     if (holding) topics.delete(VERSION);
-    for (const name of names) {
-      let held = derived.get(name);
-      if (held === undefined) derived.set(name, (held = new Set()));
-      // Added to what the name already holds, and not copied with it: a name may be declared many times.
-      expressions.spend(topics.size * ENTRY_WORK);
-      for (const topic of topics) held.add(topic);
-    }
+    for (const name of names) hold(derived, name, topics);
   }
-  return mentions;
+  return { mentions, keep };
 }
 
 export function conditionsOf(matches: readonly Match[], expressions: Expressions): Conditions {
@@ -536,7 +559,7 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
   const later = placesBy(expressions.spend);
   /** The bodies of the `try` statements that catch. */
   const tried: Interval[] = [];
-  const mentions = mentionsOf(tests, expressions);
+  const { mentions, keep } = mentionsOf(tests, expressions);
 
   const operators = new Map<string, Operator>();
   const comparisons = new Map<string, Operator>();
@@ -822,6 +845,42 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     }
   }
 
+  /** The member or global that a leaf asks for, where the way on which it has its value is the one where it is missing. */
+  function lackedKey({ node, holds }: Leaf): string | undefined {
+    const fact = factOf(node);
+    if (fact !== undefined) return !('range' in fact) && fact.when !== holds ? fact.key : undefined;
+    const left = tests.binaries.get(node);
+    const text = tests.texts.get(node) ?? '';
+    const compared = NOTHING_TEST.exec(text)?.[1];
+    const reversed = REVERSED_NOTHING_TEST.exec(text)?.[2];
+    const other = compared !== undefined ? left : reversed !== undefined ? comparisons.get(node)?.right : undefined;
+    // `ns.spin === undefined` is true where it is missing, `ns.spin !== undefined` false.
+    return other === undefined || (compared ?? (reversed as string)).startsWith('=') !== holds ? undefined : apiOf(unwrap(other))?.key;
+  }
+  /** What a test asks for that is missing on the way where it has the value `holds`. */
+  const lackedBy = (test: string, holds: boolean): string[] =>
+    leavesOf(test, holds).flatMap((leaf) => {
+      const key = lackedKey(leaf);
+      return key === undefined || !key.includes('#') ? [] : [key];
+    });
+
+  // An answer that is kept by assignment, and not by a declaration, says what it is about to the tests of it.
+  const asked = [...probes].map(([node, key]) => ({ at: intervalOfNode(node).start, key })).sort((a, b) => a.at - b.at);
+  for (const { name, value } of tests.kept) {
+    const topics = new Set<string>();
+    for (const leaf of leavesOf(value, true)) {
+      const fact = factOf(leaf.node);
+      if (fact !== undefined && 'key' in fact && fact.key.includes('#')) topics.add(parentTopic(fact.key));
+    }
+    const { start, end } = intervalOfNode(value);
+    let index = firstFrom(asked.length, (at) => (asked[at] as { at: number }).at, start);
+    for (let seen = 0; seen < MAX_MENTIONS && (asked[index]?.at ?? end) < end; seen += 1, index += 1) {
+      topics.add(parentTopic((asked[index] as { key: string }).key));
+    }
+    if (tests.binaries.has(unwrap(value)) && mentionedIn(unwrap(value)).has(VERSION)) topics.add(VERSION);
+    if (topics.size > 0) keep(name, topics);
+  }
+
   // `a && b && c`: each side but the last guards everything to its right. A chain is read whole, once. The sides of a
   // `||` or `??` chain are read the same way, and guard nothing.
   const chained = new Set<string>();
@@ -965,10 +1024,52 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     }
   }
 
+  /**
+   * Where the file asks for a member or a global and, where it is missing, ends the program, throws or skips the tests of
+   * a suite. A use that this answer can reach is advice, wherever it stands: one after the question, and one in another
+   * function or method than a question that stands in one.
+   */
+  const stopped = new Map<string, { first: number; readonly bodies: Set<number> }>();
+  const bodyAt = innermost(tests.bodies);
+  const startsOf = (matching: (text: string) => boolean): number[] =>
+    [...tests.invokes].flatMap(([node, { text }]) => (matching(text) ? [intervalOfNode(node).start] : [])).sort((a, b) => a - b);
+  const skipped = startsOf((text) => /^(this|t|ctx|context)\.skip$/.test(text));
+  const hookAt = innermost([...tests.invokes].filter(([, { text }]) => HOOK.test(text)).map(([node]) => intervalOfNode(node)));
+  /** How often each name of a function is written, by its declaration: once is the declaration alone. */
+  const writings = new Map<unknown, number>();
+  const namesOfFunctions = new Set(tests.declared.map(({ name }) => name));
+  for (const { pattern, value } of tests.declarators) {
+    const name = tests.identifiers.get(pattern);
+    if (name !== undefined && laterStarts.has(intervalOfNode(value).start)) namesOfFunctions.add(name);
+  }
+  for (const [node, name] of tests.identifiers) {
+    if (!namesOfFunctions.has(name)) continue;
+    const declaration = declarationOf(name, spanOfNode(node));
+    writings.set(declaration, (writings.get(declaration) ?? 0) + 1);
+  }
+  /** Note the question that the statement at `at` asks, on the way where `test` has the value `holds` and stops. */
+  function stop(test: string, holds: boolean, at: number): void {
+    const body = bodyAt(at);
+    const name = body === undefined ? undefined : functionNames.get(body.start);
+    // A function with a name that nothing else writes is never run by this file.
+    if (name !== undefined && writings.get(name) === 1) return;
+    for (const key of lackedBy(test, holds)) {
+      let found = stopped.get(key);
+      if (found === undefined) stopped.set(key, (found = { first: at, bodies: new Set() }));
+      found.first = Math.min(found.first, at);
+      if (body !== undefined) found.bodies.add(body.start);
+    }
+  }
+  const stopsIn = (branch: string, at: number): boolean =>
+    holdsOne(ended, branch) || holdsOne(tests.throws, branch) || (hookAt(at) !== undefined && holdsOne(skipped, branch));
+
   for (const [node, { test, then, alternative }] of tests.ifs) {
     if (test === undefined || then === undefined) continue;
     guard(test, true, intervalOfNode(then));
     if (alternative !== undefined) guard(test, false, intervalOfNode(alternative));
+    const { start } = intervalOfNode(node);
+    if (stopsIn(then, start)) stop(test, true, start);
+    if (alternative !== undefined && stopsIn(alternative, start)) stop(test, false, start);
     const parent = parents.get(node);
     if (parent?.block !== true) continue;
     const at = intervalOfNode(node);
@@ -996,8 +1097,10 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     if (operator === undefined || (operator.op !== '||' && operator.op !== '&&')) continue;
     const call = tests.invokes.get(unwrap(operator.right));
     const place = placeOf(node);
-    if (call === undefined || place === undefined || LOGS.test(call.text) || !mayLack(operator.left, operator.op === '||')) continue;
+    if (call === undefined || place === undefined || LOGS.test(call.text)) continue;
     const exits = apiOf(unwrap(call.callee))?.key === 'node:process#exit';
+    if (exits) stop(operator.left, operator.op === '&&', place.at.start);
+    if (!mayLack(operator.left, operator.op === '||')) continue;
     exitTest(operator.left, operator.op === '||', place.at, place.block, { proven: false, leaves: exits, ends: true });
   }
   for (const { node, callee } of tests.stops) {
@@ -1006,6 +1109,7 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     const argument = call === undefined ? undefined : argumentOf(call);
     const asserted = argument !== undefined && (asserts(callee, text) || (EQUALS.test(text) && tests.typeofs.has(unwrap(argument))));
     const checked = call === undefined || !/^[\w$]+$/.test(text) ? undefined : checks.get(declarationOf(text, spanOfNode(callee)));
+    if (argument !== undefined && asserts(callee, text)) stop(argument, false, intervalOfNode(node).start);
     const place = asserted || checked !== undefined ? placeOf(node) : undefined;
     if (place === undefined) continue;
     if (asserted) guard(argument, true, place.rest, false);
@@ -1116,6 +1220,11 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     },
     unread(node, key, at) {
       if (fallbacks.get(node) === key || holds(declaring, at) || holds(tried, at)) return true;
+      const question = stopped.get(key);
+      if (question !== undefined) {
+        const body = bodyAt(at)?.start;
+        if (at >= question.first || (body !== undefined && question.bodies.size > (question.bodies.has(body) ? 1 : 0))) return true;
+      }
       const topics = topicsOfKey(key);
       if (topics.some((topic) => covers(unread.of(topic), at))) return true;
       // A proven test that does not reach into a declared function still says something of it.
