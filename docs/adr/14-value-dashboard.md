@@ -97,3 +97,17 @@ This record is built around the earlier value claim (cited exact facts at bounde
 This record is proposed for retirement. Its status stays Proposed while that proposal is reviewed. Local Metrics stays, counts those measures and feeds the Improver ([37](37-self-improvement-and-autonomy.md)); anything that leaves the machine is the opt-in usage counts of [15](15-user-controlled-diagnostics.md).
 
 Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-23: counts of verdicts and findings (Proposed)
+
+The amendment of 2026-12-21 proposes to retire this record and to keep Local Metrics for the counts of the PRD's success measures. Phase 5 built the first of those counts, whether rules are followed. No dashboard is built.
+
+1. **What is counted.** Verdicts by moment (before an edit, after a command, at Stop, at commit, in CI, on a check asked for) and by kind; findings by rule family and outcome; rules that could not be checked, by reason.
+2. **Outcomes of a finding:** followed the first time, followed after a redirect, reached a commit, allowed by a person, rule lowered by a person, and advice committed unchanged. What a person allowed or lowered is counted apart from advice that was not taken.
+3. **Closed lists only.** A count is made of members of lists in Atlas's code. It holds no source text, path, symbol, prompt or id of a rule a person wrote: such a rule counts as `authored`, or as `shared` when it is from the shared folder. The other families are API availability, experimental API, deprecated API, required-reason API, protected files and unreviewed approval.
+4. **Where.** One file for each repository under the state folder, `guide/metrics/<store id>.db`, so a repository without an index is counted too. `gsd-atlas status` shows the counts and `--since` applies to them. They stay on the machine. Decision 10 is unchanged, and so is the list of usage counts of [15](15-user-controlled-diagnostics.md).
+5. **Counting changes nothing else.** A replayed event is counted once, and so is the same staged content checked twice. With counting off, or with a file that cannot be written, no verdict changes and none waits.
+6. **Room without a producer.** Event kinds and storage exist for disagreements of a shadow back end and for lookups made while grilling. No feature produces them yet.
+7. **One-way upgrade.** An Atlas that meets a metrics file with a newer schema than it knows stops recording into it.
+
+Sources: [PRD](../PRD.md) section 12; the Open GSD team's phase 5 decisions D-17 and D-22 in `05-CONTEXT.md`; `src/metrics/`.

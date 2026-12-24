@@ -17,7 +17,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [x] **FOUND-03**: The resident host exposes an HTTP route for hooks, so a Claude Code `http` hook reaches the Guide without starting a Node process per call. [ADR 31 d12; Pitfall 24]
 - [x] **FOUND-04**: `gsd-atlas-mcp` over stdio forwards to the resident host (starting it when absent) and keeps working across a host restart between two tool calls. [ADR 16, 39 d2]
 - [ ] **FOUND-05**: The Command Runner offers a long-lived `start(spec)` beside `run(spec)` (stdio handles, stop, the same approval and environment filtering), and lint still enforces that no child process starts anywhere else. [ADR 4 and its amendment; SUMMARY cross-cutting 1]
-- [ ] **FOUND-06**: The Fact Store holds SDK catalog tables, rule families with their scope, and memory links as typed tables behind the fact-level interface, and its conformance suite passes on both `node:sqlite` and `better-sqlite3`. [ADR 6, 7, 8 amendments]
+- [x] **FOUND-06**: The Fact Store holds SDK catalog tables, rule families with their scope, and memory links as typed tables behind the fact-level interface, and its conformance suite passes on both `node:sqlite` and `better-sqlite3`. [ADR 6, 7, 8 amendments]
 - [x] **FOUND-07**: Each v0.2 phase that touches an alpha part records the PRD section 11 verdict for it (keep, extend, evaluate against codegraph, retire) with the evidence, so the alpha is evaluated as it is touched rather than rewritten. [PRD 11]
 
 ### Environment Profile (PROF)
@@ -284,7 +284,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | FOUND-03 | Phase 4 | Complete |
 | FOUND-04 | Phase 4 | Complete |
 | FOUND-05 | Phase 6 | Pending |
-| FOUND-06 | Phase 5 | Pending |
+| FOUND-06 | Phase 5 | Complete |
 | FOUND-07 | Phase 4 | Complete |
 | PROF-01 | Phase 4 | Complete |
 | PROF-02 | Phase 9 | Pending |

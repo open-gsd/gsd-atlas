@@ -33,3 +33,18 @@ Three modules need SDK facts: the Rulebook checks availability and deprecation a
 - More languages join through the same provider seam.
 
 Sources: PRD sections 4.1, 5 and 8; `docs/SDK-PROVIDERS.md`; the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-23: Node and TypeScript facts as built (Proposed)
+
+Phase 5 built the Node and TypeScript provider. This section says what the code does. The Apple providers and the runner snapshot are not built.
+
+1. **Symbol keys** are `<module>` or `<module>#<member path>`, where the module is `node:<name>`, `global`, `lib` or a package specifier. An instance member, an instance property or an event holds a second `#`. No import produces such a key, so a call on an instance is not checked against it.
+2. **SDK ids** are `<platform>:<version>[+<build>][~<variant>]`, and no part holds `:`, `+` or `~`. Node is `node:<release>`, the installed compiler's library `typescript:<version>~<variant>`, and an installed `@types` package `types/<name>:<version>`.
+3. **Which lines are read.** For Node, the newest release of each release line that the `engines` range of the confirmed profile reaches, from `all.json`. For TypeScript, the library files that `lib` or the target names, from the installed compiler, and the installed `@types` packages.
+4. **Stability** comes from the entry, else its class, else its page. A level taken from the page is used over several lines only when the lowest line of the range states one and the newest line does not differ from it in the major level. Otherwise it is unknown. Unknown is not a break (decision 5 of [32](32-rulebook-and-rule-lifecycle.md)).
+5. **Limits of the stability facts.** A level is that of the newest release of a line, not of every release in it. Members under a section whose level differs from the page's get no page level. A submodule whose members are headed with the parent module's name has no rows of its own. A page level that an older line took from one member still counts in a range of that line alone.
+6. **`.tsx` files are not parsed**, so no SDK fact is checked against them.
+7. **Refresh** (decision 6) is a conditional request with the `ETag`; `Last-Modified` is not used. A resident host rechecks once a day. A release that is held is not read again. A source that fails, or a document with far fewer entries than the one held before, leaves the earlier facts in place and is listed.
+8. **Storage** is the catalog database of [7](7-fact-store-interface.md), shared per machine by SDK id. Reading Node's data is the network read of [3](3-trust-boundaries.md).
+
+Sources: [PRD](../PRD.md) sections 4.1 and 5; `src/sdk/`, `src/host/facts.ts`.
