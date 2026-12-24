@@ -151,6 +151,36 @@ test('the writer replaces a file whole and leaves no temporary file', async () =
   });
 });
 
+test('the writer removes a file, and is content with one that is gone', async () => {
+  await inCopy(async (root) => {
+    const writer = rulebook.createRepositoryWriter(root);
+    assert.equal(await writer.writeText('okf/atlas/drafts/rules/one.md', 'text'), 'written');
+    assert.equal(await writer.remove('okf/atlas/drafts/rules/one.md'), 'removed');
+    assert.equal(fs.existsSync(path.join(root, 'okf', 'atlas', 'drafts', 'rules', 'one.md')), false);
+
+    const before = listing(root);
+    assert.equal(await writer.remove('okf/atlas/drafts/rules/one.md'), 'removed');
+    assert.equal(await writer.remove('none/at/all.md'), 'removed');
+    assert.equal(await writer.remove('okf/atlas'), 'failed', 'a folder is not removed');
+    assert.deepEqual(listing(root), before, 'nothing is made on the way');
+  });
+});
+
+test('the writer removes nothing outside the repository', async () => {
+  await inCopy(async (root, temp) => {
+    const outside = path.join(temp, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'kept.md'), 'kept');
+    fs.symlinkSync(outside, path.join(root, 'away'), 'junction');
+    const writer = rulebook.createRepositoryWriter(root);
+    for (const file of ['away/kept.md', '../outside/kept.md', 'okf/../../outside/kept.md', path.join(outside, 'kept.md'), '', './package.json']) {
+      assert.equal(await writer.remove(file), 'refused', file);
+    }
+    assert.equal(fs.readFileSync(path.join(outside, 'kept.md'), 'utf8'), 'kept');
+    assert.equal(fs.existsSync(path.join(root, 'package.json')), true);
+  });
+});
+
 // ---------------------------------------------------------------------------------------------
 // Only a person, with the preview they were shown, and only the fields a person may change.
 

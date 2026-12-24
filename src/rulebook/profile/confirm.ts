@@ -21,8 +21,20 @@ import type { ProfileProposal } from './types.ts';
 export type ConfirmOrigin = 'cli' | 'mcp' | 'hook';
 
 export interface RepositoryWriter {
+  /** The repository's real path, or the path as given when it does not resolve: one name, however it was reached. */
+  readonly repository: string;
   /** `refused` for a path that is not inside the repository. The file is replaced whole or left as it was. */
   writeText(relPath: string, text: string): Promise<'written' | 'refused' | 'failed'>;
+  /** Removes a file of the repository. `removed` also when it is already gone. */
+  remove(relPath: string): Promise<'removed' | 'refused' | 'failed'>;
+}
+
+/** The names of a repo-relative `/` path, or undefined when it could lead elsewhere. */
+function namesOf(relPath: string): { readonly folders: readonly string[]; readonly file: string } | undefined {
+  const folders = relPath.split('/');
+  const file = folders.pop() ?? '';
+  if (path.isAbsolute(relPath) || [...folders, file].some((s) => s === '' || s === '.' || s === '..')) return undefined;
+  return { folders, file };
 }
 
 /**
@@ -31,11 +43,36 @@ export interface RepositoryWriter {
  * repository is refused. A directory swapped for a link during the write is a race this narrows and cannot close.
  */
 export function createRepositoryWriter(repoDir: string): RepositoryWriter {
+  let repository = path.resolve(repoDir);
+  try {
+    repository = fs.realpathSync.native(repoDir);
+  } catch {
+    // A folder that is not there: writing says so.
+  }
   return {
+    repository,
+    async remove(relPath) {
+      const names = namesOf(relPath);
+      if (names === undefined) return 'refused';
+      try {
+        const root = fs.realpathSync.native(repoDir);
+        let dir = root;
+        for (const segment of names.folders) {
+          dir = fs.realpathSync.native(path.join(dir, segment));
+          if (!isInside(root, dir)) return 'refused';
+        }
+        // A link in the last place is removed itself, not what it points at.
+        await fs.promises.unlink(path.join(dir, names.file));
+        return 'removed';
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+        return code === 'ENOENT' || code === 'ENOTDIR' ? 'removed' : 'failed';
+      }
+    },
     async writeText(relPath, text) {
-      const segments = relPath.split('/');
-      const name = segments.pop() ?? '';
-      if (path.isAbsolute(relPath) || [...segments, name].some((s) => s === '' || s === '.' || s === '..')) return 'refused';
+      const names = namesOf(relPath);
+      if (names === undefined) return 'refused';
+      const { folders: segments, file: name } = names;
       let temporary: string | undefined;
       try {
         const root = fs.realpathSync.native(repoDir);
@@ -84,7 +121,8 @@ const TS_TARGET_VALUES = [
 const VERSION = /^(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})$/;
 const LIB_NAME = /^[A-Za-z0-9]{1,32}(?:\.[A-Za-z0-9_]{1,32}){0,3}$/;
 const RULE_PACK = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const HUMAN_ID = /^[A-Za-z0-9._@-]{1,64}$/;
+/** The id a person types when confirming or approving. */
+export const HUMAN_ID = /^[A-Za-z0-9._@-]{1,64}$/;
 
 const matches = (value: unknown, pattern: RegExp): boolean => typeof value === 'string' && pattern.test(value);
 const listOf = (value: unknown, pattern: RegExp, max: number): boolean =>

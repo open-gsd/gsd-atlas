@@ -55,7 +55,11 @@ export { isCurrentHumanVerification, parseConcept, renderConcept } from './okf/f
 export type { Concept, ConceptError } from './okf/frontmatter.ts';
 export { buildProfileConcept, PROFILE_CONCEPT_PATH, PROFILE_CONCEPT_TYPE } from './profile/concept.ts';
 export type { AtlasProfile, ConceptEvidence, ProfileEdits } from './profile/concept.ts';
-export { confirmProfile, createRepositoryWriter, previewConfirm, PROFILE_EDITABLE_FIELDS } from './profile/confirm.ts';
+export { applyChangeSet, previewApply } from './apply.ts';
+export type { ApplyInput, ApplyPreview, ApplyRefusal, ApplyRefusalReason, ApplyRequest, ApplyResult, PreviewInput } from './apply.ts';
+export { DRAFT_PROBLEMS, draftPathOf, readDraft, targetOfDraft } from './drafts.ts';
+export type { DraftReading } from './drafts.ts';
+export { confirmProfile, createRepositoryWriter, HUMAN_ID, previewConfirm, PROFILE_EDITABLE_FIELDS } from './profile/confirm.ts';
 export type { ConfirmOrigin, ProfilePreview, ProfileRefusal, ProfileRefusalReason, RepositoryWriter } from './profile/confirm.ts';
 export { proposeProfile } from './profile/propose.ts';
 export { profileDifference, readProfileStatus } from './profile/status.ts';
