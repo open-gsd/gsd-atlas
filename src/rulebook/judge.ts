@@ -7,15 +7,19 @@
  * A change breaks a rule only where it adds a use (D-02): each `(rule, key)` is counted over every file of the call, before
  * and after, so that moving a file or a use adds none. Where the count grew, the files that gained a use have a break.
  * What was there before is advice. What cannot be read is never a break.
+ *
+ * A global that browsers have too blocks only in a file that loads a Node module, and is advice in any other, since such
+ * a file may be meant for a browser (D-54). Its uses are counted like all others, so that a module loaded later makes
+ * none of them new. A hand-written rule blocks in every file.
  */
 import { createHash } from 'node:crypto';
 import { isBuiltin } from 'node:module';
 
-import { allowCommand, authoredFindings, concerns, landed, shownId } from './authored.ts';
+import { allowCommand, authoredFindings, concerns, IMPORTS, landed, shownId } from './authored.ts';
 import type { ActiveRule, AuthoredDecision } from './authored.ts';
 import { FAMILIES } from './families/index.ts';
 import type { Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
-import { BUILTIN_FAMILIES } from './families/wording.ts';
+import { BUILTIN_FAMILIES, fill, WORDING } from './families/wording.ts';
 import { lintChanges, linterFindings, requiresLinter } from './linter/findings.ts';
 import type { LintPort } from './linter/findings.ts';
 import { applyPrecedence, emptyRuleSet } from './precedence.ts';
@@ -65,6 +69,10 @@ export interface Finding {
   readonly allow?: string;
   /** True: the use was there before this change, so it is advice (D-02). */
   readonly already_there?: true;
+  /** How many uses of the file the finding stands for, when they would block on their own. */
+  readonly uses?: number;
+  /** True: advice only because browsers have this global too and the file loads no Node module (D-54). */
+  readonly shared?: true;
   /** Where the draft of an exception for a break goes. */
   readonly draft?: string;
 }
@@ -172,7 +180,7 @@ function inFile(family: Family, uses: readonly ApiUse[], path: string, facts: Fa
     if (use.form === 'deferred_import') continue;
     const found = family.decide(use, facts, context);
     if (found === 'pass') continue;
-    const known = byKey.get(found.key) ?? { finding: findingOf(family, found, path), blocking: 0 };
+    const known = byKey.get(found.key) ?? { finding: findingOf(family, found, path), blocking: 0, ...(found.shared === true ? { shared: true } : {}) };
     // A use in text that did not parse can only advise.
     if (found.found === 'break' && !use.in_error) {
       if (known.blocking === 0) known.finding = findingOf(family, found, path);
@@ -227,7 +235,12 @@ interface Counted extends AuthoredDecision {
   readonly path: string;
   readonly before: InFile;
   readonly proven: boolean;
+  /** The text after the change loads a module of Node. */
+  readonly inNode?: boolean;
 }
+
+/** Whether some use loads a module of Node. A type loads nothing, and a member of `process` is a global's. */
+const loadsNode = (uses: readonly ApiUse[]): boolean => uses.some(({ form, key }) => IMPORTS.has(form) && key.startsWith('node:'));
 
 function findingOf(family: Family, { key, approved_way, facts }: Found, path: string): Finding {
   const title = BUILTIN_FAMILIES.find((each) => each.id === family.id)?.title ?? family.id;
@@ -249,6 +262,13 @@ function findingOf(family: Family, { key, approved_way, facts }: Found, path: st
   };
 }
 
+/** The finding as the advice it is in a file that may be meant for a browser, saying why. */
+const browsersToo = (finding: Finding): Finding => ({
+  ...finding,
+  approved_way: { ...finding.approved_way, text: fill(WORDING.sharedGlobal, { way: finding.approved_way.text }) },
+  shared: true,
+});
+
 const counter = (rule: string, key: string): string => `${rule}\n${key}`;
 
 /** The findings of the whole call: what grew is a break in the files that gained it, and everything else is advice. */
@@ -266,18 +286,20 @@ function findingsOf(files: readonly Counted[], enforcing: boolean): Pick<Judgeme
 
   const breaks: Finding[] = [];
   const advice: Finding[] = [];
-  for (const { id, mayBlock, byKey, before, proven } of files) {
-    for (const [key, { finding, blocking }] of byKey) {
+  for (const { id, mayBlock, byKey, before, proven, inNode } of files) {
+    for (const [key, { finding, blocking, shared }] of byKey) {
       if (!proven || blocking === 0) {
         advice.push(finding);
         continue;
       }
+      const used: Finding = { ...finding, uses: blocking };
       const grew = (is.get(counter(id, key)) ?? 0) > (was.get(counter(id, key)) ?? 0);
-      if (!grew || blocking <= (before.get(key)?.blocking ?? 0)) advice.push({ ...finding, already_there: true });
-      else if (!enforcing || !mayBlock) advice.push(finding);
+      if (!grew || blocking <= (before.get(key)?.blocking ?? 0)) advice.push({ ...used, already_there: true });
+      else if (shared === true && inNode !== true) advice.push(browsersToo(used));
+      else if (!enforcing || !mayBlock) advice.push(used);
       // A draft in this repository could not open a shared rule.
-      else if (finding.rule.bundle !== undefined) breaks.push(finding);
-      else breaks.push({ ...finding, draft: `${DRAFTS}/${exceptionFileName(id, key)}.md` });
+      else if (used.rule.bundle !== undefined) breaks.push(used);
+      else breaks.push({ ...used, draft: `${DRAFTS}/${exceptionFileName(id, key)}.md` });
     }
   }
   return { breaks, advice };
@@ -357,7 +379,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   const read = await Promise.all(
     (parsing ? changed : []).map(async (change) => {
       const now = await readText(codeName(change) ?? change.path, change.after, environment, analyser);
-      return { change, now, found: decide(now.uses, change) };
+      return { change, now, found: decide(now.uses, change), inNode: loadsNode(now.uses) };
     }),
   );
   // Only a call that has such a use now can have gained one, so the texts before are read only then.
@@ -369,7 +391,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
   }
 
   const files: Counted[] = [];
-  for (const { change, now, found } of read) {
+  for (const { change, now, found, inNode } of read) {
     const { path } = change;
     const before = stood.get(path) ?? NO_TEXT;
     const unread = now.unread ?? before.unread;
@@ -377,7 +399,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
     for (const each of found) {
       if (unread === null) checked.add(each.id);
       else skip([each], unread);
-      files.push({ ...each, path, before: earlier.get(each.id) ?? new Map(), proven: unread === null });
+      files.push({ ...each, path, before: earlier.get(each.id) ?? new Map(), proven: unread === null, inNode });
     }
   }
   // What a deleted file held counts as there before, so that moving it adds nothing.

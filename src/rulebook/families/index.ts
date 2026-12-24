@@ -70,6 +70,8 @@ export type Decision =
       readonly key: string;
       readonly approved_way: { readonly text: string; readonly example?: string };
       readonly facts: readonly Fact[];
+      /** The use is of a global that browsers have too, so it blocks only in a file that loads a Node module (D-54). */
+      readonly shared?: true;
     };
 
 export interface Family {

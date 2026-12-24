@@ -279,7 +279,7 @@ test('a global that browsers have too blocks only where a Node module is loaded'
   }
 
   // The same for a missing API, for a deprecated one with a replacement and for a member of the global.
-  const others = [
+  const others: readonly { readonly rule: string; readonly key: string; readonly code: string; readonly apis: Readonly<Record<string, ApiFacts>> }[] = [
     { rule: 'api-availability', key: SIGNAL, code: NEW_SIGNAL, apis: { [SIGNAL]: api({ added: NEW }) } },
     { rule: 'deprecated-api', key: SIGNAL, code: NEW_SIGNAL, apis: { ...SHARED, [SIGNAL]: api({ stability: '0', replacement: SPIN }) } },
     { rule: 'experimental-api', key: `${SIGNAL}.parse`, code: 'FrobSignal.parse(x);\n', apis: { [`${SIGNAL}.parse`]: api({ stability: '1' }) } },
