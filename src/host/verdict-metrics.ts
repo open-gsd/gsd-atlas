@@ -1,13 +1,46 @@
-// Stub: the tests come first.
+// From a judgement to counts (MEAS-01, D-22; plan 05-38). Only closed words leave this file: a moment, a verdict kind, a
+// rule family, an outcome and an unchecked reason. A rule's own id, a path, a symbol and source text are dropped here,
+// before anything is queued. The counts stay on this machine: nothing here opens a connection.
+//
+// Recording never raises and never holds up an answer. Each call only queues work, which starts after the caller has had
+// its turn, and a file that cannot be written ends recording, not the verdict.
+import fs from 'node:fs';
+import path from 'node:path';
+
 import type { Clock } from '../facts/index.ts';
 import type { JudgedBreak, Verdict } from '../guide/index.ts';
-import { createNoopMetrics } from '../metrics/index.ts';
-import type { MetricsRange, MetricsReport, RuleFamily, VerdictKind, VerdictMoment } from '../metrics/index.ts';
+import { UNCHECKED_CODES, createNoopMetrics, openMetrics } from '../metrics/index.ts';
+import type {
+  FindingOutcome,
+  Metrics,
+  MetricsEvent,
+  MetricsRange,
+  MetricsReport,
+  RuleFamily,
+  UncheckedCode,
+  VerdictKind,
+  VerdictMoment,
+} from '../metrics/index.ts';
+import type { RuleId } from '../rulebook/index.ts';
+
+/** How many repositories' files are open at once. */
+const OPEN_MAX = 8;
+/** How long a write waits for a file that another process has locked. The wait holds up the whole host, so it is short. */
+const BUSY_TIMEOUT_MS = 25;
+/** The most the vocabulary takes in one verdict. */
+const UNCHECKED_MAX = 10_000;
+/** How many checked changes are remembered, so that one is counted once as a commit. */
+const SEEN_MAX = 64;
+const STORE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const FINGERPRINT = /^[0-9a-f]{64}$/;
 
 export interface VerdictMetricsOptions {
+  /** The state folder. Absent: nothing is recorded. */
   readonly stateDir: string | undefined;
+  /** False: the person turned metrics off. */
   readonly enabled: boolean;
   readonly clock: Clock;
+  /** How many events wait for a write before the oldest is dropped. */
   readonly queueMax?: number;
 }
 
@@ -15,44 +48,209 @@ export interface CountedRepository {
   readonly identity: { readonly storeId: string };
 }
 
+/** What earlier verdicts of the session redirected on the files of a change, as rule ids. */
 export interface Before {
+  /** Redirected, and not yet counted as followed. */
   readonly open: readonly string[];
+  /** Redirected, and counted as followed already. */
   readonly counted: readonly string[];
 }
 
+/** One run of a check. */
 export interface CheckCounted {
+  /** `commit` for the commit hook, `ci` for a base check from the command line, `asked` for any other. */
   readonly moment: 'commit' | 'ci' | 'asked';
   readonly verdict: VerdictKind;
   readonly unchecked: readonly { readonly reason: string }[];
+  /** The rules it broke and those that only advised, by id. */
   readonly breaks: readonly string[];
   readonly advice: readonly string[];
+  /** A SHA-256 of what was checked. A commit check of the same content is counted once. */
   readonly content?: string;
 }
 
 export interface VerdictCounts {
   readonly recording: boolean;
+  /** Why nothing is recorded, or not all of it: a fixed code. */
   readonly reason?: string;
   readonly rules: MetricsReport['rules'];
 }
 
 export interface VerdictMetrics {
+  /** A verdict on an event. `checked` is the judge's list of rule ids, because the verdict only holds their number. */
   told(repo: CountedRepository, moment: VerdictMoment, verdict: Verdict, told: { readonly checked: readonly string[]; readonly before?: Before }): void;
   committed(repo: CountedRepository, result: CheckCounted): void;
+  /** A person allowed a use, or lowered a rule. */
   overruled(repo: CountedRepository, operation: 'allow' | 'lower', family: RuleFamily | undefined): void;
   report(repo: CountedRepository, range: MetricsRange): Promise<VerdictCounts>;
+  /** Writes what is queued and closes every file. Later calls record nothing. */
   close(): Promise<void>;
 }
 
-export const momentOf = (_moment: NonNullable<JudgedBreak['moment']>): VerdictMoment => 'asked';
+/** The one mapping from the Guide's moments to the counted ones. A new moment does not compile without an entry. */
+const MOMENTS: Readonly<Record<NonNullable<JudgedBreak['moment']>, VerdictMoment>> = {
+  before: 'before_edit',
+  after: 'after_command',
+  stop: 'stop',
+};
 
-export const familyOf = (_ruleId: string): RuleFamily | undefined => undefined;
+export const momentOf = (moment: NonNullable<JudgedBreak['moment']>): VerdictMoment => MOMENTS[moment];
 
-export function createVerdictMetrics(_options: VerdictMetricsOptions): VerdictMetrics {
+/** A new built-in rule does not compile without its family. */
+const FAMILIES: Readonly<Record<RuleId, RuleFamily>> = {
+  'atlas/api-availability': 'api_availability',
+  'atlas/experimental-api': 'experimental_api',
+  'atlas/deprecated-api': 'deprecated_api',
+  'atlas/required-reason-api': 'required_reason_api',
+  'atlas/protected-files': 'protected_files',
+  'atlas/unreviewed-approval': 'unreviewed_approval',
+};
+
+/** The closed family of a rule id. A rule that a person wrote has no name here, only where it came from. */
+export function familyOf(ruleId: string): RuleFamily | undefined {
+  if (ruleId.startsWith('repo/')) return 'authored';
+  if (ruleId.startsWith('shared/')) return 'shared';
+  return Object.hasOwn(FAMILIES, ruleId) ? FAMILIES[ruleId as RuleId] : undefined;
+}
+
+const familiesOf = (ruleIds: readonly string[]): ReadonlySet<RuleFamily> =>
+  new Set(ruleIds.flatMap((id) => familyOf(id) ?? []));
+
+const codesOf = (unchecked: readonly { readonly reason: string }[]): UncheckedCode[] =>
+  unchecked
+    .map(({ reason }) => reason)
+    .filter((reason): reason is UncheckedCode => (UNCHECKED_CODES as readonly string[]).includes(reason))
+    .slice(0, UNCHECKED_MAX);
+
+const finding = (family: RuleFamily, outcome: FindingOutcome): MetricsEvent => ({ kind: 'finding', family, outcome, count: 1 });
+
+/** The rules a clean edit followed: at once, or after it was redirected for them. */
+function followed(verdict: Verdict, checked: readonly string[], before: Before | undefined): MetricsEvent[] {
+  if (verdict.kind !== 'proceed') return [];
+  const advised = familiesOf((verdict.advice ?? []).map((each) => each.rule.id));
+  const open = familiesOf(before?.open ?? []);
+  const counted = familiesOf(before?.counted ?? []);
+  return [...familiesOf(checked)].flatMap((family) => {
+    if (advised.has(family)) return [];
+    if (open.has(family)) return [finding(family, 'followed_after_redirect')];
+    return counted.has(family) ? [] : [finding(family, 'followed_first_time')];
+  });
+}
+
+function checkEvents({ moment, verdict, unchecked, breaks, advice }: CheckCounted): MetricsEvent[] {
+  const said: MetricsEvent = { kind: 'verdict', moment, verdict, unchecked: codesOf(unchecked) };
+  if (moment !== 'commit') return [said];
+  const reached = [...familiesOf(breaks)].map((family) => finding(family, 'reached_commit'));
+  const unchanged = verdict === 'proceed' ? [...familiesOf(advice)].map((family) => finding(family, 'advice_committed_unchanged')) : [];
+  return [said, ...reached, ...unchanged];
+}
+
+function seenBefore(file: string): readonly string[] {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Array.isArray(parsed) ? parsed.filter((each): each is string => typeof each === 'string' && FINGERPRINT.test(each)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function createVerdictMetrics({ stateDir, enabled, clock, queueMax }: VerdictMetricsOptions): VerdictMetrics {
+  const directory = stateDir === undefined ? undefined : path.join(stateDir, 'guide', 'metrics');
+  const off = !enabled ? 'disabled' : directory === undefined ? 'no_state_folder' : undefined;
+  /** By store id, the one used longest ago first. */
+  const files = new Map<string, Metrics>();
+  let closed = false;
+  /** Every file is opened, written and closed in one line, so no two of these overlap. */
+  let chain: Promise<unknown> = Promise.resolve();
+
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = chain.then(work);
+    chain = next.catch(() => undefined);
+    return next;
+  };
+
+  async function open(storeId: string): Promise<Metrics> {
+    const known = files.get(storeId);
+    files.delete(storeId);
+    if (known !== undefined) {
+      files.set(storeId, known);
+      return known;
+    }
+    if (files.size >= OPEN_MAX) {
+      const [oldest, held] = files.entries().next().value as [string, Metrics];
+      files.delete(oldest);
+      await held.close();
+    }
+    const file = path.join(directory as string, `${storeId}.db`);
+    const metrics = await openMetrics(file, { clock }, { busyTimeoutMs: BUSY_TIMEOUT_MS, ...(queueMax === undefined ? {} : { queueMax }) });
+    // One that could not be opened is tried again the next time.
+    if (metrics.status().recording) files.set(storeId, metrics);
+    return metrics;
+  }
+
+  /** Queues `events` for a repository, unless `once` names a change that was counted before. */
+  function add(repo: CountedRepository, events: () => readonly MetricsEvent[], once?: string): void {
+    const { storeId } = repo.identity;
+    if (closed || off !== undefined || !STORE_ID.test(storeId)) return;
+    // The caller goes on first: an answer is sent before any file is touched.
+    void inTurn(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      const metrics = await open(storeId);
+      if (!metrics.status().recording) return;
+      if (once !== undefined && FINGERPRINT.test(once)) {
+        const file = path.join(directory as string, `${storeId}.seen`);
+        const seen = seenBefore(file);
+        if (seen.includes(once)) return;
+        fs.writeFileSync(file, JSON.stringify([...seen, once].slice(-SEEN_MAX)));
+      }
+      for (const event of events()) metrics.record(event);
+    }).catch(() => undefined);
+  }
+
+  const nothing = async (range: MetricsRange, reason: string): Promise<VerdictCounts> => ({
+    recording: false,
+    reason,
+    rules: (await createNoopMetrics(reason).report(range)).rules,
+  });
+
   return {
-    told: () => {},
-    committed: () => {},
-    overruled: () => {},
-    report: async (_repo, range) => ({ recording: true, rules: (await createNoopMetrics('disabled').report(range)).rules }),
-    close: async () => {},
+    told(repo, moment, verdict, { checked, before }) {
+      add(repo, () => [
+        { kind: 'verdict', moment, verdict: verdict.kind, unchecked: codesOf(verdict.unchecked ?? []) },
+        // Only an edit or a write is judged before it is there, so only that one can follow a rule.
+        ...(moment === 'before_edit' ? followed(verdict, checked, before) : []),
+      ]);
+    },
+    committed(repo, result) {
+      add(repo, () => checkEvents(result), result.moment === 'commit' ? result.content : undefined);
+    },
+    overruled(repo, operation, family) {
+      if (family === undefined) return;
+      add(repo, () => [finding(family, operation === 'allow' ? 'person_allowed' : 'rule_lowered')]);
+    },
+    async report(repo, range) {
+      const { storeId } = repo.identity;
+      if (off !== undefined) return nothing(range, off);
+      if (closed || !STORE_ID.test(storeId)) return nothing(range, 'closed');
+      try {
+        return await inTurn(async () => {
+          const metrics = await open(storeId);
+          const { rules } = await metrics.report(range);
+          const { recording, reason, dropped } = metrics.status();
+          if (!recording) return { recording, reason: reason ?? 'open_failed', rules };
+          return dropped > 0 ? { recording: false, reason: 'queue_full', rules } : { recording, rules };
+        });
+      } catch {
+        return nothing(range, 'open_failed');
+      }
+    },
+    async close() {
+      closed = true;
+      await inTurn(async () => {
+        const held = [...files.values()];
+        files.clear();
+        await Promise.all(held.map((metrics) => metrics.close()));
+      }).catch(() => undefined);
+    },
   };
 }
