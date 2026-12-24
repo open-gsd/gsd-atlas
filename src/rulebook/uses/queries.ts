@@ -126,11 +126,12 @@ const GUARDS = `
 
 (binary_expression left: (_) @binary.left) @binary.node
 
-["&&" "||" "??" "in"] @logic.token
+; The operators that join tests, and those that compare one side with the other.
+["&&" "||" "??" "in" "===" "!==" "==" "!=" "instanceof"] @logic.token
 
-(["&&" "||" "??" "in" ":"] . (_) @after.token)
+(["&&" "||" "??" "in" "===" "!==" "==" "!=" "instanceof" ":"] . (_) @after.token)
 
-(["&&" "||" "??" "in" ":"] . (comment)+ . (_) @after.token)
+(["&&" "||" "??" "in" "===" "!==" "==" "!=" "instanceof" ":"] . (comment)+ . (_) @after.token)
 
 (if_statement condition: (_) @if.test) @if.node
 
@@ -140,7 +141,7 @@ const GUARDS = `
 
 (ternary_expression condition: (_) @ternary.test) @ternary.node
 
-(call_expression) @call.node
+(call_expression function: (_) @call.callee) @call.node
 
 (["(" "," "===" "!==" "==" "!="] . (member_expression) @argument.node)
 
@@ -167,6 +168,28 @@ const GUARDS = `
 [(for_statement) (for_in_statement) (while_statement) (do_statement) (with_statement) (labeled_statement)] @holder.node
 
 [(function_declaration) (generator_function_declaration)] @barrier.node
+
+; A function that is given a name, so that it can be called from elsewhere.
+(variable_declarator value: [(arrow_function) (function_expression) (generator_function)] @later.node)
+
+(arguments . (_) @argument.first) @argument.list
+
+; A call that is a statement, which may end the program.
+(expression_statement (call_expression function: (_) @stop.callee)) @stop.node
+
+(expression_statement (await_expression (call_expression function: (_) @stop.callee))) @stop.node
+
+(expression_statement (binary_expression) @chain.node) @chain.statement
+
+(expression_statement (augmented_assignment_expression left: (_) @fill.target operator: ["||=" "??="])) @fill.node
+
+((expression_statement (call_expression)) @last.statement . "}" @last.close)
+
+((expression_statement (call_expression)) @last.statement . (comment)+ . "}" @last.close)
+
+(pair key: (property_identifier) @skip.key value: (_) @skip.value (#eq? @skip.key "skip"))
+
+((shorthand_property_identifier) @skip.short (#eq? @skip.short "skip"))
 `;
 
 /** Every scope, and every place where a name is declared or given another value. */
