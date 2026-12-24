@@ -124,7 +124,7 @@ Plans:
   4. Rules are OKF concepts: a handful of exact-fact rule families over the SDK tables, the repository's bundle and a business's shared bundle; the stricter rule wins and a repository rule cannot weaken a business rule; repository configuration that registers an exact-fact source is refused; unreadable OKF files are reported by name and count; an agent's edit to a rule, profile or checklist file is redirected to `apply` as a draft; `apply` refuses approvals sent by an agent, runs one change at a time, lists each source failure separately and marks a vanished source's rules stale; lifecycle writes never reset a signed rule's verification.
   5. No fetched or built SDK content is in the repository or the npm package (a CI check fails if it is); the Fact Store's new typed tables pass conformance on `node:sqlite` and `better-sqlite3`; local Metrics records verdicts, findings followed and overruled and `unchecked` counts with no source text, paths, symbols or prompts, so rules followed when first written and wrong-platform API use reaching a commit can be counted.
 **Research needed at plan time:** MEDIUM-LOW. A short check of the OKF v0.3 concept shapes for rule families and the profile; Node `all.json`, the TypeScript 6 and 7.x lib layouts and typescript-eslint metadata were read during milestone research. The Xcode MCP write-tool matcher in GUIDE-05 is tested here against synthetic payloads and exercised on a Mac in Phase 9.
-**Plans:** 57/57 plans executed; 6 gap closure plans added after the first verification, 5 after the second
+**Plans:** 57/58 plans executed; 6 gap closure plans added after the first verification, 5 after the second, 1 after the third
 
 Plans:
 **Wave 1**
@@ -199,7 +199,7 @@ Plans:
 **Wave 13** *(blocked on Wave 12 completion)*
 - [x] 05-44-PLAN.md — The whole flow on a fresh clone of gsd-core, the full suite once, and the two steps for a person (wave 13)
 
-**Gap closure** *(after the first verification: 05-47, then 05-48 and 05-49, then 05-50, 05-52 and 05-51; after the second: 05-53, 05-54 and 05-55, then 05-56 and 05-57)*
+**Gap closure** *(after the first verification: 05-47, then 05-48 and 05-49, then 05-50, 05-52 and 05-51; after the second: 05-53, 05-54 and 05-55, then 05-56 and 05-57; after the third: 05-58)*
 - [x] 05-47-PLAN.md — Facts for what stands below a property or a method, one key for a module's part, catalogs read again (gap wave 1)
 - [x] 05-48-PLAN.md — Section levels, and facts for modules, objects and globals under each of their names (gap wave 2)
 - [x] 05-49-PLAN.md — A browser global blocks only in Node code; an undocumented line is not a missing API (gap wave 2)
@@ -211,6 +211,7 @@ Plans:
 - [x] 05-55-PLAN.md — Uses of `import.meta`, of making an instance, and of a member below a marked API (gap wave 6)
 - [x] 05-56-PLAN.md — An API that Node removed before the range blocks, with its replacement (gap wave 7)
 - [x] 05-57-PLAN.md — Every kind of break through every route as one test; user pages and proposed ADR amendments (gap wave 8)
+- [ ] 05-58-PLAN.md — An approved way that works where the module itself is missing (gap wave 9)
 
 ### Phase 6: Code Map, codegraph Adapter and Code History
 
@@ -334,7 +335,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 4. Resident Guide, Hook Path and Environment Profile | 29/29 | Complete    | 2026-12-23 |
-| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 57/57 | In Progress | - |
+| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 57/58 | In Progress | - |
 | 6. Code Map, codegraph Adapter and Code History | 0/TBD | Not started | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
 | 8. Grilling and Completeness through gsd-core | 0/TBD | Not started | - |
