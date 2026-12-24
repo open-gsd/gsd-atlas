@@ -22,7 +22,9 @@ Atlas checks a change against built-in rules about Node APIs and against a repos
   - [Install the gsd-atlas skills](docs/how-to/install-the-skills.md)
   - [Confirm the environment profile](docs/how-to/confirm-the-environment-profile.md)
   - [Ask the Guide before a change](docs/how-to/ask-the-guide-before-a-change.md)
-  - [Check every commit with `gsd-atlas git-hook install`](docs/reference/cli.md#gsd-atlas-git-hook-install)
+  - [Allow a blocked use](docs/how-to/allow-a-blocked-use.md)
+  - [Write a rule for your repository](docs/how-to/write-a-rule-for-your-repository.md)
+  - [Check commits and pull requests](docs/how-to/check-commits-and-pull-requests.md)
   - [Answer a question about an older commit](docs/how-to/answer-a-question-about-an-older-commit.md)
   - [See why atlas gave an answer](docs/how-to/see-why-atlas-gave-an-answer.md)
   - [Find the code that cites an ADR](docs/how-to/find-the-code-that-cites-an-adr.md)
@@ -32,7 +34,7 @@ Atlas checks a change against built-in rules about Node APIs and against a repos
   - [Contribute a change](docs/how-to/contribute-a-change.md)
   - [Release an alpha to npm](docs/how-to/release-an-alpha.md) (for maintainers)
 - Look up: [the command-line reference](docs/reference/cli.md), [the MCP reference](docs/reference/mcp.md), [what Atlas checks](docs/reference/what-atlas-checks.md), [the format of rule files](docs/reference/rule-files.md), [TypeScript support](docs/reference/typescript-support.md), [ADR citations](docs/reference/adr-citations.md), [the index exclusions](docs/reference/index-exclusions.md), [the release channels](docs/reference/release-channels.md) and [the alpha limitations](docs/reference/alpha-limitations.md).
-- Understand: [the Guide, the hooks and the resident host](docs/explanation/how-the-guide-hooks-and-resident-host-work-together.md), [freshness and the writer lease](docs/explanation/how-freshness-and-the-writer-lease-work.md), [the precise TypeScript tier](docs/explanation/how-the-precise-tier-works.md) and [what atlas trusts and never sends](docs/explanation/how-atlas-decides-what-to-trust.md).
+- Understand: [what Atlas blocks and why](docs/explanation/how-atlas-decides-what-to-block.md), [the Guide, the hooks and the resident host](docs/explanation/how-the-guide-hooks-and-resident-host-work-together.md), [freshness and the writer lease](docs/explanation/how-freshness-and-the-writer-lease-work.md), [the precise TypeScript tier](docs/explanation/how-the-precise-tier-works.md) and [what atlas trusts and never sends](docs/explanation/how-atlas-decides-what-to-trust.md).
 - Give feedback: [rate an answer](docs/how-to/rate-an-answer.md), [report a bug](docs/how-to/report-a-bug.md) and [turn diagnostics on and off](docs/how-to/turn-diagnostics-on-and-off.md). All three stay on your machine.
 
 ## Developer quickstart

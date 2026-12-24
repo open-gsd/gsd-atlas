@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 0
+open_count: 1
 waived_count: 0
 fixed_count: 3
-total_count: 3
-last_updated: 2026-12-23T16:34:54.938Z
+total_count: 4
+last_updated: 2026-12-24T02:55:36.783Z
 ---
 
 # Broken Windows Ledger
@@ -18,6 +18,7 @@ last_updated: 2026-12-23T16:34:54.938Z
 | 1 | 02 | stub | src/fact-store/store.ts |  | collect, compact, check and maintain return an empty successful result until plan 02-18 | fixed |  | 2026-10-16T19:14:47.479Z | 2026-12-23T16:34:54.868Z |
 | 2 | 04 | unrun-verify | src/cli/init-targets.ts |  | plan 04-14 human check not run: gsd-atlas init --agent xcode-claude has not been tried with a real Xcode | fixed |  | 2026-12-23T02:54:54.301Z | 2026-12-23T16:34:54.938Z |
 | 3 | 04 | unmet-truth | src/host-transport/hook-route.ts |  | plan 04-25: a host stuck in its own work for more than 5 seconds records nothing for a hook call sent on a kept-alive connection, because Node closes the connection as idle before reading the call; named as a limit in docs/reference/cli.md | fixed |  | 2026-12-23T13:37:04.730Z | 2026-12-23T13:40:54.275Z |
+| 4 | 05 | unrun-verify | docs/how-to/check-commits-and-pull-requests.md |  | plan 05-43: the GitHub Actions example of the guide has never run on GitHub, and its clone and build steps were not run | open |  | 2026-12-24T02:55:36.783Z |  |
 
 ````json
 [
@@ -58,6 +59,19 @@ last_updated: 2026-12-23T16:34:54.938Z
     "reason": "",
     "recorded_at": "2026-12-23T13:37:04.730Z",
     "resolved_at": "2026-12-23T13:40:54.275Z",
+    "milestone": "v0.2"
+  },
+  {
+    "id": 4,
+    "kind": "unrun-verify",
+    "phase": "05",
+    "file": "docs/how-to/check-commits-and-pull-requests.md",
+    "line": null,
+    "description": "plan 05-43: the GitHub Actions example of the guide has never run on GitHub, and its clone and build steps were not run",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-12-24T02:55:36.783Z",
+    "resolved_at": null,
     "milestone": "v0.2"
   }
 ]

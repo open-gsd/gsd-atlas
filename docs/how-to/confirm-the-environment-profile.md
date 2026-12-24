@@ -56,9 +56,20 @@ This guide shows you how to review the environment profile that gsd-atlas propos
 
 A value that the profile was read from differs from what was confirmed. The confirmed profile still applies until a person confirms again. Read the difference in the report, then repeat steps 3 to 5.
 
+## If a change waits for a person
+
+The written file was edited by hand after the version you committed. The report ends like this:
+
+```text
+Status: confirmed
+  a change to the profile waits for a person (edited_after_confirmation); the committed profile applies until a person confirms again
+```
+
+The committed profile stays in force, and rules go on blocking by it. Read the difference, then restore the file from git, or confirm again with steps 3 to 5.
+
 ## If the status is `unconfirmed` after an edit of the written file
 
-The report gives a reason, such as `edited_after_confirmation`. Do not edit the file by hand. Confirm again, with steps 3 to 5.
+Where no confirmed version of the file is committed yet, there is nothing to fall back on. The report gives a reason, such as `edited_after_confirmation`, and Atlas only advises. Do not edit the file by hand. Confirm again, with steps 3 to 5.
 
 If `profile` and `profile confirm` both refuse with `existing_unreadable`, Atlas cannot read the edited file. Restore `okf/atlas/environment-profile.md` from git, or delete it, and then confirm again.
 
@@ -68,6 +79,8 @@ If `profile` and `profile confirm` both refuse with `existing_unreadable`, Atlas
 
 ## What confirming changes
 
-`advising_only` becomes `false`, and the Claude Code hook stops adding its line about the profile before an edit. Nothing blocks an edit, because no rules exist yet.
+`advising_only` becomes `false`, and the Claude Code hook stops adding its line about the profile before an edit. From then on a rule break blocks: the edit hooks that [`init` registers](register-the-mcp-server.md#what-else-init-does) refuse the edit, and [the check at commit and in CI](check-commits-and-pull-requests.md) fails.
+
+Unless the download is turned off, Atlas also starts to download Node's API data from nodejs.org, for the Node releases that your project declares. Nothing about your project is sent. Until the data has arrived, the rules that need it are listed as not checked; once it is there, they block too.
 
 For the fields, the accepted values and the exit codes, see [`gsd-atlas profile`](../reference/cli.md#gsd-atlas-profile) and [`gsd-atlas profile confirm`](../reference/cli.md#gsd-atlas-profile-confirm).
