@@ -13,28 +13,41 @@ export interface BuiltinFamily {
   readonly class: 'exact_fact';
 }
 
+/** What the sentences of the decisions call an SDK and the versions a project runs on. */
+export interface Nouns {
+  readonly sdk: string;
+  readonly target: string;
+}
+
+/** The sentences that the decisions of every SDK say (`policy.ts`), with the nouns of one. */
+export const policyWords = ({ sdk, target }: Nouns) =>
+  ({
+    anyWay: 'Use a stable API, or ask a person to allow this one by name.',
+    replacement: 'Use {replacement} instead.',
+    bySize: 'Use {replacement} instead, or {sized} for a size.',
+    gone: `${sdk} removed this API. Use one that every ${sdk} version in the ${target} range has.`,
+    notDeprecated: `Use an API that ${sdk} does not mark as deprecated.`,
+    legacy: 'Prefer a newer API for new code. This one keeps working.',
+    comesFrom: '{api} comes from {module}, which',
+    missingFact: `{api} is not in every ${sdk} version that ${target} allows. It is missing in {lacking}.`,
+    heldFact: '{api} is held by something that is missing in {lacking}, so it is missing there too.',
+    goneFact: `${sdk} no longer has {api} since {since}. Of what ${target} allows, it is missing in {lacking}.`,
+    experimentalFact: `{subject} has stability {stability} (experimental) in ${sdk} {version}.`,
+    deprecatedFact: `{subject} is deprecated in ${sdk} {version}.`,
+    legacyFact: `{subject} is marked Legacy in ${sdk} {version}.`,
+    noteFact: 'The note on it reads: {note}',
+  }) as const;
+
+/** The sentences as they are said of Node, with those that only Node's description and TypeScript's marks say. */
 export const WORDING = {
+  ...policyWords({ sdk: 'Node', target: '`engines`' }),
   availability: 'Use an API that every Node version in the `engines` range has, or keep this use behind a published availability test.',
   importThenTest: 'Import the module as a whole and test for the member before you use it.',
   importThenTestExample: "import * as api from '{module}';\nif (typeof api.{member} !== 'undefined') api.{member};",
   loadThenTest:
     'Use an API that every Node version in the `engines` range has, or load this module with `await import()` behind a version test.',
-  anyWay: 'Use a stable API, or ask a person to allow this one by name.',
-  replacement: 'Use {replacement} instead.',
-  bySize: 'Use {replacement} instead, or {sized} for a size.',
-  gone: 'Node removed this API. Use one that every Node version in the `engines` range has.',
-  notDeprecated: 'Use an API that Node does not mark as deprecated.',
-  legacy: 'Prefer a newer API for new code. This one keeps working.',
   sharedGlobal: '{way} In a file that loads no Node module this is only advice: browsers have this global too.',
   sharedMeta: '{way} In a file that loads no Node module this is only advice: browsers and bundlers have `import.meta` too.',
-  comesFrom: '{api} comes from {module}, which',
-  missingFact: '{api} is not in every Node version that `engines` allows. It is missing in {lacking}.',
-  heldFact: '{api} is held by something that is missing in {lacking}, so it is missing there too.',
-  goneFact: 'Node no longer has {api} since {since}. Of what `engines` allows, it is missing in {lacking}.',
-  experimentalFact: '{subject} has stability {stability} (experimental) in Node {version}.',
-  deprecatedFact: '{subject} is deprecated in Node {version}.',
-  legacyFact: '{subject} is marked Legacy in Node {version}.',
-  noteFact: 'The note on it reads: {note}',
   notMarked: 'Use an API that is not marked as deprecated.',
   markedFact: '{api} is marked deprecated in the installed declarations of version {version}.',
 } as const;
