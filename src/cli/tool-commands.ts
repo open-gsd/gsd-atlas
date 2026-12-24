@@ -66,6 +66,11 @@ export const FLAGS = {
   reason: { type: 'string' },
   in: { type: 'string' },
   until: { type: 'string' },
+  staged: { type: 'boolean' },
+  base: { type: 'string' },
+  'rules-dir': { type: 'string' },
+  'commit-hook': { type: 'boolean' },
+  older: { type: 'boolean' },
 } as const;
 
 export type FlagName = keyof typeof FLAGS;
@@ -118,8 +123,8 @@ const ASK_INTENTS: readonly string[] = GUIDE_TOOLS.flatMap((tool) => (tool.inten
 export interface Command {
   /** What the user types; `lang list`, `lang test`, `profile confirm` and four `rules` commands have two words. */
   readonly name: string;
-  /** `tool`: an MCP tool's twin. `guide`: a Guide tool's twin. `index`: a Host request with no MCP tool. `history`: a code tool as of a commit. `lang`, `init`, `allow`, `diagnostics`, `bug`, `profile` and `rules` have their own handlers. */
-  readonly kind: 'tool' | 'guide' | 'index' | 'history' | 'lang' | 'init' | 'allow' | 'diagnostics' | 'bug' | 'profile' | 'rules';
+  /** `tool`: an MCP tool's twin. `guide`: a Guide tool's twin. `index`: a Host request with no MCP tool. `history`: a code tool as of a commit. `lang`, `init`, `allow`, `diagnostics`, `bug`, `profile`, `rules` and `check` have their own handlers. */
+  readonly kind: 'tool' | 'guide' | 'index' | 'history' | 'lang' | 'init' | 'allow' | 'diagnostics' | 'bug' | 'profile' | 'rules' | 'check';
   /** The MCP tool whose schema and request builder this command shares. */
   readonly tool?: ToolName;
   /** The Host request kind an `index` command sends. */
@@ -332,6 +337,15 @@ export const COMMANDS: readonly Command[] = [
     flags: [...SELECTION, 'json'],
     usage:
       "gsd-atlas rules refresh [--json] [--repo <dir>] [--cwd <dir>]   (at a terminal: reads Node's API data from nodejs.org again for the lines this repository declares, waits, and lists every source that failed; the setting providers.disabled turns the download off)",
+  },
+  {
+    name: 'check',
+    kind: 'check',
+    request: 'check',
+    positional: 'none',
+    flags: [...SELECTION, 'staged', 'base', 'rules-dir', 'commit-hook', 'older', 'json'],
+    usage:
+      'gsd-atlas check [--staged | --base <commit>] [--rules-dir <folder>] [--commit-hook] [--older] [--json] [--repo <dir>] [--cwd <dir>]   (judge a change against the rules: what is staged, what differs from the merge base with a commit, or else the working tree against the last commit; exit 4 on a rule break, 5 when no rule that applies could be checked)',
   },
   {
     name: 'lang list',

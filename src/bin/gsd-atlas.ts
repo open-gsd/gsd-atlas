@@ -13,11 +13,44 @@ import process from 'node:process';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-import { runCli } from '../cli/index.ts';
+import { brokenOffExit, isCommitHookCheck, runCli } from '../cli/index.ts';
 import { runCliMain } from './cli-main.ts';
 import { PACKAGE_ROOT, composeCliClient, readVersion, residentHostPaths, userDirOf } from './compose.ts';
 import { stableNodePath } from './node-path.ts';
 import { installShutdownHandlers } from './shutdown.ts';
+
+const argv = process.argv.slice(2);
+/** The exit code the command returned, once it has: a crash after that does not undo what was found. */
+let decided: number | undefined;
+
+// A crash is no reason to stop a commit (D-14). This stands first, so that it covers all that follows; what fails while
+// Node is still loading the modules ends with Node's own exit code 1, which the git hook tells apart.
+if (isCommitHookCheck(argv)) {
+  let ending = false;
+  const brokeOff = (): void => {
+    if (ending) return;
+    ending = true;
+    const { code, warning } = brokenOffExit(argv, decided);
+    process.exitCode = code;
+    const end = (): void => {
+      process.exit(code);
+    };
+    // Both streams are written out before the process ends. A stream that can not be written to ends it at once.
+    try {
+      process.stderr.write(warning === null ? '' : `${warning}\n`, () => {
+        try {
+          process.stdout.write('', end);
+        } catch {
+          end();
+        }
+      });
+    } catch {
+      end();
+    }
+  };
+  process.on('uncaughtException', brokeOff);
+  process.on('unhandledRejection', brokeOff);
+}
 
 const cwd = process.cwd();
 
@@ -57,16 +90,15 @@ function askOnTerminal(question: string): Promise<string> {
   });
 }
 
-const argv = process.argv.slice(2);
 const hook = argv[0] === 'hook';
 // A hook whose reader has gone still ends with success.
 if (hook) process.stdout.on('error', () => {});
 
-process.exitCode = await runCliMain({
+const exit = await runCliMain({
   argv,
   stdin: process.stdin,
   compose: () => composeCliClient({ cwd, env: process.env, stderr: process.stderr, fetch: globalThis.fetch }),
-  runCli,
+  runCli: async (args, io) => (decided = await runCli(args, io)),
   version: readVersion,
   stdout: process.stdout,
   stderr: process.stderr,
@@ -94,6 +126,13 @@ process.exitCode = await runCliMain({
     installShutdownHandlers({ process, dispose, exit: (code) => process.exit(code) });
   },
 });
+
+// A 2 of the command's own run is a failure that reached no judgement, which a commit hook lets through like a crash.
+if (exit === 2 && isCommitHookCheck(argv)) {
+  const { code, warning } = brokenOffExit(argv, decided);
+  if (warning !== null) process.stderr.write(`${warning}\n`);
+  process.exitCode = code;
+} else process.exitCode = exit;
 
 // A hook has printed all it has to say. A host that never answers, or an input that never closes, must not hold the
 // process until the agent gives the hook up and drops its output.

@@ -6,7 +6,8 @@
  * Output contract: stdout carries exactly one JSON envelope per request (nothing else, and the envelope is printed
  * as the Host returned it), stderr carries the human reasons, one line per error or warning diagnostic.
  * Exit codes (src/cli/exit.ts): 0 ok; 1 usage error, invalid arguments, or a target that is neither a module folder
- * nor a known module id; 2 any other failure; 3 the writer lease is held by another process or the host is busy.
+ * nor a known module id; 2 any other failure; 3 the writer lease is held by another process or the host is busy;
+ * 4 and 5 are `check`'s, a rule break and nothing checked.
  */
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
@@ -16,8 +17,9 @@ import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION, guideLines } from
 import type { Envelope, GuideStatus, GuidedRefusal, HostClient, IndexStateData, Request } from '../host-client/index.ts';
 import { runAllow } from './allow.ts';
 import { runBug } from './bug.ts';
+import { runCheckCommand } from './check.ts';
 import { runDiagnostics } from './diagnostics.ts';
-import { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_OK, EXIT_USAGE, exitCodeFor } from './exit.ts';
+import { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_NOTHING_CHECKED, EXIT_OK, EXIT_RULE_BREAK, EXIT_USAGE, brokenOffExit, exitCodeFor, isCommitHookCheck } from './exit.ts';
 import { INIT_SCHEMA, runInit } from './init.ts';
 import type { IndexState, InitEnvironment } from './init.ts';
 import { AGENT_IDS } from './init-targets.ts';
@@ -30,7 +32,7 @@ import type { Command, FlagValues } from './tool-commands.ts';
 
 export { INIT_SCHEMA };
 
-export { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_OK, EXIT_USAGE, exitCodeFor };
+export { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_NOTHING_CHECKED, EXIT_OK, EXIT_RULE_BREAK, EXIT_USAGE, brokenOffExit, exitCodeFor, isCommitHookCheck };
 
 export interface CliIo {
   readonly client: HostClient;
@@ -60,7 +62,7 @@ const USAGE = [
   'History flags (history): --at <revision> (required)  --path <file> (one file of that commit)  --limit <n>  --budget <tokens>. History reads git objects only: it never writes to the index and never contacts a remote.',
   'Root flags (where modules are searched; each one replaces its default):',
   '       --repo-root <dir>  --user-dir <dir>  --builtin-dir <dir>  --npm-root <dir> (repeatable)',
-  'Output: one JSON envelope on stdout (profile, rules and rules refresh print a report unless --json is given); reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy.',
+  'Output: one JSON envelope on stdout (profile, rules, rules refresh and check print a report unless --json is given); reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy, 4 rule break (check), 5 no rule that applies could be checked (check).',
   '',
 ].join('\n');
 
@@ -281,6 +283,30 @@ async function rules(io: CliIo, command: Command, rest: readonly string[], value
   }
 }
 
+/** `gsd-atlas check`: the flags that exclude each other are refused here, before anything is sent. */
+async function check(io: CliIo, rest: readonly string[], values: FlagValues): Promise<number> {
+  if (rest.length > 0) return usageError(io, 'check takes no arguments, only flags');
+  const { staged, base: from, 'rules-dir': rulesDir } = values;
+  const commitHook = values['commit-hook'] === true;
+  if (staged === true && from !== undefined) return usageError(io, 'check takes either --staged or --base, not both');
+  if (commitHook && staged !== true) return usageError(io, '--commit-hook judges a commit, so it needs --staged');
+  if (from === '') return usageError(io, '--base needs a commit');
+  if (rulesDir === '') return usageError(io, '--rules-dir needs a folder');
+  const workdir = io.cwd ?? path.resolve('.');
+  return runCheckCommand(io, {
+    repo: typeof values.repo === 'string' ? path.resolve(workdir, values.repo) : undefined,
+    cwd: typeof values.cwd === 'string' ? path.resolve(workdir, values.cwd) : undefined,
+    staged: staged === true,
+    base: typeof from === 'string' ? from : undefined,
+    rulesDir: typeof rulesDir === 'string' ? rulesDir : undefined,
+    commitHook,
+    older: values.older === true,
+    json: values.json === true,
+    workdir,
+    env: io.init?.env ?? {},
+  });
+}
+
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
   let parsed;
   try {
@@ -372,6 +398,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     }
     case 'rules':
       return rules(io, command, rest, values);
+    case 'check':
+      return check(io, rest, values);
     case 'bug': {
       if (rest.length > 0) {
         return usageError(io, 'bug takes no arguments, only flags');
