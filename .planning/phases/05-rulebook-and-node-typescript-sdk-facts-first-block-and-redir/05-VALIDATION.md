@@ -1,9 +1,9 @@
 ---
 phase: "05"
 slug: "rulebook-and-node-typescript-sdk-facts-first-block-and-redir"
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-23"
 ---
 
@@ -42,21 +42,21 @@ Test files are targets from research. Each plan's own `<automated>` command is t
 
 | Requirement | Behaviour | Test Type | Test Target | File Exists | Status |
 |-------------|-----------|-----------|-------------|-------------|--------|
-| SDK-01, PROF-06 | stability inheritance, back-port union, ranges, guards, replacement filtering | unit | `src/sdk/node/*.test.ts`, `src/rulebook/uses/*.test.ts` | ❌ W0 | ⬜ pending |
-| SDK-01 | conditional refetch, fixed host, size and time limits (fake fetch) | unit | `src/sdk/node/fetch.test.ts` | ❌ W0 | ⬜ pending |
-| SDK-02 | both TypeScript lib layouts and `@types` | unit | `src/sdk/typescript/*.test.ts` | ❌ W0 | ⬜ pending |
-| SDK-03, FOUND-06, RULE-16 | typed tables and lookup on both SQLite drivers; a vanished source marks rules stale | contract | `src/fact-store/*.test.ts` | extend | ⬜ pending |
-| SDK-07 | no SDK content in the package or tracked files | integration | `scripts/package.test.ts` and a tracked-file test | extend | ⬜ pending |
-| RULE-01, 05, 06, 08 | proven, new, old and unknown classification; no process in `fast` | unit | `src/rulebook/judge.test.ts` | ❌ W0 | ⬜ pending |
-| RULE-02, 03, 04, 07, 15 | bundle load, unreadable-file report, class, precedence | unit | `src/rulebook/bundle/*.test.ts` | ❌ W0 | ⬜ pending |
-| RULE-11, 12, 13, 14 | approval, refusal of agents, drafts, lifecycle writes | unit, e2e | `src/rulebook/apply.test.ts`, `scripts/rules-e2e.test.ts` | ❌ W0 | ⬜ pending |
-| RULE-08 (linter) | missing linter, config error, timeout, base lint | integration | `src/command-runner/*.test.ts` | ❌ W0 | ⬜ pending |
-| GUIDE-05, 06 | deny, retry passes, reads allowed, Xcode payload | unit, e2e | `src/hook-adapters/claude-code.test.ts`, `scripts/host-hook-e2e.test.ts` | extend | ⬜ pending |
-| GUIDE-08 | third attempt escalates, survives a restart, replay not counted | unit, e2e | `src/guide/ledger.test.ts` | extend | ⬜ pending |
-| GUIDE-09 | shell write caught, failed command too, other sessions' changes listed | e2e | `scripts/diff-check-e2e.test.ts` | ❌ W0 | ⬜ pending |
-| GUIDE-13, COORD-08 | staged and base checks, exit codes, `unchecked` count, same verdict as the hooks | e2e | `scripts/check-e2e.test.ts`, `scripts/verdict-parity.test.ts` | new, extend | ⬜ pending |
-| INTG-01 | patch parse and apply, same deny shape, trust message | unit, e2e | `src/hook-adapters/codex.test.ts` | ❌ W0 | ⬜ pending |
-| MEAS-01 | migration 3, no free text accepted | unit | `src/metrics/metrics.test.ts` | extend | ⬜ pending |
+| SDK-01, PROF-06 | stability inheritance, back-port union, ranges, guards, replacement filtering | unit | `src/sdk/node/*.test.ts`, `src/rulebook/uses/*.test.ts` | ✅ | ✅ green |
+| SDK-01 | conditional refetch, fixed host, size and time limits (fake fetch) | unit | `src/sdk/node/fetch.test.ts` | ✅ | ✅ green |
+| SDK-02 | both TypeScript lib layouts and `@types` | unit | `src/sdk/typescript/*.test.ts` | ✅ | ✅ green |
+| SDK-03, FOUND-06, RULE-16 | typed tables and lookup on both SQLite drivers; a vanished source marks rules stale | contract | `src/fact-store/catalog/catalog.test.ts`, `src/fact-store/*.test.ts` | ✅ | ✅ green |
+| SDK-07 | no SDK content in the package or tracked files | integration | `scripts/package.test.ts`, `scripts/sdk-content.test.ts` | ✅ | ✅ green |
+| RULE-01, 05, 06, 08 | proven, new, old and unknown classification; no process in `fast` | unit | `src/rulebook/judge.test.ts` | ✅ | ✅ green |
+| RULE-02, 03, 04, 07, 15 | bundle load, unreadable-file report, class, precedence | unit | `src/rulebook/bundle/*.test.ts` | ✅ | ✅ green |
+| RULE-11, 12, 13, 14 | approval, refusal of agents, drafts, lifecycle writes | unit, e2e | `src/rulebook/apply.test.ts`, `scripts/rules-e2e.test.ts` | ✅ | ✅ green |
+| RULE-08 (linter) | missing linter, config error, timeout, base lint | integration | `src/rulebook/linter/*.test.ts`, `src/host/linter.test.ts` | ✅ | ✅ green |
+| GUIDE-05, 06 | deny, retry passes, reads allowed, Xcode payload | unit, e2e | `src/hook-adapters/claude-code.test.ts`, `scripts/host-hook-e2e.test.ts` | ✅ | ✅ green |
+| GUIDE-08 | third attempt escalates, survives a restart, replay not counted | unit, e2e | `src/guide/ledger.test.ts` | ✅ | ✅ green |
+| GUIDE-09 | shell write caught, failed command too, other sessions' changes listed | e2e | `scripts/diff-check-e2e.test.ts` | ✅ | ✅ green |
+| GUIDE-13, COORD-08 | staged and base checks, exit codes, `unchecked` count, same verdict as the hooks | e2e | `scripts/check-e2e.test.ts`, `scripts/verdict-parity.test.ts` | ✅ | ✅ green |
+| INTG-01 | patch parse and apply, same deny shape, trust message | unit, e2e | `src/hook-adapters/codex.test.ts`, `src/hook-adapters/patch.test.ts`, `scripts/codex-hook-e2e.test.ts` | ✅ | ✅ green |
+| MEAS-01 | migration 3, no free text accepted | unit | `src/metrics/metrics.test.ts` | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -64,11 +64,11 @@ Test files are targets from research. Each plan's own `<automated>` command is t
 
 ## Wave 0 Requirements
 
-- [ ] Synthetic Node data fixtures with invented API names: sub-levels, back-ports, anomalous lists, lifted page stability, `name: "Type"`
-- [ ] Sample repository builder with a profile, rules, exceptions and a business folder
-- [ ] Injectable fetch and clock for the catalog
-- [ ] Hand-written hook payloads for the new Claude Code events and for Codex
-- [ ] Not-required CI job for D-42, with `scripts/ci-config.test.ts` updated beside it
+- [x] Synthetic Node data fixtures with invented API names: sub-levels, back-ports, anomalous lists, lifted page stability, `name: "Type"`
+- [x] Sample repository builder with a profile, rules, exceptions and a business folder
+- [x] Injectable fetch and clock for the catalog
+- [x] Hand-written hook payloads for the new Claude Code events and for Codex
+- [x] Not-required CI job for D-42, with `scripts/ci-config.test.ts` updated beside it
 
 ---
 
@@ -84,10 +84,18 @@ Test files are targets from research. Each plan's own `<automated>` command is t
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** validated 2026-12-23. The three manual checks above are still open.
+
+## Validation Audit 2026-12-24
+
+| Metric | Count |
+|---|---|
+| Gaps found | 0 |
+| Resolved | 0 |
+| Escalated | 0 |
