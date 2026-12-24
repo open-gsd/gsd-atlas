@@ -21,6 +21,7 @@ export const WORDING = {
     'Use an API that every Node version in the `engines` range has, or load this module with `await import()` behind a version test.',
   anyWay: 'Use a stable API, or ask a person to allow this one by name.',
   replacement: 'Use {replacement} instead.',
+  bySize: 'Use {replacement} instead, or {sized} for a size.',
   gone: 'Node removed this API. Use one that every Node version in the `engines` range has.',
   notDeprecated: 'Use an API that Node does not mark as deprecated.',
   legacy: 'Prefer a newer API for new code. This one keeps working.',

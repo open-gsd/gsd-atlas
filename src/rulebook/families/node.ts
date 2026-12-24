@@ -91,6 +91,20 @@ export function usable(key: string, facts: FactsPort, context: Context): boolean
 const replacementOf = (api: ApiFacts, facts: FactsPort, context: Context): string | null =>
   api.replacement !== null && usable(api.replacement, facts, context) ? api.replacement : null;
 
+/**
+ * From what makes an instance out of content to what makes one of a size, where a constructor did both. Node's note on
+ * such a constructor is a list, which the reader of notes does not read, so the pair is Atlas's own.
+ */
+const BY_SIZE: ReadonlyMap<string, string> = new Map([['global#Buffer.from', 'global#Buffer.alloc']]);
+
+/** The words that send an agent to `replacement` instead of `key`. */
+function instead(key: string, replacement: string, facts: FactsPort, context: Context): string {
+  const sized = key.endsWith('.new') ? BY_SIZE.get(replacement) : undefined;
+  return sized !== undefined && usable(sized, facts, context)
+    ? fill(WORDING.bySize, { replacement, sized })
+    : fill(WORDING.replacement, { replacement });
+}
+
 export function cited(statement: string, { source, version, read_at }: ApiFacts): Fact {
   const day = /^\d{4}-\d{2}-\d{2}/.exec(read_at)?.[0];
   return { statement, citation: { source, url: source, read_at_version: version, ...(day === undefined ? {} : { read_at: day }) } };
@@ -199,7 +213,7 @@ const deprecated: Family = {
     return {
       found: replacement === null ? 'advice' : 'break',
       key,
-      approved_way: { text: replacement === null ? general : fill(WORDING.replacement, { replacement }) },
+      approved_way: { text: replacement === null ? general : instead(use.key, replacement, facts, context) },
       facts: [cited(statement, api), ...(api.note === null ? [] : [cited(fill(WORDING.noteFact, { note: api.note }), api)])],
       ...sharedOf(use.key),
     };

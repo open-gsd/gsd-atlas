@@ -863,6 +863,8 @@ const NEW_AND_GONE = [
     desc: '<p>Type: End-of-Life</p>\n<p>It is old.</p>',
     meta: { changes: [{ version: 'v22.0.0', description: 'End-of-Life.' }] },
   },
+  // Removed after the lines of a closed range.
+  { type: 'module', textRaw: 'DEP9003: `widgets.later()`', desc: '<p>Type: End-of-Life</p>', meta: { changes: [{ version: 'v25.0.0', description: 'End-of-Life.' }] } },
 ];
 const ASKED = {
   modules: [
@@ -909,11 +911,18 @@ test('ask how answers for a constructor, import.meta and a removed API', async (
     'Use a stable API, or ask a person to allow this one by name. In a file that loads no Node module this is only advice: browsers and bundlers have `import.meta` too.',
   );
   const unwind = await about('widgets.unwind');
-  assert.equal(unwind.way, 'Node removed this API. Use one that every Node version in the `engines` range has.');
+  assert.match(unwind.way ?? '', /^Do not use node:widgets#unwind\b.* Node removed this API\. Use one that every Node version in the `engines` range has\.$/);
   assert.match(unwind.facts, /Node no longer has node:widgets#unwind since 22\.0\.0\./);
   // No row is about making one, so the question is about the function itself.
   assert.deepEqual(await about('new widgets.polish'), await about('widgets.polish'));
   assert.equal((await about('new widgets.polish')).way, usable);
+
+  // A range that ends before the removal has it, and no version is made up for when it came.
+  const closed = { ...SOURCES, 'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '^24.0.0' } })}\n` };
+  const older = await diffWorld(t, { files: closed, document: ASKED });
+  await older.build();
+  const later = (await older.ask({ intent: 'how', symbols: ['widgets.later'] })).data as RuleData;
+  assert.match(later.facts[0]?.statement ?? '', /^node:widgets#later: with no version that added it, /);
 });
 
 // ---------------------------------------------------------------------------------------------
