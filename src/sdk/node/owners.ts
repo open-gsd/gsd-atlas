@@ -87,8 +87,8 @@ export interface Mirror {
   readonly under?: string;
   /** Members of `as` that are another member of `of` than the one of their name. */
   readonly takes?: ReadonlyMap<string, string>;
-  /** A member of `of` that `as` does not share, nor what is below it. */
-  readonly without?: string;
+  /** Members of `of` that `as` does not share, nor what is below them. */
+  readonly without?: readonly string[];
 }
 
 export const MIRRORS: readonly Mirror[] = [
@@ -107,7 +107,14 @@ export const MIRRORS: readonly Mirror[] = [
     ]),
   },
   // Its `Session` is a class of its own.
-  { of: 'inspector', as: 'inspector/promises', without: 'Session' },
+  { of: 'inspector', as: 'inspector/promises', without: ['Session'] },
+  // These modules are one of their own exports, so that code writes their members on that export too. The export is not
+  // written on itself, and `test` and `it` are both the export of their module.
+  { of: 'events', as: 'events', under: 'EventEmitter.', without: ['EventEmitter'] },
+  { of: 'module', as: 'module', under: 'Module.', without: ['Module'] },
+  { of: 'stream', as: 'stream', under: 'Stream.', without: ['Stream'] },
+  { of: 'test', as: 'test', under: 'test.', without: ['test', 'it'] },
+  { of: 'test', as: 'test', under: 'it.', without: ['test', 'it'] },
 ];
 
 /** A copy of only some of a module's members is tried first: `node:sys#types.x` is of `util/types`, not of `util`. */
@@ -124,7 +131,7 @@ export function originalOf(key: string): string | null {
     if (!key.startsWith(start)) continue;
     const member = key.slice(start.length);
     const first = member.split(/[.#]/, 1)[0] as string;
-    return first === without ? null : `node:${of}#${takes?.get(first) ?? first}${member.slice(first.length)}`;
+    return without?.includes(first) === true ? null : `node:${of}#${takes?.get(first) ?? first}${member.slice(first.length)}`;
   }
   return null;
 }
@@ -230,6 +237,34 @@ export function objectOfLostPrefix(page: string, name: string): string | undefin
 export function partKey(key: string): string {
   for (const [start, part] of PARTS) if (key.startsWith(start)) return `${part}${key.slice(start.length)}`;
   return key;
+}
+
+/**
+ * The objects of a file, by the page that describes each. No import gives them: code reaches `import.meta` by words of
+ * the language, and `module` by a name of the scope of a CommonJS module. `names` are what a heading calls the object,
+ * and `bare` the headings of its members that leave that name out.
+ */
+const FILE_OBJECTS: ReadonlyMap<string, { readonly object: string; readonly names: readonly string[]; readonly bare: ReadonlySet<string> }> = new Map([
+  ['esm', { object: 'global#import.meta', names: ['import.meta', 'meta'], bare: new Set<string>() }],
+  [
+    'modules',
+    {
+      object: 'global#module',
+      names: ['module'],
+      bare: new Set(['children', 'exports', 'filename', 'id', 'isPreloading', 'loaded', 'parent', 'path', 'paths']),
+    },
+  ],
+]);
+
+/** The key of a heading that is about an object of a file or a member of one, and the key of that object. */
+export function fileObject(page: string, parts: readonly string[]): { readonly key: string; readonly object: string } | undefined {
+  const about = FILE_OBJECTS.get(page);
+  if (about === undefined) return undefined;
+  const { object, names, bare } = about;
+  const written = parts.join('.');
+  if (bare.has(written)) return { key: `${object}.${written}`, object };
+  const name = names.find((known) => written === known || written.startsWith(`${known}.`));
+  return name === undefined ? undefined : { key: `${object}${written.slice(name.length)}`, object };
 }
 
 /** Names before a dot under which the page of deprecations means a value, not the module of that name. */

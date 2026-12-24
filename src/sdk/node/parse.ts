@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 
 import type { SdkRecord, SdkSymbolRow } from '../../fact-store/index.ts';
 import {
+  fileObject,
   GLOBAL_OBJECTS,
   isNoGlobal,
   keysOfObject,
@@ -322,6 +323,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
   const written = new Map<string, Set<string>>();
   const listed: { code: string; name: string }[] = [];
   const deprecations: Deprecation[] = [];
+  /** The objects of a file that a member was read of. */
+  const objects = new Set<string>();
   let skipped = 0;
   const documentStem = stemOf(document);
 
@@ -390,6 +393,11 @@ function walk(document: Entry, sourceUrl: string): Walked {
 
   /** The key of a name written on a page outside a class, and the module it is imported from. */
   function ownedKey(parts: readonly string[], context: Context, isClass: boolean): { readonly key: string; readonly specifier?: string } {
+    const file = isClass || context.object !== undefined ? undefined : fileObject(context.stem, parts);
+    if (file !== undefined) {
+      objects.add(file.object);
+      return { key: file.key };
+    }
     const receiver = parts.length > 1 ? (parts[0] as string) : (context.object ?? '');
     const lost = parts.length === 1 && context.object === undefined ? objectOfLostPrefix(context.stem, parts[0] as string) : undefined;
     const path = parts.length > 1 ? parts.slice(1).join('.') : lost === undefined ? (parts[0] as string) : `${lost}.${parts[0] as string}`;
@@ -559,11 +567,13 @@ function walk(document: Entry, sourceUrl: string): Walked {
     const holding = context.heldClass === true ? context.inClass?.key : undefined;
     for (const value of listOf(container, 'classes')) classEntry(value, context, holding);
     for (const list of ['methods', 'properties', 'events'] as const) for (const value of listOf(container, list)) member(value, list, context);
-    // Older lines list the loader among the variables of the module scope. The other variables are not read.
+    // Older lines list the loader and the module object among the variables of the module scope. No other is read.
     if (context.stem === 'modules') {
       for (const value of listOf(container, 'vars')) {
         const entry = entryOf(value);
-        if (entry !== undefined && dottedName(entry)?.join('.') === 'require') member(value, 'methods', context);
+        if (entry === undefined) continue;
+        if (dottedName(entry)?.join('.') === 'require') member(value, 'methods', context);
+        else if (textOf(entry, 'name') === 'module') children(entry, { ...context, depth: context.depth + 1 });
       }
     }
     if (context.inClass === undefined) return;
@@ -613,6 +623,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
     const pageStability = sectionLevels.get(specifier) ?? (levels.size === 1 ? ([...levels][0] as string | null) : null);
     if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability, held: null });
   }
+  // A member is read only where its object is known, so the object has a row, without a level of its own.
+  for (const object of objects) if (!rows.has(object)) add(object, 'property', {}, { pageStability: null, held: null });
   addDeprecations(rows, deprecations, { sourceUrl, written, modules });
   mirror(rows);
   shareWithGlobals(rows);
@@ -678,7 +690,8 @@ function mirror(rows: Map<string, SdkSymbolRow[]>): void {
       if (!key.startsWith(`${from}#`)) continue;
       const member = key.slice(from.length + 1);
       const first = member.split(/[.#]/, 1)[0] as string;
-      if (first === without) continue;
+      // Below a member of `as`, an instance member of the same module would only be there twice.
+      if (without?.includes(first) === true || (under !== undefined && !isImportable(key))) continue;
       if (takes?.has(first) !== true) copies.push([`${to}${member}`, candidates]);
       for (const [name, source] of takes ?? []) if (source === first) copies.push([`${to}${name}${member.slice(first.length)}`, candidates]);
     }
