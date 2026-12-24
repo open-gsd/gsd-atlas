@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { satisfies } from 'semver';
-import { availabilityOver, effectiveRange, linesFrom, linesIn, type Availability } from './node-range.ts';
+import { availabilityOver, effectiveRange, linesBefore, linesFrom, linesIn, type Availability } from './node-range.ts';
 
 interface Case {
   readonly added: readonly string[];
@@ -205,4 +205,12 @@ test('the lines a range is judged by run from its lowest one to the newest known
   assert.deepEqual(linesFrom('^26.0.0', 26), [26]);
   assert.deepEqual(linesFrom('>=20.12 <21 || ^24', 25), [20, 21, 22, 23, 24, 25]);
   for (const engines of ['>=27', 'not a range', null]) assert.deepEqual(linesFrom(engines, 26), [], String(engines));
+});
+
+test('the line that is read below a range', () => {
+  for (const engines of ['>=22.0.0', '^24.0.0', '>=21.0.0', '^22.0.0 || ^24.0.0']) assert.deepEqual(linesBefore(engines, 26), [20], engines);
+  // A range that reaches line 20 or one below it has that line, or an older one, among its own.
+  for (const engines of ['>=20.0.0', '^20.0.0 || ^24.0.0', '>=18.0.0', '>=27', 'not a range', null]) {
+    assert.deepEqual(linesBefore(engines, 26), [], String(engines));
+  }
 });

@@ -326,6 +326,41 @@ test('a newer line that can not be read leaves a closed range missing, and its o
   assert.deepEqual(await made.lines(), ['node:24.1.0']);
 });
 
+test('the line below a range is read last, and a range is ready without it', async (t) => {
+  const made = kept(t);
+  made.site.releases = ['20.1.0', '22.1.0', '24.1.0', '25.2.0'];
+  made.site.answers.set(urlOf('20.1.0'), offline);
+  const keeper = made.keeper();
+  assert.equal(await keeper.ready('^24'), 'ready');
+  assert.deepEqual(made.site.urls, [INDEX, urlOf('24.1.0'), urlOf('25.2.0'), urlOf('20.1.0')]);
+  assert.deepEqual(keeper.lastReport(), {
+    built: ['node:24.1.0', 'node:25.2.0'],
+    kept: [],
+    failed: [{ source: urlOf('20.1.0'), reason: 'offline' }],
+  });
+
+  // The range has what it needs, so no want starts a request for the older line alone.
+  made.site.urls.length = 0;
+  keeper.want('^24');
+  await aMoment();
+  assert.deepEqual(made.site.urls, []);
+
+  made.site.answers.clear();
+  assert.deepEqual(await keeper.refresh(), { built: ['node:20.1.0'], kept: ['node:24.1.0', 'node:25.2.0'], failed: [] });
+  assert.deepEqual(made.site.urls, [INDEX, urlOf('20.1.0')]);
+  assert.deepEqual([...(await made.lines())].sort(), ['node:20.1.0', 'node:24.1.0', 'node:25.2.0']);
+
+  // With two ranges wanted together, every line a verdict needs comes before the older one.
+  const both = kept(t);
+  both.site.releases = made.site.releases;
+  const two = both.keeper();
+  two.want('>=22');
+  two.want('^24');
+  assert.equal(await two.ready('>=22'), 'ready');
+  await until(() => both.site.urls.length === 5, 'the older line to be asked for');
+  assert.deepEqual(both.site.urls, [INDEX, urlOf('22.1.0'), urlOf('24.1.0'), urlOf('25.2.0'), urlOf('20.1.0')]);
+});
+
 test('a close aborts the build and leaves whole lines', async (t) => {
   const made = kept(t);
   made.site.answers.set(urlOf('25.2.0'), never);

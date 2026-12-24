@@ -26,6 +26,11 @@ export interface ApiFacts {
   readonly read_at: string;
   /** The versions are those of what holds the API, so they prove only where it is missing. */
   readonly lower_bound: boolean;
+  /**
+   * Node removed the API, and only its list of deprecations still names it (D-55). Nothing says since when it was there,
+   * and it has no level.
+   */
+  readonly gone?: true;
 }
 
 export interface FactsPort {

@@ -19,7 +19,7 @@ import { isCorruptionError, openCatalog } from '../fact-store/index.ts';
 import type { Catalog } from '../fact-store/index.ts';
 import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
-import { effectiveRange, linesFrom } from '../rulebook/index.ts';
+import { effectiveRange, linesBefore, linesFrom } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
 import { NODE_PARSER_VERSION, buildNodeFacts, buildTypescriptFacts, typescriptInstall } from '../sdk/index.ts';
 import type { BuildReport } from '../sdk/index.ts';
@@ -176,7 +176,10 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
       view = viewOf(catalog);
     });
 
-  /** Build the lines of every wanted range and recheck the lines the catalog holds. */
+  /**
+   * Build the lines of every wanted range and recheck the lines the catalog holds. Last comes what is read below a range:
+   * no verdict waits for it, so a build that is cut short leaves it out first.
+   */
   async function build(catalog: Catalog): Promise<BuildReport> {
     const { held } = viewOf(catalog);
     let covered: readonly string[] | undefined;
@@ -187,7 +190,10 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
       signal: abort.signal,
       linesFor: (newest) => {
         covered = [...wanted];
-        return [...new Set([...held, ...covered.flatMap((range) => linesFrom(range, newest))])];
+        const ascending = (lines: readonly number[]): readonly number[] => [...lines].sort((a, b) => a - b);
+        const needed = ascending(covered.flatMap((range) => linesFrom(range, newest)));
+        const older = covered.flatMap((range) => linesBefore(range, newest));
+        return [...new Set([...needed, ...ascending([...held]), ...older])];
       },
     });
     view = viewOf(catalog);

@@ -158,6 +158,25 @@ test('a proven guard passes, and one that cannot be read is advice', async () =>
   }
 });
 
+test('an API that is gone is a break that names what Node names instead', async () => {
+  const gone = api({ added: ['0.0.0'], removed: ['22.0.0'], stability: null, stability_from: null, replacement: 'node:widgets#turn', gone: true });
+  const code = `${NS}widgets.spin();\n`;
+  const { breaks, advice } = await judged({ [SPIN]: gone, 'node:widgets#turn': api() }, [added(code)]);
+  assert.deepEqual(breaks.map(short), [`api-availability ${SPIN} Use node:widgets#turn instead.`]);
+  assert.deepEqual(advice, []);
+  assert.deepEqual(
+    breaks[0]?.facts.map((fact) => fact.statement),
+    [`Node no longer has ${SPIN} since 22.0.0. Of what \`engines\` allows, it is missing in >=22.0.0.`],
+  );
+
+  const way = 'Node removed this API. Use one that every Node version in the `engines` range has.';
+  // The range lacks a part of what Node names instead, so it is not named.
+  const lacked = await told({ [SPIN]: gone, 'node:widgets#turn': api({ added: NEW }) }, code);
+  assert.deepEqual(lacked, { breaks: [`api-availability ${SPIN} ${way}`], advice: [] });
+  const nameless = await told({ [SPIN]: { ...gone, replacement: null } }, `import { spin } from 'node:widgets';\nspin();\n`);
+  assert.deepEqual(nameless, { breaks: [`api-availability ${SPIN} ${way}`], advice: [] });
+});
+
 test('a static import is a break whose approved way is to import the module and test the member', async () => {
   const apis = { [SPIN]: api({ added: NEW }) };
   const { breaks } = await judged(apis, [added("import { spin } from 'node:widgets';\nif (typeof spin === 'function') spin();\n")]);
@@ -178,6 +197,20 @@ test('a deprecated API with a replacement that passes is a break', async () => {
     breaks[0]?.facts.map((fact) => fact.statement),
     [`${SPIN} is deprecated in Node ${VERSION}.`, `The note on it reads: ${note}`],
   );
+});
+
+test('a constructor with two replacements names both', async () => {
+  const [made, from, alloc] = ['global#Buffer.new', 'global#Buffer.from', 'global#Buffer.alloc'];
+  const apis = { [made]: api({ stability: '0', replacement: from }), [from]: api(), [alloc]: api() };
+  const said = (over: Readonly<Record<string, ApiFacts>>, code: string) => told(over, code, { facts: factsOf(over, { globals: ['Buffer'] }) });
+  const broken = (key: string, way: string) => ({ breaks: [`deprecated-api ${key} ${way}`], advice: [] });
+
+  assert.deepEqual(await said(apis, 'new Buffer(5);\n'), broken(made, `Use ${from} instead, or ${alloc} for a size.`));
+  // What makes one of a size is named only where the range has it.
+  assert.deepEqual(await said({ ...apis, [alloc]: api({ added: NEW }) }, 'new Buffer(5);\n'), broken(made, `Use ${from} instead.`));
+  // And only where the finding is about making one.
+  const other = { 'global#Buffer.slow': api({ stability: '0', replacement: from }), [from]: api(), [alloc]: api() };
+  assert.deepEqual(await said(other, 'Buffer.slow(5);\n'), broken('global#Buffer.slow', `Use ${from} instead.`));
 });
 
 test('a replacement the target lacks is never recommended', async () => {

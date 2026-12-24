@@ -9,6 +9,8 @@
  * A replacement is named as the approved way only when it passes the same three tests (PROF-06); a built-in of JavaScript's
  * own, which Node gives no level, only when every allowed version has it (D-53). What is not known is never a finding. A finding about a global that browsers have too says so, and the judge decides by the file (D-54).
  */
+import { compare } from 'semver';
+
 import { availabilityOver } from '../node-range.ts';
 import type { Availability } from '../node-range.ts';
 import type { ApiUse } from '../uses/analyse.ts';
@@ -78,6 +80,8 @@ export function usable(key: string, facts: FactsPort, context: Context): boolean
   const { engines } = context;
   const api = facts.api(key);
   if (api === null) return builtinEverywhere(key, facts, context);
+  // No agent is sent to an API that Node has removed, whichever versions the range allows.
+  if (api.gone === true) return false;
   const level = levelOf(api);
   if (level !== null && level !== STABLE) return false;
   // Without a range there is no target that could lack it.
@@ -86,6 +90,20 @@ export function usable(key: string, facts: FactsPort, context: Context): boolean
 
 const replacementOf = (api: ApiFacts, facts: FactsPort, context: Context): string | null =>
   api.replacement !== null && usable(api.replacement, facts, context) ? api.replacement : null;
+
+/**
+ * From what makes an instance out of content to what makes one of a size, where a constructor did both. Node's note on
+ * such a constructor is a list, which the reader of notes does not read, so the pair is Atlas's own.
+ */
+const BY_SIZE: ReadonlyMap<string, string> = new Map([['global#Buffer.from', 'global#Buffer.alloc']]);
+
+/** The words that send an agent to `replacement` instead of `key`. */
+function instead(key: string, replacement: string, facts: FactsPort, context: Context): string {
+  const sized = key.endsWith('.new') ? BY_SIZE.get(replacement) : undefined;
+  return sized !== undefined && usable(sized, facts, context)
+    ? fill(WORDING.bySize, { replacement, sized })
+    : fill(WORDING.replacement, { replacement });
+}
 
 export function cited(statement: string, { source, version, read_at }: ApiFacts): Fact {
   const day = /^\d{4}-\d{2}-\d{2}/.exec(read_at)?.[0];
@@ -110,6 +128,20 @@ function availableWay({ key, static_import }: ApiUse): { readonly text: string; 
   return { text: WORDING.importThenTest, ...(MEMBER.test(member) ? { example } : {}) };
 }
 
+/** The highest of `versions`: from that one on no version has the API. */
+const lastOf = (versions: readonly string[]): string => [...versions].sort(compare).at(-1) ?? '';
+
+/**
+ * The approved way of an API that is not in the whole range. For one with a removed version it is what Node names instead,
+ * when an agent may be sent there (D-55).
+ */
+function missingWay(use: ApiUse, api: ApiFacts, facts: FactsPort, context: Context): { readonly text: string; readonly example?: string } {
+  if (api.removed.length === 0) return availableWay(use);
+  const replacement = replacementOf(api, facts, context);
+  if (replacement !== null) return { text: fill(WORDING.replacement, { replacement }) };
+  return api.gone === true ? { text: WORDING.gone } : availableWay(use);
+}
+
 const availability: Family = {
   id: 'atlas/api-availability',
   platforms: ['node'],
@@ -119,7 +151,8 @@ const availability: Family = {
     return linesReady(facts) ? null : 'sdk_facts_missing';
   },
 
-  decide(use, facts, { engines }): Decision {
+  decide(use, facts, context): Decision {
+    const { engines } = context;
     const api = facts.api(use.key);
     const { guard } = use;
     if (api === null || engines === null || guard?.kind === 'presence') return 'pass';
@@ -128,11 +161,15 @@ const availability: Family = {
     if (range === null) return 'pass';
     const found = over(api, range);
     if (found.state !== 'absent') return 'pass';
-    const statement = fill(api.lower_bound ? WORDING.heldFact : WORDING.missingFact, { api: use.key, lacking: found.lacking.join(', ') });
+    const lacking = found.lacking.join(', ');
+    const statement =
+      api.gone === true
+        ? fill(WORDING.goneFact, { api: use.key, since: lastOf(api.removed), lacking })
+        : fill(api.lower_bound ? WORDING.heldFact : WORDING.missingFact, { api: use.key, lacking });
     return {
       found: guard?.kind === 'unread' ? 'advice' : 'break',
       key: use.key,
-      approved_way: availableWay(use),
+      approved_way: missingWay(use, api, facts, context),
       facts: [cited(statement, api)],
       ...sharedOf(use.key),
     };
@@ -176,7 +213,7 @@ const deprecated: Family = {
     return {
       found: replacement === null ? 'advice' : 'break',
       key,
-      approved_way: { text: replacement === null ? general : fill(WORDING.replacement, { replacement }) },
+      approved_way: { text: replacement === null ? general : instead(use.key, replacement, facts, context) },
       facts: [cited(statement, api), ...(api.note === null ? [] : [cited(fill(WORDING.noteFact, { note: api.note }), api)])],
       ...sharedOf(use.key),
     };

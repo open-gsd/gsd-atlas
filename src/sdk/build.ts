@@ -25,7 +25,10 @@ import { readTypesPackages } from './typescript/types-packages.ts';
 
 export interface BuildNodeFactsOptions {
   readonly catalog: Catalog;
-  /** The Node lines that are needed, given the newest released major. Profiles and ranges are the caller's. */
+  /**
+   * The Node lines that are wanted, given the newest released major. They are built in the order given, each once, so
+   * that a build that is cut short leaves out the last ones. Profiles and ranges are the caller's.
+   */
   readonly linesFor: (newestMajor: number) => readonly number[];
   readonly fetch?: typeof fetch | undefined;
   readonly clock: Clock;
@@ -212,7 +215,7 @@ async function run(options: BuildNodeFactsOptions): Promise<Run> {
   const lines = new Set<number>();
 
   if (releases !== undefined) {
-    for (const line of [...options.linesFor(releases.newest)].sort((a, b) => a - b)) lines.add(line);
+    for (const line of options.linesFor(releases.newest)) lines.add(line);
     let released = 0;
     for (const line of lines) {
       const release = releases.of(line);

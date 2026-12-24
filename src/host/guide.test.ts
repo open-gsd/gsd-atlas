@@ -532,9 +532,11 @@ interface DiffWorldOptions {
   readonly confirm?: boolean;
   readonly files?: Readonly<Record<string, string>>;
   readonly host?: WorldOptions['host'];
+  /** The Node document whose facts the catalog holds. */
+  readonly document?: object;
 }
 
-async function diffWorld(t: TestContext, { confirm = true, files = SOURCES, host = {} }: DiffWorldOptions = {}) {
+async function diffWorld(t: TestContext, { confirm = true, files = SOURCES, host = {}, document = WIDGETS }: DiffWorldOptions = {}) {
   const dirs = makeTempDir();
   t.after(() => dirs.cleanup());
   const cacheRoot = path.join(dirs.path, 'cache');
@@ -545,7 +547,7 @@ async function diffWorld(t: TestContext, { confirm = true, files = SOURCES, host
   });
   const root = world.repo.dir;
   const catalog = await openCatalog({ file: catalogFile(cacheRoot) });
-  const parsed = parseNodeApi(WIDGETS, { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt: '2026-12-23T00:00:00.000Z' });
+  const parsed = parseNodeApi(document, { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt: '2026-12-23T00:00:00.000Z' });
   assert.ok(!('error' in parsed), JSON.stringify(parsed));
   catalog.replaceSdk(parsed.sdk, parsed.symbols);
   catalog.close();
@@ -850,6 +852,77 @@ test('ask how finds an API by each of its names', async (t) => {
 
   const global = await about('Sprocket');
   assert.match(global.approved_way?.text ?? '', /In a file that loads no Node module this is only advice: browsers have this global too\.$/);
+});
+
+/** An entry of the page of deprecations: the constructor of an invented class, and an invented function that is gone. */
+const NEW_AND_GONE = [
+  { type: 'module', textRaw: 'DEP9001: `widgets.Gear()` constructor', desc: '<p>Type: Runtime</p>\n<p>Use <code>widgets.polish()</code> instead.</p>' },
+  {
+    type: 'module',
+    textRaw: 'DEP9002: `widgets.unwind()`',
+    desc: '<p>Type: End-of-Life</p>\n<p>It is old.</p>',
+    meta: { changes: [{ version: 'v22.0.0', description: 'End-of-Life.' }] },
+  },
+  // Removed after the lines of a closed range.
+  { type: 'module', textRaw: 'DEP9003: `widgets.later()`', desc: '<p>Type: End-of-Life</p>', meta: { changes: [{ version: 'v25.0.0', description: 'End-of-Life.' }] } },
+];
+const ASKED = {
+  modules: [
+    {
+      type: 'module',
+      name: 'widgets',
+      textRaw: 'Widgets',
+      source: 'doc/api/widgets.md',
+      methods: [{ type: 'method', name: 'polish', textRaw: '`widgets.polish()`', stability: 2, meta: { added: ['v20.0.0'] } }],
+      classes: [{ type: 'class', name: 'Gear', textRaw: 'Class: `widgets.Gear`', stability: 2, meta: { added: ['v20.0.0'] } }],
+    },
+    // The object is of the language; its member is invented.
+    {
+      type: 'module',
+      name: 'esm',
+      textRaw: 'ESM',
+      source: 'doc/api/esm.md',
+      stability: 2,
+      properties: [
+        { type: 'property', name: 'meta', textRaw: '`meta` {Object}', properties: [{ type: 'number', name: 'spin', textRaw: '`spin` {number}', stability: 1 }] },
+      ],
+    },
+  ],
+  miscs: [{ type: 'misc', textRaw: 'Deprecated things', source: 'doc/api/deprecations.md', miscs: [{ type: 'misc', textRaw: 'The list', modules: NEW_AND_GONE }] }],
+};
+
+test('ask how answers for a constructor, import.meta and a removed API', async (t) => {
+  const made = await diffWorld(t, { document: ASKED });
+  await made.build();
+  const about = async (symbol: string) => {
+    const reply = await made.ask({ intent: 'how', symbols: [symbol] });
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    const data = reply.data as RuleData;
+    return { way: data.approved_way?.text ?? null, facts: data.facts.map(({ statement }) => statement).join(' ') };
+  };
+  const usable = 'Use it: every Node version that the confirmed `engines` range allows has it.';
+
+  for (const symbol of ['new widgets.Gear', 'new widgets.Gear(1)', 'new Gear']) {
+    assert.equal((await about(symbol)).way, 'Use node:widgets#polish instead.', symbol);
+  }
+  assert.equal((await about('widgets.Gear')).way, usable);
+  assert.equal(
+    (await about('import.meta.spin')).way,
+    'Use a stable API, or ask a person to allow this one by name. In a file that loads no Node module this is only advice: browsers and bundlers have `import.meta` too.',
+  );
+  const unwind = await about('widgets.unwind');
+  assert.match(unwind.way ?? '', /^Do not use node:widgets#unwind\b.* Node removed this API\. Use one that every Node version in the `engines` range has\.$/);
+  assert.match(unwind.facts, /Node no longer has node:widgets#unwind since 22\.0\.0\./);
+  // No row is about making one, so the question is about the function itself.
+  assert.deepEqual(await about('new widgets.polish'), await about('widgets.polish'));
+  assert.equal((await about('new widgets.polish')).way, usable);
+
+  // A range that ends before the removal has it, and no version is made up for when it came.
+  const closed = { ...SOURCES, 'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '^24.0.0' } })}\n` };
+  const older = await diffWorld(t, { files: closed, document: ASKED });
+  await older.build();
+  const later = (await older.ask({ intent: 'how', symbols: ['widgets.later'] })).data as RuleData;
+  assert.match(later.facts[0]?.statement ?? '', /^node:widgets#later: with no version that added it, /);
 });
 
 // ---------------------------------------------------------------------------------------------

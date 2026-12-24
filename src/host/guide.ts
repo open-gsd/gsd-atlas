@@ -425,11 +425,23 @@ const mayBeCode = (file: string): boolean => isCodeFile(file) || path.posix.extn
 const under = (file: string, folder: string): boolean => file === folder || file.startsWith(`${folder}/`);
 const bare = (key: string): string => key.replace(/^node:/, '');
 
+/** `new X` and `new X(…)` name the making of an `X`. */
+const MADE = /^new\s+([^\s(]+)\s*(?:\(.*\))?$/s;
+
 /**
  * The catalog keys that `symbol` names: as written, as a module's member, or as a global. Each is looked up as a use of
- * it is spelt (`util.types.x` is `node:util/types#x`) and as it stands.
+ * it is spelt (`util.types.x` is `node:util/types#x`) and as it stands. For the making of an instance they are the keys
+ * about that, and where no row is about it, those of what is made.
  */
 function keysOf(symbol: string, facts: FactsPort, modules: readonly string[]): string[] {
+  const [, made] = MADE.exec(symbol) ?? [];
+  if (made === undefined) return namedBy(symbol, facts, modules);
+  const keys = namedBy(made, facts, modules);
+  const making = keys.map((key) => `${key}.new`).filter((key) => facts.api(key) !== null);
+  return making.length > 0 ? making : keys;
+}
+
+function namedBy(symbol: string, facts: FactsPort, modules: readonly string[]): string[] {
   const known = (keys: readonly string[]): string[] =>
     [...new Set(keys.flatMap((key) => [foldKey(key), key]))].filter((key) => facts.api(key) !== null);
   if (symbol.includes('#')) return known(symbol.startsWith('node:') ? [symbol] : [symbol, `node:${symbol}`]);
@@ -444,18 +456,31 @@ function keysOf(symbol: string, facts: FactsPort, modules: readonly string[]): s
   return apis.length > SAME_NAME_MAX ? [] : apis;
 }
 
-/** A line of code that uses the API of `key`, for the judge to decide. Null: such a use can not be written. */
+/** A name that starts with a capital is a class by JavaScript's custom. */
+const CLASS_NAME = /^[A-Z]/;
+
+/**
+ * A line of code that uses the API of `key`, for the judge to decide. Null: such a use can not be written. A key of making
+ * an instance is written with `new`. A class is named and not called: a call would make one, which is not what the
+ * question is about.
+ */
 function useOf(key: string): string | null {
   const [module = '', member, ...instance] = key.split('#');
   const names = member?.split('.') ?? [];
   if (instance.length > 0 || !names.every((name) => MEMBER_NAME.test(name))) return null;
-  if (module === 'global') return `${names.join('.')}();\n`;
-  return `import * as api from ${JSON.stringify(module)};\n${names.length === 0 ? '' : `api.${names.join('.')}();\n`}`;
+  const makes = names.at(-1) === 'new' && names.length > 1;
+  const path = makes ? names.slice(0, -1) : names;
+  const expression = [...(module === 'global' ? [] : ['api']), ...path].join('.');
+  const use = makes ? `new ${expression}();\n` : `${expression}${CLASS_NAME.test(path.at(-1) ?? '') ? '' : '()'};\n`;
+  if (module === 'global') return use;
+  return `import * as api from ${JSON.stringify(module)};\n${names.length === 0 ? '' : use}`;
 }
 
 /** What the catalog says of an API that no rule finds anything about. */
 function stated(key: string, api: ApiFacts, lacking: readonly string[], present: boolean): CitedFact {
-  const added = api.added.length === 0 ? 'with no version that added it' : `added in ${api.added.join(', ')}`;
+  // `0.0.0` stands for an API that was removed and that no document says when it came.
+  const unsaid = api.added.every((version) => version === '0.0.0');
+  const added = unsaid ? 'with no version that added it' : `added in ${api.added.join(', ')}`;
   const range = present ? ' It is in every Node version that the confirmed `engines` range allows.' : '';
   const missing = lacking.length === 0 ? range : ` It is missing in ${lacking.join(', ')}, which the confirmed \`engines\` range allows.`;
   const day = /^\d{4}-\d{2}-\d{2}/.exec(api.read_at)?.[0];
