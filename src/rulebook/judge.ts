@@ -110,9 +110,10 @@ export interface JudgeInput {
   readonly today?: string;
   /**
    * Set by the host when the changes are those of an agent's event, never from what the event says: the places that
-   * `atlas/protected-files` protects. `beyond` are changes of files outside the worktree, which only that rule looks at.
+   * `atlas/protected-files` protects. `also` are changes that only that rule looks at: of files outside the worktree, and
+   * those whose result is not known.
    */
-  readonly agent?: ProtectedPlaces & { readonly beyond?: readonly FileChange[] };
+  readonly agent?: ProtectedPlaces & { readonly also?: readonly FileChange[] };
 }
 
 export interface JudgeDeps {
@@ -281,7 +282,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
     for (const { id } of ids) unchecked.set(`${id}\n${reason}`, { rule_id: id, reason });
   };
   const checked = new Set<string>();
-  const guarded = input.agent === undefined ? undefined : protectedFindings([...input.changes, ...(input.agent.beyond ?? [])], input.agent);
+  const guarded = input.agent === undefined ? undefined : protectedFindings([...input.changes, ...(input.agent.also ?? [])], input.agent);
   if (guarded?.concerned === true) checked.add(PROTECTED_RULE_ID);
   const judgement = (found: Pick<Judgement, 'breaks' | 'advice'> = { breaks: [], advice: [] }): Judgement => {
     const left = applyPrecedence(found, rules, input.today);

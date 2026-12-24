@@ -193,7 +193,7 @@ test('the judge holds the changes of an agent to the rule, and no others', async
 });
 
 test('the judge names the rule for a file beyond the worktree', async () => {
-  const judgement = await judged({ changes: [], agent: { ...PLACES, beyond: [changed('/work/business-rules/a.md', null, '')] } });
+  const judgement = await judged({ changes: [], agent: { ...PLACES, also: [changed('/work/business-rules/a.md', null, '')] } });
   assert.deepEqual(judgement.breaks.map((finding) => finding.path), ['/work/business-rules/a.md']);
 });
 

@@ -245,7 +245,7 @@ test('the approved rule stays in force while a draft waits', async (t) => {
   const after = await made.command(() => made.put(RULE_FILE, changed));
   assert.equal(after.kind, 'redirect', JSON.stringify(after));
   assert.deepEqual(brokenIn(after), [[PROTECTED, RULE_FILE]]);
-  assert.ok(after.kind !== 'proceed' && after.already_written === true && after.draft_path === DRAFT, JSON.stringify(after));
+  assert.ok(after.already_written === true && after.draft_path === DRAFT, JSON.stringify(after));
   // The text the command wrote carries an approval that stood for other words: the committed version is the rule.
   denies(await made.write('src/farewell.ts', WITH_LOGGER), 'repo/logger', OLD_WAY);
   assert.notEqual((await made.stop()).kind, 'proceed');
