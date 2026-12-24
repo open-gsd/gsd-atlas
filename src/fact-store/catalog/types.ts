@@ -17,6 +17,8 @@ export interface SdkRecord {
   /** The source's validator, for a later "has it changed" request. */
   readonly etag: string | null;
   readonly contentSha256: string;
+  /** The version of the parser that made the rows. Absent: none was recorded. */
+  readonly parser?: number;
 }
 
 export interface SdkSymbolRow {
@@ -112,8 +114,8 @@ export interface Catalog {
   removeSdk(sdkId: string): void;
   sdks(platform: string): readonly SdkRecord[];
   symbol(sdkId: string, key: string): SdkSymbolRow | undefined;
-  /** How many symbols the SDK has: 0 for one the catalog does not have. */
-  symbolCount(sdkId: string): number;
+  /** How many symbols the SDK has, or how many of one kind: 0 for one the catalog does not have. */
+  symbolCount(sdkId: string, kind?: string): number;
   /** One row per SDK of `platform`, all read at one moment. */
   symbolAcross(platform: string, key: string): readonly SdkSymbolInSdk[];
   /** The names of the modules any SDK of `platform` has, without a `node:` prefix. */

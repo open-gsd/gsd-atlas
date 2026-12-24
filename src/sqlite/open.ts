@@ -1,5 +1,7 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 import type { Db, DriverModule, DriverName, OpenOptions } from './driver.ts';
-import { DriverUnsupportedError } from './errors.ts';
+import { DbError, DriverUnsupportedError } from './errors.ts';
 
 /** The oldest Node whose node:sqlite is supported: 24.15.0 truncates TEXT at an embedded NUL (Pitfall 2). */
 export const NODE_FLOOR = '24.16.0';
@@ -119,6 +121,27 @@ export function selfTest(driver: DriverModule): Capabilities {
   }
 }
 
+/** The longest wait between two tries of the journal mode. */
+const RETRY_MAX_MS = 50;
+
+/**
+ * Put a writable database in WAL mode. SQLite answers busy at once here, without the busy timeout, while another process
+ * holds a new file, such as one that creates it at the same time. So this waits and tries again, for up to `timeoutMs`.
+ */
+async function useWal(db: Db, timeoutMs: number): Promise<void> {
+  const until = performance.now() + timeoutMs;
+  for (let wait = 1; ; wait = Math.min(wait * 2, RETRY_MAX_MS)) {
+    try {
+      db.pragma('journal_mode', 'WAL'); // an in-memory database answers `memory`; that is fine
+      return;
+    } catch (error) {
+      const left = until - performance.now();
+      if (!(error instanceof DbError && error.code === 'busy') || left <= 0) throw error;
+      await delay(Math.min(wait, left));
+    }
+  }
+}
+
 /**
  * Open a SQLite database. Selects the driver (default node:sqlite), runs the NUL self-test once per driver,
  * then applies the open policy: a writable database gets `journal_mode=WAL`, `synchronous=NORMAL` and
@@ -139,7 +162,7 @@ export async function openDatabase(path: string, options: OpenOptions = {}): Pro
   });
   try {
     if (!readOnly) {
-      db.pragma('journal_mode', 'WAL'); // an in-memory database answers `memory`; that is fine
+      await useWal(db, options.timeoutMs ?? 0);
       db.pragma('synchronous', 'NORMAL');
       db.pragma('foreign_keys', 'ON');
     }

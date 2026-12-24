@@ -4,11 +4,13 @@
  * and id is made up.
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { PROTOCOL_VERSION } from '../host-client/index.ts';
 import type { Diagnostic, Envelope, HostClient, Request } from '../host-client/index.ts';
+import { makeTempDir } from '../test-kit/index.ts';
 import { brokenOffExit } from './exit.ts';
 import { runCli } from './index.ts';
 
@@ -73,7 +75,7 @@ interface Ran {
 }
 
 /** Run one command over a fake client that gives `answer`; an `Error` is thrown by the client. */
-async function run(argv: readonly string[], answer: Envelope | Error = reply(), env: Record<string, string> = {}): Promise<Ran> {
+async function run(argv: readonly string[], answer: Envelope | Error = reply(), env: Record<string, string> = {}, cwd = WORK): Promise<Ran> {
   const requests: Request[] = [];
   const stdout: string[] = [];
   const stderr: string[] = [];
@@ -88,7 +90,7 @@ async function run(argv: readonly string[], answer: Envelope | Error = reply(), 
     version: () => '9.9.9',
     stdout: { write: (text) => stdout.push(text) },
     stderr: { write: (text) => stderr.push(text) },
-    cwd: WORK,
+    cwd,
     init: { home: WORK, cwd: WORK, platform: 'linux', env, mcp: { command: 'node', args: [] }, skillsSource: WORK, claude: () => assert.fail('not used') },
   });
   return { exit, out: stdout.join(''), err: stderr.join(''), requests };
@@ -105,20 +107,38 @@ describe('gsd-atlas check: the request', () => {
     assert.deepEqual(requests, [{ protocol: PROTOCOL_VERSION, kind: 'check', args: { worktree: true } }]);
   });
 
-  it('sends the base, the absolute rules folder and the older breaks', async () => {
-    const { requests } = await run(['check', '--base', 'main', '--rules-dir', 'team/rules', '--older', '--repo', 'demo']);
+  it('sends the base, the absolute rules folder and the older breaks', async (t) => {
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    fs.mkdirSync(path.join(tmp.path, 'team', 'rules'), { recursive: true });
+    const { requests } = await run(['check', '--base', 'main', '--rules-dir', 'team/rules', '--older', '--repo', 'demo'], reply(), {}, tmp.path);
     assert.deepEqual(requests[0]?.args, {
-      repo: path.join(WORK, 'demo'),
+      repo: path.join(tmp.path, 'demo'),
       base: 'main',
-      rules_dir: path.join(WORK, 'team', 'rules'),
+      rules_dir: path.join(tmp.path, 'team', 'rules'),
       include_older: true,
     });
   });
 
-  it('keeps an absolute rules folder as it is', async () => {
-    const folder = path.resolve('elsewhere', 'rules');
-    const { requests } = await run(['check', '--rules-dir', folder]);
-    assert.deepEqual(requests[0]?.args, { worktree: true, rules_dir: folder });
+  it('keeps an absolute rules folder as it is', async (t) => {
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    const { requests } = await run(['check', '--rules-dir', tmp.path]);
+    assert.deepEqual(requests[0]?.args, { worktree: true, rules_dir: tmp.path });
+  });
+
+  it('refuses a rules folder that is not there or is a file, before any request', async (t) => {
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    fs.writeFileSync(path.join(tmp.path, 'a-file'), 'x');
+    for (const folder of ['org-rulse', 'a-file']) {
+      for (const argv of [['check', '--base', 'main'], HOOK]) {
+        const ran = await run([...argv, '--rules-dir', folder], reply(), {}, tmp.path);
+        assert.equal(ran.exit, 1, folder);
+        assert.match(ran.err, /--rules-dir is not a folder that can be read/);
+        assert.deepEqual(ran.requests, [], folder);
+      }
+    }
   });
 
   it('sends the index file of GIT_INDEX_FILE with --staged, and none without the variable', async () => {
@@ -400,5 +420,15 @@ describe('gsd-atlas check: the report', () => {
     const ran = await run(['check', '--json'], envelope);
     assert.equal(ran.exit, 4);
     assert.equal(ran.out, `${JSON.stringify(envelope)}\n`);
+  });
+
+  it('--json escapes the marks a CI system reads as commands, without changing a value', async () => {
+    const evil = '##vso[task.made]y.js ##[group]';
+    const envelope = reply({ verdict: redirect({ ...aBreak({ path: evil }) }) });
+    for (const answer of [envelope, failure('not_a_repo', evil)]) {
+      const ran = await run(['check', '--json'], answer);
+      assert.doesNotMatch(ran.out + ran.err, /##[a-z]*\[/i);
+      assert.deepEqual(JSON.parse(ran.out), answer);
+    }
   });
 });

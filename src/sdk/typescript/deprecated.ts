@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import type ts from 'typescript';
 
 import type { SdkSymbolRow } from '../../fact-store/index.ts';
+import { WORDS } from '../node/replacement.ts';
 
 /** `instance_*` members are reached through a value of the type, which no import or global name gives (D-08). */
 export type ApiKind =
@@ -311,11 +312,16 @@ function oneLine(note: string): string | null {
   return line === '' ? null : line.slice(0, MAX_NOTE);
 }
 
-const CUE = /\b(?:use|using|replaced (?:by|with)|superseded by|prefer|in favou?r of|switch to|migrate to)\b:?\s+(?:(?:the|a|an)\s+)?/gi;
+/** `check` is a cue only before "instead", which `namedIn` looks for. */
+const CUE = new RegExp(
+  String.raw`\b(use|using|replaced (?:by|with)|superseded by|prefer|in favou?r of|switch to|migrate to|check)\b:?\s+${WORDS}`,
+  'gi',
+);
+const INSTEAD = /^[^.;]*?\sinstead\b/i;
 const NEGATED = /\b(?:not|never|don't|cannot|avoid)\s+$/i;
 /** A name right after the cue: a link, a code span, or a bare name that the sentence does not go on from. */
 const NAMED =
-  /^(?:\{@link(?:code|plain)?\s+([^}\s|]+)[^}]*\}|`([^`]+)`|(?:new\s+)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(?=\s*(?:$|\(|[.,;:!)](?:\s|$)|(?:instead|or|rather)\b)))/;
+  /^(?:\{@link(?:code|plain)?\s+([^}\s|]+)[^}]*\}|`([^`]+)`|(?:new\s+)?\.?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(?=\s*(?:$|\(|[.,;:!)](?:\s|$)|(?:instead|or|rather)\b)))/;
 
 /** The names a note says to use instead. */
 function namedIn(note: string): string[] {
@@ -323,10 +329,11 @@ function namedIn(note: string): string[] {
   const out: string[] = [];
   for (const cue of text.matchAll(CUE)) {
     if (NEGATED.test(text.slice(0, cue.index))) continue;
-    const match = NAMED.exec(text.slice(cue.index + cue[0].length));
+    const rest = text.slice(cue.index + cue[0].length);
+    const match = NAMED.exec(rest);
     const written = match?.[1] ?? match?.[2] ?? match?.[3];
-    if (written === undefined) continue;
-    const name = /^(?:new\s+)?([A-Za-z_$][\w$.#]*)(?=$|[(<])/.exec(written)?.[1];
+    if (written === undefined || (cue[1]?.toLowerCase() === 'check' && !INSTEAD.test(rest.slice(match?.[0].length)))) continue;
+    const name = /^(?:new\s+)?\.?([A-Za-z_$][\w$.#]*)(?=$|[(<])/.exec(written)?.[1];
     if (name !== undefined) out.push(name.replaceAll('#', '.').replace('.prototype.', '.'));
   }
   return out;

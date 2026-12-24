@@ -38,9 +38,24 @@ export interface BuildReport {
   readonly built: readonly string[];
   /** The ids of the SDKs that were already the newest release of their line. */
   readonly kept: readonly string[];
-  /** One entry per source that gave nothing: its URL and why. */
+  /** One entry per source that gave nothing, or far less than it should: its URL and why. */
   readonly failed: readonly { readonly source: string; readonly reason: string }[];
 }
+
+/**
+ * Which parser wrote the rows of the Node facts. A catalog keeps what it read, so raise this with every change that can
+ * make `node/parse.ts`, `node/owners.ts`, `node/replacement.ts`, `node/stability.ts` or `node/releases.ts` give other
+ * rows for the same document: the releases it holds are then downloaded and read again.
+ */
+const NODE_PARSER_VERSION = 1;
+/**
+ * The same for the facts of installed packages: raise it with every change that can make `typescript/library.ts`,
+ * `typescript/types-packages.ts` or `typescript/deprecated.ts` give other rows for the same files.
+ */
+const TYPESCRIPT_PARSER_VERSION = 1;
+/** A kind with fewer rows than this on the line before says nothing by shrinking. */
+const COMPARABLE_ROWS = 20;
+const KINDS = ['class', 'method', 'property', 'event', 'instance-method', 'instance-property'];
 
 const INDEX_URL = `${NODE_HOST}${NODE_INDEX_PATH}`;
 /** The catalog's platform of the release list itself: one row per line, with its newest release in `added`. */
@@ -85,7 +100,9 @@ const releaseRow = (line: number, release: string): SdkSymbolRow => ({
 function storedReleases(catalog: Catalog): (Releases & { readonly etag: string | null }) | undefined {
   const [record] = catalog.sdks(RELEASES);
   if (record === undefined) return undefined;
-  return { newest: lineOf(record.version), etag: record.etag, of: (line) => catalog.symbol(record.id, String(line))?.added[0] };
+  // Without a validator the list is sent again, for a newer parser to read.
+  const etag = record.parser === NODE_PARSER_VERSION ? record.etag : null;
+  return { newest: lineOf(record.version), etag, of: (line) => catalog.symbol(record.id, String(line))?.added[0] };
 }
 
 /** List a source that failed, and store the reason with what is known of it. */
@@ -129,7 +146,7 @@ async function readReleases(options: BuildNodeFactsOptions, found: Found): Promi
   }
   const record = { id: `${RELEASES}:index`, platform: RELEASES, version, build: null, variant: null };
   const rows = [...releases].map(([line, release]) => releaseRow(line, release));
-  catalog.replaceSdk({ ...record, sourceUrl: INDEX_URL, readAt, etag: got.etag, contentSha256: got.sha256 }, rows);
+  catalog.replaceSdk({ ...record, sourceUrl: INDEX_URL, readAt, etag: got.etag, contentSha256: got.sha256, parser: NODE_PARSER_VERSION }, rows);
   catalog.putSource({ url: INDEX_URL, etag: got.etag, readAt, sha256: got.sha256, lastFailure: null });
   return { newest, of: (line) => releases.get(line) };
 }
@@ -146,8 +163,11 @@ async function buildLine(options: BuildNodeFactsOptions, found: Found, line: num
   if (older.length < held.length) {
     // An earlier build may have been interrupted between writing this release and removing the one before.
     dropOlder();
-    found.kept.push(id);
-    return;
+    // What an earlier parser read stays until the download below has succeeded.
+    if (held.some((sdk) => sdk.id === id && sdk.parser === NODE_PARSER_VERSION)) {
+      found.kept.push(id);
+      return;
+    }
   }
 
   const path = apiPath(release);
@@ -162,10 +182,26 @@ async function buildLine(options: BuildNodeFactsOptions, found: Found, line: num
   const before = Math.max(0, ...older.map((sdk) => catalog.symbolCount(sdk.id)));
   if ('error' in parsed || parsed.symbols.length * 2 < before) return noteFailure(catalog, found, url, 'not_an_api_document');
 
-  catalog.replaceSdk({ ...parsed.sdk, etag: got.etag, contentSha256: got.sha256 }, parsed.symbols);
+  catalog.replaceSdk({ ...parsed.sdk, etag: got.etag, contentSha256: got.sha256, parser: NODE_PARSER_VERSION }, parsed.symbols);
   dropOlder();
   catalog.putSource({ url, etag: got.etag, readAt, sha256: got.sha256, lastFailure: null });
   found.built.push(id);
+}
+
+/**
+ * List each held line with far fewer rows of a kind than the line before it, which is what a document written in a shape
+ * the parser does not know looks like. The line keeps what was read.
+ */
+function noteThinLines(catalog: Catalog, found: Found): void {
+  const held = [...catalog.sdks('node')].sort((a, b) => lineOf(a.version) - lineOf(b.version));
+  held.slice(1).forEach((sdk, at) => {
+    const before = held[at] as SdkRecord;
+    const thin = KINDS.some((kind) => {
+      const had = catalog.symbolCount(before.id, kind);
+      return had >= COMPARABLE_ROWS && catalog.symbolCount(sdk.id, kind) * 2 < had;
+    });
+    if (thin) found.failed.push({ source: sdk.sourceUrl, reason: 'fewer_rows_than_line_before' });
+  });
 }
 
 async function run(options: BuildNodeFactsOptions): Promise<Run> {
@@ -188,6 +224,7 @@ async function run(options: BuildNodeFactsOptions): Promise<Run> {
       await buildLine(options, found, line, release);
     }
     if (released === 0) found.failed.push({ source: INDEX_URL, reason: 'no_released_line' });
+    if (!aborted()) noteThinLines(options.catalog, found);
   }
 
   return {
@@ -244,10 +281,10 @@ function storeInstalled(
   const variant = sdk.variant === null ? content : `${sdk.variant}.${content}`;
   const [version = sdk.version, build = null] = sdk.version.split('+');
   const id = sdkId({ platform: sdk.platform, version, build, variant });
-  if (catalog.sdks(sdk.platform).some((held) => held.id === id)) {
+  if (catalog.sdks(sdk.platform).some((held) => held.id === id && held.parser === TYPESCRIPT_PARSER_VERSION)) {
     found.kept.push(id);
   } else {
-    catalog.replaceSdk({ ...sdk, id, variant, readAt: timeNow(clock) }, symbols);
+    catalog.replaceSdk({ ...sdk, id, variant, readAt: timeNow(clock), parser: TYPESCRIPT_PARSER_VERSION }, symbols);
     found.built.push(id);
   }
   found.sdks.push(id);
@@ -266,7 +303,11 @@ export async function buildTypescriptFacts(options: BuildTypescriptFactsOptions)
   const library = await readTypescriptLib({ installed, lib, target, platform: process.platform, arch: process.arch });
   if ('missing' in library) found.failed.push({ source: 'npm:typescript', reason: library.missing });
   else if (library.symbols.length === 0) found.failed.push({ source: library.sdk.sourceUrl, reason: 'not_readable' });
-  else storeInstalled(options, found, library.sdk, library.symbols);
+  else {
+    storeInstalled(options, found, library.sdk, library.symbols);
+    // Some of what `lib` names was not read, so the facts stored above are not all of them.
+    if (library.unread > 0) found.failed.push({ source: library.sdk.sourceUrl, reason: 'not_readable' });
+  }
 
   for (const { sdk, symbols, unread } of await readTypesPackages({ installed })) {
     await nextTurn();

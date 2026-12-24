@@ -28,7 +28,7 @@ This guide registers the `gsd-atlas-mcp` server in the user-level configuration 
    | --- | --- | --- |
    | `claude` | `~/.claude.json` | `mcpServers["gsd-atlas"]`, only if the file already exists |
    | `cursor` | `~/.cursor/mcp.json` | `mcpServers["gsd-atlas"]`, creating the file if the `~/.cursor` folder exists |
-   | `codex` | `~/.codex/config.toml` | the table `[mcp_servers.gsd-atlas]`, creating the file if the `~/.codex` folder exists |
+   | `codex` | `~/.codex/config.toml` | the table `[mcp_servers.gsd-atlas]`, creating the file if the `~/.codex` folder exists. With `CODEX_HOME` set, both are under that folder |
 
    The entry runs the Node executable that ran `init`, with the absolute path of `dist/bin/gsd-atlas-mcp.js` in the package or the clone as its argument. Where the path of that Node names its version, `init` registers a link from your `PATH` that leads to the same Node and does not name the version, such as Homebrew's `bin/node`, when there is one. It takes none that lies in or leads through a git repository, Homebrew's `/opt/homebrew` excepted. When `init` changes an existing file for the first time, it keeps the original beside it as `<file>.gsd-atlas-backup`.
 
@@ -98,7 +98,7 @@ When either path no longer works, run `init` again, from the new location or wit
 `init` also sets up, at user scope, what lets Atlas judge an agent's work:
 
 - Where the `~/.claude` folder exists: the two skills and the [hooks for Claude Code](../reference/cli.md#hooks-for-claude-code).
-- Where Codex is detected: the two skills in `~/.agents/skills`, and the [hooks for Codex](../reference/cli.md#hooks-for-codex) in `hooks.json` under `$CODEX_HOME`, or under `~/.codex` when that is not set. The MCP entry stays in `~/.codex/config.toml` either way.
+- Where Codex is detected: the two skills in `~/.agents/skills`, and the [hooks for Codex](../reference/cli.md#hooks-for-codex) in `hooks.json` under `$CODEX_HOME`, or under `~/.codex` when that is not set. The MCP entry goes into `config.toml` of the same folder.
 
 `init --remove` takes all of it out again. See [`gsd-atlas init`](../reference/cli.md#gsd-atlas-init). The alpha on npm today, `0.1.0-alpha.0`, sets up less than this; [build from a clone](../../README.md#developer-quickstart) for all of it.
 
