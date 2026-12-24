@@ -94,8 +94,13 @@ export interface RuleWorldOptions {
     /** False: nobody confirms the environment profile. */
     readonly confirm?: boolean;
   };
-  /** False: the catalog holds no Node data. */
-  readonly facts?: boolean;
+  /**
+   * False: the catalog holds no Node data. 'download': the host downloads Node's own from nodejs.org, the one case with
+   * the network, and the caller waits for it (the flow over a clone, plan 05-44).
+   */
+  readonly facts?: boolean | 'download';
+  /** A repository that is already there, and a folder for the world's cache, data, state and settings. The caller removes both. */
+  readonly at?: { readonly repo: TempGitRepo; readonly scratch: string };
   readonly rules?: {
     /** Committed with the project, by path. */
     readonly repository?: Readonly<Record<string, string>>;
@@ -149,15 +154,17 @@ async function freePort(): Promise<number> {
 }
 
 export async function ruleWorld(t: Cleanups, options: RuleWorldOptions = {}): Promise<RuleWorld> {
-  const { profile = {}, facts = true, rules = {} } = options;
+  const { profile = {}, facts = true, rules = {}, at } = options;
   const confirm = profile.confirm ?? true;
   const runner = createRealRunner({ decide: allowAll });
-  const repo = await createTempGitRepo({
-    runner,
-    world: { committed: { ...(profile.files ?? { 'package.json': PACKAGE, 'src/greet.js': "export const greeting = 'hi';\n" }), ...rules.repository } },
-  });
+  const repo =
+    at?.repo ??
+    (await createTempGitRepo({
+      runner,
+      world: { committed: { ...(profile.files ?? { 'package.json': PACKAGE, 'src/greet.js': "export const greeting = 'hi';\n" }), ...rules.repository } },
+    }));
   const added: TempGitRepo[] = [];
-  const tmp = makeTempDir();
+  const tmp = at === undefined ? makeTempDir() : { path: at.scratch, cleanup: () => {} };
   const home = repo.envOverlay['HOME'] as string;
   const userDir = path.join(tmp.path, 'user');
   const env: Record<string, string> = {
@@ -193,12 +200,13 @@ export async function ruleWorld(t: Cleanups, options: RuleWorldOptions = {}): Pr
     }
     written['rules'] = { sharedDir };
   }
-  /** The download of Node's data stays off, whatever else a test turns off. */
+  /** The download of Node's data stays off, whatever else a test turns off, unless the world asks for it. */
+  const offline = facts === 'download' ? [] : [NODE_DATA_PROVIDER];
   const writeSettings = (disabled: readonly string[]): void =>
-    fs.writeFileSync(settings, JSON.stringify({ ...written, providers: { disabled: [NODE_DATA_PROVIDER, ...disabled] } }));
+    fs.writeFileSync(settings, JSON.stringify({ ...written, providers: { disabled: [...offline, ...disabled] } }));
   writeSettings([]);
 
-  if (facts) {
+  if (facts === true) {
     const parsed = parseNodeApi(DOCUMENT, { version: NODE_VERSION, sourceUrl: DATA_URL, readAt: '2026-12-23T00:00:00.000Z' });
     assert.ok(!('error' in parsed), JSON.stringify(parsed));
     const catalog = await openCatalog({ file: catalogFile(defaultCacheRoot(hostEnv, home)) });
@@ -255,7 +263,8 @@ export async function ruleWorld(t: Cleanups, options: RuleWorldOptions = {}): Pr
    */
   let warmUps = 0;
   const warm = async (): Promise<void> => {
-    if (!confirm) return;
+    // Downloaded data takes as long as it takes; its caller waits for it and then warms the host itself.
+    if (!confirm || facts === 'download') return;
     const shown = facts ? '"permissionDecision":"deny"' : 'sdk_facts_missing';
     let body = '';
     for (let attempt = 0; attempt < 100 && !body.includes(shown); attempt += 1) {
