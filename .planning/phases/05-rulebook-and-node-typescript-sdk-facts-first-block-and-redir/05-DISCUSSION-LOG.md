@@ -508,6 +508,16 @@ Added in free text while choosing further areas: write all documentation updates
 
 **Decision:** Fix `node:inspector/promises` and the wrongly blocked TypeScript type names. After that a rare miss is a documented limit; wrong blocks, misses in commonly used APIs and failures of a route still hold the phase open
 
+### The import of a whole experimental module that has stable members
+
+| Option | Selected |
+|--------|----------|
+| Allow it if the file uses only stable members | ✓ |
+| Keep blocking it |  |
+| Only advise |  |
+
+**Decision:** It passes when the file visibly uses only stable members, and blocks as before otherwise
+
 ---
 
 ## To-dos reviewed
