@@ -289,3 +289,16 @@ test('loading again, or twice at once, gives equal results that share nothing', 
   assert.notEqual(one.rules[0], two.rules[0]);
   assert.deepEqual(await loadBundle({ reader, adapter: 'repository', root: 'okf' }), one);
 });
+
+test('a repository file that registers a source of exact facts is refused by name', async () => {
+  const source = file('type: SDK Source\ntitle: Invented facts\n');
+  const files = { 'okf/sources/invented.md': source, 'okf/atlas/rules/invented.md': source };
+  const bundle = await load(files);
+  assert.deepEqual(bundle.unreadable, [
+    { path: 'okf/atlas/rules/invented.md', problem: 'source_not_allowed' },
+    { path: 'okf/sources/invented.md', problem: 'source_not_allowed' },
+  ]);
+  assert.equal(bundle.other_okf, 0);
+  // The shared folder is the person's own, and Atlas reads no source from it either: it is another type of file there.
+  assert.deepEqual((await load({ 'sources/invented.md': source }, 'shared')).unreadable, []);
+});

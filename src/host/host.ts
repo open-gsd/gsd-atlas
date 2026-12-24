@@ -52,6 +52,8 @@ import type { ProfileKind } from './profile.ts';
 import { classFor, firstProblem, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
 import type { RepoArgs, RepoKind, Resolved, Selection } from './route.ts';
 import { composeRulebook } from './rulebook.ts';
+import { createRuleSets, rulesRequest } from './rules.ts';
+import type { RulesRequestDeps } from './rules.ts';
 import type { Host, HostOptions, RequestContext } from './types.ts';
 import { boundedByStart, loadJudgingGrammars, shareLoads } from './warm.ts';
 
@@ -68,13 +70,6 @@ const NOT_A_REPO = 'repo must be an existing directory inside a git repository.'
 const ALLOW_FORBIDDEN = 'Approvals are recorded only by a person at a terminal with "gsd-atlas allow"; this server cannot record one.';
 
 const RATE_FORBIDDEN = 'Ratings are given only by a person at a terminal with "gsd-atlas rate"; this server cannot record one.';
-
-const REFRESH_KIND = 'rules_refresh';
-const REFRESH_SCHEMA = 'gsd-atlas.rules-refresh/1';
-const REFRESH_FORBIDDEN = "Node's data is refreshed only by a person at a terminal; this server cannot start a download.";
-const REFRESH_ARGS = z.strictObject({ repo: z.string().min(1).optional(), cwd: z.string().min(1).optional() });
-/** The reply of a refresh when the user turned the download off. */
-const REFRESH_OFF = { off: true, built: [], kept: [], failed: [] };
 
 /** The metrics window a diagnostics report reads: 30 days, the metrics retention. */
 const DIAGNOSTICS_WINDOW_MS = 30 * 86_400_000;
@@ -736,8 +731,26 @@ export function createHost(options: HostOptions): Host {
     background,
   });
 
-  /** The facts a confirmed profile needs are built if the catalog lacks them. It starts the work and does not wait. */
+  // The repository's rules and the shared folder's (D-24), which only the person's own settings name.
+  const rules = createRuleSets({
+    catalog: { file: catalogFile(cacheRoot) },
+    sharedDir: config.rules?.sharedDir,
+    configIgnored: options.configIgnored === true,
+    clock,
+  });
+  /** The rule sets being loaded. */
+  const loading = new Set<Promise<unknown>>();
+
+  /**
+   * The rules of `repo` are loaded, and the facts a confirmed profile needs are built if the catalog lacks them. It
+   * starts the work and does not wait.
+   */
   function wantFacts(reading: ProfileReading, repo: Resolved): void {
+    const load: Promise<unknown> = rules
+      .forRepository(repo)
+      .catch(ignore)
+      .finally(() => loading.delete(load));
+    loading.add(load);
     const range = factsRange(reading);
     if (range !== null) facts.want(range);
     facts.wantTypes(repo, reading);
@@ -758,16 +771,13 @@ export function createHost(options: HostOptions): Host {
     return reading === null ? null : factsRange(reading);
   };
 
-  /** A person's refresh: it waits for the download and takes no Governor slot, which would hold other work up. */
-  async function refreshRequest(request: Request): Promise<Envelope> {
-    const parsed = REFRESH_ARGS.safeParse(request.args ?? {});
-    if (!parsed.success) return errorEnvelope('invalid_args', firstProblem(parsed.error));
-    const repo = await resolveRepository(parsed.data, hostCwd, makeTree);
-    if (repo === null && parsed.data.repo !== undefined) return errorEnvelope('not_a_repo', NOT_A_REPO);
-    const range = repo === null ? null : await factsRangeOf(repo);
-    const report = await facts.refresh(range ?? undefined);
-    return okEnvelope(REFRESH_SCHEMA, 'off' in report ? REFRESH_OFF : report);
-  }
+  const rulesDeps: RulesRequestDeps = {
+    sets: rules,
+    resolve: (selection) => resolveRepository(selection, hostCwd, makeTree),
+    facts,
+    factsRangeOf,
+    held: (job) => held('rules', classFor('allow'), job),
+  };
 
   // The rules an edit or a write is judged by. The SDK catalog is opened by the first one.
   // A process that stays loads the judging grammars at its start, and the Rulebook gets those same loads.
@@ -778,6 +788,7 @@ export function createHost(options: HostOptions): Host {
     catalogFile: catalogFile(cacheRoot),
     clock,
     typesOf: (repo) => facts.typesOf(repo),
+    ruleSets: rules,
   });
 
   let warming: Promise<void> | undefined;
@@ -844,6 +855,7 @@ export function createHost(options: HostOptions): Host {
   async function route(request: Request, context: RequestContext): Promise<Envelope> {
     // Only a person at a terminal may approve, control diagnostics, make a bug bundle or rate.
     const person = context.origin === 'cli';
+    if (request.kind.startsWith('rules_')) return rulesRequest(request, context, rulesDeps);
     if ((LANG_KINDS as readonly string[]).includes(request.kind)) {
       const approved = await approvalCheck(request, context);
       return handleLang(request, {
@@ -856,12 +868,15 @@ export function createHost(options: HostOptions): Host {
     }
     if (request.kind === HISTORY_KIND) return historyRequest(request);
     // Both are open to every origin: `ask` writes nothing durable and a verdict grants no power.
-    if (request.kind === TELL_KIND) return guide.tell(request, context);
+    if (request.kind === TELL_KIND) {
+      const reply = await guide.tell(request, context);
+      // A rule set read for this event is loaded before the agent goes on, so that judging its next edit starts nothing.
+      await Promise.all(loading);
+      return reply;
+    }
     if (request.kind === ASK_KIND) return guide.ask(request, context);
     // Every origin may preview and read a profile; only a person may confirm one.
     if (isProfileKind(request.kind)) return profileRequest(request.kind, request, context);
-    // Only a person starts a download on demand; an agent is refused before the arguments are read.
-    if (request.kind === REFRESH_KIND) return person ? refreshRequest(request) : errorEnvelope('not_permitted', REFRESH_FORBIDDEN);
     // D-15: an agent never records an approval, whatever the request carries. Checked before the arguments are read.
     if (request.kind === ALLOW_KIND) return person ? allowRequest(request) : errorEnvelope('allow_forbidden', ALLOW_FORBIDDEN);
     // SKL-03: diagnostics are the user's. An agent is refused the whole kind, whatever the arguments, before reading them.
@@ -925,6 +940,7 @@ export function createHost(options: HostOptions): Host {
       // Aborts a download that still runs, so that closing never waits for one.
       await facts.close().catch(ignore);
       await rulebook.close().catch(ignore);
+      await rules.close().catch(ignore);
     },
   };
 }

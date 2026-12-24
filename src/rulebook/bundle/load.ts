@@ -29,8 +29,11 @@ export type LoadedDraft =
   | (LoadedLowering & { readonly kind: 'lowering' })
   | (LoadedChecklist & { readonly kind: 'checklist' });
 
-/** `folder_missing` and `folder_incomplete` are about the whole bundle: its folder is their path. */
-export type BundleProblem = ConceptProblem | 'refused' | 'duplicate_id' | 'folder_missing' | 'folder_incomplete';
+/**
+ * `folder_missing` and `folder_incomplete` are about the whole bundle: its folder is their path. `source_not_allowed` is
+ * a repository file that registers a source of exact facts.
+ */
+export type BundleProblem = ConceptProblem | 'refused' | 'duplicate_id' | 'folder_missing' | 'folder_incomplete' | 'source_not_allowed';
 
 export interface UnreadableFile {
   readonly path: string;
@@ -69,6 +72,14 @@ const FOLDERS: ReadonlyMap<string, Kind> = new Map([
   ['lowered', 'lowering'],
   ['checklists', 'checklist'],
 ]);
+
+/** The type of a concept that names a source of exact facts. A repository may not add one (T-05-55). */
+const SOURCE_TYPE = 'SDK Source';
+
+function registersSource(text: string): boolean {
+  const concept = parseConcept(text);
+  return !('error' in concept) && concept.frontmatter['type'] === SOURCE_TYPE;
+}
 
 /** Names OKF keeps for itself. */
 const RESERVED = new Set(['index.md', 'log.md']);
@@ -136,6 +147,10 @@ export async function loadBundle(input: { readonly reader: BundleReader; readonl
     if (read.kind !== 'ok') {
       // A missing one was removed since the listing.
       if (read.kind === 'refused') unreadable.push({ path, problem: 'refused' });
+      continue;
+    }
+    if (adapter === 'repository' && registersSource(read.text)) {
+      unreadable.push({ path, problem: 'source_not_allowed' });
       continue;
     }
     let kind = byFolder;
