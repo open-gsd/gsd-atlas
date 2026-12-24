@@ -403,7 +403,10 @@ test('the rules in force are those of the approved versions, with the base commi
   made.repo.write('src/b.js', LOGS);
   await made.repo.commitAll('drop the approval');
   const branch = await made.check({ mode: { base: 'main' } });
-  assert.deepEqual(breaksOf(branch), [['src/b.js', 'repo/logger']], JSON.stringify(branch.verdict));
+  assert.deepEqual(breaksOf(branch), [
+    ['okf/atlas/rules/logger.md', 'atlas/unreviewed-approval'],
+    ['src/b.js', 'repo/logger'],
+  ], JSON.stringify(branch.verdict));
   // Against the branch's own commit the rule has no approval left and only advises.
   made.repo.write('src/c.js', LOGS);
   const own = await made.check();
@@ -909,4 +912,244 @@ test('a check counts no attempt and writes nothing into the repository', async (
   );
   assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
   assert.equal((reply.data as { readonly kind: string }).kind, 'redirect');
+});
+
+const APPROVAL_RULE = 'atlas/unreviewed-approval';
+const LOGGER = 'okf/atlas/rules/logger.md';
+const ALLOW_FILE = 'okf/atlas/exceptions/frobnicate.md';
+const LOWER_FILE = 'okf/atlas/lowered/deprecated-api.md';
+const STEPS_FILE = 'okf/atlas/checklists/release.md';
+/** The same approval with a later one beside it, as approving a change adds it. */
+const RENEWED = `${APPROVAL}  - { by: "human:second-id", at: "2026-02-01T00:00:00Z" }\n`;
+const concept = (type: string, title: string, key: string, approval = APPROVAL): string =>
+  `---\ntype: ${type}\ntitle: ${title}\n${key}${approval}---\nA person wrote why.\n`;
+const allowFrobnicate = (approval?: string): string =>
+  concept('Rule Exception', 'Allow it', 'x-atlas-exception: { rule: atlas/experimental-api, api: "node:widgets#frobnicate" }\n', approval);
+const LOWERED = concept('Rule Lowering', 'Lower it', 'x-atlas-lowering: { rule: atlas/deprecated-api }\n');
+const STEPS = concept('Checklist', 'Release steps', '');
+/** The team's rule with another import banned, under the approval of the earlier text. */
+const WEAKENED = rule('Use the team logger', '{ kind: banned_import, specifier: invented-other }');
+
+const noted = ({ approvals }: CheckResult) => approvals.map(({ kind, path: file, by, state }) => [kind, file, by, state]);
+const approvalBreaks = (found: CheckResult): (string | undefined)[] => breaksOf(found).filter(([, id]) => id === APPROVAL_RULE).map(([file]) => file);
+
+/** Commit `change` on a new branch from main. */
+async function branch(made: World, name: string, change: () => void): Promise<void> {
+  await made.repo.git(['switch', '--quiet', '-c', name, 'main']);
+  change();
+  await made.repo.commitAll(name);
+}
+
+test('a rule changed without approval fails the check', async (t) => {
+  const made = await confirmed(t, { [LOGGER]: NO_LOGGER });
+  await branch(made, 'feature', () => {
+    made.repo.write(LOGGER, WEAKENED);
+    made.repo.write('src/b.js', LOGS);
+  });
+  const found = await made.check({ mode: { base: 'main' } });
+  // The approval comes first, and the code is judged by the approved rule of the base.
+  assert.deepEqual(breaksOf(found), [
+    [LOGGER, APPROVAL_RULE],
+    ['src/b.js', 'repo/logger'],
+  ]);
+  assert.equal(found.verdict.kind, 'redirect');
+  assert.equal(found.outcome, 'checked');
+  assert.deepEqual(noted(found), [['rule', LOGGER, null, 'outdated']]);
+
+  // The same for what is staged, and a plain check of the working tree asks for no approval.
+  await made.repo.git(['switch', '--quiet', 'main']);
+  await made.stage({ [LOGGER]: WEAKENED, 'src/b.js': LOGS });
+  for (const askedThrough of ['ask', 'command'] as const) {
+    const staged = await made.check({ mode: { staged: true }, askedThrough });
+    assert.deepEqual(approvalBreaks(staged), [LOGGER], askedThrough);
+    assert.deepEqual(noted(staged), [['rule', LOGGER, null, 'outdated']], askedThrough);
+  }
+  const plain = await made.check();
+  assert.deepEqual(plain.approvals, []);
+  assert.deepEqual(approvalBreaks(plain), []);
+  // Named files limit the breaks that are reported and never the list of approvals.
+  const named = await made.check({ mode: { staged: true }, paths: ['src/b.js'] });
+  assert.deepEqual(approvalBreaks(named), []);
+  assert.equal(named.approvals.length, 1);
+
+  // With the approval renewed the change passes and is still listed, with the id that was typed.
+  await made.stage({ [LOGGER]: rule('Use the team logger', '{ kind: banned_import, specifier: invented-other }', RENEWED), 'src/b.js': PLAIN });
+  const renewed = await made.check({ mode: { staged: true } });
+  assert.equal(renewed.verdict.kind, 'proceed', JSON.stringify(renewed.verdict));
+  assert.deepEqual(noted(renewed), [['rule', LOGGER, 'human:second-id', 'renewed']]);
+});
+
+test('a new exception is listed with who allowed it', async (t) => {
+  const made = await confirmed(t);
+  await branch(made, 'allowed', () => {
+    made.repo.write(ALLOW_FILE, allowFrobnicate());
+    made.repo.write('src/b.js', BROKEN);
+  });
+  const allowed = await made.check({ mode: { base: 'main' } });
+  assert.equal(allowed.verdict.kind, 'proceed', JSON.stringify(allowed.verdict));
+  assert.equal(allowed.outcome, 'checked');
+  assert.deepEqual(noted(allowed), [['exception', ALLOW_FILE, 'human:owner-id', 'new']]);
+
+  await branch(made, 'unapproved', () => {
+    made.repo.write(ALLOW_FILE, allowFrobnicate(''));
+    made.repo.write('src/b.js', BROKEN);
+  });
+  const unapproved = await made.check({ mode: { base: 'main' } });
+  assert.deepEqual(breaksOf(unapproved), [
+    [ALLOW_FILE, APPROVAL_RULE],
+    ['src/b.js', 'atlas/experimental-api'],
+  ]);
+  assert.deepEqual(noted(unapproved), [['exception', ALLOW_FILE, null, 'missing']]);
+});
+
+test('every change of a protected file that was committed is found against the base', async (t) => {
+  const made = await confirmed(t, {
+    [LOGGER]: NO_LOGGER,
+    [ALLOW_FILE]: allowFrobnicate(),
+    [LOWER_FILE]: LOWERED,
+    [STEPS_FILE]: STEPS,
+  });
+  const profile = fs.readFileSync(path.join(made.repo.dir, PROFILE), 'utf8');
+  const { repo } = made;
+  const moveLogger = (to: string): void => {
+    repo.write(to, NO_LOGGER);
+    repo.remove(LOGGER);
+  };
+  /** The change, the file that breaks, and what is listed. A change without a break makes the repository stricter. */
+  const cases: readonly (readonly [string, () => void, string | null, readonly string[]])[] = [
+    ['rule-edit', () => repo.write(LOGGER, WEAKENED), LOGGER, ['rule', LOGGER, 'outdated']],
+    ['exception-edit', () => repo.write(ALLOW_FILE, allowFrobnicate().replace('A person', 'Somebody')), ALLOW_FILE, ['exception', ALLOW_FILE, 'outdated']],
+    ['lowering-edit', () => repo.write(LOWER_FILE, LOWERED.replace('A person', 'Somebody')), LOWER_FILE, ['lowering', LOWER_FILE, 'outdated']],
+    ['checklist-edit', () => repo.write(STEPS_FILE, STEPS.replace('A person', 'Somebody')), STEPS_FILE, ['checklist', STEPS_FILE, 'outdated']],
+    ['profile-edit', () => repo.write(PROFILE, profile.replace('node: 24.0.0', 'node: 99.0.0')), PROFILE, ['profile', PROFILE, 'outdated']],
+    ['rule-delete', () => repo.remove(LOGGER), LOGGER, ['rule', LOGGER, 'removed']],
+    ['checklist-delete', () => repo.remove(STEPS_FILE), STEPS_FILE, ['checklist', STEPS_FILE, 'removed']],
+    ['profile-delete', () => repo.remove(PROFILE), PROFILE, ['profile', PROFILE, 'removed']],
+    ['exception-delete', () => repo.remove(ALLOW_FILE), null, ['exception', ALLOW_FILE, 'removed']],
+    ['lowering-delete', () => repo.remove(LOWER_FILE), null, ['lowering', LOWER_FILE, 'removed']],
+    ['retyped', () => repo.write(LOGGER, NO_LOGGER.replace('type: Governed Rule', 'type: Note')), LOGGER, ['rule', LOGGER, 'removed']],
+    ['to-drafts', () => moveLogger('okf/atlas/drafts/rules/logger.md'), LOGGER, ['rule', LOGGER, 'removed']],
+    ['out-of-the-bundle', () => moveLogger('docs/logger.md'), LOGGER, ['rule', LOGGER, 'removed']],
+    [
+      'linked',
+      () => {
+        moveLogger('docs/logger.md');
+        fs.symlinkSync('../../../docs/logger.md', path.join(repo.dir, LOGGER));
+      },
+      LOGGER,
+      ['rule', LOGGER, 'removed'],
+    ],
+  ];
+  for (const [name, change, file, listed] of cases) {
+    await branch(made, name, change);
+    for (const mode of [{ base: 'main' } as const, { base: 'main', worktree: true } as const]) {
+      const found = await made.check({ mode });
+      assert.equal(found.enforcing, true, name);
+      assert.deepEqual(approvalBreaks(found), file === null ? [] : [file], name);
+      assert.deepEqual(
+        found.approvals.map(({ kind, path: at, state }) => [kind, at, state]),
+        [listed],
+        name,
+      );
+      assert.equal(found.outcome, 'checked', name);
+    }
+  }
+});
+
+test('a rule file that cannot be read is named and fails the check', async (t) => {
+  const made = await confirmed(t, { [LOGGER]: NO_LOGGER });
+  made.repo.write(LOGGER, `${NO_LOGGER}${'x'.repeat(2 * 1024 * 1024)}\n`);
+  await made.repo.git(['add', '--', LOGGER]);
+  const large = await made.check({ mode: { staged: true } });
+  assert.deepEqual(large.not_read?.files, [{ path: LOGGER, why: 'too_large' }]);
+  assert.deepEqual(approvalBreaks(large), [LOGGER]);
+  assert.deepEqual(large.approvals, []);
+
+  await made.repo.git(['reset', '--quiet', '--hard']);
+  await made.repo.git(['switch', '--quiet', '-c', 'other']);
+  made.repo.write(LOGGER, rule('Theirs', '{ kind: banned_import, specifier: invented-logger }'));
+  await made.repo.commitAll('theirs');
+  await made.repo.git(['switch', '--quiet', 'main']);
+  made.repo.write(LOGGER, rule('Ours', '{ kind: banned_import, specifier: invented-logger }'));
+  await made.repo.commitAll('ours');
+  await assert.rejects(made.repo.git(['merge', 'other']));
+  const conflicted = await made.check({ mode: { staged: true } });
+  assert.deepEqual(conflicted.not_read?.files, [{ path: LOGGER, why: 'merge_conflict' }]);
+  assert.deepEqual(approvalBreaks(conflicted), [LOGGER]);
+});
+
+test('a change without rule files does not count as checked', async (t) => {
+  const made = await world(t, { 'package.json': PACKAGE, 'src/a.js': PLAIN, [LOGGER]: NO_CLOCK });
+  await made.confirm();
+  // No facts were built, so no rule about Node can judge this code, and the approval rule has nothing to look at.
+  await branch(made, 'code', () => made.repo.write('okf/atlas/drafts/rules/logger.md', 'a draft being written\n'));
+  const draft = await made.check({ mode: { base: 'main' } });
+  assert.equal(draft.checked, 0);
+  assert.deepEqual(draft.approvals, []);
+  assert.equal(draft.outcome, 'no_rule_applies');
+
+  const bare = await world(t, { 'package.json': PACKAGE, 'src/a.js': PLAIN });
+  await bare.confirm();
+  await branch(bare, 'code', () => bare.repo.write('src/a.js', BROKEN));
+  const code = await bare.check({ mode: { base: 'main' } });
+  assert.equal(code.checked, 0);
+  assert.deepEqual(code.approvals, []);
+  assert.equal(code.outcome, 'nothing_checked');
+
+  // A rule file alone is one rule checked.
+  await branch(bare, 'rules', () => bare.repo.write(LOGGER, NO_LOGGER));
+  const rules = await bare.check({ mode: { base: 'main' } });
+  assert.equal(rules.checked, 1, JSON.stringify(rules.unchecked));
+  assert.equal(rules.outcome, 'checked');
+  assert.equal(rules.verdict.kind, 'proceed');
+  assert.deepEqual(noted(rules), [['rule', LOGGER, 'human:owner-id', 'new']]);
+});
+
+test('a decision record alone has no rule that applies', async (t) => {
+  const record = 'okf/decisions/1.md';
+  const made = await confirmed(t, { [record]: '---\ntype: Decision\ntitle: A choice\n---\nWhy.\n', 'okf/notes.md': '# Notes\n' });
+  await made.stage({ [record]: '---\ntype: Decision\ntitle: A choice\n---\nWhy, again.\n', 'okf/notes.md': '# Notes, changed\n' });
+  for (const mode of [{ staged: true } as const, { base: 'HEAD', worktree: true } as const]) {
+    const found = await made.check({ mode });
+    assert.equal(found.outcome, 'no_rule_applies', JSON.stringify(mode));
+    assert.equal(found.checked, 0);
+    assert.deepEqual(found.approvals, []);
+    assert.equal(found.compared.files, 2);
+  }
+});
+
+test('with an unconfirmed profile the approval findings are advice and the notes are listed', async (t) => {
+  const made = await world(t, { [LOGGER]: NO_LOGGER, 'src/a.js': PLAIN });
+  await made.stage({ [LOGGER]: WEAKENED, [STEPS_FILE]: STEPS, [ALLOW_FILE]: allowFrobnicate('') });
+  const found = await made.check({ mode: { staged: true } });
+  assert.equal(found.enforcing, false);
+  assert.equal(found.verdict.kind, 'proceed');
+  assert.equal(found.outcome, 'checked');
+  assert.deepEqual(
+    found.verdict.advice?.map(({ path: file, rule: advised }) => [file, advised.id]),
+    [
+      [ALLOW_FILE, APPROVAL_RULE],
+      [LOGGER, APPROVAL_RULE],
+    ],
+  );
+  assert.match(contextOf(found), /atlas\/unreviewed-approval/);
+  // Sorted by path, whatever order git or the loader gives them in.
+  assert.deepEqual(noted(found), [
+    ['checklist', STEPS_FILE, 'human:owner-id', 'new'],
+    ['exception', ALLOW_FILE, null, 'missing'],
+    ['rule', LOGGER, null, 'outdated'],
+  ]);
+});
+
+test('every door lists the same approvals', async (t) => {
+  const made = await served(t, { [LOGGER]: NO_LOGGER, 'src/a.js': PLAIN });
+  await made.confirm();
+  made.repo.write(LOGGER, WEAKENED);
+  await made.repo.git(['add', '--', LOGGER]);
+  for (const origin of ['cli', 'mcp', 'hook'] as const) {
+    const found = await made.checked({ staged: true }, origin);
+    assert.deepEqual(noted(found), [['rule', LOGGER, null, 'outdated']], origin);
+    assert.deepEqual(approvalBreaks(found), [LOGGER], origin);
+    assert.ok(verdictSchema.safeParse(found.verdict).success, origin);
+  }
 });
