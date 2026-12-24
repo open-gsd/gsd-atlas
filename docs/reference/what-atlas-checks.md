@@ -37,7 +37,7 @@ A new use of a member of `import.meta` blocks when Node's data calls the member 
 
 | Rule | Blocks | Advice only | Where it runs |
 | --- | --- | --- | --- |
-| `atlas/api-availability` | A use of a Node API that some version in the confirmed `engines` range lacks, also of an API that Node removed before the lowest version of the range or in it. For a removed API the approved way names what Node names instead, when that is a usable replacement in the sense of `atlas/deprecated-api`. | A use under a test that may be about the API and has none of the forms under [Guards](#guards), or that such a test [may protect without proof](#advice-instead-of-a-finding) | Every moment below |
+| `atlas/api-availability` | A use of a Node API that some version in the confirmed `engines` range lacks, also of an API that Node removed before the lowest version of the range or in it. For a removed API the approved way names what Node names instead, when that is a usable replacement in the sense of `atlas/deprecated-api`. | A use that no form under [Guards](#guards) proves, where the file [asks whether the API is there](#one-question-makes-the-other-uses-advice), [compares the Node version](#tests-of-the-node-version) around or before it, catches around it, or [writes it as one that may be missing](#one-question-makes-the-other-uses-advice) | Every moment below |
 | `atlas/experimental-api` | A use of an API that Node gives stability level 1, any sub-level. No guard excuses it. A member of a module that [no line of the range describes](#where-the-facts-come-from) has the level of its module, and so does a name of the module that no document has an entry for; the finding names the module. In a TypeScript file such a name may be a type, so its import, or its export from the module, blocks only where the file uses the name as a value, and is advice otherwise. A name that has an entry is judged alike in every file, and so is `import * as`, except for an [import that only types use](#imports-that-only-types-use). The [import of a whole module for its stable members](#a-whole-module-for-its-stable-members) passes. Where `atlas/api-availability` finds something for a member of a module and its approved way loads that module, and Node gives the module this level, the finding on the module comes with it, so both are told at once. | That finding on the module, where the one about availability is advice | Every moment below |
 | `atlas/deprecated-api` | A use of an API that Node marks as deprecated (stability 0), or that the installed TypeScript library or type packages mark `@deprecated` where Node's data has no entry for it, when a usable replacement is named. For a mark in Node's data, a usable replacement is a Node API or a JavaScript built-in, such as `Array.isArray`, that every version in the `engines` range has and that Node does not mark as experimental, deprecated or Legacy. | The same when no usable replacement is named; a Legacy API (stability 3) | Every moment below |
 | `atlas/required-reason-api` | Nothing | Nothing | The rule is listed for Apple platforms. No Apple facts are built, so it decides nothing. |
@@ -55,7 +55,7 @@ Some experimental modules have members that Node calls stable, such as `AsyncLoc
 | Every place that names the module takes literal members from it, names it in a type, or asks it with `in` for a literal name | `ns.Wheel`, `ns['Wheel']`, `const { Wheel } = ns`, `'turn' in ns` | `run(ns)`, `ns[name]`, `name in ns`, `export { ns }`, `export default ns`, `export const ns = require('m')`, `module.exports = { ns }`, `{ ...ns }`, `const { Wheel, ...rest } = ns`, `const other = ns` |
 | At least one member is taken, and Node gives each the stability level 2 | `new ns.Wheel()` | A name that nothing uses, a member that is experimental or has no entry, `import 'm'`, `export * from 'm'` |
 
-A member in a type loads nothing, so it counts only where the file takes no member as a value. `atlas/api-availability` judges the import as before.
+A member in a type loads nothing, so it counts only where the file takes no member as a value. `atlas/api-availability` judges the import as before. In TypeScript, `new ns!.Wheel()` blocks too: the non-null mark after the name is read as a place that hands the module on.
 
 ### Imports that only types use
 
@@ -108,10 +108,7 @@ A test in the code that protects a use from a Node version without the API excus
 | A static `import` is resolved before any code runs | No test guards it. |
 | The test is of the same API through the same binding | A test of a parent member does not prove a member below it. A test of a module itself, or of a bare global by its own name, proves nothing. |
 | A version test narrows the `engines` range that the use is judged over | The version is a literal, and `semver` is bound from the `semver` package. |
-| A guarded region does not reach into a function declared inside it | The use in that function is advice. |
-| The code says in another way that the member may be missing: a `?.` after a member that holds it, as in `widgets.spin?.fast`, a default in a pattern, as in `const { spin = other } = widgets;`, an assignment to it, or `??=`, `\|\|=` or `&&=`. A `?.` directly after a module, `import.meta` or a global, as in `widgets?.spin`, says nothing of the member. | A finding of a missing API is advice. |
-| A test or a `try` of another form may be about the API, such as a `try` with `catch` around the use, a side of `\|\|`, or a test in a loop or a `switch` | The finding is advice. |
-| The answer is kept by assignment, as in `this.has = !!widgets.spin;` | A later test of it, as in `if (this.has)`, is advice. |
+| A guarded region does not reach into a function declared inside it | The test does not prove the use in that function. |
 
 ### Asking is no use
 
@@ -127,37 +124,55 @@ A read that only asks whether a member, or a global through `globalThis`, is the
 
 It does not excuse an experimental or deprecated API, a static `import`, a module that may be missing as a whole, a global asked about by its bare name, or the read of a member below the one that is asked about, as in `!widgets.spin.fast`.
 
-### Advice instead of a finding
+### One question makes the other uses advice
 
-Where a test may be about the API and Atlas does not prove that it protects the use, the finding is advice. A test is about the API when it names it, its module where the module stands for itself and not for a member, a Node version, or a name declared from one of these. A name that an import or a load binds to a module or a member of one says only that, whatever else its declaration holds. A version that an object or a string only holds, as in `{ ua: process.version }`, is no version test. A use that no such test touches, and that no [question that stops](#a-question-that-stops) reaches, is a finding as before.
+Where a file asks anywhere whether an API is there, a use of that API that no guard above proves is advice, not a finding that blocks. Atlas does not work out which question reaches which use. In a file without such a question, every use of a missing API blocks, whatever else the file tests.
 
-| What may protect the use | Example |
+```js
+import * as widgets from 'node:widgets';
+export function need() { if (!widgets.spin) throw new Error('this Node is too old'); }
+export function run() {
+  widgets.spin(); // advice: the file asks for spin
+  widgets.turn(); // blocks: nothing asks for turn
+}
+```
+
+| A question is | Example |
 | --- | --- |
-| A flag, in a test of any form | `const has = !!widgets.spin;` and later `if (has) widgets.spin();` |
-| A call that may end the program, in a branch that runs where the API may be missing | `if (!widgets.spin) fail();` or `widgets.spin \|\| fail();`, then `widgets.spin();` |
-| An assertion | `assert(widgets.spin);` then `widgets.spin();` |
-| A call of a function of the file that throws or ends the program behind such a test | `check();` then `widgets.spin();` |
-| The `else` branch that leaves | `if (widgets.spin) {} else { return; }` |
-| A value of its own where the member is missing | `if (!ns.spin) ns.spin = own;` or `ns.spin ??= own;` |
-| A test that a test runner skips | `it('x', { skip: !widgets.spin }, …)`, `(widgets.spin ? it : it.skip)('x', …)`, `it.skipIf(!widgets.spin)`, `it.runIf(widgets.spin)`, `itIf(…)`, `testIf(…)`, `describeIf(…)`, or a name chosen by a conditional, `\|\|` or `??` that is about the API, and called as a runner is, such as `maybe(…)` or `maybe.each(…)` |
-| A function declared inside or below the test, or above an early exit in its block | `if (!widgets.spin) process.exit(1);` then `function main() { widgets.spin(); }` |
+| The member as a test, or a side of one: of `if`, a loop, `switch`, `?:`, `&&`, `\|\|` or `??` | `while (widgets.spin) {…}`, `widgets.spin \|\| fallback()` |
+| A read that [only asks](#asking-is-no-use) | `const has = !!widgets.spin;`, `'spin' in widgets` |
+| `typeof`, `Object.hasOwn()`, `Reflect.has()`, `Object.prototype.hasOwnProperty.call()` | `Object.hasOwn(widgets, 'spin')` |
+| The first argument of `assert`, `invariant` or one of `node:assert`, or of a test runner's `skipIf`, `runIf`, `itIf`, `testIf` or `describeIf` | `assert(widgets.spin);` |
+| The member given to a call that is the test | `if (isFunction(widgets.spin)) …` |
+| An optional call, `??=` or `\|\|=` | `widgets.spin?.();`, `widgets.spin ??= own;` |
+| A name that holds the member and is then asked about in one of these ways | `const { spin } = widgets; if (spin) …` |
 
-`console` calls, `process.stderr.write` and `process.emitWarning` end nothing. A function that only returns does not end what calls it. A branch that runs where something is there, as in `if (options.spin) usage();`, protects nothing after it. A comparison with a Node version counts where its branch runs on an older Node: `major < 22` does and `major >= 22` does not.
+The question is matched to the API through the bindings of the file, never by how a name is spelled. A question about `widgets.spin` counts for `widgets.spin` and for members below it, not for `widgets`, for another member, or for the member above a member that is asked about. A test of a variable, of a result such as `res.ok`, of a parameter or of a shadowed name asks nothing. Neither does `name in widgets`, a test that another file makes, or a call that is not given the member, as in `if (hasSpin()) widgets.spin();`: without another question, that use blocks.
 
-### A question that stops
+Advice too, without a question:
 
-A file may ask for a member or a global and, where it is missing, throw, call `process.exit()`, assert it, or skip the tests of a suite from a `before`, `beforeAll` or `beforeEach` hook. Then a use of that member or global is advice where the answer can reach it: after the question, or in another function or method than a question that stands in one. So it is for a check in a constructor, in a method such as `env.check()`, in a helper that is called as `const v = need();` or `ensure().then(…)`, and in a hook. Which calls run first is not followed.
-
-Some correct code is still refused:
-
-| Code | Why |
+| Code around the use | Example |
 | --- | --- |
-| A use above the question and outside every function, or above it in the same function | It runs first, where nothing has asked yet. |
-| A check in a function that nothing else in the file names, such as an exported one that only another file calls | The file never runs it. |
-| `const ok = widgets.spin \|\| (() => { throw new Error(); })(); widgets.spin();` and `switch (true) { case !widgets.spin: break; }` | Neither form is read as a question that stops. |
-| A flag that a branch sets, as in `if (!widgets.spin) { this.off = true; }`, tested elsewhere | The flag does not keep the answer. |
-| A name declared from an answer that was kept by assignment, as in `has = !!widgets.spin; const also = has;` | Only a declaration from the question itself, or from a declared name, carries it on. |
-| `new ns!.Wheel()` of a whole module in TypeScript | The non-null mark after the name is read as a place that hands the module on. |
+| The body of a `try` that has a `catch` | `try { widgets.spin(); } catch { fallback(); }` |
+| The code says that the member may be missing: a `?.` after a member that holds it, a default in a pattern, or an assignment to it | `widgets.spin?.fast`, `const { spin = own } = widgets;`, `widgets.spin = own;` |
+
+A `?.` directly after a module, `import.meta` or a global, as in `widgets?.spin`, says nothing of the member.
+
+### Tests of the Node version
+
+A test of the running version names no API. The three published forms narrow the range. Any other comparison with `process.version`, `process.versions.node` or another entry of `process.versions` than `bun`, `deno`, `electron`, `chrome` and `nw` makes the findings of missing APIs advice where it can decide what runs:
+
+| Where the comparison stands | Example |
+| --- | --- |
+| The condition of an `if` or `?:`, of a loop or a `switch`, or the left of `&&`, `\|\|` or `??` | `if (major >= 22) widgets.spin();` |
+| Before the use, in the same block or one around it, where the branch returns, throws or ends the program, or in an assertion | `if (major < 22) process.exit(1);` |
+| What a test runner skips or chooses a test by | `it('x', { skip: major < 22 }, …)` |
+
+The comparison can be written there, through a name declared from one, or through a function of the same file that returns one. A version that is only mentioned, or held in an object, as in `{ ua: process.version }`, is none. A function that ends the program is not followed, as in `if (major < 22) fail();`, and a function declared above an exit is outside what follows it.
+
+### What no question excuses
+
+An experimental or deprecated API, a static `import` of a member by name, and a module that is missing as a whole are judged as in a file without any test.
 
 ## When a change is checked
 

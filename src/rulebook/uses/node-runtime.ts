@@ -2,7 +2,7 @@
  * What the tests of a file read that is Node's or JavaScript's own: how the running version is read and tested, what
  * ends the program, and how a question or a test runner is written. The rules about tests are given this.
  */
-import { valid, validRange } from 'semver';
+import { minVersion, valid, validRange } from 'semver';
 
 import type { Span } from '../../facts/index.ts';
 import type { Target } from './bindings.ts';
@@ -51,8 +51,22 @@ function versionsOf(text: string, at: Span, expressions: Expressions): string | 
   return key === 'semver#satisfies' && literal.trim() !== '' ? (validRange(literal) ?? undefined) : undefined;
 }
 
+/** The versions that are both in `engines` and let through by a guard's `range`, or null. */
+export function guardedRange(engines: string, range: string): string | null {
+  const left = validRange(engines);
+  const right = validRange(range);
+  if (left === null || right === null) return null;
+  const both = left
+    .split('||')
+    .flatMap((each) => right.split('||').map((other) => `${each} ${other}`))
+    .filter((each) => minVersion(each) !== null);
+  return both.length === 0 ? null : both.join('||');
+}
+
 export const NODE_RUNTIME: Runtime = {
   versionsOf,
+  bothRanges: guardedRange,
+  versionWord: /^versions?$/,
   readsVersion({ text, span, name }, next, after, expressions) {
     const target = name ? expressions.resolve(text, span) : undefined;
     if (target) {
@@ -65,7 +79,7 @@ export const NODE_RUNTIME: Runtime = {
   },
   exits: (key) => key === `${PROCESS}#exit`,
   skipsTest: /^this\.skip$/,
-  asserts: (text, key) => ASSERTS.test(text) || ASSERT_KEY.test(key ?? ''),
+  asserts: (text, key) => ASSERTS.test(text) || ASSERT_KEY.test(key() ?? ''),
   truth: 'Boolean',
   functionClass: 'Function',
   hasMember: /^(Object\.hasOwn|Reflect\.has|Object\.prototype\.hasOwnProperty\.call)$/,

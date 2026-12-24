@@ -11,7 +11,8 @@ import { availabilityOver } from '../node-range.ts';
 import type { Availability } from '../node-range.ts';
 import { createUseAnalyser } from './analyse.ts';
 import type { ApiUse, UseAnalyser } from './analyse.ts';
-import { GUARD_FORMS, guardedRange } from './guards.ts';
+import { GUARD_FORMS } from './guards.ts';
+import { guardedRange } from './node-runtime.ts';
 
 const MODULES = path.resolve(import.meta.dirname, '..', '..', '..', 'modules');
 const engine = createGrammarEngine();

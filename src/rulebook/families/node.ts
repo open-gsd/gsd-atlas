@@ -19,7 +19,7 @@ import { compare } from 'semver';
 import { availabilityOver } from '../node-range.ts';
 import type { Availability } from '../node-range.ts';
 import type { ApiUse } from '../uses/analyse.ts';
-import { guardedRange } from '../uses/guards.ts';
+import { guardedRange } from '../uses/node-runtime.ts';
 import type { ApiFacts, Context, Decision, Fact, FactsPort, Family, Found } from './index.ts';
 import { fill, WORDING } from './wording.ts';
 

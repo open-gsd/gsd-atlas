@@ -198,7 +198,7 @@ const GUARDS = `
 ((shorthand_property_identifier) @skip.short (#eq? @skip.short "skip"))
 
 ; A name that an assignment gives a value.
-(assignment_expression left: (identifier) @kept.name right: (_) @kept.value)
+(assignment_expression left: (identifier) @assigned.name right: (_) @assigned.value)
 
 ; A value that only holds what is written in it, which a declarator or a call is given.
 (variable_declarator value: [(object) (array) (template_string)] @bag.value)

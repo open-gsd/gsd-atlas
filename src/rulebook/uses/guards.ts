@@ -15,8 +15,6 @@
  * that is declared inside it: a declaration is hoisted and can be called from elsewhere. What is Node's or JavaScript's
  * own is given to these rules as a `Runtime`.
  */
-import { minVersion, validRange } from 'semver';
-
 import type { Span } from '../../facts/index.ts';
 import type { ApiUse } from './analyse.ts';
 import { innermost, intervalOf, nodeOf, position } from './bindings.ts';
@@ -57,18 +55,6 @@ export const GUARD_FORMS: readonly { readonly id: string; readonly title: string
 const MAX_COMBINED = 256;
 const MAX_ALTERNATIVES = 16;
 
-/** The versions that are both in `engines` and let through by a guard's `range`, or null. */
-export function guardedRange(engines: string, range: string): string | null {
-  const left = validRange(engines);
-  const right = validRange(range);
-  if (left === null || right === null) return null;
-  const both = left
-    .split('||')
-    .flatMap((each) => right.split('||').map((other) => `${each} ${other}`))
-    .filter((each) => minVersion(each) !== null);
-  return both.length === 0 ? null : both.join('||');
-}
-
 /** How the analyser reads an expression, so that a test and a use are resolved through the same bindings. */
 export interface Expressions {
   /** The node inside the wrappers that leave its value what it was. */
@@ -98,6 +84,10 @@ export interface Word {
 export interface Runtime {
   /** The versions that the published version test written as `text` lets through when it is true. */
   versionsOf(text: string, at: Span, expressions: Expressions): string | undefined;
+  /** The versions that are in both ranges, or null where none is. */
+  bothRanges(outer: string, inner: string): string | null;
+  /** A word that a file which reads the running version has, so that no other file is searched for comparisons. */
+  readonly versionWord: RegExp;
   /** Whether a word, with the two that follow it, reads the running version. */
   readsVersion(word: Word, next: string | undefined, after: string | undefined, expressions: Expressions): boolean;
   /** Whether a call of `key` ends the program, which makes it a published early exit. */
@@ -105,7 +95,7 @@ export interface Runtime {
   /** How a call that ends the test it stands in is written. */
   readonly skipsTest: RegExp;
   /** Whether a call written as `text`, of `key`, ends the program where its first argument is false. */
-  asserts(text: string, key: string | undefined): boolean;
+  asserts(text: string, key: () => string | undefined): boolean;
   /** The calls that ask whether their first argument is true, or has a member of a literal name. */
   readonly truth: string;
   readonly hasMember: RegExp;
@@ -269,7 +259,7 @@ function syntaxOfTests(matches: readonly Match[]) {
       else if (name === 'fill.target') fills.push(node);
       else if (name === 'last.close') lasts.set(of('last.statement'), intervalOf(capture.span).end);
       else if (name === 'skip.value' || name === 'skip.short') skips.push(node);
-      else if (name === 'kept.name') assigned.push({ pattern: node, value: of('kept.value') });
+      else if (name === 'assigned.name') assigned.push({ pattern: node, value: of('assigned.value') });
       else if (name === 'loop.test') loops.set(of('loop.node'), node);
       else if (name === 'try.body') tries.set(of('try.node'), node);
       else if (name === 'catch.node') catches.push(intervalOf(capture.span));
@@ -398,12 +388,13 @@ function holdsOne(places: readonly number[], { start, end }: Interval): boolean 
 }
 
 /**
- * Whether a node compares the running version, however it compares it: an operator with the version on one side, or a
+ * Undefined where no word of the file can read the running version. Else whether a node compares it, however it compares it: an operator with the version on one side, or a
  * call that takes it or is a method of it, written there or reached through a name declared from such a comparison, or
  * through a function of the file that returns one. A version that is only mentioned, or held in an object, is none.
  */
 function versionsIn(tests: Tests, comparisons: Iterable<string>, expressions: Expressions, runtime: Runtime) {
   const { tokens, bags } = tests;
+  if (!tokens.some(({ text }) => runtime.versionWord.test(text))) return undefined;
   const read: (boolean | undefined)[] = [];
   const direct = (index: number): boolean =>
     (read[index] ??= runtime.readsVersion(tokens[index] as Word, tokens[index + 1]?.text, tokens[index + 2]?.text, expressions));
@@ -554,7 +545,7 @@ export function conditionsOf(
 
   /** The first argument of the call at `node`. */
   const argumentOf = (node: string): string | undefined => tests.arguments_.get(intervalOfNode(node).end);
-  const asserts = (callee: string, text: string): boolean => runtime.asserts(text, apiOf(unwrap(callee))?.key);
+  const asserts = (callee: string, text: string): boolean => runtime.asserts(text, () => apiOf(unwrap(callee))?.key);
   for (const [node, { callee, text }] of tests.invokes) {
     const argument = argumentOf(node);
     if (argument === undefined) continue;
@@ -640,7 +631,7 @@ export function conditionsOf(
   const version = versionsIn(tests, comparisons.keys(), expressions, runtime);
   /** Say that `region` stands around or after `test`, which counts where it compares the version. */
   function around(test: string, region: Interval): void {
-    if (version.compared(test)) compared.push(region);
+    if (version?.compared(test) === true) compared.push(region);
   }
 
   // `a && b && c`: each side but the last guards everything to its right. A chain is read whole, once. The sides of a
@@ -681,7 +672,7 @@ export function conditionsOf(
   for (const [node, test] of tests.loops) {
     const region = { start: intervalOfNode(test).end, end: intervalOfNode(node).end };
     guard(test, true, region, false);
-    if (version.compared(test) || version.reads(test)) compared.push(region);
+    if (version !== undefined && (version.compared(test) || version.reads(test))) compared.push(region);
   }
 
   // A `try` protects its body from what is missing only where something catches.
@@ -769,34 +760,37 @@ export function conditionsOf(
   }
 
   // A test that a test runner skips: by its options, by the function that is chosen for it, or by `skipIf` and `runIf`.
-  const chosen = new Map<unknown, string>();
-  for (const { pattern, value } of tests.bindings) {
-    const name = named(pattern);
-    const at = unwrap(value);
-    const test = tests.ternaries.get(at) ?? (operators.has(at) ? at : undefined);
-    if (name !== undefined && test !== undefined) chosen.set(name, test);
-  }
-  /** The test that chose what is called, where it is a chosen name itself or a form of it that a test runner has. */
-  function chosenFor(callee: string, text: string): string | undefined {
-    const root = chosen.size === 0 ? undefined : runtime.runnerCall.exec(text)?.[1];
-    return root === undefined ? undefined : chosen.get(expressions.declarationOf(root, spanOfNode(callee)));
-  }
-  for (const [node, { callee, text }] of tests.invokes) {
-    const at = unwrap(callee);
-    const inner = tests.invokes.get(at);
-    const test =
-      tests.ternaries.get(at) ??
-      (operators.has(at) ? at : undefined) ??
-      (inner !== undefined && runtime.runsIf.test(inner.text) ? argumentOf(at) : undefined) ??
-      // `it.skipIf(c).each(rows)(...)`: what is called holds the condition. The text is searched only where it counts.
-      (version.compared(at) && runtime.runsIfChain.test(text) ? at : undefined) ??
-      chosenFor(callee, text);
-    if (test !== undefined) around(test, intervalOfNode(node));
-  }
-  const callAt = innermost([...tests.invokes].map(([node, { text }]) => ({ text, ...intervalOfNode(node) })));
-  for (const value of tests.skips) {
-    const call = version.compared(value) ? callAt(intervalOfNode(value).start) : undefined;
-    if (call !== undefined && runtime.testCall.test(call.text)) compared.push(call);
+  // Only a test of the version is asked for here, so a file that reads none is not searched.
+  if (version !== undefined) {
+    const chosen = new Map<unknown, string>();
+    for (const { pattern, value } of tests.bindings) {
+      const name = named(pattern);
+      const at = unwrap(value);
+      const test = tests.ternaries.get(at) ?? (operators.has(at) ? at : undefined);
+      if (name !== undefined && test !== undefined) chosen.set(name, test);
+    }
+    /** The test that chose what is called, where it is a chosen name itself or a form of it that a test runner has. */
+    function chosenFor(callee: string, text: string): string | undefined {
+      const root = chosen.size === 0 ? undefined : runtime.runnerCall.exec(text)?.[1];
+      return root === undefined ? undefined : chosen.get(expressions.declarationOf(root, spanOfNode(callee)));
+    }
+    for (const [node, { callee, text }] of tests.invokes) {
+      const at = unwrap(callee);
+      const inner = tests.invokes.get(at);
+      const test =
+        tests.ternaries.get(at) ??
+        (operators.has(at) ? at : undefined) ??
+        (inner !== undefined && runtime.runsIf.test(inner.text) ? argumentOf(at) : undefined) ??
+        // `it.skipIf(c).each(rows)(...)`: what is called holds the condition. The text is searched only where it counts.
+        (version.compared(at) && runtime.runsIfChain.test(text) ? at : undefined) ??
+        chosenFor(callee, text);
+      if (test !== undefined) around(test, intervalOfNode(node));
+    }
+    const callAt = innermost([...tests.invokes].map(([node, { text }]) => ({ text, ...intervalOfNode(node) })));
+    for (const value of tests.skips) {
+      const call = version.compared(value) ? callAt(intervalOfNode(value).start) : undefined;
+      if (call !== undefined && runtime.testCall.test(call.text)) compared.push(call);
+    }
   }
 
   // `ns.spin?.()` reads `ns.spin` and calls it only when it is there.
@@ -842,7 +836,7 @@ export function conditionsOf(
   // Each version region carries the ranges of those around it, so that one lookup gives them all.
   const versionAt = innermost(versions, (region, parent) => {
     if (parent === undefined || parent.start < floor(region.start)) return;
-    const both = guardedRange(parent.range, region.own);
+    const both = runtime.bothRanges(parent.range, region.own);
     // Past the bound, or where no version is left, the inner test stands alone, which reports more and never less.
     if (both !== null && both.length <= MAX_COMBINED && both.split('||').length <= MAX_ALTERNATIVES) region.range = both;
   });
