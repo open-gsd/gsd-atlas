@@ -96,6 +96,21 @@ const THREE_LINES = [
 const WIDE = { engines: '>=22.0.0', lines: THREE_LINES };
 const NS = "import * as widgets from 'node:widgets';\n";
 
+/** An invented function of `util` that is deprecated, as every line has said since long ago, with `note` on it. */
+const gone = (name: string, note: string) => ({
+  type: 'method',
+  name,
+  textRaw: `\`util.${name}(object)\``,
+  stability: 0,
+  stabilityText: `Deprecated: ${note}`,
+  meta: { added: ['v0.6.0'] },
+});
+/** The second note names two built-ins; the first of them is the replacement. */
+const REPLACED = [
+  gone('isCogList', 'Use `Array.isArray()` instead.'),
+  gone('isJam', 'Use `Error.isError()` instead. Use `Array.isArray()` for lists.'),
+];
+
 /**
  * A function of a part of a module, below the property that exports the part. The name is real, since the gap was found
  * with it, and Atlas states the version numbers: line 22 has it from 22.16.0, line 23 not at all, line 24 from 24.0.0.
@@ -114,6 +129,7 @@ const PARTS = [
         type: 'module',
         name: 'util',
         textRaw: 'Util',
+        methods: REPLACED,
         properties: [
           {
             type: 'property',
@@ -1030,4 +1046,30 @@ test('no edit starts the linter', async (t) => {
   // T-05-63: the rule was seen and left to the full lane, and the host started nothing for it.
   assert.ok(output.additionalContext?.includes('Not judged by the edit hook: repo/no-eval.'), output.additionalContext);
   assert.deepEqual(made.recorder.starts, []);
+});
+
+test('a deprecated function is denied in favour of the JavaScript built-in its note names', async (t) => {
+  const LIST = "import util from 'node:util';\nutil.isCogList([]);\n";
+  const JAM = "import util from 'node:util';\nutil.isJam(1);\n";
+  // `Error.isError` is there from Node 24.0.0 on.
+  const low = await world(t, { engines: '>=22.0.0', lines: PARTS, committed: { 'src/older.ts': LIST } });
+
+  const denied = await write(low, LIST);
+  assert.equal(denied.permissionDecision, 'deny', JSON.stringify(denied));
+  assert.match(denied.permissionDecisionReason ?? '', /atlas\/deprecated-api/);
+  assert.match(denied.permissionDecisionReason ?? '', /Use global#Array\.isArray instead\./);
+
+  // A use that was there before the change does not hold it up (D-02).
+  const kept = await write(low, `${LIST}export const more = 1;\n`, 'src/older.ts');
+  assert.equal(kept.permissionDecision, undefined, JSON.stringify(kept));
+
+  const advised = await write(low, JAM);
+  assert.equal(advised.permissionDecision, undefined, JSON.stringify(advised));
+  assert.match(advised.additionalContext ?? '', /atlas\/deprecated-api/);
+  assert.doesNotMatch(advised.additionalContext ?? '', /Error\.isError|Array\.isArray/);
+
+  const high = await world(t, { engines: '>=24.0.0', lines: PARTS });
+  const named = await write(high, JAM);
+  assert.equal(named.permissionDecision, 'deny', JSON.stringify(named));
+  assert.match(named.permissionDecisionReason ?? '', /Use global#Error\.isError instead\./);
 });
