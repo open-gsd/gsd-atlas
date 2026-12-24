@@ -14,7 +14,7 @@ import { createFakeSourceTree, createSourceTree } from '../source-tree/index.ts'
 import type { SourceTree } from '../source-tree/index.ts';
 import { createTempGitRepo, FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { createDiffCheck, DIFF_CHECK_DEADLINE_MS } from './diff-check.ts';
-import type { DiffCheck, DiffRepo, DiffResult } from './diff-check.ts';
+import type { DiffCheck, DiffRepo, DiffResult, FileFindings } from './diff-check.ts';
 import { setupRunner } from './harness.test.ts';
 
 const RULE = 'atlas/experimental-api';
@@ -39,8 +39,12 @@ const use = (target: string): JudgedBreak => ({
   key: KEY,
 });
 
-const findingsOf = (_repo: DiffRepo, file: string, content: string): Promise<readonly JudgedBreak[] | null> =>
-  Promise.resolve(content.includes('UNREADABLE') ? null : Array.from(content.split(CALL.trim()).slice(1), () => use(file)));
+const findingsOf = (_repo: DiffRepo, file: string | null, content: string | null): Promise<FileFindings> =>
+  Promise.resolve(
+    file === null || content === null || content.includes('UNREADABLE')
+      ? { findings: null, unchecked: [{ rule_id: RULE, reason: 'parse_failed' }] }
+      : { findings: Array.from(content.split(CALL.trim()).slice(1), () => use(file)), unchecked: [] },
+  );
 
 async function ledgerIn(t: TestContext): Promise<{ readonly ledger: Ledger; readonly dir: string }> {
   const dir = makeTempDir();
@@ -212,7 +216,7 @@ test('a record is taken once, and two commands that overlap each keep their own'
   assert.deepEqual([again.changes, again.breaks], [[], []]);
 });
 
-test('a listing over the deadline leaves no record, so nothing is a break', async (t) => {
+test('a listing over the deadline before a command leaves a note, and the look after says it did not check', async (t) => {
   const committed = { 'src/a.ts': calls(0) };
   const working: Record<string, string> = {};
   const tree = createFakeSourceTree({ committed, working });
@@ -247,7 +251,111 @@ test('a listing over the deadline leaves no record, so nothing is a break', asyn
   listed();
   for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
   const result = await world.after();
-  assert.deepEqual([result.changes, result.breaks, result.elsewhere], [[], [], [{ path: 'src/a.ts' }]]);
+  assert.deepEqual([result.changes, result.breaks, result.elsewhere], [[], [], []], 'the file is not called another\'s');
+  assert.deepEqual(result.unchecked, [{ rule_id: RULE, reason: 'look_unfinished' }]);
+  assert.deepEqual((await world.atStop()).elsewhere, []);
+  assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/ran', 'c1'), []);
+});
+
+/** A world whose listing can be held, so that one look passes its deadline. */
+async function stalling(t: TestContext) {
+  const committed = { 'src/a.ts': calls(0), 'src/b.ts': calls(0) };
+  const working: Record<string, string> = {};
+  const tree = createFakeSourceTree({ committed, working });
+  let held: Promise<void> | undefined;
+  let release = (): void => undefined;
+  const slow: SourceTree = {
+    ...tree,
+    snapshot: async (worktree) => {
+      await held;
+      return tree.snapshot(worktree);
+    },
+  };
+  const clock = new FakeClock();
+  const world = await checking(t, { tree: slow, worktree: '/fake' }, clock);
+  return {
+    ...world,
+    working,
+    /** Runs `look` past its deadline; the listing it waits for ends only afterwards. */
+    async late(look: () => Promise<unknown>): Promise<void> {
+      held = new Promise((resolve) => {
+        release = resolve;
+      });
+      let ended = false;
+      const failing = assert.rejects(
+        look().finally(() => {
+          ended = true;
+        }),
+        /deadline/,
+      );
+      while (clock.pending() === 0 && !ended) await new Promise((resolve) => setImmediate(resolve));
+      await clock.advance(DIFF_CHECK_DEADLINE_MS);
+      await failing;
+      release();
+      held = undefined;
+      for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    },
+  };
+}
+
+test('a look after a command that passes its deadline is finished by Stop', async (t) => {
+  const world = await stalling(t);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  await world.late(() => world.after());
+  // Written by somebody else once the late look had read the files: not the command's.
+  world.working['src/b.ts'] = calls(1);
+  const stop = await world.atStop();
+  assert.deepEqual(brokenIn(stop.open), ['src/a.ts']);
+  assert.equal(stop.open[0]?.moment, 'stop');
+  assert.deepEqual(stop.elsewhere, [{ path: 'src/b.ts' }]);
+  assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/ran', 'c1'), [], 'a finished record is removed');
+});
+
+test('a look after a command that passes its deadline is finished by the next look', async (t) => {
+  const world = await stalling(t);
+  await world.before('c1');
+  world.working['src/a.ts'] = calls(1);
+  await world.late(() => world.after('c1'));
+  await world.before('c2');
+  world.working['src/b.ts'] = `${calls(0)}// the second command\n`;
+  const result = await world.after('c2');
+  assert.deepEqual(brokenIn(result.breaks), ['src/a.ts']);
+  assert.deepEqual(paths(result.changes), ['src/b.ts']);
+  assert.deepEqual(result.elsewhere, []);
+  assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/ran', 'c1'), []);
+});
+
+test('a rule that cannot tell of a file is not counted for it, and the others are', async (t) => {
+  const OTHER = 'atlas/api-availability';
+  const second = (target: string): JudgedBreak => ({ ...use(target), rule: { ...use(target).rule, id: OTHER } });
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  const { ledger } = await ledgerIn(t);
+  let factsMissing = true;
+  const check = createDiffCheck<DiffRepo>({
+    sourceTree: () => createFakeSourceTree({ committed: { 'src/a.ts': calls(0) }, working: world.working }),
+    ledgerOf: () => Promise.resolve(ledger),
+    findingsOf: (_repo, file, content) => {
+      const times = (content ?? '').split(CALL.trim()).length - 1;
+      const of = (each: (target: string) => JudgedBreak) => Array.from({ length: times }, () => each(file ?? ''));
+      const unchecked = factsMissing ? [{ rule_id: OTHER, reason: 'sdk_facts_missing' as const }] : [];
+      return Promise.resolve({ findings: [...of(use), ...(factsMissing ? [] : of(second))], unchecked });
+    },
+    clock: new FakeClock(),
+  });
+  const repo = { tree: createFakeSourceTree({ committed: {}, working: {} }), worktree: '/fake' };
+  const session = { session_id: 's1' };
+  world.working['src/a.ts'] = calls(1);
+  await check.before(repo, session, 'c1');
+  factsMissing = false;
+  world.working['src/a.ts'] = calls(2);
+  const result = await check.after(repo, session, 'c1');
+  assert.deepEqual(
+    result.breaks.map((broken) => broken.rule.id),
+    [RULE],
+    'what the rule without facts counted before is not known, so it holds nothing',
+  );
+  assert.deepEqual(result.unchecked, [{ rule_id: OTHER, reason: 'sdk_facts_missing' }]);
 });
 
 test('Stop holds only for an open break that is still in its file', async (t) => {

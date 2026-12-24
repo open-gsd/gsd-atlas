@@ -211,3 +211,10 @@ test('a catalog that was replaced is read anew', async (t) => {
 
   assert.equal(await unread('src/b.js'), false);
 });
+
+test('a text judged after a command is judged where its file lands', async (t) => {
+  const { root, repo, rulebook } = world(t, { 'src/server/a.js': '// x\n' }, [ruleOf({ enforced: true, folder: 'src/server' })]);
+  fs.symlinkSync('server', path.join(root, 'src', 'alias'));
+  const found = await rulebook.findingsOf(repo, 'src/alias/a.js', BANNED, PROFILE);
+  assert.deepEqual(found.findings?.map(({ rule }) => rule.id), ['repo/helper'], JSON.stringify(found));
+});

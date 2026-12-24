@@ -589,6 +589,10 @@ async function leftOpen(t: TestContext, ...breaks: readonly JudgedBreak[]) {
   return made;
 }
 
+/** What a look says of the recorded breaks it proved gone. */
+const gone = (...breaks: readonly JudgedBreak[]) =>
+  breaks.map((each) => ({ rule: each.rule.id, target: each.target ?? '', key: each.key ?? '' }));
+
 const openIn = (ledger: Awaited<ReturnType<typeof setup>>['ledger']) => ledger.openBreaks('/repo', 's1').map((each) => each.target);
 
 test('a break a command wrote is redirected as already written, and kept open', async (t) => {
@@ -616,10 +620,10 @@ test('writing a redirected change another way escalates', async (t) => {
 
 test('a command that breaks nothing closes the breaks of files that are clean now', async (t) => {
   const { guide, judgement, ledger } = await leftOpen(t, added(), added('src/b.ts'));
-  judgement.current = { ...nothing, open: [added('src/b.ts')] };
+  judgement.current = { ...nothing, open: [added('src/b.ts')], resolved: gone(added()) };
   assert.equal((await told(guide, commanded('c_2'))).kind, 'proceed');
   assert.deepEqual(openIn(ledger), ['src/b.ts']);
-  judgement.current = nothing;
+  judgement.current = { ...nothing, resolved: gone(added('src/b.ts')) };
   const data = await told(guide, commanded('c_3'));
   assert.ok(data.kind === 'proceed');
   assert.equal(data.degraded, undefined, 'a command that was looked at is not a command without rules');
@@ -646,7 +650,7 @@ test('the second Stop lets the session end', async (t) => {
 test('a Stop after every break was corrected ends the hold, and a new break holds once again', async (t) => {
   const { guide, judgement, ledger } = await leftOpen(t, added());
   assert.equal((await told(guide, stopping('s_1'))).kind, 'redirect');
-  judgement.current = nothing;
+  judgement.current = { ...nothing, resolved: gone(added()) };
   assert.equal((await told(guide, stopping('s_2'))).kind, 'proceed');
   assert.deepEqual([ledger.heldAtStop('/repo', 's1'), openIn(ledger)], [false, []]);
   judgement.current = { ...nothing, breaks: [added('src/b.ts')] };
@@ -658,9 +662,20 @@ test('a Stop after every break was corrected ends the hold, and a new break hold
 test('a command that corrects what Stop held for and breaks anew ends the hold', async (t) => {
   const { guide, judgement, ledger } = await leftOpen(t, added());
   await told(guide, stopping('s_1'));
-  judgement.current = { ...nothing, breaks: [added('src/b.ts')] };
+  judgement.current = { ...nothing, breaks: [added('src/b.ts')], resolved: gone(added()) };
   await told(guide, commanded('c_2'));
   assert.deepEqual([ledger.heldAtStop('/repo', 's1'), openIn(ledger)], [false, ['src/b.ts']]);
+});
+
+test('a look that never saw a recorded break keeps it, and the hold with it', async (t) => {
+  const { guide, judgement, ledger } = await leftOpen(t, added());
+  await told(guide, stopping('s_1'));
+  // What a look gives that read the list before the break was recorded: nothing open and nothing gone.
+  judgement.current = nothing;
+  await told(guide, commanded('c_2'));
+  assert.deepEqual([ledger.heldAtStop('/repo', 's1'), openIn(ledger)], [true, ['src/a.ts']]);
+  await told(guide, stopping('s_2'));
+  assert.deepEqual([ledger.heldAtStop('/repo', 's1'), openIn(ledger)], [true, ['src/a.ts']]);
 });
 
 test('a foreign change never holds a session', async (t) => {

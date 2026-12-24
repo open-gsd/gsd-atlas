@@ -765,13 +765,14 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
   }
 
   /** The diff check of one request: uses are counted under the profile read for it. */
-  function diffCheckFor(reading: ProfileReading): DiffCheck<Resolved> | undefined {
+  function diffCheckFor(reading: ProfileReading, ledgerOf: () => Promise<Ledger | undefined>): DiffCheck<Resolved> | undefined {
     const { rulebook } = options;
     if (rulebook?.findingsOf === undefined) return undefined;
     return createDiffCheck<Resolved>({
       sourceTree: (repo) => repo.tree,
-      ledgerOf: ledgerNow,
-      findingsOf: (repo, file, content) => rulebook.findingsOf?.(repo, file, content, reading) ?? Promise.resolve(null),
+      ledgerOf,
+      findingsOf: (repo, file, content) =>
+        rulebook.findingsOf?.(repo, file, content, reading) ?? Promise.resolve({ findings: null, unchecked: [] }),
       clock,
     });
   }
@@ -822,9 +823,26 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         event.kind === 'stop'
           ? { breaks: [], ...(await diffCheck.atStop(at, event.session)) }
           : await diffCheck.after(at, event.session, event.id);
-      const { breaks, open, unread, elsewhere } = found;
-      return { breaks, open, unread, elsewhere, advice: [], unchecked: [], checked: [] };
+      const { breaks, open, unread, resolved, unchecked, elsewhere } = found;
+      const looked = { breaks, open, unread, elsewhere, advice: [], unchecked, checked: [] };
+      if (reading === undefined || !maybeInForce(reading)) return { ...looked, resolved };
+      // The committed profile may be in force: nothing is proved gone and no rule counts as decided.
+      const undecided = await everyRule(at, reading, 'rule_unreadable');
+      const said = unchecked.filter((each) => !undecided.some((other) => other.rule_id === each.rule_id && other.reason === each.reason));
+      return { ...looked, unchecked: [...said, ...undecided] };
     };
+    /** Every rule that reads a file, as unchecked for one reason. */
+    const everyRule = async (at: Resolved, under: ProfileReading, reason: 'look_unfinished' | 'rule_unreadable') => {
+      const rules = await rulebook?.findingsOf?.(at, null, null, under).catch(() => undefined);
+      return (rules?.unchecked ?? []).map(({ rule_id }) => ({ rule_id, reason }));
+    };
+    /** A look that did not finish: nothing it would have found is known, and every rule is said to be unchecked. */
+    const unlooked = async (at: Resolved, under: ProfileReading) => ({
+      breaks: [],
+      advice: [],
+      unchecked: await everyRule(at, under, 'look_unfinished'),
+      checked: [],
+    });
     const judgeFor = async (at: Resolved, under: ProfileReading, event: TellEvent) => {
       try {
         if (event.kind !== 'before_action') {
@@ -839,7 +857,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         return judged;
       } catch (error) {
         failed = true;
-        throw error;
+        if (event.kind === 'before_action') throw error;
+        return unlooked(at, under);
       }
     };
     return createGuide({
@@ -970,6 +989,22 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     }
   }
 
+  /** `ledger` read only, as far as an event changes what is kept of its session. */
+  const unchanged = (ledger: Ledger): Ledger => ({
+    ...ledger,
+    put: () => undefined,
+    settle: () => undefined,
+    putSnapshot: () => undefined,
+    takeSnapshot: () => undefined,
+    setOpenBreaks: () => undefined,
+    markHeldAtStop: () => undefined,
+    clearHeldAtStop: () => undefined,
+    noteFiles: () => undefined,
+  });
+
+  /** The working tree's profile is not confirmed and the committed one could not be read. */
+  const maybeInForce = (reading: ProfileReading): boolean => reading.status === 'unconfirmed' && reading.committed_unread === true;
+
   const resolve = keptResolver(options.resolveRepo);
 
   return {
@@ -984,11 +1019,25 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       if (context?.origin === 'hook') mark(ledger, parsed.data.session.surface);
       const repo = await resolve(parsed.data.session.worktree);
       if (repo === null) return unknownWorktree();
-      const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...ledger, get: () => undefined } : ledger;
+      // Once a session's hooks were heard, only their events change what is kept of it: an event the agent sends by
+      // another way gets its verdict and changes nothing. A session without hooks has no other way to be held.
+      const heard = `hook-session:${parsed.data.session.session_id}`;
+      const fromHook = context?.origin === 'hook';
+      let changesState = true;
+      try {
+        if (fromHook && !ledger.noticeGiven(repo.worktree, heard)) ledger.markNotice(repo.worktree, heard);
+        changesState = fromHook || !ledger.noticeGiven(repo.worktree, heard);
+      } catch {
+        changesState = fromHook;
+      }
+      const own = changesState ? ledger : unchanged(ledger);
+      const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...own, get: () => undefined } : own;
       const reading = await readingOf(readProfile, repo);
       if (reading !== undefined) options.onReading?.(reading, repo);
       const event = parsed.data;
-      const diffCheck = reading === undefined ? undefined : diffCheckFor(reading);
+      // A record finished while the committed profile may be in force is kept, so that a later look holds what it found.
+      const records: Ledger = reading !== undefined && maybeInForce(reading) ? { ...own, takeSnapshot: () => undefined } : own;
+      const diffCheck = reading === undefined ? undefined : diffCheckFor(reading, async () => records);
       // Recorded before the reply lets the command run, and only once: a second delivery may come after it ran. A diff
       // check that fails holds nothing up, and without its record nothing is held against the session.
       if (event.kind === 'before_action' && event.action === 'command' && ledger.get(eventKey(event, repo.worktree)) === undefined) {
@@ -1010,7 +1059,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         if (left !== undefined && reply.data?.kind === 'proceed') {
           await diffCheck?.letThrough(repo, event.session, left).catch(() => undefined);
         }
-        if (decided !== undefined && options.verdictMetrics !== undefined) {
+        if (changesState && decided !== undefined && options.verdictMetrics !== undefined) {
           try {
             countDecided(options.verdictMetrics, ledger, repo, { event, ...decided, files: (left ?? []).map((file) => file.path) });
           } catch {

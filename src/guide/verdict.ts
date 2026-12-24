@@ -50,6 +50,7 @@ export const UNCHECKED_REASONS = [
   'shared_rules_unreadable',
   'user_config_ignored',
   'rule_unreadable',
+  'look_unfinished',
 ] as const;
 export type UncheckedReason = (typeof UNCHECKED_REASONS)[number];
 

@@ -15,7 +15,8 @@ import { serveHostSocket } from '../host-transport/index.ts';
 import type { ProjectFs } from '../project-model/index.ts';
 import { confirmProfile, createRepositoryWriter, previewConfirm, resolveLinterWorkerPath } from '../rulebook/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
-import { createSourceTree } from '../source-tree/index.ts';
+import { createFakeSourceTree, createSourceTree } from '../source-tree/index.ts';
+import type { ProfileReading } from '../rulebook/index.ts';
 import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
 import { composeGuide } from './guide.ts';
 import { makeWorld, THREE_FILES, writeFiles } from './harness.test.ts';
@@ -502,6 +503,7 @@ interface Told {
   readonly escalation?: { readonly because: string };
   readonly elsewhere?: readonly { readonly path: string }[];
   readonly degraded?: readonly string[];
+  readonly unchecked?: readonly { readonly rule_id: string; readonly reason: string }[];
 }
 
 interface DiffWorldOptions {
@@ -600,6 +602,41 @@ test('a subagent of the session shares its open breaks', async (t) => {
   await world.command('c1', () => world.write('src/a.ts', used(1)), 'helper');
   assert.equal((await world.stop('s1')).kind, 'redirect');
   assert.equal((await world.stop('s2', 'helper')).kind, 'escalate');
+});
+
+test('once the hooks of a session were heard, a Stop sent another way uses up no hold', async (t) => {
+  const world = await diffWorld(t);
+  const hooked = async (event: object): Promise<Told> => (await world.send('tell', event, 'hook')).data as Told;
+  const command = (id: string, kind: string) => ({ id, kind, action: 'command', session: sessionIn(world.root) });
+  const stop = (id: string) => ({ id, kind: 'stop', session: sessionIn(world.root) });
+  await hooked(command('c1', 'before_action'));
+  world.write('src/a.ts', used(1));
+  await world.tell(command('c1', 'after_action'));
+  assert.equal((await hooked(command('c1', 'after_action'))).kind, 'redirect', 'the record was left for the hook');
+  for (const id of ['own_1', 'own_2']) assert.equal((await world.stop(id)).kind, 'redirect', 'the verdict is the same');
+  assert.equal((await hooked(stop('h1'))).kind, 'redirect');
+  assert.equal((await world.stop('own_3')).kind, 'escalate');
+  assert.equal((await hooked(stop('h2'))).kind, 'escalate');
+});
+
+test('a command that writes a file the rules cannot read is reported as not checked', async (t) => {
+  const world = await diffWorld(t);
+  const after = await world.command('c1', () => world.write('src/view.tsx', used(1)));
+  assert.equal(after.kind, 'proceed');
+  assert.ok(after.unchecked?.some((each) => each.reason === 'language_not_supported'), JSON.stringify(after));
+  const broken = await world.command('c2', () => world.write('src/a.ts', `${used(1)}const = ;\n`));
+  assert.ok(broken.unchecked?.some((each) => each.reason === 'parse_failed'), JSON.stringify(broken));
+});
+
+test('a rule without facts does not silence the others after a command', async (t) => {
+  // The catalog holds one Node line, and the range names older ones as well.
+  const world = await diffWorld(t, {
+    files: { ...SOURCES, 'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=20.0.0' } })}\n` },
+  });
+  const after = await world.command('c1', () => world.write('src/a.ts', used(1)));
+  assert.ok(after.unchecked?.some((each) => each.reason === 'sdk_facts_missing'), JSON.stringify(after));
+  assert.equal(after.kind, 'redirect', JSON.stringify(after));
+  assert.equal((await world.stop('s1')).kind, 'redirect');
 });
 
 test('a break written after the last command does not hold the session', async (t) => {
@@ -880,3 +917,62 @@ test('ask check compares with the last commit, or with the merge base of base, f
   assert.deepEqual([refused.ok, refused.data, refused.diagnostics.map((each) => each.code)], [false, null, ['invalid_args']]);
   assert.equal(fs.existsSync(output), false);
 });
+
+test('while the committed profile can not be read, a look after the change proves nothing gone and decides no rule', async (t) => {
+  const state = makeTempDir();
+  t.after(() => state.cleanup());
+  const working: Record<string, string> = {};
+  const tree = createFakeSourceTree({ committed: { 'src/a.ts': '// a\n', 'src/b.ts': '// b\n' }, working });
+  const repo = { tree, worktree: '/fake', identity: { storeId: 's', rootCommit: null } } as unknown as Resolved;
+  let reading = { status: 'confirmed', advising_only: false, profile: {} } as unknown as ProfileReading;
+  const confirmed = reading;
+  const unread = { status: 'unconfirmed', advising_only: true, committed_unread: true } as unknown as ProfileReading;
+  const rule = { id: 'atlas/experimental-api', title: 'x', source: 's' };
+  const guide = composeGuide({
+    stateDir: state.path,
+    clock: systemClock,
+    cwd: '/fake',
+    query: () => Promise.reject(new Error('unused')),
+    resolveRepo: () => Promise.resolve(repo),
+    freshness: () => Promise.resolve('fresh'),
+    readProfile: () => Promise.resolve(reading),
+    rulebook: {
+      judgeEvent: () => Promise.resolve(undefined),
+      findingsOf: (_repo, file, content) =>
+        Promise.resolve(
+          file === null || content === null
+            ? { findings: null, unchecked: [{ rule_id: rule.id, reason: 'file_too_large' as const }] }
+            : {
+                findings: content.includes('BANNED') ? [{ rule, approved_way: { text: 'no' }, facts: [], target: file, key: 'k' }] : [],
+                unchecked: [],
+              },
+        ) as never,
+    },
+  });
+  t.after(() => guide.close());
+  const session = { surface: 'claude-code', session_id: 's1', caller: 'agent', worktree: '/fake' };
+  const tell = async (id: string, kind: string, action?: string): Promise<Told> => {
+    const args = { id, kind, ...(action === undefined ? {} : { action }), session };
+    return (await guide.tell({ protocol: PROTOCOL_VERSION, kind: 'tell', args }, { origin: 'hook', allowBuild: false })).data as Told;
+  };
+  const command = async (id: string, file: string, text: string): Promise<Told> => {
+    await tell(id, 'before_action', 'command');
+    working[file] = text;
+    return tell(id, 'after_action', 'command');
+  };
+  const undecided = [{ rule_id: rule.id, reason: 'rule_unreadable' }];
+
+  assert.equal((await command('c1', 'src/a.ts', 'BANNED\n')).kind, 'redirect');
+  reading = unread;
+  const second = await command('c2', 'src/b.ts', 'BANNED\n');
+  assert.deepEqual([second.kind, second.unchecked], ['proceed', undecided]);
+  working['src/a.ts'] = '// a\n';
+  const stop = await tell('s1', 'stop');
+  assert.deepEqual([stop.kind, stop.unchecked], ['proceed', undecided]);
+
+  // Once git answers again, what the second command wrote is still held, and the corrected file is not.
+  reading = confirmed;
+  const held = await tell('s2', 'stop');
+  assert.deepEqual([held.kind, held.path], ['redirect', 'src/b.ts']);
+});
+

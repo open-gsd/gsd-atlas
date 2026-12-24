@@ -130,7 +130,11 @@ function afterwards(deps: GuideDeps, event: TellEvent, key: EventKey, rules: Jud
   const { repository, sessionId } = key;
   const before = deps.ledger.openBreaks(repository, sessionId);
   const still = [...(rules.open ?? []).map((broken) => openBreakOf(broken, event)), ...(rules.unread ?? [])];
-  const open = merged([...still, ...rules.breaks.map((broken) => openBreakOf(broken, event))]);
+  // The look read the ledger before it judged, and another event may have recorded a break since: only what the look
+  // proved gone leaves the list.
+  const gone = new Set((rules.resolved ?? []).map(identityOf));
+  const left = before.filter((each) => !gone.has(identityOf(each)));
+  const open = merged([...left, ...still, ...rules.breaks.map((broken) => openBreakOf(broken, event))]);
   if (event.kind === 'stop') {
     const blocking = rules.open ?? [];
     const held = deps.ledger.heldAtStop(repository, sessionId);
@@ -139,9 +143,8 @@ function afterwards(deps: GuideDeps, event: TellEvent, key: EventKey, rules: Jud
     const kept: Kept = { open, ...(open.length === 0 ? { held: false } : blocking.length === 0 ? {} : { held: true }) };
     return { blocking, escalation, redirects: false, kept };
   }
-  const ongoing = new Set(still.map(identityOf));
   // None of what was open is left, so the next Stop is a first one.
-  const kept: Kept = { open, ...(before.some((each) => ongoing.has(identityOf(each))) ? {} : { held: false }) };
+  const kept: Kept = { open, ...(left.length > 0 ? {} : { held: false }) };
   return { blocking: rules.breaks, escalation: { after: 1, because: 'another_way' as const }, redirects: true, kept };
 }
 

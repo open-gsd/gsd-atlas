@@ -8,6 +8,7 @@
  * rules left unchecked, with the reason. Calls for one event share one judgement while it runs, since the Guide reads its
  * ledger before and after it waits and two calls at the same time would otherwise both judge.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import { isBuiltin } from 'node:module';
 import path from 'node:path';
@@ -51,7 +52,7 @@ import type {
 } from '../rulebook/index.ts';
 import { stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
-import type { LeftFile } from './diff-check.ts';
+import type { FileFindings, LeftFile } from './diff-check.ts';
 import { fromRoot } from './guide.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
@@ -93,10 +94,10 @@ export interface HostRulebook {
   /** What the rules say about these texts before and after, under `profile`: what grew over all of them is a break. */
   judgeChanges(repo: Resolved, changes: readonly FileChange[], profile: ProfileReading, lane: JudgeInput['lane'], extras?: DiffExtras): Promise<DiffJudged>;
   /**
-   * Every use in `content`, as the file at `path`, that a rule would block, one entry for each use; a use an exception
-   * allows is not one. Null: the text or the facts could not be read, so nothing is known of it.
+   * Every use in `content`, as the file at `path`, that a rule would block, one entry for each use, and the rules that
+   * could not tell; a use an exception allows is not one. Without a content or a path, see `FileFindings`.
    */
-  findingsOf(repo: Resolved, path: string, content: string, profile: ProfileReading): Promise<readonly JudgedBreak[] | null>;
+  findingsOf(repo: Resolved, path: string | null, content: string | null, profile: ProfileReading): Promise<FileFindings>;
   /**
    * What can be said of `event` before the grammars are loaded: the protected files are protected, and the other rules of
    * its code files are unchecked. It is `failed`, so the same event is judged anew.
@@ -148,15 +149,6 @@ function withoutUnapprovedWords(finding: Finding): Finding {
 const TOO_LARGE = BUILTIN_FAMILIES.filter((family) => family.platforms.includes('node'))
   .map((family) => ({ rule_id: family.id, reason: 'file_too_large' as const }))
   .sort((a, b) => (a.rule_id < b.rule_id ? -1 : 1));
-
-/** The reasons that say a text or the facts were not read, so that nothing is known of what a file uses. */
-const NOT_READ: ReadonlySet<UncheckedReason> = new Set([
-  'catalog_unavailable',
-  'sdk_facts_missing',
-  'parse_failed',
-  'file_too_large',
-  'language_not_supported',
-]);
 
 const todayBy = (clock: Pick<Clock, 'now'>): string => new Date(clock.now()).toISOString().slice(0, 10);
 
@@ -534,8 +526,8 @@ function shareRunning(clock: Pick<Clock, 'after'>) {
 export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   const clock = options.clock ?? systemClock;
   const shared = shareRunning(clock);
-  /** How often the grammar engine threw. */
-  let faults = 0;
+  /** How often the grammar engine threw in one judgement, apart from those that run beside it. */
+  const faultsOf = new AsyncLocalStorage<{ count: number }>();
   let opening: Promise<Catalog> | undefined;
   /** Which file the open catalog is. */
   let opened: string | undefined;
@@ -578,7 +570,8 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     try {
       return await work();
     } catch (error) {
-      faults += 1;
+      const own = faultsOf.getStore();
+      if (own !== undefined) own.count += 1;
       throw error;
     }
   }
@@ -644,10 +637,12 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     if (changes.length === 0 && (agent?.also ?? []).length === 0) return { breaks: [], advice: [], unchecked: unread, checked: [] };
     const engines = enginesOf(profile);
     const input = { lane, enforcing: !profile.advising_only, changes, platform: PROJECT_PLATFORM, engines, rules, today: todayBy(clock), ...(agent === undefined ? {} : { agent }) };
-    const before = faults;
+    const faults = { count: 0 };
     const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
     const lint = extras?.lint === undefined ? {} : { lint: extras.lint };
-    const { breaks, advice, unchecked, checked, review } = await judge(input, { facts, analyser: analyserNow(), ...lint });
+    const { breaks, advice, unchecked, checked, review } = await faultsOf.run(faults, () =>
+      judge(input, { facts, analyser: analyserNow(), ...lint }),
+    );
     if (extras?.ruleSets === undefined) {
       options.ruleSets?.reviewed(
         repo,
@@ -662,16 +657,26 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const undecided = unsure ? checked.map((id) => ({ rule_id: id, reason: 'rule_unreadable' as const })) : [];
     const all = [...unchecked, ...unsaid, ...undecided.filter((each) => !unchecked.some((said) => said.rule_id === each.rule_id && said.reason === each.reason))];
     const judged = { breaks: breaks.map(told), advice: advised, unchecked: all, checked: unsure ? [] : checked, ...older };
-    return faults === before ? judged : { ...judged, failed: true };
+    return faults.count === 0 ? judged : { ...judged, failed: true };
   }
 
-  async function findingsOf(repo: Resolved, file: string, content: string, profile: ProfileReading): Promise<readonly JudgedBreak[] | null> {
-    if (closed) return null;
+  async function findingsOf(repo: Resolved, file: string | null, content: string | null, profile: ProfileReading): Promise<FileFindings> {
+    if (closed) return { findings: null, unchecked: [] };
     const rules = await ruleSetOf(repo);
+    // Nothing was read: the rules name themselves, those about the file, or without one every rule that reads a file.
+    if (file === null || content === null) {
+      const about = rules.rules.filter(({ concept }) => concept.check !== null).map(({ scope, id }) => `${scope === 'shared' ? 'shared' : 'repo'}/${id}`);
+      const every = [...new Set([...TOO_LARGE.map(({ rule_id }) => rule_id), PROTECTED_RULE_ID, ...about.sort()])];
+      const unchecked =
+        file === null ? every.map((rule_id) => ({ rule_id, reason: 'file_too_large' as const })) : unreadOf([file], rules);
+      return { findings: null, unchecked };
+    }
     const engines = enginesOf(profile);
-    const before = faults;
     const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
-    const changes = [{ path: file, before: null, after: content }];
+    // A folder rule or an exception may be about where the file lands, as it is for an edit.
+    const root = landsOn(repo.worktree);
+    const lands = below(root, landsOn(path.join(repo.worktree, file))) ?? file;
+    const changes = [{ path: file, before: null, after: content, ...(lands === file ? {} : { reaches: lands }) }];
     const input = { lane: 'fast', enforcing: true, changes, platform: PROJECT_PLATFORM, engines, rules, today: todayBy(clock) } as const;
     let uses: readonly ApiUse[] = [];
     const reading: Pick<UseAnalyser, 'analyse'> = {
@@ -681,9 +686,8 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
         return analysis;
       },
     };
-    const whole = await judge(input, { facts, analyser: reading });
-    if (faults !== before || whole.unchecked.some(({ reason }) => NOT_READ.has(reason))) return null;
-    if (whole.breaks.length === 0) return [];
+    const { breaks, unchecked } = await judge(input, { facts, analyser: reading });
+    if (breaks.length === 0) return { findings: [], unchecked };
     // The judge names a rule and key once for a file, so each kind of use is judged alone and counted as often as it is there.
     const kinds = new Map<string, { readonly use: ApiUse; times: number }>();
     for (const use of uses) {
@@ -697,7 +701,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
       const alone = await judge(input, { facts, analyser: { analyse: () => Promise.resolve({ uses: [use] }) } });
       for (const each of alone.breaks) found.push(...Array.from({ length: times }, () => told(each)));
     }
-    return found;
+    return { findings: found, unchecked };
   }
 
   async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {

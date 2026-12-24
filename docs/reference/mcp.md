@@ -150,6 +150,8 @@ Tells the Guide that something happened and returns its verdict. The arguments a
 
 The verdict is [the published verdict schema](../../schemas/gsd-atlas-verdict.schema.json). A verdict that blocks names the rule, the approved way and the facts; a `proceed` that judged nothing has the reason in `degraded`. A `session_start` or `before_compaction` verdict also carries `context`, the text to put in front of the agent. A verdict is the same whether it comes from a Claude Code hook, from this tool or from `gsd-atlas tell`: no mode, flag or setting changes it by surface.
 
+What Atlas keeps of a session is another matter. Once an event of a session came from a hook, only that session's hook events record the files before a command, keep or close open breaks, count redirects and use up the hold at Stop. An event of the same session sent by this tool or by `gsd-atlas tell` gets its verdict and changes none of that. A session without hooks is kept from the events sent here.
+
 ### code_find
 
 Description: `Find where a symbol is defined, by name. Returns ranked definitions with file, line and column citations and the matched source line.`
