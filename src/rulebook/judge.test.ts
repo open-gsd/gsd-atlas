@@ -208,6 +208,46 @@ test('a replacement the target lacks is never recommended', async () => {
   assert.deepEqual((await told(round, `${NS}widgets.spin();\n`)).breaks, []);
 });
 
+test('a JavaScript built-in is the approved way where every allowed Node has it', async () => {
+  const IS_LIST = 'node:widgets#isCogList';
+  const IS_JAM = 'node:widgets#isJam';
+  const IS_ODD = 'node:widgets#isOdd';
+  const apis = {
+    [IS_LIST]: api({ stability: '0', replacement: 'global#Array.isArray' }),
+    [IS_JAM]: api({ stability: '0', replacement: 'global#Error.isError' }),
+    // Neither a row nor a built-in of the table stands for this one.
+    [IS_ODD]: api({ stability: '0', replacement: 'global#Array.sorted' }),
+  };
+  const since = new Map([
+    ['global#Array.isArray', '0.1.14'],
+    ['global#Error.isError', '24.0.0'],
+  ]);
+  const facts: FactsPort = { ...factsOf(apis), builtinSince: (key) => since.get(key) ?? null };
+  const advised = (key: string) => ({ breaks: [], advice: [`deprecated-api ${key} Use an API that Node does not mark as deprecated.`] });
+  const denied = (key: string, way: string) => ({ breaks: [`deprecated-api ${key} Use ${way} instead.`], advice: [] });
+  const code = (name: string): string => `${NS}widgets.${name}(x);\n`;
+
+  for (const engines of ['>=22.0.0', '>=24.0.0', null]) {
+    const asked = { facts, engines };
+    assert.deepEqual(await told(apis, code('isCogList'), asked), denied(IS_LIST, 'global#Array.isArray'), String(engines));
+    const jam = engines === '>=22.0.0' ? advised(IS_JAM) : denied(IS_JAM, 'global#Error.isError');
+    assert.deepEqual(await told(apis, code('isJam'), asked), jam, String(engines));
+    assert.deepEqual(await told(apis, code('isOdd'), asked), advised(IS_ODD), String(engines));
+    // The built-in itself is no API of Node's, so its use is never judged.
+    assert.deepEqual(await told(apis, 'Array.isArray(x);\n', asked), NOTHING);
+  }
+
+  // A use that was there before the change stays advice (D-02).
+  const before = code('isCogList');
+  const older = await judged(apis, [{ path: 'src/x.ts', before, after: `${before}export const n = 1;\n` }], { facts });
+  assert.deepEqual(older.breaks, []);
+  assert.deepEqual(older.advice.map(short), [`deprecated-api ${IS_LIST} Use global#Array.isArray instead.`]);
+  assert.equal(older.advice[0]?.already_there, true);
+
+  // Facts that say nothing of built-ins behave as before.
+  assert.deepEqual(await told(apis, before), advised(IS_LIST));
+});
+
 test('a deprecated API without a replacement and a Legacy API are advice', async () => {
   const gone = await told({ [SPIN]: api({ stability: '0' }) }, `${NS}widgets.spin();\n`);
   assert.deepEqual(gone, { breaks: [], advice: [`deprecated-api ${SPIN} Use an API that Node does not mark as deprecated.`] });
