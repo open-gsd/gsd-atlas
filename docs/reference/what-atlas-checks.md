@@ -119,7 +119,7 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | `engines_range_missing` | The confirmed profile names no Node range. | `engines.node` in `package.json`, and a person's `gsd-atlas profile confirm` |
 | `catalog_unavailable` | The SDK catalog cannot be opened. | `gsd-atlas rules refresh` replaces a damaged catalog. A catalog that a newer gsd-atlas wrote needs that version. |
 | `language_not_supported` | The built-in modules do not read the file's language, such as `.tsx`. | Nothing in this release. A required linter rule can cover the file. |
-| `parse_failed` | The file does not parse, holds a merge conflict or cannot be read, or what the agent's change would leave of it could not be worked out. | A file that parses |
+| `parse_failed` | The file does not parse, holds a merge conflict or cannot be read, reading it would take more work than the bound for one file allows (as with thousands of uses of a name bound to a very long member chain), or what the agent's change would leave of it could not be worked out. | A file that parses, or a smaller one |
 | `file_too_large` | The file is over 2 MiB, or the change holds more than 5000 files. | A smaller file or change |
 | `full_lane_only` | A required linter rule was met by an edit hook or after a command. | `ask check`, the commit hook or CI |
 | `linter_disabled` | `providers.disabled` turns the linter off. | The setting removed |

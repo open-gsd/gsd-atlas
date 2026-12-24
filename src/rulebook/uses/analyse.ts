@@ -24,6 +24,8 @@ import type { Expressions, Guard } from './guards.ts';
 import { apiKey } from './key.ts';
 import { matchesOf, USE_QUERIES } from './queries.ts';
 import type { Match, UseQueries } from './queries.ts';
+import { workBound } from './work.ts';
+import type { Spend } from './work.ts';
 
 /** A declaration file holds types only, so nothing in it is a use. */
 const DECLARATION_FILE = /\.d\.[cm]?ts$/i;
@@ -75,7 +77,7 @@ export interface AnalyseInput {
 }
 
 /** What the caller knows about the environment. */
-type Environment = Pick<AnalyseInput, 'isNodeModule' | 'isGlobal'>;
+type Environment = Pick<AnalyseInput, 'isNodeModule' | 'isGlobal'> & { readonly spend: Spend };
 
 export interface UseAnalyser {
   /** Never rejects: what cannot be read is `unchecked`. */
@@ -308,11 +310,13 @@ function referent(syntax: Syntax, node: string): { readonly root: string; readon
 }
 
 /** Every name a pattern takes, however deep, as the path from what is taken apart. */
-function takenBy(syntax: Syntax, pattern: string, from: readonly string[]): { readonly path: readonly string[]; readonly entry: Entry }[] {
+function takenBy(syntax: Syntax, pattern: string, from: readonly string[], spend: Spend): { readonly path: readonly string[]; readonly entry: Entry }[] {
   const taken: { path: readonly string[]; entry: Entry }[] = [];
   const open = [{ pattern, from }];
   for (let next = open.pop(); next !== undefined; next = open.pop()) {
     for (const entry of syntax.patterns.get(next.pattern) ?? []) {
+      // Each entry copies the path that leads to it.
+      spend(next.from.length + 1);
       const names = [...next.from, entry.name];
       if (syntax.patterns.has(entry.value)) open.push({ pattern: entry.value, from: names });
       else taken.push({ path: names, entry });
@@ -406,10 +410,15 @@ function membersOfGlobal(name: string, members: readonly string[]): Named[] {
 }
 
 function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment: Environment): Source | undefined {
-  const { isNodeModule, isGlobal } = environment;
+  const { isNodeModule, isGlobal, spend } = environment;
   const module =
     (specifier: string, base: readonly string[], form: UseForm) =>
-    (members: readonly string[]): readonly Named[] => [{ key: apiKey(specifier, [...base, ...members], isNodeModule), form }];
+    (members: readonly string[]): readonly Named[] => {
+      const key = apiKey(specifier, [...base, ...members], isNodeModule);
+      // A bound name's members are copied into every key of it.
+      spend(key.length);
+      return [{ key, form }];
+    };
   const load = syntax.loads.get(root);
   if (load !== undefined) {
     return { load: { ...load, node: root }, name: null, globalObject: false, keys: module(load.specifier, [], load.form) };
@@ -480,7 +489,7 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
       }
       continue;
     }
-    const taken = takenBy(syntax, pattern, members);
+    const taken = takenBy(syntax, pattern, members, environment.spend);
     for (const { path: names, entry } of taken) {
       for (const each of source.keys(names)) uses.push({ ...each, span: entry.span, expression: entry.local?.text ?? null });
       if (load !== null && entry.local !== null) bindings.bind(entry.local.span, { specifier: load.specifier, members: names });
@@ -535,19 +544,30 @@ function expressionsOf(syntax: Syntax, bindings: Bindings, environment: Environm
       return key === undefined ? undefined : { key, bare: false };
     },
     resolve: (name, place) => bindings.resolve(name, place),
-    keyOf: (specifier, members) => apiKey(specifier, members, environment.isNodeModule),
+    keyOf(specifier, members) {
+      const key = apiKey(specifier, members, environment.isNodeModule);
+      environment.spend(key.length);
+      return key;
+    },
+    spend: environment.spend,
   };
 }
 
 const byPlace = (a: ApiUse, b: ApiUse): number => a.span.startLine - b.span.startLine || a.span.startColumn - b.span.startColumn;
 
-function usesOf(captures: readonly Capture[], environment: Environment): ApiUse[] {
+function usesOf(captures: readonly Capture[], input: AnalyseInput): ApiUse[] {
+  // Called, not spread: the two questions may be methods of the input.
+  const environment: Environment = {
+    isNodeModule: (specifier) => input.isNodeModule(specifier),
+    ...(input.isGlobal === undefined ? {} : { isGlobal: input.isGlobal.bind(input) }),
+    spend: workBound(),
+  };
   const matches = matchesOf(captures);
-  const bindings = bindingsOf(captures);
+  const bindings = bindingsOf(captures, environment.spend);
   const syntax = syntaxOf(matches);
   const found = statementUses(matches, bindings, environment.isNodeModule);
   // Before the members: a global stands before the member that is taken of it.
-  if (environment.isGlobal !== undefined) found.push(...globalUses(syntax, bindings, environment.isGlobal.bind(environment)));
+  if (environment.isGlobal !== undefined) found.push(...globalUses(syntax, bindings, environment.isGlobal));
   found.push(...expressionUses(syntax, bindings, environment));
   // Read last, when every load has given its names their meaning. A static import needs no test read for it.
   const conditions = found.every((use) => use.static_import === true) ? undefined : conditionsOf(matches, expressionsOf(syntax, bindings, environment));
@@ -608,7 +628,7 @@ export function createUseAnalyser(options: { readonly engine: GrammarEngine; rea
         // A text the parser had to guess at is not read through.
         return run.errorBytes > 0 || run.missingNodes > 0 ? { unchecked: 'parse_failed', uses } : { uses };
       } catch {
-        // Over the parse deadline or the match limit, or a grammar that does not load.
+        // Over the parse deadline, the match limit or the bound on the work, or a grammar that does not load.
         return { unchecked: 'parse_failed' };
       }
     },

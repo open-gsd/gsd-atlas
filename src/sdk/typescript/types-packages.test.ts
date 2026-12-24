@@ -270,3 +270,19 @@ test('at most 200 packages are read', async () => {
   assert.equal(facts.length, 200);
   assert.equal(facts.at(-1)?.sdk.platform, 'types/p199');
 });
+
+test('a file that many spellings name is looked for once', async () => {
+  const spellings = Array.from({ length: 500 }, (_, index) => `export * from './p${String(index)}/../big';`).join('\n');
+  let reads = 0;
+  const installed: InstalledPackages = {
+    find: () => ({ dir: 'x', version: '1.0.0' }),
+    list: () => ['x'],
+    readText: (_dir, file) => {
+      if (file === 'big.d.ts') reads += 1;
+      return file === 'index.d.ts' ? spellings : file === 'big.d.ts' ? SPIN : null;
+    },
+  };
+  await readTypesPackages({ installed });
+  // Once to find it, and once to read its declarations.
+  assert.equal(reads, 2);
+});

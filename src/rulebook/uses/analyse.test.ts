@@ -452,3 +452,28 @@ test('a use in a large file of many scopes is still found', async () => {
     ['node:widgets', 'node:widgets#turn'],
   );
 });
+
+test('work that grows with the square of a file is bounded, and the file is then not read', async () => {
+  const numbered = (count: number, line: (at: number) => string): string => Array.from({ length: count }, (_, at) => line(at)).join('');
+  const shapes = [
+    // The chain is copied for each use of the name bound to it.
+    [`const a = require('widgets')${'.b'.repeat(30_000)};\n${'a.c;\n'.repeat(30_000)}`, 'many uses of a long chain'],
+    // The path into a pattern is copied at each level.
+    [`const ${'{a:'.repeat(9_000)}b${'}'.repeat(9_000)} = require('widgets');`, 'a deep pattern'],
+    // Each scope on the way to the file's own remembers each name.
+    [`${'{'.repeat(20_000)}${numbered(20_000, (at) => `n${String(at)}.x;`)}${'}'.repeat(20_000)}`, 'many names far down'],
+    // What a name is declared from gathers under the name, and each mention of the name takes all of it.
+    [`${numbered(40_000, (at) => `var x = y${String(at)};\n`)}require('widgets').spin();`, 'one name declared often'],
+  ] as const;
+  for (const [code, shape] of shapes) {
+    const before = process.cpuUsage();
+    assert.deepEqual(await read(code), { unchecked: 'parse_failed' }, shape);
+    assert.ok(process.cpuUsage(before).user < 15_000_000, shape);
+  }
+});
+
+test('a name declared in many functions of an ordinary file stays within the bound', async () => {
+  const functions = Array.from({ length: 800 }, (_, at) => `function f${String(at)}(x) { const value = x.load${String(at)}(); if (value) { value.run(); } }`);
+  const uses = await usesOf(`${NS}${functions.join('\n')}\nns.turn();`, 'src/x.js');
+  assert.equal(uses.length, 2);
+});
