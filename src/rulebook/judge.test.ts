@@ -466,3 +466,8 @@ test('a deprecated use that was there before is not new while both parts of the 
   ]);
   assert.deepEqual(grown.breaks.map(({ path: file, key }) => [file, key]), [['b.ts', 'node:widgets#old']]);
 });
+
+test('an import() that is not awaited says nothing of the built-in rules', async () => {
+  const apis = { 'node:widgets': api({ stability: '1' }), 'node:widgets#then': api({ stability: '1' }) };
+  assert.deepEqual(await told(apis, "import('node:widgets').then((m) => m);\nexport const load = () => import('node:widgets');\n"), NOTHING);
+});

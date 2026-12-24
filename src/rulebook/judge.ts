@@ -165,6 +165,8 @@ type InFile = AuthoredDecision['byKey'];
 function inFile(family: Family, uses: readonly ApiUse[], path: string, facts: FactsPort, context: Context): InFile {
   const byKey: InFile = new Map();
   for (const use of uses) {
+    // A load that is not awaited is for the hand-written bans alone: it takes no API of the module that a family judges.
+    if (use.form === 'deferred_import') continue;
     const found = family.decide(use, facts, context);
     if (found === 'pass') continue;
     const known = byKey.get(found.key) ?? { finding: findingOf(family, found, path), blocking: 0 };

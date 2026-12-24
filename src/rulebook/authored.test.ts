@@ -461,3 +461,24 @@ test('an exception covers the use however its api is spelt', async () => {
     assert.deepEqual([placed(result.breaks), result.allowed.map(({ exception }) => exception)], [[], ['repo/a', 'repo/b']], files);
   }
 });
+
+test('a banned import sees a literal import() whether or not it is awaited', async () => {
+  for (const code of [
+    "import('example-logger').then((m) => m.log());\n",
+    "export const load = () => import('example-logger');\n",
+    "const [a] = await Promise.all([import('example-logger')]);\n",
+    "const pending = import('example-logger');\nawait pending;\n",
+    "import('example-logger').catch(() => null);\n",
+  ]) {
+    assert.deepEqual(await broken(LOGGER, code), ['example-logger'], code);
+  }
+  for (const code of ["type Log = typeof import('example-logger');\n", "let log: import('example-logger').Log;\n", 'const load = (name: string) => import(name);\n']) {
+    assert.deepEqual(await broken(LOGGER, code), [], code);
+  }
+  // The load names the module only: no member of what is returned is a use of it.
+  const member = setOf(rule('then', bannedSymbol('example-logger#then')));
+  assert.deepEqual(await broken(member, "import('example-logger').then((m) => m);\n"), []);
+  // Moving an awaited load into a function adds nothing.
+  const moved = await judged(LOGGER, [held('src/x.ts', "await import('example-logger');\n", "export const load = () => import('example-logger');\n")]);
+  assert.deepEqual(placed(moved.breaks), []);
+});

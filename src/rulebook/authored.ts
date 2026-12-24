@@ -79,7 +79,7 @@ export function concerns(rule: ActiveRule, path: string, platform: string): bool
 }
 
 /** The forms that load a module. A member of a name that was already bound, and a global, load nothing. */
-const IMPORTS: ReadonlySet<UseForm> = new Set(['named_import', 'reexport', 'module_import', 'require', 'dynamic_import']);
+const IMPORTS: ReadonlySet<UseForm> = new Set(['named_import', 'reexport', 'module_import', 'require', 'dynamic_import', 'deferred_import']);
 
 /** The key of the finding that `use` is for the rule, or null when the rule says nothing of it. */
 function matched({ concept }: ActiveRule, use: ApiUse): string | null {

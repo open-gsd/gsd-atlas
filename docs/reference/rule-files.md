@@ -74,7 +74,7 @@ A path in `folders` or in `in` is relative to the repository root and uses `/`, 
 
 | Check | Matches |
 | --- | --- |
-| `banned_import` | An `import`, `export … from`, `require` or awaited `import()` of the specifier. For a module of Node, the name with and without `node:` is one. |
+| `banned_import` | An `import`, `export … from`, `require` or `import()` of the specifier, awaited or not, where the specifier is written as a string. For a module of Node, the name with and without `node:` is one. |
 | `banned_symbol` | A use of the key or of a member below it. A module covers its members. |
 
 A key is read as a use of it is spelt: `fs#promises.x` as `node:fs/promises#x`, `node:fs#promises` as `node:fs/promises`, `global#process.x` as `node:process#x`, and `#default.` before a name is dropped. A `banned_symbol` that ends in `#default` alone names nothing that code is read as, and is refused as `invalid_value`.
