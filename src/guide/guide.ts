@@ -26,6 +26,10 @@ export interface JudgedBreak {
   readonly allow?: string;
   /** Where a draft exception for this break goes. */
   readonly draft?: string;
+  /** How many uses of the key the file held before the session added to them; a command's breaks carry it. */
+  readonly baseline?: number;
+  /** When the break was seen: before the action, after a command, or at Stop. */
+  readonly moment?: 'before' | 'after' | 'stop';
 }
 
 /** What the rules say about one action, in the Guide's own words for it: the Guide knows no rule. */

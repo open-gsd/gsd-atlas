@@ -66,7 +66,7 @@ const snapshotSchema = z.record(
     breaks: z.array(z.object({ rule: z.string(), key: z.string(), count: z.number() })).nullable(),
   }),
 );
-const openBreaksSchema = z.array(z.object({ rule: z.string(), target: z.string(), key: z.string() }));
+const openBreaksSchema = z.array(z.object({ rule: z.string(), target: z.string(), key: z.string(), baseline: z.number().optional() }));
 
 /**
  * The files as they were just before a command, by path from the worktree root. `hash` is of the content, null for a
@@ -75,7 +75,11 @@ const openBreaksSchema = z.array(z.object({ rule: z.string(), target: z.string()
  */
 export type Snapshot = z.infer<typeof snapshotSchema>;
 
-/** A break a session has not corrected yet: the rule, the file and the API or other thing that breaks it. */
+/**
+ * A break a session has not corrected yet: the rule, the file and the API or other thing that breaks it. `baseline` is
+ * how many uses of the key the file held before the session added to them, none when left out: the break is open while
+ * the file holds more.
+ */
 export type OpenBreak = z.infer<typeof openBreaksSchema>[number];
 
 /** A file as a session last left it or was last told about it; `hash` is null when the file was gone. */

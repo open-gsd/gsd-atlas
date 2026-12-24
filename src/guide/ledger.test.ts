@@ -379,6 +379,14 @@ test('open breaks survive a reopen', async (t) => {
   assert.deepEqual(two.openBreaks('/repo', 's1'), []);
 });
 
+test('an open break keeps how many uses were there before the command, and one stored without it has none', async (t) => {
+  const { open } = setup(t);
+  const one = await open();
+  one.setOpenBreaks('/repo', 's1', [{ ...broken, baseline: 2 }, { ...broken, target: 'src/b.ts' }]);
+  one.close();
+  assert.deepEqual((await open()).openBreaks('/repo', 's1'), [{ ...broken, baseline: 2 }, { ...broken, target: 'src/b.ts' }]);
+});
+
 test('the Stop hold is per repository and session and survives a reopen', async (t) => {
   const { open } = setup(t);
   const one = await open();

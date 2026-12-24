@@ -33,8 +33,8 @@ const use = (target: string): JudgedBreak => ({
     applies_to: ['node'],
     verified_by: 'gsd-atlas',
   },
-  approved_way: 'call widgets.tidy instead',
-  facts: {},
+  approved_way: { text: 'call widgets.tidy instead' },
+  facts: [],
   target,
   key: KEY,
 });
@@ -216,12 +216,15 @@ test('a listing over the deadline leaves no record, so nothing is a break', asyn
   const committed = { 'src/a.ts': calls(0) };
   const working: Record<string, string> = {};
   const tree = createFakeSourceTree({ committed, working });
-  const listing = Promise.withResolvers<void>();
+  let listed = (): void => undefined;
+  const listing = new Promise<void>((resolve) => {
+    listed = resolve;
+  });
   let held = true;
   const slow: SourceTree = {
     ...tree,
     snapshot: async (worktree) => {
-      if (held) await listing.promise;
+      if (held) await listing;
       return tree.snapshot(worktree);
     },
   };
@@ -241,7 +244,7 @@ test('a listing over the deadline leaves no record, so nothing is a break', asyn
   // The listing ends after the command ran: it must not be kept as what was there before.
   working['src/a.ts'] = calls(1);
   held = false;
-  listing.resolve();
+  listed();
   for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
   const result = await world.after();
   assert.deepEqual([result.changes, result.breaks, result.elsewhere], [[], [], [{ path: 'src/a.ts' }]]);
@@ -352,7 +355,7 @@ test('on a real source tree, a command is held to what it wrote in its own workt
   // A command that commits, or brings commits in, leaves clean files, which commit and CI judge.
   await world.before('commit');
   write('src/c.ts', calls(3));
-  await repo.git(['-C', linked, 'commit', '--quiet', '--no-verify', '-am', 'more', '--', 'src/c.ts']);
+  await repo.git(['-C', linked, 'commit', '--quiet', '--no-verify', '-m', 'more', '--', 'src/c.ts']);
   const committed = await world.after('commit');
   assert.deepEqual([committed.breaks, committed.elsewhere], [[], []]);
 });

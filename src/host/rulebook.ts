@@ -17,7 +17,7 @@ import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { eventKey } from '../guide/index.ts';
-import type { GuideDeps, TellEvent } from '../guide/index.ts';
+import type { GuideDeps, JudgedBreak, TellEvent } from '../guide/index.ts';
 import { resolveModules } from '../lang/index.ts';
 import {
   BUILTIN_FAMILIES,
@@ -30,7 +30,7 @@ import {
   linesIn,
   withTypeFacts,
 } from '../rulebook/index.ts';
-import type { ApiFacts, FactsPort, FileChange, Finding, ProfileReading, RuleSet, UseAnalyser } from '../rulebook/index.ts';
+import type { ApiFacts, ApiUse, FactsPort, FileChange, Finding, JudgeInput, ProfileReading, RuleSet, UncheckedReason, UseAnalyser } from '../rulebook/index.ts';
 import { stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
 import { fromRoot } from './guide.ts';
@@ -54,6 +54,13 @@ export interface HostRulebook {
    * event that is being judged gets that judgement, or judges for itself once it has run for `SHARED_JUDGEMENT_MS`.
    */
   judgeEvent(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined>;
+  /** What the rules say about these texts before and after, under `profile`: what grew over all of them is a break. */
+  judgeChanges(repo: Resolved, changes: readonly FileChange[], profile: ProfileReading, lane: JudgeInput['lane']): Promise<HostJudged>;
+  /**
+   * Every use in `content`, as the file at `path`, that a rule would block, one entry for each use; a use an exception
+   * allows is not one. Null: the text or the facts could not be read, so nothing is known of it.
+   */
+  findingsOf(repo: Resolved, path: string, content: string, profile: ProfileReading): Promise<readonly JudgedBreak[] | null>;
   close(): Promise<void>;
 }
 
@@ -88,6 +95,17 @@ const told = ({ rule, approved_way, facts, path: target, key, allow, draft }: Fi
 const TOO_LARGE = BUILTIN_FAMILIES.filter((family) => family.platforms.includes('node'))
   .map((family) => ({ rule_id: family.id, reason: 'file_too_large' as const }))
   .sort((a, b) => (a.rule_id < b.rule_id ? -1 : 1));
+
+/** The reasons that say a text or the facts were not read, so that nothing is known of what a file uses. */
+const NOT_READ: ReadonlySet<UncheckedReason> = new Set([
+  'catalog_unavailable',
+  'sdk_facts_missing',
+  'parse_failed',
+  'file_too_large',
+  'language_not_supported',
+]);
+
+const todayBy = (clock: Pick<Clock, 'now'>): string => new Date(clock.now()).toISOString().slice(0, 10);
 
 type NodeCatalog = Pick<Catalog, 'sdks' | 'modules' | 'symbolAcross'>;
 
@@ -432,15 +450,19 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     }
   }
 
-  async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {
-    const { changes, tooLarge } = await changesOf(repo, event);
-    if (closed || (changes.length === 0 && tooLarge.length === 0)) return undefined;
+  /** The judgement of `changes`; `tooLarge` are the code files the event touches that were not read. */
+  async function judgeChanges(
+    repo: Resolved,
+    changes: readonly FileChange[],
+    profile: ProfileReading,
+    lane: JudgeInput['lane'],
+    tooLarge: readonly string[] = [],
+  ): Promise<HostJudged> {
     const rules = await ruleSetOf(repo);
     const unread = unreadOf(tooLarge, rules);
     if (changes.length === 0) return { breaks: [], advice: [], unchecked: unread, checked: [] };
     const engines = enginesOf(profile);
-    const today = new Date(clock.now()).toISOString().slice(0, 10);
-    const input = { lane: 'fast', enforcing: !profile.advising_only, changes, engines, rules, today } as const;
+    const input = { lane, enforcing: !profile.advising_only, changes, engines, rules, today: todayBy(clock) };
     const before = faults;
     const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
     const { breaks, advice, unchecked, checked, review } = await judge(input, { facts, analyser: analyserNow() });
@@ -453,9 +475,53 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     return faults === before ? judged : { ...judged, failed: true };
   }
 
+  async function findingsOf(repo: Resolved, file: string, content: string, profile: ProfileReading): Promise<readonly JudgedBreak[] | null> {
+    if (closed) return null;
+    const rules = await ruleSetOf(repo);
+    const engines = enginesOf(profile);
+    const before = faults;
+    const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
+    const changes = [{ path: file, before: null, after: content }];
+    const input = { lane: 'fast', enforcing: true, changes, engines, rules, today: todayBy(clock) } as const;
+    let uses: readonly ApiUse[] = [];
+    const reading: Pick<UseAnalyser, 'analyse'> = {
+      analyse: async (asked) => {
+        const analysis = await analyserNow().analyse(asked);
+        uses = analysis.uses ?? [];
+        return analysis;
+      },
+    };
+    const whole = await judge(input, { facts, analyser: reading });
+    if (faults !== before || whole.unchecked.some(({ reason }) => NOT_READ.has(reason))) return null;
+    if (whole.breaks.length === 0) return [];
+    // The judge names a rule and key once for a file, so each kind of use is judged alone and counted as often as it is there.
+    const kinds = new Map<string, { readonly use: ApiUse; times: number }>();
+    for (const use of uses) {
+      const kind = JSON.stringify({ ...use, span: undefined });
+      const known = kinds.get(kind);
+      if (known === undefined) kinds.set(kind, { use, times: 1 });
+      else known.times += 1;
+    }
+    const found: JudgedBreak[] = [];
+    for (const { use, times } of kinds.values()) {
+      const alone = await judge(input, { facts, analyser: { analyse: () => Promise.resolve({ uses: [use] }) } });
+      for (const each of alone.breaks) found.push(...Array.from({ length: times }, () => told(each)));
+    }
+    return found;
+  }
+
+  async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {
+    const { changes, tooLarge } = await changesOf(repo, event);
+    if (closed || (changes.length === 0 && tooLarge.length === 0)) return undefined;
+    const judged = await judgeChanges(repo, changes, profile, 'fast', tooLarge);
+    return { ...judged, breaks: judged.breaks.map((broken) => ({ ...broken, moment: 'before' as const })) };
+  }
+
   return {
     judgeEvent: (repo, event, profile) =>
       shared(JSON.stringify(eventKey(event, repo.worktree)), () => judgeOnce(repo, event, profile)),
+    judgeChanges: (repo, changes, profile, lane) => judgeChanges(repo, changes, profile, lane),
+    findingsOf,
 
     async close() {
       closed = true;
