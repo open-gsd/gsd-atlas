@@ -505,6 +505,52 @@ test('Stop holds only for an open break that is still in its file', async (t) =>
   assert.deepEqual((await world.atStop()).open, []);
 });
 
+test('a break of a bundle that cannot be read is neither gone nor new', async (t) => {
+  const SHARED = 'shared/no-widgets';
+  let readable = true;
+  // As the judge lists a shared folder that cannot be read: under the bundle's name, with no finding of its rules.
+  const rules: Rules = (_repo, file, content) => {
+    const unchecked = readable ? [] : [{ rule_id: 'shared', reason: 'shared_rules_unreadable' as const }];
+    if (file === null || content === null) return Promise.resolve({ findings: null, unchecked });
+    const uses = readable ? content.split(CALL.trim()).slice(1) : [];
+    return Promise.resolve({
+      findings: uses.map(() => ({ ...use(file), rule: { ...use(file).rule, id: SHARED } })),
+      unchecked,
+      decides: (rule, _key, missing) => !missing.some((each) => each.rule_id === rule),
+    });
+  };
+  const world = await faked(t, { 'src/a.ts': calls(0) }, [], rules);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  const added = await world.after();
+  assert.deepEqual(brokenIn(added.breaks), ['src/a.ts']);
+  world.keep(added);
+  assert.deepEqual(brokenIn((await world.atStop()).open), ['src/a.ts']);
+
+  readable = false;
+  const blind = await world.atStop();
+  assert.deepEqual([blind.open.length, blind.unread.length, blind.resolved.length], [0, 1, 0]);
+
+  // The folder is back by the look after the command: what it finds now was there before.
+  await world.before('c2');
+  world.working['src/a.ts'] = `${calls(1)}// touched\n`;
+  readable = true;
+  assert.deepEqual((await world.after('c2')).breaks, []);
+
+  // So it is when the use has moved meanwhile, into a file the look before knew nothing of.
+  readable = false;
+  await world.before('c3');
+  world.working['src/a.ts'] = null;
+  world.working['src/b.ts'] = calls(1);
+  readable = true;
+  assert.deepEqual((await world.after('c3')).breaks, []);
+
+  // A use of a folder that stays unread is still not found, and one that was readable before is new as ever.
+  await world.before('c4');
+  world.working['src/b.ts'] = calls(2);
+  assert.deepEqual(brokenIn((await world.after('c4')).breaks), ['src/b.ts']);
+});
+
 test('Stop does not hold for a break somebody else wrote', async (t) => {
   const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
   await world.before();
