@@ -26,7 +26,7 @@ const TYPESCRIPT = ['.ts', '.mts', '.cts'];
 const EVERY = [...TYPESCRIPT, '.js', '.mjs', '.cjs', '.jsx'];
 
 /** The invented globals an environment has. `process` is one everywhere it runs. */
-const GLOBALS = new Set(['frobGlobal', 'FrobSignal', 'process', 'require']);
+const GLOBALS = new Set(['frobGlobal', 'FrobSignal', 'import.meta', 'process', 'require']);
 const isGlobal = (name: string): boolean => GLOBALS.has(name);
 
 const read = (content: string, file = 'src/x.ts'): Promise<Analysis> => analyser.analyse({ path: file, content, isNodeModule, isGlobal });
@@ -389,6 +389,43 @@ test('a declared name is not the global', async () => {
     ],
     TYPESCRIPT,
   );
+});
+
+test('a member of import.meta is a use of a global', async () => {
+  const meta = (name: string): readonly [string, ApiUse['form']] => [`global#import.meta.${name}`, 'member'];
+  await check(
+    [
+      ['import.meta.spin;', [meta('spin')]],
+      ["import.meta['spin'];", [meta('spin')]],
+      ['const { spin, turn: other } = import.meta;', [meta('spin'), meta('turn')]],
+      // The object alone, another name for it and what `new.target` holds are no use.
+      ['import.meta;', []],
+      ['const m = import.meta;\nm.spin;', []],
+      ['function f() { new.target; }', []],
+      ['function f() { new.target.spin; }', []],
+    ],
+    EVERY,
+  );
+  await check([['(import.meta as any).spin;\nimport.meta!.turn;', [meta('spin'), meta('turn')]]], TYPESCRIPT);
+
+  const guards: readonly (readonly [code: string, kinds: readonly string[]])[] = [
+    ['if (import.meta.spin) run();', ['presence']],
+    ["typeof import.meta.spin === 'function' && import.meta.spin();", ['presence', 'presence']],
+    ['import.meta.spin?.();', ['presence']],
+    ['import.meta.spin ?? 1;', ['unread']],
+  ];
+  for (const extension of EVERY) {
+    const file = `src/x${extension}`;
+    for (const [code, kinds] of guards) {
+      assert.deepEqual((await usesOf(code, file)).map((use) => use.guard?.kind), kinds, `${extension}: ${code}`);
+    }
+    const [use] = await usesOf('import.meta.spin;', file);
+    assert.equal(use?.expression, 'import.meta.spin', extension);
+    // An environment that does not have it gives no use of it.
+    const without = (name: string): boolean => name !== 'import.meta' && isGlobal(name);
+    const content = 'import.meta.spin;\nconst { turn } = import.meta;';
+    assert.deepEqual(await analyser.analyse({ path: file, content, isNodeModule, isGlobal: without }), { uses: [] }, extension);
+  }
 });
 
 test('without the lists of the environment, a name is neither a global nor a module of Node', async () => {

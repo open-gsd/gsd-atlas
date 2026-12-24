@@ -273,6 +273,9 @@ test('a banned global is seen even where the facts do not know it', async () => 
   assert.deepEqual(await broken(rules, 'FrobSignal.any([]);\n'), ['global#FrobSignal.any']);
   assert.deepEqual(await broken(rules, 'globalThis.FrobSignal.any([]);\n'), ['global#FrobSignal.any']);
   assert.deepEqual(await broken(rules, 'const FrobSignal = { any() {} };\nFrobSignal.any();\n'), []);
+  // `import.meta` is one name although it holds a dot.
+  const meta = setOf(rule('meta', bannedSymbol('global#import.meta.spin')));
+  assert.deepEqual(await broken(meta, 'import.meta.spin;\n'), ['global#import.meta.spin']);
 });
 
 test('a key with a second # is read and matches', () => {

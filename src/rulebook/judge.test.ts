@@ -347,6 +347,30 @@ test('a global that browsers have too blocks only where a Node module is loaded'
   assert.deepEqual(together.map((found) => [found.breaks.length, found.advice.length]), [[0, 1], [1, 0], [0, 1]]);
 });
 
+const META = 'In a file that loads no Node module this is only advice: browsers and bundlers have `import.meta` too.';
+
+test('import.meta blocks where a Node module is loaded, and what no browser has blocks everywhere', async () => {
+  const meta = (name: string): string => `global#import.meta.${name}`;
+  const experimental = api({ stability: '1' });
+  const apis = {
+    [meta('spin')]: experimental,
+    [meta('main')]: experimental,
+    [meta('dirname')]: experimental,
+    [meta('filename')]: experimental,
+    [meta('turn')]: api({ added: NEW }),
+  };
+  const asked: Asked = { facts: factsOf(apis, { globals: ['import.meta'] }) };
+  const found = (name: string, ...more: string[]): string => [`experimental-api ${meta(name)} ${ANY_WAY}`, ...more].join(' ');
+
+  assert.deepEqual(await told(apis, 'import.meta.spin;\n', asked), { breaks: [], advice: [found('spin', META)] });
+  assert.deepEqual(await told(apis, `${LOADS}import.meta.spin;\n`, asked), { breaks: [found('spin')], advice: [] });
+  // No browser has these three, so they are judged in every file (D-56).
+  for (const name of ['main', 'dirname', 'filename']) {
+    assert.deepEqual(await told(apis, `import.meta.${name};\n`, asked), { breaks: [found(name)], advice: [] }, name);
+  }
+  assert.deepEqual(await told(apis, `${LOADS}if (import.meta.turn) import.meta.turn();\n`, asked), NOTHING);
+});
+
 test('a Node module that is loaded later makes no older use new', async () => {
   const loaded = await judged(SHARED, [{ path: 'src/x.ts', before: NEW_SIGNAL, after: `${LOADS}${NEW_SIGNAL}` }], shared());
   assert.deepEqual(loaded.breaks, []);
