@@ -18,3 +18,6 @@ export const claudeHookOutputSchema = z.strictObject({
 });
 
 export type ClaudeHookOutput = z.infer<typeof claudeHookOutputSchema>;
+
+/** RED stub (plan 05-30): replaced by the shapes of Stop. */
+export const claudeStopOutputSchema = z.never();

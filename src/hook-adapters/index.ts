@@ -3,3 +3,4 @@ export { CLAUDE_CODE_SURFACE, createClaudeCodeHookHandler, preCompactOutput, ses
 export type { ClaudeCodeEventName, ClaudeCodeHookHandler, SessionOutputInput } from './claude-code.ts';
 export { claudeHookOutputSchema } from './claude-code-output.ts';
 export type { ClaudeHookOutput } from './claude-code-output.ts';
+export { claudeStopOutputSchema } from './claude-code-output.ts';

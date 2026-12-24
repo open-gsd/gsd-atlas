@@ -4,7 +4,7 @@
   "cwd": "/work/demo",
   "permission_mode": "default",
   "hook_event_name": "PreToolUse",
-  "tool_name": "Bash",
-  "tool_input": { "command": "ls" },
-  "tool_use_id": "toolu_demo_bash_1"
+  "tool_name": "WebFetch",
+  "tool_input": { "url": "https://docs.example.invalid/" },
+  "tool_use_id": "toolu_demo_unknown_1"
 }
