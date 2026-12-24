@@ -367,4 +367,10 @@ test('a global that browsers have too is told after a command only in a file tha
 
   assert.doesNotMatch(await command(made, () => put(made, 'src/server.ts', BARE)), ALREADY_WRITTEN);
   assert.deepEqual(await atStop(made), {});
+
+  // The edit hook says the same of the same two texts.
+  const advised = await written(made, 'src/view.ts', BARE);
+  assert.doesNotMatch(advised, /permissionDecision/);
+  assert.match(advised, /global#Sprocket in src\/view\.ts: .*browsers have this global too\./);
+  assert.match(await written(made, 'src/worker.ts', NODE), /"permissionDecision":"deny"/);
 });
