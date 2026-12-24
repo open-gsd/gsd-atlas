@@ -551,6 +551,84 @@ test('a break of a bundle that cannot be read is neither gone nor new', async (t
   assert.deepEqual(brokenIn((await world.after('c4')).breaks), ['src/b.ts']);
 });
 
+/**
+ * A shared rule as the judge sees it while another file of its folder (`bad`) or its own one (`gone`) is malformed: the
+ * folder is listed, and the rules that loaded are named. A text holding `BROKEN` does not parse for it.
+ */
+function inBundle() {
+  const SHARED = 'shared/no-widgets';
+  const state = { bad: false, gone: false };
+  const rules: Rules = (_repo, file, content) => {
+    const listed = state.bad || state.gone;
+    const unchecked = listed ? [{ rule_id: 'shared', reason: 'shared_rules_unreadable' as const }] : [];
+    const loaded = listed ? { loaded: state.gone ? [] : [SHARED] } : {};
+    if (file === null || content === null) return Promise.resolve({ findings: null, unchecked, ...loaded });
+    const broken = content.includes('BROKEN');
+    const uses = state.gone || broken ? [] : content.split(CALL.trim()).slice(1);
+    return Promise.resolve({
+      findings: uses.map(() => ({ ...use(file), rule: { ...use(file).rule, id: SHARED } })),
+      unchecked: broken ? [...unchecked, { rule_id: SHARED, reason: 'parse_failed' as const }] : unchecked,
+      ...loaded,
+      decides: (rule, _key, missing) => !missing.some((each) => each.rule_id === rule),
+    });
+  };
+  return { rules, state };
+}
+
+test('a rule that stayed loaded beside a malformed rule file is held in every file of a command that repairs it', async (t) => {
+  const { rules, state } = inBundle();
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) }, [], rules);
+  world.working['src/a.ts'] = `${calls(0)}// mine\n`;
+  state.bad = true;
+  await world.before();
+  state.bad = false;
+  world.working['src/a.ts'] = calls(1);
+  world.working['src/b.ts'] = calls(1);
+  world.working['src/new.ts'] = calls(1);
+  assert.deepEqual(brokenIn((await world.after()).breaks), ['src/a.ts', 'src/b.ts', 'src/new.ts']);
+});
+
+test('a mended break of a loaded rule is over, whatever else of its folder is malformed', async (t) => {
+  const { rules, state } = inBundle();
+  const world = await faked(t, { 'src/a.ts': calls(0) }, [], rules);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  world.keep(await world.after());
+  state.bad = true;
+  world.working['src/a.ts'] = `${calls(0)}// mended\n`;
+  const stop = await world.atStop();
+  assert.deepEqual([stop.open, stop.unread, stop.resolved.map((broken) => broken.target)], [[], [], ['src/a.ts']]);
+});
+
+test('a source of facts that arrives while a use moves between files makes it not new, and only then', async (t) => {
+  const source = twoSources();
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/c.ts': calls(0) }, [], source.rules);
+  world.working['src/a.ts'] = calls(0) + WIDGET;
+  await world.before();
+  source.second(true);
+  world.working['src/a.ts'] = null;
+  world.working['src/b.ts'] = calls(0) + WIDGET;
+  assert.deepEqual((await world.after()).breaks, []);
+
+  // The command leaves the changed file alone, so what was not counted in it silences no other.
+  source.second(false);
+  world.working['src/c.ts'] = `${calls(0)}// mine\n`;
+  await world.before('c2');
+  source.second(true);
+  world.working['src/d.ts'] = calls(0) + WIDGET;
+  assert.deepEqual(brokenIn((await world.after('c2')).breaks), ['src/d.ts']);
+});
+
+test('a file that no longer parses silences no new use in another file', async (t) => {
+  const { rules } = inBundle();
+  const world = await faked(t, { 'src/a.ts': calls(0) }, [], rules);
+  world.working['src/a.ts'] = calls(1);
+  await world.before();
+  world.working['src/a.ts'] = `${calls(1)}// BROKEN\n`;
+  world.working['src/b.ts'] = calls(1);
+  assert.deepEqual(brokenIn((await world.after()).breaks), ['src/b.ts']);
+});
+
 test('Stop does not hold for a break somebody else wrote', async (t) => {
   const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
   await world.before();

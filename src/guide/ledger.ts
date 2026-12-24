@@ -65,6 +65,7 @@ const snapshotSchema = z.record(
     hash: z.string().nullable(),
     breaks: z.array(z.object({ rule: z.string(), key: z.string(), count: z.number() })).nullable(),
     unchecked: z.array(z.object({ rule_id: z.string(), reason: z.string() })).optional(),
+    loaded: z.array(z.string()).optional(),
   }),
 );
 const openBreaksSchema = z.array(z.object({ rule: z.string(), target: z.string(), key: z.string(), baseline: z.number().optional() }));
@@ -72,7 +73,8 @@ const openBreaksSchema = z.array(z.object({ rule: z.string(), target: z.string()
 /**
  * The files as they were just before a command, by path from the worktree root. `hash` is of the content, null for a
  * deleted file. `breaks` is null for a file that matched the last commit, so what it had is read from the commit; a
- * changed file lists what it had, which may be nothing, and `unchecked` the rules that could not tell. A key that
+ * changed file lists what it had, which may be nothing, `unchecked` the rules that could not tell, and where a whole
+ * bundle of rules is among those, `loaded` the rules that were there all the same. A key that
  * starts with `/` is no file but a note of the diff check about the record.
  */
 export type Snapshot = z.infer<typeof snapshotSchema>;

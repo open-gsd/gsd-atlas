@@ -58,7 +58,7 @@ function ruleOf({ enforced, folder }: { readonly enforced: boolean; readonly fol
   return { id: 'helper', scope: 'repository', concept: read.value, enforced } as ActiveRule;
 }
 
-function world(t: TestContext, files: Readonly<Record<string, string>> = {}, rules: readonly ActiveRule[] = []) {
+function world(t: TestContext, files: Readonly<Record<string, string>> = {}, rules: readonly ActiveRule[] = [], unreadable = 0) {
   const tmp = makeTempDir();
   t.after(() => tmp.cleanup());
   const base = fs.realpathSync.native(tmp.path);
@@ -74,7 +74,7 @@ function world(t: TestContext, files: Readonly<Record<string, string>> = {}, rul
     roots: { repoRoot: root, userDir: path.join(base, 'user'), builtinDir: BUILTIN, npmRoots: [] },
     catalogFile: path.join(base, 'cache', 'catalog.db'),
     ruleSets: {
-      forRepository: async () => ({ set: { ...emptyRuleSet(), rules } }) as never,
+      forRepository: async () => ({ set: { ...emptyRuleSet(), rules, unreadable } }) as never,
       reviewed: () => {},
       sharedDir: undefined,
     },
@@ -217,6 +217,33 @@ test('a text judged after a command is judged where its file lands', async (t) =
   fs.symlinkSync('server', path.join(root, 'src', 'alias'));
   const found = await rulebook.findingsOf(repo, 'src/alias/a.js', BANNED, PROFILE);
   assert.deepEqual(found.findings?.map(({ rule }) => rule.id), ['repo/helper'], JSON.stringify(found));
+});
+
+test('a rule listed as unchecked decides a key only where its other facts name it', async (t) => {
+  const { repo, rulebook, catalogFile } = world(t);
+  const parsed = parseNodeApi(WIDGETS, { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt: '2026-12-23T00:00:00.000Z' });
+  assert.ok(!('error' in parsed), JSON.stringify(parsed));
+  const built = await openCatalog({ file: catalogFile });
+  built.replaceSdk(parsed.sdk, parsed.symbols);
+  built.close();
+
+  const { decides, loaded } = await rulebook.findingsOf(repo, 'src/a.js', "import 'node:widgets';\n", PROFILE);
+  assert.ok(decides !== undefined);
+  const rule = 'atlas/experimental-api';
+  const listed = (reason: 'typescript_facts_missing' | 'sdk_facts_missing') => [{ rule_id: rule, reason }];
+  const documented = 'node:widgets#frobnicate';
+  assert.equal(decides(rule, documented, []), true);
+  assert.equal(decides(rule, documented, listed('typescript_facts_missing')), true);
+  assert.equal(decides(rule, 'lib#invented', listed('typescript_facts_missing')), false, 'only the installed declarations mark this one');
+  assert.equal(decides(rule, documented, listed('sdk_facts_missing')), false);
+  assert.equal(loaded, undefined, 'no bundle of rules is listed');
+});
+
+test('where the repository has a malformed rule file, the rules that did load are named', async (t) => {
+  const { repo, rulebook } = world(t, {}, [ruleOf({ enforced: true })], 1);
+  const found = await rulebook.findingsOf(repo, 'src/a.js', BANNED, PROFILE);
+  assert.deepEqual(found.loaded, ['repo/helper']);
+  assert.deepEqual(found.findings?.map(({ rule }) => rule.id), ['repo/helper']);
 });
 
 /**

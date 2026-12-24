@@ -7,6 +7,10 @@
  * that a move adds none. A file that matches HEAD after a command brings no break: what it holds is committed, so commit
  * and CI judge it, and HEAD may have moved because the command brought commits in.
  *
+ * What the rules could not tell is asked per rule: a use is not counted where a count that was recorded before the command
+ * is of a rule that was not loaded, or of a source of facts that was missing. So a use of a rule that was not loaded
+ * before, in a file that was already changed before the command and that the command changes again, is not counted.
+ *
  * A look that does not finish, at its deadline or by a fault, loses nothing. One before a command leaves a note, so
  * that the look after it says the rules were not checked and calls no file another's. One after a command keeps the
  * record, which the next look or Stop finishes: only files still as the command left them, or as the session itself
@@ -100,6 +104,11 @@ export interface FileFindings {
    * answer is about no file, so that of one text serves for another.
    */
   readonly decides?: (rule: string, key: string, missing: Unchecked) => boolean;
+  /**
+   * The ids of the rules of the repository and the shared folder that were loaded. Given where one of the two is listed as
+   * unchecked: a rule that is not named here was then not there to look.
+   */
+  readonly loaded?: readonly string[];
 }
 
 export interface DiffCheckDeps<R extends DiffRepo> {
@@ -180,17 +189,29 @@ function tally(findings: readonly FoundUse[]): Map<string, { readonly finding: F
 const countsOf = (findings: readonly FoundUse[]): Counts =>
   [...tally(findings).values()].map(({ finding, count }) => ({ rule: finding.rule.id, key: finding.key ?? '', count }));
 
-/** Whether the facts for a use of `rule` and `key` were there: as `decides` says, or without it, when the rule is not listed. */
-const known = (decides: FileFindings['decides'], rule: string, key: string, missing: Unchecked): boolean =>
-  decides?.(rule, key, missing) ?? !missing.some((each) => each.rule_id === rule);
+/** What one look, now or as a record keeps it, could not tell, and the rules it had loaded where a bundle was unread. */
+type Look = Pick<Snapshot[string], 'unchecked' | 'loaded'> | Pick<FileFindings, 'unchecked' | 'loaded'>;
+
+/** The reasons that are about one file: what could not be told of it says nothing of another. */
+const ABOUT_ONE_FILE: ReadonlySet<string> = new Set(['parse_failed', 'file_too_large', 'language_not_supported', 'look_unfinished']);
 
 /**
- * Whether `missing` lists the bundle of `rule`: a rule file or a shared folder that can not be read is listed under the
- * part of a rule's id before the first `/`. Which of the bundle's rules are missing is then not known.
+ * Whether `rule` was there for `look`. A rule file or a shared folder that can not be read is listed under the part of a
+ * rule's id before the first `/`, and then a rule is there only if it is named among the loaded ones.
  */
-const bundleUnread = (rule: string, missing: Unchecked): boolean => {
+const wasLoaded = (rule: string, { unchecked = [], loaded }: Look): boolean => {
   const bundle = rule.split('/', 1)[0];
-  return missing.some((each) => each.rule_id === bundle);
+  return !unchecked.some((each) => each.rule_id === bundle) || loaded?.includes(rule) === true;
+};
+
+/**
+ * Whether a use of `rule` and `key` could be told of by every one of these looks: the rule was loaded, and its facts were
+ * there, as `decides` says, or without it, the rule is not listed.
+ */
+const known = (decides: FileFindings['decides'], rule: string, key: string, ...looks: readonly Look[]): boolean => {
+  if (!looks.every((look) => wasLoaded(rule, look))) return false;
+  const missing = looks.flatMap((look) => (look.unchecked ?? []) as Unchecked);
+  return decides?.(rule, key, missing) ?? !missing.some((each) => each.rule_id === rule);
 };
 
 export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): DiffCheck<R> {
@@ -322,17 +343,16 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       }
       let judged = files.get(broken.target);
       if (judged === undefined) files.set(broken.target, (judged = readNow(broken.target)));
-      const { findings, unchecked: skipped, decides } = await judged;
+      const look = await judged;
+      const { findings, unchecked: skipped, decides } = look;
       unchecked.push(...skipped);
-      if (findings === null || !known(decides, broken.rule, broken.key, skipped)) {
+      if (findings === null || !known(decides, broken.rule, broken.key, look)) {
         unread.push(broken);
         continue;
       }
       const now = tally(findings).get(counterOf(broken.rule, broken.key));
       const baseline = broken.baseline ?? 0;
       if (now !== undefined && now.finding.advice_only !== true && now.count > baseline) open.push({ ...now.finding, baseline, moment });
-      // With its bundle unread, a rule that finds nothing may be one that was not there to look.
-      else if (now === undefined && bundleUnread(broken.rule, skipped)) unread.push(broken);
       else resolved.push(broken);
     }
     return { open, unread, resolved, unchecked };
@@ -378,10 +398,10 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     const dirty = new Set(state.dirty);
     const paths: string[] = [];
     const changes: FileChange[] = [];
-    const looked: { readonly was: Counts; readonly is: FileFindings & { readonly findings: readonly FoundUse[] }; readonly missing: Unchecked }[] = [];
+    const looked: { readonly was: Counts; readonly is: FileFindings & { readonly findings: readonly FoundUse[] }; readonly looks: readonly Look[] }[] = [];
     let decides: FileFindings['decides'];
-    // What the look before the command could not read, of any file: a use may have moved from that one to another.
-    const unreadBefore = Object.values(record).flatMap((entry) => (entry.unchecked ?? []) as Unchecked);
+    // What was not counted before the command in a file that it changed: a use may have moved from there to another.
+    const movable: Look[] = [];
     for (const file of differing) {
       const entry = entryOf(file);
       const clean = entry?.breaks === null && entry.hash !== null ? texts.get(entry.hash) : undefined;
@@ -390,36 +410,33 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       if (typeof after === 'string' && writtenForPerson(repo.worktree, file, after)) continue;
       paths.push(file);
       changes.push({ path: file, before: clean ?? null, after: after ?? null });
+      if (entry !== undefined && entry.breaks !== null) {
+        movable.push({ loaded: entry.loaded, unchecked: entry.unchecked?.filter(({ reason }) => !ABOUT_ONE_FILE.has(reason)) });
+      }
       if (!dirty.has(file)) continue;
       let was: Counts | null;
       // A use that the rules could not tell of in either text is not counted: what the file had or has of it is not known.
-      let unknown = (entry?.unchecked ?? []) as Unchecked;
+      // A text that is judged now, a clean file's or none at all, is unknown only as the rules are today.
+      let earlier: Look = { unchecked: entry?.unchecked, loaded: entry?.loaded };
       if (entry === undefined || entry.hash === null) was = [];
       else if (entry.breaks !== null) was = entry.breaks;
       else {
         const found = await findingsIn(repo, file, clean);
         was = found.findings === null ? null : countsOf(found.findings);
-        unknown = [...unknown, ...found.unchecked];
+        earlier = found;
         decides ??= found.decides;
       }
       const is = await findingsIn(repo, file, after);
-      unknown = [...unknown, ...is.unchecked];
       decides ??= is.decides;
-      unchecked.push(...unknown);
+      unchecked.push(...((earlier.unchecked ?? []) as Unchecked), ...is.unchecked);
       if (was === null || is.findings === null) continue;
-      looked.push({ was, is: { ...is, findings: is.findings }, missing: unknown });
+      looked.push({ was, is: { ...is, findings: is.findings }, looks: [earlier, is] });
     }
     // Asked once every text is read: a deleted file brings no `decides` of its own, and what it held may have moved.
-    // A bundle that was unread before and is read now adds nothing: what it finds may have been there all along.
-    const counted = looked.map(({ was, is, missing }) => ({
-      was: was.filter(({ rule, key }) => known(decides, rule, key, missing)),
-      is: tally(
-        is.findings.filter(
-          ({ rule, key }) =>
-            known(decides, rule.id, key ?? '', missing) && (!bundleUnread(rule.id, unreadBefore) || bundleUnread(rule.id, is.unchecked)),
-        ),
-      ),
-    }));
+    const counted = looked.map(({ was, is, looks }) => {
+      const tells = (rule: string, key: string): boolean => known(decides, rule, key, ...looks, ...movable);
+      return { was: was.filter(({ rule, key }) => tells(rule, key)), is: tally(is.findings.filter(({ rule, key }) => tells(rule.id, key ?? ''))) };
+    });
 
     const before = new Map<string, number>();
     const now = new Map<string, number>();
@@ -526,6 +543,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
               hash,
               breaks: found.findings === null ? null : countsOf(found.findings),
               ...(found.unchecked.length === 0 ? {} : { unchecked: [...found.unchecked] }),
+              ...(found.loaded === undefined ? {} : { loaded: [...found.loaded] }),
             };
           }
           if (!expired()) ledger.putSnapshot(repo.worktree, session.session_id, commandId, record);

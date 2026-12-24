@@ -112,6 +112,6 @@ The Open GSD team made four decisions that the earlier text does not name (D-53 
 4. **Parts of a module.** A hand-written ban on a module, and an exception for it, also cover a part of it that is taken through the module.
 5. **Removed APIs.** An API that Node removed before the `engines` range, or in it, is missing, and a new use blocks (D-55). The approved way names the replacement that the newest document read with the API in it names, when it is a usable one.
 6. **Below an API with facts.** A use of a member that has no facts of its own is judged as the nearest API above it that has them.
-7. **After a shell command and at Stop.** A finding counts there when the facts about its own API were there, also where its rule is listed as unchecked for other uses. A rule bundle that cannot be read ends no break.
+7. **After a shell command and at Stop.** A finding counts there when the facts about its own API were there, also where its rule is listed as unchecked for other uses. Where a bundle of rules cannot be read in full, a rule of it that did not load ends no break; one that did load is judged as before.
 
 Sources: [PRD](../PRD.md) section 4.2; the Open GSD team's phase 5 decisions D-53, D-54, D-55 and D-56 in `05-CONTEXT.md`; `src/rulebook/`, `src/host/rulebook.ts`, `src/host/diff-check.ts`.
