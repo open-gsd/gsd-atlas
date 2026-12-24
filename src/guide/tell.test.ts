@@ -564,3 +564,171 @@ test('asking first does not change the verdict', async (t) => {
     assert.deepEqual(await attempt(asked.guide, id), await attempt(unasked.guide, id), id);
   }
 });
+
+// ---------------------------------------------------------------------------------------------
+// After a command and at Stop: the judge port gives what the diff check would.
+
+const stopping = (id: string): TellEvent => ({ id, kind: 'stop', session });
+const commanded = (id: string): TellEvent => ({ id, kind: 'after_action', action: 'command', session });
+const added = (target = 'src/a.ts', name = 'frobnicate'): JudgedBreak => ({ ...broken(target, name), moment: 'after' });
+const nothing: Judged = { breaks: [], advice: [], unchecked: [], checked: [] };
+
+async function told(guide: Guide, event: TellEvent) {
+  const reply = await guide.tell(event);
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  assert.equal(verdictSchema.safeParse(reply.data).success, true);
+  assert.ok(reply.data !== null);
+  return reply.data;
+}
+
+/** A Guide whose session left these breaks open: a command wrote them. */
+async function leftOpen(t: TestContext, ...breaks: readonly JudgedBreak[]) {
+  const made = await judging(t, { ...nothing, breaks });
+  assert.equal((await told(made.guide, commanded('c_1'))).kind, 'redirect');
+  made.judgement.current = { ...nothing, open: breaks };
+  return made;
+}
+
+const openIn = (ledger: Awaited<ReturnType<typeof setup>>['ledger']) => ledger.openBreaks('/repo', 's1').map((each) => each.target);
+
+test('a break a command wrote is redirected as already written, and kept open', async (t) => {
+  const { guide, ledger } = await judging(t, { ...nothing, breaks: [{ ...added(), baseline: 1 }], elsewhere: [{ path: 'src/z.ts' }] });
+  const data = await told(guide, commanded('c_1'));
+  assert.ok(data.kind === 'redirect');
+  assert.equal(data.already_written, true);
+  assert.equal(data.path, 'src/a.ts');
+  assert.deepEqual(data.elsewhere, [{ path: 'src/z.ts' }]);
+  assert.deepEqual(ledger.openBreaks('/repo', 's1'), [{ rule: RULE, target: 'src/a.ts', key: 'node:widgets#frobnicate', baseline: 1 }]);
+  assert.deepEqual(ledger.repeats('/repo', 's1', RULE, 'src/a.ts'), { target: 1, rule: 1 });
+});
+
+test('writing a redirected change another way escalates', async (t) => {
+  const { guide, judgement } = await judging(t);
+  assert.equal((await attempt(guide, 'e_1')).kind, 'redirect');
+  judgement.current = { ...nothing, breaks: [added('src/b.ts', 'polish'), added()] };
+  const data = await told(guide, commanded('c_1'));
+  assert.ok(data.kind === 'escalate');
+  assert.equal(data.escalation?.because, 'another_way');
+  assert.equal(data.escalation?.tried, 1);
+  assert.equal(data.already_written, true);
+  assert.equal(data.path, 'src/a.ts');
+});
+
+test('a command that breaks nothing closes the breaks of files that are clean now', async (t) => {
+  const { guide, judgement, ledger } = await leftOpen(t, added(), added('src/b.ts'));
+  judgement.current = { ...nothing, open: [added('src/b.ts')] };
+  assert.equal((await told(guide, commanded('c_2'))).kind, 'proceed');
+  assert.deepEqual(openIn(ledger), ['src/b.ts']);
+  judgement.current = nothing;
+  const data = await told(guide, commanded('c_3'));
+  assert.ok(data.kind === 'proceed');
+  assert.equal(data.degraded, undefined, 'a command that was looked at is not a command without rules');
+  assert.deepEqual(openIn(ledger), []);
+});
+
+test('the second Stop lets the session end', async (t) => {
+  const { guide, judgement, ledger } = await leftOpen(t, added(), added('src/b.ts'));
+  const first = await told(guide, stopping('s_1'));
+  assert.ok(first.kind === 'redirect');
+  assert.equal(first.already_written, true);
+  assert.deepEqual([first.path, ...(first.more_breaks ?? []).map((each) => each.path)], ['src/a.ts', 'src/b.ts']);
+  assert.equal(ledger.heldAtStop('/repo', 's1'), true);
+  judgement.current = { ...nothing, open: [added('src/b.ts')] };
+  const second = await told(guide, stopping('s_2'));
+  assert.ok(second.kind === 'escalate');
+  assert.equal(second.escalation?.because, 'still_open_at_stop');
+  const third = await told(guide, stopping('s_2'));
+  assert.equal(third.kind, 'escalate', 'the same payload again is decided again, and never holds again');
+  assert.equal((await told(guide, stopping('s_3'))).kind, 'escalate');
+  assert.deepEqual(ledger.repeats('/repo', 's1', RULE, 'src/b.ts'), { target: 1, rule: 2 }, 'a Stop redirects nothing anew');
+});
+
+test('a Stop after every break was corrected ends the hold, and a new break holds once again', async (t) => {
+  const { guide, judgement, ledger } = await leftOpen(t, added());
+  assert.equal((await told(guide, stopping('s_1'))).kind, 'redirect');
+  judgement.current = nothing;
+  assert.equal((await told(guide, stopping('s_2'))).kind, 'proceed');
+  assert.deepEqual([ledger.heldAtStop('/repo', 's1'), openIn(ledger)], [false, []]);
+  judgement.current = { ...nothing, breaks: [added('src/b.ts')] };
+  await told(guide, commanded('c_2'));
+  judgement.current = { ...nothing, open: [added('src/b.ts')] };
+  assert.equal((await told(guide, stopping('s_3'))).kind, 'redirect');
+});
+
+test('a command that corrects what Stop held for and breaks anew ends the hold', async (t) => {
+  const { guide, judgement, ledger } = await leftOpen(t, added());
+  await told(guide, stopping('s_1'));
+  judgement.current = { ...nothing, breaks: [added('src/b.ts')] };
+  await told(guide, commanded('c_2'));
+  assert.deepEqual([ledger.heldAtStop('/repo', 's1'), openIn(ledger)], [false, ['src/b.ts']]);
+});
+
+test('a foreign change never holds a session', async (t) => {
+  const { guide, judgement, ledger } = await judging(t, { ...nothing, elsewhere: [{ path: 'src/z.ts' }] });
+  const alone = await told(guide, stopping('s_1'));
+  assert.ok(alone.kind === 'proceed');
+  assert.deepEqual(alone.elsewhere, [{ path: 'src/z.ts' }]);
+  assert.equal(ledger.heldAtStop('/repo', 's1'), false);
+  judgement.current = { ...nothing, breaks: [added()] };
+  await told(guide, commanded('c_1'));
+  judgement.current = { ...nothing, open: [added()], elsewhere: [{ path: 'src/z.ts' }] };
+  const both = await told(guide, stopping('s_2'));
+  assert.ok(both.kind === 'redirect');
+  assert.deepEqual([both.path, both.more_breaks, both.elsewhere], ['src/a.ts', undefined, [{ path: 'src/z.ts' }]]);
+});
+
+test('missing facts never hold a session', async (t) => {
+  const { guide, judgement, ledger, profile } = await leftOpen(t, added());
+  const kept = ledger.openBreaks('/repo', 's1');
+  judgement.current = { ...nothing, unread: kept };
+  const unread = await told(guide, stopping('s_1'));
+  assert.ok(unread.kind === 'proceed');
+  assert.deepEqual(unread.degraded, ['no_rules']);
+  assert.deepEqual(ledger.openBreaks('/repo', 's1'), kept, 'what could not be read stays open');
+  judgement.current = { ...nothing, open: [added()] };
+  profile.current = UNCONFIRMED;
+  const unconfirmed = await told(guide, stopping('s_2'));
+  assert.ok(unconfirmed.kind === 'proceed');
+  assert.deepEqual(unconfirmed.degraded, ['profile_unconfirmed']);
+  assert.equal(ledger.heldAtStop('/repo', 's1'), false);
+  assert.deepEqual(ledger.openBreaks('/repo', 's1'), kept);
+});
+
+test('a ledger that cannot read the open breaks never holds a session', async (t) => {
+  const { deps } = await leftOpen(t, added());
+  const unreadable = createGuide({
+    ...deps,
+    ledger: {
+      ...deps.ledger,
+      openBreaks: () => {
+        throw new Error('database disk image is malformed');
+      },
+    },
+  });
+  const data = await told(unreadable, stopping('s_1'));
+  assert.ok(data.kind === 'proceed');
+  assert.deepEqual(data.degraded, ['no_rules']);
+});
+
+test('a diff check that fails holds nothing and forgets nothing', async (t) => {
+  const { deps, ledger } = await leftOpen(t, added());
+  const failing = createGuide({ ...deps, judge: () => Promise.reject(new Error('the diff check passed its deadline')) });
+  const data = await told(failing, stopping('s_1'));
+  assert.ok(data.kind === 'proceed');
+  assert.deepEqual(data.degraded, ['no_rules']);
+  assert.deepEqual(openIn(ledger), ['src/a.ts']);
+});
+
+test('the hold and the open breaks survive a restart', async (t) => {
+  const { guide, ledger, deps, open } = await leftOpen(t, added());
+  await told(guide, stopping('s_1'));
+  ledger.close();
+  const reopened = createGuide({ ...deps, ledger: await open() });
+  assert.equal((await told(reopened, stopping('s_2'))).kind, 'escalate');
+});
+
+test('nothing is blocked before a command', async (t) => {
+  const { guide } = await judging(t);
+  const data = await told(guide, { id: 'c_1', kind: 'before_action', action: 'command', session });
+  assert.equal(data.kind, 'proceed');
+});
