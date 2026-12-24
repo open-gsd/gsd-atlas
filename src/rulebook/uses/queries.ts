@@ -178,24 +178,29 @@ const GUARDS = `
 
 [(function_declaration) (generator_function_declaration)] @barrier.node
 
-(arguments . (_) @argument.first) @argument.list
+(arguments (_) @argument.each) @argument.list
+
+(number) @number.node
+
+(switch_case value: (_) @case.value)
+
+; What gives a property a value, which may be the running version.
+(pair key: (property_identifier) @gives.name value: (_) @gives.value)
+
+(assignment_expression right: (_) @gives.value) @gives.assignment
+
+(method_definition name: (property_identifier) @gives.name) @gives.method
 
 ; A call that is a statement, which may end the program.
 (expression_statement (call_expression function: (_) @stop.callee)) @stop.node
 
 (expression_statement (await_expression (call_expression function: (_) @stop.callee))) @stop.node
 
-(expression_statement (binary_expression) @chain.node) @chain.statement
-
 (augmented_assignment_expression left: (_) @fill.target operator: ["||=" "??="])
 
 ((expression_statement [(call_expression) (await_expression (call_expression))]) @last.statement . "}" @last.close)
 
 ((expression_statement [(call_expression) (await_expression (call_expression))]) @last.statement . (comment)+ . "}" @last.close)
-
-(pair key: (property_identifier) @skip.key value: (_) @skip.value (#eq? @skip.key "skip"))
-
-((shorthand_property_identifier) @skip.short (#eq? @skip.short "skip"))
 
 ; A name that an assignment gives a value.
 (assignment_expression left: (identifier) @assigned.name right: (_) @assigned.value)
@@ -330,6 +335,8 @@ const PLAIN_REFS = `
 (jsx_self_closing_element name: (identifier) @tag.name)
 
 ((optional_chain) @optional.chain . (arguments))
+
+(field_definition property: (property_identifier) @gives.name value: (_) @gives.value)
 `;
 
 /** The wrappers that leave a value what it was, and the places that hold types, where no name is a use. */
@@ -381,6 +388,8 @@ const TYPED_REFS = `
 (type_assertion (_) @wrap.inner .) @wrap.node
 
 ("?." @optional.chain . (arguments))
+
+(public_field_definition name: (property_identifier) @gives.name value: (_) @gives.value)
 `;
 
 export interface UseQueries {

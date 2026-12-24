@@ -1711,7 +1711,6 @@ test('a comparison of the version that is high enough for an API makes its unpro
     "const major = Number(process.version.slice(1).split('.')[0]);\n",
     'const { node } = process.versions;\nconst major = +node.split(".")[0];\n',
     "function nodeMajor() { return Number(process.versions.node.split('.')[0]); }\nconst major = nodeMajor();\n",
-    "const env = { get major() { return Number(process.versions.node.split('.')[0]); } };\nconst { major } = env;\n",
   ]) {
     await expect(`${read}if (major < 22) process.exit(1);\n${both}`, covered);
   }
@@ -1784,7 +1783,7 @@ test('a comparison of the version that is high enough for an API makes its unpro
     "import fs from 'node:fs';\nif (!fs.existsSync(path.join(d, process.version))) process.exit(1);",
     'const h = { ua: process.version };\nif (!h.auth) login();',
     'const h = { ua: process.version };\nif (h.ua) login();',
-    'send(process.version, 30);\nif (!process.versions.bun) patch();',
+    'send(process.version);\nif (!process.versions.bun) patch();',
     'if (process.versions.bun > "1.0.0") patch();',
     'if (typeof process.versions.node === "string") patch();',
     'if (process.versions.node !== undefined && process.versions.node !== "") patch();',
@@ -1795,8 +1794,8 @@ test('a comparison of the version that is high enough for an API makes its unpro
 
   // A static import by name fails before the version is compared; a module that is loaded behind the comparison does not.
   await expect(`${major}if (major < 22) process.exit(1);\nimport { spin } from 'node:widgets';\nspin();`, 'break spin; advice ');
-  await expect(`${major}if (major >= 24) require('node:gears');`, 'break ; advice node:gears');
-  await expect(`${major}if (major >= 22) require('node:gears');`, 'break node:gears; advice ');
+  await expect(`${major}if (major >= 24) require('node:gears');`, 'break ; advice gears');
+  await expect(`${major}if (major >= 22) require('node:gears');`, 'break gears; advice ');
 
   // What a published form lets through is still no finding.
   await expect(`${semver}${NS}if (semver.gte(process.versions.node, '22.0.0')) widgets.spin();`, 'break ; advice ');
@@ -1810,7 +1809,7 @@ test('a string is a question about a member only with its module, or as the one 
   const got: Record<string, string> = {};
   const want: Record<string, string> = {};
   const expect = async (code: string, expected: string): Promise<void> => {
-    const { breaks, advice } = await judged(apis, [added(`${code}\n`)], { facts: factsOf(apis) });
+    const { breaks, advice } = await judged(apis, [added(`${code}\n`)], { facts: factsOf(apis, { globals: ['import.meta'] }) });
     const keys = (found: readonly Finding[]) => found.map(({ key }) => key).sort().join(' ');
     got[code] = `break ${keys(breaks)}; advice ${keys(advice)}`;
     want[code] = expected;

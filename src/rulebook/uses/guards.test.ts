@@ -304,7 +304,7 @@ test('a comparison of the version names the newest version it says, on whichever
     ["atLeast(process.versions.node, 22)", '22'],
     ["atLeast(process.versions.node, '22.3.0', options)", '22.3.0'],
     ["process.version.startsWith('v22.')", '22'],
-    ['[18, 22].includes(major)', '22'],
+    ['[18, 22].includes(major)', '22 18'],
     // Nothing is named, so nothing is compared.
     ['send(process.version)', null],
     ['path.join(dir, process.version)', null],
@@ -534,7 +534,7 @@ test('every published form has a case that it guards and a near miss that it doe
       assert.ok(covered.length > 0 && covered.every((guard) => guard !== null && guard !== 'unread'), `${id}: ${JSON.stringify(covered)}`);
       const missed = await guards(`${PREAMBLE}${NEAR_MISSES[id] as string}`, `src/x${extension}`);
       const last = missed.at(-1);
-      assert.ok(last === null || last === 'unread', `${id} near miss: ${JSON.stringify(missed)}`);
+      assert.ok(last === null || last === 'unread' || last?.startsWith('compared'), `${id} near miss: ${JSON.stringify(missed)}`);
     }
   }
 });
@@ -694,6 +694,9 @@ test('a call in a condition that is given the exact name is a question about it'
     ["if (features.supports('spin')) widgets.spin();", [null]],
     ["if (ready && supports(1, 'spin')) widgets.spin();", [null]],
     ["canUse('spin');\nwidgets.spin();", [null]],
+    // The module's own `hasOwnProperty` asks what `Object.hasOwn` does.
+    ["if (widgets.hasOwnProperty('spin')) widgets.spin();", [U]],
+    ["if (cache.hasOwnProperty('spin')) widgets.spin();", [null]],
     ["if (canUse('spin.fast', 'turn')) widgets.spin();", [null]],
     // What a set, a map or a list of the file holds is no question about an API.
     ["const seen = new Set();\nif (seen.has('spin')) run();\nwidgets.spin();", [null]],

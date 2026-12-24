@@ -3,7 +3,9 @@
  * and 7, Proposed). Each decision is a pure function of one use and the facts. What differs between SDKs comes from the
  * facts and from the SDK's description (`sdk.ts`):
  *
- * - available in the whole target, unless a proven guard keeps the older versions away (D-07, D-03);
+ * - available in the whole target, unless a proven guard keeps the older versions away (D-07, D-03); a use that the code
+ *   may protect in a way Atlas cannot follow, or whose file compares the version with a number high enough for it, is
+ *   advice (D-59, D-61);
  * - not experimental, at any sub-level (D-01), but a whole import that takes stable members alone passes (D-58);
  * - not deprecated when a replacement is named; without one, and for a legacy API, it is advice (D-05).
  *
@@ -116,6 +118,24 @@ function wayElsewhere(sdk: Sdk, api: ApiFacts, facts: FactsPort, context: Contex
   return api.gone === true ? words.gone : null;
 }
 
+/**
+ * Whether a version that the file compares with is high enough for `api` (D-61): the version it names has the API, and so
+ * has every newer one of the target. For an API that was removed, where the target still has versions with it, the number
+ * may name the removal or a later version instead. A number that cannot be read covers every API.
+ */
+function comparedEnough(sdk: Sdk, api: ApiFacts, versions: ApiUse['versions'], target: string): boolean {
+  const gone = { added: api.removed, removed: [] };
+  const keptBack = api.removed.length > 0 && sdk.over(gone, target).state === 'absent';
+  return (
+    versions?.some((range) => {
+      if (range === null) return true;
+      // A version above all that the target allows is judged by itself.
+      const from = sdk.narrowed(target, range) ?? range;
+      return sdk.over(api, from).state !== 'absent' || (keptBack && sdk.over(gone, from).state === 'present');
+    }) === true
+  );
+}
+
 /** The finding that the API of a use is not in every version of the target that reaches it. */
 function missing(sdk: Sdk, use: ApiUse, facts: FactsPort, context: Context): Found | 'pass' {
   const api = facts.api(use.key);
@@ -137,7 +157,7 @@ function missing(sdk: Sdk, use: ApiUse, facts: FactsPort, context: Context): Fou
       : fill(api.lower_bound ? words.heldFact : words.missingFact, { api: use.key, lacking });
   const elsewhere = wayElsewhere(sdk, api, facts, context);
   return {
-    found: guard?.kind === 'unread' ? 'advice' : 'break',
+    found: guard?.kind === 'unread' || comparedEnough(sdk, api, use.versions, target) ? 'advice' : 'break',
     key: use.key,
     approved_way: elsewhere === null ? sdk.keepWay(use, moduleLacked(sdk, use.key, facts, reached)) : { text: elsewhere },
     facts: [cited(statement, api)],
