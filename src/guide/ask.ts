@@ -12,7 +12,7 @@ import type { GuideDeps } from './guide.ts';
 import { askRequestSchema } from './schema.ts';
 import type { AskRequest } from './schema.ts';
 import { badRequest } from './tell.ts';
-import type { ApprovedWay, CitedFact, ProfileStatus, RuleRef, UncheckedReason } from './verdict.ts';
+import type { ApprovedWay, CitedFact, ProfileStatus, RuleRef, UncheckedReason, Verdict, VerdictBreak } from './verdict.ts';
 
 const ANSWER_REPLY_SCHEMA = 'gsd-atlas.answer/1';
 
@@ -79,6 +79,21 @@ export interface RulesAnswer {
 
 export type RulesPort = (asked: { readonly paths: readonly string[]; readonly symbols: readonly string[] }) => Promise<RulesAnswer>;
 
+/**
+ * The result of a check of a diff, as far as `ask` reads it: `result` carries all of it. The breaks of a verdict that
+ * blocks are the new ones.
+ */
+export interface CheckedChange {
+  readonly verdict: Verdict;
+  readonly older: { readonly count: number; readonly breaks?: readonly VerdictBreak[] };
+  readonly unchecked: readonly UncheckedRule[];
+}
+
+/** Said when the linter did not run because of its config files (D-51). */
+export const CONFIG_NOT_COMMITTED =
+  'The ESLint config is not the one of the last commit or could not be compared, so the linter did not run: the commit hook and CI judge the rules that need it.';
+const OLDER_HINT = 'result.older counts the breaks that were there before this change. Ask with include_older to list them.';
+
 /** The data of an `ask` reply. The order of the keys is the order a reader meets them. */
 export interface Answer {
   readonly rules: readonly (RuleRef & { readonly approved_way?: ApprovedWay; readonly note?: string })[];
@@ -89,7 +104,7 @@ export interface Answer {
   readonly unchecked?: readonly UncheckedRule[];
   readonly failures?: readonly { readonly source: string; readonly reason: string }[];
   readonly enforcement?: string;
-  /** How many rule entries did not fit the budget. */
+  /** How many entries did not fit the budget: rules of `how`, breaks of `check`. */
   readonly omitted?: number;
   readonly result: unknown;
   readonly profile: ProfileStatus;
@@ -190,6 +205,88 @@ function withRules(envelope: Omit<Envelope<unknown>, 'data'>, result: unknown, r
   };
 }
 
+/** The first of each, by what `keyOf` says of it. */
+function distinct<T>(entries: readonly T[], keyOf: (entry: T) => string): T[] {
+  const found = new Map<string, T>();
+  for (const entry of entries) if (!found.has(keyOf(entry))) found.set(keyOf(entry), entry);
+  return [...found.values()];
+}
+
+/** The new breaks of a verdict: those it blocks for. Where nothing blocks, they are its advice. */
+function newBreaks(verdict: Verdict): readonly VerdictBreak[] {
+  if (verdict.kind === 'proceed') return [];
+  const { rule, approved_way, facts, path, key, more_breaks = [] } = verdict;
+  return [{ rule, approved_way, facts, ...(path === undefined ? {} : { path }), ...(key === undefined ? {} : { key }) }, ...more_breaks];
+}
+
+/**
+ * The answer of a check, inside the budget. Whole breaks are cut from the end: the older ones first, then the advice,
+ * then the new breaks. The first new break always stays, as a block can not be told without it.
+ */
+function checkedAnswer(reply: Omit<Envelope<unknown>, 'data'>, result: CheckedChange, includeOlder: boolean, budget: number): Envelope<Answer> {
+  const { verdict, older, unchecked } = result;
+  const [first, ...more] = newBreaks(verdict);
+  const advice = verdict.advice ?? [];
+  const listed = older.breaks ?? [];
+
+  const data = (kept: { readonly more: number; readonly advice: number; readonly older: number }, omitted: number): Answer => {
+    const shown = first === undefined ? [] : [first, ...more.slice(0, kept.more)];
+    const { advice: _advice, ...rest } = verdict;
+    const { more_breaks: _more, ...told } = rest as Extract<Verdict, { kind: 'redirect' }>;
+    return {
+      rules: distinct(shown, ({ rule }) => rule.id).map(({ rule, approved_way }) => ({ ...rule, approved_way })),
+      approved_way: first?.approved_way ?? null,
+      facts: distinct(shown.flatMap(({ facts }) => facts), (fact) => JSON.stringify(fact)),
+      ...(unchecked.length === 0 ? {} : { unchecked }),
+      ...(verdict.profile.advising_only ? { enforcement: NOTHING_ENFORCED } : {}),
+      ...(omitted === 0 ? {} : { omitted }),
+      result: {
+        ...result,
+        verdict: {
+          ...told,
+          ...(kept.more === 0 || more.length === 0 ? {} : { more_breaks: more.slice(0, kept.more) }),
+          ...(kept.advice === 0 || advice.length === 0 ? {} : { advice: advice.slice(0, kept.advice) }),
+        },
+        older: { count: older.count, ...(kept.older === 0 || listed.length === 0 ? {} : { breaks: listed.slice(0, kept.older) }) },
+      },
+      profile: verdict.profile,
+    };
+  };
+
+  // A new break is in the answer twice: in the verdict, and in its rule, approved way and facts.
+  const sizes = [
+    ...more.map((each) => tokens(each) + tokens([each.rule, each.approved_way, each.facts])),
+    ...[...advice, ...listed].map(tokens),
+  ];
+  let used = tokens(data({ more: 0, advice: 0, older: 0 }, 0));
+  let count = 0;
+  for (const size of sizes) {
+    if (used + size > budget) break;
+    used += size;
+    count += 1;
+  }
+  const omitted = sizes.length - count;
+  const kept = {
+    more: Math.min(count, more.length),
+    advice: Math.max(0, Math.min(count - more.length, advice.length)),
+    older: Math.max(0, count - more.length - advice.length),
+  };
+
+  const hints = [
+    ...(reply.hints ?? []),
+    ...(unchecked.some(({ reason }) => reason === 'linter_config_not_committed') ? [CONFIG_NOT_COMMITTED] : []),
+    ...(older.count > 0 && !includeOlder ? [OLDER_HINT] : []),
+    ...(omitted === 0 ? [] : [`${String(omitted)} breaks did not fit budget_tokens. Ask again with a larger budget_tokens, or about fewer paths.`]),
+  ];
+  const degraded = verdict.kind === 'proceed' ? (verdict.degraded ?? []) : [];
+  return {
+    ...reply,
+    data: data(kept, omitted),
+    ...(hints.length === 0 ? {} : { hints }),
+    ...(degraded.length === 0 ? {} : { degraded }),
+  } as Envelope<Answer>;
+}
+
 /** An answer with nothing from a back-end, and why. */
 function empty(profile: ProfileStatus, code: DegradedCode): Envelope<Answer> {
   return { ...okEnvelope(ANSWER_REPLY_SCHEMA, answerOf(null, profile), [], { tier: 'none' }), degraded: [code] };
@@ -221,5 +318,7 @@ export async function ask(deps: GuideDeps, input: AskRequest): Promise<Envelope<
   if (!found.ok) return { ...found, data: null };
   const { data, tier, ...envelope } = found;
   const reply = { ...envelope, schema: ANSWER_REPLY_SCHEMA, tier: tier ?? 'grammar' };
+  // The check's back-end answers with the result of the diff check, so the rules of this answer are those it broke.
+  if (request.intent === 'check') return checkedAnswer(reply, data as CheckedChange, request.include_older === true, budget);
   return ruled === undefined ? { ...reply, data: answerOf(data, profile) } : withRules(reply, data, ruled, profile);
 }

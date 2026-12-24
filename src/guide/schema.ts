@@ -19,7 +19,7 @@ export const TELL_TOOL_NAME = 'atlas_tell';
  * The intents a back-end answers; every other one answers `not_built`. The session context is written from this list, and
  * the Host's back-ends are typed by it, so neither can change without the other.
  */
-export const BUILT_INTENTS = ['how', 'impact'] as const satisfies readonly Intent[];
+export const BUILT_INTENTS = ['how', 'impact', 'check'] as const satisfies readonly Intent[];
 export type BuiltIntent = (typeof BUILT_INTENTS)[number];
 
 /** What an agent does before or after which the Guide is told. */

@@ -378,7 +378,7 @@ describe('CLI and MCP parity on the Guide', () => {
     });
   });
 
-  it('atlas_impact, atlas_history, atlas_check, atlas_plan and atlas_review print the same JSON as gsd-atlas ask', async () => {
+  it('atlas_impact, atlas_check, atlas_history, atlas_plan and atlas_review print the same JSON as gsd-atlas ask', async () => {
     await withFixture('ts-three-files', async (fixture) => {
       await build(fixture);
       const server = fixture.mcp();
@@ -391,7 +391,14 @@ describe('CLI and MCP parity on the Guide', () => {
       assert.equal(impact.code, 0);
       const reached = (impact.envelope.data as { result: { results: Row[] } }).result.results.map((row) => row.name);
       assert.ok(reached.includes('load'), `the walk reaches the caller, got ${reached.join(', ')}`);
-      for (const intent of ['history', 'check', 'plan', 'review']) {
+      const check = await askGuide(fixture, server, {
+        cli: ['ask', 'check', '--repo', fixture.dir],
+        tool: 'atlas_check',
+        args: { worktree: fixture.dir },
+      });
+      assert.equal(check.code, 0);
+      assert.deepEqual(check.envelope.degraded, ['no_rules', 'profile_unconfirmed']);
+      for (const intent of ['history', 'plan', 'review']) {
         const pair = await askGuide(fixture, server, {
           cli: ['ask', intent, '--question', 'why', '--repo', fixture.dir],
           tool: `atlas_${intent}`,

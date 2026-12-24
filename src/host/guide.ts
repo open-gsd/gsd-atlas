@@ -47,6 +47,7 @@ import {
   protectedFindings,
 } from '../rulebook/index.ts';
 import type { ActiveException, ActiveRule, ApiFacts, FactsPort, FileChange, ProfileReading } from '../rulebook/index.ts';
+import { CHECK_SCHEMA, CheckRefused, runCheck } from './check.ts';
 import type { CheckRequestDeps } from './check.ts';
 import { createDiffCheck } from './diff-check.ts';
 import type { DiffCheck, LeftFile } from './diff-check.ts';
@@ -591,6 +592,35 @@ function rulesOf(
 }
 
 // ---------------------------------------------------------------------------------------------
+// The back-end of `ask check`: the diff check of the working tree, which the commit hook and CI run too.
+
+/**
+ * It is asked through `ask` on every surface, so the linter runs only while the ESLint config files are those of the
+ * last commit (D-51), and every other rule is judged as the command judges it. Nothing is counted or written.
+ */
+function checkBackend({ check }: NonNullable<ComposeGuideOptions['asking']>, repo: Resolved, directory: string): AskBackend {
+  return ({ base, paths, include_older: includeOlder }) =>
+    check.admit(async () => {
+      try {
+        const result = await runCheck(
+          {
+            repo,
+            mode: { worktree: true, ...(base === undefined ? {} : { base }) },
+            askedThrough: 'ask',
+            ...(paths === undefined || paths.length === 0 ? {} : { paths: fromRoot(repo, directory, paths) }),
+            ...(includeOlder === undefined ? {} : { includeOlder }),
+          },
+          check,
+        );
+        return okEnvelope(CHECK_SCHEMA, result);
+      } catch (error) {
+        if (!(error instanceof CheckRefused)) throw error;
+        return errorEnvelope(error.code, error.message);
+      }
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
 // The repository of a request. Resolving one asks git, and a hook asks before every edit, so an answer is kept for as
 // long as the directory belongs to the same `.git` entry, which is read without starting a process.
 
@@ -823,7 +853,11 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const repo = await resolve(directory);
       if (repo === null) return unknownWorktree();
       const query: Query = (asked) => options.query(asked, context);
-      const backends: Record<BuiltIntent, AskBackend> = { how: codeBackend('code_context', query), impact: codeBackend('code_impact', query) };
+      const backends: Partial<Record<BuiltIntent, AskBackend>> = {
+        how: codeBackend('code_context', query),
+        impact: codeBackend('code_impact', query),
+        ...(options.asking === undefined ? {} : { check: checkBackend(options.asking, repo, directory) }),
+      };
       const reading = await readingOf(readProfile, repo);
       const today = new Date(clock.now()).toISOString().slice(0, 10);
       const rulesFor = options.asking === undefined ? undefined : rulesOf(options.asking, repo, reading, directory, today);

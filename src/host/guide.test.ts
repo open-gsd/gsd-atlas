@@ -763,7 +763,7 @@ test('ask check judges a rule that needs the linter', async (t) => {
   made.write('src/a.ts', BOTH);
   const found = await made.check();
   assert.deepEqual(found.ids, ['repo/logger', 'repo/no-eval']);
-  assert.deepEqual(found.notJudged(found.result, 'repo/no-eval'), []);
+  assert.deepEqual(made.notJudged(found.result, 'repo/no-eval'), []);
   assert.equal(made.lints(), 1);
   // The verdict the commit hook and CI get for the same change, and the same answer from `gsd-atlas ask`.
   const command = await made.send('check', { repo: made.root, worktree: true }, 'cli');
@@ -786,7 +786,7 @@ test('ask check leaves the linter rules to commit and CI when the ESLint config 
     const found = await made.check({}, origin);
     assert.equal(made.lints(), 0, origin);
     assert.deepEqual(found.ids, ['repo/logger'], origin);
-    assert.deepEqual(found.notJudged(found.result, 'repo/no-eval'), ['linter_config_not_committed'], origin);
+    assert.deepEqual(made.notJudged(found.result, 'repo/no-eval'), ['linter_config_not_committed'], origin);
     assert.match(found.reply.hints?.join(' ') ?? '', NOT_COMMITTED, origin);
   }
 });
@@ -796,7 +796,7 @@ test('ask check starts no linter that the person turned off', async (t) => {
   made.write('src/a.ts', BOTH);
   const found = await made.check();
   assert.equal(made.lints(), 0);
-  assert.deepEqual(found.notJudged(found.result, 'repo/no-eval'), ['linter_disabled']);
+  assert.deepEqual(made.notJudged(found.result, 'repo/no-eval'), ['linter_disabled']);
 });
 
 test('ask check gives the edit hook’s verdict, and asking is not counted', async (t) => {
