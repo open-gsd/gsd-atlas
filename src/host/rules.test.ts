@@ -15,7 +15,7 @@ import { createSourceTree } from '../source-tree/index.ts';
 import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
 import { resolveRepository } from './route.ts';
 import type { Resolved } from './route.ts';
-import { createRuleSets } from './rules.ts';
+import { createRuleSets, rulesRequest } from './rules.ts';
 import type { RuleSets, RuleSetsOptions } from './rules.ts';
 
 const AT = '2026-01-01T00:00:00Z';
@@ -388,5 +388,44 @@ describe('the rule set of a repository', () => {
     const found = await sets.forRepository(made.resolved);
     assert.deepEqual(titles(found.set), ['repository/logger: Use the team logger']);
     assert.deepEqual(found.failures, [{ source: 'catalog', reason: 'catalog_unavailable' }]);
+  });
+});
+
+describe('the rules_ requests', () => {
+  const lowering = concept('type: Rule Lowering\nx-atlas-lowering: { rule: atlas/deprecated-api }\n', 'Too much at once.\n');
+
+  it('rules_list says which rules block, and why the others only advise', async (t) => {
+    const made = await repository(t, {
+      'okf/atlas/lowered/deprecated.md': lowering,
+      'okf/atlas/rules/clock.md': rule('Use the team clock', 'invented-clock', ''),
+      'okf/atlas/exceptions/old.md': exception('repo/clock', ', until: "2026-06-14"'),
+    });
+    const { sets, writes } = ruleSets(t);
+    const asked = (kind: string, origin: 'cli' | 'mcp') =>
+      rulesRequest({ protocol: 1, kind, args: { repo: made.repo.dir } }, { origin, allowBuild: false }, {
+        sets,
+        resolve: () => Promise.resolve(made.resolved),
+        facts: { refresh: () => Promise.reject(new Error('nothing is downloaded by a listing')) },
+        factsRangeOf: () => Promise.resolve(null),
+        held: (job) => job(),
+      });
+
+    const reply = await asked('rules_list', 'mcp');
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    const data = reply.data as {
+      rules: { id: string; enforced: boolean; approval: { state: string }; lowered_by?: string }[];
+      lowerings: { id: string; rule: string; reason: string }[];
+      bundle: { repository: { ended: string[] } };
+    };
+    const shown = new Map(data.rules.map((each) => [each.id, each]));
+    assert.deepEqual([shown.get('atlas/deprecated-api')?.enforced, shown.get('atlas/deprecated-api')?.lowered_by], [false, 'repo/deprecated']);
+    assert.equal(shown.get('atlas/experimental-api')?.enforced, true);
+    assert.deepEqual([shown.get('repo/clock')?.enforced, shown.get('repo/clock')?.approval.state], [false, 'none']);
+    assert.deepEqual(data.lowerings.map(({ id, rule: of, reason }) => [id, of, reason.trim()]), [['repo/deprecated', 'atlas/deprecated-api', 'Too much at once.']]);
+    assert.deepEqual(data.bundle.repository.ended, ['repo/old']);
+    assert.deepEqual(writes, []);
+
+    assert.equal((await asked('rules_refresh', 'mcp')).diagnostics[0]?.code, 'not_permitted');
+    assert.equal((await asked('rules_nothing', 'cli')).diagnostics[0]?.code, 'unknown_kind');
   });
 });

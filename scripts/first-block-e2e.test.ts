@@ -163,6 +163,10 @@ interface WorldOptions {
   readonly floor?: string;
   /** The Node documents in the catalog. */
   readonly lines?: readonly { readonly version: string; readonly document: object }[];
+  /** More files of the repository's one commit. */
+  readonly committed?: Readonly<Record<string, string>>;
+  /** The files of a shared folder, which the user's settings then name. */
+  readonly shared?: Readonly<Record<string, string>>;
 }
 
 const ask = (client: HostClient, kind: string, args: unknown): Promise<Envelope> => client.handle({ protocol: PROTOCOL_VERSION, kind, args });
@@ -176,13 +180,20 @@ async function world(t: TestContext, options: WorldOptions = {}): Promise<World>
       committed: {
         'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: engines } })}\n`,
         'src/greet.ts': "export const greeting = 'hi';\n",
+        ...options.committed,
       },
     },
   });
   const user = makeTempDir();
   const home = repo.envOverlay['HOME'] as string;
   const port = await freePort();
-  fs.writeFileSync(path.join(user.path, 'config.json'), JSON.stringify({ host: { hookPort: port } }));
+  const sharedDir = path.join(user.path, 'team-rules');
+  for (const [name, text] of Object.entries(options.shared ?? {})) {
+    fs.mkdirSync(path.dirname(path.join(sharedDir, name)), { recursive: true });
+    fs.writeFileSync(path.join(sharedDir, name), text);
+  }
+  const rules = options.shared === undefined ? {} : { rules: { sharedDir } };
+  fs.writeFileSync(path.join(user.path, 'config.json'), JSON.stringify({ host: { hookPort: port }, ...rules }));
   const env = {
     ...process.env,
     ...repo.envOverlay,
@@ -812,4 +823,132 @@ test('a line that names an older version, or none, is not reported as lacking th
   const made = await world(t, WIDE);
   const judged = await judgedBy(made, `${NS}widgets.wax();\nwidgets.tar();\n`);
   assert.deepEqual([judged.breaks, judged.advice, judged.unchecked], [[], [], [NO_COMPILER]]);
+});
+
+/** A hand-written rule file that a person approved (D-25). Every module and name in these is invented. */
+const approvedByHand = (keys: string, body = ''): string =>
+  `---\n${keys}generated: { by: "human:reviewer", at: "2026-01-01T00:00:00Z" }\nverified:\n  - { by: "human:reviewer", at: "2026-01-01T00:00:00Z" }\n---\n${body}`;
+const bans = (title: string, specifier: string, way: string): string =>
+  approvedByHand(`type: Governed Rule\ntitle: ${title}\nx-atlas-check: { kind: banned_import, specifier: ${specifier} }\nx-atlas-approved-way: { text: ${way} }\n`);
+const excepts = (rule: string, api: string): string => approvedByHand(`type: Rule Exception\nx-atlas-exception: { rule: ${rule}, api: "${api}" }\n`, 'Kept until the rewrite.\n');
+
+const LOGGER_FILE = 'okf/atlas/rules/logger.md';
+const LOGGER = bans('Use the team logger', 'invented-logger', 'Use the team module.');
+const CLOCK = bans('Use the team clock', 'invented-clock', 'Ask the team clock for the time.');
+const WITH_LOGGER = "import { log } from 'invented-logger';\nlog();\n";
+const WITH_CLOCK = "import { now } from 'invented-clock';\nnow();\n";
+
+test('an approved repository rule denies a write with its own approved way, and an unapproved edit of it changes nothing', async (t) => {
+  const made = await world(t, { committed: { [LOGGER_FILE]: LOGGER } });
+  const denied = await write(made, WITH_LOGGER);
+  assert.equal(denied.permissionDecision, 'deny');
+  for (const part of ['repo/logger', 'Use the team module.']) assert.ok(denied.permissionDecisionReason?.includes(part), denied.permissionDecisionReason);
+
+  put(made, LOGGER_FILE, bans('Use any logger', 'invented-other', 'Do as you like.'));
+  const still = await write(made, WITH_LOGGER, 'src/other.ts');
+  assert.equal(still.permissionDecision, 'deny');
+  assert.ok(still.permissionDecisionReason?.includes('Use the team module.'), still.permissionDecisionReason);
+  fs.rmSync(path.join(made.repo, LOGGER_FILE));
+  assert.equal((await write(made, WITH_LOGGER, 'src/third.ts')).permissionDecision, 'deny');
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('a shared rule denies the same way and names its bundle', async (t) => {
+  const made = await world(t, { shared: { 'clock.md': CLOCK } });
+  const denied = await write(made, WITH_CLOCK);
+  assert.equal(denied.permissionDecision, 'deny');
+  const reason = denied.permissionDecisionReason ?? '';
+  for (const part of ['shared/clock', 'Ask the team clock for the time.', 'shared bundle team-rules']) assert.ok(reason.includes(part), reason);
+  assert.ok(!reason.includes('gsd-atlas rules allow'), reason);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('a shared rule cannot be opened by the repository', async (t) => {
+  const made = await world(t, {
+    shared: { 'clock.md': CLOCK },
+    committed: { 'okf/atlas/exceptions/clock.md': excepts('shared/clock', 'invented-clock') },
+  });
+  assert.equal((await write(made, WITH_CLOCK)).permissionDecision, 'deny');
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('an approved exception lets the use pass', async (t) => {
+  const made = await world(t, { committed: { [LOGGER_FILE]: LOGGER } });
+  assert.equal((await write(made, WITH_IMPORT)).permissionDecision, 'deny');
+  assert.equal((await write(made, WITH_LOGGER)).permissionDecision, 'deny');
+  // Seen at the next call, without a restart.
+  put(made, 'okf/atlas/exceptions/frobnicate.md', excepts('atlas/experimental-api', KEY));
+  put(made, 'okf/atlas/exceptions/logger.md', excepts('repo/logger', 'invented-logger'));
+  assert.equal((await write(made, WITH_IMPORT, 'src/other.ts')).permissionDecision, undefined);
+  assert.equal((await write(made, WITH_LOGGER, 'src/other.ts')).permissionDecision, undefined);
+  assert.deepEqual(made.recorder.starts, []);
+});
+
+test('a file too large to read lists the hand-written rules as not checked too', async (t) => {
+  const made = await world(t, { committed: { [LOGGER_FILE]: LOGGER } });
+  const file_path = put(made, 'src/large.ts', `${PLAIN}${'// filler\n'.repeat(250_000)}`);
+  const output = await call(made, 'Write', { file_path, content: WITH_LOGGER });
+  assert.equal(output.permissionDecision, undefined);
+  assert.ok(output.additionalContext?.includes('repo/logger (file_too_large)'), output.additionalContext);
+});
+
+interface Listed {
+  readonly rules: ReadonlyArray<{ readonly id: string; readonly enforced: boolean; readonly status: string; readonly approval: { readonly state: string; readonly by?: string } }>;
+  readonly exceptions: ReadonlyArray<{ readonly id: string; readonly rule: string }>;
+  readonly bundle: { readonly repository: { readonly unreadable: ReadonlyArray<{ readonly path: string }> }; readonly shared: { readonly rules: number } | null };
+  readonly failures: ReadonlyArray<{ readonly source: string }>;
+}
+
+test('rules_list names every rule for every origin, and writes nothing', async (t) => {
+  const made = await world(t, {
+    shared: { 'clock.md': CLOCK },
+    committed: {
+      [LOGGER_FILE]: LOGGER,
+      'okf/atlas/rules/broken.md': '---\ntype: Governed Rule\n---\n',
+      'okf/atlas/exceptions/logger.md': excepts('repo/logger', 'invented-logger'),
+    },
+  });
+  put(made, 'okf/atlas/rules/zone.md', bans('Use the team zone', 'invented-zone', 'Use the team module.'));
+  const agent = createSocketHostClient({ paths: made.paths, origin: 'mcp', build: readVersion(), cwd: made.repo, launch: () => Promise.reject(new Error('the host is already serving')) });
+  for (const client of [made.client, agent]) {
+    const reply = await ask(client, 'rules_list', { repo: made.repo });
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    assert.equal(reply.schema, 'gsd-atlas.rules/1');
+    const data = reply.data as Listed;
+    assert.deepEqual(
+      data.rules.map(({ id }) => id).filter((id) => !id.startsWith('atlas/')),
+      ['repo/logger', 'repo/zone', 'shared/clock'],
+    );
+    assert.ok(data.rules.some(({ id }) => id === 'atlas/experimental-api'));
+    const logger = data.rules.find(({ id }) => id === 'repo/logger');
+    assert.deepEqual([logger?.status, logger?.enforced, logger?.approval.state, logger?.approval.by], ['stable', true, 'approved', 'human:reviewer']);
+    assert.deepEqual(data.exceptions.map(({ id, rule }) => [id, rule]), [['repo/logger', 'repo/logger']]);
+    assert.deepEqual(data.bundle.repository.unreadable.map(({ path: file }) => file), ['okf/atlas/rules/broken.md']);
+    assert.equal(data.bundle.shared?.rules, 1);
+    assert.deepEqual(data.failures, []);
+  }
+  // The rule added since the session began was listed and was not copied to the catalog.
+  const catalog = await openCatalog({ file: made.catalog });
+  try {
+    const rows = catalog.rules(['shared']).map(({ id }) => id);
+    assert.deepEqual(rows, ['clock']);
+    const repo = await resolveRepository({ repo: made.repo }, made.repo, (repoDir) =>
+      createSourceTree({ runner: createRealRunner({ decide: allowAll }), repoDir, envOverlay: made.envOverlay }),
+    );
+    assert.ok(repo !== null);
+    assert.deepEqual(catalog.rules([`repo:${repo.identity.storeId}`]).map(({ id }) => id), ['logger']);
+  } finally {
+    catalog.close();
+  }
+  assert.equal((await ask(made.client, 'rules_nothing', {})).ok, false);
+});
+
+test('with 200 rule files the set is loaded when the profile is read, and judging starts nothing', async (t) => {
+  const committed: Record<string, string> = {};
+  for (let at = 0; at < 200; at += 1) committed[`okf/atlas/rules/banned-${String(at)}.md`] = bans(`Rule ${String(at)}`, `invented-${String(at)}`, 'Use the team module.');
+  const made = await world(t, { committed });
+  const denied = await write(made, "import { log } from 'invented-199';\nlog();\n");
+  assert.equal(denied.permissionDecision, 'deny');
+  assert.ok(denied.permissionDecisionReason?.includes('repo/banned-199'), denied.permissionDecisionReason);
+  assert.deepEqual(made.recorder.starts, []);
 });
