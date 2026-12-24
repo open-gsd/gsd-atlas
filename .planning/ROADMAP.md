@@ -124,7 +124,7 @@ Plans:
   4. Rules are OKF concepts: a handful of exact-fact rule families over the SDK tables, the repository's bundle and a business's shared bundle; the stricter rule wins and a repository rule cannot weaken a business rule; repository configuration that registers an exact-fact source is refused; unreadable OKF files are reported by name and count; an agent's edit to a rule, profile or checklist file is redirected to `apply` as a draft; `apply` refuses approvals sent by an agent, runs one change at a time, lists each source failure separately and marks a vanished source's rules stale; lifecycle writes never reset a signed rule's verification.
   5. No fetched or built SDK content is in the repository or the npm package (a CI check fails if it is); the Fact Store's new typed tables pass conformance on `node:sqlite` and `better-sqlite3`; local Metrics records verdicts, findings followed and overruled and `unchecked` counts with no source text, paths, symbols or prompts, so rules followed when first written and wrong-platform API use reaching a commit can be counted.
 **Research needed at plan time:** MEDIUM-LOW. A short check of the OKF v0.3 concept shapes for rule families and the profile; Node `all.json`, the TypeScript 6 and 7.x lib layouts and typescript-eslint metadata were read during milestone research. The Xcode MCP write-tool matcher in GUIDE-05 is tested here against synthetic payloads and exercised on a Mac in Phase 9.
-**Plans:** 55/57 plans executed; 6 gap closure plans added after the first verification, 5 after the second
+**Plans:** 56/57 plans executed; 6 gap closure plans added after the first verification, 5 after the second
 
 Plans:
 **Wave 1**
@@ -209,7 +209,7 @@ Plans:
 - [x] 05-53-PLAN.md — A finding after a command and at Stop counts when its own facts were there (gap wave 6)
 - [x] 05-54-PLAN.md — Facts for deprecated constructors, removed APIs, `import.meta` and self-named exports (gap wave 6)
 - [x] 05-55-PLAN.md — Uses of `import.meta`, of making an instance, and of a member below a marked API (gap wave 6)
-- [ ] 05-56-PLAN.md — An API that Node removed before the range blocks, with its replacement (gap wave 7)
+- [x] 05-56-PLAN.md — An API that Node removed before the range blocks, with its replacement (gap wave 7)
 - [ ] 05-57-PLAN.md — Every kind of break through every route as one test; user pages and proposed ADR amendments (gap wave 8)
 
 ### Phase 6: Code Map, codegraph Adapter and Code History
@@ -334,7 +334,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 4. Resident Guide, Hook Path and Environment Profile | 29/29 | Complete    | 2026-12-23 |
-| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 55/57 | In Progress | - |
+| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 56/57 | In Progress | - |
 | 6. Code Map, codegraph Adapter and Code History | 0/TBD | Not started | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
 | 8. Grilling and Completeness through gsd-core | 0/TBD | Not started | - |
