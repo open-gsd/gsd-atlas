@@ -231,4 +231,22 @@ Read on 2026-12-24 by the orchestrator from a8225af to 013f472, 5 files of `src/
 | Finding | What happened | Disposition | Commit |
 |---|---|---|---|
 | A type name that was refused | Since 655d40f, `import { AsyncLocalStorage, AsyncResourceOptions } from 'node:async_hooks'` blocked in TypeScript, although the second name is a type | fixed: a name without an entry blocks only as a value | aae5415 |
-| A documented class used only as a type | `AsyncHook` of `node:async_hooks`, imported without the word `type`, blocks as an experimental API. Such an import can load the module | left; the page says to write `import type` (D-57) | none |
+| A documented class used only as a type | `AsyncHook` of `node:async_hooks`, imported without the word `type`, blocks as an experimental API. Such an import can load the module | fixed by plan 05-62: a name that only types use passes | dd53ced7 |
+
+# Gap closures 05-62 to 05-65, independent reviews
+
+Four readings on 2026-12-24 by reviewers who did not build the change: 05-62, its fixes, 05-63 with 05-64, and 05-65. Each tried its cases on Node's real documents.
+
+| Finding | What happened | Disposition | Commit |
+|---|---|---|---|
+| CommonJS and a test of anything in the module (05-62) | `if (!fs.existsSync('d'))` counted as a test of every member of `fs` | fixed | a32b511c |
+| Time and memory (05-62) | Two files of 70 KB took 10 to 16 s and up to 4 GB | fixed | 83025060, 7df35eb6 |
+| Which test reaches which use (fixes of 05-62) | The detailed rules refused ordinary code, let violations through by the spelling of a name, and left ordinary large files unread | replaced by one rule, D-59 | plan 05-63 |
+| Correct tests refused (05-63) | A computed name and a version branch that ends in a call blocked | fixed | 4642efe7 |
+| Any string in a condition (05-64) | `path.join(root, 'node_modules', 'glob')` hid a missing `fs.glob` | fixed | c2106abd |
+| A version check in a function (05-63) | `checkNode()` with an exit in it was refused | fixed by one rule, D-61 | c2106abd |
+| The shared table (05-64) | Nine changes of the policy passed it | fixed: a case for each branch | 00fbb488 |
+| Decisions made again (05-64) | The Guide and the status decided for themselves what may be named and whether the facts are complete | fixed | 96066a77 |
+| Numbers that are no version, and forms of semver, of `process.versions` and of lists of names (05-65) | The first hid breaks, the others were refused | fixed | cc46e099, 38c307fe, 14b44b95 |
+| A later line that got an API later | `major >= 22` does not cover an API that Node 23 got only after 23.0 | left: 23.0 lacks it, and the page says so | none |
+| Several targets in one project | The facts and the target hold one version each, so availability for several deployment targets needs a wider seam | left for the phase that adds such an SDK | none |
