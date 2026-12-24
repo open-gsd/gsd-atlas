@@ -875,7 +875,15 @@ function withMembers(found: readonly Found[], matches: readonly Match[], syntax:
   }
   const inTypes = new Set<string>();
   const qualified = new Map<string, string>();
+  /** The names that an export declares, which hands them on. */
+  const exported = new Set<string>();
+  /** The names that `'member' in ns` asks, which reads nothing of them. */
+  const asked = new Set<string>();
   for (const match of matches) {
+    const tested = match.get('asked.in');
+    if (tested !== undefined) asked.add(at(tested));
+    const handed = match.get('exported.name');
+    if (handed !== undefined) exported.add(at(handed));
     const declaration = match.get('import.default') ?? match.get('import.namespace') ?? match.get('equals.local');
     if (declaration !== undefined) declared.add(at(declaration));
     const typed = match.get('typed.name');
@@ -885,10 +893,14 @@ function withMembers(found: readonly Found[], matches: readonly Match[], syntax:
   }
 
   for (const [node, { text, span }] of syntax.names) {
-    if (!names.has(text) || declared.has(node)) continue;
+    if (!names.has(text) || asked.has(node) || (declared.has(node) && !exported.has(node))) continue;
     const target = bindings.resolve(text, span);
     const sight = target ? sights.get(target) : undefined;
     if (sight === undefined) continue;
+    if (exported.has(node)) {
+      sight.unseen = true;
+      continue;
+    }
     const type = qualified.get(node);
     const member = objects.get(node);
     const entries = taken.get(node);
@@ -944,6 +956,7 @@ function expressionsOf(syntax: Syntax, bindings: Bindings, environment: Environm
       return key === undefined ? undefined : { key, bare: false };
     },
     resolve: (name, place) => bindings.resolve(name, place),
+    declarationOf: (name, place) => bindings.declarationOf(name, place) ?? name,
     keyOf(specifier, members) {
       const key = apiKey(specifier, members, environment.isNodeModule);
       environment.spend(key.length);

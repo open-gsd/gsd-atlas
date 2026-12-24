@@ -75,6 +75,8 @@ export interface Target {
 export interface Bindings {
   /** What `name` means at `at`: its target, null for any other name the file declares, undefined where it declares none. */
   resolve(name: string, at: Span): Target | null | undefined;
+  /** The declaration that `name` means at `at`, one object for each, or undefined where the file declares none. */
+  declarationOf(name: string, at: Span): object | undefined;
   /** Say that the file gives the global `name` a value. */
   own(name: string): void;
   /** Whether the file gives the global `name` a value. */
@@ -215,6 +217,7 @@ export function bindingsOf(captures: readonly Capture[], spend: Spend): Bindings
       if (binding === undefined) return undefined;
       return binding.changed ? null : binding.target;
     },
+    declarationOf: (name, stands) => lookup(name, at(stands)),
     own: (name) => void owned.add(name),
     owns: (name) => owned.has(name),
     bind(name, target) {

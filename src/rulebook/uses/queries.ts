@@ -82,6 +82,12 @@ const REFS = `
 
 (variable_declarator name: (_) @declarator.name value: (_) @declarator.value)
 
+; A name that is only asked whether it holds a literal name.
+(binary_expression left: (string) operator: "in" right: (identifier) @asked.in)
+
+; A name that its declaration exports, which other files then hold.
+(export_statement declaration: (_ (variable_declarator name: (identifier) @exported.name)))
+
 (assignment_expression left: (object_pattern) @declarator.name right: (_) @declarator.value)
 
 (object_pattern (shorthand_property_identifier_pattern) @entry.name) @entry.pattern
@@ -193,6 +199,15 @@ const GUARDS = `
 (pair key: (property_identifier) @skip.key value: (_) @skip.value (#eq? @skip.key "skip"))
 
 ((shorthand_property_identifier) @skip.short (#eq? @skip.short "skip"))
+
+; An answer that is kept by assignment.
+(assignment_expression left: [(identifier) (member_expression)] @kept.name right: (_) @kept.value)
+
+; Every function and method, so that what stands in one is told apart from what stands beside it.
+[(function_declaration) (generator_function_declaration) (function_expression) (generator_function) (arrow_function) (method_definition)] @body.node
+
+; A value that only holds what is written in it.
+(variable_declarator value: [(object) (array) (template_string)] @bag.value)
 `;
 
 /** Every scope, and every place where a name is declared or given another value. */
