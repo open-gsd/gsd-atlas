@@ -449,7 +449,7 @@ describe('the rules_ requests', () => {
       rulesRequest({ protocol: 1, kind, args: { repo: made.repo.dir } }, { origin, allowBuild: false }, {
         sets,
         resolve: () => Promise.resolve(made.resolved),
-        facts: { refresh: () => Promise.reject(new Error('nothing is downloaded by a listing')) },
+        facts: { refresh: () => Promise.reject(new Error('nothing is downloaded by a listing')), typesOf: () => null },
         factsRangeOf: () => Promise.resolve(null),
         held: (job) => job(),
       });

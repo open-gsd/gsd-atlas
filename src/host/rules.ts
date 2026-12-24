@@ -7,18 +7,24 @@
  * only when the files that say what HEAD is have changed, so that judging an edit starts no process. The catalog gets a
  * copy of the rules of each scope, written only when it differs. No sync deletes the rule of a source that vanished or
  * can not be read: its row is marked stale.
+ *
+ * A person changes a repository's rules through two request kinds (RULE-11 to RULE-13; D-15, D-20, D-25): a preview,
+ * which writes nothing and is open to everyone, and an apply, which only origin `cli` may send. The Rulebook does the
+ * writing; this gives it the files, the rules in force and, for an allowed use, the fact the use rests on.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { openCatalog } from '../fact-store/index.ts';
 import type { Catalog, RuleRow, RuleScope } from '../fact-store/index.ts';
-import { okEnvelope } from '../facts/index.ts';
+import { diagnostic, failEnvelope, okEnvelope } from '../facts/index.ts';
 import type { Envelope, Request } from '../facts/index.ts';
-import { errorEnvelope } from '../query/index.ts';
+import { ERROR_SCHEMA, errorEnvelope } from '../query/index.ts';
 import {
+  applyChangeSet,
   applyPrecedence,
   approvalOf,
   BUILTIN_FAMILIES,
@@ -27,15 +33,22 @@ import {
   CONCEPT_MAX_BYTES,
   conceptHash,
   createFolderReader,
+  createRepositoryWriter,
   createTextsReader,
+  factHash,
   inForce,
+  judge,
   loadBundle,
+  previewApply,
+  withTypeFacts,
 } from '../rulebook/index.ts';
-import type { ActiveRule, Bundle, BundleProblem, BundleReader, RuleSet } from '../rulebook/index.ts';
+import type { ActiveRule, ApiUse, ApplyRefusal, ApplyRefusalReason, ApplyRequest, Bundle, BundleProblem, BundleReader, PreviewInput, RuleSet } from '../rulebook/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import type { FactsKeeper } from './facts.ts';
+import { projectFs } from './profile.ts';
 import { firstProblem, short } from './route.ts';
 import type { Resolved, Selection } from './route.ts';
+import { factsFrom } from './rulebook.ts';
 import type { RequestContext } from './types.ts';
 
 /** A source of rules that failed, by the name of the source: `repo`, `shared` or `catalog`. */
@@ -76,6 +89,9 @@ export interface RuleSets {
   reviewed(repo: Resolved, exceptions: readonly string[]): void;
   /** A view for one check with another shared folder. It writes nothing to the catalog. */
   withShared(dir: string): Pick<RuleSets, 'forRepository'>;
+  /** The catalog the copy goes into, and the clock these sets go by: writing a rule file needs both too. */
+  readonly catalogFile: string;
+  now(): number;
   close(): Promise<void>;
 }
 
@@ -521,6 +537,8 @@ export function createRuleSets(options: RuleSetsOptions): RuleSets {
       for (const id of exceptions) review?.add(id);
     },
     withShared: (dir) => ({ forRepository: async (repo) => (await load(repo, { dir, configIgnored: false })).found }),
+    catalogFile: options.catalog.file,
+    now: () => clock.now(),
     async close() {
       closed = true;
       await Promise.allSettled([...turns.values(), writing]);
@@ -537,12 +555,47 @@ const REFRESH_FORBIDDEN = "Node's data is refreshed only by a person at a termin
 const REFRESH_OFF = { off: true, built: [], kept: [], failed: [] };
 const REPOSITORY_ARGS = z.strictObject({ repo: z.string().min(1).optional(), cwd: z.string().min(1).optional() });
 const NOT_A_REPO = 'repo must be an existing directory inside a git repository.';
+const PREVIEW_KIND = 'rules_preview';
+const PREVIEW_SCHEMA = 'gsd-atlas.rules-preview/1';
+const APPLY_KIND = 'rules_apply';
+const APPLIED_SCHEMA = 'gsd-atlas.rules-applied/1';
+const APPLY_FORBIDDEN = 'A rule is changed only by a person at a terminal; this server cannot write one. A proposal goes under okf/atlas/drafts/.';
+
+/** The three changes a person makes. The Rulebook checks every value; this checks that nothing else was sent. */
+const CHANGE = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('allow'), rule: z.string(), api: z.string(), reason: z.string(), in: z.string().optional(), until: z.string().optional() }),
+  z.strictObject({ op: z.literal('lower'), rule: z.string(), reason: z.string() }),
+  z.strictObject({ op: z.literal('approve'), path: z.string() }),
+]);
+const PREVIEW_ARGS = z.strictObject({ ...REPOSITORY_ARGS.shape, change: CHANGE });
+const APPLY_ARGS = z.strictObject({ ...PREVIEW_ARGS.shape, sha256: z.string().optional(), human_id: z.string().optional() });
+
+/** The Rulebook's reasons in words. None holds text of a file. */
+const REFUSALS: Readonly<Record<ApplyRefusalReason, string>> = {
+  not_a_person: 'Only a person at a terminal changes a rule.',
+  no_preview: 'Nothing was written, because no preview was shown first.',
+  stale_preview: 'The files or the facts changed after the preview, so nothing was written; run the command again.',
+  invalid_human_id: 'A reviewer id is 1 to 64 of A-Z a-z 0-9 . _ @ -, so nothing was written.',
+  missing_reason: 'An exception or a lowered rule needs a reason.',
+  unknown_rule: 'No rule that applies here has that id; "gsd-atlas rules" lists them.',
+  invalid_api: 'That is not the name of an API as a finding writes it.',
+  invalid_folder: "A folder or file is named from the repository's root, with forward slashes and without `..`.",
+  invalid_date: 'The last day is written as YYYY-MM-DD and has not passed.',
+  business_rule: 'A shared rule is not opened or changed from a repository.',
+  not_a_builtin_rule: 'Only a built-in rule can be lowered.',
+  not_a_draft: 'That is no draft and no rule file under okf/ of this repository.',
+  nothing_pending: 'Nothing in that file waits for an approval.',
+  unreadable: 'A file this change reads or would write does not read as a rule file, so nothing was written.',
+  use_profile_confirm: 'The environment profile is confirmed with "gsd-atlas profile confirm".',
+  write_refused: 'The path leads out of the repository or cannot be used, so nothing was written.',
+  write_failed: 'The file could not be written.',
+};
 
 /** What the host gives the requests about rules. */
 export interface RulesRequestDeps {
-  readonly sets: Pick<RuleSets, 'read'>;
+  readonly sets: Pick<RuleSets, 'read' | 'forRepository' | 'catalogFile' | 'now'>;
   resolve(selection: Selection): Promise<Resolved | null>;
-  readonly facts: Pick<FactsKeeper, 'refresh'>;
+  readonly facts: Pick<FactsKeeper, 'refresh' | 'typesOf'>;
   /** The Node range `repo` needs facts for. Null: none. */
   factsRangeOf(repo: Resolved): Promise<string | null>;
   /** Run a job in the interactive slot. */
@@ -634,10 +687,104 @@ async function refreshRequest(request: Request, deps: RulesRequestDeps): Promise
   return okEnvelope(REFRESH_SCHEMA, 'off' in report ? REFRESH_OFF : report);
 }
 
+type Allowed = Extract<ApplyRequest, { readonly op: 'allow' }>;
+
+/** The name a finding gives `api`: a module of Node goes by its `node:` name. */
+function findingKey(api: string): string {
+  const hash = api.indexOf('#', 1);
+  const module = hash === -1 ? api : api.slice(0, hash);
+  return isBuiltin(module) && !module.startsWith('node:') ? `node:${api}` : api;
+}
+
+/** A file that is neither read nor written: the use that is to be allowed is taken to stand in it. */
+const ALLOWED_USE = 'allowed-use.ts';
+
+/**
+ * What an exception records of the fact behind the use it allows, so that a later change of the fact is seen (D-17): the
+ * judge is asked about that one use. Undefined: no built-in rule finds it, or the facts are not there.
+ */
+async function factOf(repo: Resolved, { rule, api }: Allowed, deps: RulesRequestDeps): Promise<string | undefined> {
+  if (!rule.startsWith('atlas/')) return undefined;
+  try {
+    const engines = await deps.factsRangeOf(repo);
+    const catalog = await openCatalog({ file: deps.sets.catalogFile });
+    try {
+      const facts = withTypeFacts(factsFrom(catalog, engines), catalog, deps.facts.typesOf(repo) ?? []);
+      const nowhere = { startLine: 0, startColumn: 0, endLine: 0, endColumn: 0 };
+      const use: ApiUse = { key: findingKey(api), form: 'named_import', span: nowhere, expression: null, in_error: false, static_import: true, guard: null };
+      const { breaks, advice } = await judge(
+        { lane: 'fast', enforcing: true, changes: [{ path: ALLOWED_USE, before: null, after: '' }], engines },
+        { facts, analyser: { analyse: () => Promise.resolve({ uses: [use] }) } },
+      );
+      const found = [...breaks, ...advice].find((each) => each.rule.id === rule && each.key === use.key);
+      return found === undefined ? undefined : factHash(found);
+    } finally {
+      catalog.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a change is planned against. The preview and the write that follows it are given the same. */
+async function inputFor(repo: Resolved, change: ApplyRequest, deps: RulesRequestDeps): Promise<PreviewInput> {
+  const { set } = await deps.sets.read(repo);
+  const factSha256 = change.op === 'allow' ? await factOf(repo, change, deps) : undefined;
+  return { fs: projectFs(repo), set, request: change, now: deps.sets.now(), ...(factSha256 === undefined ? {} : { factSha256 }) };
+}
+
+/** The Rulebook's refusal as an envelope: a sentence, with its fixed reason as the subject. */
+function refused({ code, reason }: ApplyRefusal): Envelope {
+  return failEnvelope(ERROR_SCHEMA, [diagnostic(code, 'error', REFUSALS[reason], reason)]);
+}
+
+/** The Atlas version an approval records. The package's own file is two levels up, from `src` as from `dist`. */
+function atlasVersion(): string {
+  return z.object({ version: z.string() }).parse(JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))).version;
+}
+
+/** Open to every origin: it writes nothing and grants no power. */
+async function previewRequest(request: Request, deps: RulesRequestDeps): Promise<Envelope> {
+  const parsed = PREVIEW_ARGS.safeParse(request.args ?? {});
+  if (!parsed.success) return errorEnvelope('invalid_args', firstProblem(parsed.error));
+  const { repo: named, cwd, change } = parsed.data;
+  const repo = await deps.resolve({ repo: named, cwd });
+  if (repo === null) return errorEnvelope('not_a_repo', NOT_A_REPO);
+  const preview = await previewApply(await inputFor(repo, change as ApplyRequest, deps));
+  if (!preview.ok) return refused(preview);
+  const { ok: _ok, ...shown } = preview;
+  return okEnvelope(PREVIEW_SCHEMA, shown);
+}
+
+async function applyRequest(request: Request, context: RequestContext, deps: RulesRequestDeps): Promise<Envelope> {
+  const parsed = APPLY_ARGS.safeParse(request.args ?? {});
+  if (!parsed.success) return errorEnvelope('invalid_args', firstProblem(parsed.error));
+  const { repo: named, cwd, change, sha256, human_id: humanId } = parsed.data;
+  const repo = await deps.resolve({ repo: named, cwd });
+  if (repo === null) return errorEnvelope('not_a_repo', NOT_A_REPO);
+  const written = await applyChangeSet({
+    ...(await inputFor(repo, change as ApplyRequest, deps)),
+    writer: createRepositoryWriter(repo.worktree),
+    previewSha256: sha256,
+    humanId: humanId ?? '',
+    origin: context.origin,
+    clock: { now: () => deps.sets.now() },
+    version: atlasVersion(),
+  });
+  if (!written.ok) return refused(written);
+  // The catalog's copy follows the files. A copy that can not be written takes nothing back.
+  await deps.sets.forRepository(repo).catch(ignore);
+  const { ok: _ok, ...done } = written;
+  return okEnvelope(APPLIED_SCHEMA, done);
+}
+
 /** Every request kind that starts with `rules_`. */
 export async function rulesRequest(request: Request, context: RequestContext, deps: RulesRequestDeps): Promise<Envelope> {
   // Only a person starts a download on demand; an agent is refused before the arguments are read.
   if (request.kind === REFRESH_KIND) return context.origin === 'cli' ? refreshRequest(request, deps) : errorEnvelope('not_permitted', REFRESH_FORBIDDEN);
+  // An agent never changes a rule, whatever the request carries. Checked before the arguments are read.
+  if (request.kind === APPLY_KIND) return context.origin === 'cli' ? deps.held(() => applyRequest(request, context, deps)) : errorEnvelope('not_permitted', APPLY_FORBIDDEN);
+  if (request.kind === PREVIEW_KIND) return deps.held(() => previewRequest(request, deps));
   if (request.kind === LIST_KIND) return deps.held(() => listRequest(request, deps));
   return errorEnvelope('unknown_kind', `request kind ${short(JSON.stringify(request.kind))} is not known to this host`);
 }
