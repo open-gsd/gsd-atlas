@@ -35,6 +35,8 @@ import type { McpClient } from './mcp-client.ts';
 import { stopResidentHost } from './resident-host.ts';
 
 export const NODE_VERSION = '24.99.0';
+/** The line that is read below a range: for what to use instead of an API that newer documents no longer describe. */
+const EARLIER_VERSION = '20.99.0';
 export const DATA_URL = 'https://docs.example.invalid/api/widgets.json';
 
 const fn = (name: string, stability: number, added = 'v24.0.0', stabilityText?: string) => ({
@@ -50,6 +52,10 @@ const fn = (name: string, stability: number, added = 'v24.0.0', stabilityText?: 
  * The invented module `node:widgets`: `frobnicate`, `wobble` and `tune` are experimental, `newer` came after the floor of
  * a project on `>=24.0.0`, `spinOld` is deprecated in favour of `spinNew`, and `polish` is stable. Beside it, `Sprocket`
  * is an invented experimental global that is not one of Node's own, so a browser may have it too.
+ *
+ * `Spool` is a stable class whose constructor the list of deprecations calls deprecated, `unwind` is an API that the same
+ * list says 22.0.0 removed, and `import.meta.dial` is an experimental member of `import.meta`, which is a name of the
+ * language. The codes of the list are invented.
  */
 const DOCUMENT = {
   type: 'module',
@@ -68,9 +74,58 @@ const DOCUMENT = {
         fn('spinOld', 0, 'v24.0.0', 'Deprecated: Use `widgets.spinNew()` instead.'),
         fn('spinNew', 2),
       ],
+      classes: [{ type: 'class', name: 'Spool', textRaw: 'Class: `widgets.Spool`', stability: 2, meta: { added: ['v24.0.0'] } }],
+    },
+    {
+      type: 'module',
+      name: 'esm',
+      textRaw: 'Modules of the language',
+      source: 'doc/api/esm.md',
+      stability: 2,
+      properties: [
+        {
+          type: 'Object',
+          name: 'meta',
+          textRaw: '`meta` {Object}',
+          properties: [{ type: 'number', name: 'dial', textRaw: '`dial` {number}', stability: 1, meta: { added: ['v24.0.0'] } }],
+        },
+      ],
+    },
+    {
+      type: 'module',
+      name: 'deprecations',
+      textRaw: 'Deprecated things',
+      source: 'doc/api/deprecations.md',
+      modules: [
+        {
+          type: 'module',
+          textRaw: 'DEP9001: `widgets.Spool()` constructor',
+          desc: '<p>Type: Runtime</p>\n<p>Use <code>widgets.spinNew()</code> instead.</p>',
+        },
+        {
+          type: 'module',
+          textRaw: 'DEP9002: `widgets.unwind()`',
+          desc: '<p>Type: End-of-Life</p>\n<p>It is gone.</p>',
+          meta: { changes: [{ version: 'v22.0.0', description: 'End-of-Life.' }] },
+        },
+      ],
     },
   ],
   classes: [{ type: 'class', name: 'Sprocket', textRaw: 'Class: `Sprocket`', source: 'doc/api/globals.md', stability: 1, meta: { added: ['v24.0.0'] } }],
+};
+
+/** The module as the line below the range has it: `unwind` is still there, and names what to use instead. */
+const EARLIER_DOCUMENT = {
+  type: 'module',
+  source: 'doc/api/widgets.md',
+  modules: [
+    {
+      type: 'module',
+      name: 'widgets',
+      textRaw: 'Widgets',
+      methods: [fn('unwind', 0, 'v20.0.0', 'Deprecated: Use `widgets.spinNew()` instead.'), fn('spinNew', 2, 'v20.0.0')],
+    },
+  ],
 };
 
 const APPROVAL = 'generated: { by: "human:owner-id", at: "2026-01-01T00:00:00Z" }\nverified:\n  - { by: "human:owner-id", at: "2026-01-01T00:00:00Z" }\n';
@@ -209,10 +264,15 @@ export async function ruleWorld(t: Cleanups, options: RuleWorldOptions = {}): Pr
   writeSettings([]);
 
   if (facts === true) {
-    const parsed = parseNodeApi(DOCUMENT, { version: NODE_VERSION, sourceUrl: DATA_URL, readAt: '2026-12-23T00:00:00.000Z' });
-    assert.ok(!('error' in parsed), JSON.stringify(parsed));
     const catalog = await openCatalog({ file: catalogFile(defaultCacheRoot(hostEnv, home)) });
-    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+    for (const [document, version] of [
+      [DOCUMENT, NODE_VERSION],
+      [EARLIER_DOCUMENT, EARLIER_VERSION],
+    ] as const) {
+      const parsed = parseNodeApi(document, { version, sourceUrl: DATA_URL, readAt: '2026-12-23T00:00:00.000Z' });
+      assert.ok(!('error' in parsed), JSON.stringify(parsed));
+      catalog.replaceSdk(parsed.sdk, parsed.symbols);
+    }
     catalog.close();
   }
 

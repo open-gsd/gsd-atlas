@@ -10,7 +10,7 @@ What gsd-atlas checks in a change in this release, when it checks it, and what i
 | A confirmed and committed profile is changed and not confirmed again | The committed profile stays in force until a person confirms the change. |
 | The change adds a use that a rule forbids | The finding blocks. |
 | The use was in a changed file before the change | The finding is advice. Uses are counted for each rule and API over all files of the change. |
-| The use is of a global that browsers have too, such as `Worker`, `EventSource`, `localStorage`, `navigator` or `URL.parse`, in a file that loads no Node module | A built-in rule's finding is advice and says why. See [Globals that browsers have too](#globals-that-browsers-have-too). |
+| The use is of a global that browsers have too, such as `Worker`, `EventSource`, `localStorage`, `navigator` or `URL.parse`, or of `import.meta.resolve`, in a file that loads no Node module | A built-in rule's finding is advice and says why. See [Globals that browsers have too](#globals-that-browsers-have-too). |
 | A person approved an exception that covers the use | The finding does not block. |
 | A person lowered a built-in rule in the repository | The rule's findings are advice. |
 | A comment in the code asks for the rule to be skipped | Nothing changes. A comment is not an exception. |
@@ -22,6 +22,8 @@ In one agent session, an edit that a rule blocks for the third time on the same 
 ### Globals that browsers have too
 
 A file loads a Node module when its text after the change has an `import`, an `export … from`, a `require` or an `import()` of a module of Node with a literal name, with `node:` or, for a module that Node also gives without it, without. A type-only import does not load one, and neither does the global `process`. These globals are Node's own and block in every file: `Buffer`, `__dirname`, `__filename`, `clearImmediate`, `exports`, `global`, `module`, `process`, `require` and `setImmediate`. A `@deprecated` mark of the TypeScript library or a type package on a global that browsers have too follows the same condition. A rule of the repository or of a shared folder about a global blocks whatever the file loads. [About how Atlas decides what to block](../explanation/how-atlas-decides-what-to-block.md#why-does-a-browser-global-only-advise-in-some-files) gives the reason.
+
+A new use of a member of `import.meta` blocks when Node's data calls the member experimental or some version of the range lacks it. `import.meta.resolve`, which browsers have, follows the same condition as a browser global. A finding about `import.meta.main`, `import.meta.dirname` or `import.meta.filename`, which no browser has, blocks in every file, so code that is meant only for Deno or Bun needs an [exception](rule-files.md#exceptions). Node's data calls `main` and `resolve` experimental, and the first releases of line 20 lack `dirname` and `filename`.
 
 - Atlas goes by the name in the import, not by what a bundler or `node_modules` puts in its place. A front-end file that imports a polyfill under the name of a Node module, such as `events`, `buffer`, `path` or `url`, counts as Node code, and a new use of a browser global in it blocks. A file that imports a package under a name of its own does not count.
 - Where the newest Node line that the range reaches marks a global as experimental and a later line calls it stable, a new use of it in Node code blocks. An exception that a person approves opens a global by name. `webcrypto` and `randomUUID` of `node:crypto` are not marked.
@@ -35,12 +37,14 @@ A file loads a Node module when its text after the change has an `import`, an `e
 
 | Rule | Blocks | Advice only | Where it runs |
 | --- | --- | --- | --- |
-| `atlas/api-availability` | A use of a Node API that some version in the confirmed `engines` range lacks | A use under a test that may be about the API and has none of the forms under [Guards](#guards) | Every moment below |
+| `atlas/api-availability` | A use of a Node API that some version in the confirmed `engines` range lacks, also of an API that Node removed before the lowest version of the range or in it. For a removed API the approved way names what Node names instead, when that is a usable replacement in the sense of `atlas/deprecated-api`. | A use under a test that may be about the API and has none of the forms under [Guards](#guards) | Every moment below |
 | `atlas/experimental-api` | A use of an API that Node gives stability level 1, any sub-level. No guard excuses it. | none | Every moment below |
 | `atlas/deprecated-api` | A use of an API that Node marks as deprecated (stability 0), or that the installed TypeScript library or type packages mark `@deprecated` where Node's data has no entry for it, when a usable replacement is named. For a mark in Node's data, a usable replacement is a Node API or a JavaScript built-in, such as `Array.isArray`, that every version in the `engines` range has and that Node does not mark as experimental, deprecated or Legacy. | The same when no usable replacement is named; a Legacy API (stability 3) | Every moment below |
 | `atlas/required-reason-api` | Nothing | Nothing | The rule is listed for Apple platforms. No Apple facts are built, so it decides nothing. |
 | `atlas/protected-files` | An agent's change to the environment profile, to a file under `okf/atlas/rules/`, `exceptions/`, `lowered/` or `checklists/`, to the shared rule folder, or to a Markdown file whose `type` is that of one of these. A valid draft under `okf/atlas/drafts/` passes. No exception or lowering opens this rule. | none | The agent's edit hooks, after a shell command, and at Stop |
 | `atlas/unreviewed-approval` | A changed rule, exception, lowering, checklist or profile with no current approval by a person, and the removal of an approved rule, checklist or profile that was not retired first. No exception opens this rule. | none | `gsd-atlas check --staged` and `--base`: at commit, in CI, and `ask check` with a base |
+
+`atlas/deprecated-api` tells a constructor from its class: `new Buffer()` and `Buffer()` are uses of the deprecated constructor, `Buffer.from()` is not.
 
 A repository's own rules and the rules of a shared folder run beside the built-in ones.
 
@@ -56,7 +60,10 @@ A use is judged when the text of the file alone proves it.
 | Destructuring of a module or of a load | A computed member, such as `ns[name]` |
 | A member of a name that an import or a load binds, while nothing shadows it | A method on a value of unknown type, such as an instance member |
 | A global that the environment has and the file declares nowhere, also as `globalThis.x` or `global.x` | A module or function handed to other code and used there |
-| A member of `process` | |
+| A member of `process` | An event by its name, such as the one in `process.on('exit', stop)` |
+| A member of `import.meta`, also destructured | An argument or an option of an API |
+| Making an instance of a class of Node's or of a global: `new X()`, and `X()` where the name starts with a capital letter | A name bound to another name, such as `const m = import.meta` |
+| A member below a member, such as `process.mainModule.filename`, judged as the nearest API above it that Node's data or an installed mark knows | |
 
 A part of a module that is a module itself is one API under both names: `fs.promises.x` is `x` of `node:fs/promises`. The same holds for `util.types`, `path.posix` and `assert.strict`, and for `path.win32`, the Windows path functions that Node has on every system (Windows itself is not supported in the alpha). Code that does not parse is reported unchecked, and what can be read of it is advice at most.
 
@@ -85,6 +92,7 @@ A test in the code that protects a use from a Node version without the API excus
 | The test is of the same API through the same binding | A test of a parent member does not prove a member below it. A test of a module itself, or of a bare global by its own name, proves nothing. |
 | A version test narrows the `engines` range that the use is judged over | The version is a literal, and `semver` is bound from the `semver` package. |
 | A guarded region does not reach into a function declared inside it | The use in that function is judged without the guard. |
+| A `?.` after the API, as in `widgets.spin?.fast`, or a default in a pattern that takes its place, as in `const { spin: { fast } = {} } = widgets;`, is none of the forms above | A finding of a missing API is advice. |
 | A test or a `try` of another form may be about the API, such as a `try` with `catch` around the use, a side of `\|\|`, or a test in a loop or a `switch` | The finding is advice. |
 
 ## When a change is checked
@@ -128,7 +136,7 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | Reason | Meaning | What resolves it |
 | --- | --- | --- |
 | `sdk_facts_missing` | The SDK catalog lacks Node's data for a [release line that the `engines` range needs](#where-the-facts-come-from). | A network connection that Node's `fetch` can use, the download turned on, and `gsd-atlas rules refresh` |
-| `typescript_facts_missing` | No TypeScript library could be read for the deprecation marks. | TypeScript installed in the repository |
+| `typescript_facts_missing` | No TypeScript library could be read for the deprecation marks. Only the marks of installed declarations are left out: what Node's own data says is still judged, after a shell command and at Stop too. | TypeScript installed in the repository |
 | `engines_range_missing` | The confirmed profile names no Node range. | `engines.node` in `package.json`, and a person's `gsd-atlas profile confirm` |
 | `catalog_unavailable` | The SDK catalog cannot be opened. | `gsd-atlas rules refresh` replaces a damaged catalog. A catalog that a newer gsd-atlas wrote needs that version. |
 | `language_not_supported` | The built-in modules do not read the file's language, such as `.tsx`. | Nothing in this release. A required linter rule can cover the file. |
@@ -174,11 +182,12 @@ The limit of this condition: it compares the configuration files alone. A local 
 | Linter findings | The repository's own ESLint |
 | A repository's own rules | Its `okf/` folder and, where the person names one, the shared rule folder |
 
-For a range, Atlas downloads the newest release of each released Node line from the lowest one the range reaches to the newest: with `^22.0.0`, 22 and every later line. A document names only what its own line has. Only a later one shows that an API came after the range.
+For a range, Atlas downloads the newest release of each released Node line from the lowest one the range reaches to the newest: with `^22.0.0`, 22 and every later line. A document names only what its own line has. Only a later one shows that an API came after the range. For a range that starts above Node 20, Atlas also reads the newest release of line 20, after the others. It says what to use instead of an API that newer documents no longer describe, and decides nothing else.
 
 | What is decided | Lines that decide it |
 | --- | --- |
-| Which versions of the range lack an API | Every line from the lowest one the range reaches to the newest |
+| Which versions of the range lack an API | Every line from the lowest one the range reaches to the newest, by the APIs its document describes and by its list of deprecations |
+| What to use instead of an API that those lines no longer describe and name nothing for | The newest release of line 20, for a range that starts above it |
 | The level, the note and the replacement of an API | Those of the newest line that the range itself reaches. A later line gives none. A level that only the page of a module gives counts when the lowest and the newest line of the range agree on it. |
 
 | Not in the catalog | Effect |
@@ -186,8 +195,9 @@ For a range, Atlas downloads the newest release of each released Node line from 
 | Only lines newer than the range | `atlas/api-availability` is unchecked. The other rules decide as usual. |
 | Some lines of the range itself | `atlas/api-availability` is unchecked, no Node API is named as a replacement, and the other rules decide by the lines that are there. |
 | Every line of the range itself | No built-in Node rule decides. |
+| Line 20, for a range that starts above it | The same uses block. For an API that newer documents no longer describe, the approved way can be the general one. |
 
-What the range of another project brought into the catalog changes nothing.
+What the range of another project brought into the catalog changes nothing. An API that Node dropped without an entry in its list of deprecations gets no finding.
 
 The Node data is downloaded once a confirmed profile names a Node range, checked again when a resident host starts and then once a day, and kept in one catalog for each user. `gsd-atlas rules refresh` downloads it on demand. The requests carry no name, path, code or setting of the project; which releases are asked for follows from the Node ranges of the profiles. A proxy that Node's `fetch` does not use leaves the data missing. gsd-atlas sends no usage data.
 
