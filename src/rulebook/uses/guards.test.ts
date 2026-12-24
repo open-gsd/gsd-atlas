@@ -277,14 +277,16 @@ test('a helper function cannot be read', async () => {
     ["function supported() { return 'spin' in widgets; }\nif (supported()) widgets.spin();", [U]],
     ["const able = () => typeof widgets.spin === 'function';\nif (able()) widgets.spin();", [P, U]],
     ["import { hasSpin } from './detect.ts';\nif (hasSpin()) widgets.spin();", [null]],
-    ["import { canUse } from './detect.ts';\nif (canUse('spin')) widgets.spin();", [null]],
+    ["import { canUse } from './detect.ts';\nif (canUse('spin')) widgets.spin();", [U]],
+    ["import { canUse } from './detect.ts';\nif (canUse('spinner')) widgets.spin();", [null]],
+    ["import { canUse } from './detect.ts';\nif (canUse(wanted)) widgets.spin();", [null]],
     ['function run() { if (!supports(widgets)) return; widgets.spin(); }', [null]],
     // Nothing in this condition is about the API.
     ["import { ready } from './detect.ts';\nif (ready()) widgets.spin();", [null]],
   ]);
 });
 
-test('a parent of the member, a switch and a loop are unread, and a computed name asks for no member', async () => {
+test('a parent of the member, a switch and a loop are unread, and a computed name asks for no member that no string names', async () => {
   await check([
     ['if (widgets[name]) widgets.spin();', [null]],
     ['if (name in widgets) widgets.spin();', [null]],
@@ -581,11 +583,93 @@ test('a branch that runs where something is there protects nothing after it', as
     ['const isBun = !!process.versions.bun;\nif (!isBun) patch();\nwidgets.spin();', [null]],
     ['const headers = { ua: `x/${process.version}` };\nif (!headers.auth) login();\nwidgets.spin();', [null]],
     ['const info = { node: process.version };\nif (verbose(info)) report();\nwidgets.spin();', [null]],
-    // A call in a branch is no exit, whichever way the comparison points.
-    ["const major = Number(process.versions.node.split('.')[0]);\nif (major < 22) fail();\nwidgets.spin();", [null]],
-    ["const major = Number(process.versions.node.split('.')[0]);\nif (!(major >= 22)) fail();\nwidgets.spin();", [null]],
-    ["const old = Number(process.versions.node.split('.')[0]) < 22;\nif (old) fail();\nwidgets.spin();", [null]],
-    ["const env = { fresh: process.versions.node >= '22' };\nif (!env.fresh) fail();\nwidgets.spin();", [null]],
+  ]);
+});
+
+test('a version branch that ends in a call of a plain name may end the program, which is advice', async () => {
+  const major = "const major = Number(process.versions.node.split('.')[0]);\n";
+  await check([
+    [`${major}if (major < 22) fail();\nwidgets.spin();`, [U]],
+    [`${major}if (major < 22) { log(); fail(); }\nwidgets.spin();`, [U]],
+    [`${major}if (major < 22) { log(); fail(); // old\n }\nfunction main() { widgets.spin(); }`, [U]],
+    [`${major}if (major < 22) await fail();\nwidgets.spin();`, [U]],
+    [`${major}if (major < 22) { await fail(); }\nwidgets.spin();`, [U]],
+    [`${major}if (major === 20) fail();\nwidgets.spin();`, [U]],
+    [`${major}if (!(major >= 22)) fail();\nwidgets.spin();`, [U]],
+    [`${major}if (major >= 22) {} else fail();\nwidgets.spin();`, [U]],
+    [`${major}major >= 22 || fail();\nwidgets.spin();`, [U]],
+    [`${major}major < 22 && fail();\nwidgets.spin();`, [U]],
+    ["const old = Number(process.versions.node.split('.')[0]) < 22;\nif (old) fail();\nwidgets.spin();", [U]],
+    ["const env = { fresh: process.versions.node >= '22' };\nif (!env.fresh) fail();\nwidgets.spin();", [U]],
+    // A call of a member is no exit, and neither is a branch that does not end in a call.
+    [`${major}if (major < 22) console.warn('x');\nwidgets.spin();`, [null]],
+    [`${major}if (major < 22) { fail(); log.done = true; }\nwidgets.spin();`, [null]],
+    // A branch that runs on the newer versions protects nothing after it.
+    [`${major}if (!(major < 22)) enable();\nwidgets.spin();`, [null]],
+    [`${major}if (major < 22) {} else enable();\nwidgets.spin();`, [null]],
+    [`${major}major >= 22 && enable();\nwidgets.spin();`, [null]],
+    // Without a version in the test, a call says nothing.
+    ['if (ready) fail();\nwidgets.spin();', [null]],
+    // Only what follows in the same block or below it is reached.
+    [`${major}function f() { if (major < 22) fail(); }\nwidgets.spin();`, [null]],
+  ]);
+  await check([["import semver from 'semver';\nif (semver.gte(process.versions.node, '22.0.0')) enable();\nwidgets.spin();", [null]]]);
+});
+
+test('a test by a computed name asks for the members that a string of the file names', async () => {
+  const name = "const name = 'spin';\n";
+  await check([
+    [`${name}if (name in widgets) run();\nwidgets.spin();`, [U]],
+    [`${name}if (widgets[name]) widgets.spin();`, [U]],
+    [`${name}if (!widgets[name]) warn();\nwidgets.spin();`, [U]],
+    [`${name}export const has = !!widgets[name];\nwidgets.spin();`, [U]],
+    [`${name}export const has = typeof widgets[name] === 'function';\nwidgets.spin();`, [U]],
+    [`${name}export const has = widgets[name] !== undefined;\nwidgets.spin();`, [U]],
+    [`${name}export const has = Object.hasOwn(widgets, name);\nwidgets.spin();`, [U]],
+    [`${name}widgets[name]?.();\nwidgets.spin();`, [U]],
+    [`${name}const found = widgets[name];\nif (found) found();\nwidgets.spin();`, [U]],
+    ["export const all = ['spin'].every((n) => n in widgets);\nwidgets.spin();", [U]],
+    // No string of the file is the name.
+    ["const name = 'spinner';\nif (name in widgets) run();\nwidgets.spin();", [null]],
+    ["export const all = [first].every((n) => n in widgets);\nwidgets.spin();", [null]],
+    // A string alone, or a computed name that is only used, asks for nothing.
+    [`${name}widgets.spin();`, [null]],
+    [`${name}widgets[name]();\nwidgets.spin();`, [null]],
+    [`${name}run(widgets[name]);\nwidgets.spin();`, [null]],
+    // Another holder is another API.
+    [`${name}if (cache[name]) run();\nif (name in widgets.Gear) run();\nwidgets.spin();`, [null]],
+  ]);
+  await check(
+    [
+      // What holds a member counts for the member.
+      ["const name = 'Gear';\nif (widgets[name]) run();\nwidgets.Gear.make();", [U]],
+      ["const name = 'make';\nif (widgets.Gear[name]) run();\nwidgets.Gear.make();", [U]],
+      ["const name = 'make';\nif (widgets[name]) run();\nwidgets.Gear.make();", [null]],
+    ],
+    EXTENSIONS,
+    NS,
+    'node:widgets#Gear.make',
+  );
+});
+
+test('a call in a condition that is given the exact name is a question about it', async () => {
+  await check([
+    ["if (canUse('spin')) widgets.spin();", [U]],
+    ["if (!canUse('spin')) warn();\nwidgets.spin();", [U]],
+    ["if (ready && features.supports(1, 'spin')) widgets.spin();", [U]],
+    ["export const x = canUse('spin') ? widgets.spin() : 0;", [U]],
+    ["canUse('spin') && run();\nwidgets.spin();", [U]],
+    ["assert(canUse('spin'));\nwidgets.spin();", [U]],
+    // Not in a condition, or not the name.
+    ["canUse('spin');\nwidgets.spin();", [null]],
+    ["if (canUse('spin.fast', 'turn')) widgets.spin();", [null]],
+    // What a set, a map or a list of the file holds is no question about an API.
+    ["const seen = new Set();\nif (seen.has('spin')) run();\nwidgets.spin();", [null]],
+    ["const seen = new Map();\nif (seen.has('spin')) run();\nwidgets.spin();", [null]],
+    ["const seen = ['a'];\nif (seen.includes('spin')) run();\nwidgets.spin();", [null]],
+    ["let seen = null;\nseen = new WeakSet();\nif (seen.has('spin')) run();\nwidgets.spin();", [null]],
+    // Nor is a member of another thing that has a literal name.
+    ["if (Object.hasOwn(cache, 'spin')) run();\nwidgets.spin();", [null]],
   ]);
 });
 

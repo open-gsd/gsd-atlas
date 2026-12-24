@@ -1619,3 +1619,60 @@ test('one test in a file makes the other uses advice', async () => {
   }
   assert.deepEqual(version, wanted);
 });
+
+test('a computed test, or a call in a condition that is given the name, makes the other uses advice', async () => {
+  const late = api({ added: NEW });
+  const TURN = 'node:widgets#turn';
+  const apis = { [SPIN]: late, [TURN]: late };
+  const forms: readonly (readonly [string, string])[] = [
+    [NS, 'src/x.ts'],
+    ["const widgets = require('node:widgets');\n", 'src/x.js'],
+  ];
+  const got: Record<string, string> = {};
+  const want: Record<string, string> = {};
+  const expect = async (code: string, expected: string): Promise<void> => {
+    for (const [preamble, file] of forms) {
+      const { breaks, advice } = await judged(apis, [added(`${preamble}${code}\nwidgets.spin();\nwidgets.turn();\n`, file)]);
+      const keys = (found: readonly Finding[]) => found.map(({ key }) => key).sort().join(' ');
+      got[`${file}: ${code}`] = `break ${keys(breaks)}; advice ${keys(advice)}`;
+      want[`${file}: ${code}`] = expected;
+    }
+  };
+
+  const name = "const name = 'spin';\n";
+  for (const code of [
+    `${name}if (name in widgets) run();`,
+    `${name}if (widgets[name]) run();`,
+    "export const all = ['spin'].every((n) => n in widgets);",
+    `${name}export const has = typeof widgets[name] === 'function';`,
+    "if (canUse('spin')) run();",
+  ]) {
+    await expect(code, `break ${TURN}; advice ${SPIN}`);
+  }
+  for (const code of [
+    // No string of the file is the name.
+    "const name = pick();\nif (name in widgets) run();",
+    "const name = pick();\nif (widgets[name]) run();",
+    "export const all = [first].every((n) => n in widgets);",
+    "const name = pick();\nexport const has = typeof widgets[name] === 'function';",
+    "if (canUse(name)) run();",
+    // A string without a test, a collection of the file, and a test of the module.
+    name,
+    "const seen = new Set();\nif (seen.has('spin')) run();",
+    "const seen = new Map();\nif (seen.has('spin')) run();",
+    "const seen = [];\nif (seen.includes('spin')) run();",
+    `${name}if (widgets) run();`,
+    `${name}if (supports(widgets)) run();`,
+    `${name}export const size = Object.keys(widgets).length;`,
+  ]) {
+    await expect(code, `break ${SPIN} ${TURN}; advice `);
+  }
+
+  // A version branch that ends in a call of a plain name may end the program: advice for what follows it.
+  const major = "const major = Number(process.versions.node.split('.')[0]);\n";
+  for (const code of [`${major}if (major < 22) fail();`, `${major}if (major < 22) { log(); fail(); }`]) {
+    await expect(code, `break ; advice ${SPIN} ${TURN}`);
+  }
+  await expect(`${major}if (major < 22) console.warn('x');`, `break ${SPIN} ${TURN}; advice `);
+  assert.deepEqual(got, want);
+});
