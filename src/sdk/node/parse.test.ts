@@ -7,6 +7,7 @@ import { test } from 'node:test';
 
 import type { SdkSymbolRow } from '../../fact-store/index.ts';
 import { added, klass, method, nodeDocument, page, property, section } from './__fixtures__/widgets.ts';
+import type { Entry } from './__fixtures__/widgets.ts';
 import { parseNodeApi } from './parse.ts';
 import { REPLACEMENT_ALIASES, replacementIn } from './replacement.ts';
 
@@ -321,4 +322,41 @@ test('an API that only the deprecations page marks is listed with its code, and 
   const spin = symbols.find((row) => row.key === 'node:widgets#spin');
   assert.deepEqual([spin?.stability, spin?.stabilityFrom, spin?.deprecated, spin?.replacement], ['2', 'page', [], null]);
   assert.deepEqual(parse(nodeDocument()).listed_deprecations, []);
+});
+
+/** A newer line heads a property with its type, or with a word for its argument, and names it in `name`. */
+const typed = (textRaw: string, name: string, extra: Entry = {}): Entry => ({ type: 'number', name, textRaw, ...extra });
+
+test('a property headed with its type takes its name from `name`', () => {
+  const widgets = page('widgets', {
+    properties: [
+      typed('Type: {number}', 'rpm', { stability: 0, ...added('v20.1.0') }),
+      typed('{string[]} The invented cogs.', 'cogs'),
+      typed('Returns: {boolean}', 'isSpun'),
+      typed('`payload` {Object}', 'cogAdded'),
+      typed('Type: {string}', "[Symbol.for('widgets.gear')]"),
+      typed('Some prose {number}', 'prose'),
+    ],
+    classes: [klass('Class: `widgets.Gear`', { properties: [typed('Type: {number}', 'teeth')] })],
+  });
+  const rows = rowsOf(nodeDocument({ modules: [widgets], globals: [], methods: [] }));
+  assert.deepEqual([...rows.keys()].sort(), [
+    'node:widgets',
+    'node:widgets#Gear',
+    'node:widgets#Gear#teeth',
+    'node:widgets#cogAdded',
+    'node:widgets#cogs',
+    'node:widgets#isSpun',
+    'node:widgets#rpm',
+  ]);
+  assert.equal(rowAt(rows, 'node:widgets#rpm').stability, '0');
+  assert.deepEqual(rowAt(rows, 'node:widgets#rpm').added, ['20.1.0']);
+});
+
+test('a static method written with its module keeps the class once', () => {
+  const widgets = page('widgets', {
+    classes: [klass('Class: `widgets.Gear`', { classMethods: [method('Static method: `widgets.Gear.forge(teeth)`')] })],
+  });
+  const rows = rowsOf(nodeDocument({ modules: [widgets], globals: [], methods: [] }));
+  assert.deepEqual([...rows.keys()].sort(), ['node:widgets', 'node:widgets#Gear', 'node:widgets#Gear.forge']);
 });

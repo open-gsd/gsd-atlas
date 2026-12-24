@@ -44,6 +44,10 @@ const MEMBER_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const EVENT_NAME = /^[A-Za-z0-9_$.:-]+$/;
 /** A heading that names an API starts with it, after at most one of these labels. */
 const HEADING = /^(?:Class: |Static method: |Event: )?`([^`]+)`/;
+/** Node 25 and later head a property with its type, or with what it returns, and give its name in `name`. */
+const TYPE_HEADING = /^(?:(?:Type|Returns):\s*)?\{/;
+/** A code span that a type follows at once, with no `Type:` between: in a newer line it names an argument. */
+const ARGUMENT_HEADING = /^`[^`]*`\s*\{/;
 const SUB_LEVEL = /^\.(\d+)\b/;
 const SOURCE = /^doc\/api\/([A-Za-z0-9_.-]+)\.md$/;
 const MAX_NAME_LENGTH = 200;
@@ -124,6 +128,20 @@ function dottedName(entry: Entry): readonly string[] | undefined {
   if (name === '' || name.length > MAX_NAME_LENGTH) return undefined;
   const parts = name.split('.');
   return parts.every((part) => MEMBER_NAME.test(part)) ? parts : undefined;
+}
+
+/**
+ * The name of a method or a property. A newer line heads a property with its type, or with the word for its argument, and
+ * says its name in `name`. A name that is no identifier, such as a symbol's, gives none.
+ */
+function memberParts(entry: Entry, list: MemberList): readonly string[] | undefined {
+  const dotted = dottedName(entry);
+  if (list !== 'properties') return dotted;
+  const heading = textOf(entry, 'textRaw') ?? '';
+  const name = textOf(entry, 'name') ?? '';
+  const named = name.length <= MAX_NAME_LENGTH && MEMBER_NAME.test(name);
+  if (dotted === undefined) return named && TYPE_HEADING.test(heading) ? [name] : undefined;
+  return named && ARGUMENT_HEADING.test(heading) && dotted.at(-1) !== name ? [name] : dotted;
 }
 
 function eventName(entry: Entry): string | undefined {
@@ -251,7 +269,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
         return;
       }
     }
-    const parts = entry === undefined || list === 'events' ? undefined : dottedName(entry);
+    const parts = entry === undefined || list === 'events' ? undefined : memberParts(entry, list);
     if (entry === undefined || parts === undefined) {
       skipped += 1;
       return;
@@ -263,8 +281,10 @@ function walk(document: Entry, sourceUrl: string): Walked {
       if (key.indexOf('#') !== key.lastIndexOf('#')) kind = `instance-${kind}`;
     } else {
       // A member written on the class's own name, or listed as static, is reached through the imported class.
-      const onClass = parts.length > 1 && parts[0] === inClass.name;
-      const rest = parts.length > 1 ? parts.slice(1).join('.') : (parts[0] as string);
+      // The class's name may follow its module's.
+      const written = parts.length > 2 && parts[1] === inClass.name ? parts.slice(1) : parts;
+      const onClass = written.length > 1 && written[0] === inClass.name;
+      const rest = written.length > 1 ? written.slice(1).join('.') : (written[0] as string);
       if (list === 'classMethods' || onClass) key = `${inClass.key}.${rest}`;
       else {
         key = `${inClass.key}#${rest}`;
