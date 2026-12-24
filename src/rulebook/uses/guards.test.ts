@@ -603,3 +603,17 @@ test('a chosen test runner is a runner that is called, chosen by a test about th
     ["const run = widgets.spin ? it : it.skip;\nrun.each(rows)('x', () => widgets.spin());", [P, U]],
   ]);
 });
+
+test('a long test that reaches many places is held once', async () => {
+  // Each name has many words, so the test is about thousands of things, and each call is one more place that it touches.
+  const word = (i: number): string => Array.from({ length: 8 }, (_, part) => `W${String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26), 97 + part)}`).join('');
+  const long = Array.from({ length: 190 }, (_, i) => word(i)).join(' || ');
+  const calls = (name: string): string => `${name}();\n`.repeat(16_000);
+  const chosen = `const t = (${long}) ? a : b;\n${calls('t')}widgets.spin();`;
+  const checked = `function c() {\n${`if (${long}) throw 1;\n`.repeat(8)}}\n${calls('c')}widgets.spin();`;
+  // Processor time, so that other work on the machine does not count.
+  const started = process.cpuUsage();
+  for (const code of [chosen, checked]) assert.deepEqual(await guards(`${NS}${code}`), [null]);
+  const { user, system } = process.cpuUsage(started);
+  assert.ok((user + system) / 1000 < 8_000, `${String((user + system) / 1000)} ms`);
+});
