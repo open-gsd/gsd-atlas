@@ -8,7 +8,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 
 import { createGrammarEngine } from '../grammar-engine/index.ts';
-import { readRuleConcept } from './bundle/concepts.ts';
+import { readExceptionConcept, readRuleConcept } from './bundle/concepts.ts';
 import { FAMILIES } from './families/index.ts';
 import type { ApiFacts, FactsPort } from './families/index.ts';
 import { BUILTIN_FAMILIES, WORDING } from './families/wording.ts';
@@ -242,6 +242,99 @@ test('a member of a module that the range lacks is not sent to a static import',
   assert.deepEqual(await ways(apis, tested("const gears = await import('node:gears');\n  gears.turn();")), []);
   const [printed] = await ways(apis, "import { newer } from 'node:widgets';\nnewer();\n");
   assert.deepEqual(await ways(apis, `${printed?.example}\n`), []);
+});
+
+test('a missing member names the level of the module that its way loads', async () => {
+  // Only a line above the range's lowest documents these members, and no line of the range gives them a level.
+  const late = api({ added: ['24.5.0'], stability: null, stability_from: null });
+  const gears = api({ stability: '1', version: '24.50.0', source: 'https://docs.example.invalid/api/gears.json' });
+  const apis = {
+    'node:gears': gears,
+    'node:gears#late': late,
+    'node:gears#later': late,
+    'node:gears#marked': api({ added: ['24.5.0'], stability: '1.1' }),
+    'node:gears#spun': api({ added: NEW, removed: ['24.0.0'], stability: null, stability_from: null, replacement: 'node:widgets#turn' }),
+    'node:gears#lost': api({ added: ['0.0.0'], removed: ['22.0.0'], stability: null, stability_from: null, gone: true }),
+    'node:widgets': api(),
+    'node:widgets#turn': api(),
+    'node:widgets#late': late,
+    'global#FrobSignal.late': late,
+  };
+  const said = async (code: string, asked: Asked = {}, known: Readonly<Record<string, ApiFacts>> = apis) =>
+    told(known, code, { facts: factsOf(known, { globals: ['FrobSignal'] }), ...asked });
+  const unsaid = (key: string): string => `api-availability ${key} ${WORDING.availability}`;
+  const tested = `api-availability node:gears#late ${WORDING.importThenTest}`;
+  const module = `experimental-api node:gears ${ANY_WAY}`;
+
+  // Every way that keeps the member loads the module, so both are told at once.
+  for (const [code, way] of [
+    ["import { late } from 'node:gears';\nlate();", tested],
+    ["export { late } from 'node:gears';", tested],
+    ["const { late } = require('node:gears');\nlate();", unsaid('node:gears#late')],
+    ["const { late } = await import('node:gears');\nlate();", unsaid('node:gears#late')],
+    ["require('node:gears').late();", unsaid('node:gears#late')],
+    ["(await import('node:gears')).late();", unsaid('node:gears#late')],
+  ] as const) {
+    assert.deepEqual(await said(`${code}\n`), { breaks: [way, module], advice: [] }, code);
+  }
+  const { breaks } = await judged(apis, [added("import { late } from 'node:gears';\nlate();\n")]);
+  assert.deepEqual(breaks[1]?.facts, [
+    {
+      statement: 'node:gears has stability 1 (experimental) in Node 24.50.0.',
+      citation: { source: gears.source, url: gears.source, read_at_version: '24.50.0', read_at: '2026-12-23' },
+    },
+  ]);
+
+  // The printed way, written back, is refused by what the first refusal named and by nothing else.
+  const printed = `${breaks[0]?.approved_way.example ?? ''}\n`;
+  assert.deepEqual(await said(printed), { breaks: [module], advice: [] });
+  const read = readExceptionConcept(
+    'gears',
+    '---\ntype: Rule Exception\nx-atlas-exception:\n  rule: atlas/experimental-api\n  api: "node:gears"\nverified: {by: "human:owner-id", at: "2026-12-21T09:00:00Z"}\n---\nUntil the rewrite.\n',
+  );
+  assert.ok(read.ok, JSON.stringify(read));
+  const rules = { ...emptyRuleSet(), exceptions: [{ id: 'gears', scope: 'repository' as const, concept: read.value }] };
+  const input = { lane: 'fast', enforcing: true, changes: [added(printed)], platform: 'node', engines: RANGE, rules, today: '2026-12-24' } as const;
+  const excused = await judge(input, { facts: factsOf(apis), analyser });
+  assert.deepEqual([excused.breaks, excused.advice, excused.allowed.length], [[], [], 1]);
+
+  // One finding for the module, whichever member comes first, and beside the module's own import.
+  for (const code of [
+    "import { late, later } from 'node:gears';\nlate();\nlater();",
+    "import { later, late } from 'node:gears';\nlater();\nlate();",
+    "import * as gears from 'node:gears';\ngears.late();",
+    "const gears = require('node:gears');\ngears.late();",
+  ]) {
+    const { breaks } = await said(`${code}\n`);
+    assert.deepEqual(breaks.filter((each) => each.startsWith('experimental')), [module], code);
+  }
+
+  // A level of the member's own is told as before, and a way that loads nothing of the module gains nothing.
+  assert.deepEqual(await said("require('node:gears').marked();\n"), {
+    breaks: [unsaid('node:gears#marked'), `experimental-api node:gears#marked ${ANY_WAY}`],
+    advice: [],
+  });
+  assert.deepEqual(await said("require('node:gears').spun();\n"), { breaks: ['api-availability node:gears#spun Use node:widgets#turn instead.'], advice: [] });
+  assert.deepEqual(await said("require('node:gears').lost();\n"), { breaks: [`api-availability node:gears#lost ${WORDING.gone}`], advice: [] });
+  // Neither does a member of a module that is stable or that no fact knows, nor one of a global.
+  assert.deepEqual(await said("require('node:widgets').late();\n"), { breaks: [unsaid('node:widgets#late')], advice: [] });
+  const { 'node:gears': _unknown, ...unnamed } = apis;
+  assert.deepEqual(await said("require('node:gears').late();\n", {}, unnamed), { breaks: [unsaid('node:gears#late')], advice: [] });
+  assert.deepEqual(await said(`${LOADS}FrobSignal.late();\n`), { breaks: [unsaid('global#FrobSignal.late')], advice: [] });
+
+  // Where availability is only advice, so is what stands beside it.
+  for (const code of [
+    "const { late = other } = require('node:gears');",
+    "require('node:gears').late?.fast;",
+    "require('node:gears').late = other;",
+  ]) {
+    assert.deepEqual(await said(`${code}\n`), { breaks: [], advice: [unsaid('node:gears#late'), module] }, code);
+  }
+  // Where availability finds nothing or can not be judged, nothing is added.
+  const guarded = "import semver from 'semver';\nif (semver.gte(process.versions.node, '24.5.0')) require('node:gears').late();\n";
+  assert.deepEqual(await said(guarded), NOTHING);
+  assert.deepEqual(await said("require('node:gears').late();\n", { facts: factsOf(apis, { ready: [22, 23] }) }), NOTHING);
+  assert.deepEqual(await said("require('node:gears').late();\n", { engines: null }), NOTHING);
 });
 
 test('a deprecated API with a replacement that passes is a break', async () => {

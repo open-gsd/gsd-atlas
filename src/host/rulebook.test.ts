@@ -466,6 +466,47 @@ test('an experimental module that the lowest line lacks is said to be both missi
   assert.deepEqual(await rulesOn(tested), ['atlas/experimental-api']);
 });
 
+test('a member that only a later line has names the level of the module that its way loads', async (t) => {
+  const released = [22, 24];
+  const catalog = await rangeCatalog(t, [], released);
+  const call = (name: string, added: string) => ({ type: 'method', name, textRaw: `\`kiln.${name}()\``, meta: { added: [added] } });
+  for (const line of released) {
+    const version = `${String(line)}.99.0`;
+    const methods = [call('bake', 'v22.0.0'), ...(line === 24 ? [call('glaze', 'v24.5.0')] : [])];
+    const kiln = { type: 'module', name: 'kiln', textRaw: 'kiln', source: 'doc/api/kiln.md', stability: 1, meta: { added: ['v22.0.0'] }, methods };
+    const sourceUrl = `https://docs.example.invalid/${version}/all.json`;
+    const parsed = parseNodeApi({ modules: [kiln] }, { version, sourceUrl, readAt: '2026-12-23T00:00:00.000Z' });
+    assert.ok(!('error' in parsed), JSON.stringify(parsed));
+    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  }
+  const facts = factsFrom(catalog, '^22.0.0');
+  assert.equal(facts.api('node:kiln#glaze')?.stability ?? null, null);
+  assert.equal(facts.api('node:kiln')?.stability, '1');
+  const analyser = createUseAnalyser({ engine, moduleDirs: [path.join(BUILTIN, 'typescript'), path.join(BUILTIN, 'javascript')] });
+  t.after(() => analyser.dispose());
+  const refused = async (after: string) => {
+    const input = { lane: 'fast', enforcing: true, changes: [{ path: 'src/a.ts', before: null, after }], platform: 'node', engines: '^22.0.0' } as const;
+    const { breaks } = await judge(input, { facts, analyser });
+    return breaks;
+  };
+  const named = async (after: string) => (await refused(after)).map(({ rule, key }) => `${rule.id} ${key}`);
+
+  const first = await refused("import { glaze } from 'node:kiln';\nglaze();\n");
+  assert.deepEqual(
+    first.map(({ rule, key }) => `${rule.id} ${key}`),
+    ['atlas/api-availability node:kiln#glaze', 'atlas/experimental-api node:kiln'],
+  );
+  assert.match(first[1]?.facts[0]?.statement ?? '', /^node:kiln has stability 1 \(experimental\) in Node 22\.99\.0\.$/);
+  assert.equal(first[1]?.facts[0]?.citation.source, 'https://docs.example.invalid/22.99.0/all.json');
+  // The printed way, written back, is refused by the module's level alone.
+  assert.deepEqual(await named(`${first[0]?.approved_way.example ?? ''}\n`), ['atlas/experimental-api node:kiln']);
+  // What `ask how` judges for the member tells both.
+  assert.deepEqual(await named('import * as api from "node:kiln";\napi.glaze();\n'), [
+    'atlas/api-availability node:kiln#glaze',
+    'atlas/experimental-api node:kiln',
+  ]);
+});
+
 test('what else the catalog holds changes nothing of what is said on a range', async (t) => {
   const all = await rangeCatalog(t, RANGE_LINES, RELEASED);
   const without = await rangeCatalog(t, RANGE_LINES.slice(1), RELEASED);
