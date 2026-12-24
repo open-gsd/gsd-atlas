@@ -79,6 +79,8 @@ export interface ApiUse {
   readonly loaded?: string;
   /** What the member was taken of, the nearest first, when that is more than the module or the global itself. */
   readonly within?: readonly Holding[];
+  /** A use of a global that the file also gives a value by its name, which may be another thing than the environment's. */
+  readonly assigned?: true;
 }
 
 /** What a member of a use was taken of: a shorter chain of its members. */
@@ -606,7 +608,7 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
       globalObject: true,
       keys([first, ...rest]) {
         if (first === 'process') return ofProcess(rest);
-        if (first === undefined || bindings.owns(first) || isGlobal?.(first) !== true) return [];
+        if (first === undefined || isGlobal?.(first) !== true) return [];
         return [{ key: `global#${first}`, form: 'global' }, ...membersOfGlobal(first, rest, spend)];
       },
     };
@@ -820,7 +822,7 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput): ApiUse[] {
   const matches = matchesOf(captures);
   const bindings = bindingsOf(captures, environment.spend);
   const syntax = syntaxOf(matches);
-  // `globalThis.name = …` gives the global a value too. Only then is the name the file's own: before anything reads it.
+  // `globalThis.name = …` gives the global a value too.
   for (const node of [...syntax.written, ...syntax.tested]) {
     const member = syntax.members.get(node);
     const object = member === undefined ? undefined : syntax.names.get(syntax.unwrap(member.object));
@@ -835,7 +837,13 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput): ApiUse[] {
   found.push(...constructUses(syntax, bindings, environment));
   // Read last, when every load has given its names their meaning. A static import needs no test read for it.
   const conditions = found.every((use) => use.static_import === true) ? undefined : conditionsOf(matches, expressionsOf(syntax, bindings, environment));
-  return found.map((use): ApiUse => guarded(use, syntax, conditions)).sort(byPlace);
+  return found
+    .map((each): ApiUse => {
+      const use = guarded(each, syntax, conditions);
+      const global = /^global#([^.#]*)/.exec(use.key)?.[1];
+      return global !== undefined && bindings.owns(global) ? { ...use, assigned: true } : use;
+    })
+    .sort(byPlace);
 }
 
 export function createUseAnalyser(options: { readonly engine: GrammarEngine; readonly moduleDirs: readonly string[] }): UseAnalyser {

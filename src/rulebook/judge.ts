@@ -23,6 +23,7 @@ import { allowCommand, authoredFindings, concerns, IMPORTS, landed, shownId, tak
 import type { ActiveRule, AuthoredDecision } from './authored.ts';
 import { FAMILIES } from './families/index.ts';
 import type { Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
+import { isReplaced } from './families/node.ts';
 import { markedUnder } from './families/typescript.ts';
 import { BUILTIN_FAMILIES, fill, WORDING } from './families/wording.ts';
 import { lintChanges, linterFindings, requiresLinter } from './linter/findings.ts';
@@ -200,6 +201,8 @@ function inFile(family: Family, uses: readonly ApiUse[], path: string, facts: Fa
   for (const use of uses) {
     // A load that is not awaited is for the hand-written bans alone: it takes no API of the module that a family judges.
     if (use.form === 'deferred_import') continue;
+    // A global of Node's that the file replaces is judged by the hand-written rules alone.
+    if (isReplaced(use)) continue;
     const { judged, read } = judgedAs(use, facts);
     const found = family.decide(judged, facts, context);
     if (found === 'pass') continue;

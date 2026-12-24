@@ -52,6 +52,18 @@ const OWN_GLOBALS: ReadonlySet<string> = new Set([
   'setImmediate',
 ]);
 
+/**
+ * The globals of Node's own that a file may replace by giving the name a value, as with a `Buffer` of a package. The
+ * loader, `process` and the module's own objects are not among them.
+ */
+const REPLACEABLE: ReadonlySet<string> = new Set([...OWN_GLOBALS].filter((name) => !['exports', 'module', 'process', 'require'].includes(name)));
+
+/** Whether a use is of the file's own thing under such a name, of which the built-in rules say nothing. */
+export const isReplaced = ({ key, assigned }: ApiUse): boolean => {
+  const name = /^global#([^.#]*)/.exec(key)?.[1];
+  return assigned === true && name !== undefined && REPLACEABLE.has(name);
+};
+
 /** The members of `import.meta` that no browser has, so they are judged in every file (D-56). */
 const OWN_META: ReadonlySet<string> = new Set(['main', 'dirname', 'filename']);
 

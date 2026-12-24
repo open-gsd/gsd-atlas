@@ -75,7 +75,7 @@ export interface Target {
 export interface Bindings {
   /** What `name` means at `at`: its target, null for any other name the file declares, undefined where it declares none. */
   resolve(name: string, at: Span): Target | null | undefined;
-  /** Say that the file gives the global `name` a value, so that the name is the file's own wherever it declares none. */
+  /** Say that the file gives the global `name` a value. */
   own(name: string): void;
   /** Whether the file gives the global `name` a value. */
   owns(name: string): boolean;
@@ -199,26 +199,23 @@ export function bindingsOf(captures: readonly Capture[], spend: Spend): Bindings
     return found;
   }
 
-  /** The globals the file gives a value by their names. The loader stays the loader, and `process` the process. */
+  /** The globals the file gives a value by their names. */
   const owned = new Set<string>();
-  const own = (name: string): void => {
-    if (name !== 'require' && name !== 'process') owned.add(name);
-  };
 
   // Every declaration stands now, so an assignment changes the one it names.
   for (const leaf of assigned) {
     const binding = lookup(leaf.text, at(leaf.span));
     if (binding !== undefined) binding.changed = true;
-    else own(leaf.text);
+    else owned.add(leaf.text);
   }
 
   return {
     resolve(name, stands) {
       const binding = lookup(name, at(stands));
-      if (binding === undefined) return owned.has(name) ? null : undefined;
+      if (binding === undefined) return undefined;
       return binding.changed ? null : binding.target;
     },
-    own,
+    own: (name) => void owned.add(name),
     owns: (name) => owned.has(name),
     bind(name, target) {
       const binding = declared.get(nodeOf(name));

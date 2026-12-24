@@ -59,13 +59,13 @@ A use is judged when the text of the file alone proves it.
 | `await import()` of a literal name | `import()` without `await` |
 | Destructuring of a module or of a load, also by assignment, as in `({ spin } = ns)` | A computed member, such as `ns[name]` |
 | A member of a name that an import or a load binds, while nothing shadows it, written as `ns.spin`, `ns['spin']` or a template literal that puts nothing in | A method on a value of unknown type, such as an instance member |
-| A global that the environment has and the file neither declares nor gives a value, also as `globalThis.x` or `global.x` | A module or function handed to other code and used there |
+| A global that the environment has and the file declares nowhere, also as `globalThis.x` or `global.x` | A module or function handed to other code and used there |
 | A member of `process` | An event by its name, such as the one in `process.on('exit', stop)` |
 | A member of `import.meta`, also destructured | An argument or an option of an API |
 | Making an instance of a class of Node's or of a global: `new X()`, and `X()` where the name starts with a capital letter | A name bound to another name, such as `const m = import.meta` |
 | A member below a member, such as `process.mainModule.filename`, judged as the nearest API above it, among its first eight members, that Node's data or an installed mark knows | |
 
-A member that is only given a value, as in `process.exitCode = 1`, is a use of it too. Only its missing API finding is advice. A file that gives a global a value by its name, as in `Buffer = require('safer-buffer').Buffer` or `globalThis.fetch = mine`, uses its own from then on, so no use of that global is judged anywhere in the file.
+A member that is only given a value, as in `process.exitCode = 1`, is a use of it too. Only its missing API finding is advice. A file that gives `Buffer`, `setImmediate`, `clearImmediate`, `__dirname`, `__filename` or `global` a value by its name, as in `Buffer = require('safer-buffer').Buffer`, may use its own, so the built-in rules judge no use of that name anywhere in the file. A hand-written rule still does. A value given to any other global changes nothing.
 
 A part of a module that is a module itself is one API under both names: `fs.promises.x` is `x` of `node:fs/promises`. The same holds for `util.types`, `path.posix` and `assert.strict`, and for `path.win32`, the Windows path functions that Node has on every system (Windows itself is not supported in the alpha). Code that does not parse is reported unchecked, and what can be read of it is advice at most.
 

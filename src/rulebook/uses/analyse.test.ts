@@ -754,30 +754,21 @@ test('a member far below a known one still says what it was taken of', async () 
   assert.equal(use?.within?.length, 8);
 });
 
-test('a global that the file assigns by its name is its own', async () => {
-  const code = [
-    "frobGlobal = require('./own').frobGlobal;\nfrobGlobal();\nfrobGlobal.make();\nnew frobGlobal();",
-    "globalThis.frobGlobal = mine;\nfrobGlobal.make();\nglobalThis.frobGlobal.make();",
-    "frobGlobal.make();\nglobal['frobGlobal'] = mine;",
-    'frobGlobal ??= mine;\nfrobGlobal.make();',
-    'frobGlobal ||= mine;\nfrobGlobal.make();',
-    '({ frobGlobal } = mine);\nfrobGlobal.make();',
-    'function f() { frobGlobal = 1; }\nfrobGlobal.make();',
+test('a use of a global that the file assigns by its name says so', async () => {
+  const marked = async (code: string, file: string): Promise<unknown> => (await usesOf(code, file)).map((use) => [use.key, use.assigned === true]);
+  const make = 'global#frobGlobal.make';
+  const table: readonly (readonly [code: string, expected: unknown])[] = [
+    ['frobGlobal = mine;\nfrobGlobal.make();', [['global#frobGlobal', true], [make, true]]],
+    ['globalThis.frobGlobal = mine;\nglobalThis.frobGlobal.make();', [['global#frobGlobal', true], [make, true]]],
+    ["frobGlobal.make();\nglobal['frobGlobal'] = mine;", [['global#frobGlobal', true], [make, true]]],
+    ['frobGlobal ??= mine;', [['global#frobGlobal', true]]],
+    ['function f() { frobGlobal = 1; }\nfrobGlobal.make();', [['global#frobGlobal', true], [make, true]]],
+    ['({ frobGlobal } = mine);\nfrobGlobal.make();', [['global#frobGlobal', true], [make, true]]],
+    // Not a name of the file's own, nor a member of the global.
+    ['function f() { let frobGlobal; frobGlobal = 1; }\nfrobGlobal();', [['global#frobGlobal', false]]],
+    ['frobGlobal.make = mine;', [['global#frobGlobal', false], [make, false]]],
   ];
-  await check(
-    code.slice(1, -1).map((each) => [each, []] as const),
-    EVERY,
-  );
-  await check([[code.at(-1) as string, []]], EVERY);
-  await check([[code[0] as string, [['./own#frobGlobal', 'require']]]], EVERY);
-  // Only an assignment of the global: not one of the file's own name, and not of a member.
-  await check(
-    [
-      ['function f() { let frobGlobal; frobGlobal = 1; }\nfrobGlobal();', [global('frobGlobal')]],
-      ['frobGlobal.make = mine;\nfrobGlobal();', [global('frobGlobal'), ['global#frobGlobal.make', 'member'], global('frobGlobal')]],
-      // The loader stays the loader.
-      ["global.require = require;\nrequire('widgets').spin();", [member('spin').with(1, 'require') as [string, ApiUse['form']]]],
-    ],
-    EVERY,
-  );
+  for (const extension of EVERY) {
+    for (const [code, expected] of table) assert.deepEqual(await marked(code, `src/x${extension}`), expected, `${extension}: ${code}`);
+  }
 });
