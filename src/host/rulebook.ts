@@ -521,6 +521,20 @@ function unreadOf(repo: Resolved, files: readonly string[], rules: RuleSet, reas
   return [...TOO_LARGE.map(({ rule_id }) => ({ rule_id, reason })), ...ids.map((rule_id) => ({ rule_id, reason }))];
 }
 
+/**
+ * Whether a rule that is listed with `reason` decides `key` all the same. A mark of the installed declarations is asked
+ * only of a key that Node's data does not document, so without the marks every documented key is decided.
+ */
+function decidedWithout(reason: Judged['unchecked'][number]['reason'], key: string, facts: FactsPort | undefined): boolean {
+  if (reason !== 'typescript_facts_missing') return false;
+  try {
+    return (facts?.api(key) ?? null) !== null;
+  } catch {
+    // The catalog can not be read any more: nothing is decided.
+    return false;
+  }
+}
+
 const GIVEN_UP = Symbol('given up');
 
 interface Running {
@@ -725,7 +739,9 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
       Array.from({ length: finding.uses ?? 1 }, () => ({ ...told(finding), ...mark }));
     // What only advises because the file may be meant for a browser is counted too, so that it is not new later (D-54).
     const shared = advice.filter((finding) => finding.shared === true);
-    return { findings: [...breaks.flatMap((each) => eachUse(each)), ...shared.flatMap((each) => eachUse(each, { advice_only: true }))], unchecked };
+    const decides: FileFindings['decides'] = (rule, key, missing) =>
+      missing.every((each) => each.rule_id !== rule || decidedWithout(each.reason, key, facts));
+    return { findings: [...breaks.flatMap((each) => eachUse(each)), ...shared.flatMap((each) => eachUse(each, { advice_only: true }))], unchecked, decides };
   }
 
   async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {

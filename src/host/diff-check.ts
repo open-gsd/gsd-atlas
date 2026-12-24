@@ -94,6 +94,12 @@ export type FoundUse = JudgedBreak & { readonly advice_only?: true };
 export interface FileFindings {
   readonly findings: readonly FoundUse[] | null;
   readonly unchecked: Unchecked;
+  /**
+   * Whether the rules can tell of this rule and key where `missing` is what they could not. A rule may have facts from
+   * several sources, so one that is listed as unchecked may still decide some keys. Without this it decides none. The
+   * answer is about no file, so that of one text serves for another.
+   */
+  readonly decides?: (rule: string, key: string, missing: Unchecked) => boolean;
 }
 
 export interface DiffCheckDeps<R extends DiffRepo> {
@@ -173,6 +179,10 @@ function tally(findings: readonly FoundUse[]): Map<string, { readonly finding: F
 
 const countsOf = (findings: readonly FoundUse[]): Counts =>
   [...tally(findings).values()].map(({ finding, count }) => ({ rule: finding.rule.id, key: finding.key ?? '', count }));
+
+/** Whether the facts for a use of `rule` and `key` were there: as `decides` says, or without it, when the rule is not listed. */
+const known = (decides: FileFindings['decides'], rule: string, key: string, missing: Unchecked): boolean =>
+  decides?.(rule, key, missing) ?? !missing.some((each) => each.rule_id === rule);
 
 export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): DiffCheck<R> {
   const clock = deps.clock ?? systemClock;
@@ -303,9 +313,9 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       }
       let judged = files.get(broken.target);
       if (judged === undefined) files.set(broken.target, (judged = readNow(broken.target)));
-      const { findings, unchecked: skipped } = await judged;
+      const { findings, unchecked: skipped, decides } = await judged;
       unchecked.push(...skipped);
-      if (findings === null || skipped.some((each) => each.rule_id === broken.rule)) {
+      if (findings === null || !known(decides, broken.rule, broken.key, skipped)) {
         unread.push(broken);
         continue;
       }
@@ -357,7 +367,8 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     const dirty = new Set(state.dirty);
     const paths: string[] = [];
     const changes: FileChange[] = [];
-    const counted: { readonly was: Counts; readonly is: ReturnType<typeof tally> }[] = [];
+    const looked: { readonly was: Counts; readonly is: readonly FoundUse[]; readonly missing: Unchecked }[] = [];
+    let decides: FileFindings['decides'];
     for (const file of differing) {
       const entry = entryOf(file);
       const clean = entry?.breaks === null && entry.hash !== null ? texts.get(entry.hash) : undefined;
@@ -368,7 +379,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       changes.push({ path: file, before: clean ?? null, after: after ?? null });
       if (!dirty.has(file)) continue;
       let was: Counts | null;
-      // A rule that could not tell of either text is not counted: what the file had or has for it is not known.
+      // A use that the rules could not tell of in either text is not counted: what the file had or has of it is not known.
       let unknown = (entry?.unchecked ?? []) as Unchecked;
       if (entry === undefined || entry.hash === null) was = [];
       else if (entry.breaks !== null) was = entry.breaks;
@@ -376,14 +387,20 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         const found = await findingsIn(repo, file, clean);
         was = found.findings === null ? null : countsOf(found.findings);
         unknown = [...unknown, ...found.unchecked];
+        decides ??= found.decides;
       }
       const is = await findingsIn(repo, file, after);
       unknown = [...unknown, ...is.unchecked];
+      decides ??= is.decides;
       unchecked.push(...unknown);
       if (was === null || is.findings === null) continue;
-      const skipped = new Set(unknown.map((each) => each.rule_id));
-      counted.push({ was: was.filter(({ rule }) => !skipped.has(rule)), is: tally(is.findings.filter(({ rule }) => !skipped.has(rule.id))) });
+      looked.push({ was, is: is.findings, missing: unknown });
     }
+    // Asked once every text is read: a deleted file brings no `decides` of its own, and what it held may have moved.
+    const counted = looked.map(({ was, is, missing }) => ({
+      was: was.filter(({ rule, key }) => known(decides, rule, key, missing)),
+      is: tally(is.filter(({ rule, key }) => known(decides, rule.id, key ?? '', missing))),
+    }));
 
     const before = new Map<string, number>();
     const now = new Map<string, number>();
