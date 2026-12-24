@@ -19,7 +19,7 @@ after(async () => {
 });
 
 /** What a catalog with the invented module `widgets`, its `promises` part and `process` would accept. */
-const NODE_MODULES = new Set(['widgets', 'widgets/promises', 'process']);
+const NODE_MODULES = new Set(['widgets', 'widgets/promises', 'widgets/parts', 'process']);
 const isNodeModule = (specifier: string): boolean => NODE_MODULES.has(specifier.replace(/^node:/, ''));
 
 const TYPESCRIPT = ['.ts', '.mts', '.cts'];
@@ -80,6 +80,10 @@ const IMPORT_FORMS: Table = [
   ["import { spin } from 'node:widgets/promises';", [['node:widgets/promises#spin', 'named_import']]],
   ["require('widgets').promises.spin();", [['node:widgets/promises#spin', 'require']]],
   ["const { promises: { spin } } = require('node:widgets');", [['node:widgets/promises#spin', 'require']]],
+  // A part that is a module of its own has one key, however it is taken.
+  ["require('widgets').parts.spin();", [['node:widgets/parts#spin', 'require']]],
+  ["const { parts: { spin } } = require('node:widgets');", [['node:widgets/parts#spin', 'require']]],
+  ["import { parts } from 'node:widgets';", [['node:widgets#parts', 'named_import']]],
   ["import { gear } from 'acme-gears/lib';", [['acme-gears/lib#gear', 'named_import']]],
   ["import { cog } from './cogs.ts';", [['./cogs.ts#cog', 'named_import']]],
   ["import * as ns from '../cogs';", [['../cogs', 'module_import']]],
@@ -181,6 +185,9 @@ test('a member of an imported name is a use', async () => {
         [['node:widgets#promises', 'named_import'], ['node:widgets/promises#spin', 'member']],
       ],
       [`${NS}ns.promises.spin();`, [IMPORTED, ['node:widgets/promises#spin', 'member']]],
+      [`${NS}ns.parts.spin();`, [IMPORTED, ['node:widgets/parts#spin', 'member']]],
+      // No module is called `widgets/Gear`.
+      ["import widgets from 'widgets';\nwidgets.Gear.make();", [IMPORTED, member('Gear.make')]],
       [`${NS}ns.default.spin();`, [IMPORTED, member('spin')]],
       ["const w = await import('node:widgets');\nw.spin();", [['node:widgets', 'dynamic_import'], member('spin')]],
       ["const d = (await import('widgets')).default;\nd.spin();", [['node:widgets', 'dynamic_import'], member('spin')]],
