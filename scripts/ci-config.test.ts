@@ -196,8 +196,51 @@ test('no workflow fetches a corpus', () => {
   }
 });
 
-test('ci.yml jobs are exactly grammar, static, test', () => {
-  assert.deepEqual([...jobs(readLines('ci.yml')).keys()].sort(), ['grammar', 'static', 'test']);
+test('ci.yml jobs are exactly atlas-check, grammar, static, test', () => {
+  assert.deepEqual([...jobs(readLines('ci.yml')).keys()].sort(), ['atlas-check', 'grammar', 'static', 'test']);
+});
+
+// D-42: the repository judges its own pull requests, with the command every CI system can use (D-10).
+const ATLAS_CHECK = 'atlas-check';
+const ATLAS_COMMAND = 'node dist/bin/gsd-atlas.js check --base "$BASE_SHA"';
+
+test('ci.yml: the atlas check runs on pull requests, reads only and is needed by no job', () => {
+  const lines = readLines('ci.yml');
+  const all = jobs(lines);
+  const body = all.get(ATLAS_CHECK);
+  assert.ok(body !== undefined, `the ${ATLAS_CHECK} job is missing`);
+  const text = body.join('\n');
+
+  assert.match(text, /^ {4}if:\s*github\.event_name == 'pull_request'\s*$/m, 'it runs for pull requests only');
+  assert.match(text, /^ {4}runs-on:\s*ubuntu-latest\s*$/m);
+  assert.match(text, /node-version:\s*"24\.16\.0"/);
+  assert.match(text, /^ {10}fetch-depth:\s*0\s*$/m, 'the base commit is in the checkout');
+
+  const runs = runBlocks(body);
+  assert.deepEqual(runs.map((run) => run.text), ['npm ci --ignore-scripts', 'npm run build', ATLAS_COMMAND]);
+  const step = textOf(stepAround(body, (runs.at(-1) as { i: number }).i));
+  assert.match(step, /^ {10}BASE_SHA:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\}\}\s*$/m, 'the base commit comes through the environment');
+  assert.equal([...text.matchAll(/github\.event\./g)].length, 1, 'nothing else of the pull request reaches the job');
+
+  // The exit code of the check is the result of the job: 4 and 5 fail it.
+  assert.doesNotMatch(text, /continue-on-error|--commit-hook/);
+  // It has the workflow's read permission and nothing more, and stores no credentials (checked for every checkout above).
+  assert.doesNotMatch(text, /permissions:|secrets\.|GITHUB_TOKEN|github\.token/);
+  // It uses no action that the static job does not already use, at the same pin.
+  const actions = (job: readonly string[]): string[] => job.filter((l) => /^\s*(?:-\s+)?uses:/.test(l)).map((l) => l.trim());
+  const known = actions(all.get('static') ?? []);
+  for (const action of actions(body)) assert.ok(known.includes(action), `a new action or pin: ${action}`);
+
+  // No job waits for it, so it can not hold another one back.
+  for (const [name, other] of all) {
+    const needs = other.findIndex((l) => /^ {4}needs:/.test(l));
+    if (needs < 0) continue;
+    assert.ok(![other[needs] ?? '', ...blockUnder(other, needs)].join('\n').includes(ATLAS_CHECK), `job ${name} needs ${ATLAS_CHECK}`);
+  }
+  const at = lines.indexOf(`  ${ATLAS_CHECK}:`);
+  let first = at;
+  while ((lines[first - 1] ?? '').trim().startsWith('#')) first--;
+  assert.match(lines.slice(first, at).join(' '), /not a required check until the team decides/, 'the comment on the job says what it is');
 });
 
 test('ci.yml: triggers are pull_request, push on main and ci/**, and workflow_dispatch', () => {
