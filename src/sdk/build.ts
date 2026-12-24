@@ -47,7 +47,7 @@ export interface BuildReport {
  * make `node/parse.ts`, `node/owners.ts`, `node/replacement.ts`, `node/stability.ts` or `node/releases.ts` give other
  * rows for the same document: the releases it holds are then downloaded and read again.
  */
-const NODE_PARSER_VERSION = 1;
+export const NODE_PARSER_VERSION = 1;
 /**
  * The same for the facts of installed packages: raise it with every change that can make `typescript/library.ts`,
  * `typescript/types-packages.ts` or `typescript/deprecated.ts` give other rows for the same files.

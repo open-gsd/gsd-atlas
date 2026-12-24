@@ -18,6 +18,8 @@ import type { ApiUse } from './analyse.ts';
 import { innermost, intervalOf, nodeOf, position } from './bindings.ts';
 import type { Interval, Target } from './bindings.ts';
 import type { Match } from './queries.ts';
+import { ENTRY_WORK } from './work.ts';
+import type { Spend } from './work.ts';
 
 /** What protects a use from a Node that lacks its API. */
 export type Guard = { readonly kind: 'presence' } | { readonly kind: 'version'; readonly range: string } | { readonly kind: 'unread' };
@@ -78,6 +80,8 @@ export interface Expressions {
   resolve(name: string, at: Span): Target | null | undefined;
   /** The key of `members` of the module `specifier`. */
   keyOf(specifier: string, members: readonly string[]): string;
+  /** The bound on the file's work. */
+  readonly spend: Spend;
 }
 
 /** What the tests of one file guard. */
@@ -360,7 +364,7 @@ function parentsOf(key: string): string[] {
 function mentionsOf(tests: Tests, expressions: Expressions) {
   const { tokens } = tests;
   /** What a declared name was declared from. */
-  const derived = new Map<string, ReadonlySet<string>>();
+  const derived = new Map<string, Set<string>>();
   /** The topics of each text, split once: one name is read by every test around it. */
   const split = new Map<string, readonly string[]>();
   function topicsOfText(text: string): readonly string[] {
@@ -391,7 +395,10 @@ function mentionsOf(tests: Tests, expressions: Expressions) {
         if (!tests.reached.has(nodeOf(token.span))) topics.add(`module:${expressions.keyOf(target.specifier, [])}`);
         if (expressions.keyOf(target.specifier, target.members).startsWith('node:process#version')) topics.add(VERSION);
       }
-      for (const topic of derived.get(token.text) ?? []) topics.add(topic);
+      const from = derived.get(token.text);
+      if (from === undefined) continue;
+      expressions.spend(from.size * ENTRY_WORK);
+      for (const topic of from) topics.add(topic);
     }
     return topics;
   }
@@ -406,7 +413,13 @@ function mentionsOf(tests: Tests, expressions: Expressions) {
   for (const { names, from } of sources) {
     if (names.length === 0) continue;
     const topics = mentions(from);
-    for (const name of names) derived.set(name, new Set([...(derived.get(name) ?? []), ...topics]));
+    for (const name of names) {
+      let held = derived.get(name);
+      if (held === undefined) derived.set(name, (held = new Set()));
+      // Added to what the name already holds, and not copied with it: a name may be declared many times.
+      expressions.spend(topics.size * ENTRY_WORK);
+      for (const topic of topics) held.add(topic);
+    }
   }
   return mentions;
 }

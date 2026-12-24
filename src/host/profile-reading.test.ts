@@ -158,3 +158,15 @@ test('status says that a change to the profile waits for a person', async (t) =>
   const guide = await statusGuide(made.resolved, FACTS);
   assert.deepEqual([guide.profile, guide.advising_only, guide.pending], ['confirmed', false, 'edited_after_confirmation']);
 });
+
+test('a project file nested too deep to parse does not end the committed profile', async (t) => {
+  const made = await world(t);
+  await made.confirm();
+  await made.repo.commitAll('confirm');
+  for (const name of ['tsconfig.json', 'package.json']) {
+    fs.writeFileSync(path.join(made.repo.dir, name), '['.repeat(100_000));
+    const reading = await createProfileReader().read(made.resolved);
+    assert.ok(reading.status !== 'unconfirmed', `${name} ${JSON.stringify(reading)}`);
+    assert.equal(reading.advising_only, false);
+  }
+});

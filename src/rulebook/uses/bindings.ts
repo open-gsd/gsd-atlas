@@ -6,6 +6,8 @@
 import type { Span } from '../../facts/index.ts';
 import type { Capture } from '../../grammar-engine/index.ts';
 import { matchesOf } from './queries.ts';
+import { ENTRY_WORK } from './work.ts';
+import type { Spend } from './work.ts';
 
 /** One node of the file, by where it stands. */
 export const nodeOf = (span: Span): string =>
@@ -99,7 +101,7 @@ const scopeOf = (start: number, end: number, fn: boolean): Scope => ({ start, en
 
 const unquote = (text: string): string => (/^(['"]).*\1$/s.test(text) ? text.slice(1, -1) : text);
 
-export function bindingsOf(captures: readonly Capture[]): Bindings {
+export function bindingsOf(captures: readonly Capture[], spend: Spend): Bindings {
   const matches = matchesOf(captures);
   const root = scopeOf(0, Number.POSITIVE_INFINITY, true);
   const scopes = new Map<string, Scope>();
@@ -188,6 +190,7 @@ export function bindingsOf(captures: readonly Capture[]): Bindings {
       passed.push(scope);
     }
     // Remembered on the way, so that deep nesting is walked once for a name.
+    spend(passed.length * ENTRY_WORK);
     for (const scope of passed) scope.known.set(name, found);
     return found;
   }

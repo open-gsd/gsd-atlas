@@ -12,6 +12,7 @@ import { systemClock } from '../facts/index.ts';
 import type { TellEvent } from '../guide/index.ts';
 import { emptyRuleSet, readRuleConcept } from '../rulebook/index.ts';
 import type { ActiveRule, ProfileReading } from '../rulebook/index.ts';
+import { resolveModules } from '../lang/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
@@ -93,6 +94,19 @@ function world(t: TestContext, files: Readonly<Record<string, string>> = {}, rul
   return { base, root, repo, rulebook, event, write, catalogFile: path.join(base, 'cache', 'catalog.db') };
 }
 
+// A language module says which grammar and queries read a file, so a repository must not say how it is judged.
+test('a language module that a repository ships is not used to judge it', async (t) => {
+  const { base, root, write } = world(t, {}, [ruleOf({ enforced: true })]);
+  const shipped = path.join(root, '.gsd-atlas', 'languages', 'javascript');
+  fs.cpSync(path.join(BUILTIN, 'javascript'), shipped, { recursive: true });
+  // Queries that find no import: a judgement by this module would pass the banned one.
+  for (const name of fs.readdirSync(path.join(shipped, 'queries'))) fs.writeFileSync(path.join(shipped, 'queries', name), '(comment) @import.none\n');
+  const roots = { repoRoot: root, userDir: path.join(base, 'user'), builtinDir: BUILTIN, npmRoots: [] };
+  const chosen = resolveModules(roots).modules.filter((each) => each.dir === fs.realpathSync.native(shipped));
+  assert.deepEqual(chosen.map((each) => each.source), ['repo'], 'the control: resolution does offer the shipped module');
+  assert.deepEqual(banned(await write('src/a.js', BANNED)), ['src/a.js']);
+});
+
 test('the words of a rule that no person approved are not given as the answer of Atlas', async (t) => {
   const { write } = world(t, {}, [ruleOf({ enforced: false })]);
   const judged = await write('src/a.js', BANNED);
@@ -131,6 +145,14 @@ test('a change of a code file that cannot be worked out is said to be unchecked'
     rulebook.judgeEvent(repo, event({ action: 'edit', paths: ['src/a.js'], changes: [{ path: 'src/a.js', operation: 'edit', edits: [{ old_text, new_text: 'y' }] }] }), PROFILE);
   assert.ok(unworked(await edit('not there')), 'no match');
   assert.ok(unworked(await edit(' ')) === false, 'a change that applies is judged');
+});
+
+test('a file that was not read is named for the rules of where it lands', async (t) => {
+  const { root, repo, rulebook, event } = world(t, { 'src/a.js': '// x\n' }, [ruleOf({ enforced: true, folder: 'src' })]);
+  fs.mkdirSync(path.join(root, 'open'));
+  fs.symlinkSync('../src/a.js', path.join(root, 'open', 'a.js'));
+  // Told by its path alone, so that nothing of it is read.
+  assert.ok(unworked(await rulebook.judgeEvent(repo, event({ action: 'edit', paths: ['open/a.js'] }), PROFILE)));
 });
 
 test('a file named by its real path, from a folder that is reached through a link, is judged', async (t) => {

@@ -88,6 +88,17 @@ test('a file with a protected type is protected wherever it is', () => {
   assert.ok(ways(changed('docs/one.md', null, APPROVED))[0]?.includes('okf/atlas/drafts/rules/one.md'));
 });
 
+test('front matter too large to parse keeps a file protected, and is not parsed', () => {
+  const keys = Array.from({ length: 40_000 }, (_, at) => `k${at.toString(36)}:`).join('\n');
+  const large = file(`${RULE}${keys}\n`);
+  const before = process.cpuUsage();
+  for (const change of [changed('docs/one.md', null, large), changed('docs/one.md', large, 'gone\n'), changed(RULE_PATH, large, 'gone\n')]) {
+    assert.equal(found(change).length, 1);
+  }
+  assert.ok(process.cpuUsage(before).user < 2_000_000, 'the YAML parser was given the whole front matter');
+  assert.deepEqual(brokenAt(changed('docs/one.md', null, file(`title: notes\n${keys}\n`))), []);
+});
+
 test('a decision record stays editable', () => {
   const free = [
     changed('okf/decisions/0001-logger.md', DECISION, `${DECISION}More.\n`),

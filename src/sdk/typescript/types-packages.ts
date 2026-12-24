@@ -47,16 +47,26 @@ type Link = { readonly file: string } & ({ readonly entry: AssignDeclared } | { 
 const inside = (file: string): boolean => file !== '..' && !file.startsWith('../') && !path.posix.isAbsolute(file);
 
 /** The declaration file a relative specifier in `from` names, or null when the package has none inside itself. */
-function resolveFile(installed: InstalledPackages, dir: string, from: string, specifier: string): string | null {
+function resolveFile(has: (file: string) => boolean, from: string, specifier: string): string | null {
   const target = path.posix.join(path.posix.dirname(from), specifier);
   if (!inside(target)) return null;
   const stem = target.replace(/\.(?:[cm]?js|ts)$/, '');
   const tries = target.endsWith('.d.ts') ? [target] : [`${stem}.d.ts`, path.posix.join(stem, 'index.d.ts')];
-  return tries.find((file) => installed.readText(dir, file) !== null) ?? null;
+  return tries.find(has) ?? null;
+}
+
+/** Whether the package has a file. Each is asked for once, however many spellings name it (T-05-29). */
+function lookup(installed: InstalledPackages, dir: string): (file: string) => boolean {
+  const known = new Map<string, boolean>();
+  return (file) => {
+    let found = known.get(file);
+    if (found === undefined) known.set(file, (found = installed.readText(dir, file) !== null));
+    return found;
+  };
 }
 
 /** `types` or `typings` of the package file, else `index.d.ts`. */
-function mainOf(installed: InstalledPackages, dir: string): string | null {
+function mainOf(installed: InstalledPackages, dir: string, has: (file: string) => boolean): string | null {
   let named: unknown;
   try {
     const manifest = JSON.parse((installed.readText(dir, 'package.json') ?? '{}').replace(/^\uFEFF/, '')) as { types?: unknown; typings?: unknown };
@@ -64,13 +74,14 @@ function mainOf(installed: InstalledPackages, dir: string): string | null {
   } catch {
     named = undefined;
   }
-  if (typeof named === 'string' && named !== '') return resolveFile(installed, dir, 'package.json', named);
-  return installed.readText(dir, 'index.d.ts') === null ? null : 'index.d.ts';
+  if (typeof named === 'string' && named !== '') return resolveFile(has, 'package.json', named);
+  return has('index.d.ts') ? 'index.d.ts' : null;
 }
 
 async function readPackage(installed: InstalledPackages, { dir }: InstalledPackage): Promise<PackageRead> {
   const files = new Map<string, PackageFile>();
-  const main = mainOf(installed, dir);
+  const has = lookup(installed, dir);
+  const main = mainOf(installed, dir, has);
   const hash = createHash('sha256');
   const queue = main === null ? [] : [main];
   const seen = new Set(queue);
@@ -106,7 +117,7 @@ async function readPackage(installed: InstalledPackages, { dir }: InstalledPacka
         if (inside(target) && target.endsWith('.d.ts')) follow(target);
         else unread += 1;
       } else if ((entry.what === 'export' || entry.what === 'import') && entry.from?.startsWith('.') === true && !relative.has(entry.from)) {
-        const target = resolveFile(installed, dir, file, entry.from);
+        const target = resolveFile(has, file, entry.from);
         if (target === null) unread += 1;
         else {
           relative.set(entry.from, target);

@@ -153,6 +153,18 @@ test('a range whose lines are in the catalog needs no request', async (t) => {
   assert.deepEqual(made.site.urls, []);
 });
 
+test('lines that an earlier parser read are built again by a host that does not stay', async (t) => {
+  const made = kept(t);
+  assert.equal(await made.keeper().ready('^24'), 'ready');
+  await made.read((catalog) => {
+    for (const sdk of catalog.sdks('node')) catalog.replaceSdk({ ...sdk, parser: 0 }, []);
+  });
+  made.site.urls.length = 0;
+
+  assert.equal(await made.keeper().ready('^24'), 'ready');
+  assert.deepEqual(made.site.urls, [INDEX, urlOf('24.1.0')]);
+});
+
 test('the ranges of two repositories are built together', async (t) => {
   const made = kept(t);
   const keeper = made.keeper();
@@ -504,6 +516,16 @@ test('an agent cannot start a refresh', async (t) => {
 
 test('a host of a user who turned the download off requests nothing', async (t) => {
   const { world, site } = await served(t, { config: { providers: { disabled: [NODE_DATA_PROVIDER] } } });
+  await confirmedBefore(world);
+  assert.equal((await send(world.host, 'tell', writeEvent(world.repo.dir), 'hook')).ok, true);
+  const reply = await send(world.host, 'rules_refresh', { repo: world.repo.dir });
+  assert.deepEqual(reply.data, { off: true, built: [], kept: [], failed: [] });
+  await aMoment();
+  assert.deepEqual(site.urls, []);
+});
+
+test('a host whose user settings could not be read requests nothing', async (t) => {
+  const { world, site } = await served(t, { configIgnored: true });
   await confirmedBefore(world);
   assert.equal((await send(world.host, 'tell', writeEvent(world.repo.dir), 'hook')).ok, true);
   const reply = await send(world.host, 'rules_refresh', { repo: world.repo.dir });

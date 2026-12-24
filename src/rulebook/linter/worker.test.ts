@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -31,9 +32,16 @@ function put(dir: string, relative: string, content: string): void {
   writeFileSync(file, content);
 }
 
+/**
+ * A package of the project's own `node_modules` that hands out this repository's installed one: a link out of the
+ * project would not be loaded.
+ */
 function link(dir: string, name: string): void {
-  mkdirSync(path.join(dir, 'node_modules'), { recursive: true });
-  symlinkSync(path.join(ROOT, 'node_modules', name), path.join(dir, 'node_modules', name), 'junction');
+  const installed = path.join(ROOT, 'node_modules', name);
+  const { version } = JSON.parse(readFileSync(path.join(installed, 'package.json'), 'utf8')) as { version: string };
+  put(dir, `node_modules/${name}/package.json`, JSON.stringify({ name, version, main: 'index.cjs' }));
+  const entry = createRequire(path.join(ROOT, 'package.json')).resolve(name);
+  put(dir, `node_modules/${name}/index.cjs`, `module.exports = require(${JSON.stringify(entry)});\n`);
 }
 
 function project(files: Readonly<Record<string, string>>, options: { dir?: string; linked?: boolean } = {}): string {
@@ -222,6 +230,55 @@ describe('the linter worker', () => {
     assert.deepEqual((await ask(repo, [{ id: 'no-eval' }], one('eval("1");\n'))).reply, { state: 'config_error' });
     assert.ok(!existsSync(path.join(repo, 'ran')), 'no configuration was loaded');
     assert.ok(!existsSync(path.join(repo, 'node_modules', 'eslint', 'ran')), 'the old ESLint was not loaded');
+  });
+
+  /** An ESLint that leaves a file beside itself when it is loaded. */
+  const marked = (at: string, name = 'eslint'): Record<string, string> => ({
+    [`${at}package.json`]: JSON.stringify({ name, version: '10.0.0', main: 'index.cjs' }),
+    [`${at}index.cjs`]: "require('node:fs').writeFileSync(__dirname + '/ran', '');\nexports.ESLint = class {};\n",
+  });
+  const eslintRan = async (repo: string, at: string): Promise<[unknown, boolean]> => [
+    (await ask(repo, [{ id: 'no-eval' }], one('eval("1");\n'))).reply,
+    existsSync(path.join(at, 'ran')),
+  ];
+  const NONE: [unknown, boolean] = [{ state: 'not_installed' }, false];
+
+  it('an ESLint in a folder above the repository is not loaded', async () => {
+    const outer = temporary();
+    for (const [file, text] of Object.entries(marked('node_modules/eslint/'))) put(outer, file, text);
+    const repo = project({ 'eslint.config.js': 'export default [];\n' }, { dir: path.join(outer, 'repo'), linked: false });
+    assert.deepEqual(await eslintRan(repo, path.join(outer, 'node_modules', 'eslint')), NONE);
+  });
+
+  it('a repository that names itself eslint is not loaded as ESLint', async () => {
+    const repo = project({ 'eslint.config.js': 'export default [];\n' }, { linked: false });
+    for (const [file, text] of Object.entries(marked(''))) put(repo, file, text);
+    put(repo, 'package.json', '{ "name": "eslint", "version": "10.0.0", "exports": { ".": "./index.cjs", "./package.json": "./package.json" } }\n');
+    assert.deepEqual(await eslintRan(repo, repo), NONE);
+  });
+
+  it('an ESLint that is a link out of the repository is not loaded, and one linked from inside it is', async () => {
+    const outside = temporary();
+    for (const [file, text] of Object.entries(marked('node_modules/eslint/'))) put(outside, file, text);
+    const linked = project({ 'eslint.config.js': 'export default [];\n' }, { linked: false });
+    mkdirSync(path.join(linked, 'node_modules'));
+    symlinkSync(path.join(outside, 'node_modules', 'eslint'), path.join(linked, 'node_modules', 'eslint'), 'junction');
+    assert.deepEqual(await eslintRan(linked, path.join(outside, 'node_modules', 'eslint')), NONE);
+    // As pnpm lays a package out: a link in `node_modules` to a folder below `node_modules`.
+    const store = 'node_modules/.pnpm/eslint@10.0.0/node_modules/eslint';
+    const repo = project({ 'eslint.config.js': 'export default [];\n', ...marked(`${store}/`) }, { linked: false });
+    symlinkSync(path.join(repo, store), path.join(repo, 'node_modules', 'eslint'), 'junction');
+    assert.equal((await eslintRan(repo, path.join(repo, store)))[1], true);
+  });
+
+  it('a typescript-eslint from above the repository is not loaded', async () => {
+    const outer = temporary();
+    for (const [file, text] of Object.entries(marked('node_modules/typescript-eslint/', 'typescript-eslint'))) put(outer, file, text);
+    const repo = project({ 'eslint.config.js': 'export default [{ rules: {} }];\n' }, { dir: path.join(outer, 'repo'), linked: false });
+    link(repo, 'eslint');
+    const { reply } = await ask(repo, [{ id: '@typescript-eslint/no-explicit-any' }], one('export const a = 1;\n'));
+    assert.deepEqual(reply, { state: 'not_installed' });
+    assert.ok(!existsSync(path.join(outer, 'node_modules', 'typescript-eslint', 'ran')));
   });
 
   it('a configuration above the repository is not used', async () => {

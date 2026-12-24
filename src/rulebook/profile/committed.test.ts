@@ -127,3 +127,16 @@ test('a committed profile that can not be asked for is no confirmation', async (
   const reading = await rulebook.readProfileStatus({ fs: diskFs(made.root), root: '', committed: () => Promise.reject(new Error('invented')) });
   assert.deepEqual(reading, { status: 'unconfirmed', advising_only: true, reason: 'no_concept', committed_unread: true });
 });
+
+test('a project file that can not be compared leaves the confirmed profile in force', async (t) => {
+  const made = await confirmed(t);
+  const real = diskFs(made.root);
+  for (const name of ['package.json', 'tsconfig.json', '.nvmrc']) {
+    const failing: ProjectFs = { ...real, readText: (p) => (p === name ? Promise.reject(new RangeError('invented')) : real.readText(p)) };
+    const own = await made.read(null, failing);
+    assert.ok(own.status === 'confirmed' && own.advising_only === false, `${name} ${JSON.stringify(own)}`);
+  }
+  fs.rmSync(made.file);
+  const committed = await made.read(made.text, { ...real, exists: real.exists, readText: (p) => (p === 'package.json' ? Promise.reject(new Error('invented')) : real.readText(p)) });
+  assert.ok(committed.status === 'confirmed' && committed.pending === 'no_concept', JSON.stringify(committed));
+});

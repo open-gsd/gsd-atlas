@@ -119,17 +119,17 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | `engines_range_missing` | The confirmed profile names no Node range. | `engines.node` in `package.json`, and a person's `gsd-atlas profile confirm` |
 | `catalog_unavailable` | The SDK catalog cannot be opened. | `gsd-atlas rules refresh` replaces a damaged catalog. A catalog that a newer gsd-atlas wrote needs that version. |
 | `language_not_supported` | The built-in modules do not read the file's language, such as `.tsx`. | Nothing in this release. A required linter rule can cover the file. |
-| `parse_failed` | The file does not parse, holds a merge conflict or cannot be read, or what the agent's change would leave of it could not be worked out. | A file that parses |
+| `parse_failed` | The file does not parse, holds a merge conflict or cannot be read, reading it would take more work than the bound for one file allows (as with thousands of uses of a name bound to a very long member chain), or what the agent's change would leave of it could not be worked out. | A file that parses, or a smaller one |
 | `file_too_large` | The file is over 2 MiB, or the change holds more than 5000 files. | A smaller file or change |
 | `full_lane_only` | A required linter rule was met by an edit hook or after a command. | `ask check`, the commit hook or CI |
-| `linter_disabled` | `providers.disabled` turns the linter off. | The setting removed |
-| `linter_not_installed` | The repository has no ESLint installed, or lacks `typescript-eslint` where a rule needs it. | Both installed in the repository |
+| `linter_disabled` | `providers.disabled` turns the linter off, or the user configuration file was ignored. | The setting removed, or the file repaired |
+| `linter_not_installed` | The repository has no ESLint installed, or lacks `typescript-eslint` where a rule needs it. Only a package below a `node_modules` folder inside the repository counts, by its real path: not one in a folder above it, one linked from outside it, or the repository itself. | Both installed in the repository |
 | `linter_config_error` | The repository has no ESLint configuration for a checked file, it does not load, it names an unknown rule, or the installed ESLint is older than 9. A configuration above the repository is not used. A file that the configuration ignores counts too. | An ESLint configuration in the repository that loads and covers the file |
 | `linter_config_not_committed` | Asked through `ask`, and an ESLint configuration file differs from the last commit. | The configuration committed, or the rule left to the commit hook and CI |
 | `linter_timeout` | The linter ran longer than 120 seconds. | A smaller change |
 | `linter_parse_error` | The linter could not parse a file. | A file that the configured parser reads |
 | `shared_rules_unreadable` | The shared rule folder is missing or holds a file that cannot be read. | The folder or the file repaired |
-| `user_config_ignored` | The person's `config.json` is not valid, so a shared rule folder it may name is unknown. | A valid [user configuration](cli.md#environment-and-user-configuration) |
+| `user_config_ignored` | The person's `config.json` can not be read or is not valid, so a shared rule folder it may name is unknown. | A valid [user configuration](cli.md#environment-and-user-configuration) |
 | `rule_unreadable` | A rule file of the repository cannot be read, and `gsd-atlas status` names it. Or the profile of the working tree is not confirmed and git could not read the committed one, so no rule counts as decided. | The file repaired, or the check run again once git answers |
 | `look_unfinished` | The check after a shell command or at Stop passed its time limit or failed, or the check before the command did. | A later check, the commit hook or CI |
 
@@ -143,6 +143,8 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | Rules run | The rules that rule files name, and no other. A rule that the configuration does not turn on is turned on, with the options of the rule file. |
 | Comments that turn a rule off | Ignored |
 | An unknown rule id | Leaves every required linter rule of that run unchecked |
+
+Atlas loads as ESLint, and as `typescript-eslint`, only a package below a `node_modules` folder inside the repository, by its real path. A hoisted package of a workspace and the links of a package manager such as pnpm count. A package in a folder above the repository, one linked from outside it, and the repository itself do not: the rule is then reported as `linter_not_installed`.
 
 The linter loads the repository's ESLint configuration, which is code, and runs it: in `gsd-atlas check`, at commit, in CI and also when an agent asks for a check. An edit hook never runs the linter.
 
@@ -167,3 +169,5 @@ Two entries of `providers.disabled` in [the user configuration](cli.md#environme
 | --- | --- |
 | `nodejs-api-data` | Nothing is downloaded. Data already in the catalog is still used. |
 | `typescript-eslint` | The linter is not run. |
+
+While the user configuration file is there and can not be read or is not valid, both count as turned off.

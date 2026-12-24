@@ -10,9 +10,8 @@
  */
 import { createHash } from 'node:crypto';
 import { isBuiltin } from 'node:module';
-import { isAbsolute } from 'node:path';
 
-import { allowCommand, authoredFindings, concerns, shownId } from './authored.ts';
+import { allowCommand, authoredFindings, concerns, landed, shownId } from './authored.ts';
 import type { ActiveRule, AuthoredDecision } from './authored.ts';
 import { FAMILIES } from './families/index.ts';
 import type { Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
@@ -154,9 +153,6 @@ export function exceptionFileName(rule: string, key: string): string {
   const hash = createHash('sha256').update(raw).digest('hex').slice(0, 8);
   return `${plain.slice(0, NAME_MAX - hash.length - 1)}-${hash}`;
 }
-
-/** Where a change lands, when that is another name inside the worktree. One outside is the absolute path. */
-const landed = ({ reaches }: FileChange): string | undefined => (reaches === undefined || isAbsolute(reaches) ? undefined : reaches);
 
 /** The name the text of a change is read by, or undefined when neither of its names is that of code: where it lands, first. */
 const codeName = (change: FileChange): string | undefined => [landed(change), change.path].find((name) => name !== undefined && isCodeFile(name));
@@ -392,7 +388,7 @@ async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts
     for (const each of decide(before.uses, change)) files.push({ ...each, path, byKey: new Map(), before: each.byKey, proven: true });
   }
   // Last, so that a second attempt without facts does not run the linter twice.
-  const code = input.changes.filter((change) => isCodeFile(change.path));
+  const code = input.changes.filter((change) => codeName(change) !== undefined);
   for (const answered of linter === undefined ? [] : await lintChanges(linted, code, input.platform, linter)) {
     const found = linterFindings(answered);
     files.push(...found.files);

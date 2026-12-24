@@ -5,9 +5,10 @@
  *
  * Nothing here starts a process. The caller hands in the port that does (`LintPort`), and only in the full lane.
  */
-import { concerns, findingOf, shownId } from '../authored.ts';
+import { concerns, findingOf, landed, shownId } from '../authored.ts';
 import type { ActiveRule, AuthoredDecision } from '../authored.ts';
 import type { FileChange, Unchecked, UncheckedReason } from '../judge.ts';
+import { LINTABLE_FILE } from './protocol.ts';
 import type { LinterFile, LinterFileResult, LinterRule } from './protocol.ts';
 import type { LinterOutcome } from './run.ts';
 
@@ -47,6 +48,13 @@ function lintRuns(rules: readonly ActiveRule[]): readonly LintRun[] {
   return runs.map((run) => ({ rules: run.rules, request: [...run.request.values()] }));
 }
 
+/** A rule about either name of a file is about the file: the one the change names and the one it lands on. */
+const about = (rule: ActiveRule, change: FileChange, platform: string): boolean =>
+  concerns(rule, change.path, platform) || concerns(rule, landed(change) ?? change.path, platform);
+
+/** The name the linter is given: where the file lands, when the linter can read a file of that name. */
+const linted = (change: FileChange): string => [landed(change), change.path].find((name) => name !== undefined && LINTABLE_FILE.test(name)) ?? change.path;
+
 /**
  * Ask the linter about these rules: one request per run, with the contents after the change first and those before it
  * behind them. A port that fails is a reason, as every failed run is.
@@ -60,11 +68,11 @@ export async function lintChanges(
   const answered: LinterFindingsInput[] = [];
   // One after the other: each run loads the whole configuration of the project.
   for (const run of lintRuns(rules)) {
-    const asked = changes.filter(({ path }) => run.rules.some((rule) => concerns(rule, path, platform)));
+    const asked = changes.filter((change) => run.rules.some((rule) => about(rule, change, platform)));
     // A file that is only deleted gives the linter nothing to be asked about.
     if (!asked.some(({ after }) => after !== null)) continue;
-    const after = asked.flatMap(({ path, after: content }) => (content === null ? [] : [{ path, content }]));
-    const before = asked.flatMap(({ path, before: content }) => (content === null ? [] : [{ path, content }]));
+    const after = asked.flatMap((change) => (change.after === null ? [] : [{ path: linted(change), content: change.after }]));
+    const before = asked.flatMap((change) => (change.before === null ? [] : [{ path: linted(change), content: change.before }]));
     let outcome: LintPortOutcome;
     try {
       outcome = await lint({ rules: run.request, files: [...after, ...before] });
@@ -135,9 +143,11 @@ export function linterFindings({ rules, changes, platform, outcomeBefore, outcom
   for (const rule of rules.filter(requiresLinter)) {
     const id = shownId(rule);
     const mayBlock = rule.enforced && rule.concept.approved_way !== null;
-    for (const { path, before, after } of changes) {
-      if (!concerns(rule, path, platform)) continue;
-      const earlier = before === null ? undefined : stood.get(path);
+    for (const change of changes) {
+      const { path, before, after } = change;
+      if (!about(rule, change, platform)) continue;
+      const sent = linted(change);
+      const earlier = before === null ? undefined : stood.get(sent);
       const unreadBefore = before === null ? null : unreadOf(earlier);
       const was = reported(rule, path, earlier);
       if (after === null) {
@@ -145,7 +155,7 @@ export function linterFindings({ rules, changes, platform, outcomeBefore, outcom
         if (unreadBefore === null) files.push({ id, mayBlock, path, byKey: new Map(), before: was, proven: true });
         continue;
       }
-      const result = now.get(path);
+      const result = now.get(sent);
       const unread = unreadOf(result) ?? unreadBefore;
       if (unread === null) checked.add(id);
       else unchecked.push({ rule_id: id, reason: unread });

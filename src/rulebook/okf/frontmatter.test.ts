@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as rulebook from '../index.ts';
+import { FRONTMATTER_MAX_BYTES } from './frontmatter.ts';
 
 const BODY = '\n# Notes\n\nA paragraph a person wrote.\n';
 
@@ -35,6 +36,14 @@ test('text that is not a concept is an error, never a throw', () => {
   for (const text of ['', 'no frontmatter\n', '---\ntype: T\n', '---\n: [\n---\n', '---\ntype: T\ntype: U\n---\n', '---\n- a list\n---\n', bomb]) {
     assert.ok('error' in rulebook.parseConcept(text), JSON.stringify(text.slice(0, 40)));
   }
+});
+
+test('front matter has a byte limit of its own, which the body does not count toward', () => {
+  const at = (bytes: number): string => `type: T\nnote: ${'a'.repeat(bytes - 'type: T\nnote: \n'.length)}\n`;
+  const largest = `---\n${at(FRONTMATTER_MAX_BYTES)}---\n${'b'.repeat(100_000)}`;
+  assert.equal(parsed(largest).frontmatter['type'], 'T');
+  const over = rulebook.parseConcept(`---\n${at(FRONTMATTER_MAX_BYTES + 1)}---\n`);
+  assert.equal('error' in over && over.error, 'too_large');
 });
 
 test('a human verification is current from the time the concept was generated', () => {

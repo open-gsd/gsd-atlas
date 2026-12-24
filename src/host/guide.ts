@@ -56,11 +56,11 @@ import type { DiffCheck, LeftFile } from './diff-check.ts';
 import { factsRange } from './facts.ts';
 import type { FactsKeeper } from './facts.ts';
 import type { HeadOf } from './head.ts';
-import { confirmedBy, createProfileReader } from './profile-reading.ts';
+import { UNREAD_PROFILE, confirmedBy, createProfileReader } from './profile-reading.ts';
 import type { ProfileReader } from './profile-reading.ts';
 import type { Resolved } from './route.ts';
 import { ruleStatus } from './rule-status.ts';
-import { factsFrom, landsOn } from './rulebook.ts';
+import { factsFrom, landingOf, landsOn } from './rulebook.ts';
 import type { HostRulebook } from './rulebook.ts';
 import type { RuleSets } from './rules.ts';
 import type { HookPortState, HookRefusals, RequestContext } from './types.ts';
@@ -605,7 +605,16 @@ function rulesOf(
     const exceptions: RuleException[] = set.exceptions
       .filter((each) => approvalOf(each.concept).state === 'approved' && opens(each) && covers(bare(each.concept.api)))
       .filter(({ concept: { until } }) => until === null || today <= until)
-      .filter(({ concept }) => concept.in === null || paths.length === 0 || paths.some((file) => under(file, concept.in as string) || under(concept.in as string, file)))
+      // As for a judgement, both names of a path have to fit: the one asked about and the one it lands on.
+      .filter(
+        ({ concept: { in: folder } }) =>
+          folder === null ||
+          paths.length === 0 ||
+          paths.some((file) => {
+            const names = [file, landingOf(repo, file)];
+            return names.every((name) => under(name, folder)) || names.every((name) => under(folder, name));
+          }),
+      )
       .map(({ scope, id, concept }) => ({
         id: shownRuleId({ scope, id }),
         rule: cleanField(concept.rule),
@@ -864,9 +873,10 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
             repositoryOf: () => repo.worktree,
             staleness: (paths: readonly string[], directory: string) => options.freshness(repo, fromRoot(repo, directory, paths)),
           }),
-      ...(rulebook === undefined || repo === undefined || reading === undefined
+      // A profile whose reading failed may be in force, so the event is still judged, as that one.
+      ...(rulebook === undefined || repo === undefined
         ? {}
-        : { judge: (event: TellEvent) => judgeFor(repo, reading, event) }),
+        : { judge: (event: TellEvent) => judgeFor(repo, reading ?? UNREAD_PROFILE, event) }),
       ...(outageNote === undefined ? {} : { outageNote }),
       ...(ruleNews === undefined ? {} : { ruleNews }),
     });

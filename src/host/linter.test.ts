@@ -4,7 +4,8 @@
  * by its exact shape only. Every name and source line here is invented.
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -52,13 +53,11 @@ function project(eslint: 'real' | 'stand-in' | 'none'): string {
   if (eslint === 'none') return dir;
   mkdirSync(path.join(dir, 'node_modules'));
   const installed = path.join(dir, 'node_modules', 'eslint');
-  if (eslint === 'real') {
-    symlinkSync(path.resolve(import.meta.dirname, '..', '..', 'node_modules', 'eslint'), installed, 'junction');
-  } else {
-    mkdirSync(installed);
-    writeFileSync(path.join(installed, 'package.json'), '{ "name": "eslint", "version": "10.0.0", "main": "index.cjs" }\n');
-    writeFileSync(path.join(installed, 'index.cjs'), STAND_IN);
-  }
+  mkdirSync(installed);
+  writeFileSync(path.join(installed, 'package.json'), '{ "name": "eslint", "version": "10.0.0", "main": "index.cjs" }\n');
+  // The real one is handed out by a package of the project's own: a link out of the project would not be loaded.
+  const real = createRequire(import.meta.url).resolve('eslint');
+  writeFileSync(path.join(installed, 'index.cjs'), eslint === 'real' ? `module.exports = require(${JSON.stringify(real)});\n` : STAND_IN);
   return dir;
 }
 

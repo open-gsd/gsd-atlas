@@ -613,3 +613,31 @@ test('ci.yml: the static job rehearses the release on every pull request (releas
   assert.doesNotMatch(staticJob, /npm publish(?![^\n]*--dry-run)/, 'ci.yml never publishes for real');
   assert.doesNotMatch(readLines('ci.yml').join('\n'), /id-token|NPM_TOKEN/);
 });
+
+// The workflow that a how-to page gives readers to copy. It runs a pull request's own code, so it has to stay safe.
+test('the workflow example of the check page runs a pull request with no more than a read token', () => {
+  const page = fs.readFileSync(path.join(root, 'docs', 'how-to', 'check-commits-and-pull-requests.md'), 'utf8').split(/\r?\n/);
+  const examples: string[][] = [];
+  let open: string[] | undefined;
+  for (const line of page) {
+    if (open === undefined) {
+      if (line.trim() === '```yaml') examples.push((open = []));
+    } else if (line.trim() === '```') open = undefined;
+    else open.push(line);
+  }
+  assert.equal(examples.length, 2, 'the workflow and the step that replaces its last one');
+  const [workflow = []] = examples;
+  const text = workflow.join('\n');
+  assert.match(text, /^on:\n {2}pull_request:\n\npermissions:\n {2}contents: read\n\njobs:\n/m, 'one trigger and one read permission');
+  assert.equal(text.match(/^\s*permissions:/gm)?.length, 1, 'no job widens the permissions');
+  assert.match(text, /persist-credentials: false/);
+  const all = examples.map((lines) => lines.join('\n')).join('\n');
+  assert.doesNotMatch(all, /pull_request_target|secrets\./);
+  const uses = all.split('\n').filter((line) => /^\s*(?:- )?uses:/.test(line));
+  assert.ok(uses.length > 0 && uses.every((line) => /@[0-9a-f]{40} # v\d/.test(line)), 'every action is pinned to a commit');
+  assert.match(text, /checkout --detach "\$ATLAS_COMMIT"/, 'gsd-atlas is built at the commit the reader names');
+  for (const lines of examples) {
+    for (const { text: run } of runBlocks(lines)) assert.ok(!run.includes('${{'), `an expression inside a run block: ${run}`);
+    assert.match(lines.join('\n'), /env:\n\s+BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\n[\s\S]*check --base "\$BASE_SHA"/);
+  }
+});

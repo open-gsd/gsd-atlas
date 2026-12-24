@@ -3,7 +3,8 @@
  * temporary project. Every file name, rule choice and source line here is invented.
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -35,9 +36,11 @@ after(() => {
 function project(config: string): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'atlas-linter-run-'));
   scratch.push(dir);
-  mkdirSync(path.join(dir, 'node_modules'));
-  const installed = path.resolve(import.meta.dirname, '..', '..', '..', 'node_modules', 'eslint');
-  symlinkSync(installed, path.join(dir, 'node_modules', 'eslint'), 'junction');
+  // This repository's ESLint, handed out by a package of the project's own: a link out of the project is not loaded.
+  const installed = path.join(dir, 'node_modules', 'eslint');
+  mkdirSync(installed, { recursive: true });
+  writeFileSync(path.join(installed, 'package.json'), '{ "name": "eslint", "version": "10.0.0", "main": "index.cjs" }\n');
+  writeFileSync(path.join(installed, 'index.cjs'), `module.exports = require(${JSON.stringify(createRequire(import.meta.url).resolve('eslint'))});\n`);
   writeFileSync(path.join(dir, 'package.json'), '{ "type": "module" }\n');
   writeFileSync(path.join(dir, 'eslint.config.js'), config);
   return dir;

@@ -107,11 +107,14 @@ function draftProblem(file: string, text: string): Way | null {
   return { text: `A person approves a draft, so it has to be one. ${problem}`, ...(targetOfDraft(file) === null || !PLAIN_PATH.test(file) ? {} : { draft: file }) };
 }
 
-/** The protected type a text names in its front matter, if it names one. */
-function typeIn(text: string | null): string | undefined {
+/**
+ * The protected type a text names in its front matter, if it names one. Front matter too large to parse counts when the
+ * name of such a type stands anywhere in it, so that no size takes a file out.
+ */
+export function protectedTypeIn(text: string | null): string | undefined {
   if (text === null) return undefined;
   const concept = parseConcept(text);
-  if ('error' in concept) return undefined;
+  if ('error' in concept) return PROTECTED_TYPES.find((type) => concept.source?.includes(type) === true);
   const type = concept.frontmatter['type'];
   return typeof type === 'string' && PROTECTED_TYPES.includes(type) ? type : undefined;
 }
@@ -141,7 +144,7 @@ function decide(change: FileChange, places: ProtectedPlaces): Decided {
     return way === null ? { concerned: true } : found(draft, way);
   }
   if (!names.some((file) => folded(file).endsWith('.md'))) return { concerned: false };
-  const type = typeIn(change.before) ?? typeIn(change.after);
+  const type = protectedTypeIn(change.before) ?? protectedTypeIn(change.after);
   return type === undefined ? { concerned: false } : found(landed, wayFor(landed, places, type));
 }
 

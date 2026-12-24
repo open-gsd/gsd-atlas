@@ -23,9 +23,15 @@ export interface Sinks {
   readonly stderr: { write(text: string): unknown };
 }
 
-/** Print an envelope exactly as returned (one JSON line), then one reason line per error or warning diagnostic. */
+/**
+ * A value as one line of JSON, with the hidden characters that JSON leaves raw escaped as JSON escapes them, so that a
+ * reader of the JSON gets the same value. Without indentation, such characters stand only inside its strings.
+ */
+export const jsonLine = (value: unknown): string => `${visible(JSON.stringify(value))}\n`;
+
+/** Print an envelope with the values it was returned with (one JSON line), then one reason line per error or warning diagnostic. */
 export function printEnvelope(sinks: Sinks, envelope: Envelope): void {
-  sinks.stdout.write(`${JSON.stringify(envelope)}\n`);
+  sinks.stdout.write(jsonLine(envelope));
   for (const d of envelope.diagnostics) {
     if (d.severity === 'error' || d.severity === 'warning') {
       // A busy answer says when to come back; that number lives on the envelope, so the reason line repeats it.

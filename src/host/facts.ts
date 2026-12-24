@@ -21,7 +21,7 @@ import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
 import { effectiveRange, linesIn } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
-import { buildNodeFacts, buildTypescriptFacts, typescriptInstall } from '../sdk/index.ts';
+import { NODE_PARSER_VERSION, buildNodeFacts, buildTypescriptFacts, typescriptInstall } from '../sdk/index.ts';
 import type { BuildReport } from '../sdk/index.ts';
 import type { Resolved } from './route.ts';
 
@@ -88,25 +88,32 @@ interface View {
   readonly newest: number;
   readonly released: ReadonlySet<number>;
   readonly held: ReadonlySet<number>;
+  /** The lines of `held` that the parser of this Atlas read. */
+  readonly current: ReadonlySet<number>;
 }
 
-const NOTHING_SEEN: View = { newest: 0, released: new Set(), held: new Set() };
+const NOTHING_SEEN: View = { newest: 0, released: new Set(), held: new Set(), current: new Set() };
 const lineOf = (version: string): number => Number(version.split('.', 1)[0]);
 
 function viewOf(catalog: Catalog): View {
-  const held = new Set(catalog.sdks('node').map((sdk) => lineOf(sdk.version)));
+  const sdks = catalog.sdks('node');
+  const held = new Set(sdks.map((sdk) => lineOf(sdk.version)));
+  const current = new Set(sdks.filter((sdk) => sdk.parser === NODE_PARSER_VERSION).map((sdk) => lineOf(sdk.version)));
   const [list] = catalog.sdks('node-releases');
-  if (list === undefined) return { ...NOTHING_SEEN, held };
+  if (list === undefined) return { ...NOTHING_SEEN, held, current };
   const newest = lineOf(list.version);
   const released = new Set<number>();
   for (let line = 0; line <= newest; line += 1) if (catalog.symbol(list.id, String(line)) !== undefined) released.add(line);
-  return { newest, released, held };
+  return { newest, released, held, current };
 }
 
-/** Every released line `range` reaches is in the catalog, and there is at least one. */
-function covers({ newest, released, held }: View, range: string): boolean {
+/**
+ * Every released line `range` reaches is in the catalog as this Atlas reads it, and there is at least one. What an earlier
+ * parser read is still judged with until the build that this asks for has replaced it.
+ */
+function covers({ newest, released, current }: View, range: string): boolean {
   const lines = linesIn(range, newest).filter((line) => released.has(line));
-  return lines.length > 0 && lines.every((line) => held.has(line));
+  return lines.length > 0 && lines.every((line) => current.has(line));
 }
 
 const EMPTY: BuildReport = { built: [], kept: [], failed: [] };

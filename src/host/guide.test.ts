@@ -362,6 +362,31 @@ test('ask names the tier of the code tools, and the weakest one of several symbo
   }
 });
 
+test('a profile whose reading fails still reaches the judge, as one that may be in force', async (t) => {
+  const { world, stateDir } = await guideWorld(t);
+  const asked: unknown[] = [];
+  const guide = composeGuide({
+    stateDir: path.join(stateDir, 'other'),
+    clock: systemClock,
+    cwd: world.repo.dir,
+    query: () => assert.fail('an edit asks no code tool'),
+    resolveRepo: () => Promise.resolve({ worktree: world.repo.dir, identity: { rootCommit: null } } as unknown as Resolved),
+    freshness: () => Promise.resolve('fresh'),
+    readProfile: () => Promise.reject(new Error('invented')),
+    rulebook: {
+      judgeEvent: (_repo, _event, reading) => {
+        asked.push(reading);
+        return Promise.resolve(undefined);
+      },
+    },
+  });
+  t.after(() => guide.close());
+
+  const reply = await guide.tell({ protocol: PROTOCOL_VERSION, kind: 'tell', args: beforeEdit('unread-1', world.repo.dir) }, { origin: 'mcp', allowBuild: false });
+  verdictOf(reply);
+  assert.deepEqual(asked, [{ status: 'unconfirmed', advising_only: true, reason: 'unreadable', committed_unread: true }]);
+});
+
 test('ask impact answers with the Query impact of the named symbol', async (t) => {
   const { world } = await indexed(t);
 
@@ -734,6 +759,14 @@ test('ask how names what the hook enforces, the exceptions that matter and what 
     [['repo/frobnicate', 'src/server', '2099-01-01']],
   );
 
+  // A link below the exception's folder that lands elsewhere is not in it, as for the judgement.
+  fs.mkdirSync(path.join(made.root, 'src', 'server'), { recursive: true });
+  made.write('src/out.ts', '// x\n');
+  fs.symlinkSync('../out.ts', path.join(made.root, 'src', 'server', 'out.ts'));
+  const listed = async (file: string): Promise<number> => (await about({ symbols: ['widgets.frobnicate'], paths: [file] })).data.exceptions?.length ?? 0;
+  assert.equal(await listed('src/server/a.ts'), 1);
+  assert.equal(await listed('src/server/out.ts'), 0);
+
   const protectedFile = await about({ paths: ['okf/atlas/rules/logger.md'] });
   assert.deepEqual(protectedFile.ids, ['atlas/protected-files']);
 });
@@ -813,6 +846,19 @@ test('a told edit never starts the linter', async (t) => {
   const told = await made.edit('e1', 'src/a.ts', BOTH);
   assert.equal(made.lints(), 0);
   assert.match(JSON.stringify(told), /"rule_id":"repo\/no-eval","reason":"full_lane_only"/);
+});
+
+test('with user settings that could not be read, no check starts the linter and its rules are not checked', async (t) => {
+  const made = await lintedWorld(t, { configIgnored: true });
+  made.write('src/a.ts', BOTH);
+  for (const origin of ['mcp', 'cli'] as const) {
+    const found = await made.check({}, origin);
+    assert.deepEqual(made.notJudged(found.result, 'repo/no-eval'), ['linter_disabled']);
+    assert.deepEqual(made.notJudged(found.result, 'shared'), ['user_config_ignored']);
+  }
+  const command = await made.send('check', { repo: made.root, worktree: true }, 'cli');
+  assert.match(JSON.stringify(command.data), /"reason":"linter_disabled"/);
+  assert.equal(made.lints(), 0);
 });
 
 test('ask check leaves the linter rules to commit and CI when the ESLint config is changed', async (t) => {

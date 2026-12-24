@@ -156,3 +156,9 @@ Phase 5 built the first linter check runner and three additions to the git reads
 8. **`GIT_INDEX_FILE`.** A check of staged files reads the index that git names to a commit hook, with the `ls-files -s -z --cached` listing that was allowed before. Atlas sets `GIT_INDEX_FILE` itself, and only to an existing regular file whose real path is inside this worktree's own git directory, not under `worktrees/` or `modules/`. An inherited `GIT_INDEX_FILE` is dropped with the other variables that redirect git.
 
 Sources: [PRD](../PRD.md); the Open GSD team's phase 5 decisions D-47, D-48, D-50 and D-51 in `05-CONTEXT.md`; `src/command-runner/`, `src/rulebook/linter/`, `src/host/linter.ts`, `src/host/linter-config.ts`, `src/source-tree/real.ts`.
+
+## Amendment 2026-12-23: an unreadable user configuration keeps the linter off (Proposed)
+
+This changes the last sentence of point 4 of the amendment above on the ESLint worker. A user configuration file that is there and can not be read, or is not valid, may have turned the linter off. While it is so, no linter process starts and the linter's rules are unchecked (`linter_disabled`), and Atlas says that the file was ignored. A missing file keeps the default.
+
+Sources: the Open GSD team's ruling at the phase 5 review; `src/host/host.ts`, `src/host/config.ts`.

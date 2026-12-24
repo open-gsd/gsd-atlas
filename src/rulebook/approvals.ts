@@ -17,7 +17,7 @@ import type { FileChange, Finding, RuleId } from './judge.ts';
 import { isCurrentHumanVerification, parseConcept, timeOf } from './okf/frontmatter.ts';
 import { PROFILE_CONCEPT_PATH } from './profile/concept.ts';
 import { readConfirmed } from './profile/status.ts';
-import { PLAIN_PATH, PROTECTED_TYPES } from './protected.ts';
+import { PLAIN_PATH, protectedTypeIn } from './protected.ts';
 
 export const APPROVAL_RULE_ID: RuleId = 'atlas/unreviewed-approval';
 
@@ -83,12 +83,7 @@ const DRAFTS = /^okf\/atlas\/drafts\//i;
 const RULE_FOLDERS = /^okf\/atlas\/(?:rules|exceptions|lowered|checklists)\//i;
 
 /** Whether a text names a type that a person approves. */
-function typed(text: string | null): boolean {
-  const concept = text === null ? undefined : parseConcept(text);
-  if (concept === undefined || 'error' in concept) return false;
-  const type = concept.frontmatter['type'];
-  return typeof type === 'string' && PROTECTED_TYPES.includes(type);
-}
+const typed = (text: string | null): boolean => protectedTypeIn(text) !== undefined;
 
 /** A person's verification: the id that was typed and when. */
 interface Verification {

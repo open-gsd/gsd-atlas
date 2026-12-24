@@ -168,7 +168,9 @@ export async function readProfileStatus(deps: ProfileSource): Promise<ProfileRea
   if (confirmed === 'unread') return { status: 'unconfirmed', advising_only: true, reason: (current as Unconfirmed).reason, committed_unread: true };
   const pending = current.ok ? {} : { pending: current.reason };
   const { profile } = confirmed;
-  const proposal = await proposeProfile({ fs: deps.fs, root: deps.root });
+  // A project file that can not be read or compared ends nothing: the confirmed profile stays in force.
+  const proposal = await proposeProfile({ fs: deps.fs, root: deps.root }).catch(() => undefined);
+  if (proposal === undefined) return { status: 'confirmed', advising_only: false, profile, ...pending };
   // Equal inputs mean that nothing moved. Unequal ones may still give the same values: an edit elsewhere in a file.
   if (proposal.inputs_sha256 === confirmed.inputsSha256 || !movedFromConfirmed(profile, proposal)) {
     return { status: 'confirmed', advising_only: false, profile, ...pending };
