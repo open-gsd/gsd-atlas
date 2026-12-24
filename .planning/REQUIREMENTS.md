@@ -27,18 +27,18 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [x] **PROF-03**: A person confirms the proposed profile (as proposed or edited) through the CLI; a confirmation sent by an agent is refused with `not_permitted`. [ADR 32 d6, ADR 31 d13]
 - [x] **PROF-04**: The confirmed profile is an OKF concept in the repository naming platforms, deployment targets, language levels and the rule packs that apply (for example HIG per platform, App Store Review Guidelines, the business bundle), reviewable in a pull request. [PRD 4.1, 3.2]
 - [x] **PROF-05**: Until a person confirms the profile, every finding only advises, and every verdict, the SessionStart context and `gsd-atlas status` say that the profile is unconfirmed and Atlas is advising only. [ADR 32 d6; Pitfall 23]
-- [ ] **PROF-06**: Every answer and verdict is scoped by the confirmed profile: an agent working on a target below an API's introduced version is never told to use that API without an availability guard. [PRD 4.1]
+- [x] **PROF-06**: Every answer and verdict is scoped by the confirmed profile: an agent working on a target below an API's introduced version is never told to use that API without an availability guard. [PRD 4.1]
 - [x] **PROF-07**: When a profile input changes (`SDKSettings.json`, the installed `typescript` version, `engines`), Atlas proposes the updated profile and shows the difference for a person to confirm; the confirmed profile keeps applying meanwhile. [FEATURES 4.1]
 
 ### SDK Catalog (SDK)
 
-- [ ] **SDK-01**: The Node provider builds API facts (stability, added and deprecated per version) from nodejs.org `api/all.json` for the profile's Node version, on the developer's machine. [PRD 8; ADR 33 d3]
+- [x] **SDK-01**: The Node provider builds API facts (stability, added and deprecated per version) from nodejs.org `api/all.json` for the profile's Node version, on the developer's machine. [PRD 8; ADR 33 d3]
 - [x] **SDK-02**: The TypeScript provider builds lib facts from the project's own installed compiler (`lib.*.d.ts` in both the TypeScript 6 layout and the 7.x platform-package layout) and from installed `@types` packages. [ADR 33 d3; STACK]
 - [x] **SDK-03**: `lookup(symbol, sdkId)` returns the declaration, availability per platform (introduced, deprecated, obsoleted, renamed, with the replacement), privacy reason category, source and date read; SDK ids carry platform, version, build and variant so betas and variants never collide. [ADR 33 d1, d5]
 - [ ] **SDK-04**: On a Mac, the Apple provider builds facts from the installed SDKs (`xcrun --show-sdk-path`, `SDKSettings.json`, `.swiftinterface`, `swift-symbolgraph-extract`), keyed by USR. [PRD 8; ADR 33 d3]
 - [ ] **SDK-05**: Apple documentation JSON is fetched on the user's machine, lazily for symbols in use, and refreshed with `ETag`/`Last-Modified`; Atlas stores facts, ids, links and brief quotes only; the installed SDK wins where the two disagree; a missing field is `unknown`, never a fact. [PRD 8; ADR 33 d2, d4, d6; Pitfall 9]
 - [ ] **SDK-06**: Privacy required-reason codes are built from the documentation JSON, so whether an API category needs a reason code is an exact fact. [PRD 4.2, 8]
-- [ ] **SDK-07**: No SDK or rules corpus is committed, packaged or published: a CI check on the repository and on the npm package contents fails if fetched or built SDK content is present. [PRD 8, answer 11]
+- [x] **SDK-07**: No SDK or rules corpus is committed, packaged or published: a CI check on the repository and on the npm package contents fails if fetched or built SDK content is present. [PRD 8, answer 11]
 - [ ] **SDK-08**: Every Apple fixture in the repository is synthetic or from public sample code and carries a provenance header; CI fails on a fixture without one; no code, results, store, palace or diagnostics data from the private Apple validation app enter the repository. [PRD 5; Pitfalls 9, 18]
 - [ ] **SDK-09**: A missing Xcode, SDK or source puts the rules that depend on it under `unchecked` with the reason; a CI run without Apple facts reports the count of unchecked Apple rules instead of passing quietly. [ADR 32 d5, ADR 33; Pitfall 4]
 - [ ] **SDK-10**: When Xcode is running, Atlas uses Xcode MCP (`xcrun mcpbridge`) as an optional source, reading its tool list live; every Xcode MCP tool is optional and its absence degrades answers without failing them. [PRD 7, 8; ADR 33 d3]
@@ -68,7 +68,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [x] **GUIDE-02**: An `ask` answer states the applicable rules as requirements, with the approved way first, the facts and citations, the tier that answered, the watermark and `degraded`, cut to a token budget (default 2,000) with a cursor for the rest, and repository-derived text fenced as untrusted. [PRD 4.3; ADR 31 d10, d12]
 - [x] **GUIDE-03**: `ask` writes nothing durable (only a disposable consulted mark in the session); memory, decisions, answers and checklists change only through `tell`. [ADR 31 d2]
 - [x] **GUIDE-04**: `tell` accepts session start and end, stop, before and after an action (edit, write, search, command, commit, push, pull request), a grilling answer, a decision and an external event, is idempotent by event id, and returns `proceed`, `redirect` or `escalate`, typed so that `redirect` and `escalate` cannot be built without the rule, the approved way and the facts. [ADR 31 d1, d3, d13]
-- [ ] **GUIDE-05**: A Claude Code `PreToolUse` hook on file edits (`Write`, `Edit`, `MultiEdit`) and on Xcode MCP write tools turns a `redirect` into a deny whose reason holds the rule, the approved way and the facts, judged against the proposed content; the agent's compliant retry passes. [PRD 4.3; ADR 31 d5; ADR 34 d2]
+- [x] **GUIDE-05**: A Claude Code `PreToolUse` hook on file edits (`Write`, `Edit`, `MultiEdit`) and on Xcode MCP write tools turns a `redirect` into a deny whose reason holds the rule, the approved way and the facts, judged against the proposed content; the agent's compliant retry passes. [PRD 4.3; ADR 31 d5; ADR 34 d2]
 - [x] **GUIDE-06**: Whether a change is blocked depends on the change, not on whether the agent asked first, and reads and searches are never blocked (Atlas's answer is attached as context only). [ADR 31 d5; FEATURES 4.3 anti-features]
 - [x] **GUIDE-07**: No facts, no block: when facts stay stale or Atlas has no approved way to offer, the verdict is `proceed` with the reason in `degraded`. [ADR 31 d4]
 - [x] **GUIDE-08**: When the same session, rule and target have been redirected twice, the next verdict is `escalate` (still a block, handed to the planner or a person); repeats are also counted per session and rule; the session ledger is persisted and survives a host restart. [ADR 31 d6; Pitfall 3]
@@ -76,7 +76,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **GUIDE-10**: Atlas merges its findings (diff check, checklist, coordination) into at most one Stop redirect per stop attempt and escalates on the second consecutive one, verified with MemPalace's own Stop and PreCompact hooks enabled. [Pitfall 3]
 - [x] **GUIDE-11**: The same event gets the same verdict on every surface and in every deployment; there are no enforcement modes, and the surface changes only who receives grilling questions. [ADR 31 d7, answer 7]
 - [x] **GUIDE-12**: When a hook cannot reach Atlas it fails open, and the outage shows in the next SessionStart context and in `status`; each host adapter sets an explicit short timeout, emits valid JSON or nothing, and is tested with malformed-output, timeout and Atlas-down fixtures. [ADR 31 d8; Pitfalls 2, 4]
-- [ ] **GUIDE-13**: A git pre-commit hook and a CI check run `tell(before commit)` on the `full` lane with the same verdict schema, exit non-zero with the redirect text on a block, and report how many rules came back `unchecked`. [ADR 31 d8; Pitfall 4]
+- [x] **GUIDE-13**: A git pre-commit hook and a CI check run `tell(before commit)` on the `full` lane with the same verdict schema, exit non-zero with the redirect text on a block, and report how many rules came back `unchecked`. [ADR 31 d8; Pitfall 4]
 - [x] **GUIDE-14**: At SessionStart and before compaction the agent receives a short context with the profile status, open findings and open checklist items. [PRD 4.3 layer 3]
 - [x] **GUIDE-15**: Atlas's skills (`gsd-atlas`, `gsd-atlas-module-author`) are rewritten around ask-then-follow and carry process only (when to ask, how to record a decision); no facts or rules live in skill text. [PRD 7, 11; ADR 23 amendment]
 - [x] **GUIDE-16**: The verdict schema is published in the repository as an interface gsd-core and Warden can read without either side pinning a version of the other; the cold and warm hook round trip on each host is measured and reported, not used as a gate. [PRD 3.4, 4.3; ADR 31; PRD 13]
@@ -291,15 +291,15 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | PROF-03 | Phase 4 | Complete |
 | PROF-04 | Phase 4 | Complete |
 | PROF-05 | Phase 4 | Complete |
-| PROF-06 | Phase 5 | Pending |
+| PROF-06 | Phase 5 | Complete |
 | PROF-07 | Phase 4 | Complete |
-| SDK-01 | Phase 5 | Pending |
+| SDK-01 | Phase 5 | Complete |
 | SDK-02 | Phase 5 | Complete |
 | SDK-03 | Phase 5 | Complete |
 | SDK-04 | Phase 9 | Pending |
 | SDK-05 | Phase 9 | Pending |
 | SDK-06 | Phase 9 | Pending |
-| SDK-07 | Phase 5 | Pending |
+| SDK-07 | Phase 5 | Complete |
 | SDK-08 | Phase 9 | Pending |
 | SDK-09 | Phase 9 | Pending |
 | SDK-10 | Phase 10 | Pending |
@@ -323,7 +323,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | GUIDE-02 | Phase 4 | Complete |
 | GUIDE-03 | Phase 4 | Complete |
 | GUIDE-04 | Phase 4 | Complete |
-| GUIDE-05 | Phase 5 | Pending |
+| GUIDE-05 | Phase 5 | Complete |
 | GUIDE-06 | Phase 5 | Complete |
 | GUIDE-07 | Phase 4 | Complete |
 | GUIDE-08 | Phase 5 | Complete |
@@ -331,7 +331,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | GUIDE-10 | Phase 7 | Pending |
 | GUIDE-11 | Phase 4 | Complete |
 | GUIDE-12 | Phase 4 | Complete |
-| GUIDE-13 | Phase 5 | Pending |
+| GUIDE-13 | Phase 5 | Complete |
 | GUIDE-14 | Phase 4 | Complete |
 | GUIDE-15 | Phase 4 | Complete |
 | GUIDE-16 | Phase 4 | Complete |
