@@ -1,6 +1,6 @@
 # What gsd-atlas checks
 
-What gsd-atlas checks in a change in this release, when it checks it, and what it does not check. The commands and their exit codes are in [the CLI reference](cli.md#gsd-atlas-check).
+What gsd-atlas checks in a change in this release, when it checks it, and what it does not check. The commands and their exit codes are in [the CLI reference](cli.md#gsd-atlas-check), and the files of a repository's own rules in [Rule files](rule-files.md).
 
 ## When a finding blocks
 
