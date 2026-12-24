@@ -597,14 +597,14 @@ test('a name that is asked about is known by its declaration, not by its spellin
   ]);
 });
 
-test('a chosen test runner is a runner that is called, chosen by a test about the API', async () => {
+test('what a test runner is chosen by is a question like any other', async () => {
   await check([
     ["const io = options.widgets || widgets;\nio.walk('.', () => widgets.spin());", [null]],
     ["const run = widgets.spin ? it : it.skip;\nrun.each(rows)('x', () => widgets.spin());", [P, U]],
   ]);
 });
 
-test('a long test that reaches many places is held once', async () => {
+test('a long test is read once, however many calls follow it', async () => {
   // Each name has many words, so the test is about thousands of things, and each call is one more place that it touches.
   const word = (i: number): string => Array.from({ length: 8 }, (_, part) => `W${String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26), 97 + part)}`).join('');
   const long = Array.from({ length: 190 }, (_, i) => word(i)).join(' || ');
@@ -618,7 +618,24 @@ test('a long test that reaches many places is held once', async () => {
   assert.ok((user + system) / 1000 < 8_000, `${String((user + system) / 1000)} ms`);
 });
 
-test('an answer that is kept by assignment reaches the tests of it', async () => {
+test('an ordinary large file with many tests is read, and its missing API still blocks', async () => {
+  const lines = (count: number, line: (at: number) => string): string => Array.from({ length: count }, (_, at) => line(at)).join('');
+  const word = (at: number): string => [at % 26, Math.floor(at / 26) % 26, Math.floor(at / 676) % 26].map((n) => String.fromCharCode(97 + n)).join('');
+  const Word = (at: number): string => word(at).replace(/^./, (first) => first.toUpperCase());
+  const key = (at: number): string => `${word(at)}Retry${Word(at)}Limit`;
+  const shapes = [
+    // One test on each line, over the keys of one configuration.
+    `const config = loadConfig({ ${lines(200, (at) => `${key(at)}: ${String(at)}, `)}});\n${lines(6000, (at) => `if (config.${key(at % 200)} > 0) use(${String(at)});\n`)}`,
+    // Functions of the top level, named far down.
+    `${lines(5000, (at) => `function f${word(at)}() {}\n`)}${'{'.repeat(5000)}\n${lines(5000, (at) => `f${word(at)};\n`)}${'}'.repeat(5000)}\n`,
+    // One long list of names, which a test runner is given many times.
+    `const skip = [${lines(190, (at) => `a${Word(at)}B${word(at)}C, `)}];\nit('x', { ${'skip, '.repeat(19_800)}}, f);\n`,
+  ];
+  // The helper fails for a file that is not read, so the bound on the work is what is checked here, not the clock.
+  for (const code of shapes) assert.deepEqual(await guards(`${NS}${code}widgets.spin();`, 'src/x.mjs'), [null]);
+});
+
+test('an answer that is kept by assignment is a question about the API', async () => {
   await check([
     ['let has;\nhas = !!widgets.spin;\nif (has) widgets.spin();', [P, U]],
     ['let has = false;\ntry { has = !!widgets.spin; } catch {}\nif (has) widgets.spin();', [P, U]],
