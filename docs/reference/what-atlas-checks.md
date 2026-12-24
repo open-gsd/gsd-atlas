@@ -146,8 +146,10 @@ export function run() {
 | The member given to a call that is the test | `if (isFunction(widgets.spin)) …` |
 | An optional call, `??=` or `\|\|=` | `widgets.spin?.();`, `widgets.spin ??= own;` |
 | A name that holds the member and is then asked about in one of these ways | `const { spin } = widgets; if (spin) …` |
+| A test by a computed name, for the members of what it tests whose exact name is a string of the file | `const name = 'spin'; if (name in widgets) …` |
+| A call in a condition that is given the exact name as a string, unless it is a method of a list, a set or a map of the file | `if (canUse('spin')) …` |
 
-The question is matched to the API through the bindings of the file, never by how a name is spelled. A question about `widgets.spin` counts for `widgets.spin` and for members below it, not for `widgets`, for another member, or for the member above a member that is asked about. A test of a variable, of a result such as `res.ok`, of a parameter or of a shadowed name asks nothing. Neither does `name in widgets`, a test that another file makes, or a call that is not given the member, as in `if (hasSpin()) widgets.spin();`: without another question, that use blocks.
+Apart from the last two rows, the question is matched to the API through the bindings of the file, never by how a name is spelled. A question about `widgets.spin` counts for `widgets.spin` and for members below it, not for `widgets`, for another member, or for the member above a member that is asked about. A test of a variable, of a result such as `res.ok`, of a parameter or of a shadowed name asks nothing. Neither does a test that another file makes, or a call that is given neither the member nor its name, as in `if (hasSpin()) widgets.spin();`: without another question, that use blocks.
 
 Advice too, without a question:
 
@@ -168,7 +170,7 @@ A test of the running version names no API. The three published forms narrow the
 | Before the use, in the same block or one around it, where the branch returns, throws or ends the program, or in an assertion | `if (major < 22) process.exit(1);` |
 | What a test runner skips or chooses a test by | `it('x', { skip: major < 22 }, …)` |
 
-The comparison can be written there, through a name declared from one, or through a function of the same file that returns one. A version that is only mentioned, or held in an object, as in `{ ua: process.version }`, is none. A function that ends the program is not followed, as in `if (major < 22) fail();`, and a function declared above an exit is outside what follows it.
+The comparison can be written there, through a name declared from one, or through a function of the same file that returns one. A version that is only mentioned, or held in an object, as in `{ ua: process.version }`, is none. A branch that ends in a call of a plain name, as in `if (major < 22) fail();`, may end the program, so what follows it is advice, unless the branch is for the newer versions, as in `if (major >= 22) enable();`; a call of a member, such as `console.warn()`, is no exit. A function declared above an exit is outside what follows it.
 
 ### What no question excuses
 

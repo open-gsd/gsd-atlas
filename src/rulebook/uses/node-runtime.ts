@@ -66,6 +66,7 @@ export function guardedRange(engines: string, range: string): string | null {
 export const NODE_RUNTIME: Runtime = {
   versionsOf,
   bothRanges: guardedRange,
+  newer: (range) => !range.startsWith('<'),
   versionWord: /^versions?$/,
   readsVersion({ text, span, name }, next, after, expressions) {
     const target = name ? expressions.resolve(text, span) : undefined;
