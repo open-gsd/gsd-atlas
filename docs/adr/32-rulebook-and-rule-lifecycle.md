@@ -104,11 +104,14 @@ Sources: [PRD](../PRD.md) sections 4.2 and 4.3; the Open GSD team's phase 5 deci
 
 ## Amendment 2026-12-24: browser globals and built-in replacements (Proposed)
 
-The Open GSD team decided two cases that the earlier text does not name (D-53 and D-54). This section says what the code does.
+The Open GSD team made four decisions that the earlier text does not name (D-53 to D-56). This section says what the code does.
 
 1. **A built-in as the replacement.** A deprecated Node API whose note names a JavaScript built-in has a replacement, and a new use blocks. A built-in that the `engines` range does not reach everywhere is not named, and the finding is advice.
-2. **Globals that browsers have too.** Such a global blocks only in a file that loads a Node module. `Buffer`, `__dirname`, `__filename`, `clearImmediate`, `exports`, `global`, `module`, `process`, `require` and `setImmediate` are Node's own and block in every file. A file loads a Node module when its text after the change has an `import`, an `export … from`, a `require` or an `import()` of a module of Node with a literal name. A type-only import and the global `process` load none. Everywhere else the finding is advice that says why. This holds for the built-in families only, also for a mark of the TypeScript library or a type package on such a global, and for every moment of judging alike. A rule a person wrote blocks in every file.
+2. **Globals that browsers have too.** Such a global blocks only in a file that loads a Node module. `Buffer`, `__dirname`, `__filename`, `clearImmediate`, `exports`, `global`, `module`, `process`, `require` and `setImmediate` are Node's own and block in every file. `import.meta.resolve`, which browsers have, is held to the same condition as their globals. `main`, `dirname` and `filename` of `import.meta`, which no browser has, block in every file (D-56). A file loads a Node module when its text after the change has an `import`, an `export … from`, a `require` or an `import()` of a module of Node with a literal name. A type-only import and the global `process` load none. Everywhere else the finding is advice that says why. This holds for the built-in families only, also for a mark of the TypeScript library or a type package on such a global, and for every moment of judging alike. A rule a person wrote blocks in every file.
 3. **Counting.** Uses are counted before and after the change either way, so loading a Node module later makes no older use new.
 4. **Parts of a module.** A hand-written ban on a module, and an exception for it, also cover a part of it that is taken through the module.
+5. **Removed APIs.** An API that Node removed before the `engines` range, or in it, is missing, and a new use blocks (D-55). The approved way names the replacement that the newest document read with the API in it names, when it is a usable one.
+6. **Below an API with facts.** A use of a member that has no facts of its own is judged as the nearest API above it that has them.
+7. **After a shell command and at Stop.** A finding counts there when the facts about its own API were there, also where its rule is listed as unchecked for other uses. A rule bundle that cannot be read ends no break.
 
-Sources: [PRD](../PRD.md) section 4.2; the Open GSD team's phase 5 decisions D-53 and D-54 in `05-CONTEXT.md`; `src/rulebook/`, `src/host/diff-check.ts`.
+Sources: [PRD](../PRD.md) section 4.2; the Open GSD team's phase 5 decisions D-53, D-54, D-55 and D-56 in `05-CONTEXT.md`; `src/rulebook/`, `src/host/rulebook.ts`, `src/host/diff-check.ts`.
