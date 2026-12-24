@@ -45,6 +45,33 @@ jobs:
           tag=$(node scripts/release-check.ts --channel auto --print-tag)
           npm publish --dry-run --ignore-scripts --tag "$tag"
 
+  # gsd-atlas judges its own pull requests with `gsd-atlas check`, the command any CI system can run; no published action
+  # is involved. It is not a required check until the team decides, and no other job needs it. Its result is the command's
+  # exit code: 4 for a rule break and 5 when rules apply and none could be checked. While nobody has confirmed the profile
+  # nothing is enforced and the job passes. The branch's code runs here, so the event is pull_request: a read-only token,
+  # no stored credentials and no secrets, also for a pull request from a fork.
+  atlas-check:
+    name: Atlas check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The base commit of the pull request has to be in the checkout.
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.16.0"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Judge the change with Atlas
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node dist/bin/gsd-atlas.js check --base "$BASE_SHA"
+
   # Node 24.16.0 is the floor (24.15.0 truncates TEXT at NUL in node:sqlite); 26 is the next LTS.
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
