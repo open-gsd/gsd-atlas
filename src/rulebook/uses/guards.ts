@@ -82,6 +82,8 @@ export interface Expressions {
   apiOf(node: string, members?: readonly string[]): { readonly key: string; readonly bare: boolean } | undefined;
   /** What a name means at `at`, as `Bindings.resolve` says it. */
   resolve(name: string, at: Span): Target | null | undefined;
+  /** Which declaration the name means at `at`: one value for each, and the name itself where the file declares none. */
+  declarationOf(name: string, at: Span): unknown;
   /** The key of `members` of the module `specifier`. */
   keyOf(specifier: string, members: readonly string[]): string;
   /** The bound on the file's work. */
@@ -190,8 +192,10 @@ function syntaxOfTests(matches: readonly Match[]) {
   const passed: string[] = [];
   /** The names a declarator's pattern declares, and what each is declared from. */
   const declarators: { readonly pattern: string; readonly value: string }[] = [];
-  const declared: { readonly name: string; readonly from: Interval }[] = [];
-  const leafNames: { readonly name: string; readonly at: number }[] = [];
+  const declared: { readonly name: string; readonly span: Span; readonly from: Interval }[] = [];
+  const leafNames: { readonly name: string; readonly span: Span; readonly at: number }[] = [];
+  /** The values that only hold what is written in them: an object, a list or a template. */
+  const bags = new Set<string>();
   /** Every call, by its node: what it calls and how that is written. */
   const invokes = new Map<string, { readonly callee: string; readonly text: string }>();
   /** The first argument of every call, by where the list of its arguments ends. */
@@ -276,8 +280,9 @@ function syntaxOfTests(matches: readonly Match[]) {
       } else if (name === 'index.close') named.add(intervalOf(capture.span).end);
       else if (name === 'string.node') token(capture.span, unquote(capture.text), false);
       else if (name === 'declarator.value') declarators.push({ pattern: of('declarator.name'), value: node });
-      else if (name === 'declare.node') declared.push({ name: other('declare.name').text, from: intervalOf(capture.span) });
-      else if (name === 'leaf.name') leafNames.push({ name: capture.text, at: intervalOf(capture.span).start });
+      else if (name === 'declare.node') declared.push({ name: other('declare.name').text, span: other('declare.name').span, from: intervalOf(capture.span) });
+      else if (name === 'leaf.name') leafNames.push({ name: capture.text, span: capture.span, at: intervalOf(capture.span).start });
+      else if (name === 'bag.value') bags.add(node);
     }
   }
   operatorTokens.sort((a, b) => a.start - b.start);
@@ -288,25 +293,32 @@ function syntaxOfTests(matches: readonly Match[]) {
   passed.sort((a, b) => intervalOfNode(a).start - intervalOfNode(b).start);
   writes.sort((a, b) => intervalOfNode(a).start - intervalOfNode(b).start);
   throws.sort((a, b) => a - b);
-  /** What a member with a literal name is taken of. */
+  /** What a member is taken of by name: by a member with a literal one, or by a pattern. */
   const reached = new Set(members.filter(({ end }) => named.has(end)).map(({ object }) => object));
+  for (const { pattern, value } of declarators) if (!identifiers.has(pattern)) reached.add(value);
   return {
     nots, typeofs, binaries, texts, operatorTokens, followers, ifs, ternaries, loops, tries, catches, elses, exits, leaving,
     blocks, holders, barriers, optionals, endings, tokens, reached, identifiers, passed, declarators, declared, leafNames,
-    invokes, arguments_, stops, chains, fills, lasts, throws, skips, laters, writes,
+    invokes, arguments_, stops, chains, fills, lasts, throws, skips, laters, writes, bags,
   }; // prettier-ignore
 }
 
+/** A name, and where it is written. */
+interface Written {
+  readonly name: string;
+  readonly span: Span;
+}
+
 /** The names that stand in the pattern of a declarator. */
-function namesIn({ identifiers, leafNames }: Tests, pattern: string): string[] {
+function namesIn({ identifiers, leafNames }: Tests, pattern: string): Written[] {
   const own = identifiers.get(pattern);
-  if (own !== undefined) return [own];
+  if (own !== undefined) return [{ name: own, span: spanOfNode(pattern) }];
   const { start, end } = intervalOfNode(pattern);
-  const names: string[] = [];
+  const names: Written[] = [];
   for (let at = firstFrom(leafNames.length, (i) => (leafNames[i] as { at: number }).at, start); names.length < MAX_MENTIONS; at += 1) {
     const leaf = leafNames[at];
     if (leaf === undefined || leaf.at >= end) break;
-    names.push(leaf.name);
+    names.push(leaf);
   }
   return names;
 }
@@ -367,6 +379,8 @@ const EQUALS = /^assert(\.strict)?\.(equal|strictEqual)$/;
 /** A call that asks whether to run a test, such as `it.skipIf` or a file's own `itIf`, and one that stands before others. */
 const CONDITIONAL_RUN = /(\.(skipIf|runIf)|(^|\.)(it|test|describe)(If|Unless))$/;
 const CONDITIONAL_CHAIN = /\.(skipIf|runIf)\s*\(/;
+/** A name that is called as a test runner is: by itself, or through `each`, `only` and the like. */
+const RUNNER_CALL = /^([\w$]+)(?:\s*\.\s*(?:each|only|skip|concurrent|sequential|serial|todo|failing)\b.*)?$/s;
 /** A call of a test runner, whose options may skip it. */
 const TEST_CALL = /\b(it|test|describe|suite)\b/;
 const IN_TEST = /^(['"])([^'"\\]*)\1\s+in\b/;
@@ -396,6 +410,10 @@ function nameTopics(name: string): string[] {
 }
 
 const VERSION = 'version';
+/** The entries of `process.versions` that say which other runtime runs the code. */
+const OTHER_VERSIONS: ReadonlySet<string> = new Set(['bun', 'deno', 'electron', 'chrome', 'nw']);
+/** An order comparison, and which of its sides is the lower one where it holds. */
+const ORDER = /(?<![=<>-])([<>])=?(?![<>=])/;
 const parentTopic = (key: string): string => `key:${key}`;
 
 /** The topics that a test or `try` must mention one of to be about `key`. */
@@ -444,12 +462,20 @@ function mentionsOf(tests: Tests, expressions: Expressions) {
       for (const topic of topicsOfText(token.text)) topics.add(topic);
       const target = token.name ? expressions.resolve(token.text, token.span) : undefined;
       const next = tokens[index + 1]?.text;
-      if ((next === 'versions' || next === 'version') && isProcess(target, token.text)) topics.add(VERSION);
+      // `process.versions.bun` is the version of something else than Node.
+      if ((next === 'version' || (next === 'versions' && !OTHER_VERSIONS.has(tokens[index + 2]?.text ?? ''))) && isProcess(target, token.text)) {
+        topics.add(VERSION);
+      }
       if (!token.name) continue;
       if (target !== undefined && target !== null) {
         // `ns.other()` is about `other`. The module is mentioned where it stands for itself: passed on, or `ns[name]`.
-        if (!tests.reached.has(nodeOf(token.span))) topics.add(`module:${expressions.keyOf(target.specifier, [])}`);
+        if (target.members.length === 0 && !tests.reached.has(nodeOf(token.span))) topics.add(`module:${expressions.keyOf(target.specifier, [])}`);
         if (expressions.keyOf(target.specifier, target.members).startsWith('node:process#version')) topics.add(VERSION);
+        // A name that is bound to a module or a member of one says that and nothing else: what its declaration holds
+        // beside it, such as the other names of a pattern, is not about it.
+        const member = target.members.at(-1);
+        if (member !== undefined) for (const topic of topicsOfText(member)) topics.add(topic);
+        continue;
       }
       const from = derived.get(token.text);
       if (from === undefined) continue;
@@ -459,16 +485,30 @@ function mentionsOf(tests: Tests, expressions: Expressions) {
     return topics;
   }
 
+  /** Where a comparison or a call starts, which makes something of a version and does not only hold it. */
+  const made = [...tests.binaries.keys(), ...tests.invokes.keys()].map((node) => intervalOfNode(node).start).sort((a, b) => a - b);
+  function onlyHolds(value: string): boolean {
+    if (!tests.bags.has(value)) return false;
+    const { start, end } = intervalOfNode(value);
+    const found = made[firstFrom(made.length, (index) => made[index] as number, start)];
+    return found === undefined || found >= end;
+  }
+
   // In file order, so that a name declared from an earlier one carries what that one was declared from.
-  const sources: { readonly names: readonly string[]; readonly from: Interval }[] = tests.declared.map(({ name, from }) => ({ names: [name], from }));
+  const sources: { readonly names: readonly string[]; readonly from: Interval; readonly holding: boolean }[] = tests.declared.map(
+    ({ name, from }) => ({ names: [name], from, holding: false }),
+  );
   // The pattern counts too: in `{ spin: turn }` the value alone does not say `spin`.
   for (const { pattern, value } of tests.declarators) {
-    sources.push({ names: namesIn(tests, pattern), from: { start: intervalOfNode(pattern).start, end: intervalOfNode(value).end } });
+    const from = { start: intervalOfNode(pattern).start, end: intervalOfNode(value).end };
+    sources.push({ names: namesIn(tests, pattern).map(({ name }) => name), from, holding: onlyHolds(value) });
   }
   sources.sort((a, b) => a.from.start - b.from.start);
-  for (const { names, from } of sources) {
+  for (const { names, from, holding } of sources) {
     if (names.length === 0) continue;
     const topics = mentions(from);
+    // A version that an object or a string only holds, as in `{ ua: process.version }`, is no version test.
+    if (holding) topics.delete(VERSION);
     for (const name of names) {
       let held = derived.get(name);
       if (held === undefined) derived.set(name, (held = new Set()));
@@ -512,11 +552,19 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
   }
   for (const argument of tests.typeofs.values()) probe(argument, true);
 
+  /** Which declaration a name means where it is written, so that two names of one spelling are told apart. */
+  const declarationOf = (name: string, span: Span): unknown => expressions.declarationOf(name, span);
+  /** The declaration that the node names, where it is a name. */
+  function named(node: string): unknown {
+    const name = tests.identifiers.get(node);
+    return name === undefined ? undefined : declarationOf(name, spanOfNode(node));
+  }
+
   /** The names that are read only to be asked about, anywhere in the file. */
-  const askedNames = new Set<string>();
+  const askedNames = new Set<unknown>();
   function noteAsked(node: string): void {
-    const name = tests.identifiers.get(unwrap(node));
-    if (name !== undefined) askedNames.add(name);
+    const found = named(unwrap(node));
+    if (found !== undefined) askedNames.add(found);
   }
   /**
    * Say that the expression at `node` is read only to ask whether it is there. Only a member or a global can be asked for:
@@ -629,7 +677,7 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
   };
 
   /** The names whose presence some test is about. */
-  const testedNames = new Set<string>();
+  const testedNames = new Set<unknown>();
   /** Note the reads and names that a leaf tests in a form that is not read by where it stands. */
   function noteTested(leaf: string): void {
     /** The members inside the leaf that stand as an argument or on the right of a comparison are read for the test. */
@@ -651,11 +699,11 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
       operand = TYPE_TEST.test(text) ? tests.typeofs.get(unwrap(left)) : undefined;
       if (NOTHING_TEST.test(text)) operand = left;
     } else if (tests.invokes.has(leaf)) probePassed();
-    const name = operand === undefined ? undefined : tests.identifiers.get(unwrap(operand));
-    if (name !== undefined) testedNames.add(name);
+    const found = operand === undefined ? undefined : named(unwrap(operand));
+    if (found !== undefined) testedNames.add(found);
   }
 
-  const declaredNames = new Set(tests.declarators.flatMap(({ pattern }) => namesIn(tests, pattern)));
+  const declaredNames = new Set(tests.declarators.flatMap(({ pattern }) => namesIn(tests, pattern).map(({ name, span }) => declarationOf(name, span))));
   const mentioned = new Map<string, ReadonlySet<string>>();
   function mentionedIn(node: string): ReadonlySet<string> {
     let topics = mentioned.get(node);
@@ -671,16 +719,31 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
   }
 
   /**
-   * Whether the branch that runs where `test` does not have the value `holds` may be there for an API that is missing: the
-   * test is negated there, is a flag or a call, or compares a type, nothing or a version. A branch that runs where
+   * The value that an order comparison with a Node version has on an older Node, or undefined where the leaf is none:
+   * `major < 22` is true there and `major >= 22` false.
+   */
+  function onOlder(leaf: string): boolean | undefined {
+    if (versionsOf(leaf) !== undefined) return false;
+    const left = tests.binaries.get(leaf);
+    const order = left === undefined ? null : ORDER.exec(tests.texts.get(leaf) ?? '');
+    if (left === undefined || order === null || !mentionedIn(leaf).has(VERSION)) return undefined;
+    return (order[1] === '<') === mentionedIn(left).has(VERSION);
+  }
+
+  /**
+   * Whether the branch that runs where `test` does not have the value `holds` may be there for an API that is missing. A
+   * comparison with a Node version says so where it has that value on an older Node. Another test says so where it is
+   * negated there, is a flag or a call, or compares a type or nothing, or a version for equality. A branch that runs where
    * something is there, as in `if (options.spin) usage();`, protects nothing after it.
    */
   function mayLack(test: string, holds: boolean): boolean {
     return leavesOf(test, holds).some((leaf) => {
-      const name = tests.identifiers.get(leaf.node);
-      // A name that the file declares may be a flag; one that it does not declare, such as a parameter, says nothing here.
+      const older = onOlder(leaf.node);
+      // The branch runs where the leaf has the other value than on the way that is taken here.
+      if (older !== undefined) return older !== leaf.holds;
       if (leaf.holds || tests.invokes.has(leaf.node)) return true;
-      if (name !== undefined) return declaredNames.has(name);
+      // A name that the file declares may be a flag; one that it does not declare, such as a parameter, says nothing here.
+      if (tests.identifiers.has(leaf.node)) return declaredNames.has(named(leaf.node));
       if (!tests.binaries.has(leaf.node)) return false;
       const text = tests.texts.get(leaf.node) ?? '';
       return TYPE_TEST.test(text) || NOTHING_TEST.test(text) || REVERSED_NOTHING_TEST.test(text) || mentionedIn(leaf.node).has(VERSION);
@@ -804,15 +867,20 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
   const functions = [...tests.barriers, ...tests.laters];
   const functionAt = innermost(functions);
   const laterStarts = new Set(tests.laters.map(({ start }) => start));
-  const functionNames = new Map<number, string>();
-  for (const { name, from } of tests.declared) functionNames.set(from.start, name);
+  const functionNames = new Map<number, unknown>();
+  for (const { name, span, from } of tests.declared) functionNames.set(from.start, declarationOf(name, span));
   for (const { pattern, value } of tests.declarators) {
-    const name = tests.identifiers.get(pattern);
+    const name = named(pattern);
     const { start } = intervalOfNode(value);
     if (name !== undefined && laterStarts.has(start)) functionNames.set(start, name);
   }
   /** The tests of each function that ends the program where they fail: a call of it is made for them. */
-  const checks = new Map<string, { readonly test: string; readonly holds: boolean }[]>();
+  const checks = new Map<unknown, { readonly test: string; readonly holds: boolean }[]>();
+  /** Where a call of `process.exit` stands, which ends the program wherever it is written. */
+  const ended = [...tests.invokes]
+    .filter(([, { callee, text }]) => /(^|\.)exit$/.test(text) && apiOf(unwrap(callee))?.key === 'node:process#exit')
+    .map(([node]) => intervalOfNode(node).start)
+    .sort((a, b) => a - b);
 
   interface Exit {
     /** The form is one that Atlas reads, so what follows is guarded. */
@@ -857,7 +925,8 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     const parent = parents.get(node);
     if (parent?.block !== true) continue;
     const at = intervalOfNode(node);
-    const ends = (branch: string): boolean => holdsOne(mayStop, branch) || holdsOne(tests.throws, branch);
+    // A branch that only returns, continues or breaks does not end what called it.
+    const ends = (branch: string): boolean => holdsOne(ended, branch) || holdsOne(tests.throws, branch);
     // A statement that leaves is proven. A call in the branch may end the program, which Atlas cannot tell.
     if (leaves(then)) exitTest(test, false, at, parent, { proven: true, leaves: true, ends: ends(then) });
     else if (holdsOne(mayStop, then) && mayLack(test, false)) exitTest(test, false, at, parent, { proven: false, leaves: false, ends: true });
@@ -889,7 +958,7 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
     const text = tests.invokes.get(call ?? '')?.text ?? '';
     const argument = call === undefined ? undefined : argumentOf(call);
     const asserted = argument !== undefined && (asserts(callee, text) || (EQUALS.test(text) && tests.typeofs.has(unwrap(argument))));
-    const checked = checks.get(text);
+    const checked = call === undefined || !/^[\w$]+$/.test(text) ? undefined : checks.get(declarationOf(text, spanOfNode(callee)));
     const place = asserted || checked !== undefined ? placeOf(node) : undefined;
     if (place === undefined) continue;
     if (asserted) guard(argument, true, place.rest, false);
@@ -902,24 +971,28 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
   }
 
   // A test that a test runner skips: by its options, by the function that is chosen for it, or by `skipIf` and `runIf`.
-  const chosen = new Map<string, string>();
+  const chosen = new Map<unknown, string>();
   for (const { pattern, value } of tests.declarators) {
-    const name = tests.identifiers.get(pattern);
+    const name = named(pattern);
     const at = unwrap(value);
     const test = tests.ternaries.get(at) ?? (operators.has(at) ? at : undefined);
     if (name !== undefined && test !== undefined) chosen.set(name, test);
   }
+  /** The test that chose what is called, where it is a chosen name itself or a form of it that a test runner has. */
+  function chosenFor(callee: string, text: string): string | undefined {
+    const root = RUNNER_CALL.exec(text)?.[1];
+    return root === undefined ? undefined : chosen.get(declarationOf(root, spanOfNode(callee)));
+  }
   for (const [node, { callee, text }] of tests.invokes) {
     const at = unwrap(callee);
     const inner = tests.invokes.get(at);
-    const root = /^[\w$]+/.exec(text)?.[0];
     const test =
       tests.ternaries.get(at) ??
       (operators.has(at) ? at : undefined) ??
       (inner !== undefined && CONDITIONAL_RUN.test(inner.text) ? argumentOf(at) : undefined) ??
       // `it.skipIf(c).each(rows)(...)`: what is called holds the condition.
       (CONDITIONAL_CHAIN.test(text) ? at : undefined) ??
-      (root === undefined ? undefined : chosen.get(root));
+      chosenFor(callee, text);
     if (test !== undefined) unreadTest(test, intervalOfNode(node));
   }
   const callAt = innermost([...tests.invokes].map(([node, { text }]) => ({ text, ...intervalOfNode(node) })));
@@ -937,7 +1010,7 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
   // A member read into a name that is then tested is read for that test.
   const declaring: Interval[] = [];
   for (const { pattern, value } of tests.declarators) {
-    const names = namesIn(tests, pattern);
+    const names = namesIn(tests, pattern).map(({ name, span }) => declarationOf(name, span));
     const tested = names.some((name) => testedNames.has(name));
     if (!tested && !names.some((name) => askedNames.has(name))) continue;
     // A pattern holds the reads it makes. A plain name takes the value, which counts only when it is not called.
@@ -950,7 +1023,7 @@ export function conditionsOf(matches: readonly Match[], expressions: Expressions
       for (let seen = 0; seen < MAX_MENTIONS; seen += 1, index += 1) {
         const leaf = tests.leafNames[index];
         if (leaf === undefined || leaf.at >= end) break;
-        if (askedNames.has(leaf.name)) declaring.push({ start: leaf.at, end: leaf.at + 1 });
+        if (askedNames.has(declarationOf(leaf.name, leaf.span))) declaring.push({ start: leaf.at, end: leaf.at + 1 });
       }
     }
   }

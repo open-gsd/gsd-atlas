@@ -1426,6 +1426,19 @@ test('a whole import passes where only stable members are used', async () => {
   for (const code of ["const { Wheel } = require('node:gears');\nnew Wheel();", "new (require('node:gears').Wheel)();"]) {
     assert.deepEqual(await found(code, 'src/x.js'), NOTHING, code);
   }
+  // The name that the module is given is exported, or put where another file reads it.
+  for (const code of [
+    "export const g = require('node:gears');\nnew g.Wheel();",
+    "export var g = require('node:gears');\nnew g.Wheel();",
+    "export let g = await import('node:gears');\nnew g.Wheel();",
+    "export const g = require('node:gears'), made = new g.Wheel();",
+    "const g = require('node:gears');\nnew g.Wheel();\nmodule.exports.g = g;",
+    "const g = require('node:gears');\nnew g.Wheel();\nexports.g = g;",
+    "const g = require('node:gears');\nnew g.Wheel();\nglobalThis.g = g;",
+    "const g = require('node:gears');\nnew g.Wheel();\nmodule.exports = { g };",
+  ]) {
+    assert.deepEqual(await found(code, 'src/x.mjs'), block, code);
+  }
 
   // A member in a type loads nothing; beside no value it says what the types take.
   for (const code of [
