@@ -16,9 +16,9 @@ export function apiKey(specifier: string, members: readonly string[], isNodeModu
   let module = node ? specifier.replace(/^node:/, '') : specifier;
   // The default export is the module itself.
   let rest = members[0] === 'default' ? members.slice(1) : members;
-  // `fs.promises.x` and `node:fs/promises#x` are one key: the second.
-  if (node && rest.length > 1 && rest[0] === 'promises' && isNodeModule(`node:${module}/promises`)) {
-    module = `${module}/promises`;
+  // A part that is a module of its own is that module: `fs.promises.x` and `node:fs/promises#x` are one key, the second.
+  if (node && rest.length > 1 && isNodeModule(`node:${module}/${rest[0] as string}`)) {
+    module = `${module}/${rest[0] as string}`;
     rest = rest.slice(1);
   }
   const base = node ? `node:${module}` : module;

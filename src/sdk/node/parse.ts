@@ -10,7 +10,7 @@
 import { createHash } from 'node:crypto';
 
 import type { SdkRecord, SdkSymbolRow } from '../../fact-store/index.ts';
-import { ownerOf, pageOf } from './owners.ts';
+import { ownerOf, pageOf, partKey } from './owners.ts';
 import { replacementIn } from './replacement.ts';
 import { stabilityMajor } from './stability.ts';
 
@@ -159,6 +159,15 @@ interface Context {
   readonly inClass?: { readonly name: string; readonly key: string; readonly stability: string | null };
   /** The object a section of the global page is named after: its bare members are members of that object. */
   readonly object?: string;
+  /** The property or method whose entry this one stands below. */
+  readonly holder?: {
+    /** The last name its heading writes, and all of them. */
+    readonly name: string;
+    readonly written: string;
+    readonly key: string;
+    /** It is a method. */
+    readonly called: boolean;
+  };
   readonly depth: number;
 }
 
@@ -259,6 +268,39 @@ function walk(document: Entry, sourceUrl: string): Walked {
     return key;
   }
 
+  /** The key of an entry below a property: what its heading says after the holder's name, on the holder's key. */
+  function heldKey(parts: readonly string[], holder: NonNullable<Context['holder']>): string | undefined {
+    const at = parts.lastIndexOf(holder.name, parts.length - 2);
+    return parts.length < 2 || at === -1 ? undefined : `${holder.key}.${parts.slice(at + 1).join('.')}`;
+  }
+
+  function heldMember(value: unknown, list: MemberList, context: Context, holder: NonNullable<Context['holder']>): void {
+    const entry = entryOf(value);
+    const parts = entry === undefined ? undefined : memberParts(entry, list);
+    const held = parts === undefined ? undefined : heldKey(parts, holder);
+    if (entry === undefined || held === undefined) {
+      skipped += 1;
+      return;
+    }
+    const key = partKey(held);
+    // The part's module is one that only its members name.
+    if (key !== held) {
+      const module = key.slice('node:'.length, key.indexOf('#'));
+      if (!derived.has(module)) derived.set(module, context.pageStability);
+    }
+    add(key, isImportable(key) ? KINDS[list] : `instance-${KINDS[list]}`, entry, context);
+  }
+
+  /** What stands below a property. */
+  function below(entry: Entry, holder: NonNullable<Context['holder']>, context: Context): void {
+    const inside: Context = { stem: context.stem, pageKey: context.pageKey, pageStability: context.pageStability, holder, depth: context.depth + 1 };
+    if (inside.depth > MAX_DEPTH) {
+      skipped += 1;
+      return;
+    }
+    for (const value of listOf(entry, 'methods')) heldMember(value, 'methods', inside, holder);
+  }
+
   function member(value: unknown, list: MemberList, context: Context): void {
     const entry = entryOf(value);
     const { inClass } = context;
@@ -292,6 +334,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
       }
     }
     add(key, kind, entry, context);
+    if (list === 'properties') below(entry, { name: parts.at(-1) as string, written: parts.join('.'), key, called: false }, context);
   }
 
   function classEntry(value: unknown, context: Context): void {
