@@ -46,13 +46,13 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 ### Rulebook (RULE)
 
 - [x] **RULE-01**: Exact-fact rules come as a handful of OKF rule-family concepts over the SDK Catalog's tables (availability must cover the deployment target; deprecated API with its replacement; required-reason API without a reason; Node API experimental or above the `engines` floor), not one file per fact. [ADR 32 d7; ADR 23 amendment]
-- [ ] **RULE-02**: Atlas reads authored rules from the repository's OKF bundle and from a business's shared OKF bundle, and enforces them under the lifecycle; business rules are authored in OKF. [PRD 3.2, 4.2, answer 5]
+- [x] **RULE-02**: Atlas reads authored rules from the repository's OKF bundle and from a business's shared OKF bundle, and enforces them under the lifecycle; business rules are authored in OKF. [PRD 3.2, 4.2, answer 5]
 - [x] **RULE-03**: Every rule carries its source, the version or date read, the platforms and environments it applies to, a status (draft, stable, deprecated, superseded), who verified it and how it is enforced, and these appear in verdict citations. [PRD 4.2]
 - [x] **RULE-04**: A rule's derivation class (exact fact, prose interpreted, authored) is set by its source adapter; a rule file cannot move itself to a looser class, and only user-level configuration can register an exact-fact source (repository configuration that tries is refused). [ADR 32 d3; ADR 3 amendment]
 - [x] **RULE-05**: A finding blocks only when the break is proven, the profile is confirmed, the rule may be enforced under its class and the rule names the approved way; otherwise it is served as advice, and guidance rules never block. [ADR 32 d4; ADR 31 d4]
 - [x] **RULE-06**: Unknown is never a break: a missing source, stale map or missing Xcode lists the rule under `unchecked` with the reason, not under findings. [ADR 32 d5]
 - [x] **RULE-07**: Where business, repository and canonical rules overlap, the stricter rule wins, and a repository rule can never weaken a business rule. [ADR 32 d9]
-- [ ] **RULE-08**: `judge` has a `fast` lane that reads stored facts only and starts no process, and a `full` lane that also runs linters through the Command Runner (typescript-eslint for TypeScript; SwiftLint and swift-format for Swift), mapping linter rule ids to Atlas rules; a redirect for a linter-only rule says it is caught at commit and in CI. [ADR 32 d8; ADR 4 amendment]
+- [x] **RULE-08**: `judge` has a `fast` lane that reads stored facts only and starts no process, and a `full` lane that also runs linters through the Command Runner (typescript-eslint for TypeScript; SwiftLint and swift-format for Swift), mapping linter rule ids to Atlas rules; a redirect for a linter-only rule says it is caught at commit and in CI. [ADR 32 d8; ADR 4 amendment]
 - [ ] **RULE-09**: When an exact-fact source changes, its rules move to the new revision at once and the change is listed; when a prose source changes, the signed revision keeps enforcing, flagged `source-changed`, until a person signs the new one. [PRD 4.2; ADR 32 d3]
 - [ ] **RULE-10**: Prose-interpreted rules (HIG per platform, App Store Review Guidelines cited by number, swift.org guidelines) are served as cited guidance and enforced only after a person signs them, from a sign-off queue ordered by how often a rule would fire and grouped by source page and platform. [ADR 32 d3; ADR 23 amendment; Pitfall 11]
 - [x] **RULE-11**: A signed rule stays signed after Atlas's own lifecycle writes; lifecycle-only writes never reset its verification. [Pitfall 11]
@@ -304,13 +304,13 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | SDK-09 | Phase 9 | Pending |
 | SDK-10 | Phase 10 | Pending |
 | RULE-01 | Phase 5 | Complete |
-| RULE-02 | Phase 5 | Pending |
+| RULE-02 | Phase 5 | Complete |
 | RULE-03 | Phase 5 | Complete |
 | RULE-04 | Phase 5 | Complete |
 | RULE-05 | Phase 5 | Complete |
 | RULE-06 | Phase 5 | Complete |
 | RULE-07 | Phase 5 | Complete |
-| RULE-08 | Phase 5 | Pending |
+| RULE-08 | Phase 5 | Complete |
 | RULE-09 | Phase 10 | Pending |
 | RULE-10 | Phase 10 | Pending |
 | RULE-11 | Phase 5 | Complete |
