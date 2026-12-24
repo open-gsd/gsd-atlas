@@ -34,14 +34,26 @@ const JAVASCRIPT_BUILTINS: ReadonlyMap<string, string> = new Map([
 /** Since which Node version the built-in of `key` is there, or null for every other key. */
 export const builtinSince = (key: string): string | null => JAVASCRIPT_BUILTINS.get(key) ?? null;
 
+/**
+ * What to use instead where a note offers its ways in a list, which is not read. For making a `Buffer` it offers one that
+ * takes data and one that takes a size. Atlas names `Buffer.from`: it refuses a number, so a call that meant a size fails
+ * at once and is never read as something else.
+ */
+const LISTED_REPLACEMENTS: ReadonlyMap<string, string> = new Map([
+  ['node:buffer#Buffer.new', 'global#Buffer.from'],
+  ['global#Buffer.new', 'global#Buffer.from'],
+]);
+
+export const listedReplacement = (key: string): string | null => LISTED_REPLACEMENTS.get(key) ?? null;
+
 /** The start of a sentence or clause, so that "do not use" and "use of" are not read as advice to use. */
 const LEAD = String.raw`(?:^|[.:;!,]\s+)(?:please\s+)?`;
 /** What may stand between a cue and the name, shared with the reader of declarations (typescript/deprecated.ts). */
-export const WORDS = String.raw`(?:(?:the|a|an|new|static|asynchronous|synchronous)\s+)*(?:(?:method|function|property|class)\s+)?`;
+export const WORDS = String.raw`(?:(?:the|a|an|new|static|asynchronous|synchronous|publicly documented)\s+)*(?:(?:method|function|property|class)\s+)?`;
 const SPAN = '`([^`]+)`';
 const CUES: readonly RegExp[] = [
   new RegExp(String.raw`${LEAD}(?:use|prefer)\s+${WORDS}${SPAN}`, 'gi'),
-  new RegExp(String.raw`\b(?:replaced (?:by|with)|in favou?r of)\s+${WORDS}${SPAN}`, 'gi'),
+  new RegExp(String.raw`\b(?:replaced (?:by|with)|renamed to|in favou?r of)\s+${WORDS}${SPAN}`, 'gi'),
   new RegExp(String.raw`${LEAD}check\s+${WORDS}${SPAN}\s+instead`, 'gi'),
 ];
 /** A link whose text is a code span, in either Markdown form. */
