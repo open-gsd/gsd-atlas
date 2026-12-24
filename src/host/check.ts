@@ -4,6 +4,9 @@
  * a commit, hands the changed files to the same judgement as the edit hook, in the full lane, and says what could not be
  * judged. It changes nothing: no ledger counts it and nothing is written to the repository.
  *
+ * A staged change and a branch also need the approvals of the rule files and the profile they change (RULE-14, D-26;
+ * plan 05-33): each is noted, and one that is missing or older than its content is a break.
+ *
  * Blob ids are compared first and only what differs is read. A file that was not read is named, and its rules are
  * unchecked: a check never calls clean what it did not look at.
  */
@@ -17,8 +20,8 @@ import type { DegradedCode, Envelope, Request } from '../facts/index.ts';
 import { errorEnvelope } from '../query/index.ts';
 import { VERDICT_MAX_BREAKS, blockVerdict, judgementContext, report, verdictBreak } from '../guide/index.ts';
 import type { JudgedBreak, Verdict, VerdictBreak } from '../guide/index.ts';
-import { isCodeFile } from '../rulebook/index.ts';
-import type { FileChange, LintPort, ProfileReading } from '../rulebook/index.ts';
+import { APPROVAL_RULE_ID, approvalFindings, isCodeFile } from '../rulebook/index.ts';
+import type { ApprovalChange, ApprovalFindings, FileChange, Finding, LintPort, ProfileReading } from '../rulebook/index.ts';
 import { SOURCE_TREE_CODES, SourceTreeError } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { factsRange } from './facts.ts';
@@ -97,6 +100,7 @@ export interface CheckResult {
   readonly enforcing: boolean;
   /** The commit the old side was read from, null before the first commit, and how many files differ. */
   readonly compared: { readonly base: string | null; readonly files: number; readonly no_common_commit?: true };
+  /** What a person approved, or has to, in this change, by path and kind. A check of the working tree alone has none. */
   readonly approvals: readonly ApprovalNote[];
   readonly failures: readonly SourceFailure[];
   /** The files of the diff that were not read. Absent when every one was. */
@@ -265,6 +269,47 @@ async function changesOf(
   return { changes, unread };
 }
 
+/** The files a person's approval is about are among these: the concepts of the bundle, the profile with them. */
+const OKF_FILE = /^okf\/.+\.md$/is;
+
+interface Approvals {
+  readonly found: ApprovalFindings;
+  /** The changed OKF files that were not read, by path. */
+  readonly unread: ReadonlyMap<string, NotReadWhy>;
+}
+
+const NO_APPROVALS: Approvals = { found: { breaks: [], notes: [], concerned: false }, unread: new Map() };
+
+/**
+ * The approvals the changed OKF files need. The unchanged ones are given to the findings too, since they say which file
+ * held which name. A rename is not paired here: the findings pair concepts themselves.
+ */
+async function approvalsOf(repo: Resolved, tree: SourceTree, sides: Sides, changed: readonly string[], fromDisk: boolean): Promise<Approvals> {
+  const differing = changed.filter((file) => OKF_FILE.test(file));
+  if (differing.length === 0) return NO_APPROVALS;
+  const unlisted = differing.filter((file) => sides.unlisted.has(file) || sides.conflicted.has(file));
+  const sound = differing.filter((file) => !unlisted.includes(file));
+  const { changes, unread: notRead } = await changesOf(repo, tree, sides, sound, new Map(), fromDisk);
+  const unread = new Map<string, NotReadWhy>(notRead);
+  for (const file of unlisted) unread.set(file, sides.conflicted.has(file) ? 'merge_conflict' : 'unreadable');
+
+  const others = [...sides.before].filter(([file]) => OKF_FILE.test(file) && !differing.includes(file));
+  const texts = await blobTexts(tree, [...new Set([...others.map(([, id]) => id), ...[...unread.keys()].flatMap((file) => sides.before.get(file) ?? [])])]);
+  const textOf = (id: string | undefined): string | null => {
+    const read = id === undefined ? undefined : texts.get(id);
+    return read !== undefined && 'text' in read ? read.text : null;
+  };
+  const all: ApprovalChange[] = [
+    ...changes,
+    ...others.map(([file, id]) => ({ path: file, before: textOf(id), after: textOf(id) })),
+    ...[...unread].map(([file, why]) => ({ path: file, before: textOf(sides.before.get(file)), after: null, unread: why })),
+  ];
+  return { found: await approvalFindings(all), unread };
+}
+
+/** A finding about a rule file in the words of a verdict. */
+const askedFor = ({ rule, approved_way, facts, path: target, key }: Finding): JudgedBreak => ({ rule, approved_way, facts, target, key });
+
 /** The linter runs of each repository, one after the other: a second check waits and does not start its own beside it. */
 const linting = new Map<string, Promise<void>>();
 
@@ -386,7 +431,10 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   const fromDisk = !('staged' in mode) && !('base' in mode && mode.worktree !== true);
   const { changes, unread } = await changesOf(repo, tree, sides, listed.slice(0, max), renames, fromDisk);
 
-  const why = new Map<string, NotReadWhy>(unread);
+  // An approval is asked of what is committed or about to be, not of a file a person is still working on.
+  const approvals = 'staged' in mode || 'base' in mode ? await approvalsOf(repo, tree, sides, changed, fromDisk) : NO_APPROVALS;
+
+  const why = new Map<string, NotReadWhy>([...unread, ...approvals.unread]);
   for (const file of sides.unlisted) why.set(file, 'unreadable');
   for (const file of sides.conflicted) why.set(file, 'merge_conflict');
   for (const file of listed.slice(max)) why.set(file, 'over_the_file_limit');
@@ -413,10 +461,14 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
   const reports = (broken: JudgedBreak): boolean => named === undefined || (broken.target !== undefined && named.has(broken.target));
   const olderSet = new Set(judged.older ?? []);
   const older = (judged.older ?? []).filter(reports);
-  const { unchecked, checked } = judged;
+  const { unchecked } = judged;
+  // The approval rule counts as checked only when the diff changed a file it looks at (D-11).
+  const checked = approvals.found.concerned ? [...judged.checked, APPROVAL_RULE_ID].sort(order) : judged.checked;
+  // It comes first, for the reviewer. Without a confirmed profile it only advises, as every rule does (D-13).
+  const asked = approvals.found.breaks.map(askedFor).filter(reports);
   const verdict = verdictOf({
-    breaks: judged.breaks.filter(reports),
-    advice: judged.advice.filter((each) => reports(each) && !olderSet.has(each)),
+    breaks: [...(reading.advising_only ? [] : asked), ...judged.breaks.filter(reports)],
+    advice: [...(reading.advising_only ? asked : []), ...judged.advice.filter((each) => reports(each) && !olderSet.has(each))],
     unchecked,
     checked,
     reading,
@@ -431,7 +483,7 @@ export async function runCheck(input: CheckInput, deps: CheckDeps): Promise<Chec
     unchecked: [...unchecked],
     enforcing: !reading.advising_only,
     compared: { base: sides.base, files: reported.length, ...(sides.noCommonCommit ? { no_common_commit: true } : {}) },
-    approvals: [],
+    approvals: approvals.found.notes,
     failures: [...held.failures, ...factFailures],
     ...(notRead === undefined ? {} : { not_read: notRead }),
   };
