@@ -14,7 +14,7 @@ import { loadBundle } from './bundle/load.ts';
 import type { Bundle, LoadedFrom } from './bundle/load.ts';
 import { BUNDLE_MAX_LEVELS, createTextsReader } from './bundle/reader.ts';
 import type { FileChange, Finding, RuleId } from './judge.ts';
-import { isCurrentHumanVerification, parseConcept } from './okf/frontmatter.ts';
+import { isCurrentHumanVerification, parseConcept, timeOf } from './okf/frontmatter.ts';
 import { PROFILE_CONCEPT_PATH } from './profile/concept.ts';
 import { readConfirmed } from './profile/status.ts';
 import { PLAIN_PATH, PROTECTED_TYPES } from './protected.ts';
@@ -100,7 +100,7 @@ function verificationsOf(frontmatter: Readonly<Record<string, unknown>>): readon
   const verified = frontmatter['verified'];
   return (Array.isArray(verified) ? verified : [verified]).flatMap((entry: unknown) => {
     const { by, at } = (entry ?? {}) as { readonly by?: unknown; readonly at?: unknown };
-    const time = typeof at === 'string' ? Date.parse(at) : Number.NaN;
+    const time = timeOf(at);
     return typeof by === 'string' && /^human:./.test(by) && !Number.isNaN(time) ? [{ by, at: time }] : [];
   });
 }
@@ -119,7 +119,7 @@ interface Version {
 
 function generatedAt(frontmatter: Readonly<Record<string, unknown>>): number {
   const at = (frontmatter['generated'] as { readonly at?: unknown } | null | undefined)?.at;
-  return typeof at === 'string' ? Date.parse(at) : Number.NaN;
+  return timeOf(at);
 }
 
 function versionOf(concept: Pick<ConceptBase, 'frontmatter' | 'body' | 'status'>): Version {

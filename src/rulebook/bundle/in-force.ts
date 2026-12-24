@@ -5,6 +5,7 @@
  */
 import { approvalOf, conceptHash } from './concepts.ts';
 import type { ConceptBase } from './concepts.ts';
+import { timeOf } from '../okf/frontmatter.ts';
 
 export interface InForce<T> {
   readonly version: 'current' | 'committed' | 'none';
@@ -30,7 +31,7 @@ export function inForce<T extends Pick<ConceptBase, 'frontmatter' | 'body'>>(ver
     const unseen =
       committed !== undefined &&
       before?.state === 'approved' &&
-      Date.parse(now.at) <= Date.parse(before.at) &&
+      timeOf(now.at) <= timeOf(before.at) &&
       conceptHash(current.frontmatter, current.body) !== conceptHash(committed.frontmatter, committed.body);
     if (!unseen) return { version: 'current', concept: current, pending: false };
   }

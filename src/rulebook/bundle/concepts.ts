@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { isCurrentHumanVerification, parseConcept } from '../okf/frontmatter.ts';
+import { isCurrentHumanVerification, parseConcept, timeOf } from '../okf/frontmatter.ts';
 import { canonical } from '../profile/concept.ts';
 import { canBeUsed } from '../uses/key.ts';
 
@@ -343,6 +343,6 @@ export function approvalOf(concept: Pick<ConceptBase, 'frontmatter' | 'body'>): 
     (entry): entry is { readonly by: string; readonly at: string } =>
       isRecord(entry) && isCurrentHumanVerification({ generated: frontmatter['generated'], verified: entry }),
   );
-  const [latest] = current.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const [latest] = current.sort((a, b) => timeOf(b.at) - timeOf(a.at));
   return latest === undefined ? { state: 'none' } : { state: 'approved', by: latest.by, at: latest.at };
 }

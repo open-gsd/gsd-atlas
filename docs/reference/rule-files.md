@@ -117,6 +117,7 @@ An approval is current when all of this holds:
 
 - `status` is absent or `stable`.
 - `generated.at` is a time.
+- Every time is a date and time with `Z` or an offset such as `+09:00`, or a date alone, which is read as UTC. A time without a zone cannot be read, since each machine would take it as its own local time.
 - `verified` holds an entry whose `by` is `human:<id>` and whose `at` is the same as `generated.at` or later.
 - Where `x-atlas-approval` is present, its `content-sha256` is the hash of the file's content: the front matter without `verified`, `x-atlas-approval` and `x-atlas-lifecycle*`, and the body.
 
