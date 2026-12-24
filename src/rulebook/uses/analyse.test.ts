@@ -196,7 +196,7 @@ test('a member of an imported name is a use', async () => {
       [`${NS}ns['spin']();\nns?.['Gear'].make();`, [IMPORTED, member('spin'), member('Gear.make')]],
       [`${NS}(ns).spin();\n(ns /* all of it */).turn();`, [IMPORTED, member('spin'), member('turn')]],
       [`${NS}ns.spin().then(go);\nns.Gear[which]();`, [IMPORTED, member('spin'), member('Gear')]],
-      [`${NS}const mine = { turn: ns.spin };\nns.speed = 2;`, [IMPORTED, member('spin')]],
+      [`${NS}const mine = { turn: ns.spin };\nns.speed = 2;`, [IMPORTED, member('spin'), member('speed')]],
       [`${NS}const { spin, Gear: { make } } = ns;`, [IMPORTED, member('spin'), member('Gear.make')]],
       ["import { Gear } from 'node:widgets';\nGear.make();", [['node:widgets#Gear', 'named_import'], member('Gear.make')]],
       [
@@ -371,7 +371,7 @@ test('a declared name is not the global', async () => {
       ['function f(globalThis) { globalThis.frobGlobal(); }', []],
       ["function require() {}\nrequire('node:widgets');", []],
       // Giving a global a value, as a stand-in for one that is missing does, is no use of it.
-      ['frobGlobal = mine;\nglobalThis.frobGlobal = mine;\nprocess.frob = mine;', []],
+      ['frobGlobal = mine;\nglobalThis.frobGlobal = mine;\nprocess.frob = mine;', [['node:process#frob', 'global']]],
       [
         "import process from 'node:process';\nprocess.frob;",
         [['node:process', 'module_import'], ['node:process#frob', 'member']],
@@ -718,28 +718,34 @@ test('a member that the code says may be missing has a guard of its own that is 
   ]);
 });
 
-test('a member that is only written is no use of it', async () => {
+test('a member that is only written is a use whose guard is not read', async () => {
+  const written = [[spinKey('spin'), 'unread']];
   await guardTable([
-    [`${NS}ns.spin = mine;`, []],
-    [`${NS}(ns.spin) = mine;`, []],
-    [`${NS}ns['spin'] = mine;`, []],
-    ['import.meta.dirname = mine;', []],
-    ['process.frob = mine;\nprocess.other = 1;', []],
-    [`${NS}[ns.spin] = list;`, []],
-    [`${NS}[...ns.spin] = list;`, []],
-    [`${NS}[ns.spin = 1] = list;`, []],
-    [`${NS}({ a: ns.spin } = other);`, []],
-    [`${NS}({ a: ns.spin = 1 } = other);`, []],
-    [`${NS}for (ns.spin of list) {}`, []],
-    // What holds it is read.
-    [`${NS}ns.Gear.spin = mine;`, [[spinKey('Gear'), null]]],
-    ['frobGlobal.make.deep = 1;', [['global#frobGlobal', null], ['global#frobGlobal.make', null]]],
+    [`${NS}ns.spin = mine;`, written],
+    [`${NS}(ns.spin) = mine;`, written],
+    [`${NS}ns['spin'] = mine;`, written],
+    ['import.meta.dirname = mine;', [['global#import.meta.dirname', 'unread']]],
+    ['process.frob = mine;\nprocess.other = 1;', [['node:process#frob', 'unread'], ['node:process#other', 'unread']]],
+    [`${NS}[ns.spin] = list;`, written],
+    [`${NS}[...ns.spin] = list;`, written],
+    [`${NS}[ns.spin = 1] = list;`, written],
+    [`${NS}({ a: ns.spin } = other);`, written],
+    [`${NS}({ a: ns.spin = 1 } = other);`, written],
+    [`${NS}for (ns.spin of list) {}`, written],
+    [`${NS}ns.Gear.spin = mine;`, [[spinKey('Gear.spin'), 'unread']]],
+    ['frobGlobal.make.deep = 1;', [['global#frobGlobal', null], ['global#frobGlobal.make.deep', 'unread']]],
     // The value is read.
     [`${NS}mine = ns.spin;`, [[spinKey('spin'), null]]],
     [`${NS}[ns.spin[0]] = list;`, [[spinKey('spin'), null]]],
   ]);
-  // The module that is loaded stays used.
-  await check([["require('widgets').spin = mine;", [['node:widgets', 'require']]]], EVERY);
+  await check(
+    [
+      ["require('widgets').spin = mine;", [['node:widgets#spin', 'require']]],
+      // A global that is given a value is no use of it.
+      ['globalThis.frobGlobal = mine;', []],
+    ],
+    EVERY,
+  );
 });
 
 test('a member far below a known one still says what it was taken of', async () => {
@@ -768,7 +774,7 @@ test('a global that the file assigns by its name is its own', async () => {
   await check(
     [
       ['function f() { let frobGlobal; frobGlobal = 1; }\nfrobGlobal();', [global('frobGlobal')]],
-      ['frobGlobal.make = mine;\nfrobGlobal();', [global('frobGlobal'), global('frobGlobal')]],
+      ['frobGlobal.make = mine;\nfrobGlobal();', [global('frobGlobal'), ['global#frobGlobal.make', 'member'], global('frobGlobal')]],
       // The loader stays the loader.
       ["global.require = require;\nrequire('widgets').spin();", [member('spin').with(1, 'require') as [string, ApiUse['form']]]],
     ],

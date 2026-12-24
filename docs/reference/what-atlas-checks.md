@@ -65,7 +65,7 @@ A use is judged when the text of the file alone proves it.
 | Making an instance of a class of Node's or of a global: `new X()`, and `X()` where the name starts with a capital letter | A name bound to another name, such as `const m = import.meta` |
 | A member below a member, such as `process.mainModule.filename`, judged as the nearest API above it, among its first eight members, that Node's data or an installed mark knows | |
 
-A member that is only given a value, as in `process.exitCode = 1`, is no use of it, though what holds it is read. A file that gives a global a value by its name, as in `Buffer = require('safer-buffer').Buffer` or `globalThis.fetch = mine`, uses its own from then on, so no use of that global is judged anywhere in the file.
+A member that is only given a value, as in `process.exitCode = 1`, is a use of it too. Only its missing API finding is advice. A file that gives a global a value by its name, as in `Buffer = require('safer-buffer').Buffer` or `globalThis.fetch = mine`, uses its own from then on, so no use of that global is judged anywhere in the file.
 
 A part of a module that is a module itself is one API under both names: `fs.promises.x` is `x` of `node:fs/promises`. The same holds for `util.types`, `path.posix` and `assert.strict`, and for `path.win32`, the Windows path functions that Node has on every system (Windows itself is not supported in the alpha). Code that does not parse is reported unchecked, and what can be read of it is advice at most.
 
@@ -94,7 +94,7 @@ A test in the code that protects a use from a Node version without the API excus
 | The test is of the same API through the same binding | A test of a parent member does not prove a member below it. A test of a module itself, or of a bare global by its own name, proves nothing. |
 | A version test narrows the `engines` range that the use is judged over | The version is a literal, and `semver` is bound from the `semver` package. |
 | A guarded region does not reach into a function declared inside it | The use in that function is judged without the guard. |
-| The code says in another way that the member may be missing: a `?.` after a member that holds it, as in `widgets.spin?.fast`, a default in a pattern, as in `const { spin = other } = widgets;`, or `??=`, `\|\|=` or `&&=`. A `?.` directly after a module, `import.meta` or a global, as in `widgets?.spin`, says nothing of the member. | A finding of a missing API is advice. |
+| The code says in another way that the member may be missing: a `?.` after a member that holds it, as in `widgets.spin?.fast`, a default in a pattern, as in `const { spin = other } = widgets;`, an assignment to it, or `??=`, `\|\|=` or `&&=`. A `?.` directly after a module, `import.meta` or a global, as in `widgets?.spin`, says nothing of the member. | A finding of a missing API is advice. |
 | A test or a `try` of another form may be about the API, such as a `try` with `catch` around the use, a side of `\|\|`, or a test in a loop or a `switch` | The finding is advice. |
 
 ## When a change is checked

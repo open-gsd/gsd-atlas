@@ -96,15 +96,15 @@ const REFS = `
 
 (assignment_expression left: (_) @written.node)
 
-(array_pattern [(member_expression) (subscript_expression)] @written.node)
+(array_pattern [(member_expression) (subscript_expression)] @target.node)
 
-(rest_pattern [(member_expression) (subscript_expression)] @written.node)
+(rest_pattern [(member_expression) (subscript_expression)] @target.node)
 
-(pair_pattern value: [(member_expression) (subscript_expression)] @written.node)
+(pair_pattern value: [(member_expression) (subscript_expression)] @target.node)
 
-(assignment_pattern left: [(member_expression) (subscript_expression)] @written.node)
+(assignment_pattern left: [(member_expression) (subscript_expression)] @target.node)
 
-(for_in_statement left: [(member_expression) (subscript_expression)] @written.node)
+(for_in_statement left: [(member_expression) (subscript_expression)] @target.node)
 
 (augmented_assignment_expression left: (_) @tested.node operator: ["&&=" "||=" "??="])
 

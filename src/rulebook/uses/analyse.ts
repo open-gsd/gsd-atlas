@@ -337,6 +337,12 @@ function syntaxOf(matches: readonly Match[]): Syntax {
       targets.push(at(written));
       continue;
     }
+    // A member that a pattern or a loop assigns to.
+    const target = match.get('target.node');
+    if (target !== undefined) {
+      targets.push(at(target));
+      continue;
+    }
     const assigns = match.get('tested.node');
     if (assigns !== undefined) {
       assigning.push(at(assigns));
@@ -712,16 +718,9 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
 
   const inner = new Set<string>();
   for (const { object } of syntax.members.values()) inner.add(syntax.unwrap(object));
-  // Only the outermost member of a chain names the API. One that is only written is no use: what holds it is read.
-  const outermost = new Set<string>();
   for (const [node, member] of syntax.members) {
-    if (inner.has(node)) continue;
-    if (!syntax.written.has(node)) outermost.add(node);
-    else if (syntax.members.has(syntax.unwrap(member.object))) outermost.add(syntax.unwrap(member.object));
-  }
-  for (const node of outermost) {
-    const member = syntax.members.get(node) as Member;
-    if (syntax.ignored(member.span)) continue;
+    // Only the outermost member of a chain names the API.
+    if (inner.has(node) || syntax.ignored(member.span)) continue;
     const { root, members, through } = referent(syntax, node);
     const source = sourceOf(syntax, bindings, root, environment);
     if (source === undefined) continue;
@@ -734,7 +733,8 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
       span: (syntax.members.get(through[length - 1] as string) as Member).span,
       unsure: from <= length,
     });
-    const use = { span: member.span, expression, unsure: from < members.length || syntax.tested.has(node) };
+    // A member that is only written, or read to test it, may be missing: the code gives it its value.
+    const use = { span: member.span, expression, unsure: from < members.length || syntax.written.has(node) || syntax.tested.has(node) };
     uses.push(...usedBy(source.keys(members), use, () => aboveOf(source, members, node, step)));
   }
 
