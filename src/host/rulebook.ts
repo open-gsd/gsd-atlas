@@ -116,15 +116,27 @@ export interface ComposeRulebookOptions {
 const NO_REPOSITORY = '.diagnostics-no-repository';
 
 /** A finding in the Guide's words. The Guide counts redirects on `target`, and an escalation gives `allow`. */
-const told = ({ rule, approved_way, facts, path: target, key, allow, draft }: Finding): Judged['breaks'][number] => ({
-  rule,
-  approved_way,
-  facts,
-  target,
-  key,
-  allow,
-  ...(draft === undefined ? {} : { draft }),
-});
+const told = (finding: Finding): Judged['breaks'][number] => {
+  const { rule, approved_way, facts, path: target, key, allow, draft } = withoutUnapprovedWords(finding);
+  return { rule, approved_way, facts, target, key, allow, ...(draft === undefined ? {} : { draft }) };
+};
+
+/**
+ * A hand-written rule that no person approved is repository text: its title, approved way, example and sources are not
+ * given as Atlas's own (T-05-78, T-05-101). The finding names the rule and how a person reads it; `ask how` has the words
+ * in `untrusted_text`.
+ */
+function withoutUnapprovedWords(finding: Finding): Finding {
+  const { rule, facts } = finding;
+  if (rule.enforced_as !== 'authored' || rule.verified_by !== undefined) return finding;
+  return {
+    ...finding,
+    rule: { ...rule, title: 'A rule that no person has approved' },
+    approved_way: { text: `No person has approved ${rule.id}, so its words are not repeated here. A person reads them with \`gsd-atlas rules\`.` },
+    // The first fact is Atlas's own: the use itself. The others quote what the rule cites.
+    facts: facts.slice(0, 1),
+  };
+}
 
 /** What is said of a code file too large to read: every built-in rule that reads a file's text could not be checked. */
 const TOO_LARGE = BUILTIN_FAMILIES.filter((family) => family.platforms.includes('node'))
