@@ -344,13 +344,14 @@ test('a module has its rows under each of its names', () => {
     rowsOf({ modules: [page('inspector', { stability: 2, methods: [method('`inspector.polish()`')], classes: [session], modules })] });
   const promises = section('Promises API', { name: 'promises_api', stability: 1, classes: [klass('Class: `inspector.Session`')] });
   const both = inspector([promises]);
-  assert.deepEqual(factsOf(rowAt(both, 'node:inspector/promises#polish')), factsOf(rowAt(both, 'node:inspector#polish')));
+  assert.deepEqual(levelOf(both, 'node:inspector/promises#polish'), ['1', 'page']);
   assert.deepEqual(levelOf(both, 'node:inspector/promises#Session'), ['1', 'class']);
   assert.deepEqual(levelOf(both, 'node:inspector#Session'), ['2', 'page']);
   assert.equal(both.get('node:inspector/promises#Session#post'), undefined);
   const callback = inspector([]);
-  assert.ok(callback.has('node:inspector/promises#polish'));
-  for (const key of ['node:inspector/promises#Session', 'node:inspector/promises#Session#post']) assert.equal(callback.get(key), undefined, key);
+  for (const key of ['node:inspector/promises', 'node:inspector/promises#polish', 'node:inspector/promises#Session', 'node:inspector/promises#Session#post']) {
+    assert.equal(callback.get(key), undefined, key);
+  }
 
   const iterable = section('Iterable Compression', { name: 'iterable_compression', stability: 1, methods: [method('`polishAll(input)`')] });
   const zlib = rowsOf({ modules: [page('zlib', { stability: 2, modules: [iterable] })] });
@@ -361,6 +362,50 @@ test('a module has its rows under each of its names', () => {
   // A document without the module gives no row of its second names.
   assert.deepEqual(
     [...rowsOf(nodeDocument()).keys()].filter((key) => /^node:(assert|inspector|path|sys|zlib)\b/.test(key)),
+    [],
+  );
+});
+
+test('a module in a section has the date and the level of the section', () => {
+  // The two module names are Node's own; every member is invented.
+  const methods = [
+    method('`inspector.polish()`', added('v8.0.0')),
+    method('`inspector.wax()`'),
+    method('`inspector.oil()`', added('v22.6.0', 'v18.5.0')),
+    method('`inspector.buff()`', { stability: 1, stabilityText: 'Stability: 1.1 - Active development' }),
+    method('`inspector.scrub()`', { stability: 0 }),
+  ];
+  const promises = (level: number): Entry =>
+    section('Promises API', {
+      name: 'promises_api',
+      stability: level,
+      ...added('v19.0.0'),
+      classes: [klass('Class: `inspector.Session`')],
+      methods: [method('`inspector.brew()`', { stability: 2, ...added('v20.0.0') })],
+    });
+  const inspector = (modules: readonly Entry[]) => rowsOf({ modules: [page('inspector', { stability: 2, methods, modules })] });
+  const facts = (rows: ReadonlyMap<string, SdkSymbolRow>, key: string): unknown[] => [...levelOf(rows, key), rowAt(rows, key).added];
+
+  const both = inspector([promises(1)]);
+  assert.deepEqual(facts(both, 'node:inspector/promises'), ['1', 'page', ['19.0.0']]);
+  // A copied member has the module's level and is there no earlier than the module. One that says no date stays without.
+  assert.deepEqual(facts(both, 'node:inspector/promises#polish'), ['1', 'page', ['19.0.0']]);
+  assert.deepEqual(facts(both, 'node:inspector/promises#wax'), ['1', 'page', []]);
+  assert.deepEqual(facts(both, 'node:inspector/promises#oil'), ['1', 'page', ['22.6.0']]);
+  // A level of its own that says more than stable stays.
+  assert.deepEqual(facts(both, 'node:inspector/promises#buff').slice(0, 2), ['1', 'own']);
+  assert.deepEqual(facts(both, 'node:inspector/promises#scrub').slice(0, 2), ['0', 'own']);
+  // What the section describes itself keeps its own row.
+  assert.deepEqual(facts(both, 'node:inspector/promises#brew'), ['2', 'own', ['20.0.0']]);
+  assert.deepEqual(facts(both, 'node:inspector#polish'), ['2', 'page', ['8.0.0']]);
+
+  // A section that is not experimental gives its date alone.
+  const calm = inspector([promises(2)]);
+  assert.deepEqual(facts(calm, 'node:inspector/promises#polish'), ['2', 'page', ['19.0.0']]);
+
+  // A document without the section has no such module.
+  assert.deepEqual(
+    [...inspector([]).keys()].filter((key) => key.startsWith('node:inspector/')),
     [],
   );
 });
