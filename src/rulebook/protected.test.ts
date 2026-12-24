@@ -219,3 +219,13 @@ test('no exception and no lowering applies to the protected files', async () => 
   const judgement = await judged({ rules, today: '2026-12-23' });
   assert.deepEqual([judgement.breaks.map((finding) => finding.rule.id), judgement.advice], [[PROTECTED_RULE_ID], []]);
 });
+
+test('a path that is not plain goes into no command and no draft', () => {
+  for (const name of ['x;$(touch pwned).md', 'a`b`.md', 'run this now.md']) {
+    for (const at of [`okf/atlas/rules/${name}`, `okf/atlas/drafts/rules/${name}`]) {
+      const [finding] = found(changed(at));
+      assert.equal(finding?.draft, undefined, at);
+      assert.ok(!finding?.approved_way.text.includes(name), finding?.approved_way.text);
+    }
+  }
+});

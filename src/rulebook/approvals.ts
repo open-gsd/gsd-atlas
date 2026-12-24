@@ -17,7 +17,7 @@ import type { FileChange, Finding, RuleId } from './judge.ts';
 import { isCurrentHumanVerification, parseConcept } from './okf/frontmatter.ts';
 import { PROFILE_CONCEPT_PATH } from './profile/concept.ts';
 import { readConfirmed } from './profile/status.ts';
-import { PROTECTED_TYPES } from './protected.ts';
+import { PLAIN_PATH, PROTECTED_TYPES } from './protected.ts';
 
 export const APPROVAL_RULE_ID: RuleId = 'atlas/unreviewed-approval';
 
@@ -70,8 +70,6 @@ const RETIRE =
 const BY_HAND = 'Restore the approved version, or ask a person to add their own entry to `verified`, with the current time, and to remove `x-atlas-approval`.';
 const REPAIR = 'Correct the file so that it reads, or restore it.';
 
-/** A path that can stand in a command. Any other one is not put into a text an agent reads. */
-const PLAIN_PATH = /^[A-Za-z0-9._/-]+$/;
 const approveWay = (path: string): string =>
   `Ask a person to run \`gsd-atlas rules approve${PLAIN_PATH.test(path) ? ` ${path}` : ''}\` and to include what it writes in this change. Where it says that nothing is pending, they add their own entry to \`verified\`, with the current time.`;
 
