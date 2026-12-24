@@ -1446,10 +1446,10 @@ test('a whole import passes where only stable members are used', async () => {
   for (const code of ["import * as s from 'node:sqlite';\ns.open();", "import * as s from 'node:sqlite';\nrun(s);", "import s from 'node:sqlite';"]) {
     assert.deepEqual(await found(code), { breaks: ['experimental-api node:sqlite'], advice: [] }, code);
   }
-  // A module that the range does not have at all is missing still.
+  // A module that the range does not have at all is missing still, and the finding on its module comes with its member's.
   const late = { ...apis, 'node:gears': api({ stability: '1', added: NEW }), 'node:gears#Wheel': api({ added: NEW }) };
   assert.deepEqual(await found("import * as g from 'node:gears';\nnew g.Wheel();", 'src/x.ts', late), {
-    breaks: ['api-availability node:gears', 'api-availability node:gears#Wheel'],
+    breaks: ['api-availability node:gears', 'api-availability node:gears#Wheel', gears],
     advice: [],
   });
 });

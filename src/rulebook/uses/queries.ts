@@ -90,6 +90,9 @@ const REFS = `
 
 (object_pattern (pair_pattern key: (_) @entry.key value: (_) @entry.value)) @entry.pattern
 
+; A pattern with a rest takes more than the names it shows.
+(object_pattern (rest_pattern)) @open.pattern
+
 (assignment_pattern left: (_) @default.left) @default.node
 
 [(identifier) (shorthand_property_identifier)] @name.node
@@ -314,6 +317,9 @@ const PLAIN_REFS = `
 
 /** The wrappers that leave a value what it was, and the places that hold types, where no name is a use. */
 const TYPED_REFS = `
+; The member that a type takes of a name.
+(nested_type_identifier module: (identifier) @qualified.module name: (type_identifier) @qualified.name)
+
 ; A name in a type, and one that an export clause gives on as it stands.
 (type_identifier) @typed.name
 (type_query (identifier) @typed.name)

@@ -89,6 +89,11 @@ export interface ApiUse {
   readonly maybe_type?: true;
   /** An import of a TypeScript file whose name types use and no value does, so that it is advice (D-57). */
   readonly type_only?: true;
+  /**
+   * Of an import of a whole module whose name the file uses only before literal members or in patterns that take literal
+   * members: the keys of those members (D-58). Absent where something else is done with the name, or nothing is.
+   */
+  readonly members?: readonly string[];
 }
 
 /** What a member of a use was taken of: a shorter chain of its members. */
@@ -195,6 +200,8 @@ interface Syntax {
   readonly tested: ReadonlySet<string>;
   /** The names that are given on as they stand, by `export default`, `export =` or `import x =`. */
   readonly handedOn: ReadonlySet<string>;
+  /** The patterns that take more than the names they show: with a rest, or with a computed name. */
+  readonly open: ReadonlySet<string>;
   /** The node inside the wrappers that leave its value what it was. */
   unwrap(node: string): string;
   /** Whether a node stands where no name is a use: in a type, an import, an export list or a closing tag. */
@@ -249,6 +256,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const assigning: string[] = [];
   const errors: Interval[] = [];
   const handedOn = new Set<string>();
+  const open = new Set<string>();
 
   const unwrap =(node: string): string => {
     let current = node;
@@ -323,6 +331,11 @@ function syntaxOf(matches: readonly Match[]): Syntax {
       declarators.push({ name: match.get('declarator.name') as Capture, value });
       continue;
     }
+    const rest = match.get('open.pattern');
+    if (rest !== undefined) {
+      open.add(at(rest));
+      continue;
+    }
     const pattern = match.get('entry.pattern');
     if (pattern !== undefined) {
       const shorthand = match.get('entry.name');
@@ -331,6 +344,8 @@ function syntaxOf(matches: readonly Match[]): Syntax {
       if (key.text !== '' && !key.text.startsWith('[')) {
         const value = shorthand ?? (match.get('entry.value') as Capture);
         entries.push({ pattern: at(pattern), name: unquote(key.text), value, defaulted: match.has('entry.defaulted') });
+      } else {
+        open.add(at(pattern));
       }
       continue;
     }
@@ -434,7 +449,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const tested = new Set(assigning.map(unwrap));
 
   const broken = touching(errors);
-  return { loads, deferred, members, metas, made, names, declarators, patterns, unread, written, tested, handedOn, unwrap, ignored, broken };
+  return { loads, deferred, members, metas, made, names, declarators, patterns, unread, written, tested, handedOn, open, unwrap, ignored, broken };
 }
 
 /** What an expression reads: the members it takes, and of what. `through` holds the node of each member. */
@@ -744,8 +759,9 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
   const read = new Set<string>();
   /** Member chains a pattern takes apart, which therefore are not uses of their own. */
   const apart = new Set<string>();
-  /** The name a load is given. */
+  /** The name a load is given, and what that name stands for. */
   const named = new Map<string, string>();
+  const whole = new Map<string, Target>();
 
   for (const { name, value } of syntax.declarators) {
     const pattern = at(name);
@@ -756,8 +772,12 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
     if (!syntax.patterns.has(pattern)) {
       // A load gives its name a meaning. Another name for a bound one does not.
       if (load !== null && !/^[{[]/.test(name.text) && name.text !== '') {
-        bindings.bind(name.span, { specifier: load.specifier, members });
-        if (members.length === 0) named.set(root, name.text);
+        const target = { specifier: load.specifier, members };
+        bindings.bind(name.span, target);
+        if (members.length === 0) {
+          named.set(root, name.text);
+          whole.set(root, target);
+        }
       }
       continue;
     }
@@ -807,7 +827,8 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
   for (const [node, load] of syntax.loads) {
     if (!read.has(node)) {
       const key = apiKey(load.specifier, [], environment.isNodeModule);
-      uses.push({ key, form: load.form, span: load.span, expression: named.get(node) ?? null });
+      const bound = whole.get(node);
+      uses.push({ key, form: load.form, span: load.span, expression: named.get(node) ?? null, ...(bound === undefined ? {} : { bound }) });
     }
   }
   for (const { specifier, span } of syntax.deferred) {
@@ -815,6 +836,78 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
     if (!syntax.ignored(span)) uses.push({ key: apiKey(specifier, [], environment.isNodeModule), form: 'deferred_import', span, expression: null });
   }
   return uses;
+}
+
+/** What the file does with a name that stands for a whole module. */
+interface Sight {
+  readonly values: Set<string>;
+  readonly types: Set<string>;
+  /** Something is done with the name that does not show what is used of it. */
+  unseen: boolean;
+}
+
+/**
+ * The uses, with the members of each import of a whole module all of whose names are in sight (D-58): a name stands only
+ * before literal members, or a pattern takes literal members from it. A member in a type loads nothing, so the members of
+ * types count only where no value is taken.
+ */
+function withMembers(found: readonly Found[], matches: readonly Match[], syntax: Syntax, bindings: Bindings, environment: Environment): readonly Found[] {
+  const sights = new Map<Target, Sight>();
+  /** The names to look up: every other one would add to the work of a large file. */
+  const names = new Set<string>();
+  for (const { bound, expression } of found) {
+    if (!bound || bound.members.length > 0 || expression === null) continue;
+    sights.set(bound, { values: new Set(), types: new Set(), unseen: false });
+    names.add(expression);
+  }
+  if (sights.size === 0) return found;
+
+  const objects = new Map<string, string>();
+  for (const { object, name } of syntax.members.values()) objects.set(syntax.unwrap(object), name);
+  /** Where each name is declared, which is no use of it. */
+  const declared = new Set<string>();
+  const taken = new Map<string, readonly Entry[]>();
+  for (const { name, value } of syntax.declarators) {
+    const pattern = at(name);
+    declared.add(pattern);
+    const entries = syntax.patterns.get(pattern);
+    if (entries !== undefined && !syntax.open.has(pattern)) taken.set(syntax.unwrap(at(value)), entries);
+  }
+  const inTypes = new Set<string>();
+  const qualified = new Map<string, string>();
+  for (const match of matches) {
+    const declaration = match.get('import.default') ?? match.get('import.namespace') ?? match.get('equals.local');
+    if (declaration !== undefined) declared.add(at(declaration));
+    const typed = match.get('typed.name');
+    if (typed !== undefined) inTypes.add(at(typed));
+    const module = match.get('qualified.module');
+    if (module !== undefined) qualified.set(at(module), (match.get('qualified.name') as Capture).text);
+  }
+
+  for (const [node, { text, span }] of syntax.names) {
+    if (!names.has(text) || declared.has(node)) continue;
+    const target = bindings.resolve(text, span);
+    const sight = target ? sights.get(target) : undefined;
+    if (sight === undefined) continue;
+    const type = qualified.get(node);
+    const member = objects.get(node);
+    const entries = taken.get(node);
+    if (type !== undefined) sight.types.add(type);
+    else if (member !== undefined) (syntax.ignored(span) ? sight.types : sight.values).add(member);
+    else if (entries !== undefined) for (const { name } of entries) sight.values.add(name);
+    else if (!inTypes.has(node)) sight.unseen = true;
+  }
+
+  return found.map((use) => {
+    const { bound } = use;
+    const sight = bound ? sights.get(bound) : undefined;
+    if (!bound || sight === undefined || sight.unseen) return use;
+    const seen = sight.values.size > 0 ? sight.values : sight.types;
+    if (seen.size === 0) return use;
+    const members = [...seen].map((name) => apiKey(bound.specifier, [name], environment.isNodeModule));
+    environment.spend(members.reduce((length, key) => length + key.length, 0));
+    return { ...use, members };
+  });
 }
 
 /** The instances that are made of a class of Node's or of a global, resolved as the uses of expressions are. */
@@ -903,7 +996,7 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput, typed: boolea
   found.push(...constructUses(syntax, bindings, environment));
   // Read last, when every load has given its names their meaning. A static import needs no test read for it.
   const conditions = found.every((use) => use.static_import === true) ? undefined : conditionsOf(matches, expressionsOf(syntax, bindings, environment));
-  return found
+  return withMembers(found, matches, syntax, bindings, environment)
     .map((each): ApiUse => {
       const use = guarded(each, syntax, conditions);
       const global = /^global#([^.#]*)/.exec(use.key)?.[1];

@@ -67,6 +67,8 @@ Phase 5 then closed gaps in how the Node document is read. This section says wha
 12. **Making an instance.** Making an instance of a class is an API of its own, under the key of the class with `.new` behind it, so that a deprecated constructor is told from its class. Its row comes from the list of deprecations. Without one, the use is judged as the class.
 13. **Objects of a file.** `import.meta` and the object `module` of a file, which no import gives, have rows under `global#import.meta` and `global#module`.
 
-Known limits that stay: an import of the whole module counts as a use of it, also when only a stable member is taken from it; a marker that only some of the entries for one API carry does not speak for it; and an API that Node dropped without an entry in its list of deprecations gets no finding.
+14. **The import of a whole module.** It is a use of the module, and so of the module's level. It is passed for that level where every place in the file that names the module takes a literal member from it or names it in a type, at least one member is taken, and Node calls each of them stable (the Open GSD team's phase 5 decision D-58). A member in a type counts only where no member is taken as a value. An import that hands the module on, or takes nothing from it, is judged by the module's level.
 
-Sources: [PRD](../PRD.md) sections 4.1 and 5; the Open GSD team's phase 5 decision D-55 in `05-CONTEXT.md`; `src/sdk/node/`, `src/sdk/build.ts`, `src/rulebook/node-range.ts`, `src/host/facts.ts`, `src/host/rulebook.ts`.
+Known limits that stay: a marker that only some of the entries for one API carry does not speak for it; and an API that Node dropped without an entry in its list of deprecations gets no finding.
+
+Sources: [PRD](../PRD.md) sections 4.1 and 5; the Open GSD team's phase 5 decisions D-55 and D-58 in `05-CONTEXT.md`; `src/sdk/node/`, `src/sdk/build.ts`, `src/rulebook/node-range.ts`, `src/host/facts.ts`, `src/host/rulebook.ts`.
