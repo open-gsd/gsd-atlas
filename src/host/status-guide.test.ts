@@ -182,8 +182,8 @@ async function hosted(t: TestContext, { files = SOURCES, confirmedBy = VERSION, 
   if (confirmedBy !== false) await confirm({ root, repo: { tree: createSourceTree({ runner: createRealRunner(), repoDir: root }), worktree: root } }, confirmedBy);
 
   let current = made.host;
-  const send = (kind: string, args: unknown, origin: HostOrigin = 'mcp'): Promise<Envelope> =>
-    current.handle({ protocol: PROTOCOL_VERSION, kind, args }, { origin, allowBuild: false });
+  const send = (kind: string, args: unknown, origin: HostOrigin = 'mcp', delivered?: Promise<boolean>): Promise<Envelope> =>
+    current.handle({ protocol: PROTOCOL_VERSION, kind, args }, { origin, allowBuild: false, ...(delivered === undefined ? {} : { delivered }) });
   const status = async (): Promise<GuideStatus> => {
     const reply = await send('atlas_status', { repo: root });
     const guide = (reply as GuidedRefusal).guide ?? (reply.data as { guide?: GuideStatus } | null)?.guide;
@@ -318,4 +318,78 @@ test('an indexed repository carries the rules part in atlas_status too', async (
   const world = await hosted(t);
   assert.equal((await world.send('build', { repo: world.root }, 'cli')).ok, true);
   assert.equal((await world.status()).rules?.facts?.state, 'ready');
+});
+
+// ---------------------------------------------------------------------------------------------
+// What a session is told of the rules (D-37).
+
+const OLDER = '9.8.0-test';
+const NOTICE = /^Rules now block edits in this repository: (\d+) are enforced\. `gsd-atlas rules lower <rule>` turns one into advice\.$/m;
+
+type Hosted = Awaited<ReturnType<typeof hosted>>;
+
+/** The context a session gets as a hook event of `kind`. */
+async function contextOf(world: Hosted, id: string, kind = 'session_start', delivered?: Promise<boolean>): Promise<string> {
+  const reply = await world.send('tell', { id: `${id}-${kind}`, kind, session: world.session(id) }, 'hook', delivered);
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  return (reply.data as { context?: string }).context ?? '';
+}
+
+test('the notice is given once, when the facts are there', async (t) => {
+  const world = await hosted(t, { confirmedBy: OLDER, seeded: false, files: { ...SOURCES, [LOGGER_FILE]: concept('Governed Rule', LOGGER_FRONT) } });
+  const early = await contextOf(world, 's1');
+  assert.doesNotMatch(early, NOTICE);
+  assert.match(early, /^Node facts: missing\./m);
+
+  await world.seed();
+  const told = await contextOf(world, 's2');
+  assert.equal(NOTICE.exec(told)?.[1], String(BUILT_IN + 1), told);
+  assert.doesNotMatch(told, /^Node facts:/m);
+  assert.doesNotMatch(await contextOf(world, 's3'), NOTICE);
+  await world.restart();
+  assert.doesNotMatch(await contextOf(world, 's4'), NOTICE);
+});
+
+test('a notice whose reply was lost is given again, and two replies on their way carry it once', async (t) => {
+  const world = await hosted(t, { confirmedBy: OLDER });
+  let lose: (delivered: boolean) => void = () => {};
+  const lost = new Promise<boolean>((resolve) => {
+    lose = resolve;
+  });
+  assert.match(await contextOf(world, 's1', 'session_start', lost), NOTICE);
+  assert.doesNotMatch(await contextOf(world, 's2'), NOTICE, 'the first one may still arrive');
+  lose(false);
+  await lost;
+  assert.match(await contextOf(world, 's3'), NOTICE);
+  assert.doesNotMatch(await contextOf(world, 's4'), NOTICE);
+});
+
+test('a profile confirmed by this version brings no notice, also after an upgrade', async (t) => {
+  const current = await hosted(t);
+  assert.doesNotMatch(await contextOf(current, 's1'), NOTICE);
+  // The same state directory under a later version.
+  const later = await hosted(t, { host: { version: '10.0.0-test', stateDir: current.stateDir } });
+  assert.match(await contextOf(later, 's1'), NOTICE, 'another repository has its own notice');
+});
+
+test('a session is told the open breaks, what cannot be read, and the same before compaction', async (t) => {
+  const files = { ...SOURCES, [LOGGER_FILE]: concept('Governed Rule', LOGGER_FRONT), 'okf/atlas/rules/one.md': BROKEN };
+  const world = await hosted(t, { files });
+  const command = { action: 'command', command: 'echo generate', session: world.session('s1') };
+  assert.equal((await world.send('tell', { id: 'c1', kind: 'before_action', ...command }, 'hook')).ok, true);
+  world.write('src/a.ts', "import log from 'invented-logger';\nlog('hello');\n");
+  assert.equal((await world.send('tell', { id: 'c1', kind: 'after_action', ...command }, 'hook')).ok, true);
+
+  const told = await contextOf(world, 's1');
+  assert.match(told, /^Open findings:\n- repo\/logger in src\/a\.ts: invented-logger$/m);
+  assert.match(told, /^Rules: 1 rule file cannot be read\. `gsd-atlas status` names them\.$/m);
+  assert.doesNotMatch(told, /one\.md|Use the team/, 'no repository text');
+  assert.equal(await contextOf(world, 's1', 'before_compaction'), told);
+});
+
+test('without a profile a session is told of unreadable files and no notice', async (t) => {
+  const world = await hosted(t, { confirmedBy: false, files: { ...SOURCES, 'okf/atlas/rules/one.md': BROKEN } });
+  const told = await contextOf(world, 's1');
+  assert.match(told, /^Rules: 1 rule file cannot be read\./m);
+  assert.doesNotMatch(told, /Rules now block|^Node facts:/m);
 });
