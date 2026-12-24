@@ -78,17 +78,20 @@ export interface Fact {
   };
 }
 
-/** What a family says of one use: nothing, or a finding and the key it is counted and allowed by. */
-export type Decision =
-  | 'pass'
-  | {
-      readonly found: 'break' | 'advice';
-      readonly key: string;
-      readonly approved_way: { readonly text: string; readonly example?: string };
-      readonly facts: readonly Fact[];
-      /** The use is of a global that browsers have too, so it blocks only in a file that loads a Node module (D-54). */
-      readonly shared?: true;
-    };
+/** A finding of one use, and the key it is counted and allowed by. */
+export interface Found {
+  readonly found: 'break' | 'advice';
+  readonly key: string;
+  readonly approved_way: { readonly text: string; readonly example?: string };
+  readonly facts: readonly Fact[];
+  /** The use is of a global that browsers have too, so it blocks only in a file that loads a Node module (D-54). */
+  readonly shared?: true;
+  /** A second finding of the same rule about the use, under another key: the module of a member that is itself named. */
+  readonly also?: Found;
+}
+
+/** What a family says of one use: nothing, or what it found. */
+export type Decision = 'pass' | Found;
 
 export interface Family {
   readonly id: `atlas/${string}`;

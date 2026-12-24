@@ -15,7 +15,7 @@ import { availabilityOver } from '../node-range.ts';
 import type { Availability } from '../node-range.ts';
 import type { ApiUse } from '../uses/analyse.ts';
 import { guardedRange } from '../uses/guards.ts';
-import type { ApiFacts, Context, Decision, Fact, FactsPort, Family } from './index.ts';
+import type { ApiFacts, Context, Decision, Fact, FactsPort, Family, Found } from './index.ts';
 import { fill, WORDING } from './wording.ts';
 
 const EXPERIMENTAL = 1;
@@ -208,7 +208,7 @@ const availability: Family = {
 };
 
 /** The finding that `used`, or the module its level comes from, is experimental. */
-function experimentalOf(found: 'break' | 'advice', used: string, api: ApiFacts, facts: FactsPort, context: Context): Decision {
+function experimentalOf(found: Found['found'], used: string, api: ApiFacts, facts: FactsPort, context: Context): Found {
   const { key, subject } = levelled(used, api);
   const replacement = replacementOf(api, facts, context);
   const statement = fill(WORDING.experimentalFact, { subject, stability: String(api.stability), version: api.version });
@@ -222,11 +222,11 @@ function experimentalOf(found: 'break' | 'advice', used: string, api: ApiFacts, 
 }
 
 /**
- * The level of the module that the approved way of a missing API loads. A member that only newer lines document has no
- * level on the lines of the range, and following the way would then be refused for the module's: so both are told at
- * once. The finding stands only beside one about availability, and is advice where that one is.
+ * The level of the module that the approved way of a missing API loads. Following the way would be refused for it, so it
+ * is told at once, whether or not the member has a level of its own. The finding stands only beside one about
+ * availability, and is advice where that one is.
  */
-function loadedByWay(use: ApiUse, facts: FactsPort, context: Context): Decision {
+function loadedByWay(use: ApiUse, facts: FactsPort, context: Context): Found | 'pass' {
   const module = moduleOf(use.key);
   // A module that is used itself, and a global, have no level but their own.
   const loaded = module === use.key ? null : facts.api(module);
@@ -244,8 +244,11 @@ const experimental: Family = {
 
   decide(use, facts, context): Decision {
     const api = facts.api(use.key);
-    if (api !== null && levelOf(api) === EXPERIMENTAL) return experimentalOf('break', use.key, api, facts, context);
-    return loadedByWay(use, facts, context);
+    const own = api !== null && levelOf(api) === EXPERIMENTAL ? experimentalOf('break', use.key, api, facts, context) : null;
+    const module = loadedByWay(use, facts, context);
+    if (own === null) return module;
+    // A level of the module's page is the module's finding already.
+    return module === 'pass' || module.key === own.key ? own : { ...own, also: module };
   },
 };
 

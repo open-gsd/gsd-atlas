@@ -22,7 +22,7 @@ import { isBuiltin } from 'node:module';
 import { allowCommand, authoredFindings, concerns, IMPORTS, landed, shownId, takenThrough } from './authored.ts';
 import type { ActiveRule, AuthoredDecision } from './authored.ts';
 import { FAMILIES } from './families/index.ts';
-import type { Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
+import type { Context, Fact, FactsPort, Family, Found } from './families/index.ts';
 import { isReplaced } from './families/node.ts';
 import { markedUnder } from './families/typescript.ts';
 import { BUILTIN_FAMILIES, fill, WORDING } from './families/wording.ts';
@@ -174,8 +174,6 @@ const codeName = (change: FileChange): string | undefined => [landed(change), ch
 /** Code unit order, which no locale changes. */
 const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-type Found = Exclude<Decision, 'pass'>;
-
 /** What one rule says of one file, by key, with how many uses would block. A use that would block stands for its key. */
 type InFile = AuthoredDecision['byKey'];
 
@@ -204,17 +202,20 @@ function inFile(family: Family, uses: readonly ApiUse[], path: string, facts: Fa
     // A global of Node's that the file replaces is judged by the hand-written rules alone.
     if (isReplaced(use)) continue;
     const { judged, read } = judgedAs(use, facts);
-    const found = family.decide(judged, facts, context);
-    if (found === 'pass') continue;
-    const known = byKey.get(found.key) ?? { finding: findingOf(family, found, path), blocking: 0, ...(found.shared === true ? { shared: true } : {}) };
-    takenThrough(known, use);
-    // A use in text that did not parse can only advise.
-    if (found.found === 'break' && !use.in_error && (read === undefined || !counted.has(read))) {
-      if (known.blocking === 0) known.finding = findingOf(family, found, path);
-      known.blocking += 1;
-      if (read !== undefined) counted.add(read);
+    const decided = family.decide(judged, facts, context);
+    if (decided === 'pass') continue;
+    const repeated = read !== undefined && counted.has(read);
+    for (const found of decided.also === undefined ? [decided] : [decided, decided.also]) {
+      const known = byKey.get(found.key) ?? { finding: findingOf(family, found, path), blocking: 0, ...(found.shared === true ? { shared: true } : {}) };
+      takenThrough(known, use);
+      // A use in text that did not parse can only advise.
+      if (found.found === 'break' && !use.in_error && !repeated) {
+        if (known.blocking === 0) known.finding = findingOf(family, found, path);
+        known.blocking += 1;
+        if (read !== undefined) counted.add(read);
+      }
+      byKey.set(found.key, known);
     }
-    byKey.set(found.key, known);
   }
   return byKey;
 }
