@@ -78,6 +78,11 @@ const REVOKED = /Type:\s*(?:Deprecation revoked|Revoked)/i;
 const GLOBAL_HEADING = /^(Class:? )?`([A-Za-z_$][A-Za-z0-9_$]*)(\([^`]*\))?`$/;
 /** A key of a member written straight on a module. */
 const DIRECT = /^node:[^#]+#[^#.]+$/;
+/**
+ * Real keys stay far below this. Nested names are joined into one key, so without a bound the keys of a crafted document
+ * grow with its depth for every entry below.
+ */
+const MAX_KEY_LENGTH = 256;
 /** Real documents nest about five levels. */
 const MAX_DEPTH = 32;
 
@@ -259,7 +264,11 @@ function walk(document: Entry, sourceUrl: string): Walked {
   }
 
   /** `named` is false for a bare heading below a member: that name alone does not stand for its API in a note. */
-  function add(key: string, kind: string, entry: Entry, context: Pick<Context, 'pageStability' | 'held'>, named = true): void {
+  function add(key: string, kind: string, entry: Entry, context: Pick<Context, 'pageStability' | 'held'>, named = true): boolean {
+    if (key.length > MAX_KEY_LENGTH) {
+      skipped += 1;
+      return false;
+    }
     const mine = stabilityOf(entry);
     // The entry's own level, else that of the nearest class, object or section, else its page's.
     const [stability, stabilityFrom]: readonly [string | null, SdkSymbolRow['stabilityFrom']] =
@@ -288,6 +297,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
 
     const name = named && isImportable(key) ? dottedName(entry)?.join('.') : undefined;
     if (name !== undefined) written.set(name, (written.get(name) ?? new Set()).add(key));
+    return true;
   }
 
   function listedEntry(entry: Entry): void {
@@ -407,7 +417,8 @@ function walk(document: Entry, sourceUrl: string): Walked {
         }
       }
     }
-    add(key, kind, entry, context, holder === undefined || parts.length > 1);
+    // What is below a key that is over the bound has a longer one, and is not read.
+    if (!add(key, kind, entry, context, holder === undefined || parts.length > 1)) return;
     below(entry, { name: parts.at(-1) as string, written: parts.join('.'), key, called: list !== 'properties' }, context);
   }
 
@@ -420,7 +431,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
       return;
     }
     const key = heldBy === undefined ? outside(parts, context, true) : `${heldBy}#${parts.at(-1) as string}`;
-    add(key, 'class', entry, context);
+    if (!add(key, 'class', entry, context)) return;
     const inClass = { name: parts.at(-1) as string, key };
     const within = heldBy === undefined ? {} : { heldClass: true as const };
     children(entry, { ...context, ...within, inClass, held: stabilityOf(entry) ?? context.held, depth: context.depth + 1 });

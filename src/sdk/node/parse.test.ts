@@ -779,3 +779,16 @@ test('a class inside a class below a property is reached through the property', 
   ]);
   assert.deepEqual(under(rows, 'node:gadgets#'), []);
 });
+
+test('nested names give no key without end, and what is over the bound is counted', () => {
+  const long = (letter: string): string => letter.repeat(200);
+  const leaves = Array.from({ length: 50 }, (_, index) => property(`\`leaf${String(index)}\` Type: {number}`));
+  let held = property(`\`${long('a')}\` Type: {number}`, { properties: leaves });
+  for (let depth = 0; depth < 20; depth += 1) held = property(`\`${long('b')}\` Type: {number}`, { properties: [held, ...leaves] });
+  const made = parse({ modules: [page('widgets', { properties: [held], classes: [klass(`Class: \`${long('c')}\``, { methods: [method(`\`x.${long('d')}()\``)] })] })] });
+  const longest = Math.max(...made.symbols.map((row) => row.key.length));
+  assert.ok(longest <= 256, String(longest));
+  // The module, the outermost property, its leaves and the class are what is left. The rest is counted where it starts.
+  assert.equal(made.symbols.length, 53);
+  assert.equal(made.skipped, 2);
+});
