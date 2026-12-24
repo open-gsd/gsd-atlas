@@ -7,7 +7,12 @@
  * - not deprecated when a replacement is named; without one, and for a Legacy API, it is advice (D-05).
  *
  * A replacement is named as the approved way only when it passes the same three tests (PROF-06); a built-in of JavaScript's
- * own, which Node gives no level, only when every allowed version has it (D-53). What is not known is never a finding. A finding about a global that browsers have too says so, and the judge decides by the file (D-54).
+ * own, which Node gives no level, only when every allowed version has it (D-53). A finding about a global that browsers
+ * have too says so, and the judge decides by the file (D-54).
+ *
+ * What is not known is never a finding, but for one level: a name that no document has an entry for, in a module that is
+ * experimental on the range, has the module's level (D-57). In a TypeScript file such a name may be a type, so an import of
+ * it blocks only where the file shows a value, and is advice otherwise.
  */
 import { compare } from 'semver';
 
@@ -250,7 +255,7 @@ function experimentalOf(found: Found['found'], used: string, api: ApiFacts, fact
  * the approved way loads the module, following the way would be refused for that level, so it is told at once, whether or
  * not the member has a level of its own, and it is advice where the other finding is. Where availability finds nothing, a
  * member that no line of the range describes has its module's level, which no guard excuses, and so does a name that the
- * facts do not know at all.
+ * facts do not know at all, which is advice where it may be a type of TypeScript's.
  */
 function onModule(use: ApiUse, facts: FactsPort, context: Context): Found | 'pass' {
   const module = moduleOf(use.key);
@@ -261,7 +266,10 @@ function onModule(use: ApiUse, facts: FactsPort, context: Context): Found | 'pas
   // The making of an instance of a name that no fact knows stands beside the use of the name, which is judged.
   if (api === null && use.form === 'construct') return 'pass';
   const missing = availability.unchecked(facts, context) === null ? availability.decide(use, facts, context) : 'pass';
-  if (api === null || missing === 'pass') return experimentalByModule(use.key, api, facts) ? experimentalOf('break', module, loaded, facts, context) : 'pass';
+  if (api === null || missing === 'pass') {
+    if (!experimentalByModule(use.key, api, facts)) return 'pass';
+    return experimentalOf(api === null && use.maybe_type === true ? 'advice' : 'break', module, loaded, facts, context);
+  }
   return wayElsewhere(api, facts, context) === null ? experimentalOf(missing.found, module, loaded, facts, context) : 'pass';
 }
 

@@ -3,7 +3,8 @@
  * other: an import, a re-export, a `require`, an awaited import with a literal name, a member of a name those bind while
  * nothing shadows it, and a global the environment has that the file declares nowhere. A member of `import.meta` is one of
  * a global of that name. Making an instance of a class is a use beside the use of the class. A computed member, a name handed on and a method on a value of unknown type give nothing: a member
- * is never matched by its name alone.
+ * is never matched by its name alone. A TypeScript file can name a type as it names a value, so an import that no value
+ * of the file shows, and a name exported again from its module, are marked as ones that may be types.
  *
  * Code that does not parse is `unchecked`, and what could be read of it still comes back, with the uses that stand in
  * broken code marked.
@@ -19,7 +20,7 @@ import { GRAMMAR_LIMITS } from '../../grammar-engine/index.ts';
 import type { Capture, GrammarEngine, GrammarRunResult, LoadedGrammar } from '../../grammar-engine/index.ts';
 import { readManifest, readModuleInputs } from '../../lang/index.ts';
 import { bindingsOf, innermost, intervalOf, nodeOf, position } from './bindings.ts';
-import type { Bindings, Interval } from './bindings.ts';
+import type { Bindings, Interval, Target } from './bindings.ts';
 import { conditionsOf, guardOf } from './guards.ts';
 import type { Conditions, Expressions, Guard } from './guards.ts';
 import { apiKey, moduleOfKey } from './key.ts';
@@ -81,6 +82,11 @@ export interface ApiUse {
   readonly within?: readonly Holding[];
   /** A use of a global that the file also gives a value by its name, which may be another thing than the environment's. */
   readonly assigned?: true;
+  /**
+   * A name that a TypeScript file imports or exports again and does not show to be a value, so that it may be a type, which
+   * loads nothing. Of a name without an entry, such a use is advice.
+   */
+  readonly maybe_type?: true;
 }
 
 /** What a member of a use was taken of: a shorter chain of its members. */
@@ -185,6 +191,8 @@ interface Syntax {
   readonly written: ReadonlySet<string>;
   /** The nodes that `??=`, `||=` or `&&=` read to test them. */
   readonly tested: ReadonlySet<string>;
+  /** The names that are given on as they stand, by `export default`, `export =` or `import x =`. */
+  readonly handedOn: ReadonlySet<string>;
   /** The node inside the wrappers that leave its value what it was. */
   unwrap(node: string): string;
   /** Whether a node stands where no name is a use: in a type, an import, an export list or a closing tag. */
@@ -238,6 +246,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const targets: string[] = [];
   const assigning: string[] = [];
   const errors: Interval[] = [];
+  const handedOn = new Set<string>();
 
   const unwrap =(node: string): string => {
     let current = node;
@@ -345,6 +354,11 @@ function syntaxOf(matches: readonly Match[]): Syntax {
       targets.push(at(target));
       continue;
     }
+    const handed = match.get('handed.name');
+    if (handed !== undefined) {
+      handedOn.add(at(handed));
+      continue;
+    }
     const assigns = match.get('tested.node');
     if (assigns !== undefined) {
       assigning.push(at(assigns));
@@ -417,7 +431,8 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const written = new Set(targets.map(unwrap));
   const tested = new Set(assigning.map(unwrap));
 
-  return { loads, deferred, members, metas, made, names, declarators, patterns, unread, written, tested, unwrap, ignored, broken: touching(errors) };
+  const broken = touching(errors);
+  return { loads, deferred, members, metas, made, names, declarators, patterns, unread, written, tested, handedOn, unwrap, ignored, broken };
 }
 
 /** What an expression reads: the members it takes, and of what. `through` holds the node of each member. */
@@ -470,6 +485,8 @@ type Found = Omit<ApiUse, 'in_error' | 'static_import' | 'guard' | 'within'> & {
   /** The code says in some way that the member may be missing. */
   readonly unsure?: boolean;
   readonly above?: readonly Above[];
+  /** What the specifier of an import binds, or null for one that exports a name again. */
+  readonly bound?: Target | null;
 };
 
 /** The uses of the `import` and `export … from` statements. What an import binds is told to `bindings`. */
@@ -503,8 +520,10 @@ function statementUses(matches: readonly Match[], bindings: Bindings, isNodeModu
       if (typed.has(at(specifier))) continue;
       const name = unquote((match.get(exported ? 'export.name' : 'import.name') as Capture).text);
       const local = exported ? undefined : (match.get('import.alias') ?? match.get('import.name'));
-      if (local !== undefined) bindings.bind(local.span, { specifier: source, members: [name] });
+      const target = local === undefined ? null : { specifier: source, members: [name] };
+      if (local !== undefined && target !== null) bindings.bind(local.span, target);
       uses.push({
+        bound: target,
         key: apiKey(source, [name], isNodeModule),
         form: exported ? 'reexport' : name === 'default' ? 'module_import' : 'named_import',
         span: specifier.span,
@@ -529,6 +548,23 @@ function statementUses(matches: readonly Match[], bindings: Bindings, isNodeModu
     uses.push({ key: apiKey(source, [], isNodeModule), form: 'require', span: statement.span, expression: local.text });
   }
   return uses;
+}
+
+/**
+ * The statements' uses of a TypeScript file, with those marked that may be of a type: a name that is exported again, and an
+ * import that no name reads where only a value can stand. A name in a type, one that an inner scope declares and one that
+ * is only given on show no value.
+ */
+function markedTypes(statements: readonly Found[], syntax: Syntax, bindings: Bindings): Found[] {
+  // Only these names are looked up: every other one would add to the work of a large file.
+  const imported = new Set(statements.flatMap(({ bound, expression }) => (bound && expression !== null ? [expression] : [])));
+  const values = new Set<Target>();
+  for (const [node, { text, span }] of syntax.names) {
+    if (!imported.has(text) || syntax.ignored(span) || syntax.handedOn.has(node)) continue;
+    const target = bindings.resolve(text, span);
+    if (target) values.add(target);
+  }
+  return statements.map((use) => (use.bound === undefined || (use.bound !== null && values.has(use.bound)) ? use : { ...use, maybe_type: true }));
 }
 
 /** One key that an expression names, and how it uses it. */
@@ -799,7 +835,7 @@ function expressionsOf(syntax: Syntax, bindings: Bindings, environment: Environm
 const byPlace = (a: ApiUse, b: ApiUse): number => a.span.startLine - b.span.startLine || a.span.startColumn - b.span.startColumn;
 
 /** The use with its guard, and with the guard of each thing above it. */
-function guarded({ above, unsure, ...use }: Found, syntax: Syntax, conditions: Conditions | undefined): ApiUse {
+function guarded({ above, unsure, bound: _bound, ...use }: Found, syntax: Syntax, conditions: Conditions | undefined): ApiUse {
   const full = { static_import: false, ...use, in_error: syntax.broken(use.span) };
   const guard = (conditions === undefined ? null : guardOf(full, conditions)) ?? (unsure === true ? ({ kind: 'unread' } as const) : null);
   if (above === undefined) return { ...full, guard };
@@ -812,7 +848,8 @@ function guarded({ above, unsure, ...use }: Found, syntax: Syntax, conditions: C
   return { ...full, guard, within };
 }
 
-function usesOf(captures: readonly Capture[], input: AnalyseInput): ApiUse[] {
+/** `typed`: the file is one of TypeScript, where a name may be a type. */
+function usesOf(captures: readonly Capture[], input: AnalyseInput, typed: boolean): ApiUse[] {
   // Called, not spread: the two questions may be methods of the input.
   const environment: Environment = {
     isNodeModule: (specifier) => input.isNodeModule(specifier),
@@ -829,7 +866,8 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput): ApiUse[] {
     if (member === undefined || object === undefined || !/^(globalThis|global)$/.test(object.text)) continue;
     if (bindings.resolve(object.text, object.span) === undefined) bindings.own(member.name);
   }
-  const found = statementUses(matches, bindings, environment.isNodeModule);
+  const statements = statementUses(matches, bindings, environment.isNodeModule);
+  const found = typed ? markedTypes(statements, syntax, bindings) : statements;
   // Before the members: a global stands before the member that is taken of it.
   if (environment.isGlobal !== undefined) found.push(...globalUses(syntax, bindings, environment.isGlobal));
   found.push(...expressionUses(syntax, bindings, environment));
@@ -891,7 +929,7 @@ export function createUseAnalyser(options: { readonly engine: GrammarEngine; rea
       if (DECLARATION_FILE.test(input.path)) return { uses: [] };
       try {
         const run: GrammarRunResult = await (await loaded(reader)).run(input.content);
-        const uses = usesOf(run.captures, input);
+        const uses = usesOf(run.captures, input, reader.queries === USE_QUERIES.typescript);
         // A text the parser had to guess at is not read through.
         return run.errorBytes > 0 || run.missingNodes > 0 ? { unchecked: 'parse_failed', uses } : { uses };
       } catch {
