@@ -4,7 +4,8 @@
  *
  * A build starts when a range is wanted whose lines the catalog lacks, one at a time, for every range wanted so far. A
  * process that stays rechecks at its start and then once a day, and a person refreshes on demand. A build that failed
- * waits for one of those two, so that no event repeats it. With the download turned off, or with nothing to download
+ * waits for one of those two, so that no event repeats it. A range is waited for only until its own lines are there or
+ * have failed: what a build reads after them holds nobody. With the download turned off, or with nothing to download
  * through, nothing is requested.
  *
  * The catalog is opened for one job at a time and closed after it. It is a cache: a refresh removes a file that is
@@ -141,6 +142,9 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
   /** Ranges a build is queued or running for. */
   const pending = new Set<string>();
   const abort = new AbortController();
+  /** Ranges whose lines the running build has behind it, and who waits for one of the others to be. */
+  const behind = new Set<string>();
+  const waiting = new Map<string, Set<() => void>>();
   let view = NOTHING_SEEN;
   let report: BuildReport | undefined;
   /** The jobs run one after the other; this settles with the last of them. */
@@ -183,12 +187,29 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
   async function build(catalog: Catalog): Promise<BuildReport> {
     const { held } = viewOf(catalog);
     let covered: readonly string[] | undefined;
+    let newest = 0;
+    const done = new Set<number>();
     report = await buildNodeFacts({
       catalog,
       clock,
       fetch: request,
       signal: abort.signal,
-      linesFor: (newest) => {
+      beforeLine: (line, soFar) => {
+        view = viewOf(catalog);
+        for (const range of new Set([...(covered ?? []), ...pending])) {
+          const tried = covered?.includes(range) === true && linesFrom(range, newest).every((each) => done.has(each) || !view.released.has(each));
+          if (behind.has(range) || !(tried || covers(view, range))) continue;
+          // What the lines so far gave, for a caller that asks why the range is missing.
+          report = { built: [...soFar.built], kept: [...soFar.kept], failed: [...soFar.failed] };
+          settle(range);
+          behind.add(range);
+          for (const resolve of waiting.get(range) ?? []) resolve();
+          waiting.delete(range);
+        }
+        done.add(line);
+      },
+      linesFor: (released) => {
+        newest = released;
         covered = [...wanted];
         const ascending = (lines: readonly number[]): readonly number[] => [...lines].sort((a, b) => a - b);
         const needed = ascending(covered.flatMap((range) => linesFrom(range, newest)));
@@ -198,12 +219,23 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
     });
     view = viewOf(catalog);
     // Without a release list no line was asked for, and every range wanted by now has had its try.
-    for (const range of covered ?? [...wanted]) {
-      pending.delete(range);
-      if (covers(view, range)) failed.delete(range);
-      else failed.add(range);
-    }
+    for (const range of covered ?? [...wanted]) settle(range);
+    behind.clear();
     return report;
+  }
+
+  /** The running build can do nothing more for `range`: it has its lines, or they failed. */
+  function settle(range: string): void {
+    pending.delete(range);
+    if (covers(view, range)) failed.delete(range);
+    else failed.add(range);
+  }
+
+  /** Settles when the jobs so far have ended, or before that when the lines of `range` are behind the running build. */
+  function lines(range: string): Promise<unknown> {
+    if (behind.has(range)) return Promise.resolve();
+    const turn = new Promise<void>((resolve) => waiting.set(range, (waiting.get(range) ?? new Set()).add(resolve)));
+    return Promise.race([tail, turn]);
   }
 
   /** A catalog error ends every wait, and is not tried again before the next recheck or refresh. */
@@ -312,8 +344,10 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
     async ready(range) {
       if (disabled) return 'off';
       want(range);
+      // What is stored needs no wait, also where the running build has not looked since it was stored.
+      if (!covers(view, range)) await look().catch(ignore);
       if (!covers(view, range)) {
-        await tail;
+        await lines(range);
         // Another process may have built them.
         if (!covers(view, range) && !closed) await look().catch(ignore);
       }

@@ -30,6 +30,8 @@ export interface BuildNodeFactsOptions {
    * that a build that is cut short leaves out the last ones. Profiles and ranges are the caller's.
    */
   readonly linesFor: (newestMajor: number) => readonly number[];
+  /** Told before each released line with what was done so far, so that a caller can act once the lines it waits for are behind. */
+  readonly beforeLine?: ((line: number, soFar: BuildReport) => void) | undefined;
   readonly fetch?: typeof fetch | undefined;
   readonly clock: Clock;
   /** Aborting leaves complete lines only. */
@@ -220,6 +222,7 @@ async function run(options: BuildNodeFactsOptions): Promise<Run> {
     for (const line of lines) {
       const release = releases.of(line);
       if (release === undefined) continue;
+      options.beforeLine?.(line, found);
       released += 1;
       // A turn between lines, so that a long build does not hold up the process it runs in.
       await nextTurn();
