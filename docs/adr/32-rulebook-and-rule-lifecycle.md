@@ -53,3 +53,51 @@ The open point on issue 23 was whether a person must sign off a rule from a cano
 | Common caller: `check` and `guide`, plus a steward face (`refresh`, `propose`, `pending`, `decide`) | One-line call for the enforcer | The steward face is shallow. Its rule that a block needs an approved way is kept (decision 4) |
 
 Sources: PRD sections 4.1, 4.2, 4.3 and 8; [23-governed-rules-as-okf-concepts](23-governed-rules-as-okf-concepts.md); `docs/SDK-PROVIDERS.md`; the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-23: the rule file, approval, exceptions, protected files and the asked check (Proposed)
+
+Phase 5 built the Rulebook for Node and TypeScript. This section says what the code does.
+
+1. **A rule a person writes** is an OKF concept ([23](23-governed-rules-as-okf-concepts.md)). A business can write against this format. An invented example, `okf/atlas/rules/logger.md`, shown here as `repo/logger`:
+
+   ```markdown
+   ---
+   type: Governed Rule
+   title: Log through the project logger
+   status: stable
+   x-atlas-check:
+     kind: banned_import
+     specifier: invented-console-logger
+   x-atlas-approved-way:
+     text: Import `log` from `src/logger.js`.
+   ---
+   Every service writes one structured line for each event.
+   ```
+
+   `x-atlas-check` is one of `banned_import` (`specifier`, where a trailing `/*` means every path below it, and optionally `folders`), `banned_symbol` (`symbol`, a symbol key) or `required_lint_rule` (`linter_rule`, and optionally `options` and `folders`). A rule without a check is guidance. A rule without an approved way never blocks (decision 4).
+2. **An exception** allows one symbol under one rule. An invented example, `okf/atlas/exceptions/logger-in-scripts.md`:
+
+   ```markdown
+   ---
+   type: Rule Exception
+   x-atlas-exception:
+     rule: repo/logger
+     api: invented-console-logger
+     in: scripts
+     until: "2027-06-30"
+   ---
+   The release script runs before the logger is built.
+   ```
+
+   `rule` and `api` are required. `in` narrows it to a folder or file, `until` is the last day it holds, and `fact-sha256` records the fact it was given for: when that fact changes, the exception keeps holding and is listed for review. The body is the reason and is required. A comment in code is not an exception, and Atlas reads none.
+3. **A lowered rule** (`okf/atlas/lowered/`, `x-atlas-lowering: {rule}`, the body as the reason) makes a built-in rule advise in this repository. Only a built-in rule can be lowered, and only by the repository.
+4. **Precedence as built** (decision 9). Every rule a change breaks is reported, so no rule weakens another. A repository's exception never opens a shared rule, and a shared one never opens a repository's rule. Both can open a built-in rule.
+5. **Approval is of content.** A person approves with `gsd-atlas rules approve`, `rules allow` or `rules lower` at a terminal, typing an id. The file then holds that person's `verified` entry and a hash of the content that was approved. It is a hash and not a signature: Atlas does not prove who typed an id, and the reviewer of the pull request is the safeguard. An approval written by hand records no hash.
+6. **The version in force is the approved one.** A file of the working tree applies once it is approved. Until then the approved version of the last commit applies, so an edit, a deletion or a broken file does not switch a rule off or widen an exception. A file of the shared folder has no committed version.
+7. **The environment profile follows the same order** (decision 6). The last committed, confirmed profile stays in force until a person confirms a change, and a check against a base uses the confirmed profile of the base. Two limits. A profile that was confirmed, never committed and then changed leaves Atlas advising only. A profile changed or deleted and committed in one go ends enforcement for later edits: the commit check asks for the approval of that change where the commit hook runs, and a commit that skips the hook is caught only by the check against a base.
+8. **Two built-in rules guard these files, and neither takes an exception.** Like other rules they block only under a confirmed profile, and advise otherwise. `atlas/protected-files`: an agent's edit or shell command does not change a rule, exception, lowered rule, checklist, the profile or a file of the shared folder; it writes a draft where a draft can stand in. `atlas/unreviewed-approval`: in a check of staged files or against a base, a change of one of these files carries a person's approval of what it says, and every approval given, missing or removed is listed for the reviewer. A command that changes and commits such a file in one go is not seen in the session, and the shared folder outside the worktree is not looked at after a command.
+9. **Exact facts.** The Node families are defined in Atlas's code, with approved ways in Atlas's own words, and are not OKF files (decision 7). The prose-interpreted class of decision 3 is not built.
+10. **An asked check runs the full lane** (decision 8). Decision 8 gives that lane to commit, CI and Warden. A check an agent asks for through `ask` now runs it too, so a rule that only a linter can check is also judged then, and the text for a rule that was not checked says that an ask, the commit check and CI judge it. The edit hook stays in the fast lane. There is one exception to equal verdicts of an ask, the commit hook and CI: while the repository's ESLint configuration files are not those of the last commit, an ask leaves the linter's rules unchecked with that reason ([4](4-command-runner.md)). That does not cover a local file or package that the configuration loads. An ask about the working tree also asks for no approval (point 8), since nothing is committed yet; an ask against a base does.
+11. **`.tsx` files are not parsed.** Rules that need the parser are unchecked for them. A required linter rule still runs on them.
+
+Sources: [PRD](../PRD.md) sections 4.2 and 4.3; the Open GSD team's phase 5 decisions D-15, D-23, D-26, D-49 and D-50 in `05-CONTEXT.md`; `src/rulebook/`, `src/host/check.ts`, `src/host/profile-reading.ts`.

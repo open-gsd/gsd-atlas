@@ -38,3 +38,16 @@ From Apple Developer's *Agentic coding practice* Episodes 4 and 5 (the Open GSD 
 4. **Which source class a rule belongs to** is declared by its source adapter, never by the rule file itself.
 
 Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-23: the types, the folders, drafts and the shared folder (Proposed)
+
+Phase 5 built the OKF reader of decision 1. The Rulebook runs the checks ([32](32-rulebook-and-rule-lifecycle.md)), in the place that decision gives to Policy. This section says what the code reads.
+
+1. **Types.** `Governed Rule`, `Rule Exception`, `Rule Lowering` and `Checklist`. The environment profile is an `Environment Profile` concept. The keys of a rule are `x-atlas-check`, `x-atlas-approved-way` and `x-atlas-platforms`; an exception has `x-atlas-exception` and a lowering `x-atlas-lowering`. Frontmatter is plain data, and an `x-atlas-*` key that means nothing on a type is ignored.
+2. **Folders.** `okf/atlas/rules`, `okf/atlas/exceptions`, `okf/atlas/lowered` and `okf/atlas/checklists` say what their files are. Elsewhere under `okf/`, a file's `type` decides. The id of a concept comes from its path. A path set in configuration (decision 4) is not built.
+3. **Status.** A concept without `status` is `stable`, as in OKF v0.3, and still needs a person's current verification before anything is enforced. A `draft` or `deprecated` concept enforces nothing.
+4. **Drafts.** An agent's proposal is a file under `okf/atlas/drafts/` with the path the concept would have. It has `status: draft` and `generated.by: agent:<name>`, and it holds no verification by a person and no approval. A draft blocks nothing and allows nothing. A person makes it a concept with `gsd-atlas rules approve`. There is no command that proposes a rule.
+5. **The shared folder.** A business's bundle is a folder that the user's configuration names, never the repository ([3](3-trust-boundaries.md)). Its rules are shown as `shared/...` and those of the repository as `repo/...`. It can hold no lowered rule. It has no commit to compare with, so the approved version of an earlier commit cannot stand in for one of its files.
+6. **Not built:** `Decision` concepts, performance budgets, compliance packs and their owner role.
+
+Sources: [PRD](../PRD.md); [32-rulebook-and-rule-lifecycle](32-rulebook-and-rule-lifecycle.md); the Open GSD team's phase 5 decisions D-21, D-24, D-35 and D-46 in `05-CONTEXT.md`; `src/rulebook/bundle/`, `src/rulebook/drafts.ts`.
