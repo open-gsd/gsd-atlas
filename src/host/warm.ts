@@ -102,6 +102,7 @@ export function boundedByStart(
   const ready = async (): Promise<boolean> => (loaded ||= await within(clock, WARM_WAIT_MS, warm()));
   return {
     judgeEvent: async (repo, event, profile) => ((await ready()) ? rulebook.judgeEvent(repo, event, profile) : NOT_LOADED),
-    findingsOf: async (repo, file, content, profile) => ((await ready()) ? rulebook.findingsOf(repo, file, content, profile) : null),
+    findingsOf: async (repo, file, content, profile) =>
+      (await ready()) ? rulebook.findingsOf(repo, file, content, profile) : { findings: null, unchecked: NOT_LOADED.unchecked },
   };
 }

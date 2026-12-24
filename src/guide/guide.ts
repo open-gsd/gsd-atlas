@@ -46,6 +46,8 @@ export interface Judged {
   readonly open?: readonly JudgedBreak[];
   /** The recorded breaks in files the rules cannot read now. */
   readonly unread?: readonly OpenBreak[];
+  /** The recorded breaks this look proved gone. Every other one stays recorded, also one it never saw. */
+  readonly resolved?: readonly OpenBreak[];
   /** Changes in the worktree that are not from this session. */
   readonly elsewhere?: readonly { readonly path: string }[];
 }

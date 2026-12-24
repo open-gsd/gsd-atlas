@@ -212,6 +212,7 @@ describe('unchecked rules and what else a verdict carries', () => {
         'shared_rules_unreadable',
         'user_config_ignored',
         'rule_unreadable',
+  'look_unfinished',
       ],
     );
     for (const kind of KINDS) {

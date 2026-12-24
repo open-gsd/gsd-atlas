@@ -477,6 +477,7 @@ interface Told {
   readonly escalation?: { readonly because: string };
   readonly elsewhere?: readonly { readonly path: string }[];
   readonly degraded?: readonly string[];
+  readonly unchecked?: readonly { readonly rule_id: string; readonly reason: string }[];
 }
 
 interface DiffWorldOptions {
@@ -575,6 +576,26 @@ test('a subagent of the session shares its open breaks', async (t) => {
   await world.command('c1', () => world.write('src/a.ts', used(1)), 'helper');
   assert.equal((await world.stop('s1')).kind, 'redirect');
   assert.equal((await world.stop('s2', 'helper')).kind, 'escalate');
+});
+
+test('a command that writes a file the rules cannot read is reported as not checked', async (t) => {
+  const world = await diffWorld(t);
+  const after = await world.command('c1', () => world.write('src/view.tsx', used(1)));
+  assert.equal(after.kind, 'proceed');
+  assert.ok(after.unchecked?.some((each) => each.reason === 'language_not_supported'), JSON.stringify(after));
+  const broken = await world.command('c2', () => world.write('src/a.ts', `${used(1)}const = ;\n`));
+  assert.ok(broken.unchecked?.some((each) => each.reason === 'parse_failed'), JSON.stringify(broken));
+});
+
+test('a rule without facts does not silence the others after a command', async (t) => {
+  // The catalog holds one Node line, and the range names older ones as well.
+  const world = await diffWorld(t, {
+    files: { ...SOURCES, 'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=20.0.0' } })}\n` },
+  });
+  const after = await world.command('c1', () => world.write('src/a.ts', used(1)));
+  assert.ok(after.unchecked?.some((each) => each.reason === 'sdk_facts_missing'), JSON.stringify(after));
+  assert.equal(after.kind, 'redirect', JSON.stringify(after));
+  assert.equal((await world.stop('s1')).kind, 'redirect');
 });
 
 test('a break written after the last command does not hold the session', async (t) => {

@@ -102,7 +102,7 @@ The column "Linter rules" is about `required_lint_rule`. The other rules are jud
 | Codex, patches | A patch over 1 MiB, or with two sections for one file, is not judged before the edit. A path is normalised as text, also where `..` follows a link. |
 | Codex, long output | A payload over 8 MiB is not read, so that command is not checked afterwards. |
 | Cursor | No hooks are installed. |
-| After a shell command and at Stop | A break that one command writes and commits is found at commit or in CI only. Files that git ignores or the index excludes are not looked at. A change in the shared rule folder is not found. A large change can run past the time limit and be left to commit and CI. |
+| After a shell command and at Stop | A break that one command writes and commits is found at commit or in CI only. Files that git ignores or the index excludes are not looked at. A change in the shared rule folder is not found. A check that passes its time limit reports the rules as unchecked (`look_unfinished`). After a command, Stop or the next check finishes it, counting the files that are still as the command left them. When the check before a command did not finish, what that command wrote is left to commit and CI. |
 | At Stop | A file that the session's hooks did not see change is named as not from this session and holds nothing. |
 | Every moment | Symlinks and submodules are not judged. |
 | At commit | `git commit --no-verify` skips the hook. A check that cannot be made lets the commit through with a warning. |
@@ -131,6 +131,7 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | `shared_rules_unreadable` | The shared rule folder is missing or holds a file that cannot be read. | The folder or the file repaired |
 | `user_config_ignored` | The person's `config.json` is not valid, so a shared rule folder it may name is unknown. | A valid [user configuration](cli.md#environment-and-user-configuration) |
 | `rule_unreadable` | A rule file of the repository cannot be read. `gsd-atlas status` names it. | The file repaired |
+| `look_unfinished` | The check after a shell command or at Stop passed its time limit or failed, or the check before the command did. | A later check, the commit hook or CI |
 
 ## The linter
 

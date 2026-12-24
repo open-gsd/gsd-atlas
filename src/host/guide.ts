@@ -750,13 +750,14 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
   }
 
   /** The diff check of one request: uses are counted under the profile read for it. */
-  function diffCheckFor(reading: ProfileReading): DiffCheck<Resolved> | undefined {
+  function diffCheckFor(reading: ProfileReading, ledgerOf: () => Promise<Ledger | undefined>): DiffCheck<Resolved> | undefined {
     const { rulebook } = options;
     if (rulebook?.findingsOf === undefined) return undefined;
     return createDiffCheck<Resolved>({
       sourceTree: (repo) => repo.tree,
-      ledgerOf: ledgerNow,
-      findingsOf: (repo, file, content) => rulebook.findingsOf?.(repo, file, content, reading) ?? Promise.resolve(null),
+      ledgerOf,
+      findingsOf: (repo, file, content) =>
+        rulebook.findingsOf?.(repo, file, content, reading) ?? Promise.resolve({ findings: null, unchecked: [] }),
       clock,
     });
   }
@@ -807,8 +808,14 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         event.kind === 'stop'
           ? { breaks: [], ...(await diffCheck.atStop(at, event.session)) }
           : await diffCheck.after(at, event.session, event.id);
-      const { breaks, open, unread, elsewhere } = found;
-      return { breaks, open, unread, elsewhere, advice: [], unchecked: [], checked: [] };
+      const { breaks, open, unread, resolved, unchecked, elsewhere } = found;
+      return { breaks, open, unread, resolved, elsewhere, advice: [], unchecked, checked: [] };
+    };
+    /** A look that did not finish: nothing it would have found is known, and every rule is said to be unchecked. */
+    const unlooked = async (at: Resolved, under: ProfileReading) => {
+      const rules = await rulebook?.findingsOf?.(at, null, null, under).catch(() => undefined);
+      const unchecked = (rules?.unchecked ?? []).map(({ rule_id }) => ({ rule_id, reason: 'look_unfinished' as const }));
+      return { breaks: [], advice: [], unchecked, checked: [] };
     };
     const judgeFor = async (at: Resolved, under: ProfileReading, event: TellEvent) => {
       try {
@@ -824,7 +831,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         return judged;
       } catch (error) {
         failed = true;
-        throw error;
+        if (event.kind === 'before_action') throw error;
+        return unlooked(at, under);
       }
     };
     return createGuide({
@@ -972,7 +980,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const reading = await readingOf(readProfile, repo);
       if (reading !== undefined) options.onReading?.(reading, repo);
       const event = parsed.data;
-      const diffCheck = reading === undefined ? undefined : diffCheckFor(reading);
+      const diffCheck = reading === undefined ? undefined : diffCheckFor(reading, ledgerNow);
       // Recorded before the reply lets the command run, and only once: a second delivery may come after it ran. A diff
       // check that fails holds nothing up, and without its record nothing is held against the session.
       if (event.kind === 'before_action' && event.action === 'command' && ledger.get(eventKey(event, repo.worktree)) === undefined) {

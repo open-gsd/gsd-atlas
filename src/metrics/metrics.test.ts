@@ -225,7 +225,7 @@ const UNCHECKED = [
   'linter_parse_error',
   'shared_rules_unreadable',
   'user_config_ignored',
-  'rule_unreadable',
+  'rule_unreadable', 'look_unfinished',
 ] as const;
 
 /** One valid event of each new kind. */
