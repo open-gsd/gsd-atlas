@@ -4,15 +4,15 @@ gsd-atlas builds a local index of a code repository and answers cited, fresh, wo
 
 ## Status
 
-This is an alpha. It indexes TypeScript and JavaScript repositories on macOS and Linux (Windows is not supported in the alpha), and asks the TypeScript compiler for exact references. It requires Node 24.16.0 or newer (24.15.0 truncates TEXT at an embedded NUL in `node:sqlite`), and CI runs Node 24.16.0 and 26 on Linux and macOS. Indexing and answering questions use no network, and gsd-atlas sends no telemetry.
+This is an alpha. It indexes TypeScript and JavaScript repositories on macOS and Linux (Windows is not supported in the alpha), and asks the TypeScript compiler for exact references. It requires Node 24.16.0 or newer (24.15.0 truncates TEXT at an embedded NUL in `node:sqlite`), and CI runs Node 24.16.0 and 26 on Linux and macOS. Indexing uses no network. Once a person has confirmed a profile that names a Node range, gsd-atlas downloads Node's API data from nodejs.org, which `providers.disabled` in the user configuration turns off. It sends no telemetry and no usage data.
 
 The decision records under [docs/adr](docs/adr/README.md) are numbered and Proposed: each one is an open proposal under the Open GSD team's review. A record changes only by a dated amendment or by a new record that supersedes it. [The alpha limitations](docs/reference/alpha-limitations.md) say what is and is not done yet and hold the [evaluation status](docs/reference/alpha-limitations.md#evaluation-status).
 
 To install the alpha from npm, run `npm install -g @opengsd/gsd-atlas@alpha`, then `gsd-atlas --version`. No date for a stable release is promised. [The release channels reference](docs/reference/release-channels.md) lists the channels. To build from a clone instead, use `npm ci --ignore-scripts` and `npm run build`; the tutorial below walks through it.
 
-Beyond lookups, `gsd-atlas ask` and the `atlas_*` tools let an agent ask the Guide before a change; today `how`, `impact` and `check` are built: `how` names the rules and the facts from the index, and `check` judges a change before it is committed. One resident host for each user serves the commands, the MCP servers and the Claude Code hooks. `gsd-atlas init` registers the server and installs the hooks and skills. `gsd-atlas profile` proposes the environment profile of a TypeScript repository, which only a person confirms.
+Beyond lookups, `gsd-atlas ask` and the `atlas_*` tools let an agent ask the Guide before a change; today `how`, `impact` and `check` are built: `how` names the rules and the facts, and `check` judges a change before it is committed. One resident host for each user serves the commands, the MCP servers and the hooks. `gsd-atlas init` registers the server, installs the skills and installs the hooks for Claude Code and Codex; Codex runs its hooks only after a person trusts them with `/hooks`. `gsd-atlas profile` proposes the environment profile of a TypeScript repository, which only a person confirms.
 
-Not built yet: no rules and no SDK facts exist, and `atlas_history`, `atlas_plan` and `atlas_review` answer `not_built`. So Atlas advises, and it blocks no edit.
+Atlas checks a change against built-in rules about Node APIs and against a repository's own rules ([what Atlas checks](docs/reference/what-atlas-checks.md)). It blocks only after a person has confirmed the profile, and only what a change adds. Not built yet: `atlas_history`, `atlas_plan` and `atlas_review` answer `not_built`, and there are no SDK facts for Apple platforms.
 
 ## Where to go
 
@@ -22,6 +22,7 @@ Not built yet: no rules and no SDK facts exist, and `atlas_history`, `atlas_plan
   - [Install the gsd-atlas skills](docs/how-to/install-the-skills.md)
   - [Confirm the environment profile](docs/how-to/confirm-the-environment-profile.md)
   - [Ask the Guide before a change](docs/how-to/ask-the-guide-before-a-change.md)
+  - [Check every commit with `gsd-atlas git-hook install`](docs/reference/cli.md#gsd-atlas-git-hook-install)
   - [Answer a question about an older commit](docs/how-to/answer-a-question-about-an-older-commit.md)
   - [See why atlas gave an answer](docs/how-to/see-why-atlas-gave-an-answer.md)
   - [Find the code that cites an ADR](docs/how-to/find-the-code-that-cites-an-adr.md)
@@ -30,7 +31,7 @@ Not built yet: no rules and no SDK facts exist, and `atlas_history`, `atlas_plan
   - [Keep the store healthy](docs/how-to/keep-the-store-healthy.md)
   - [Contribute a change](docs/how-to/contribute-a-change.md)
   - [Release an alpha to npm](docs/how-to/release-an-alpha.md) (for maintainers)
-- Look up: [the command-line reference](docs/reference/cli.md), [the MCP reference](docs/reference/mcp.md), [TypeScript support](docs/reference/typescript-support.md), [ADR citations](docs/reference/adr-citations.md), [the index exclusions](docs/reference/index-exclusions.md), [the release channels](docs/reference/release-channels.md) and [the alpha limitations](docs/reference/alpha-limitations.md).
+- Look up: [the command-line reference](docs/reference/cli.md), [the MCP reference](docs/reference/mcp.md), [what Atlas checks](docs/reference/what-atlas-checks.md), [TypeScript support](docs/reference/typescript-support.md), [ADR citations](docs/reference/adr-citations.md), [the index exclusions](docs/reference/index-exclusions.md), [the release channels](docs/reference/release-channels.md) and [the alpha limitations](docs/reference/alpha-limitations.md).
 - Understand: [the Guide, the hooks and the resident host](docs/explanation/how-the-guide-hooks-and-resident-host-work-together.md), [freshness and the writer lease](docs/explanation/how-freshness-and-the-writer-lease-work.md), [the precise TypeScript tier](docs/explanation/how-the-precise-tier-works.md) and [what atlas trusts and never sends](docs/explanation/how-atlas-decides-what-to-trust.md).
 - Give feedback: [rate an answer](docs/how-to/rate-an-answer.md), [report a bug](docs/how-to/report-a-bug.md) and [turn diagnostics on and off](docs/how-to/turn-diagnostics-on-and-off.md). All three stay on your machine.
 
