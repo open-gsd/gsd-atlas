@@ -48,3 +48,22 @@ Phase 5 built the Node and TypeScript provider. This section says what the code 
 8. **Storage** is the catalog database of [7](7-fact-store-interface.md), shared per machine by SDK id. Reading Node's data is the network read of [3](3-trust-boundaries.md).
 
 Sources: [PRD](../PRD.md) sections 4.1 and 5; `src/sdk/`, `src/host/facts.ts`.
+
+## Amendment 2026-12-24: reading the whole Node document (Proposed)
+
+Phase 5 then closed gaps in how the Node document is read. This section says what the code does, and which points of the amendment of 2026-12-23 it replaces.
+
+1. **Below a member.** What stands below a property or a method has a row when code reaches it by that name. An option of a function has none.
+2. **One key for one API.** A part of a module that is a module itself has the key of its own module, such as `node:util/types#x`. A second specifier of a module has its own rows, copied from the first. Where the document has a row of its own for the second specifier, that row stands. The strict names of `node:assert/strict` stand for the strict functions.
+3. **Fixed tables.** An exported object whose members stand in a class or a section, and a global that a module exports, have rows from fixed tables of Atlas's own. A row of the document wins over a copy, and a copy for a global carries only a level of the entry itself.
+4. **Section levels.** The level of a section counts like that of a class, and a finding names the API. With point 2 this replaces the second and the third sentence of point 5 of the amendment of 2026-12-23. The last sentence of that point does not hold any more either: a level that the page has word for word from one of its parts is not read as the page's. Its first sentence still holds.
+5. **Which lines are read.** For Node, the newest release of every released line from the lowest one that the `engines` range reaches to the newest one. This replaces the first sentence on Node in point 3 of that amendment. A document names only what its own line has, so that an API came after a closed range is known from the newer lines alone. Lines below the range have no say, and what another repository brought into the catalog changes no verdict on a range. What point 3 says of TypeScript still holds.
+6. **Which lines give a level.** Only those that the range reaches, and the newest of them has the word: "the newest line" in point 4 of that amendment is the newest one of the range. The note and the replacement come from the same document. An API that no line of the range documents has no level.
+7. **What is missing.** Without one of the newer lines the availability rule is unchecked and the others decide, naming no Node API as a replacement. Without any line of the range itself, all of them are unchecked.
+8. **Silent documents.** A line of the range whose document does not describe an API has it when the document of a newer line names only earlier lines as the ones that added it.
+9. **Built-ins as replacements.** A replacement may be one of a fixed table of JavaScript built-ins, each with the Node version since which it is there.
+10. **Parser version.** Rows carry the version of the parser that wrote them, and a release that an older parser read is downloaded and read again. A held release is otherwise not read again, as point 7 of that amendment says.
+
+Known limits that stay: an import of the whole module counts as a use of it, also when only a stable member is taken from it; a marker that only some of the entries for one API carry does not speak for it; and an API that Node removed before the lowest line of the range gets no finding, because no document that is read names it.
+
+Sources: [PRD](../PRD.md) sections 4.1 and 5; `src/sdk/node/`, `src/sdk/build.ts`, `src/rulebook/node-range.ts`, `src/host/facts.ts`, `src/host/rulebook.ts`.
