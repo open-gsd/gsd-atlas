@@ -17,7 +17,7 @@ import { renderBlock } from './block-text.ts';
 import type { CodexHookOutput } from './codex-output.ts';
 import { afterCommandSaid, commandEvent, common, identity, passingContext, sessionEvent, sessionSaid, stopSaid, cutTo, text } from './common.ts';
 import type { BlockOf, Render, SessionOutputInput } from './common.ts';
-import { PATCH_MAX_BYTES, parsePatch } from './patch.ts';
+import { PATCH_MAX_BYTES, parsePatch, patchPaths } from './patch.ts';
 
 export const CODEX_SURFACE = 'codex';
 
@@ -98,6 +98,21 @@ function patchEvent(
   };
 }
 
+/**
+ * The event of a patch tool's call that `parsePatch` refuses: its files by name, with no changes, which the host says it
+ * could not check. Undefined: it names no file.
+ */
+function unreadPatchEvent(input: z.infer<typeof patchCall>, payload: unknown): TellEvent | undefined {
+  const paths = patchPaths(input.tool_input.command).map((named) => path.relative(input.cwd, path.resolve(input.cwd, named)) || '.');
+  if (paths.length === 0) return undefined;
+  return {
+    ...identity(CODEX_SURFACE, 'PreToolUse', input, payload, { toolUseId: input.tool_use_id }),
+    kind: 'before_action',
+    action: 'edit',
+    paths: [...new Set(paths)],
+  };
+}
+
 /** The event a hook payload stands for, or undefined when the payload cannot be read or names another tool. */
 export function toCodexEvent(eventName: CodexEventName, payload: unknown): TellEvent | undefined {
   if (eventName === 'SessionStart' || eventName === 'PreCompact' || eventName === 'Stop') {
@@ -105,7 +120,7 @@ export function toCodexEvent(eventName: CodexEventName, payload: unknown): TellE
   }
   if (eventName === 'PreToolUse') {
     const call = patchCall.safeParse(payload).data;
-    if (call !== undefined) return patchEvent(call, payload, call.tool_input.command);
+    if (call !== undefined) return patchEvent(call, payload, call.tool_input.command) ?? unreadPatchEvent(call, payload);
     const shell = shellLine.safeParse(payload).data;
     const applied = shell && patchOfCommand(shell.tool_input.command);
     const patched = shell && applied && patchEvent(shell, payload, applied.patch, applied.folder);

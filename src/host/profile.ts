@@ -12,7 +12,7 @@ import type { ProjectFs } from '../project-model/index.ts';
 import { ERROR_SCHEMA, errorEnvelope } from '../query/index.ts';
 import { confirmProfile, createRepositoryWriter, previewConfirm } from '../rulebook/index.ts';
 import type { ProfileReading, ProfileRefusal } from '../rulebook/index.ts';
-import { notePersonWrite } from './person-writes.ts';
+import { notingWriter } from './person-writes.ts';
 import { firstProblem } from './route.ts';
 import type { Resolved, Selection } from './route.ts';
 import type { RequestContext } from './types.ts';
@@ -96,7 +96,7 @@ export async function handleProfile(kind: ProfileKind, request: Request, context
 
   const written = await confirmProfile({
     ...project,
-    writer: createRepositoryWriter(repo.worktree),
+    writer: notingWriter(createRepositoryWriter(repo.worktree), repo.worktree),
     previewSha256: args.sha256,
     humanId: args.human_id ?? '',
     origin: context.origin,
@@ -104,8 +104,6 @@ export async function handleProfile(kind: ProfileKind, request: Request, context
     version: deps.version,
   });
   if (!written.ok) return refused(written);
-  const now = await projectFs(repo).readText(written.path);
-  if (now.kind === 'ok') notePersonWrite(repo.worktree, written.path, now.text);
   deps.onConfirmed?.(repo);
   return okEnvelope(PROFILE_CONFIRM_SCHEMA, { path: written.path });
 }

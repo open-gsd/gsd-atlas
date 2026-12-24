@@ -553,7 +553,8 @@ test('installed tarball runs the bins', async () => {
       ],
       'the installed bin lists exactly fourteen tools',
     );
-    for (const tool of tools) assert.equal(tool.annotations?.readOnlyHint, tool.name !== 'atlas_tell', `${tool.name}: only tell records anything`);
+    const changes = ['atlas_tell', 'atlas_check'];
+    for (const tool of tools) assert.equal(tool.annotations?.readOnlyHint, !changes.includes(tool.name), `${tool.name}: its read-only hint`);
     const exit = await server.shutdown();
     assert.equal(exit.exitCode, 0, stderrOf(exit));
     for (const line of server.lines) assert.doesNotThrow(() => JSON.parse(line), `stdout carries only JSON: ${line}`);

@@ -5,6 +5,8 @@
  */
 import { createHash } from 'node:crypto';
 
+import type { RepositoryWriter } from '../rulebook/index.ts';
+
 /** How many files are remembered: the oldest is dropped first. */
 const KEPT = 1000;
 const written = new Map<string, string>();
@@ -19,6 +21,22 @@ export function notePersonWrite(worktree: string, file: string, text: string): v
     if (written.size <= KEPT) break;
     written.delete(oldest);
   }
+}
+
+/**
+ * `writer`, which notes each text it writes: what is noted is what was written and not what the file reads as later, so
+ * that another write in between is not taken for the person's.
+ */
+export function notingWriter(writer: RepositoryWriter, worktree: string): RepositoryWriter {
+  return {
+    repository: writer.repository,
+    remove: (file) => writer.remove(file),
+    async writeText(file, text) {
+      const result = await writer.writeText(file, text);
+      if (result === 'written') notePersonWrite(worktree, file, text);
+      return result;
+    },
+  };
 }
 
 export function writtenForPerson(worktree: string, file: string, text: string): boolean {

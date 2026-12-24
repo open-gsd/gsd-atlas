@@ -187,4 +187,20 @@ describe('the block text', () => {
     // A very long approved way does not push the rule out.
     assert.match(whole(pairs), /^Rule: No experimental widgets/m);
   });
+
+  it('keeps the command that would allow it whole when the first break alone is over the limit', () => {
+    const command = "gsd-atlas rules allow demo/experimental 'node:widgets#widget1'";
+    const long = 'w'.repeat(2000);
+    const verdict = redirect({
+      kind: 'escalate',
+      approved_way: { text: long, example: long },
+      rule: { ...RULE, title: long },
+      escalation: { because: 'repeated', instruction: 'Stop this change.', allow_command: command, tried: 2 },
+    });
+
+    const text = renderBlock(verdict, { maxChars: 3000 });
+    assert.ok(text.length <= 3000, String(text.length));
+    assert.ok(text.endsWith(`\nCommand that would allow it:\n${command}`), text.slice(-200));
+    assert.match(text, / \[cut\]\n/);
+  });
 });

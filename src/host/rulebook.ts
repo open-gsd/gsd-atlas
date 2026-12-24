@@ -24,6 +24,7 @@ import {
   BUILTIN_FAMILIES,
   PROFILE_CONCEPT_PATH,
   PROJECT_PLATFORM,
+  PROTECTED_RULE_ID,
   applicableRules,
   createUseAnalyser,
   effectiveRange,
@@ -96,6 +97,11 @@ export interface HostRulebook {
    * allows is not one. Null: the text or the facts could not be read, so nothing is known of it.
    */
   findingsOf(repo: Resolved, path: string, content: string, profile: ProfileReading): Promise<readonly JudgedBreak[] | null>;
+  /**
+   * What can be said of `event` before the grammars are loaded: the protected files are protected, and the other rules of
+   * its code files are unchecked. It is `failed`, so the same event is judged anew.
+   */
+  judgeUnread(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged>;
   close(): Promise<void>;
 }
 
@@ -116,15 +122,27 @@ export interface ComposeRulebookOptions {
 const NO_REPOSITORY = '.diagnostics-no-repository';
 
 /** A finding in the Guide's words. The Guide counts redirects on `target`, and an escalation gives `allow`. */
-const told = ({ rule, approved_way, facts, path: target, key, allow, draft }: Finding): Judged['breaks'][number] => ({
-  rule,
-  approved_way,
-  facts,
-  target,
-  key,
-  allow,
-  ...(draft === undefined ? {} : { draft }),
-});
+const told = (finding: Finding): Judged['breaks'][number] => {
+  const { rule, approved_way, facts, path: target, key, allow, draft } = withoutUnapprovedWords(finding);
+  return { rule, approved_way, facts, target, key, allow, ...(draft === undefined ? {} : { draft }) };
+};
+
+/**
+ * A hand-written rule that no person approved is repository text: its title, approved way, example and sources are not
+ * given as Atlas's own (T-05-78, T-05-101). The finding names the rule and how a person reads it; `ask how` has the words
+ * in `untrusted_text`.
+ */
+function withoutUnapprovedWords(finding: Finding): Finding {
+  const { rule, facts } = finding;
+  if (rule.enforced_as !== 'authored' || rule.verified_by !== undefined) return finding;
+  return {
+    ...finding,
+    rule: { ...rule, title: 'A rule that no person has approved' },
+    approved_way: { text: `No person has approved ${rule.id}, so its words are not repeated here. A person reads them with \`gsd-atlas rules\`.` },
+    // The first fact is Atlas's own: the use itself. The others quote what the rule cites.
+    facts: facts.slice(0, 1),
+  };
+}
 
 /** What is said of a code file too large to read: every built-in rule that reads a file's text could not be checked. */
 const TOO_LARGE = BUILTIN_FAMILIES.filter((family) => family.platforms.includes('node'))
@@ -310,7 +328,7 @@ function describedBy({ action, changes, paths, proposed_content: content }: Tell
 const LINKS_MAX = 8;
 
 /** Where a path lands: through links, and in the case it has on disk, for as much of it as exists. */
-function landsOn(file: string, links = 0): string {
+export function landsOn(file: string, links = 0): string {
   try {
     return fs.realpathSync.native(file);
   } catch {
@@ -347,19 +365,24 @@ interface EventChanges {
   readonly changes: readonly FileChange[];
   /** The code files that were not judged because they are too large to read. */
   readonly tooLarge: readonly string[];
+  /** The code files whose change can not be worked out, so that nothing of it is judged. */
+  readonly unworked: readonly string[];
   /** What only the protected files are about: files outside the worktree, and changes whose result is not known. */
   readonly also: readonly FileChange[];
 }
 
 /**
  * Each file the event touches, as it stands and as the event would leave it. A path outside the worktree is neither read
- * nor judged, and a change that does not fit its file is left out: the agent's own tool fails on it. Both are still named
- * in `also`, since a protected file is protected by its place alone.
+ * nor judged. A write or an edit through a link inside the worktree is judged on the file it points at. A change that
+ * does not fit its file, or a file that can not be read, is left out and its code file named in `unworked`. An edit or a
+ * write that is told by its paths alone is one of these. All are still named in `also`, since a protected file is
+ * protected by its place alone.
  */
 async function changesOf(repo: Resolved, event: TellEvent): Promise<EventChanges> {
   const reader = projectFs(repo);
   const files = new Map<string, FileChange>();
   const tooLarge = new Set<string>();
+  const unworked = new Set<string>();
   const also: FileChange[] = [];
   const root = landsOn(repo.worktree);
   const absolute = (named: string): string => path.resolve(repo.worktree, ...fromRoot(repo, event.session.worktree, [named]));
@@ -388,24 +411,53 @@ async function changesOf(repo: Resolved, event: TellEvent): Promise<EventChanges
     return undefined;
   }
 
-  for (const change of describedBy(event)) {
-    const file = within(change.path);
+  /** The files of a change that was not worked out; a removed file adds no use, so it is not one of them. */
+  const leftOut = (...named: readonly FileChange[]): void => {
+    for (const { path: file, reaches } of named) {
+      if (isCodeFile(file) || (reaches !== undefined && isCodeFile(reaches))) unworked.add(file);
+      also.push({ path: file, before: '', after: null, ...(reaches === undefined ? {} : { reaches }) });
+    }
+  };
+  const outside = (named: string): FileChange => ({ path: landsOn(absolute(named)), before: null, after: '' });
+
+  const described = describedBy(event);
+  if (described.length === 0 && (event.action === 'edit' || event.action === 'write')) {
+    for (const named of event.paths ?? []) {
+      const file = within(named);
+      if (file === undefined) also.push(outside(named));
+      else leftOut(landed({ path: file, before: '', after: null }));
+    }
+  }
+
+  for (const change of described) {
+    let file = within(change.path);
     const to = change.to === undefined ? undefined : within(change.to);
     if (file === undefined || (change.to !== undefined && to === undefined)) {
       for (const named of [change.path, ...(change.to === undefined ? [] : [change.to])]) {
-        if (within(named) === undefined) also.push({ path: landsOn(absolute(named)), before: null, after: '' });
+        if (within(named) === undefined) also.push(outside(named));
       }
       continue;
     }
-    const held = files.get(file) ?? (await standing(file));
+    let held = files.get(file) ?? (await standing(file));
+    // A tool that writes through a link changes the file it points at. A removal or a move takes the link itself.
+    if (held === undefined && (change.operation === 'write' || change.operation === 'edit')) {
+      const reaches = below(root, landsOn(path.join(repo.worktree, file)));
+      if (reaches !== undefined && reaches !== file) {
+        also.push({ path: file, before: '', after: null, reaches });
+        file = reaches;
+        held = files.get(file) ?? (await standing(file));
+      }
+    }
     if (held === undefined) {
-      also.push(landed({ path: file, before: '', after: null }));
+      if (change.operation === 'delete' || tooLarge.has(file)) also.push(landed({ path: file, before: '', after: null }));
+      else leftOut(landed({ path: file, before: '', after: null }));
       continue;
     }
     const applied = applyChange(held.after, { ...change, path: file, ...(to === undefined ? {} : { to }) });
     if (!applied.ok) {
       files.delete(file);
-      also.push(landed({ path: file, before: held.before, after: null }));
+      if (change.operation === 'delete') also.push(landed({ path: file, before: held.before, after: null }));
+      else leftOut(...[file, ...(to === undefined ? [] : [to])].map((each) => landed({ path: each, before: '', after: null })));
       continue;
     }
     if (applied.moved_from === undefined) {
@@ -418,7 +470,7 @@ async function changesOf(repo: Resolved, event: TellEvent): Promise<EventChanges
     files.set(file, { path: file, before: held.before, after: null });
     files.set(applied.path, { path: applied.path, before: there?.before ?? null, after: applied.after });
   }
-  return { changes: [...files.values()].map(landed), tooLarge: [...tooLarge], also };
+  return { changes: [...files.values()].map(landed), tooLarge: [...tooLarge], unworked: [...unworked], also };
 }
 
 /** What is said of code files that were not read: the built-in rules, and the hand-written ones about those files. */
@@ -481,15 +533,36 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   /** How often the grammar engine threw. */
   let faults = 0;
   let opening: Promise<Catalog> | undefined;
+  /** Which file the open catalog is. */
+  let opened: string | undefined;
+  /** Catalogs of files that were replaced. A running judgement may still read one, so they are closed with the rest. */
+  const replaced: Catalog[] = [];
   let analyser: UseAnalyser | undefined;
   let closed = false;
 
-  /** The catalog, opened by the first edit. A failed open is tried again by the next one. */
+  const fileNow = (): string | undefined => {
+    const stat = fs.statSync(options.catalogFile, { throwIfNoEntry: false });
+    return stat === undefined ? undefined : `${String(stat.dev)}:${String(stat.ino)}`;
+  };
+
+  /**
+   * The catalog, opened by the first edit. A failed open is tried again by the next one, and a file that was replaced, as
+   * a refresh does with a damaged catalog, is opened anew.
+   */
   async function catalogNow(): Promise<Catalog | undefined> {
     if (closed) return undefined;
+    const held = opening;
+    const now = opened === undefined ? undefined : fileNow();
+    if (held !== undefined && now !== undefined && now !== opened) {
+      opening = undefined;
+      opened = undefined;
+      void held.then((catalog) => replaced.push(catalog)).catch(() => undefined);
+    }
     const wanted = (opening ??= openCatalog({ file: options.catalogFile }));
     try {
-      return await wanted;
+      const catalog = await wanted;
+      if (opening === wanted) opened ??= fileNow();
+      return catalog;
     } catch {
       // A later call may have started an open of its own meanwhile, which stays.
       if (opening === wanted) opening = undefined;
@@ -551,8 +624,8 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   }
 
   /**
-   * The judgement of `changes`; `tooLarge` are the code files the event touches that were not read. `agent` is given for
-   * the changes of an agent's event alone, `extras` for the check of a diff alone.
+   * The judgement of `changes`; `tooLarge` are the code files the event touches that were not read. `agent` and `unworked`
+   * are given for the changes of an agent's event alone, `extras` for the check of a diff alone.
    */
   async function judgeChanges(
     repo: Resolved,
@@ -560,10 +633,10 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     profile: ProfileReading,
     lane: JudgeInput['lane'],
     tooLarge: readonly string[] = [],
-    { agent, extras }: { readonly agent?: JudgeInput['agent']; readonly extras?: DiffExtras | undefined } = {},
+    { agent, unworked = [], extras }: { readonly agent?: JudgeInput['agent']; readonly unworked?: readonly string[]; readonly extras?: DiffExtras | undefined } = {},
   ): Promise<DiffJudged> {
     const rules = await ruleSetOf(repo, extras?.ruleSets);
-    const unread = [...unreadOf(tooLarge, rules), ...unreadOf(extras?.unparsed ?? [], rules, 'parse_failed')];
+    const unread = [...unreadOf(tooLarge, rules), ...unreadOf([...unworked, ...(extras?.unparsed ?? [])], rules, 'parse_failed')];
     if (changes.length === 0 && (agent?.also ?? []).length === 0) return { breaks: [], advice: [], unchecked: unread, checked: [] };
     const engines = enginesOf(profile);
     const input = { lane, enforcing: !profile.advising_only, changes, platform: PROJECT_PLATFORM, engines, rules, today: todayBy(clock), ...(agent === undefined ? {} : { agent }) };
@@ -620,16 +693,32 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   }
 
   async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {
-    const { changes, tooLarge, also } = await changesOf(repo, event);
+    const { changes, tooLarge, unworked, also } = await changesOf(repo, event);
     const places = placesOf(landsOn(repo.worktree), options.ruleSets?.sharedDir);
     const more = also.filter((change) => protectedFindings([change], places).concerned);
-    if (closed || (changes.length === 0 && tooLarge.length === 0 && more.length === 0)) return undefined;
-    const judged = await judgeChanges(repo, changes, profile, 'fast', tooLarge, { agent: { ...places, also: more } });
+    if (closed || (changes.length === 0 && tooLarge.length === 0 && unworked.length === 0 && more.length === 0)) return undefined;
+    const judged = await judgeChanges(repo, changes, profile, 'fast', tooLarge, { agent: { ...places, also: more }, unworked });
     const breaks = judged.breaks.map((broken) => ({ ...broken, moment: 'before' as const }));
     return { ...judged, breaks, left: changes.map(({ path: file, after }) => ({ path: file, text: after })) };
   }
 
+  async function judgeUnread(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged> {
+    const { changes, tooLarge, unworked, also } = await changesOf(repo, event);
+    const guarded = protectedFindings([...changes, ...also], placesOf(landsOn(repo.worktree), options.ruleSets?.sharedDir));
+    const found = guarded.findings.map(told).map((broken) => ({ ...broken, moment: 'before' as const }));
+    const code = changes.filter((change) => change.after !== null && isCodeFile(change.path)).map((change) => change.path);
+    const unchecked = unreadOf([...code, ...tooLarge, ...unworked], await ruleSetOf(repo), 'sdk_facts_missing');
+    return {
+      breaks: profile.advising_only ? [] : found,
+      advice: profile.advising_only ? found : [],
+      unchecked: unchecked.filter(({ rule_id }) => rule_id !== PROTECTED_RULE_ID),
+      checked: guarded.concerned ? [PROTECTED_RULE_ID] : [],
+      failed: true,
+    };
+  }
+
   return {
+    judgeUnread,
     judgeEvent: (repo, event, profile) =>
       shared(JSON.stringify(eventKey(event, repo.worktree)), () => judgeOnce(repo, event, profile)),
     judgeChanges: (repo, changes, profile, lane, extras) => judgeChanges(repo, changes, profile, lane, extras?.tooLarge, { extras }),
@@ -640,6 +729,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
       const catalog = await opening?.catch(() => undefined);
       opening = undefined;
       catalog?.close();
+      for (const each of replaced.splice(0)) each.close();
       await analyser?.dispose();
       analyser = undefined;
     },

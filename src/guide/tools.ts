@@ -22,7 +22,7 @@ export interface GuideTool {
   readonly description: string;
   /** One strict object schema, never a union: unknown keys are refused. */
   readonly inputSchema: z.ZodType;
-  /** False only for tell, which the session ledger records. */
+  /** False for tell, which the session ledger records, and for check, which can run the project's ESLint and download. */
   readonly readOnlyHint: boolean;
 }
 
@@ -61,7 +61,7 @@ export const GUIDE_TOOLS: readonly GuideTool[] = [
     title: ABOUT[intent].title,
     description: `${ABOUT[intent].about} ${ASK_NOTE}`,
     inputSchema: askInput,
-    readOnlyHint: true,
+    readOnlyHint: intent !== 'check',
   })),
   {
     name: TELL_TOOL_NAME,
