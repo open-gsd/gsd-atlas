@@ -37,7 +37,7 @@ A file loads a Node module when its text after the change has an `import`, an `e
 | --- | --- | --- | --- |
 | `atlas/api-availability` | A use of a Node API that some version in the confirmed `engines` range lacks | A use under a test that may be about the API and has none of the forms under [Guards](#guards) | Every moment below |
 | `atlas/experimental-api` | A use of an API that Node gives stability level 1, any sub-level. No guard excuses it. | none | Every moment below |
-| `atlas/deprecated-api` | A use of an API that Node marks as deprecated (stability 0), or that the installed TypeScript library or type packages mark `@deprecated` where Node's data has no entry for it, when a usable replacement is named. For a mark in Node's data that is a Node API or a JavaScript built-in, such as `Array.isArray`, that every version in the `engines` range has and that Node does not mark as experimental, deprecated or Legacy. | The same when no usable replacement is named; a Legacy API (stability 3) | Every moment below |
+| `atlas/deprecated-api` | A use of an API that Node marks as deprecated (stability 0), or that the installed TypeScript library or type packages mark `@deprecated` where Node's data has no entry for it, when a usable replacement is named. For a mark in Node's data, a usable replacement is a Node API or a JavaScript built-in, such as `Array.isArray`, that every version in the `engines` range has and that Node does not mark as experimental, deprecated or Legacy. | The same when no usable replacement is named; a Legacy API (stability 3) | Every moment below |
 | `atlas/required-reason-api` | Nothing | Nothing | The rule is listed for Apple platforms. No Apple facts are built, so it decides nothing. |
 | `atlas/protected-files` | An agent's change to the environment profile, to a file under `okf/atlas/rules/`, `exceptions/`, `lowered/` or `checklists/`, to the shared rule folder, or to a Markdown file whose `type` is that of one of these. A valid draft under `okf/atlas/drafts/` passes. No exception or lowering opens this rule. | none | The agent's edit hooks, after a shell command, and at Stop |
 | `atlas/unreviewed-approval` | A changed rule, exception, lowering, checklist or profile with no current approval by a person, and the removal of an approved rule, checklist or profile that was not retired first. No exception opens this rule. | none | `gsd-atlas check --staged` and `--base`: at commit, in CI, and `ask check` with a base |
@@ -183,7 +183,7 @@ For a range, Atlas downloads the newest release of each released Node line from 
 
 | Not in the catalog | Effect |
 | --- | --- |
-| A line above the range | `atlas/api-availability` is unchecked, no Node API is named as a replacement, and the other rules decide by the lines that are there. |
+| Some of the lines named above, while a line of the range is there | `atlas/api-availability` is unchecked, no Node API is named as a replacement, and the other rules decide by the lines that are there. |
 | Every line of the range itself | No built-in Node rule decides. |
 
 What the range of another project brought into the catalog changes nothing.
