@@ -35,7 +35,15 @@ export interface AuthoredDecision {
   readonly id: string;
   /** False: every finding of the rule is advice. */
   readonly mayBlock: boolean;
-  readonly byKey: Map<string, { finding: Finding; blocking: number; shared?: true }>;
+  /** `through`: the one module that every use of the key was taken through, or null. An exception for it covers the key. */
+  readonly byKey: Map<string, { finding: Finding; blocking: number; shared?: true; through?: string | null }>;
+}
+
+/** Records the module that `use` was taken through, which stands only while every use of the key was taken through it. */
+export function takenThrough(known: { through?: string | null }, { loaded }: ApiUse): void {
+  const module = loaded ?? null;
+  if (known.through === undefined) known.through = module;
+  else if (known.through !== module) known.through = null;
 }
 
 export const shownId = ({ scope, id }: { readonly scope: 'repository' | 'shared'; readonly id: string }): string =>
@@ -173,6 +181,7 @@ export function authoredFindings(
         const key = matched(rule, use);
         if (key === null) continue;
         const known = byKey.get(key) ?? { finding: findingOf(rule, key, path), blocking: 0 };
+        takenThrough(known, use);
         if (!use.in_error) known.blocking += 1;
         byKey.set(key, known);
       }

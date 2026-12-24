@@ -172,12 +172,13 @@ test('a use of a part that is taken through the module says which module is load
   ]) {
     assert.deepEqual(await loaded(code), [['node:widgets/parts#spin', 'node:widgets']], code);
   }
-  // A key of the loaded module itself says it already, and so does the statement that bound a name.
+  // A key of the loaded module itself says it already.
   assert.deepEqual(await loaded("require('widgets').spin();"), [['node:widgets#spin', null]]);
   assert.deepEqual(await loaded("import { spin } from 'node:widgets/parts';"), [['node:widgets/parts#spin', null]]);
+  // A member of a bound name is taken through the module that the name was bound to.
   assert.deepEqual(await loaded("import * as ns from 'node:widgets';\nns.parts.spin();"), [
     ['node:widgets', null],
-    ['node:widgets/parts#spin', null],
+    ['node:widgets/parts#spin', 'node:widgets'],
   ]);
 });
 

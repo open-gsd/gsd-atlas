@@ -79,14 +79,14 @@ A path in `folders` or in `in` is relative to the repository root and uses `/`, 
 
 A key is read as a use of it is spelt: `fs#promises.x` as `node:fs/promises#x`, `node:fs#promises` as `node:fs/promises`, `global#process.x` as `node:process#x`, and `#default.` before a name is dropped. A `banned_symbol` that ends in `#default` alone names nothing that code is read as, and is refused as `invalid_value`.
 
-A ban on `node:fs` does not match `require('node:fs').promises.x`, which is read as a use of `node:fs/promises` alone.
+A part that is a module of its own, taken through its module, is a use of both: `fs.promises.x`, whether `fs` is a `require` or a name bound to the module, is a use of `node:fs/promises` and of `node:fs`, so a ban on either matches it. The part imported under its own name, `node:fs/promises`, is no use of `node:fs`.
 
 ## Exceptions
 
 | Key of `x-atlas-exception` | Required | Values |
 | --- | --- | --- |
 | `rule` | yes | The rule's id, such as `atlas/experimental-api` or `repo/<id>` |
-| `api` | yes | An API key. It covers the key and, for a module or a class, its members. |
+| `api` | yes | An API key. It covers the key and, for a module or a class, its members. A module also covers a part that is taken through it, when every use of the key in the file is taken that way. |
 | `in` | no | A folder or file. Without it the whole repository. |
 | `until` | no | The last day the exception holds, `YYYY-MM-DD` in UTC |
 | `fact-sha256` | no | The hash of the fact the exception was given for. Atlas writes it. An exception whose fact changed still holds and is listed for review. |

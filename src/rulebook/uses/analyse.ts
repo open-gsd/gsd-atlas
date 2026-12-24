@@ -58,7 +58,7 @@ export interface ApiUse {
   readonly static_import: boolean;
   /** What protects the use from a Node that lacks the API, or null. A guard excuses nothing but a missing API. */
   readonly guard: Guard | null;
-  /** The module that is loaded, when the key is of a part of it: `require('x').part.y` loads `x`. */
+  /** The module a part was taken through, when the key is of that part: `require('x').part.y`, or `x.part.y` of a name bound to `x`. */
   readonly loaded?: string;
 }
 
@@ -422,15 +422,16 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
       spend(key.length);
       return [{ key, form }];
     };
+  // A key of a part names another module than the one the code takes it through.
+  const through =
+    (specifier: string, keys: (members: readonly string[]) => readonly Named[]) =>
+    (members: readonly string[]): readonly Named[] => {
+      const whole = apiKey(specifier, [], isNodeModule);
+      return keys(members).map((each) => (moduleOfKey(each.key) === whole ? each : { ...each, loaded: whole }));
+    };
   const load = syntax.loads.get(root);
   if (load !== undefined) {
-    const whole = apiKey(load.specifier, [], isNodeModule);
-    const taken = module(load.specifier, [], load.form);
-    // A key of a part names another module than the one the expression loads. A bound name needs no such word: the
-    // statement that bound it is a use of the module already.
-    const keys = (members: readonly string[]): readonly Named[] =>
-      taken(members).map((each) => (moduleOfKey(each.key) === whole ? each : { ...each, loaded: whole }));
-    return { load: { ...load, node: root }, name: null, globalObject: false, keys };
+    return { load: { ...load, node: root }, name: null, globalObject: false, keys: through(load.specifier, module(load.specifier, [], load.form)) };
   }
 
   const written = syntax.names.get(root);
@@ -439,7 +440,7 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
   const named = { load: null, name, globalObject: false };
   const target = bindings.resolve(name, written.span);
   if (target === null) return undefined;
-  if (target !== undefined) return { ...named, keys: module(target.specifier, target.members, 'member') };
+  if (target !== undefined) return { ...named, keys: through(target.specifier, module(target.specifier, target.members, 'member')) };
 
   const ofProcess = (members: readonly string[]): readonly Named[] =>
     members.length > 0 && isNodeModule('node:process') ? module('node:process', [], 'global')(members) : [];
