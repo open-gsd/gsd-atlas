@@ -81,12 +81,13 @@ interface Asked {
   readonly lane?: JudgeInput['lane'];
   readonly enforcing?: boolean;
   readonly facts?: FactsPort | undefined;
+  readonly platform?: string;
 }
 
 const judged = (rules: RuleSet, changes: readonly FileChange[], asked: Asked = {}): Promise<Judgement> => {
-  const { lane = 'fast', enforcing = true } = asked;
+  const { lane = 'fast', enforcing = true, platform = 'node' } = asked;
   const facts = 'facts' in asked ? asked.facts : FACTS;
-  return judge({ lane, enforcing, changes, engines: '>=24.0.0', rules, today: '2026-12-23' }, { facts, analyser });
+  return judge({ lane, enforcing, changes, platform, engines: '>=24.0.0', rules, today: '2026-12-23' }, { facts, analyser });
 };
 
 /** Line numbers aside, what a finding is: its file, rule and key, and whether it was there before. */
@@ -162,6 +163,33 @@ test('a folder name is not a prefix of another', async () => {
   }
 });
 
+test('a file named in folders is judged, and a longer name is not it', async () => {
+  const rules = setOf(rule('one', bannedImport('example-logger', '[src/legacy.ts]')));
+  const code = "import 'example-logger';\n";
+  assert.deepEqual(await broken(rules, code, 'src/legacy.ts'), ['example-logger']);
+  assert.deepEqual(applicableRules(rules, { path: 'src/legacy.ts', platform: 'node' }).rules.map(shownId), ['repo/one']);
+  for (const file of ['src/legacy.tsx', 'src/legacy.test.ts', 'lib/src/legacy.ts']) assert.deepEqual(await broken(rules, code, file), [], file);
+});
+
+test('a rule written only for another platform is not judged', async () => {
+  const elsewhere = { more: 'x-atlas-platforms: [ios]\n' };
+  const rules = setOf(
+    rule('logger', bannedImport('example-logger'), elsewhere),
+    rule('spin', bannedSymbol('widgets#spin'), elsewhere),
+    rule('lint', '{kind: required_lint_rule, linter_rule: "@example/no-frob"}', elsewhere),
+  );
+  const code = "import 'example-logger';\nimport { spin } from 'widgets';\nspin();\n";
+  for (const text of [code, `${code}const = ;\n`]) {
+    const result = await judged(rules, [added(text)]);
+    assert.deepEqual([result.breaks, result.advice, own(result, 'checked'), own(result, 'unchecked')], [[], [], [], []], text);
+  }
+  // The platform is the caller's: in a project of the platform it names, the same rule is judged.
+  const there = await judged(rules, [added(code)], { platform: 'ios' });
+  assert.deepEqual(own(there, 'checked'), ['repo/logger', 'repo/spin']);
+  const here = setOf(rule('logger', bannedImport('example-logger'), { more: 'x-atlas-platforms: [ios, node]\n' }));
+  assert.deepEqual(await broken(here, code), ['example-logger']);
+});
+
 test('a use moved into a folder the rule names is new there', async () => {
   const rules = setOf(rule('app', bannedImport('example-logger', '[src/app]')));
   const code = "import 'example-logger';\n";
@@ -202,7 +230,7 @@ test('a key with a second # is read and matches', () => {
     static_import: false,
     guard: null,
   };
-  const [decision] = authoredFindings([use], 'src/x.ts', [turn]);
+  const [decision] = authoredFindings([use], 'src/x.ts', [turn], 'node');
   assert.deepEqual([...(decision?.byKey.keys() ?? [])], ['widgets#Gear#turn']);
 });
 

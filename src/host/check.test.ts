@@ -273,6 +273,18 @@ test('rules that apply and cannot be checked are another result', async (t) => {
   assert.deepEqual(breaksOf(withFacts), [['src/a.js', 'atlas/experimental-api']]);
 });
 
+test('a check enforces a rule in a file it names and leaves out a rule for another platform', async (t) => {
+  const made = await confirmed(t, {
+    'okf/atlas/rules/logger.md': rule('Use the team logger', '{ kind: banned_import, specifier: invented-logger, folders: [src/legacy.ts] }'),
+    'okf/atlas/rules/clock.md': rule('Use the team clock', '{ kind: banned_import, specifier: invented-clock }', `x-atlas-platforms: [ios]\n${APPROVAL}`),
+  });
+  await made.facts();
+  await made.stage({ 'src/legacy.ts': LOGS, 'src/clock.js': CLOCKS });
+  const result = await made.check();
+  assert.deepEqual(breaksOf(result), [['src/legacy.ts', 'repo/logger']], JSON.stringify(result.verdict));
+  assert.ok(!JSON.stringify(result.verdict).includes('repo/clock'));
+});
+
 test('a rename brings no new break', async (t) => {
   const made = await confirmed(t, { 'src/old.js': BROKEN });
   await made.repo.git(['mv', 'src/old.js', 'src/new.js']);
