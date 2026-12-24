@@ -156,6 +156,32 @@ function changeOf(section: Section): FileChangeInput {
   return to === undefined ? { path: file, operation: 'edit', hunks } : { path: file, operation: 'move', to, hunks };
 }
 
+/** How many files of a refused patch are named, and the longest name. */
+const NAMED_MAX = 100;
+const NAME_MAX_CHARS = 4096;
+
+/**
+ * The files a patch names, for one that `parsePatch` refuses, so that it can be told as a change that was not checked.
+ * Codex may still apply it: the size cap is Atlas's own. Empty: the text is no patch, or names no file.
+ */
+export function patchPaths(text: string): readonly string[] {
+  if (!text.includes(BEGIN) || !text.includes(END)) return [];
+  const markers = [...HEADERS.map(([marker]) => marker), MOVE_TO];
+  const named = new Set<string>();
+  for (let start = 0; start < text.length && named.size < NAMED_MAX; ) {
+    const feed = text.indexOf('\n', start);
+    const end = feed === -1 ? text.length : feed;
+    // A marker is looked for before the line is cut out, so a long line of content costs nothing.
+    const marker = markers.find((each) => text.startsWith(each, start));
+    if (marker !== undefined && end - start - marker.length <= NAME_MAX_CHARS) {
+      const file = trimEnd(text.slice(start + marker.length, end));
+      if (file !== '') named.add(file);
+    }
+    start = end + 1;
+  }
+  return [...named];
+}
+
 /** The changes a patch text describes, or `ok: false` for a text that is no patch Codex would apply. */
 export function parsePatch(text: string): ParsedPatch {
   // A character is at least one byte, so a long text is refused without being measured.

@@ -99,7 +99,7 @@ The column "Linter rules" is about `required_lint_rule`. The other rules are jud
 | Codex, installation | Codex runs no hook before a person trusts it with `/hooks`, and asks again after an entry changes. |
 | Codex, speed | Each call starts a process with a bound of 3 seconds. While no host runs, a call can pass unchecked. |
 | Codex, tools | Hosted tools and `write_stdin` are not covered. |
-| Codex, patches | A patch over 1 MiB, or with two sections for one file, is not judged before the edit. A path is normalised as text, also where `..` follows a link. |
+| Codex, patches | A patch over 1 MiB, with two sections for one file, or that Atlas cannot otherwise read, is not judged before the edit: its code files are unchecked with `parse_failed`, and a protected file it names is still protected. A path is normalised as text, also where `..` follows a link. |
 | Codex, long output | A payload over 8 MiB is not read, so that command is not checked afterwards. |
 | Cursor | No hooks are installed. |
 | After a shell command and at Stop | A break that one command writes and commits is found at commit or in CI only. Files that git ignores or the index excludes are not looked at. A change in the shared rule folder is not found. A large change can run past the time limit and be left to commit and CI. |

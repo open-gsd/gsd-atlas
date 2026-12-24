@@ -280,3 +280,19 @@ test('an unreachable host gives no decision around a tool or at Stop', () => {
     assert.equal(codexOutput(name, { unreachable: 'timeout' }), '', name);
   }
 });
+
+test('a patch that is refused is told by the files it names', () => {
+  const tooLong = `*** Begin Patch\n*** Add File: src/big.js\n+${'x'.repeat(1_048_576)}\n*** Update File: src/a.js\n*** Move to: src/b.js\n@@\n-a\n+b\n*** End Patch`;
+  const twice = `${addOf('src/big.js').replace('\n*** End Patch', '')}\n*** Delete File: src/big.js\n*** End Patch`;
+
+  for (const [patch, paths] of [
+    [tooLong, ['src/big.js', 'src/a.js', 'src/b.js']],
+    [twice, ['src/big.js']],
+  ] as const) {
+    const told = event('PreToolUse', patching(patch));
+    assert.equal(told.action, 'edit');
+    assert.deepEqual(told.paths, paths);
+    assert.equal(told.changes, undefined);
+  }
+  assert.equal(toCodexEvent('PreToolUse', patching('echo no patch here')), undefined);
+});
