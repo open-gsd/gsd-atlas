@@ -190,7 +190,7 @@ For a range, Atlas downloads the newest release of each released Node line from 
 | --- | --- |
 | Which versions of the range lack an API | Every line from the lowest one the range reaches to the newest, by the APIs its document describes and by its list of deprecations |
 | What to use instead of an API that those lines no longer describe and name nothing for | The newest release of line 20, for a range that starts above it |
-| The level, the note and the replacement of an API | Those of the newest line that the range itself reaches. A later line gives none. A level that only the page of a module gives counts when the lowest and the newest line of the range agree on it. |
+| The level, the note and the replacement of an API | Those of the newest line that the range itself reaches. A later line gives none. A level that only the page of a module gives counts when the lowest line of the range that has the page and the newest line of the range agree on it. Where only one line of the range has the page, that line decides. |
 
 | Not in the catalog | Effect |
 | --- | --- |
