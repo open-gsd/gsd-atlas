@@ -21,6 +21,8 @@ import type { ProfileProposal } from './types.ts';
 export type ConfirmOrigin = 'cli' | 'mcp' | 'hook';
 
 export interface RepositoryWriter {
+  /** The repository's real path, or the path as given when it does not resolve: one name, however it was reached. */
+  readonly repository: string;
   /** `refused` for a path that is not inside the repository. The file is replaced whole or left as it was. */
   writeText(relPath: string, text: string): Promise<'written' | 'refused' | 'failed'>;
 }
@@ -31,7 +33,14 @@ export interface RepositoryWriter {
  * repository is refused. A directory swapped for a link during the write is a race this narrows and cannot close.
  */
 export function createRepositoryWriter(repoDir: string): RepositoryWriter {
+  let repository = path.resolve(repoDir);
+  try {
+    repository = fs.realpathSync.native(repoDir);
+  } catch {
+    // A folder that is not there: writing says so.
+  }
   return {
+    repository,
     async writeText(relPath, text) {
       const segments = relPath.split('/');
       const name = segments.pop() ?? '';
@@ -84,7 +93,8 @@ const TS_TARGET_VALUES = [
 const VERSION = /^(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})$/;
 const LIB_NAME = /^[A-Za-z0-9]{1,32}(?:\.[A-Za-z0-9_]{1,32}){0,3}$/;
 const RULE_PACK = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const HUMAN_ID = /^[A-Za-z0-9._@-]{1,64}$/;
+/** The id a person types when confirming or approving. */
+export const HUMAN_ID = /^[A-Za-z0-9._@-]{1,64}$/;
 
 const matches = (value: unknown, pattern: RegExp): boolean => typeof value === 'string' && pattern.test(value);
 const listOf = (value: unknown, pattern: RegExp, max: number): boolean =>
