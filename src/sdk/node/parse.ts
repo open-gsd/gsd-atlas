@@ -104,6 +104,20 @@ function stabilityOf(entry: Entry): string | null {
   return sub === undefined ? String(value) : `${String(value)}.${sub}`;
 }
 
+/**
+ * Whether a page's level is one of its parts': Node's generator copies the level of a `miscs` entry to its page when the
+ * page has none. Level, sub-level and words must all be that entry's, else the level is the page's own.
+ */
+function isLifted(page: Entry): boolean {
+  const level = stabilityOf(page);
+  const words = textOf(page, 'stabilityText');
+  if (level === null || words === null) return false;
+  return listOf(page, 'miscs').some((value) => {
+    const misc = entryOf(value);
+    return misc !== undefined && stabilityOf(misc) === level && textOf(misc, 'stabilityText') === words;
+  });
+}
+
 const byVersion = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
 const highestFirst = (versions: readonly string[]): readonly string[] => [...new Set(versions)].sort((a, b) => byVersion(b, a));
 
@@ -468,10 +482,12 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }
     const about = pageOf(stem);
     const type = own(entry, 'type');
+    // What the module's row and the page's entries read as the page.
+    const read = isLifted(entry) ? { ...entry, stability: undefined, stabilityText: undefined } : entry;
     if ('specifier' in about && !about.secondary && (type === 'module' || type === 'global')) {
-      add(`node:${about.specifier}`, 'module', entry, { pageStability: null, held: null });
+      add(`node:${about.specifier}`, 'module', read, { pageStability: null, held: null });
     } else skipped += 1;
-    children(entry, { stem, pageKey: pageKeyOf(stem), pageStability: stabilityOf(entry), held: null, depth: 0 });
+    children(entry, { stem, pageKey: pageKeyOf(stem), pageStability: stabilityOf(read), held: null, depth: 0 });
   }
 
   // The document's own lists hold members of pages that have no entry there, such as the global object's.
