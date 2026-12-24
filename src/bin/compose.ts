@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { compilerWorkerShape, createRealRunner, hostLauncherShape, launchDetached } from '../command-runner/index.ts';
+import { compilerWorkerShape, createRealRunner, eslintWorkerShape, hostLauncherShape, launchDetached } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
 import { defaultCacheRoot } from '../fact-store/index.ts';
 import { diagnostic, systemClock } from '../facts/index.ts';
@@ -23,6 +23,7 @@ import type { Host, HostOptions, HostOrigin, UserConfig } from '../host/index.ts
 import { createParcelEventSource } from '../indexer/index.ts';
 import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier, TypeScriptTierTuning } from '../precise-resolver/index.ts';
+import { resolveLinterWorkerPath } from '../rulebook/index.ts';
 
 /** The package root: two levels up from src/bin (dev) or dist/bin (published). */
 export const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -343,8 +344,12 @@ export function makeRunner(options: RunnerOptions): CommandRunner {
   const user = permissionsFor(options.origin ?? 'cli', options.allowBuild === true, options.permissions);
   return createRealRunner({
     env: options.env,
-    // The one non-git built-in (plan 03-19/03-23): the TypeScript compiler worker, accepted only as this exact shape.
-    builtinShapes: [compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() })],
+    // The non-git built-ins (plans 03-19, 03-23 and 05-28): the compiler and linter workers, each accepted only as its
+    // exact shape.
+    builtinShapes: [
+      compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() }),
+      eslintWorkerShape({ execPath: process.execPath, workerPath: resolveLinterWorkerPath() }),
+    ],
     ...(user === undefined ? {} : { user }),
   });
 }
