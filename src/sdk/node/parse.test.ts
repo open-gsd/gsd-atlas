@@ -230,7 +230,10 @@ test("the loader's members are members of the global require", () => {
     properties: [property('`cache` Type: {Object}'), property('`main` Type: {Object}')],
     methods: [resolve],
   });
-  const rows = rowsOf({ modules: [page('modules', { modules: [section('The module scope', { methods: [loader] })] })] });
+  const scope = (parts: Entry) => rowsOf({ modules: [page('modules', { modules: [section('The module scope', parts)] })] });
+  const rows = scope({ methods: [loader] });
+  // Older lines list the loader among the scope's variables.
+  assert.deepEqual(under(scope({ vars: [loader, method('`__dirname`')] }), ''), under(rows, ''));
   assert.deepEqual(under(rows, ''), [
     ['global#require', 'method'],
     ['global#require.cache', 'property'],
