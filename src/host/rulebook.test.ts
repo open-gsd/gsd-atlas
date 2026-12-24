@@ -10,13 +10,13 @@ import { openCatalog } from '../fact-store/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import { systemClock } from '../facts/index.ts';
 import type { TellEvent } from '../guide/index.ts';
-import { emptyRuleSet, readRuleConcept } from '../rulebook/index.ts';
+import { availabilityOver, emptyRuleSet, readRuleConcept } from '../rulebook/index.ts';
 import type { ActiveRule, ProfileReading } from '../rulebook/index.ts';
 import { resolveModules } from '../lang/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
-import { composeRulebook } from './rulebook.ts';
+import { composeRulebook, factsFrom } from './rulebook.ts';
 import { boundedByStart } from './warm.ts';
 import type { Resolved } from './route.ts';
 
@@ -218,3 +218,65 @@ test('a text judged after a command is judged where its file lands', async (t) =
   const found = await rulebook.findingsOf(repo, 'src/alias/a.js', BANNED, PROFILE);
   assert.deepEqual(found.findings?.map(({ rule }) => rule.id), ['repo/helper'], JSON.stringify(found));
 });
+
+/**
+ * Three invented Node lines, and for each function of an invented module the versions that each line's document says added
+ * it. A line that is not named does not document the function.
+ */
+const LINES = ['22.99.0', '23.99.0', '24.99.0'];
+const DOCUMENTED: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  wax: { '24.99.0': ['v21.3.0'] },
+  tin: { '22.99.0': ['v21.3.0'], '24.99.0': ['v21.3.0'] },
+  oil: { '22.99.0': ['v22.1.0'], '24.99.0': ['v22.1.0'] },
+  ink: { '24.99.0': ['v24.0.0', 'v22.9.0'] },
+  gum: { '24.99.0': ['v23.2.0'] },
+  tar: { '22.99.0': ['v22.1.0'] },
+  fog: { '24.99.0': [] },
+};
+
+/** What the facts say of each function on `>=22.0.0`, with the lines put into a catalog in this order. */
+async function answersFor(t: TestContext, order: readonly string[]) {
+  const tmp = makeTempDir();
+  t.after(() => tmp.cleanup());
+  const catalog = await openCatalog({ file: path.join(tmp.path, 'catalog.db') });
+  t.after(() => catalog.close());
+  for (const version of order) {
+    const methods = Object.entries(DOCUMENTED).flatMap(([name, lines]) => {
+      const added = lines[version];
+      return added === undefined ? [] : [{ type: 'method', name, textRaw: `\`widgets.${name}()\``, stability: 2, meta: { added } }];
+    });
+    const document = { type: 'module', source: 'doc/api/widgets.md', modules: [{ type: 'module', name: 'widgets', textRaw: 'Widgets', methods }] };
+    const parsed = parseNodeApi(document, { version, sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt: '2026-12-23T00:00:00.000Z' });
+    assert.ok(!('error' in parsed), JSON.stringify(parsed));
+    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  }
+  const facts = factsFrom(catalog, '>=22.0.0');
+  return Object.fromEntries(
+    [...Object.keys(DOCUMENTED), 'nothing'].map((name) => {
+      const api = facts.api(`node:widgets#${name}`);
+      if (api === null) return [name, null];
+      const found = availabilityOver({ added: api.added, removed: api.removed, engines: '>=22.0.0' });
+      return [name, found.state === 'absent' ? found.lacking : found.state];
+    }),
+  );
+}
+
+test('a line that does not document an API has it when a newer line says it was there before', async (t) => {
+  const answers = await answersFor(t, LINES);
+  assert.deepEqual(answers, {
+    // Only line 24 documents it, as added before every line of the range.
+    wax: 'present',
+    // Lines 22 and 24 document it, line 23 says nothing.
+    tin: 'present',
+    oil: ['>=22.0.0 <22.1.0'],
+    // The newer row says that its own line, or one between, got it anew.
+    ink: ['>=22.0.0 <22.9.0', '23.x'],
+    gum: ['22.x', '>=23.0.0 <23.2.0'],
+    // No newer line says anything.
+    tar: ['>=22.0.0 <22.1.0'],
+    fog: 'unknown',
+    nothing: null,
+  });
+  assert.deepEqual(await answersFor(t, [...LINES].reverse()), answers);
+});
+
