@@ -63,7 +63,7 @@ A use is judged when the text of the file alone proves it.
 | A member of `process` | An event by its name, such as the one in `process.on('exit', stop)` |
 | A member of `import.meta`, also destructured | An argument or an option of an API |
 | Making an instance of a class of Node's or of a global: `new X()`, and `X()` where the name starts with a capital letter | A name bound to another name, such as `const m = import.meta` |
-| A member below a member, such as `process.mainModule.filename`, judged as the nearest API above it, among its first eight members, that Node's data or an installed mark knows | |
+| A member below a member, such as `process.mainModule.filename`, judged as the nearest API above it, among its first eight members, that Node's data or an installed mark knows | A member of a name that is declared first and assigned later, as `u.format` after `let u; u = require('util')` |
 
 A member that is only given a value, as in `process.exitCode = 1`, is a use of it too. Only its missing API finding is advice. A file that gives `Buffer`, `setImmediate`, `clearImmediate`, `__dirname`, `__filename` or `global` a value by its name, as in `Buffer = require('safer-buffer').Buffer`, may use its own, so the built-in rules judge no use of that name anywhere in the file. A hand-written rule still does. A value given to any other global changes nothing.
 
