@@ -528,6 +528,12 @@ Added in free text while choosing further areas: write all documentation updates
 
 **Decision:** One test in the file is enough for advice; without one every use blocks
 
+### Rules that are the same for every SDK
+
+Raised by the project owner during the work, not as a question with options: the many conditions about Node must be consistent for later SDKs, and the same thing must not be done repeatedly in different ways.
+
+**Decision:** One rule logic for all SDKs; an SDK gives facts and a description
+
 ---
 
 ## To-dos reviewed
