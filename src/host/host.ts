@@ -834,6 +834,7 @@ export function createHost(options: HostOptions): Host {
     outageLog: options.outageLog,
     readProfile: profiles.read,
     onReading: wantFacts,
+    asking: { check: checkDeps, ruleSets: rules },
   });
 
   /** The profile kinds: the repository is resolved as for every other kind; no tenant and no store is needed. */

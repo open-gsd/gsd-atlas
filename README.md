@@ -10,9 +10,9 @@ The decision records under [docs/adr](docs/adr/README.md) are numbered and Propo
 
 To install the alpha from npm, run `npm install -g @opengsd/gsd-atlas@alpha`, then `gsd-atlas --version`. No date for a stable release is promised. [The release channels reference](docs/reference/release-channels.md) lists the channels. To build from a clone instead, use `npm ci --ignore-scripts` and `npm run build`; the tutorial below walks through it.
 
-Beyond lookups, `gsd-atlas ask` and the `atlas_*` tools let an agent ask the Guide before a change; today `how` and `impact` answer with facts from the index. One resident host for each user serves the commands, the MCP servers and the Claude Code hooks. `gsd-atlas init` registers the server and installs the hooks and skills. `gsd-atlas profile` proposes the environment profile of a TypeScript repository, which only a person confirms.
+Beyond lookups, `gsd-atlas ask` and the `atlas_*` tools let an agent ask the Guide before a change; today `how`, `impact` and `check` are built: `how` names the rules and the facts from the index, and `check` judges a change before it is committed. One resident host for each user serves the commands, the MCP servers and the Claude Code hooks. `gsd-atlas init` registers the server and installs the hooks and skills. `gsd-atlas profile` proposes the environment profile of a TypeScript repository, which only a person confirms.
 
-Not built yet: no rules and no SDK facts exist, and `atlas_history`, `atlas_check`, `atlas_plan` and `atlas_review` answer `not_built`. So Atlas advises, and it blocks no edit.
+Not built yet: no rules and no SDK facts exist, and `atlas_history`, `atlas_plan` and `atlas_review` answer `not_built`. So Atlas advises, and it blocks no edit.
 
 ## Where to go
 

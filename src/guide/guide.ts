@@ -4,7 +4,7 @@
  */
 import type { Clock, Envelope } from '../facts/index.ts';
 import { ask } from './ask.ts';
-import type { Answer } from './ask.ts';
+import type { Answer, RulesPort } from './ask.ts';
 import type { Ledger, OpenBreak } from './ledger.ts';
 import type { AskRequest, Intent, TellEvent } from './schema.ts';
 import { tell } from './tell.ts';
@@ -57,6 +57,8 @@ export interface GuideDeps {
   /** The root of the repository's worktree that a session's directory is in. Absent: the directory as the session named it. */
   repositoryOf?(worktree: string): string;
   readonly backends: Partial<Record<Intent, AskBackend>>;
+  /** What the rules say of a `how` question. Absent: the answer names no rule. */
+  readonly rulesFor?: RulesPort;
   /** Brings the paths up to date as far as it can, then says whether their facts are still behind. */
   staleness?(paths: readonly string[], worktree: string): Promise<'fresh' | 'stale'>;
   /**
