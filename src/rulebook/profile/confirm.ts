@@ -25,6 +25,8 @@ export interface RepositoryWriter {
   readonly repository: string;
   /** `refused` for a path that is not inside the repository. The file is replaced whole or left as it was. */
   writeText(relPath: string, text: string): Promise<'written' | 'refused' | 'failed'>;
+  /** Removes a file of the repository. `removed` also when it is already gone. */
+  remove(relPath: string): Promise<'removed' | 'refused' | 'failed'>;
 }
 
 /**
@@ -41,6 +43,9 @@ export function createRepositoryWriter(repoDir: string): RepositoryWriter {
   }
   return {
     repository,
+    async remove() {
+      return 'failed';
+    },
     async writeText(relPath, text) {
       const segments = relPath.split('/');
       const name = segments.pop() ?? '';
