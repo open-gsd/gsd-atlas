@@ -1,8 +1,8 @@
 /**
  * The stability of one API over the documents of several Node lines (SDK-01; plan 05-10). A level is the API's own,
- * its class's or its page's. A page's level is the weakest of the three: a generator can lift one member's marker to its
- * page, so it counts only when the lowest and the newest line of the range agree on it. Anything else is unknown, and an
- * unknown level never blocks.
+ * its class's or its page's, where `class` stands for the nearest class, object or section that has one. A page's level
+ * is the weakest of the three: a generator can lift one member's marker to its page, so it counts only when the lowest
+ * and the newest line of the range agree on it. Anything else is unknown, and an unknown level never blocks.
  *
  * Stated limit: a line's document gives each level as of the newest release of that line, so an API that became stable
  * later in the same line reads as stable.

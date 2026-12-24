@@ -11,7 +11,18 @@
 import { createHash } from 'node:crypto';
 
 import type { SdkRecord, SdkSymbolRow } from '../../fact-store/index.ts';
-import { ownerOf, pageOf, partKey } from './owners.ts';
+import {
+  GLOBAL_OBJECTS,
+  isNoGlobal,
+  keysOfObject,
+  MIRRORS,
+  objectOfLostPrefix,
+  ownerOf,
+  pageOf,
+  partKey,
+  sectionModule,
+  staticsOf,
+} from './owners.ts';
 import { replacementIn } from './replacement.ts';
 import { stabilityMajor } from './stability.ts';
 
@@ -63,6 +74,8 @@ const TAG = /<\/?[A-Za-z][^<>]*>/g;
 /** A heading of the deprecations page that names one API and nothing else about it. */
 const LISTED = /^(DEP\d{4}): `([A-Za-z_$][\w$.:]*)(?:\([\w$,.\s[\]]*\))?`$/;
 const REVOKED = /Type:\s*(?:Deprecation revoked|Revoked)/i;
+/** A heading of the global object's page that is one bare name, which a class's or a call may be said of. */
+const GLOBAL_HEADING = /^(Class:? )?`([A-Za-z_$][A-Za-z0-9_$]*)(\([^`]*\))?`$/;
 /** A key of a member written straight on a module. */
 const DIRECT = /^node:[^#]+#[^#.]+$/;
 /** Real documents nest about five levels. */
@@ -155,11 +168,15 @@ interface Context {
   readonly stem: string;
   /** What the unimportable keys of this page start with. */
   readonly pageKey: string;
-  /** The page's level, or null under a section whose own level differs from it. */
+  /** The page's level, or null under a section of the global page whose own level differs from it. */
   readonly pageStability: string | null;
-  readonly inClass?: { readonly name: string; readonly key: string; readonly stability: string | null };
+  /** The level of the nearest class, object or section that has one of its own, or null where the page's level holds. */
+  readonly held: string | null;
+  readonly inClass?: { readonly name: string; readonly key: string };
   /** The object a section of the global page is named after: its bare members are members of that object. */
   readonly object?: string;
+  /** The module a section is about, where it is another one than the page's. */
+  readonly part?: string;
   /** The property or method whose entry this one stands below. */
   readonly holder?: Holder;
   readonly depth: number;
@@ -196,8 +213,11 @@ interface Walked {
 /** Every entry of the document, as candidate rows by key. */
 function walk(document: Entry, sourceUrl: string): Walked {
   const rows = new Map<string, SdkSymbolRow[]>();
-  /** The page level of each module that only the members of another module's page name, such as `<module>/promises`. */
-  const derived = new Map<string, string | null>();
+  /**
+   * Each module that only the members of another module's page name, such as `<module>/promises`, with the levels of the
+   * pages whose level holds for one of those members.
+   */
+  const derived = new Map<string, Set<string | null>>();
   const written = new Map<string, Set<string>>();
   const listed: { code: string; name: string }[] = [];
   let skipped = 0;
@@ -216,16 +236,21 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }),
   );
 
+  function nameModule(specifier: string, context: Context): void {
+    const levels = derived.get(specifier) ?? new Set<string | null>();
+    if (context.held === null) levels.add(context.pageStability);
+    derived.set(specifier, levels);
+  }
+
   /** `named` is false for a bare heading below a member: that name alone does not stand for its API in a note. */
-  function add(key: string, kind: string, entry: Entry, context: Pick<Context, 'pageStability' | 'inClass'>, named = true): void {
+  function add(key: string, kind: string, entry: Entry, context: Pick<Context, 'pageStability' | 'held'>, named = true): void {
     const mine = stabilityOf(entry);
-    const ofClass = context.inClass?.stability ?? null;
-    // The entry's own level, else its class's, else its page's.
+    // The entry's own level, else that of the nearest class, object or section, else its page's.
     const [stability, stabilityFrom]: readonly [string | null, SdkSymbolRow['stabilityFrom']] =
       mine !== null
         ? [mine, 'own']
-        : ofClass !== null
-          ? [ofClass, 'class']
+        : context.held !== null
+          ? [context.held, 'class']
           : [context.pageStability, context.pageStability === null ? null : 'page'];
     const row: SdkSymbolRow = {
       key,
@@ -257,12 +282,20 @@ function walk(document: Entry, sourceUrl: string): Walked {
   /** The key of a name written on a page outside a class, and the module it is imported from. */
   function ownedKey(parts: readonly string[], context: Context, isClass: boolean): { readonly key: string; readonly specifier?: string } {
     const receiver = parts.length > 1 ? (parts[0] as string) : (context.object ?? '');
-    const path = parts.length > 1 ? parts.slice(1).join('.') : (parts[0] as string);
+    const lost = parts.length === 1 && context.object === undefined ? objectOfLostPrefix(context.stem, parts[0] as string) : undefined;
+    const path = parts.length > 1 ? parts.slice(1).join('.') : lost === undefined ? (parts[0] as string) : `${lost}.${parts[0] as string}`;
     // The loader's page heads the loader by its own name, which a heading may also write before a member of it.
     const loader = context.stem === 'modules' && parts[0] === 'require';
     let owner = ownerOf(loader ? 'require' : receiver, context.stem);
     if (isClass && 'instance' in owner && modules.has(receiver)) owner = { specifier: receiver };
+    const about = pageOf(context.stem);
+    // Below a section about another module, what the page's module would own is that module's.
+    if (context.part !== undefined && 'specifier' in owner && 'specifier' in about && owner.specifier === about.specifier && owner.path === undefined) {
+      owner = { specifier: context.part };
+    }
     if ('global' in owner) return { key: `global#${loader ? parts.join('.') : path}` };
+    // A section of the global page that is about one object: its members, bare or written on it, are the object's.
+    if ('instance' in owner && context.object !== undefined && receiver === context.object) return { key: `global#${receiver}.${path}` };
     if ('instance' in owner) return { key: `${context.pageKey}#${receiver === '' ? context.stem : receiver}#${path}` };
     const inside = owner.path === undefined ? '' : `${owner.path}.`;
     return { key: `node:${owner.specifier}#${inside}${path}`, specifier: owner.specifier };
@@ -270,7 +303,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
 
   function outside(parts: readonly string[], context: Context, isClass = false): string {
     const { key, specifier } = ownedKey(parts, context, isClass);
-    if (specifier !== undefined && !derived.has(specifier)) derived.set(specifier, context.pageStability);
+    if (specifier !== undefined) nameModule(specifier, context);
     return key;
   }
 
@@ -287,19 +320,18 @@ function walk(document: Entry, sourceUrl: string): Walked {
     return at === -1 ? undefined : `${holder.key}.${parts.slice(at + 1).join('.')}`;
   }
 
-  /** `held` as the part's own module spells it. That module is one that only its members name. */
-  function inPart(held: string, context: Context): string {
-    const key = partKey(held);
-    if (key !== held) {
-      const module = key.slice('node:'.length, key.indexOf('#'));
-      if (!derived.has(module)) derived.set(module, context.pageStability);
-    }
+  /** `spelt` as the part's own module spells it. That module is one that only its members name. */
+  function inPart(spelt: string, context: Context): string {
+    const key = partKey(spelt);
+    if (key !== spelt) nameModule(key.slice('node:'.length, key.indexOf('#')), context);
     return key;
   }
 
   /** What stands below a property or a method. Its events are not read. */
   function below(entry: Entry, holder: Holder, context: Context): void {
-    const inside = { stem: context.stem, pageKey: context.pageKey, pageStability: context.pageStability, depth: context.depth + 1 };
+    const { stem, pageKey, pageStability, part } = context;
+    const held = stabilityOf(entry) ?? context.held;
+    const inside = { stem, pageKey, pageStability, held, ...(part === undefined ? {} : { part }), depth: context.depth + 1 };
     // A class below a property is what the property holds.
     const classes = holder.called ? [] : listOf(entry, 'classes');
     if (inside.depth > MAX_DEPTH) {
@@ -329,12 +361,12 @@ function walk(document: Entry, sourceUrl: string): Walked {
     let kind = KINDS[list];
     const { holder } = context;
     if (holder !== undefined) {
-      const held = heldKey(parts, list, holder);
-      if (held === undefined) {
+      const reached = heldKey(parts, list, holder);
+      if (reached === undefined) {
         skipped += 1;
         return;
       }
-      key = inPart(held, context);
+      key = inPart(reached, context);
       if (!isImportable(key)) kind = `instance-${kind}`;
     } else if (inClass === undefined) {
       key = outside(parts, context);
@@ -345,10 +377,18 @@ function walk(document: Entry, sourceUrl: string): Walked {
       const written = parts.length > 2 && parts[1] === inClass.name ? parts.slice(1) : parts;
       const onClass = written.length > 1 && written[0] === inClass.name;
       const rest = written.length > 1 ? written.slice(1).join('.') : (written[0] as string);
-      if (list === 'classMethods' || onClass) key = `${inClass.key}.${rest}`;
-      else {
+      if (list === 'classMethods' || onClass) {
+        key = `${inClass.key}.${rest}`;
+        const object = staticsOf(context.stem, inClass.name);
+        if (object !== undefined) add(`${object}.${rest}`, kind, entry, { pageStability: null, held: null }, false);
+      } else {
         key = `${inClass.key}#${rest}`;
         kind = `instance-${kind}`;
+        // The class of an object that code reaches by name. A global takes no level but the entry's own.
+        for (const object of keysOfObject(context.stem, inClass.name)) {
+          const around = object.startsWith('global#') ? null : (context.held ?? context.pageStability);
+          add(`${object}.${rest}`, KINDS[list], entry, { pageStability: null, held: around }, false);
+        }
       }
     }
     add(key, kind, entry, context, holder === undefined || parts.length > 1);
@@ -364,9 +404,18 @@ function walk(document: Entry, sourceUrl: string): Walked {
       return;
     }
     const key = heldBy === undefined ? outside(parts, context, true) : `${heldBy}#${parts.at(-1) as string}`;
-    add(key, 'class', entry, { pageStability: context.pageStability });
-    const inClass = { name: parts.at(-1) as string, key, stability: stabilityOf(entry) };
-    children(entry, { ...context, inClass, depth: context.depth + 1 });
+    add(key, 'class', entry, context);
+    const inClass = { name: parts.at(-1) as string, key };
+    children(entry, { ...context, inClass, held: stabilityOf(entry) ?? context.held, depth: context.depth + 1 });
+  }
+
+  /** The row of a global that a section of the global page is headed by, and nothing else. */
+  function globalHeading(entry: Entry): boolean {
+    const [, klass, name, call] = GLOBAL_HEADING.exec(textOf(entry, 'textRaw') ?? '') ?? [];
+    if (name === undefined || name.length > MAX_NAME_LENGTH || isNoGlobal(name)) return false;
+    const kind = klass !== undefined ? 'class' : call !== undefined ? 'method' : 'property';
+    add(`global#${name}`, kind, entry, { pageStability: null, held: null }, false);
+    return true;
   }
 
   function children(container: Entry, context: Context): void {
@@ -376,17 +425,21 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }
     for (const list of ['modules', 'miscs', 'globals']) {
       for (const value of listOf(container, list)) {
-        skipped += 1;
         const nested = entryOf(value);
+        const heads = nested !== undefined && list !== 'modules' && 'global' in pageOf(context.stem) && globalHeading(nested);
+        if (!heads) skipped += 1;
         if (nested === undefined) continue;
         if (context.stem === 'deprecations') listedEntry(nested);
         const object = 'global' in pageOf(context.stem) ? /^`([A-Za-z_$][A-Za-z0-9_$]*)`$/.exec(textOf(nested, 'textRaw') ?? '')?.[1] : undefined;
         const level = stabilityOf(nested);
         const differs = level !== null && stabilityMajor(level) !== stabilityMajor(context.pageStability);
+        const held = level === null ? context.held : differs ? level : null;
+        const part = sectionModule(context.stem, textOf(nested, 'name') ?? '');
         children(nested, {
           ...context,
-          ...(object === undefined ? {} : { object }),
-          pageStability: differs ? null : context.pageStability,
+          ...(part === undefined ? {} : { part }),
+          // The level of a section about a global object is the object's: its members do not take it, nor the page's.
+          ...(object === undefined ? { held } : { object, held: null, pageStability: differs ? null : context.pageStability }),
           depth: context.depth + 1,
         });
       }
@@ -416,16 +469,16 @@ function walk(document: Entry, sourceUrl: string): Walked {
     const about = pageOf(stem);
     const type = own(entry, 'type');
     if ('specifier' in about && !about.secondary && (type === 'module' || type === 'global')) {
-      add(`node:${about.specifier}`, 'module', entry, { pageStability: null });
+      add(`node:${about.specifier}`, 'module', entry, { pageStability: null, held: null });
     } else skipped += 1;
-    children(entry, { stem, pageKey: pageKeyOf(stem), pageStability: stabilityOf(entry), depth: 0 });
+    children(entry, { stem, pageKey: pageKeyOf(stem), pageStability: stabilityOf(entry), held: null, depth: 0 });
   }
 
   // The document's own lists hold members of pages that have no entry there, such as the global object's.
   const loose = (entry: unknown): Context | undefined => {
     const record = entryOf(entry);
     const stem = record === undefined ? undefined : (stemOf(record) ?? documentStem);
-    return stem === undefined ? undefined : { stem, pageKey: pageKeyOf(stem), pageStability: null, depth: 0 };
+    return stem === undefined ? undefined : { stem, pageKey: pageKeyOf(stem), pageStability: null, held: null, depth: 0 };
   };
   for (const value of listOf(document, 'classes')) {
     const context = loose(value);
@@ -440,14 +493,59 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }
   }
 
-  for (const [specifier, pageStability] of derived) {
-    if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability });
+  for (const [specifier, levels] of derived) {
+    // Pages that do not agree give none.
+    const pageStability = levels.size === 1 ? ([...levels][0] as string | null) : null;
+    if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability, held: null });
   }
+  mirror(rows);
+  shareWithGlobals(rows);
   return { rows, skipped, written, listed };
 }
 
-/** Whether an entry itself marks its API as something other than stable. */
-const isMarked = (row: SdkSymbolRow): boolean => row.stabilityFrom === 'own' && stabilityMajor(row.stability) !== 2;
+/** The rows of each module under the other names Node gives it. A row that the document has under a name stays. */
+function mirror(rows: Map<string, SdkSymbolRow[]>): void {
+  for (const { of, as, under, takes, without } of MIRRORS) {
+    const from = `node:${of}`;
+    const to = `node:${as}#${under ?? ''}`;
+    const copies: (readonly [string, readonly SdkSymbolRow[]])[] = [];
+    for (const [key, candidates] of rows) {
+      if (key === from && under === undefined) copies.push([`node:${as}`, candidates]);
+      if (!key.startsWith(`${from}#`)) continue;
+      const member = key.slice(from.length + 1);
+      const first = member.split(/[.#]/, 1)[0] as string;
+      if (first === without) continue;
+      if (takes?.has(first) !== true) copies.push([`${to}${member}`, candidates]);
+      for (const [name, source] of takes ?? []) if (source === first) copies.push([`${to}${name}${member.slice(first.length)}`, candidates]);
+    }
+    for (const [key, candidates] of copies) if (!rows.has(key)) rows.set(key, candidates.map((row) => ({ ...row, key })));
+  }
+}
+
+/**
+ * The members of a module's export as members of the global that is the same object. A level that an entry has from what
+ * is around it says nothing of the global. A row that the document has for the global's member stays.
+ */
+function shareWithGlobals(rows: Map<string, SdkSymbolRow[]>): void {
+  for (const [name, exported] of GLOBAL_OBJECTS) {
+    if (!rows.has(`global#${name}`)) continue;
+    const start = `${exported}.`;
+    for (const [key, candidates] of [...rows]) {
+      if (!key.startsWith(start)) continue;
+      const shared = `global#${name}.${key.slice(start.length)}`;
+      if (rows.has(shared)) continue;
+      const without = { stability: null, stabilityFrom: null, note: null } as const;
+      rows.set(
+        shared,
+        candidates.map((row) => ({ ...row, key: shared, ...(row.stabilityFrom === 'own' ? {} : without) })),
+      );
+    }
+  }
+}
+
+/** Whether an entry, or its class, object or section, marks its API as something other than stable. */
+const isMarked = (row: SdkSymbolRow): boolean =>
+  (row.stabilityFrom === 'own' || row.stabilityFrom === 'class') && stabilityMajor(row.stability) !== 2;
 
 /**
  * One row of the entries that name one API. The entry that says when it was added decides which page it is of. Entries

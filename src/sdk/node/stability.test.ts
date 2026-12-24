@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { SdkSymbolRow } from '../../fact-store/index.ts';
-import { klass, method, nodeDocument, page, section } from './__fixtures__/widgets.ts';
+import { klass, method, nodeDocument, page, property, section } from './__fixtures__/widgets.ts';
 import type { Entry } from './__fixtures__/widgets.ts';
 import { parseNodeApi } from './parse.ts';
 import { stabilityAcross, stabilityMajor } from './stability.ts';
@@ -70,18 +70,78 @@ test("an API's own level wins over its class's, and its class's over its page's"
   assert.deepEqual(levelOf(rows, 'node:widgets#Cog.make'), ['2', 'page']);
 });
 
-test("a section with a level of its own does not let the page's level through", () => {
+test('the level of a section is that of what stands in it', () => {
   const rows = rowsOf(
     page('widgets', {
       stability: 2,
       modules: [
-        section('Faster spinning', { stability: 1, methods: [method('`widgets.hurry()`')] }),
+        section('Faster spinning', {
+          stability: 1,
+          methods: [method('`widgets.hurry()`')],
+          modules: [
+            section('Still faster', { methods: [method('`widgets.rush()`')] }),
+            section('Calm again', { stability: 2, methods: [method('`widgets.rest()`')] }),
+          ],
+        }),
         section('Plain spinning', { stability: 2, methods: [method('`widgets.idle()`')] }),
       ],
     }),
   );
-  assert.deepEqual(levelOf(rows, 'node:widgets#hurry'), [null, null]);
+  assert.deepEqual(levelOf(rows, 'node:widgets#hurry'), ['1', 'class']);
   assert.deepEqual(levelOf(rows, 'node:widgets#idle'), ['2', 'page']);
+  // A section without a level hands its holder's on; one with the page's major goes back to the page.
+  assert.deepEqual(levelOf(rows, 'node:widgets#rush'), ['1', 'class']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#rest'), ['2', 'page']);
+});
+
+test('a class and what stands below a member take the level around them', () => {
+  const holder = property('`widgets.tools`', { stability: 1, methods: [method('`widgets.tools.cut()`')] });
+  const rows = rowsOf(
+    page('widgets', {
+      stability: 2,
+      properties: [holder],
+      modules: [
+        section('Faster spinning', {
+          stability: 1,
+          properties: [property('`widgets.jigs`', { methods: [method('`widgets.jigs.hold()`')] })],
+          classes: [
+            klass('Class: `widgets.Gear`', { classMethods: [method('Static method: `Gear.make()`')] }),
+            klass('Class: `widgets.Cog`', { stability: 2, classMethods: [method('Static method: `Cog.make()`')] }),
+          ],
+        }),
+      ],
+    }),
+  );
+  assert.deepEqual(levelOf(rows, 'node:widgets#Gear'), ['1', 'class']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#Gear.make'), ['1', 'class']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#Cog'), ['2', 'own']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#Cog.make'), ['2', 'class']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#jigs.hold'), ['1', 'class']);
+  assert.deepEqual(levelOf(rows, 'node:widgets#tools.cut'), ['1', 'class']);
+});
+
+test('a level that only one of two entries has from a section does not speak for the API', () => {
+  const faster = (methods: readonly Entry[]): Entry => section('Faster spinning', { stability: 1, methods });
+  const plain = method('`widgets.spin()`');
+  const both = rowsOf(page('widgets', { stability: 2, methods: [plain], modules: [faster([method('`widgets.spin(speed)`')])] }));
+  assert.deepEqual(levelOf(both, 'node:widgets#spin'), ['2', 'page']);
+  const marked = rowsOf(page('widgets', { stability: 2, modules: [faster([plain]), faster([method('`widgets.spin(speed)`')])] }));
+  assert.deepEqual(levelOf(marked, 'node:widgets#spin'), ['1', 'class']);
+});
+
+test('a module that only the members of a section name takes no level from them', () => {
+  const faster = section('Faster spinning', { stability: 1, methods: [method('`widgetsPromises.spin()`')] });
+  const rows = rowsOf(page('widgets', { stability: 2, modules: [faster] }));
+  assert.deepEqual(levelOf(rows, 'node:widgets/promises#spin'), ['1', 'class']);
+  assert.deepEqual(levelOf(rows, 'node:widgets/promises'), [null, null]);
+  // A member outside the section gives the page's level, whichever of the two is read first.
+  const calm = section('Calm spinning', { methods: [method('`widgetsPromises.wind()`')] });
+  for (const modules of [
+    [faster, calm],
+    [calm, faster],
+  ]) {
+    assert.deepEqual(levelOf(rowsOf(page('widgets', { stability: 2, modules })), 'node:widgets/promises'), ['2', 'page']);
+  }
 });
 
 test('a level that only one overload has does not speak for the API', () => {

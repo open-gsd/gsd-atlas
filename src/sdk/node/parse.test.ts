@@ -186,7 +186,9 @@ test('what stands below a property is reached through it', () => {
   // A part of a module that is a module of its own has the part's keys, and the part is listed as a module.
   const types = property('`util.types`', { methods: [method('`util.types.isCog(value)`')] });
   const util = rowsOf({ modules: [page('util', { stability: 2, properties: [types] })] });
-  assert.deepEqual([...util.keys()], ['node:util', 'node:util#types', 'node:util/types', 'node:util/types#isCog']);
+  // `sys` is the same module under its older name.
+  const sys = ['node:sys', 'node:sys#types', 'node:sys#types.isCog'];
+  assert.deepEqual([...util.keys()], [...sys, 'node:util', 'node:util#types', 'node:util/types', 'node:util/types#isCog']);
   assert.equal(rowAt(util, 'node:util/types').kind, 'module');
 });
 
@@ -285,8 +287,248 @@ test('a bare member of a section of the global page named after an object belong
     miscs: [{ type: 'misc', textRaw: '`cogbox`', properties: [property('`teeth` Type: {number}')] }],
   };
   const rows = rowsOf(nodeDocument({ miscs: [globals] }));
-  assert.equal(rowAt(rows, 'global#cogbox#teeth').kind, 'instance-property');
+  assert.equal(rowAt(rows, 'global#cogbox.teeth').kind, 'property');
+  assert.equal(rowAt(rows, 'global#cogbox').kind, 'property');
   assert.equal(rows.get('global#teeth'), undefined);
+});
+
+/** A row without its key and heading, to compare a copy with what it is a copy of. */
+const factsOf = (row: SdkSymbolRow): unknown => ({ ...row, key: '', declaration: '' });
+
+const levelOf = (rows: ReadonlyMap<string, SdkSymbolRow>, key: string): unknown[] => {
+  const row = rowAt(rows, key);
+  return [row.stability, row.stabilityFrom];
+};
+
+test('a module has its rows under each of its names', () => {
+  // The modules and objects are Node's own names; every member is invented.
+  const polish = method('`path.polish(x)`', added('v20.1.0'));
+  const posix = (methods: readonly Entry[]): Entry => property('`path.posix`', { methods });
+  const plain = rowsOf({ modules: [page('path', { methods: [polish] })] });
+  for (const key of ['node:path/posix#polish', 'node:path/win32#polish']) {
+    assert.deepEqual(factsOf(rowAt(plain, key)), factsOf(rowAt(plain, 'node:path#polish')), key);
+  }
+  for (const key of ['node:path/posix', 'node:path/win32']) assert.equal(rowAt(plain, key).kind, 'module', key);
+
+  // The row that the document has under a name stays.
+  const own = [method('`path.posix.wax()`'), method('`path.posix.polish(x)`', added('v22.3.0'))];
+  const rows = rowsOf({ modules: [page('path', { methods: [polish], properties: [posix(own)] })] });
+  assert.deepEqual(rowAt(rows, 'node:path/posix#polish').added, ['22.3.0']);
+  assert.deepEqual(rowAt(rows, 'node:path/win32#polish').added, ['20.1.0']);
+  assert.ok(rows.has('node:path/posix#wax'));
+  assert.equal(rows.get('node:path/win32#wax'), undefined);
+
+  const types = property('`util.types`', { methods: [method('`util.types.isCog(value)`')] });
+  const util = rowsOf({ modules: [page('util', { stability: 2, methods: [method('`util.polish()`')], properties: [types] })] });
+  assert.deepEqual(factsOf(rowAt(util, 'node:sys#polish')), factsOf(rowAt(util, 'node:util#polish')));
+  assert.deepEqual(factsOf(rowAt(util, 'node:sys#types.isCog')), factsOf(rowAt(util, 'node:util/types#isCog')));
+  assert.equal(rowAt(util, 'node:sys').kind, 'module');
+
+  const session = klass('Class: `inspector.Session`', { methods: [method('`session.post(name)`')] });
+  const inspector = (modules: readonly Entry[]) =>
+    rowsOf({ modules: [page('inspector', { stability: 2, methods: [method('`inspector.polish()`')], classes: [session], modules })] });
+  const promises = section('Promises API', { name: 'promises_api', stability: 1, classes: [klass('Class: `inspector.Session`')] });
+  const both = inspector([promises]);
+  assert.deepEqual(factsOf(rowAt(both, 'node:inspector/promises#polish')), factsOf(rowAt(both, 'node:inspector#polish')));
+  assert.deepEqual(levelOf(both, 'node:inspector/promises#Session'), ['1', 'class']);
+  assert.deepEqual(levelOf(both, 'node:inspector#Session'), ['2', 'page']);
+  assert.equal(both.get('node:inspector/promises#Session#post'), undefined);
+  const callback = inspector([]);
+  assert.ok(callback.has('node:inspector/promises#polish'));
+  for (const key of ['node:inspector/promises#Session', 'node:inspector/promises#Session#post']) assert.equal(callback.get(key), undefined, key);
+
+  const iterable = section('Iterable Compression', { name: 'iterable_compression', stability: 1, methods: [method('`polishAll(input)`')] });
+  const zlib = rowsOf({ modules: [page('zlib', { stability: 2, modules: [iterable] })] });
+  assert.deepEqual(levelOf(zlib, 'node:zlib/iter#polishAll'), ['1', 'class']);
+  assert.equal(rowAt(zlib, 'node:zlib/iter').kind, 'module');
+  assert.equal(zlib.get('node:zlib#polishAll'), undefined);
+
+  // A document without the module gives no row of its second names.
+  assert.deepEqual(
+    [...rowsOf(nodeDocument()).keys()].filter((key) => /^node:(assert|inspector|path|sys|zlib)\b/.test(key)),
+    [],
+  );
+});
+
+test('the strict names have the facts of the strict functions', () => {
+  const pairs = [
+    ['equal', 'strictEqual'],
+    ['notEqual', 'notStrictEqual'],
+    ['deepEqual', 'deepStrictEqual'],
+    ['notDeepEqual', 'notDeepStrictEqual'],
+  ] as const;
+  const loose = pairs.map(([name]) => method(`\`assert.${name}()\``, { stability: 3 }));
+  const strict = pairs.map(([, name]) => method(`\`assert.${name}()\``, { stability: 2, ...added('v20.1.0') }));
+  const rows = rowsOf({ modules: [page('assert', { stability: 2, methods: [...loose, ...strict, method('`assert.polish()`')] })] });
+  for (const [name, taken] of pairs) {
+    assert.deepEqual(levelOf(rows, `node:assert#${name}`), ['3', 'own'], name);
+    assert.deepEqual(levelOf(rows, `node:assert/strict#${name}`), ['2', 'own'], name);
+    assert.deepEqual(factsOf(rowAt(rows, `node:assert/strict#${name}`)), factsOf(rowAt(rows, `node:assert#${taken}`)), name);
+    assert.ok(rows.has(`node:assert/strict#${taken}`), taken);
+  }
+  assert.ok(rows.has('node:assert/strict#polish'));
+  assert.equal(rowAt(rows, 'node:assert/strict').kind, 'module');
+
+  const without = rowsOf({ modules: [page('assert', { stability: 2, methods: loose })] });
+  for (const [name] of pairs) assert.equal(without.get(`node:assert/strict#${name}`), undefined, name);
+});
+
+test('the members of an object that a class describes are members of the object', () => {
+  const subtle = klass('Class: `SubtleCrypto`', { methods: [method('`subtle.polish()`', added('v20.1.0'))] });
+  const crypto = klass('Class: `Crypto`', { stability: 1, methods: [method('`crypto.polish()`'), method('`crypto.wax()`', { stability: 0 })] });
+  const webcrypto = rowsOf({ modules: [page('webcrypto', { stability: 2, classes: [subtle, crypto] })] });
+  for (const key of ['node:crypto#subtle.polish', 'node:crypto#webcrypto.subtle.polish']) {
+    assert.deepEqual(levelOf(webcrypto, key), ['2', 'class'], key);
+    assert.deepEqual([rowAt(webcrypto, key).kind, rowAt(webcrypto, key).added], ['method', ['20.1.0']], key);
+  }
+  // The row of a global takes no level but its own.
+  assert.deepEqual(levelOf(webcrypto, 'global#crypto.subtle.polish'), [null, null]);
+  assert.deepEqual(levelOf(webcrypto, 'node:crypto#webcrypto.polish'), ['1', 'class']);
+  assert.deepEqual(levelOf(webcrypto, 'global#crypto.polish'), [null, null]);
+  assert.deepEqual(levelOf(webcrypto, 'global#crypto.wax'), ['0', 'own']);
+  assert.ok([...webcrypto.values()].some((row) => row.kind === 'instance-method' && row.key.endsWith('#polish')));
+
+  const mocked = rowsOf({
+    modules: [
+      page('test', {
+        classes: [
+          klass('Class: `MockTracker`', { methods: [method('`mock.polish()`')] }),
+          klass('Class: `MockTimers`', { methods: [method('`timers.polish()`')] }),
+        ],
+        modules: [section('Snapshots', { methods: [method('`snapshot.polish()`'), method('`assert.polish()`')] })],
+      }),
+    ],
+  });
+  for (const key of ['node:test#mock.polish', 'node:test#mock.timers.polish', 'node:test#snapshot.polish', 'node:test#assert.polish']) {
+    assert.equal(rowAt(mocked, key).kind, 'method', key);
+  }
+
+  const manager = klass('Class: `LockManager`', { methods: [method('`locks.polish()`')] });
+  const threads = rowsOf({
+    modules: [
+      page('worker_threads', {
+        methods: [method('`worker.wax()`')],
+        properties: [property('{LockManager}', { name: 'locks', classes: [manager] })],
+      }),
+    ],
+  });
+  for (const key of ['node:worker_threads#locks.polish', 'global#navigator.locks.polish', 'node:worker_threads#wax']) {
+    assert.ok(threads.has(key), key);
+  }
+
+  const streams = rowsOf({ modules: [page('webstreams', { methods: [method('`ReadableStream.polish()`')] })] });
+  assert.ok(streams.has('node:stream/web#ReadableStream.polish'));
+
+  // Headings that lost the name of their object.
+  const lost = rowsOf({
+    modules: [page('inspector', { methods: [method('`registerStorage(storage)`')] })],
+    globals: [page('process', { type: 'global', properties: [property('`tls_alpn` Type: {boolean}')] })],
+  });
+  assert.equal(rowAt(lost, 'node:process#features.tls_alpn').kind, 'property');
+  assert.equal(rowAt(lost, 'node:inspector#DOMStorage.registerStorage').kind, 'method');
+  for (const key of ['node:process#tls_alpn', 'node:inspector#registerStorage']) assert.equal(lost.get(key), undefined, key);
+});
+
+/** The page of the global object, with the sections and classes given. */
+const globalPage = (parts: Entry): Entry => ({ type: 'misc', textRaw: 'Global objects', source: 'doc/api/globals.md', stability: 2, ...parts });
+const heading = (textRaw: string, parts: Entry = {}): Entry => ({ type: 'misc', textRaw, ...parts });
+
+test('a global headed by its bare name has a row', () => {
+  const cogbox = heading('`cogbox`', {
+    stability: 1,
+    ...added('v20.1.0'),
+    properties: [property('`teeth` Type: {number}'), property('`cogbox.hub` Type: {number}')],
+  });
+  const globals = globalPage({
+    miscs: [
+      cogbox,
+      heading('Class: `Sprocket`'),
+      heading('Class `Flywheel`'),
+      heading('`whirl(speed)`', added('v21.0.0')),
+      heading('`gears` and more'),
+      // The variables of a CommonJS module are no members of the global object.
+      ...['`__dirname`', '`__filename`', '`exports`', '`module`', '`require(id)`'].map((name) => heading(name)),
+    ],
+    globals: [heading('`axle`')],
+    modules: [section('`cam`')],
+  });
+  const rows = rowsOf({ miscs: [globals] });
+  assert.deepEqual(
+    [...rows.keys()],
+    ['global#Flywheel', 'global#Sprocket', 'global#axle', 'global#cogbox', 'global#cogbox.hub', 'global#cogbox.teeth', 'global#whirl'],
+  );
+  assert.deepEqual(
+    ['global#cogbox', 'global#Sprocket', 'global#Flywheel', 'global#whirl', 'global#axle'].map((key) => rowAt(rows, key).kind),
+    ['property', 'class', 'class', 'method', 'property'],
+  );
+  assert.deepEqual([levelOf(rows, 'global#cogbox'), rowAt(rows, 'global#cogbox').added], [['1', 'own'], ['20.1.0']]);
+  assert.deepEqual(rowAt(rows, 'global#whirl').added, ['21.0.0']);
+  // Only its own level: neither the page's on a heading, nor the section's on a member.
+  for (const key of ['global#Sprocket', 'global#cogbox.hub', 'global#cogbox.teeth']) assert.deepEqual(levelOf(rows, key), [null, null], key);
+});
+
+test('a member of a global that a module exports has the facts of the export', () => {
+  const statics = [
+    method('Static method: `URL.polish(input)`', added('v20.1.0')),
+    method('Static method: `URL.wax()`', { stability: 1, stabilityText: 'Experimental' }),
+  ];
+  const url = (parts: Entry = {}) => page('url', { stability: 2, classes: [klass('Class: `URL`', { classMethods: statics, ...parts })] });
+  const global = globalPage({ classes: [klass('Class: `URL`')] });
+  const rows = rowsOf({ modules: [url()], miscs: [global] });
+  assert.deepEqual([rowAt(rows, 'global#URL.polish').added, levelOf(rows, 'global#URL.polish')], [['20.1.0'], [null, null]]);
+  assert.deepEqual([levelOf(rows, 'global#URL.wax'), rowAt(rows, 'global#URL.wax').note], [['1', 'own'], 'Experimental']);
+
+  // A level that the member has from its class is not copied, nor is the note.
+  const levelled = rowsOf({ modules: [url({ stability: 1, stabilityText: 'Experimental' })], miscs: [global] });
+  assert.deepEqual(levelOf(levelled, 'node:url#URL.polish'), ['1', 'class']);
+  assert.deepEqual([levelOf(levelled, 'global#URL.polish'), rowAt(levelled, 'global#URL.polish').note], [[null, null], null]);
+
+  // The row that the document has for the global's member stays.
+  const own = globalPage({
+    classes: [klass('Class: `URL`')],
+    miscs: [heading('`URL`', { methods: [method('`URL.polish(input)`', added('v22.3.0'))] })],
+  });
+  assert.deepEqual(rowAt(rowsOf({ modules: [url()], miscs: [own] }), 'global#URL.polish').added, ['22.3.0']);
+
+  // A document without the global gives no copy.
+  assert.deepEqual(
+    [...rowsOf({ modules: [url()] }).keys()].filter((key) => key.startsWith('global#')),
+    [],
+  );
+
+  const subtle = klass('Class: `SubtleCrypto`', { classMethods: [method('Static method: `SubtleCrypto.polish()`')] });
+  assert.ok(rowsOf({ modules: [page('webcrypto', { classes: [subtle] })] }).has('global#SubtleCrypto.polish'));
+});
+
+test('the order of the lists in the document changes no key and no fact', () => {
+  const overloads = [method('`path.polish(x)`', added('v20.1.0')), method('`path.polish(x, y)`', added('v22.0.0'))];
+  const path = page('path', {
+    stability: 2,
+    methods: overloads,
+    properties: [property('`path.posix`', { methods: [method('`path.posix.wax()`'), method('`path.posix.polish(x)`', added('v22.3.0'))] })],
+    modules: [
+      section('Faster', { stability: 1, methods: [method('`path.hurry()`'), method('`pathPromises.hurry()`')] }),
+      section('Calm', { methods: [method('`path.rest()`'), method('`pathPromises.rest()`')] }),
+    ],
+  });
+  const url = page('url', { classes: [klass('Class: `URL`', { classMethods: [method('Static method: `URL.polish(input)`')] })] });
+  const globals = globalPage({
+    classes: [klass('Class: `URL`')],
+    miscs: [heading('`cogbox`', { properties: [property('`teeth` Type: {number}')] }), heading('`whirl()`')],
+  });
+  const document = nodeDocument({ modules: [...nodeDocument().modules, path, url], miscs: [globals] });
+  /** Every list of the document the other way round, apart from the versions. */
+  const reversed = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(reversed).reverse();
+    if (typeof value !== 'object' || value === null) return value;
+    return Object.fromEntries(Object.entries(value).map(([name, held]) => [name, name === 'meta' ? held : reversed(held)]));
+  };
+  const facts = (from: unknown) => parse(from).symbols.map((row) => ({ ...row, declaration: '' }));
+  const rows = facts(document);
+  const keys = rows.map((row) => row.key);
+  assert.deepEqual(keys, [...keys].sort());
+  for (const key of ['node:path/win32#polish', 'global#URL.polish', 'global#cogbox.teeth', 'global#whirl']) assert.ok(keys.includes(key), key);
+  assert.deepEqual(facts(reversed(document)), rows);
 });
 
 /** The row of `widgets.old`, on a page that also has the APIs a note may name. */
