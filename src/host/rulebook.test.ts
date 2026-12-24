@@ -639,7 +639,7 @@ test('a member that no line of the range describes has the level of its module',
   assert.deepEqual(await named("import { hum } from 'node:gears';\nhum();\n"), module);
   // A name that no document has, as one that an instance key alone holds, is told as its module is.
   assert.deepEqual(await named("import { nope } from 'node:gears';\nnope.from([]);\n"), module);
-  assert.deepEqual(await named("import { nope } from 'node:gears';\n", '^22.0.0 || ^24.0.0'), module);
+  assert.deepEqual(await named("import { nope } from 'node:gears';\nnope();\n", '^22.0.0 || ^24.0.0'), module);
   assert.deepEqual(await named("import { grind } from 'node:gears';\ngrind.nope();\n"), []);
   for (const level of [2, null] as const) {
     const other = await twoLines(t, { 22: older(level), 24: newer });

@@ -440,11 +440,9 @@ test('a name that the facts do not know has the level of its experimental module
 
   // It is answered as a member of the module that the facts know: the same finding, the same count, the same way.
   for (const code of [
-    "import { NAME } from 'node:gears';",
     "import { NAME } from 'node:gears';\nNAME();",
     "import { NAME } from 'node:gears';\nnew NAME();",
     "import { NAME } from 'node:gears';\nNAME.from([]);",
-    "export { NAME } from 'node:gears';",
     "const { NAME } = require('node:gears');\nNAME();",
     "const { NAME } = await import('node:gears');\nNAME();",
     "require('node:gears').NAME();",
@@ -504,6 +502,95 @@ test('a name that the facts do not know has the level of its experimental module
     breaks: [],
     advice: [mark('node:gears#bright.old')],
   });
+});
+
+test('a name without an entry blocks only as a value', async () => {
+  const gears = api({ stability: '1', version: '24.50.0' });
+  const apis = {
+    'node:gears': gears,
+    'node:gears#Wheel': api(),
+    'node:gears#fresh': api({ stability: null, stability_from: null, undescribed: true }),
+  };
+  const module = `experimental-api node:gears ${ANY_WAY}`;
+  const said = async (code: string, file: string) => {
+    const { breaks, advice } = await judged(apis, [added(`${code}\n`, file)]);
+    return { breaks: breaks.map(short), advice: advice.map(short) };
+  };
+  const typed = ['src/x.ts', 'src/x.mts', 'src/x.cts'];
+  const plain = ['src/x.js', 'src/x.mjs'];
+  const taken = (code: string): string => `import { spin } from 'node:gears';\n${code}`;
+
+  // `Options` has no entry and may be a type: the import is advice.
+  for (const code of [
+    'const o: Options = {}; new Wheel(o);',
+    'interface Wide extends Options {}',
+    'export class Frame implements Options {}',
+    'const all: Array<Options> = [];',
+    'let kind: typeof Options;',
+    'const o = {} as Options;',
+    'const o = {} satisfies Options;',
+    'function f(o?: Options): Options { return o!; }',
+    'export type Wider = Options & { teeth: number };',
+    'export type { Options };',
+  ]) {
+    for (const file of typed) {
+      assert.deepEqual(await said(`import { Wheel, Options } from 'node:gears';\n${code}`, file), { breaks: [], advice: [module] }, `${file} ${code}`);
+    }
+  }
+
+  // Never used, only handed on, or shadowed where it is used: nothing shows a value.
+  for (const code of [
+    "import { spin } from 'node:gears';",
+    "export { spin } from 'node:gears';",
+    taken('export { spin };'),
+    taken('export { spin as whirl };'),
+    taken('export default spin;'),
+    taken('export = spin;'),
+    taken('import whirl = spin;'),
+    taken('export declare class Fast extends spin {}'),
+    taken('declare abstract class Fast extends spin {}'),
+    taken('export function f(spin: () => void) { spin(); }'),
+    taken('{ const spin = 1; run(spin); }'),
+    taken('try { run(); } catch (spin) { run(spin); }'),
+  ]) {
+    for (const file of typed) assert.deepEqual(await said(code, file), { breaks: [], advice: [module] }, `${file} ${code}`);
+  }
+
+  // Where only a value can stand, it is one.
+  for (const code of [
+    'spin();',
+    'spin.x();',
+    'new spin();',
+    'const f = spin;',
+    'run(spin);',
+    'export class Fast extends spin {}',
+    'spin`teeth`;',
+    'export const all = { spin };',
+    '@spin class Frame {}',
+    "if (typeof spin === 'function') run();",
+    'const f = spin as unknown;',
+    'export default spin();',
+  ]) {
+    for (const file of typed) assert.deepEqual(await said(taken(code), file), { breaks: [module], advice: [] }, `${file} ${code}`);
+  }
+
+  // JavaScript has no types, a load takes values, and a name with an entry is judged as before.
+  for (const file of plain) {
+    for (const code of ["import { spin } from 'node:gears';", "export { spin } from 'node:gears';"]) {
+      assert.deepEqual(await said(code, file), { breaks: [module], advice: [] }, `${file} ${code}`);
+    }
+  }
+  for (const file of [...typed, ...plain]) {
+    for (const code of ["const { spin } = require('node:gears');", "const { spin } = await import('node:gears');", "import { fresh } from 'node:gears';"]) {
+      assert.deepEqual(await said(code, file), { breaks: [module], advice: [] }, `${file} ${code}`);
+    }
+  }
+  assert.deepEqual(await said("import { Wheel } from 'node:gears';\nnew Wheel();", 'src/x.ts'), NOTHING);
+
+  // The first use as a value is a new one, though the import stood before.
+  const before = "import { spin } from 'node:gears';\n";
+  const { breaks } = await judged(apis, [{ path: 'src/x.ts', before, after: `${before}spin();\n` }]);
+  assert.deepEqual(breaks.map(short), [module]);
 });
 
 test('a deprecated API with a replacement that passes is a break', async () => {

@@ -135,6 +135,26 @@ test('a type-only import is not a use', async () => {
   );
 });
 
+test('an imported name of a TypeScript file that no value shows may be a type', async () => {
+  const may = async (code: string, file: string): Promise<unknown> =>
+    (await usesOf(code, file)).filter(({ form }) => form === 'named_import' || form === 'reexport').map((use) => [use.key, use.maybe_type === true]);
+  const code = "import { Gear, spin, turn as whirl } from 'node:widgets';\nlet g: Gear;\nspin(whirl);\n";
+  const again = "export { spin } from 'node:widgets';\n";
+  const key = (name: string): string => `node:widgets#${name}`;
+  for (const extension of TYPESCRIPT) {
+    assert.deepEqual(await may(code, `src/x${extension}`), [[key('Gear'), true], [key('spin'), false], [key('turn'), false]], extension);
+    assert.deepEqual(await may(again, `src/x${extension}`), [[key('spin'), true]], extension);
+  }
+  for (const file of ['src/x.js', 'src/x.mjs', 'src/x.cjs', 'src/x.jsx']) {
+    assert.deepEqual(await may("import { spin } from 'node:widgets';\n", file), [[key('spin'), false]], file);
+    assert.deepEqual(await may(again, file), [[key('spin'), false]], file);
+  }
+  // A name read in a type, or one that an inner scope declares, is no value of the import.
+  for (const inner of ['let s: typeof spin;', 'function f(spin) { spin(); }', 'function f() { const spin = 1; return spin; }']) {
+    assert.deepEqual(await may(`import { spin } from 'node:widgets';\n${inner}\n`, 'src/x.ts'), [[key('spin'), true]], inner);
+  }
+});
+
 test('a use carries how the code writes it, and whether it is resolved before the code runs', async () => {
   // A missing field reads as null, so that a failure's report holds no undefined value.
   const told = async (code: string): Promise<unknown> => (await usesOf(code)).map((use) => [use.expression ?? null, use.static_import ?? null]);
