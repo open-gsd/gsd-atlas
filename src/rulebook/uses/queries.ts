@@ -55,6 +55,10 @@ const REFS = `
 
 (meta_property) @meta.node
 
+(new_expression constructor: (_) @made.class)
+
+(call_expression function: (_) @called.class)
+
 (subscript_expression object: (_) @member.object) @member.node
 
 [(property_identifier) (private_property_identifier)] @property.name

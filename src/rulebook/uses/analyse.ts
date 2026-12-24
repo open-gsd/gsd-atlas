@@ -2,7 +2,7 @@
  * Which APIs a file's text uses, as far as the text alone proves it (RULE-05, D-01). Every module is read, Node's and any
  * other: an import, a re-export, a `require`, an awaited import with a literal name, a member of a name those bind while
  * nothing shadows it, and a global the environment has that the file declares nowhere. A member of `import.meta` is one of
- * a global of that name. A computed member, a name handed on and a method on a value of unknown type give nothing: a member
+ * a global of that name. Making an instance of a class is a use beside the use of the class. A computed member, a name handed on and a method on a value of unknown type give nothing: a member
  * is never matched by its name alone.
  *
  * Code that does not parse is `unchecked`, and what could be read of it still comes back, with the uses that stand in
@@ -46,8 +46,21 @@ const IMPORT_META = 'import.meta';
 /**
  * `deferred_import`: a literal `import()` that no `await` stands directly before, such as one behind `.then` or in a
  * function that is called later. It loads the module and says nothing of its members.
+ *
+ * `construct`: an instance is made of a class of Node's or of a global, by `new X()`, or by `X()` where the last name of
+ * `X` starts with a capital letter. Its key is that of the class with `.new` behind it. `X.from()`, `instanceof X`,
+ * `extends X` and a type make none.
  */
-export type UseForm = 'named_import' | 'reexport' | 'module_import' | 'member' | 'require' | 'dynamic_import' | 'deferred_import' | 'global';
+export type UseForm =
+  | 'named_import'
+  | 'reexport'
+  | 'module_import'
+  | 'member'
+  | 'require'
+  | 'dynamic_import'
+  | 'deferred_import'
+  | 'global'
+  | 'construct';
 
 export interface ApiUse {
   /** `node:<module>[#<member>]` for Node's, `<specifier>[#<name>]` for any other module. */
@@ -122,6 +135,12 @@ interface Entry {
   readonly span: Span;
 }
 
+/** An expression that an instance is made of, by where it stands without its wrappers. */
+interface Made {
+  readonly node: string;
+  readonly span: Span;
+}
+
 /** What the matches say about the expressions of one file. */
 interface Syntax {
   readonly loads: Map<string, Load>;
@@ -130,6 +149,8 @@ interface Syntax {
   readonly members: ReadonlyMap<string, Member>;
   /** Where `import.meta` stands. */
   readonly metas: ReadonlySet<string>;
+  /** What is made an instance of, by `new` or by a call of a name that starts with a capital letter. */
+  readonly made: readonly Made[];
   /** Every plain name read or written, by where it stands. */
   readonly names: ReadonlyMap<string, Capture>;
   /** In the order they stand in the file. */
@@ -177,6 +198,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const ending = new Map<string, string>();
   const names = new Map<string, Capture>();
   const metas = new Set<string>();
+  const classes: { readonly capture: Capture; readonly called: boolean }[] = [];
   const loads = new Map<string, Load>();
   const dynamics = new Map<string, { readonly specifier: string; readonly span: Span }>();
   const awaits: { readonly node: Capture; readonly inner: string }[] = [];
@@ -217,6 +239,12 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     if (meta !== undefined) {
       // `new.target` is a meta property too, and is no API.
       if (meta.text === IMPORT_META) metas.add(at(meta));
+      continue;
+    }
+    const constructed = match.get('made.class');
+    const called = match.get('called.class');
+    if (constructed !== undefined || called !== undefined) {
+      classes.push({ capture: (constructed ?? called) as Capture, called: called !== undefined });
       continue;
     }
     const call = match.get('require.call');
@@ -287,6 +315,18 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     if (name !== undefined && name !== '') members.set(at(member), { object: at(object), name, span: member.span });
   }
 
+  // A name or a member is all that can be followed. A call makes an instance only of what is named like a class.
+  const made: Made[] = [];
+  for (const { capture, called } of classes) {
+    const node = unwrap(at(capture));
+    const member = members.get(node);
+    const name = names.get(node);
+    const last = member?.name ?? name?.text;
+    const span = member?.span ?? name?.span;
+    if (last === undefined || span === undefined || (called && !/^\p{Lu}/u.test(last))) continue;
+    made.push({ node, span });
+  }
+
   const taken = new Set<string>();
   for (const { node, inner } of awaits) {
     const call = unwrap(inner);
@@ -310,7 +350,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const region = innermost(regions);
   const ignored = (span: Span): boolean => region(position(span.startLine, span.startColumn)) !== undefined;
 
-  return { loads, deferred, members, metas, names, declarators, patterns, unread, unwrap, ignored, broken: touching(errors) };
+  return { loads, deferred, members, metas, made, names, declarators, patterns, unread, unwrap, ignored, broken: touching(errors) };
 }
 
 /** What an expression reads: the members it takes, and of what. */
@@ -557,6 +597,24 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
   return uses;
 }
 
+/** The instances that are made of a class of Node's or of a global, resolved as the uses of expressions are. */
+function constructUses(syntax: Syntax, bindings: Bindings, environment: Environment): Found[] {
+  const uses: Found[] = [];
+  for (const { node, span } of syntax.made) {
+    if (syntax.ignored(span)) continue;
+    const { root, members } = referent(syntax, node);
+    const source = sourceOf(syntax, bindings, root, environment);
+    const found = source?.keys([...members, 'new']).at(-1);
+    if (source === undefined || found === undefined) continue;
+    // A module of Node, or a part of one, is no class of it, and another package's classes have no facts.
+    const global = found.key.startsWith('global#');
+    if (!global && (!found.key.startsWith('node:') || found.key === `${moduleOfKey(found.key)}#new`)) continue;
+    const expression = source.name === null ? null : [source.name, ...members].join('.');
+    uses.push({ ...found, form: 'construct', span, expression });
+  }
+  return uses;
+}
+
 /** How an expression reads, for the tests of it: resolved as the uses are. */
 function expressionsOf(syntax: Syntax, bindings: Bindings, environment: Environment): Expressions {
   return {
@@ -598,6 +656,8 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput): ApiUse[] {
   // Before the members: a global stands before the member that is taken of it.
   if (environment.isGlobal !== undefined) found.push(...globalUses(syntax, bindings, environment.isGlobal));
   found.push(...expressionUses(syntax, bindings, environment));
+  // After those: by now every load has given its names their meaning.
+  found.push(...constructUses(syntax, bindings, environment));
   // Read last, when every load has given its names their meaning. A static import needs no test read for it.
   const conditions = found.every((use) => use.static_import === true) ? undefined : conditionsOf(matches, expressionsOf(syntax, bindings, environment));
   return found

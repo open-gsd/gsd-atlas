@@ -102,6 +102,8 @@ function matched({ concept }: ActiveRule, use: ApiUse): string | null {
   // A part that is taken through a module is a use of that module too.
   if (check?.kind === 'banned_symbol') {
     const key = plainKey(use.key);
+    // The class is a use of its own beside the instance, so only a rule about the instance itself matches it.
+    if (use.form === 'construct') return foldKey(check.symbol) === key ? key : null;
     return [key, use.loaded].some((each) => each !== undefined && covers(check.symbol, each)) ? key : null;
   }
   if (check?.kind !== 'banned_import' || !IMPORTS.has(use.form)) return null;
