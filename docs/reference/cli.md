@@ -729,7 +729,7 @@ gsd-atlas rules approve <path> [--repo <dir>] [--cwd <dir>]
 gsd-atlas rules refresh [--json] [--repo <dir>] [--cwd <dir>]
 ```
 
-- Reads Node's API data from nodejs.org again for the Node lines the repository declares, and waits until that is done. It approves nothing, so it asks for no id.
+- Reads Node's API data from nodejs.org again for the Node lines from the lowest one the repository declares to the newest ([which lines are read](what-atlas-checks.md#where-the-facts-come-from)), and waits until that is done. It approves nothing, so it asks for no id.
 - It needs a terminal on standard input and standard error. Without one it sends no request, prints `gsd-atlas: error rules_needs_terminal: …` on stderr and exits 1.
 - To turn the download off, add `nodejs-api-data` to `providers.disabled` in [the user configuration](#environment-and-user-configuration). The command then says so, names the setting and exits 0.
 - Options: `--repo`, `--cwd`, `--json`.
@@ -759,7 +759,7 @@ What is compared:
 - With `--base`, the committed side of the rules and of the environment profile is that of the merge base, not of `HEAD`.
 - With `--staged`, the index is the file that `GIT_INDEX_FILE` names, as git sets it for a commit hook, else that of the worktree. A file that is not in the git directory of the worktree is refused with `invalid_args`.
 - Rules judge code files. Only new breaks count: a break that was in a changed file before the change is counted apart.
-- A check can take longer than the edit hook. When the catalog has no data for a Node line the repository declares, it first downloads it and waits. A rule that needs the project's linter runs it, with the repository's own ESLint configuration. `providers.disabled` in [the user configuration](#environment-and-user-configuration) turns the download off with `nodejs-api-data` and the linter with `typescript-eslint`.
+- A check can take longer than the edit hook. When the catalog has no data for a Node line from the lowest one the repository declares to the newest, it first downloads it and waits. A rule that needs the project's linter runs it, with the repository's own ESLint configuration. `providers.disabled` in [the user configuration](#environment-and-user-configuration) turns the download off with `nodejs-api-data` and the linter with `typescript-eslint`.
 - Without a confirmed [environment profile](#gsd-atlas-profile) nothing is enforced: what is found is advice and no rule break is reported.
 
 The report on stdout has these parts, in this order. A part with nothing to say is left out.

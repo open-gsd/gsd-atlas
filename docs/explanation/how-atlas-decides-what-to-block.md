@@ -18,6 +18,12 @@ Most repositories already hold uses that their rules now forbid. If those blocke
 
 A break also has to be proven by the text of the file. A computed name, or a method called on a value of unknown type, might be the forbidden API and might not. Atlas does not guess, so such a use is not judged. A block that is sometimes wrong teaches people and agents to look for ways around every block.
 
+## Why does a browser global only advise in some files?
+
+Node and browsers share a number of globals, and Node can call one experimental, or too new for your range, that every browser has had for years. A front-end file that uses it is correct code, and Node's data says nothing about such a file. The text of a file does not say where it will run either. It can say one thing: that the file loads a module of Node. Code that does so is written for Node, or for a tool that stands in for Node, so there Atlas blocks as it does for any other use. In a file that loads none, it says what it found, says that browsers have the global too, and lets the change go ahead.
+
+This has a price. A file that runs in Node and loads none of its modules gets advice where a block would have been right. Atlas takes that side because a block that is wrong for correct front-end code costs more trust than the advice loses. A team that wants a block there writes a rule for the global, and a rule that a person wrote holds in every file. The exact conditions are under [Globals that browsers have too](../reference/what-atlas-checks.md#globals-that-browsers-have-too).
+
 ## Why is unknown not a break?
 
 Sometimes Atlas cannot decide: Node's data is not there, a file does not parse, the linter is not installed. Blocking then would stop work because of the state of a machine, not of the code. Saying nothing would be worse in another way, because silence reads as a pass. So the rule is reported as not checked, with a reason. In CI, a change that rules apply to, where none of them could be checked, has an exit code of its own and fails the job.
