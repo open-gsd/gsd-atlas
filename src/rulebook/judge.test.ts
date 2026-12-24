@@ -1119,3 +1119,153 @@ test("an assigned global of Node's own is the file's for the built-in rules, and
   // Any other global is judged as before, whatever the file gives it.
   assert.deepEqual(await found('globalThis.frobFetch = mine;\nfrobFetch();\n', 'global#frobFetch'), ['experimental-api global#frobFetch', 'repo/ban global#frobFetch']);
 });
+
+/**
+ * Code that asks whether `spin` is there before it uses it, in the idioms people write (plan 05-62). `widgets` is imported
+ * whole, `spin` and `turn` are missing in part of the range, and `gears` is another module. Each line says what Atlas may
+ * say of it. Every line with no finding, or with advice, runs on a Node without the API.
+ */
+const ASKED: Readonly<Record<'nothing' | 'advice' | 'break', readonly string[]>> = {
+  nothing: [
+    // A read that only asks, wherever the value goes.
+    'export const has = !widgets.spin;',
+    'export const has = !!widgets.spin;',
+    'export const has = Boolean(widgets.spin);',
+    'export const has = widgets.spin === undefined;',
+    'export const has = widgets.spin !== undefined;',
+    'export const has = undefined === widgets.spin;',
+    'export const has = undefined !== widgets.spin;',
+    'export const has = widgets.spin == null;',
+    'export const has = widgets.spin != null;',
+    'export const has = null == widgets.spin;',
+    'export const has = null != widgets.spin;',
+    'export const has = widgets.spin === null;',
+    'export const has = widgets.spin === void 0;',
+    'export const has = void 0 !== widgets.spin;',
+    "export const has = widgets['spin'] !== undefined;",
+    'export const kind = typeof widgets.spin;',
+    "export const has = typeof widgets.spin === 'object';",
+    "export const has = 'function' === typeof widgets.spin;",
+    "export const has = 'undefined' !== typeof widgets.spin;",
+    'export const has = widgets.spin instanceof Function;',
+    "export const has = 'spin' in widgets;",
+    "export const has = Object.hasOwn(widgets, 'spin');",
+    "export const has = Reflect.has(widgets, 'spin');",
+    'export function has() { return !widgets.spin; }',
+    'export default { has: !!widgets.spin };',
+    'log(Boolean(widgets.spin));',
+    'export const list = [widgets.spin !== undefined, !widgets.spin];',
+    'export class A { static has = !!widgets.spin; }',
+    // `process.exit()` ends a block as `return` does.
+    'if (!widgets.spin) process.exit(1);\nwidgets.spin();',
+    'if (!widgets.spin) {\n  process.exit(1);\n}\nwidgets.spin();',
+    "if (!widgets.spin) {\n  console.error('old');\n  cleanUp();\n  process.exit(1);\n}\nwidgets.spin();",
+    'if (!widgets.spin) {\n  process.exit(1); // too old\n}\nwidgets.spin();',
+    "if (typeof widgets.spin !== 'function') { process.exit(1); }\nwidgets.spin();",
+    "import process from 'node:process';\nif (!widgets.spin) process.exit(1);\nwidgets.spin();",
+    "import { exit } from 'node:process';\nif (!widgets.spin) exit(1);\nwidgets.spin();",
+    'if (!widgets.spin) process.exit(1); else widgets.spin();',
+  ],
+  advice: [
+    // A flag.
+    'const has = !!widgets.spin;\nif (has) widgets.spin();',
+    'const has = Boolean(widgets.spin);\nexport const x = has ? widgets.spin() : 0;',
+    'const has = widgets.spin !== undefined;\nhas && widgets.spin();',
+    "const has = 'spin' in widgets;\nif (!has) throw new Error();\nwidgets.spin();",
+    'const has = !!widgets.spin;\nexport function f() { if (!has) return; widgets.spin(); }',
+    'const has = !!widgets.spin;\nif (!has) process.exit(1);\nwidgets.spin();',
+    'const flags = { spin: !!widgets.spin };\nif (flags.spin) widgets.spin();',
+    'const spin = widgets.spin;\nif (spin) spin();',
+    'const spin = widgets.spin;\nexport const has = !!spin;',
+    'export function f() { const { spin } = widgets; if (!spin) return; spin(); }',
+    'const run = widgets.spin ?? other;',
+    '(widgets.spin || other)();',
+    // A helper that may end the program.
+    "if (!widgets.spin) fail('x');\nwidgets.spin();",
+    'if (!widgets.spin) { log(); fail(); }\nwidgets.spin();',
+    'assert(widgets.spin);\nwidgets.spin();',
+    "assert.ok(typeof widgets.spin === 'function');\nwidgets.spin();",
+    "test('x', (t) => { if (!widgets.spin) t.skip(); widgets.spin(); });",
+    "it('x', function () { if (!widgets.spin) this.skip(); widgets.spin(); });",
+    'if (widgets.spin) {} else { process.exit(1); }\nwidgets.spin();',
+    'widgets.spin || process.exit(1);\nwidgets.spin();',
+    '!widgets.spin && process.exit(1);\nwidgets.spin();',
+    'function check() { if (!widgets.spin) process.exit(1); }\ncheck();\nwidgets.spin();',
+    // A polyfill gives the member a value where it is missing.
+    "const w = require('node:widgets');\nif (!w.spin) w.spin = () => 1;\nw.spin();",
+    "const w = require('node:widgets');\nw.spin ??= () => 1;\nw.spin();",
+    // A test that is skipped.
+    "it('x', { skip: !widgets.spin }, () => { widgets.spin(); });",
+    "const skip = !widgets.spin;\nit('x', { skip }, () => { widgets.spin(); });",
+    "describe('x', { skip: !widgets.spin && 'old' }, () => { it('y', () => { widgets.spin(); }); });",
+    "(widgets.spin ? it : it.skip)('x', () => { widgets.spin(); });",
+    "it.skipIf(!widgets.spin)('x', () => { widgets.spin(); });",
+    "it.runIf(widgets.spin)('x', () => { widgets.spin(); });",
+    "const maybe = widgets.spin ? it : it.skip;\nmaybe('x', () => { widgets.spin(); });",
+    "import semver from 'semver';\nit('x', { skip: !semver.gte(process.versions.node, '24.0.0') }, () => { widgets.spin(); });",
+    "import semver from 'semver';\n(semver.gte(process.versions.node, '24.0.0') ? it : it.skip)('x', () => { widgets.spin(); });",
+    "import semver from 'semver';\nit.skipIf(!semver.gte(process.versions.node, '24.0.0'))('x', () => { widgets.spin(); });",
+    "const major = Number(process.versions.node.split('.')[0]);\nit.runIf(major >= 24)('x', () => { widgets.spin(); });",
+    "const maybe = process.versions.node < '24' ? it.skip : it;\nmaybe('x', () => { widgets.spin(); });",
+    // A function declared below or inside a test, or called after it.
+    'if (!widgets.spin) process.exit(1);\nfunction main() { widgets.spin(); }\nmain();',
+    'if (widgets.spin) { function later() { widgets.spin(); } later(); }',
+    'export function f() { if (!widgets.spin) return; function g() { widgets.spin(); } g(); }',
+    'function main() { widgets.spin(); }\nif (!widgets.spin) process.exit(1);\nmain();',
+    'const main = () => widgets.spin();\nif (!widgets.spin) process.exit(1);\nmain();',
+  ],
+  break: [
+    'widgets.spin();\nif (!widgets.spin) process.exit(1);',
+    "it('x', { skip: !widgets.spin }, () => {});\nwidgets.spin();",
+    'if (!widgets.turn) process.exit(1);\nwidgets.spin();',
+    "import * as gears from 'node:gears';\nif (!gears.spin) process.exit(1);\nwidgets.spin();",
+    "if (!widgets.spin) console.warn('x');\nwidgets.spin();",
+    "if (!widgets.spin) { console.warn('x'); process.stderr.write('y'); }\nwidgets.spin();",
+    'if (!widgets.spin) { process.exitCode = 1; }\nwidgets.spin();',
+    'if (widgets.spin) widgets.spin();\nwidgets.spin();',
+    'if (widgets.spin) log();\nwidgets.spin();',
+    'widgets.spin && widgets.spin();\nwidgets.spin();',
+    'const has = !!widgets.spin;\nwidgets.spin();',
+    "it.skipIf(!widgets.turn)('x', () => { widgets.spin(); });",
+    "(widgets.turn ? it : it.skip)('x', () => { widgets.spin(); });",
+    "it('x', { skip: process.platform === 'win32' }, () => { widgets.spin(); });",
+    'assert(widgets.turn);\nwidgets.spin();',
+    'console.assert(widgets.spin);\nwidgets.spin();',
+    'function check() { if (!widgets.turn) process.exit(1); }\ncheck();\nwidgets.spin();',
+    'function check() { if (!widgets.spin) process.exit(1); }\nwidgets.spin();',
+    'log(widgets.spin);',
+    'export const size = widgets.spin.length;\nexport const has = !widgets.spin;',
+    "import { spin } from 'node:widgets';\nif (!spin) process.exit(1);\nspin();",
+  ],
+};
+
+test('correct ways to ask for an API do not block', async () => {
+  const late = api({ added: NEW });
+  const apis = { [SPIN]: late, 'node:widgets#turn': late, 'node:gears#spin': late };
+  const got: Record<string, string> = {};
+  const want: Record<string, string> = {};
+  for (const [expected, lines] of Object.entries(ASKED)) {
+    for (const code of lines) {
+      const { breaks, advice } = await judged(apis, [added(`${NS}${code}\n`)]);
+      got[code] = breaks.length > 0 ? 'break' : advice.length > 0 ? 'advice' : 'nothing';
+      want[code] = expected;
+    }
+  }
+  assert.deepEqual(got, want);
+
+  // An experimental API and a deprecated one are judged behind every such form.
+  const marked = [
+    api({ stability: '1' }),
+    api({ stability: '0', replacement: 'node:widgets#turn' }),
+  ];
+  for (const spin of marked) {
+    for (const code of [
+      'export const has = !!widgets.spin;',
+      'if (!widgets.spin) process.exit(1);\nwidgets.spin();',
+      "it.skipIf(!widgets.spin)('x', () => { widgets.spin(); });",
+    ]) {
+      const { breaks } = await judged({ [SPIN]: spin, 'node:widgets#turn': api() }, [added(`${NS}${code}\n`)]);
+      assert.equal(breaks.length, 1, `${String(spin.stability)}: ${code}`);
+    }
+  }
+});

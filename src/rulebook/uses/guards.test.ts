@@ -130,9 +130,9 @@ test('a use outside the guarded part has no guard', async () => {
   await check([
     ['if (widgets.spin) {} else { widgets.spin(); }', [P, null]],
     ['if (widgets.spin) { widgets.spin(); }\nwidgets.spin();', [P, P, null]],
-    ['if (widgets.spin) { function later() { widgets.spin(); } }\nlater();', [P, null]],
-    ['if (widgets.spin) { function* later() { widgets.spin(); } }', [P, null]],
-    ['function run() { later(); if (!widgets.spin) return; function later() { widgets.spin(); } }', [P, null]],
+    ['if (widgets.spin) { function later() { widgets.spin(); } }\nlater();', [P, U]],
+    ['if (widgets.spin) { function* later() { widgets.spin(); } }', [P, U]],
+    ['function run() { later(); if (!widgets.spin) return; function later() { widgets.spin(); } }', [P, U]],
     ['if (widgets.turn) widgets.spin();', [null]],
     ["if ('turn' in widgets) widgets.spin();", [null]],
     ["if (typeof widgets.turn === 'function') widgets.spin();", [null]],
@@ -141,9 +141,9 @@ test('a use outside the guarded part has no guard', async () => {
     ['function run() { if (ready) if (!widgets.spin) return; widgets.spin(); }', [P, null]],
     ['function run() { if (ready) {} else if (!widgets.spin) return; widgets.spin(); }', [P, null]],
     ['function run() { { if (!widgets.spin) return; } widgets.spin(); }', [P, null]],
-    ['function run() { if (!widgets.spin) log(); widgets.spin(); }', [P, null]],
+    ['function run() { if (!widgets.spin) log(); widgets.spin(); }', [P, U]],
     ['function run() { if (!widgets.spin) { return; } }\nwidgets.spin();', [P, null]],
-    ['function run() { if (!widgets.spin) { retry(() => { return; }); } widgets.spin(); }', [P, null]],
+    ['function run() { if (!widgets.spin) { retry(() => { return; }); } widgets.spin(); }', [P, U]],
     ['widgets?.spin();', [null]],
   ]);
 });
@@ -154,7 +154,7 @@ test('|| guards nothing', async () => {
     // A fallback is a test in a form Atlas does not read.
     ['widgets.spin || widgets.spin();', [U, null]],
     ['const run = widgets.spin ?? fallback;', [U]],
-    ['!widgets.spin || widgets.spin();', [U, U]],
+    ['!widgets.spin || widgets.spin();', [P, U]],
     ['if (ready && (widgets.spin || force)) widgets.spin();', [P, null]],
   ]);
 });
@@ -335,9 +335,9 @@ test('no condition around the use gives no guard', async () => {
 
 test('a read made for a test that Atlas does not read is unread, not a use without a guard', async () => {
   await check([
-    ['if (widgets.spin !== undefined) widgets.spin();', [U, U]],
-    ['if (widgets.spin == null) {} else widgets.spin();', [U, U]],
-    ['if (undefined !== widgets.spin) widgets.spin();', [U, U]],
+    ['if (widgets.spin !== undefined) widgets.spin();', [P, U]],
+    ['if (widgets.spin == null) {} else widgets.spin();', [P, U]],
+    ['if (undefined !== widgets.spin) widgets.spin();', [P, U]],
     ['if (isFunction(widgets.spin)) widgets.spin();', [U, U]],
     ['if (check(other, widgets.spin)) widgets.spin();', [U, U]],
     ['const { spin } = widgets;\nif (spin) spin();', [U]],
@@ -481,5 +481,67 @@ test('an exit that belongs to a nested statement does not guard what follows the
     ['function run(a) { if (!widgets.spin) for (const x of a) { break; } widgets.spin(); }', [P, null]],
     ['function run(a) { if (!widgets.spin) if (a) { return; } widgets.spin(); }', [P, null]],
     ['function run(a) { if (!widgets.spin) while (a) { a--; continue; } widgets.spin(); }', [P, null]],
+  ]);
+});
+
+test('asking whether a member is there is no use of it', async () => {
+  await check([
+    ['export const has = !widgets.spin;', [P]],
+    ['export const has = !!widgets.spin;', [P]],
+    ['export const has = Boolean(widgets.spin);', [P]],
+    ['export const has = widgets.spin !== void 0;', [P]],
+    ['export const has = null == widgets.spin;', [P]],
+    ['export const has = widgets.spin instanceof Function;', [P]],
+    ['it.runIf(widgets.spin);', [P]],
+    ['assert.ok(widgets.spin);\nwidgets.spin();', [P, U]],
+    // A name of the file's own is not the global `Boolean`.
+    ['const Boolean = String;\nexport const has = Boolean(widgets.spin);', [null]],
+    // A read of a member below it needs it.
+    ['export const has = !widgets.spin.length;', []],
+  ]);
+  await check(
+    [
+      // Reading a missing global by its bare name throws, however it is asked.
+      ['export const has = !frobGlobal;', [null]],
+      ['export const has = frobGlobal !== undefined;', [null]],
+      ['export const has = Boolean(frobGlobal);', [null]],
+      ['export const has = !!globalThis.frobGlobal;', [P]],
+    ],
+    EXTENSIONS,
+    '',
+    'global#frobGlobal',
+  );
+  // A module that is missing fails where it is loaded, so asking for it protects nothing.
+  await check([["export const has = !require('node:widgets');", [null]]], ['.ts', '.cjs'], '', 'node:widgets');
+});
+
+test('process.exit ends a block as return does', async () => {
+  await check([
+    ['if (!widgets.spin) process.exit(1);\nwidgets.spin();', [P, P]],
+    ['if (!widgets.spin) { log(); process.exit(1); }\nwidgets.spin();', [P, P]],
+    ['if (!widgets.spin) { process.exit(1); // old\n }\nwidgets.spin();', [P, P]],
+    ["import proc from 'node:process';\nif (!widgets.spin) proc.exit(1);\nwidgets.spin();", [P, P]],
+    ['if (!widgets.spin) { process.exit(1); log(); }\nwidgets.spin();', [P, U]],
+    // A `process` of the file's own may do anything.
+    ['const process = mine;\nif (!widgets.spin) process.exit(1);\nwidgets.spin();', [P, U]],
+  ]);
+});
+
+test('a test about the API reaches, as advice, what Atlas cannot prove it guards', async () => {
+  await check([
+    ['if (!widgets.spin) fail();\nwidgets.spin();', [P, U]],
+    ['if (!widgets.spin) { await fail(); }\nwidgets.spin();', [P, U]],
+    ['widgets.spin || fail();\nwidgets.spin();', [U, U]],
+    ['!widgets.spin && fail();\nwidgets.spin();', [P, U]],
+    ["if (!widgets.spin) console.warn('x');\nwidgets.spin();", [P, null]],
+    ['if (widgets.spin) fail();\nwidgets.spin();', [P, null]],
+    ['if (widgets.turn) {} else { fail(); }\nwidgets.spin();', [null]],
+    ['widgets.spin && fail();\nwidgets.spin();', [P, null]],
+    ['if (widgets.spin) {} else { return; }\nwidgets.spin();', [P, U]],
+    ['function main() { widgets.spin(); }\nif (!widgets.spin) process.exit(1);\nmain();', [U, P]],
+    ['run(() => widgets.spin());\nif (!widgets.spin) process.exit(1);', [null, P]],
+    ['const has = !!widgets.spin;\nit.skipIf(!has)(() => widgets.spin());', [P, U]],
+    ["it('x', { skip: !widgets.turn }, () => widgets.spin());", [null]],
+    ["send({ skip: !widgets.spin }, () => widgets.spin());", [P, null]],
   ]);
 });
