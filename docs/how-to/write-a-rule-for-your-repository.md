@@ -128,7 +128,7 @@ Retiring and removing are two changes. A change that only deletes an approved ru
 
 5. When you change a shared rule, set `generated.at` to the time of the change and add a new `verified` entry. The folder has no committed version and a hand-written approval records no hash, so Atlas cannot tell that an old approval no longer fits. Review changes to the folder where it is kept.
 
-6. In CI, pass the folder to the check with [`--rules-dir`](../reference/cli.md#gsd-atlas-check).
+6. In CI, fetch the folder in the job: see [a shared rules folder in CI](check-commits-and-pull-requests.md#use-a-shared-rules-folder).
 
 A repository cannot lower a shared rule or open it with an exception.
 

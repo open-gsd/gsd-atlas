@@ -86,16 +86,48 @@ gsd-atlas init --agent xcode-claude --remove
 
 ## If the clone moved or Node changed
 
-The entry holds two absolute paths, the Node path (`command`) and the path of `gsd-atlas-mcp` (in `args`), and the Claude Code session hooks hold the Node path and the path of `gsd-atlas`. Both have to outlast a change.
+The entry holds two absolute paths, the Node path (`command`) and the path of `gsd-atlas-mcp` (in `args`), and the hooks that run a command, for Claude Code and Codex, hold the Node path and the path of `gsd-atlas`. Both have to outlast a change.
 
 - The Node path survives an upgrade when it does not name a version. To see whether it does, read `command` in the host's file from the table above: a folder such as `26.1.0` or `v24.16.0` in it means the next upgrade can remove it. `init` registers such a path when your `PATH` offers no other link to the running Node that it accepts, for example because your home folder is a git repository; see [which path it registers](../reference/cli.md#the-registered-node-path).
 - The path of gsd-atlas is where the package is installed. It does not last with a version manager that keeps global packages in a folder for each Node version, for a package that `npx` ran from its cache, or for a clone that you moved.
 
-When either path no longer works, run `init` again, from the new location or with the new Node: it reports `updated` and rewrites the entry. With a version manager of that kind, install gsd-atlas for the new Node first. For Xcode, run `init --agent xcode-claude` too. An entry written by an earlier `init` gets the current choice of Node path the same way.
+When either path no longer works, run `init` again, from the new location or with the new Node: it reports `updated` and rewrites the entry. A Codex hook that changed this way waits to be trusted again with `/hooks`. With a version manager of that kind, install gsd-atlas for the new Node first. For Xcode, run `init --agent xcode-claude` too. An entry written by an earlier `init` gets the current choice of Node path the same way.
 
 ## What else `init` does
 
-Where the `~/.claude` folder exists, `init` also installs the two skills and three hooks for Claude Code at user scope. Where Codex is detected, it installs the two skills in `~/.agents/skills`. See [`gsd-atlas init`](../reference/cli.md#gsd-atlas-init). `init --remove` takes all of it out again.
+`init` also sets up, at user scope, what lets Atlas judge an agent's work:
+
+- Where the `~/.claude` folder exists: the two skills and the [hooks for Claude Code](../reference/cli.md#hooks-for-claude-code).
+- Where Codex is detected: the two skills in `~/.agents/skills`, and the [hooks for Codex](../reference/cli.md#hooks-for-codex) in `hooks.json` under `$CODEX_HOME`, or under `~/.codex` when that is not set. The MCP entry stays in `~/.codex/config.toml` either way.
+
+`init --remove` takes all of it out again. See [`gsd-atlas init`](../reference/cli.md#gsd-atlas-init). The alpha on npm today, `0.1.0-alpha.0`, sets up less than this; [build from a clone](../../README.md#developer-quickstart) for all of it.
+
+## Trust the hooks in Codex
+
+Codex does not run a new hook until you trust it. `init` says so:
+
+```
+gsd-atlas: init codex: open Codex, run /hooks and trust the Atlas entries; they do nothing before that
+```
+
+Open Codex, run `/hooks` and trust the Atlas entries. After a later `init` changes an entry, look there again.
+
+## Check that a call arrives
+
+Start a session in the agent, in your repository, then run:
+
+```sh
+gsd-atlas status
+```
+
+Among its lines, each agent has one. Before any call:
+
+```text
+gsd-atlas: Claude Code: not seen yet
+gsd-atlas: Codex: not seen yet; it runs a new hook only after it is trusted with /hooks
+```
+
+After a call has arrived, the line reads `last seen` and a time. `not seen yet` after a session means that the hooks did not run.
 
 ## If you have approved a command with `gsd-atlas allow`
 

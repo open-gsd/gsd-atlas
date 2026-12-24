@@ -24,7 +24,7 @@ Atlas checks a change against built-in rules about Node APIs and against a repos
   - [Ask the Guide before a change](docs/how-to/ask-the-guide-before-a-change.md)
   - [Allow a blocked use](docs/how-to/allow-a-blocked-use.md)
   - [Write a rule for your repository](docs/how-to/write-a-rule-for-your-repository.md)
-  - [Check every commit with `gsd-atlas git-hook install`](docs/reference/cli.md#gsd-atlas-git-hook-install)
+  - [Check commits and pull requests](docs/how-to/check-commits-and-pull-requests.md)
   - [Answer a question about an older commit](docs/how-to/answer-a-question-about-an-older-commit.md)
   - [See why atlas gave an answer](docs/how-to/see-why-atlas-gave-an-answer.md)
   - [Find the code that cites an ADR](docs/how-to/find-the-code-that-cites-an-adr.md)
