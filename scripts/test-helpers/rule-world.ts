@@ -275,8 +275,11 @@ export async function ruleWorld(t: Cleanups, options: RuleWorldOptions = {}): Pr
   };
 
   const restart = async (): Promise<void> => {
+    const stopped = (await sayHello(paths))?.pid;
+    assert.ok(stopped !== undefined, 'a host was serving');
     await stopResidentHost(env);
     await build(repo.dir);
+    assert.notEqual((await sayHello(paths))?.pid, stopped, 'another host serves');
     await warm();
   };
 
