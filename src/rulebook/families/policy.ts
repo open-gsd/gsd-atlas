@@ -129,21 +129,37 @@ function wayElsewhere(sdk: Sdk, api: ApiFacts, facts: FactsPort, context: Contex
 }
 
 /**
- * Whether a version that the file compares with is high enough for `api` (D-61): the version it names has the API, and so
- * has every newer one of the target. For an API that was removed, where the target still has versions with it, the number
- * may name the removal or a later version instead. A number that cannot be read covers every API.
+ * Whether what the file compares with is high enough for `api` (D-61): the versions that one comparison lets through have
+ * the API. For an API that was removed, where the target still has versions with it, the number may instead be above the
+ * lowest version of the target and not above the removal. A number that cannot be read covers every API.
  */
-function comparedEnough(sdk: Sdk, api: ApiFacts, versions: ApiUse['versions'], target: string): boolean {
-  const gone = { added: api.removed, removed: [] };
-  const keptBack = api.removed.length > 0 && sdk.over(gone, target).state === 'absent';
-  return (
-    versions?.some((range) => {
-      if (range === null) return true;
-      // A version above all that the target allows is judged by itself.
-      const from = sdk.narrowed(target, range) ?? range;
-      return sdk.over(api, from).state !== 'absent' || (keptBack && sdk.over(gone, from).state === 'present');
-    }) === true
-  );
+function comparedEnough(sdk: Sdk, api: ApiFacts, versions: NonNullable<ApiUse['versions']>, target: string): boolean {
+  const removal = [...api.removed].sort(sdk.compare).at(-1);
+  const keptBack = removal !== undefined && sdk.over({ added: api.removed, removed: [] }, target).state === 'absent';
+  return versions.some((range) => {
+    if (range === null) return true;
+    // A version above all that the target allows is judged by itself.
+    if (sdk.over(api, sdk.narrowed(target, range) ?? range).state !== 'absent') return true;
+    if (!keptBack) return false;
+    const number = sdk.startOf(range);
+    return sdk.compare(number, sdk.startOf(target)) > 0 && sdk.compare(number, removal) <= 0;
+  });
+}
+
+/** What was weighed before, for each set of comparisons: every use of one API in a file has the same answer. */
+const weighed = new WeakMap<object, WeakMap<FactsPort, Map<string, boolean>>>();
+
+function compared(sdk: Sdk, use: ApiUse, api: ApiFacts, facts: FactsPort, target: string): boolean {
+  const { versions, key } = use;
+  if (versions === undefined) return false;
+  let byFacts = weighed.get(versions);
+  if (byFacts === undefined) weighed.set(versions, (byFacts = new WeakMap()));
+  let answers = byFacts.get(facts);
+  if (answers === undefined) byFacts.set(facts, (answers = new Map()));
+  const asked = `${sdk.platform}\n${target}\n${key}`;
+  let answer = answers.get(asked);
+  if (answer === undefined) answers.set(asked, (answer = comparedEnough(sdk, api, versions, target)));
+  return answer;
 }
 
 /** The finding that the API of a use is not in every version of the target that reaches it. */
@@ -167,7 +183,7 @@ function missing(sdk: Sdk, use: ApiUse, facts: FactsPort, context: Context): Fou
       : fill(api.lower_bound ? words.heldFact : words.missingFact, { api: use.key, lacking });
   const elsewhere = wayElsewhere(sdk, api, facts, context);
   return {
-    found: guard?.kind === 'unread' || comparedEnough(sdk, api, use.versions, target) ? 'advice' : 'break',
+    found: guard?.kind === 'unread' || compared(sdk, use, api, facts, target) ? 'advice' : 'break',
     key: use.key,
     approved_way: elsewhere === null ? keeping(sdk, use, moduleLacked(sdk, use.key, facts, reached)) : { text: elsewhere },
     facts: [cited(statement, api)],

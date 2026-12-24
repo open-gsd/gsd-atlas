@@ -800,7 +800,14 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
       });
       const use = { span: entry.span, expression: entry.local?.text ?? null, unsure: missing < names.length };
       uses.push(...usedBy(source.keys(names), use, () => aboveOf(source, names, syntax.unwrap(at(value)), step)));
-      if (load !== null && entry.local !== null) bindings.bind(entry.local.span, { specifier: load.specifier, members: names });
+      if (entry.local === null) continue;
+      if (load !== null) {
+        bindings.bind(entry.local.span, { specifier: load.specifier, members: names });
+        continue;
+      }
+      // The running version that is taken out of the process by a pattern keeps its meaning.
+      const version = /^node:process#(versions?(\..*)?)$/.exec(source.keys(names).at(-1)?.key ?? '')?.[1];
+      if (version !== undefined) bindings.bind(entry.local.span, { specifier: 'node:process', members: version.split('.') });
     }
     if (taken.length > 0) {
       if (load !== null) read.add(load.node);

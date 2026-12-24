@@ -93,6 +93,7 @@ const GIZMO: Sdk = {
     if (Number(range) >= below) return null;
     return `${String(Math.max(minimum, Number(range)))}${below === Infinity ? '' : `<${String(below)}`}`;
   },
+  startOf: (range) => range.split('<')[0] as string,
   compare: (a, b) => Number(a) - Number(b),
   shared: (key) => key.startsWith('world.'),
   sharedWords: () => '{way} Elsewhere this is only advice.',
@@ -292,7 +293,9 @@ const CASES: readonly Case[] = [
     says: ['break spin: whole', 'pass', 'pass'],
   },
   { name: 'removed, compared with the removal', facts: { module: MODULE, spin: { removed: 5 } }, compared: [5], says: ['advice spin: whole', 'pass', 'pass'] },
-  { name: 'removed, compared with an earlier version', facts: { module: MODULE, spin: { removed: 5 } }, compared: [4], says: ['break spin: whole', 'pass', 'pass'] },
+  { name: 'removed, compared with a version before the removal', facts: { module: MODULE, spin: { removed: 5 } }, compared: [4], says: ['advice spin: whole', 'pass', 'pass'] },
+  { name: 'removed, compared with the lowest version of the target', facts: { module: MODULE, spin: { removed: 5 } }, compared: [3], says: ['break spin: whole', 'pass', 'pass'] },
+  { name: 'removed, compared with a version above the removal', facts: { module: MODULE, spin: { removed: 5 } }, compared: [6], says: ['break spin: whole', 'pass', 'pass'] },
   {
     name: 'removed before the whole target, compared with a version of it',
     facts: { module: MODULE, spin: { removed: 5 } },
@@ -552,6 +555,15 @@ const CASES: readonly Case[] = [
     says: ['pass', 'pass', 'pass'],
   },
   {
+    name: 'described by no document, with a needed line beyond the target not held',
+    facts: { module: BETA_MODULE, spin: { undescribed: true } },
+    ready: [3, 4],
+    needed: [3, 4, 5],
+    reached: [3, 4],
+    says: ['pass', 'break module: any stable', 'pass'],
+    unchecked: 'sdk_facts_missing',
+  },
+  {
     name: 'a whole import of stable members of an experimental module that is missing',
     facts: { module: { added: 4, level: 'experimental' }, spin: {} },
     uses: 'module',
@@ -694,6 +706,9 @@ test('each sentence says what the facts hold of the name', () => {
     };
     const spin = key.spin;
     assert.ok(stated(LATER).includes(fill(words.missingFact, { api: spin, lacking: lacking(4) })));
+    // Every part of the target that lacks it is said.
+    assert.ok(stated({ added: 4, removed: 5 }).includes(fill(words.missingFact, { api: spin, lacking: lacking(4, [5]) })));
+    assert.ok(lacking(4, [5]).includes(', '));
     assert.ok(stated({ added: 4, lowerBound: true }).includes(fill(words.heldFact, { api: spin, lacking: lacking(4) })));
     assert.ok(stated({ removed: 2, gone: true }).includes(fill(words.goneFact, { api: spin, since: version(2), lacking: lacking(1, [2]) })));
     assert.ok(
@@ -715,6 +730,12 @@ test('what a finding says of another SDK names that SDK, and nothing of Node', (
     sentences.filter((said) => /node|engines/i.test(said)),
     [],
   );
+});
+
+test('a finding about the level of a module’s page is shared as the name that is used is', () => {
+  const sdk: Sdk = { ...GIZMO, shared: (key) => key === GIZMO_WRITTEN.key.spin };
+  const one: Case = { name: 'shared', facts: { module: BETA_MODULE, spin: { level: 'experimental', page: true } }, says: ['', '', ''] };
+  assert.deepEqual(judged({ ...GIZMO_WRITTEN, sdk }, one).says, ['pass', 'break module (shared): any stable [from module]', 'pass']);
 });
 
 test('each SDK’s families carry its platform', () => {

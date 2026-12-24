@@ -1857,3 +1857,302 @@ test('a string is a question about a member only with its module, or as the one 
   }
   assert.deepEqual(got, want);
 });
+
+/**
+ * `spin` came in 22.0.0, `dent` in 22.13.0 and 23.4.0, and `old` was removed in 23.0.0. The range is `>=20`.
+ * What each text gives for them is compared with what is wanted, all at once.
+ */
+async function versionTable(groups: readonly (readonly [expected: string, codes: readonly string[]])[]): Promise<void> {
+  const lines = [20, 21, 22, 23, 24];
+  const apis = {
+    [SPIN]: api({ added: ['22.0.0'] }),
+    'node:widgets#dent': api({ added: ['23.4.0', '22.13.0'] }),
+    'node:widgets#old': api({ added: ['10.0.0'], removed: ['23.0.0'] }),
+  };
+  const asked: Asked = { engines: '>=20', facts: factsOf(apis, { ready: lines, needed: lines }) };
+  const got: Record<string, string> = {};
+  const want: Record<string, string> = {};
+  for (const [expected, codes] of groups) {
+    for (const code of codes) {
+      const file = code.includes('require(') ? 'src/x.js' : 'src/x.ts';
+      const { breaks, advice } = await judged(apis, [added(`${code}\n`, file)], asked);
+      const keys = (found: readonly Finding[]) => found.map(({ key }) => key.replace('node:widgets#', '')).sort().join(' ');
+      got[code] = `break ${keys(breaks)}; advice ${keys(advice)}`;
+      want[code] = expected;
+    }
+  }
+  assert.deepEqual(got, want);
+}
+
+const MAJOR = "const major = Number(process.versions.node.split('.')[0]);\n";
+const SEMVER = "import semver from 'semver';\n";
+const PKG = "import pkg from './package.json' with { type: 'json' };\n";
+const MIN = "import { MIN } from './min.ts';\n";
+const USE = '\nwidgets.spin();';
+const DENT = '\nwidgets.dent();';
+const BROKE = 'break spin; advice ';
+const TOLD = 'break ; advice spin';
+
+test('the running version travels by binding, never by the spelling of a property', async () => {
+  await versionTable([
+    [
+      BROKE,
+      [
+        `${NS}res.json({ version: process.version });\nif (manifest.version !== cache.version) rebuild();${USE}`,
+        `${NS}const info = { version: process.version };\nif (latest.version !== pkg.version) notify();${USE}`,
+        `${NS}export const env = { node: process.versions.node };\nif (path.node.start === other.node.start) x();${USE}`,
+        `${NS}opts.ua = process.version;\nif (cfg.ua > 30) x();${USE}`,
+        `${NS}function main() { run(); return { n: process.version }; }\nconst r = main();\nif (r.failed > 30) exit();${USE}`,
+      ],
+    ],
+    [
+      TOLD,
+      [
+        `${NS}const info = { runtime: { node: process.versions.node } };\nif (info.runtime.node < '22') exit();${USE}`,
+        `${NS}const env = Object.freeze({ node: process.versions.node });\nif (env.node < '22') exit();${USE}`,
+        `${NS}const info = {};\ninfo.node = process.versions.node;\nif (info.node < '22') exit();${USE}`,
+        `${NS}function read() { return { node: process.versions.node }; }\nconst r = read();\nif (r.node < '22') exit();${USE}`,
+        `${NS}const env = { major() { return Number(process.versions.node.split('.')[0]); } };\nif (env.major() < 22) exit();${USE}`,
+        `${NS}class Env { major = Number(process.versions.node.split('.')[0]); check() { if (this.major < 22) exit(); } }${USE}`,
+      ],
+    ],
+  ]);
+});
+
+test('a number that is no Node major names nothing', async () => {
+  await versionTable([
+    [
+      BROKE,
+      [
+        `${NS}const res = await fetch(url, process.version);\nif (res.status !== 200) throw 1;${USE}`,
+        `${NS}const ua = 'x/' + process.version;\nif (ua.length > 200) trim();${USE}`,
+        `${NS}const banner = 'node ' + process.version;\nif (banner.length > 40) trim();${USE}`,
+        `${NS}if (process.versions.modules !== '115') rebuild();${USE}`,
+        `${NS}if (process.versions.openssl >= '3') x();${USE}`,
+        `${NS}if (process.versions['unicode'] > '15') x();${USE}`,
+        `${NS}if (process.version.indexOf('v') !== -1) x();${USE}`,
+        `${NS}const res = await ping(process.version);\nif (res.ok === false) x();${USE}`,
+        `${NS}const load = measure(process.version);\nif (load > 99.5) x();${USE}`,
+      ],
+    ],
+  ]);
+});
+
+test('a call compares only when its own result is tested', async () => {
+  await versionTable([
+    [
+      BROKE,
+      [
+        `${NS}send(process.version, 30);${USE}`,
+        `${NS}report('node', process.version, 64);${USE}`,
+        `${NS}const b = Buffer.alloc(32, process.version);\nwrite(b);${USE}`,
+        `${NS}setTimeout(() => log(process.version), 50);${USE}`,
+        `${NS}emit('boot', () => { run(process.version, 40); });${USE}`,
+        `${NS}if (ready) send(process.version, 30);${USE}`,
+      ],
+    ],
+    [
+      TOLD,
+      [
+        `${NS}if (!atLeast(process.version, '22.0.0')) exit();${USE}`,
+        `${NS}assert(atLeast(process.version, '22.0.0'));${USE}`,
+        `${NS}const ok = atLeast(process.version, 22);\nif (ok) run();${USE}`,
+        `${NS}const ok = atLeast(process.version, 22);\nconst both = ok && ready;\nif (both) run();${USE}`,
+        `${NS}export const supported = () => atLeast(process.version, 22);${USE}`,
+        `${NS}export function supported() { return atLeast(process.version, 22); }${USE}`,
+        `${NS}export const fresh = atLeast(process.version, 22) ? 1 : 0;${USE}`,
+        `${NS}if (await atLeast(process.version, 22)) run();${USE}`,
+        `${NS}it('x', { skip: older(process.version, 22) }, () => {});${USE}`,
+      ],
+    ],
+  ]);
+});
+
+test('semver by its files is semver', async () => {
+  const cases: string[] = [];
+  for (const [name, call] of [
+    ['satisfies', "satisfies(process.version, '>=22')"],
+    ['gte', "gte(process.version, '22.0.0')"],
+    ['gt', "gt(process.version, '22.0.0')"],
+    ['lt', "lt(process.version, '22.0.0')"],
+    ['lte', "lte(process.version, '22.0.0')"],
+    ['compare', "compare(process.version, '22.0.0') < 0"],
+    ['cmp', "cmp(process.version, '>=', '22.0.0')"],
+  ] as const) {
+    for (const file of [`semver/functions/${name}`, `semver/functions/${name}.js`]) {
+      cases.push(`${NS}import ${name} from '${file}';\nif (${call}) run();${USE}`);
+      cases.push(`const widgets = require('node:widgets');\nconst ${name} = require('${file}');\nif (${call}) run();${USE}`);
+    }
+  }
+  cases.push(`${NS}import major from 'semver/functions/major.js';\nif (major(process.version) < 22) exit();${USE}`);
+  await versionTable([
+    [TOLD, cases],
+    [
+      'break ; advice ',
+      [
+        `${NS}import gte from 'semver/functions/gte.js';\nif (gte(process.versions.node, '22.0.0')) widgets.spin();`,
+        `${NS}import satisfies from 'semver/functions/satisfies';\nif (satisfies(process.versions.node, '>=22')) widgets.spin();`,
+        `const widgets = require('node:widgets');\nconst gte = require('semver/functions/gte.js');\nif (gte(process.versions.node, '22.0.0')) widgets.spin();`,
+      ],
+    ],
+  ]);
+});
+
+test('the version taken out of the process by a pattern is the running version', async () => {
+  const read = "Number(node.split('.')[0]) < 22) exit();";
+  await versionTable([
+    [
+      TOLD,
+      [
+        `${NS}const { versions } = process;\nif (versions.node < '22') exit();${USE}`,
+        `${NS}const { versions: { node } } = process;\nif (${read}${USE}`,
+        `${NS}const { node } = process.versions;\nif (${read}${USE}`,
+        `${NS}const { node } = process.versions;\nif (parseInt(node, 10) < 22) exit();${USE}`,
+        `${NS}${SEMVER}const { version } = process;\nif (semver.lt(version, '22.0.0')) exit();${USE}`,
+        `${NS}import process from 'node:process';\nconst { versions } = process;\nif (versions.node < '22') exit();${USE}`,
+        `${NS}const { versions } = globalThis.process;\nif (versions.node < '22') exit();${USE}`,
+      ],
+    ],
+    [BROKE, [`${NS}const { versions } = mine;\nif (versions.node < '22') exit();${USE}`, `${NS}const { versions } = process;\nif (versions.modules < '22') exit();${USE}`]],
+  ]);
+});
+
+test('a tested call with the version and one more argument that cannot be read covers every API', async () => {
+  await versionTable([
+    [
+      TOLD,
+      [
+        `${NS}${MIN}if (!atLeast(process.versions.node, MIN)) exit();${USE}`,
+        `${NS}${MIN}if (compareVersions(process.versions.node, MIN) < 0) exit();${USE}`,
+        `${NS}${PKG}${SEMVER}if (!semver.satisfies(process.version, pkg.engines.node)) exit();${USE}`,
+        `${NS}${MIN}if (process.version.localeCompare(MIN) < 0) exit();${USE}`,
+      ],
+    ],
+    [
+      BROKE,
+      [
+        `${NS}send(process.version);${USE}`,
+        `${NS}if (!send(process.version)) exit();${USE}`,
+        `${NS}${MIN}send(process.version, MIN);${USE}`,
+        `${NS}if (!send(process.version, { retry: true })) exit();${USE}`,
+        `${NS}if (fs.existsSync(path.join(dir, process.version))) run();${USE}`,
+      ],
+    ],
+  ]);
+});
+
+test('the list of a module’s names is a question about them', async () => {
+  const forms: string[] = [];
+  for (const list of ['Object.keys(widgets)', 'Object.getOwnPropertyNames(widgets)', 'Reflect.ownKeys(widgets)']) {
+    forms.push(`${NS}if (${list}.includes('spin')) run();${USE}`);
+  }
+  await versionTable([
+    [
+      TOLD,
+      [
+        ...forms,
+        `${NS}const names = Object.keys(widgets);\nif (names.indexOf('spin') !== -1) run();${USE}`,
+        `${NS}const names = new Set(Object.keys(widgets));\nif (names.has('spin')) run();${USE}`,
+        `${NS}const has = (name) => Object.getOwnPropertyNames(widgets).includes(name);\nif (has('spin')) run();${USE}`,
+        `${NS}const name = 'spin';\nif (Object.keys(widgets).includes(name)) run();${USE}`,
+        `${NS}export const has = Object.keys(widgets).some((key) => key === 'spin');${USE}`,
+        `${NS}import _ from 'lodash';\nif (_.includes(Object.keys(widgets), 'spin')) run();${USE}`,
+      ],
+    ],
+    [
+      BROKE,
+      [
+        `${NS}export const size = Object.keys(widgets).length;\nexport const d = 'spin';${USE}`,
+        `${NS}if (Object.keys(cache).includes('spin')) run();${USE}`,
+        `${NS}const names = [];\nif (names.includes('spin')) run();${USE}`,
+        `${NS}const Object = mine;\nif (Object.keys(widgets).includes('spin')) run();${USE}`,
+      ],
+    ],
+  ]);
+});
+
+test('a helper that returns a call given the member asks for it', async () => {
+  await versionTable([
+    [
+      TOLD,
+      [
+        `${NS}const hasSpin = () => isFn(widgets.spin);\nif (hasSpin()) run();${USE}`,
+        `${NS}function hasSpin() { return isFn(widgets.spin); }\nif (hasSpin()) run();${USE}`,
+        `${NS}if (hasSpin()) run();\nfunction hasSpin() { const fn = 1; return isFn(widgets.spin); }${USE}`,
+      ],
+    ],
+    [BROKE, [`${NS}const run = () => isFn(widgets.spin);\nrun();${USE}`, `${NS}const has = () => isFn(widgets.turn);\nif (has()) run();${USE}`]],
+  ]);
+});
+
+test('a comparison that lets a closed set of versions through covers what they all have', async () => {
+  const told = 'break ; advice dent';
+  await versionTable([
+    [
+      told,
+      [
+        `${NS}${MAJOR}if (major === 22) run();${DENT}`,
+        `${NS}${MAJOR}if (major !== 22) exit();${DENT}`,
+        `${NS}${MAJOR}switch (major) { case 22: break; }${DENT}`,
+        `${NS}${SEMVER}if (semver.satisfies(process.version, '^22.13.0')) run();${DENT}`,
+        `${NS}${SEMVER}if (semver.satisfies(process.versions.node, wanted) || semver.satisfies(process.version, '~22.14.0')) run();${DENT}`,
+        `${NS}${SEMVER}if (semver.satisfies(process.version, '^22.13.0 || >=23.4.0')) run();${DENT}`,
+      ],
+    ],
+    [
+      'break dent; advice ',
+      [
+        `${NS}${MAJOR}if (major >= 22) run();${DENT}`,
+        `${NS}${MAJOR}if (major === 21) run();${DENT}`,
+        `${NS}${SEMVER}if (semver.satisfies(process.version, '^22.0.0')) run();${DENT}`,
+        `${NS}${SEMVER}if (semver.gte(process.version, '22.13.0')) run();${DENT}`,
+      ],
+    ],
+  ]);
+});
+
+test('an API that was removed is covered by a number above the lowest version and not above the removal', async () => {
+  const old = '\nwidgets.old();';
+  await versionTable([
+    [
+      'break ; advice old',
+      [
+        `${NS}${MAJOR}if (major < 22) widgets.old();`,
+        `${NS}${MAJOR}if (major < 23) widgets.old();`,
+        `${NS}${MAJOR}if (major === 20) widgets.old();`,
+        `${NS}${SEMVER}if (semver.gte(process.versions.node, '22.0.0')) run(); else widgets.old();`,
+      ],
+    ],
+    [
+      'break old; advice ',
+      [
+        `${NS}${MAJOR}if (major >= 24) run(); else widgets.old();`,
+        `${NS}${MAJOR}if (major >= 20) run();${old}`,
+        `${NS}${MAJOR}if (major < 18) run();${old}`,
+      ],
+    ],
+  ]);
+});
+
+test('a call whose result is not used compares a version that is written as text', async () => {
+  await versionTable([
+    [
+      TOLD,
+      [
+        `${NS}assertNode(process.version, '22.0.0');${USE}`,
+        `${NS}assertNode(process.versions.node, '>=22');${USE}`,
+        `${NS}const MIN_VERSION = 'v22.1.0';\nensure(process.versions.node, MIN_VERSION);${USE}`,
+      ],
+    ],
+    [
+      BROKE,
+      [
+        `${NS}send(process.version, 30);${USE}`,
+        `${NS}const SIZE = 30;\nsend(process.version, SIZE);${USE}`,
+        `${NS}${MIN}ensure(process.version, MIN);${USE}`,
+        `${NS}${PKG}checkNode(process.version, pkg.engines.node);${USE}`,
+        `${NS}send(process.version, 'utf8');${USE}`,
+      ],
+    ],
+  ]);
+});

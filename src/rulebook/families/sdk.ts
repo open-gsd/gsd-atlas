@@ -41,6 +41,8 @@ export interface Sdk {
   readonly over: (api: Pick<ApiFacts, 'added' | 'removed'>, target: string) => Availability;
   /** The part of `target` that a version test for `range` lets through, or null when it lets none through. */
   readonly narrowed: (target: string, range: string) => string | null;
+  /** The lowest version that a target, or a range that the file compares with, names. */
+  readonly startOf: (range: string) => string;
   /** The order of two versions, as a sort takes it. */
   readonly compare: (a: string, b: string) => number;
   /** Whether another platform has the name too, so that it blocks only in a file that loads a module of the SDK (D-54). */

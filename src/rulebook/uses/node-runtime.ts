@@ -14,8 +14,8 @@ const SEMVER_TEST =
 /** `Number(process.versions.node.split('.')[0]) >= 25`: the process and the major. */
 const MAJOR_TEST =
   /^Number\s*\(\s*((?:globalThis\.)?[\w$]+)\.versions\.node\.split\(\s*(['"])\.\2\s*\)\s*\[\s*0\s*\]\s*\)\s*>=\s*(\d{1,3})$/;
-/** The entries of `process.versions` that say which other runtime runs the code. */
-const OTHER_VERSIONS: ReadonlySet<string> = new Set(['bun', 'deno', 'electron', 'chrome', 'nw']);
+/** `semver` as it is named by its package or by the file of one of its functions, `.js` or not. */
+const semverKey = (key: string): string => key.replace(/^semver\/(?:functions|ranges)\/(\w+)(?:\.js)?$/, 'semver#$1');
 const ASSERTS = /^(assert|invariant)(\.(ok|strict))?$/;
 const ASSERT_KEY = /^node:assert(\/strict)?(#(ok|strict|strict\.ok))?$/;
 const PROCESS = 'node:process';
@@ -43,7 +43,7 @@ function versionsOf(text: string, at: Span, expressions: Expressions): string | 
   const [root, ...members] = callee.split(/\s*\.\s*/) as [string, ...string[]];
   const target = resolve(root, at);
   if (target === undefined || target === null || !writesProcess(process_, at, expressions)) return undefined;
-  const key = keyOf(target.specifier, [...target.members, ...members]);
+  const key = semverKey(keyOf(target.specifier, [...target.members, ...members]));
   if (key === 'semver#gte') {
     const version = valid(literal);
     return version === null ? undefined : `>=${version}`;
@@ -59,23 +59,31 @@ const MAX_MAJOR = 99;
 const NEWEST = 999_999;
 
 /**
- * The versions from the newest one that `text` names on. With an open side the bound is what is left: `> 21` and `<= 21`
- * name 22, as `< 22` does.
+ * What `text` names. A version that is compared for being equal names itself alone, and a range of `semver.satisfies`
+ * without `<` or `>` the versions it lets through. Anything else names the newest version in it and every later one; with an open side the bound
+ * is what is left: `> 21` and `<= 21` name 22, as `< 22` does. Null: it is a number that is no Node major, which names
+ * nothing. Undefined: it cannot be read.
  */
-function named(text: string, op?: string): string | undefined {
+function named(text: string, how?: string): string | null | undefined {
   const range = text.replace(/\.$/, '');
-  if (validRange(range) === null) return undefined;
+  const whole = validRange(range);
+  if (whole === null) return /^\s*-?\d+(\.\d+)*\s*$/.test(range) ? null : undefined;
+  if (how === 'satisfies' && !/[<>]/.test(range)) return whole;
   const versions: string[] = [];
   for (const [, written, ...places] of range.matchAll(WRITTEN)) {
     const parts = places.filter((place) => place !== undefined).map(Number);
-    if (/^(>|<=)$/.test(written ?? op ?? '')) parts.push((parts.pop() as number) + 1);
+    if (/^(>|<=)$/.test(written ?? how ?? '')) parts.push((parts.pop() as number) + 1);
     const [major = 0, minor = NEWEST, patch = NEWEST] = parts;
-    if (major > MAX_MAJOR) return undefined;
+    if (major > MAX_MAJOR) return null;
     versions.push(`${String(major)}.${String(minor)}.${String(patch)}`);
   }
   const newest = versions.sort(compare).at(-1);
-  return newest === undefined ? undefined : `>=${newest}`;
+  if (newest === undefined) return undefined;
+  return /^[!=]=/.test(how ?? '') ? newest : `>=${newest}`;
 }
+
+/** The version that a range starts at, with a place that stands for all of it read as its first. */
+export const startOf = (range: string): string => (minVersion(range)?.version ?? '0.0.0').replaceAll(String(NEWEST), '0');
 
 /** The versions that are both in `engines` and let through by a guard's `range`, or null. */
 export function guardedRange(engines: string, range: string): string | null {
@@ -93,20 +101,23 @@ export const NODE_RUNTIME: Runtime = {
   versionsOf,
   bothRanges: guardedRange,
   versionWord: /^versions?$/,
-  readsVersion({ text, span, name }, next, after, expressions) {
+  readsVersion({ text, span, name }, member, below, expressions) {
+    // Of `versions`, only `node` is the running version; the whole of it holds that one.
+    const holdsNode = (entry: string | undefined): boolean => entry === undefined || entry === 'node';
     const target = name ? expressions.resolve(text, span) : undefined;
     if (target) {
       const key = expressions.keyOf(target.specifier, target.members);
       if (key === `${PROCESS}#version` || key === `${PROCESS}#versions.node`) return true;
-      if (key === `${PROCESS}#versions`) return !OTHER_VERSIONS.has(next ?? '');
+      if (key === `${PROCESS}#versions`) return holdsNode(member);
     }
-    const written = next === 'version' || (next === 'versions' && !OTHER_VERSIONS.has(after ?? ''));
+    const written = member === 'version' || (member === 'versions' && holdsNode(below));
     return written && isProcess(target, text, expressions);
   },
-  converts: /(^(parseInt|parseFloat|Number|String)|\.(split|slice|substring|substr|replace|replaceAll|trim|charAt|at|padStart|padEnd|map|join|concat|toString))$/,
-  compares: (key) => /^semver(#|\/functions\/|\/ranges\/)(gte?|lte?|eq|neq|compare|satisfies|gtr|ltr|outside)$/.test(key),
+  converts: /(^(parseInt|parseFloat|Number|String|Number\.parseInt|Number\.parseFloat)|\.(split|slice|substring|substr|replace|replaceAll|trim|charAt|at|padStart|padEnd|map|join|concat|toString))$/,
+  compares: (key) => /^semver#(gte?|lte?|eq|neq|cmp|compare|satisfies|gtr|ltr|outside)$/.test(semverKey(key)),
+  reshapes: (key) => /^semver[#/]/.test(key),
   named,
-  newestFirst: (a, b) => compare(b.slice(2), a.slice(2)),
+  newestFirst: (a, b) => compare(startOf(b), startOf(a)) || compare(minVersion(b)?.version ?? '0.0.0', minVersion(a)?.version ?? '0.0.0'),
   exits: (key) => key === `${PROCESS}#exit`,
   asserts: (text, key) => ASSERTS.test(text) || ASSERT_KEY.test(key() ?? ''),
   truth: 'Boolean',

@@ -180,7 +180,17 @@ const GUARDS = `
 
 (arguments (_) @argument.each) @argument.list
 
-(number) @number.node
+[(number) (true) (false)] @number.node
+
+(unary_expression operator: "-" argument: (number)) @number.node
+
+; What the running version may pass through: a function and what it gives back.
+
+(function_expression) @function.node
+
+(arrow_function body: (_) @returned.value) @function.node
+
+(return_statement (_) @returned.value)
 
 (switch_case value: (_) @case.value)
 
@@ -215,6 +225,8 @@ const GUARDS = `
 (variable_declarator value: [(object) (array) (template_string)] @bag.value)
 
 (arguments . [(object) (array) (template_string)] @bag.value)
+
+(arguments "," . [(object) (array) (template_string)] @bag.value)
 `;
 
 /** Every scope, and every place where a name is declared or given another value. */

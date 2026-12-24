@@ -6,7 +6,7 @@ import { compare } from 'semver';
 
 import { availabilityOver } from '../node-range.ts';
 import { holdersOfKey } from '../uses/key.ts';
-import { guardedRange } from '../uses/node-runtime.ts';
+import { guardedRange, startOf } from '../uses/node-runtime.ts';
 import type { Level, Sdk } from './sdk.ts';
 import { fill, WORDING } from './wording.ts';
 
@@ -78,6 +78,7 @@ export const NODE: Sdk = {
   holdersOf,
   over: ({ added, removed }, engines) => availabilityOver({ added, removed, engines }),
   narrowed: guardedRange,
+  startOf,
   compare: (a, b) => compare(a, b),
   shared,
   // `import.meta` is no global of a browser, so it has words of its own.
