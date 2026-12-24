@@ -27,7 +27,7 @@ import { AGENT_IDS } from './init-targets.ts';
 import type { AgentId } from './init-targets.ts';
 import { parseProfileEdits, runProfile, runProfileConfirm } from './profile.ts';
 import { runRules, runRulesAllow, runRulesApprove, runRulesLower, runRulesRefresh } from './rules.ts';
-import { oneLine, printEnvelope, ratedLine } from './text.ts';
+import { jsonLine, oneLine, printEnvelope, ratedLine } from './text.ts';
 import { COMMANDS, FLAGS, inputFromFlags, requestFor, resolveCommand, tellInput, unusedFlag } from './tool-commands.ts';
 import type { Command, FlagValues } from './tool-commands.ts';
 
@@ -204,7 +204,7 @@ async function init(io: CliIo, values: FlagValues): Promise<number> {
     },
     environment,
   );
-  io.stdout.write(`${JSON.stringify(result.envelope)}\n`);
+  io.stdout.write(jsonLine(result.envelope));
   for (const line of result.stderrLines) {
     io.stderr.write(`${line}\n`);
   }

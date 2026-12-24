@@ -210,11 +210,11 @@ describe('gsd-atlas profile', () => {
     for (const part of ['node_floor: "a\\u200bb"', `"${REORDERED_SHOWN}"`, '"\\udb40\\udc41.json"', 'proposed ["\\u00ad"]']) assert.ok(text.includes(part), `${part}\n${text}`);
   });
 
-  it('--json keeps such characters as the host returned them, in JSON that reads back the same', async () => {
+  it('--json escapes such characters as JSON does, so that the value reads back as the host returned it', async () => {
     const reply = previewReply(HOSTILE_DIFFERENCE, HOSTILE);
     const h = harness({ replies: [UNCONFIRMED, reply] });
     assert.equal(await h.run(['profile', '--json']), EXIT_OK);
-    assert.equal(h.stdout.join(''), `${JSON.stringify(UNCONFIRMED)}\n${JSON.stringify(reply)}\n`);
+    assert.doesNotMatch(h.stdout.join(''), HIDDEN);
     assert.deepEqual(JSON.parse(linesOf(h.stdout)[1] ?? ''), reply);
   });
 
