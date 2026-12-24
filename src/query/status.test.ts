@@ -6,7 +6,7 @@ import type { Envelope, Request } from '../facts/index.ts';
 import type { GovernorStatus } from '../governor/index.ts';
 import { createHarness } from './harness.test.ts';
 import type { Harness } from './harness.test.ts';
-import type { GuideStatus, IndexerStatusLike, RuleStatus, StatusPort } from './index.ts';
+import type { GuideStatus, IndexerStatusLike, RuleCounts, RuleStatus, StatusPort } from './index.ts';
 import { BUG_HINT, guideLines } from './status.ts';
 
 async function world(t: TestContext): Promise<Harness> {
@@ -546,5 +546,47 @@ describe('status: the agent hosts that were heard', () => {
   it('says when each was last seen, and for Codex how a new hook is trusted', () => {
     assert.deepEqual(lines(null, null), ['Claude Code: not seen yet', 'Codex: not seen yet; it runs a new hook only after it is trusted with /hooks']);
     assert.deepEqual(lines(seen, seen), [`Claude Code: last seen ${seen}`, `Codex: last seen ${seen}`]);
+  });
+});
+
+const COUNTS: RuleCounts = { recording: true, verdicts: {}, findings: {}, unchecked: {} };
+
+/** The lines about the counts: those between the profile's and the host's. */
+const countLinesOf = (counts: Partial<RuleCounts>): string[] => ruleLinesOf({ ...GUIDE, counts: { ...COUNTS, ...counts } });
+
+describe('status: the counts part', () => {
+  it('says that there is no count yet', () => {
+    assert.deepEqual(countLinesOf({}), ['rule counts: none yet']);
+  });
+
+  it('says why nothing is recorded', () => {
+    assert.deepEqual(countLinesOf({ recording: false, reason: 'disabled' }), ['rule counts: not recording (disabled)']);
+  });
+
+  it('gives verdicts by moment, what was followed and overruled, and the unchecked by reason', () => {
+    const lines = countLinesOf({
+      verdicts: { commit: { redirect: 1 }, before_edit: { redirect: 2, proceed: 3 }, asked: { proceed: 1 } },
+      findings: {
+        api_availability: { followed_first_time: 3, followed_after_redirect: 1, person_allowed: 1 },
+        authored: { followed_first_time: 1, reached_commit: 2, rule_lowered: 1, advice_committed_unchanged: 4 },
+      },
+      unchecked: { sdk_facts_missing: 1, parse_failed: 2 },
+    });
+    assert.deepEqual(lines, [
+      'rule verdicts: before an edit: 3 proceed, 2 redirect; at a commit: 1 redirect; when asked: 1 proceed',
+      'rules followed: 4 at once, 1 after a redirect; breaks that reached a commit: 2',
+      'a person overruled a rule: 2 (uses allowed 1, rules lowered 1)',
+      'advice committed unchanged: 4',
+      'rules not checked: parse_failed 2, sdk_facts_missing 1',
+    ]);
+  });
+
+  it('keeps the counts it has, and says that some are missing', () => {
+    const lines = countLinesOf({ recording: false, reason: 'queue_full', verdicts: { stop: { escalate: 1 } } });
+    assert.deepEqual([lines[0], lines[1], lines.at(-1)], [
+      'rule counts: not recording (queue_full)',
+      'rule verdicts: at stop: 1 escalate',
+      'rules not checked: none',
+    ]);
   });
 });

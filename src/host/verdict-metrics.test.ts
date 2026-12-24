@@ -5,11 +5,22 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 
+import { allowAll, createRealRunner } from '../command-runner/index.ts';
+import { catalogFile, openCatalog } from '../fact-store/index.ts';
+import { PROTOCOL_VERSION } from '../facts/index.ts';
+import type { Envelope } from '../facts/index.ts';
 import { UNCHECKED_REASONS } from '../guide/index.ts';
 import type { Verdict } from '../guide/index.ts';
 import { UNCHECKED_CODES, VERDICT_MOMENTS } from '../metrics/index.ts';
-import { RULE_IDS } from '../rulebook/index.ts';
+import { guideLines } from '../query/index.ts';
+import type { GuideStatus } from '../query/index.ts';
+import { RULE_IDS, confirmProfile, createRepositoryWriter, previewConfirm } from '../rulebook/index.ts';
+import { parseNodeApi } from '../sdk/index.ts';
+import { createSourceTree } from '../source-tree/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
+import { makeWorld, storeIdOf, writeFiles } from './harness.test.ts';
+import type { HostOptions, HostOrigin } from './index.ts';
+import { projectFs } from './profile.ts';
 import { createVerdictMetrics, familyOf, momentOf } from './verdict-metrics.ts';
 import type { CheckCounted, VerdictMetrics, VerdictMetricsOptions } from './verdict-metrics.ts';
 
@@ -214,5 +225,267 @@ describe('when nothing can be recorded', () => {
     const repos = Array.from({ length: 11 }, (_, index) => repository(`00000000000000${String(index).padStart(2, '0')}`));
     for (const repo of [...repos, ...repos]) metrics.overruled(repo, 'allow', 'authored');
     for (const repo of repos) assert.deepEqual((await countsOf(metrics, repo)).findings, { authored: { person_allowed: 2 } });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Through the Host: real rule files, a real repository and an invented Node module.
+
+const VERSION = '9.9.9-test';
+const BUILTIN_MODULES = path.join(import.meta.dirname, '..', '..', 'modules');
+const WIDGETS = {
+  type: 'module',
+  source: 'doc/api/widgets.md',
+  modules: [
+    {
+      type: 'module',
+      name: 'widgets',
+      textRaw: 'Widgets',
+      methods: [{ type: 'method', name: 'frobnicate', textRaw: '`widgets.frobnicate()`', stability: 1.1, meta: { added: ['v24.0.0'] } }],
+    },
+  ],
+};
+const PLAIN = "export const farewell = 'bye';\n";
+const USES = "import * as widgets from 'node:widgets';\nwidgets.frobnicate();\n";
+const SOURCES: Readonly<Record<string, string>> = {
+  'package.json': `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=24.0.0' } })}\n`,
+  'src/a.ts': PLAIN,
+  'src/b.ts': PLAIN,
+};
+
+async function hosted(t: TestContext, host: Partial<HostOptions> = {}) {
+  const dirs = makeTempDir();
+  t.after(() => dirs.cleanup());
+  const cacheRoot = path.join(dirs.path, 'cache');
+  const userDir = path.join(dirs.path, 'user');
+  const stateDir = path.join(dirs.path, 'state');
+  const made = await makeWorld(t, {
+    files: SOURCES,
+    host: {
+      cacheRoot,
+      userDir,
+      stateDir,
+      version: VERSION,
+      hostStart: { record: { pid: 7, build: VERSION, started_at: '2026-12-23T10:00:00.000Z' }, previous: undefined },
+      roots: { repoRoot: userDir, userDir, builtinDir: BUILTIN_MODULES, npmRoots: [] },
+      ...host,
+    },
+  });
+  const root = made.repo.dir;
+
+  const catalog = await openCatalog({ file: catalogFile(cacheRoot) });
+  const parsed = parseNodeApi(WIDGETS, { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt: '2026-12-23T00:00:00.000Z' });
+  assert.ok(!('error' in parsed), JSON.stringify(parsed));
+  catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  catalog.close();
+
+  const project = { fs: projectFs({ tree: createSourceTree({ runner: createRealRunner(), repoDir: root }), worktree: root }), root: '', edits: {} };
+  const preview = await previewConfirm(project);
+  assert.ok(preview.ok, 'the preview is made');
+  const confirmed = await confirmProfile({
+    ...project,
+    writer: createRepositoryWriter(root),
+    previewSha256: preview.sha256,
+    humanId: 'reviewer',
+    origin: 'cli',
+    clock: { now: () => NOW },
+    version: VERSION,
+  });
+  assert.equal(confirmed.ok, true);
+
+  const session = { surface: 'claude-code', session_id: 'session-1', caller: 'agent', worktree: root } as const;
+  const send = (kind: string, args: unknown, origin: HostOrigin = 'hook'): Promise<Envelope> =>
+    made.host.handle({ protocol: PROTOCOL_VERSION, kind, args }, { origin, allowBuild: false });
+  const tell = async (event: object): Promise<{ readonly kind: string }> => {
+    const reply = await send('tell', { session, ...event });
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    return reply.data as { kind: string };
+  };
+  const guide = async (since?: string): Promise<GuideStatus> => {
+    const reply = await send('status', { repo: root, ...(since === undefined ? {} : { since }) }, 'cli');
+    const found = (reply as { guide?: GuideStatus }).guide ?? (reply.data as { guide?: GuideStatus } | null)?.guide;
+    assert.ok(found !== undefined, JSON.stringify(reply.diagnostics));
+    return found;
+  };
+  return {
+    root,
+    stateDir,
+    made,
+    send,
+    tell,
+    guide,
+    counts: async (since?: string) => {
+      const { counts } = await guide(since);
+      assert.ok(counts !== undefined);
+      return counts;
+    },
+    write: (file: string, text: string) => writeFiles(root, { [file]: text }),
+    edit: (id: string, file: string, content: string) => tell({ id, kind: 'before_action', action: 'write', paths: [file], proposed_content: content }),
+    command: async (id: string, run: () => void) => {
+      await tell({ id, kind: 'before_action', action: 'command' });
+      run();
+      return tell({ id, kind: 'after_action', action: 'command' });
+    },
+    stop: (id: string) => tell({ id, kind: 'stop' }),
+    check: async (args: Record<string, unknown>, origin: HostOrigin = 'cli') => {
+      const reply = await send('check', { repo: root, ...args }, origin);
+      assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    },
+  };
+}
+
+const momentsOf = (verdicts: Readonly<Record<string, Readonly<Record<string, number>>>>): Record<string, number> =>
+  Object.fromEntries(Object.entries(verdicts).map(([moment, kinds]) => [moment, Object.values(kinds).reduce((sum, count) => sum + count, 0)]));
+
+describe('through the Host', () => {
+  test('one session gives one count per moment', async (t) => {
+    const world = await hosted(t);
+    assert.equal((await world.edit('e1', 'src/a.ts', USES)).kind, 'redirect');
+    assert.equal((await world.edit('e2', 'src/a.ts', `${PLAIN}export const more = 1;\n`)).kind, 'proceed');
+    assert.equal((await world.command('c1', () => world.write('src/b.ts', USES))).kind, 'redirect');
+    assert.equal((await world.stop('s1')).kind, 'redirect');
+    await world.made.repo.git(['add', 'src/b.ts']);
+    await world.check({ staged: true, commit_hook: true });
+
+    const counts = await world.counts();
+    assert.equal(counts.recording, true);
+    assert.deepEqual(counts.verdicts, {
+      before_edit: { redirect: 1, proceed: 1 },
+      after_command: { redirect: 1 },
+      stop: { redirect: 1 },
+      commit: { redirect: 1 },
+    });
+    assert.deepEqual(counts.findings['experimental_api'], { followed_after_redirect: 1, reached_commit: 1 });
+    assert.deepEqual(counts.findings['api_availability'], { followed_first_time: 1 });
+    const lines = guideLines(await world.guide());
+    assert.ok(lines.some((line) => line.startsWith('rule verdicts: before an edit: 1 proceed, 1 redirect; after a command: 1 redirect')), lines.join('\n'));
+    assert.ok(lines.some((line) => line.endsWith('1 after a redirect; breaks that reached a commit: 1')), lines.join('\n'));
+
+    // Delivered again, each of these is answered again and counted no more.
+    await world.edit('e1', 'src/a.ts', USES);
+    await world.edit('e2', 'src/a.ts', `${PLAIN}export const more = 1;\n`);
+    await world.tell({ id: 'c1', kind: 'before_action', action: 'command' });
+    await world.tell({ id: 'c1', kind: 'after_action', action: 'command' });
+    await world.check({ staged: true, commit_hook: true });
+    assert.deepEqual(await world.counts(), counts);
+
+    // The same Stop again goes on to an escalation, which is one more count, once.
+    assert.equal((await world.stop('s1')).kind, 'escalate');
+    await world.stop('s1');
+    assert.deepEqual((await world.counts()).verdicts['stop'], { redirect: 1, escalate: 1 });
+  });
+
+  test('a check is counted as a commit, in CI or as asked by how it was run', async (t) => {
+    const world = await hosted(t);
+    await world.check({ staged: true, commit_hook: true });
+    await world.check({ base: 'HEAD' });
+    await world.check({ staged: true });
+    await world.check({ base: 'HEAD' }, 'mcp');
+    await world.check({ staged: true, commit_hook: true }, 'mcp');
+    const asked = await world.send('ask', { worktree: world.root, intent: 'check' }, 'mcp');
+    assert.equal(asked.ok, true, JSON.stringify(asked.diagnostics));
+    assert.deepEqual(momentsOf((await world.counts()).verdicts), { commit: 1, ci: 1, asked: 4 });
+  });
+
+  test('a rule followed at once, again in a later edit, and in a window that --since names', async (t) => {
+    const world = await hosted(t);
+    await world.edit('e1', 'src/a.ts', `${PLAIN}export const one = 1;\n`);
+    await world.edit('e2', 'src/a.ts', `${PLAIN}export const two = 2;\n`);
+    assert.deepEqual((await world.counts('1h')).findings['experimental_api'], { followed_first_time: 2 });
+  });
+
+  test('what a person allows, lowers or approves is counted as overruled', async (t) => {
+    const world = await hosted(t);
+    const apply = async (change: Record<string, unknown>): Promise<void> => {
+      const preview = await world.send('rules_preview', { repo: world.root, change }, 'cli');
+      assert.equal(preview.ok, true, JSON.stringify(preview.diagnostics));
+      const { sha256 } = preview.data as { sha256: string };
+      const applied = await world.send('rules_apply', { repo: world.root, change, sha256, human_id: 'reviewer' }, 'cli');
+      assert.equal(applied.ok, true, JSON.stringify(applied.diagnostics));
+    };
+    await apply({ op: 'allow', rule: 'atlas/experimental-api', api: 'node:widgets#frobnicate', reason: 'Kept until the rewrite.' });
+    await apply({ op: 'lower', rule: 'atlas/deprecated-api', reason: 'Too much at once.' });
+    const draft = 'okf/atlas/drafts/exceptions/invented-wait.md';
+    world.write(
+      draft,
+      '---\ntype: Rule Exception\nstatus: draft\ngenerated: { by: "agent:test-agent", at: "2026-01-01T00:00:00Z" }\nx-atlas-exception: { rule: atlas/api-availability, api: "node:widgets#frobnicate" }\n---\nA reason.\n',
+    );
+    await apply({ op: 'approve', path: draft });
+    const { findings } = await world.counts();
+    assert.deepEqual(findings, {
+      experimental_api: { person_allowed: 1 },
+      deprecated_api: { rule_lowered: 1 },
+      api_availability: { person_allowed: 1 },
+    });
+  });
+
+  test('a locked metrics file changes no verdict', async (t) => {
+    const world = await hosted(t);
+    assert.equal((await world.edit('e1', 'src/a.ts', `${PLAIN}export const one = 1;\n`)).kind, 'proceed');
+    assert.deepEqual(momentsOf((await world.counts()).verdicts), { before_edit: 1 });
+
+    // Another process holds the file for writing.
+    const dirs = makeTempDir();
+    t.after(() => dirs.cleanup());
+    const at = (name: string): string => path.join(dirs.path, name);
+    fs.writeFileSync(
+      at('lock.cjs'),
+      [
+        "const { DatabaseSync } = require('node:sqlite');",
+        "const fs = require('node:fs');",
+        'const [file, ready, release] = process.argv.slice(2);',
+        'const db = new DatabaseSync(file);',
+        "db.exec('BEGIN EXCLUSIVE');",
+        "fs.writeFileSync(ready, '');",
+        'const wait = setInterval(() => { if (fs.existsSync(release)) { clearInterval(wait); db.close(); } }, 20);',
+        '',
+      ].join('\n'),
+    );
+    const file = path.join(world.stateDir, 'guide', 'metrics', `${await storeIdOf(world.made.repo)}.db`);
+    const holder = createRealRunner({ decide: allowAll }).run({
+      executable: process.execPath,
+      args: [at('lock.cjs'), file, at('ready'), at('release')],
+      cwd: dirs.path,
+      timeoutMs: 60_000,
+    });
+    t.after(async () => {
+      fs.writeFileSync(at('release'), '');
+      await holder;
+    });
+    while (!fs.existsSync(at('ready'))) await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.equal((await world.edit('e2', 'src/a.ts', USES)).kind, 'redirect');
+    assert.equal((await world.edit('e3', 'src/b.ts', `${PLAIN}export const two = 2;\n`)).kind, 'proceed');
+    assert.deepEqual(momentsOf((await world.counts()).verdicts), { before_edit: 1 }, 'what waits is not written yet');
+
+    fs.writeFileSync(at('release'), '');
+    await holder;
+    assert.deepEqual(momentsOf((await world.counts()).verdicts), { before_edit: 3 });
+  });
+
+  test('closing the host writes what is queued', async (t) => {
+    const world = await hosted(t);
+    await world.edit('e1', 'src/a.ts', USES);
+    await world.made.host.close();
+    const next = createVerdictMetrics({ stateDir: world.stateDir, enabled: true, clock: new FakeClock(Date.now()) });
+    t.after(() => next.close());
+    const { rules } = await next.report({ identity: { storeId: await storeIdOf(world.made.repo) } }, { since: 0, until: Date.now() + 3_600_000 });
+    assert.deepEqual(rules.verdicts, { before_edit: { redirect: 1 } });
+  });
+
+  test('with metrics turned off the verdicts are the same, and nothing is written', async (t) => {
+    const world = await hosted(t, { metrics: false });
+    assert.equal((await world.edit('e1', 'src/a.ts', USES)).kind, 'redirect');
+    const counts = await world.counts();
+    assert.deepEqual([counts.recording, counts.reason, counts.verdicts], [false, 'disabled', {}]);
+    assert.equal(fs.existsSync(path.join(world.stateDir, 'guide', 'metrics')), false);
+  });
+
+  test('asking for the status of a repository nothing was counted for writes no file', async (t) => {
+    const world = await hosted(t);
+    const counts = await world.counts();
+    assert.deepEqual([counts.recording, counts.verdicts], [true, {}]);
+    assert.equal(fs.existsSync(path.join(world.stateDir, 'guide', 'metrics')), false);
+    assert.ok(guideLines(await world.guide()).includes('rule counts: none yet'));
   });
 });
