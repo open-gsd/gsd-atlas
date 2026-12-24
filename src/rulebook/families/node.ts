@@ -38,6 +38,17 @@ const reachedReady = ({ reached, needed, ready }: FactsPort): boolean => {
   return lines.length > 0 && lines.every((line) => ready.includes(line));
 };
 
+/**
+ * Whether no document of the range's own lines describes the member of `key` while its module is experimental there, so
+ * that the module's level is the member's. With a line of the range missing, that line might describe it.
+ */
+function experimentalByModule(key: string, api: ApiFacts, facts: FactsPort): boolean {
+  if (api.undescribed !== true || !reachedReady(facts)) return false;
+  const module = moduleOf(key);
+  const holder = module === key ? null : facts.api(module);
+  return holder !== null && levelOf(holder) === EXPERIMENTAL;
+}
+
 /** The globals that Node alone has. Every other global may be a browser's too. */
 const OWN_GLOBALS: ReadonlySet<string> = new Set([
   'Buffer',
@@ -96,6 +107,7 @@ export function usable(key: string, facts: FactsPort, context: Context): boolean
   if (api.gone === true) return false;
   const level = levelOf(api);
   if (level !== null && level !== STABLE) return false;
+  if (experimentalByModule(key, api, facts)) return false;
   // Without a range there is no target that could lack it.
   return engines === null || (reachedReady(facts) && over(api, engines).state !== 'absent');
 }
@@ -222,19 +234,20 @@ function experimentalOf(found: Found['found'], used: string, api: ApiFacts, fact
 }
 
 /**
- * The level of the module that the approved way of a missing API loads. Following the way would be refused for it, so it
- * is told at once, whether or not the member has a level of its own. The finding stands only beside one about
- * availability, and is advice where that one is.
+ * The finding on the module of a member, for its module's level. Where availability finds something for the member and
+ * the approved way loads the module, following the way would be refused for that level, so it is told at once, whether or
+ * not the member has a level of its own, and it is advice where the other finding is. Where availability finds nothing, a
+ * member that no line of the range describes has its module's level, which no guard excuses.
  */
-function loadedByWay(use: ApiUse, facts: FactsPort, context: Context): Found | 'pass' {
+function onModule(use: ApiUse, facts: FactsPort, context: Context): Found | 'pass' {
   const module = moduleOf(use.key);
   // A module that is used itself, and a global, have no level but their own.
   const loaded = module === use.key ? null : facts.api(module);
-  if (loaded === null || levelOf(loaded) !== EXPERIMENTAL || availability.unchecked(facts, context) !== null) return 'pass';
-  const missing = availability.decide(use, facts, context);
   const api = facts.api(use.key);
-  if (missing === 'pass' || api === null || wayElsewhere(api, facts, context) !== null) return 'pass';
-  return experimentalOf(missing.found, module, loaded, facts, context);
+  if (loaded === null || api === null || levelOf(loaded) !== EXPERIMENTAL) return 'pass';
+  const missing = availability.unchecked(facts, context) === null ? availability.decide(use, facts, context) : 'pass';
+  if (missing === 'pass') return experimentalByModule(use.key, api, facts) ? experimentalOf('break', module, loaded, facts, context) : 'pass';
+  return wayElsewhere(api, facts, context) === null ? experimentalOf(missing.found, module, loaded, facts, context) : 'pass';
 }
 
 const experimental: Family = {
@@ -245,7 +258,7 @@ const experimental: Family = {
   decide(use, facts, context): Decision {
     const api = facts.api(use.key);
     const own = api !== null && levelOf(api) === EXPERIMENTAL ? experimentalOf('break', use.key, api, facts, context) : null;
-    const module = loadedByWay(use, facts, context);
+    const module = onModule(use, facts, context);
     if (own === null) return module;
     // A level of the module's page is the module's finding already.
     return module === 'pass' || module.key === own.key ? own : { ...own, also: module };

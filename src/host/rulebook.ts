@@ -354,6 +354,7 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
       source: symbol.sourceUrl,
       read_at: sdk.readAt,
       lower_bound,
+      ...(said === undefined ? { undescribed: true } : {}),
     };
   }
 
