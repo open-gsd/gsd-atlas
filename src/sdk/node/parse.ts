@@ -155,9 +155,11 @@ interface Context {
   readonly stem: string;
   /** What the unimportable keys of this page start with. */
   readonly pageKey: string;
-  /** The page's level, or null under a section whose own level differs from it. */
+  /** The page's level, or null under a section of the global page whose own level differs from it. */
   readonly pageStability: string | null;
-  readonly inClass?: { readonly name: string; readonly key: string; readonly stability: string | null };
+  /** The level of the nearest class, object or section that has one of its own, or null where the page's level holds. */
+  readonly held: string | null;
+  readonly inClass?: { readonly name: string; readonly key: string };
   /** The object a section of the global page is named after: its bare members are members of that object. */
   readonly object?: string;
   /** The property or method whose entry this one stands below. */
@@ -196,8 +198,11 @@ interface Walked {
 /** Every entry of the document, as candidate rows by key. */
 function walk(document: Entry, sourceUrl: string): Walked {
   const rows = new Map<string, SdkSymbolRow[]>();
-  /** The page level of each module that only the members of another module's page name, such as `<module>/promises`. */
-  const derived = new Map<string, string | null>();
+  /**
+   * Each module that only the members of another module's page name, such as `<module>/promises`, with the levels of the
+   * pages whose level holds for one of those members.
+   */
+  const derived = new Map<string, Set<string | null>>();
   const written = new Map<string, Set<string>>();
   const listed: { code: string; name: string }[] = [];
   let skipped = 0;
@@ -216,16 +221,21 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }),
   );
 
+  function nameModule(specifier: string, context: Context): void {
+    const levels = derived.get(specifier) ?? new Set<string | null>();
+    if (context.held === null) levels.add(context.pageStability);
+    derived.set(specifier, levels);
+  }
+
   /** `named` is false for a bare heading below a member: that name alone does not stand for its API in a note. */
-  function add(key: string, kind: string, entry: Entry, context: Pick<Context, 'pageStability' | 'inClass'>, named = true): void {
+  function add(key: string, kind: string, entry: Entry, context: Pick<Context, 'pageStability' | 'held'>, named = true): void {
     const mine = stabilityOf(entry);
-    const ofClass = context.inClass?.stability ?? null;
-    // The entry's own level, else its class's, else its page's.
+    // The entry's own level, else that of the nearest class, object or section, else its page's.
     const [stability, stabilityFrom]: readonly [string | null, SdkSymbolRow['stabilityFrom']] =
       mine !== null
         ? [mine, 'own']
-        : ofClass !== null
-          ? [ofClass, 'class']
+        : context.held !== null
+          ? [context.held, 'class']
           : [context.pageStability, context.pageStability === null ? null : 'page'];
     const row: SdkSymbolRow = {
       key,
@@ -270,7 +280,7 @@ function walk(document: Entry, sourceUrl: string): Walked {
 
   function outside(parts: readonly string[], context: Context, isClass = false): string {
     const { key, specifier } = ownedKey(parts, context, isClass);
-    if (specifier !== undefined && !derived.has(specifier)) derived.set(specifier, context.pageStability);
+    if (specifier !== undefined) nameModule(specifier, context);
     return key;
   }
 
@@ -287,19 +297,17 @@ function walk(document: Entry, sourceUrl: string): Walked {
     return at === -1 ? undefined : `${holder.key}.${parts.slice(at + 1).join('.')}`;
   }
 
-  /** `held` as the part's own module spells it. That module is one that only its members name. */
-  function inPart(held: string, context: Context): string {
-    const key = partKey(held);
-    if (key !== held) {
-      const module = key.slice('node:'.length, key.indexOf('#'));
-      if (!derived.has(module)) derived.set(module, context.pageStability);
-    }
+  /** `spelt` as the part's own module spells it. That module is one that only its members name. */
+  function inPart(spelt: string, context: Context): string {
+    const key = partKey(spelt);
+    if (key !== spelt) nameModule(key.slice('node:'.length, key.indexOf('#')), context);
     return key;
   }
 
   /** What stands below a property or a method. Its events are not read. */
   function below(entry: Entry, holder: Holder, context: Context): void {
-    const inside = { stem: context.stem, pageKey: context.pageKey, pageStability: context.pageStability, depth: context.depth + 1 };
+    const { stem, pageKey, pageStability } = context;
+    const inside = { stem, pageKey, pageStability, held: stabilityOf(entry) ?? context.held, depth: context.depth + 1 };
     // A class below a property is what the property holds.
     const classes = holder.called ? [] : listOf(entry, 'classes');
     if (inside.depth > MAX_DEPTH) {
@@ -329,12 +337,12 @@ function walk(document: Entry, sourceUrl: string): Walked {
     let kind = KINDS[list];
     const { holder } = context;
     if (holder !== undefined) {
-      const held = heldKey(parts, list, holder);
-      if (held === undefined) {
+      const reached = heldKey(parts, list, holder);
+      if (reached === undefined) {
         skipped += 1;
         return;
       }
-      key = inPart(held, context);
+      key = inPart(reached, context);
       if (!isImportable(key)) kind = `instance-${kind}`;
     } else if (inClass === undefined) {
       key = outside(parts, context);
@@ -364,9 +372,9 @@ function walk(document: Entry, sourceUrl: string): Walked {
       return;
     }
     const key = heldBy === undefined ? outside(parts, context, true) : `${heldBy}#${parts.at(-1) as string}`;
-    add(key, 'class', entry, { pageStability: context.pageStability });
-    const inClass = { name: parts.at(-1) as string, key, stability: stabilityOf(entry) };
-    children(entry, { ...context, inClass, depth: context.depth + 1 });
+    add(key, 'class', entry, context);
+    const inClass = { name: parts.at(-1) as string, key };
+    children(entry, { ...context, inClass, held: stabilityOf(entry) ?? context.held, depth: context.depth + 1 });
   }
 
   function children(container: Entry, context: Context): void {
@@ -383,10 +391,11 @@ function walk(document: Entry, sourceUrl: string): Walked {
         const object = 'global' in pageOf(context.stem) ? /^`([A-Za-z_$][A-Za-z0-9_$]*)`$/.exec(textOf(nested, 'textRaw') ?? '')?.[1] : undefined;
         const level = stabilityOf(nested);
         const differs = level !== null && stabilityMajor(level) !== stabilityMajor(context.pageStability);
+        const held = level === null ? context.held : differs ? level : null;
         children(nested, {
           ...context,
-          ...(object === undefined ? {} : { object }),
-          pageStability: differs ? null : context.pageStability,
+          // The level of a section about a global object is the object's: its members do not take it, nor the page's.
+          ...(object === undefined ? { held } : { object, held: null, pageStability: differs ? null : context.pageStability }),
           depth: context.depth + 1,
         });
       }
@@ -416,16 +425,16 @@ function walk(document: Entry, sourceUrl: string): Walked {
     const about = pageOf(stem);
     const type = own(entry, 'type');
     if ('specifier' in about && !about.secondary && (type === 'module' || type === 'global')) {
-      add(`node:${about.specifier}`, 'module', entry, { pageStability: null });
+      add(`node:${about.specifier}`, 'module', entry, { pageStability: null, held: null });
     } else skipped += 1;
-    children(entry, { stem, pageKey: pageKeyOf(stem), pageStability: stabilityOf(entry), depth: 0 });
+    children(entry, { stem, pageKey: pageKeyOf(stem), pageStability: stabilityOf(entry), held: null, depth: 0 });
   }
 
   // The document's own lists hold members of pages that have no entry there, such as the global object's.
   const loose = (entry: unknown): Context | undefined => {
     const record = entryOf(entry);
     const stem = record === undefined ? undefined : (stemOf(record) ?? documentStem);
-    return stem === undefined ? undefined : { stem, pageKey: pageKeyOf(stem), pageStability: null, depth: 0 };
+    return stem === undefined ? undefined : { stem, pageKey: pageKeyOf(stem), pageStability: null, held: null, depth: 0 };
   };
   for (const value of listOf(document, 'classes')) {
     const context = loose(value);
@@ -440,14 +449,17 @@ function walk(document: Entry, sourceUrl: string): Walked {
     }
   }
 
-  for (const [specifier, pageStability] of derived) {
-    if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability });
+  for (const [specifier, levels] of derived) {
+    // Pages that do not agree give none.
+    const pageStability = levels.size === 1 ? ([...levels][0] as string | null) : null;
+    if (!rows.has(`node:${specifier}`)) add(`node:${specifier}`, 'module', {}, { pageStability, held: null });
   }
   return { rows, skipped, written, listed };
 }
 
-/** Whether an entry itself marks its API as something other than stable. */
-const isMarked = (row: SdkSymbolRow): boolean => row.stabilityFrom === 'own' && stabilityMajor(row.stability) !== 2;
+/** Whether an entry, or its class, object or section, marks its API as something other than stable. */
+const isMarked = (row: SdkSymbolRow): boolean =>
+  (row.stabilityFrom === 'own' || row.stabilityFrom === 'class') && stabilityMajor(row.stability) !== 2;
 
 /**
  * One row of the entries that name one API. The entry that says when it was added decides which page it is of. Entries

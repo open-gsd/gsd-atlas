@@ -28,7 +28,7 @@ export interface SdkSymbolRow {
   readonly declaration: string | null;
   /** The number of the stability level as text (`1`, `1.1`, `0`), or null when unknown. */
   readonly stability: string | null;
-  /** Whether the level is the symbol's own, its class's or its page's. Null when there is none. */
+  /** Whether the level is the symbol's own, its page's or, for `class`, the nearest class's, object's or section's. Null when there is none. */
   readonly stabilityFrom: 'own' | 'class' | 'page' | null;
   readonly note: string | null;
   readonly replacement: string | null;
