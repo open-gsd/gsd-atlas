@@ -498,6 +498,16 @@ Added in free text while choosing further areas: write all documentation updates
 
 **Decision:** Block in every file; `import.meta.resolve` stays under the rule for browser globals
 
+### When the phase is done, after six verifications
+
+| Option | Selected |
+|--------|----------|
+| Fix both findings, then set a bar | ✓ |
+| Fix until nothing is found |  |
+| Fix only the wrong block |  |
+
+**Decision:** Fix `node:inspector/promises` and the wrongly blocked TypeScript type names. After that a rare miss is a documented limit; wrong blocks, misses in commonly used APIs and failures of a route still hold the phase open
+
 ---
 
 ## To-dos reviewed
