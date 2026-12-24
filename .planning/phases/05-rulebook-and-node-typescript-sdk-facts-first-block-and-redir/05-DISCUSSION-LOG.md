@@ -518,6 +518,16 @@ Added in free text while choosing further areas: write all documentation updates
 
 **Decision:** It passes when the file visibly uses only stable members, and blocks as before otherwise
 
+### A use that a test in the same file may or may not protect
+
+| Option | Selected |
+|--------|----------|
+| One test for exactly this API makes its unproven uses advice | ✓ |
+| Keep the detailed rules on which test reaches which use |  |
+| Block unless a published form proves the use |  |
+
+**Decision:** One test in the file is enough for advice; without one every use blocks
+
 ---
 
 ## To-dos reviewed
