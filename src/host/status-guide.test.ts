@@ -277,7 +277,8 @@ test('what waits, what ended and each source that failed have their own entry', 
   const { rules } = guide;
   assert.deepEqual([rules?.ended, rules?.drafts, rules?.pending], [['repo/old'], ['okf/atlas/drafts/next.md'], [LOGGER_FILE]]);
   assert.equal(rules?.facts?.state, 'missing');
-  const [download, shared] = rules?.sources_failed ?? [];
+  const download = rules?.sources_failed.find((each) => each.source !== 'shared');
+  const shared = rules?.sources_failed.find((each) => each.source === 'shared');
   assert.equal(rules?.sources_failed.length, 2);
   assert.match(download?.source ?? '', /^https:\/\/nodejs\.org\//);
   assert.deepEqual(shared, { source: 'shared', reason: 'folder_missing' });

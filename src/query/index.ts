@@ -29,6 +29,8 @@ export type {
   QueryConfig,
   QueryDeps,
   RecordedAnswer,
+  RuleSourceFailure,
+  RuleStatus,
   StatusPort,
   TierActive,
   TierInfo,

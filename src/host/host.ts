@@ -239,7 +239,7 @@ export function createHost(options: HostOptions): Host {
       ...(options.resolverFactory === undefined ? {} : { resolverFactory: options.resolverFactory }),
       ...(options.hostStart === undefined
         ? {}
-        : { guide: (worktree?: string) => guideStatus({ tree: resolved.tree, worktree: worktree ?? resolved.worktree }) }),
+        : { guide: (worktree?: string) => guideStatus({ ...resolved, worktree: worktree ?? resolved.worktree }) }),
       ...(options.version === undefined ? {} : { version: options.version }),
       ...(options.metrics === undefined ? {} : { metrics: options.metrics }),
       ...(options.eventSource === undefined ? {} : { eventSource: options.eventSource }),
@@ -397,7 +397,7 @@ export function createHost(options: HostOptions): Host {
   }
 
   /** The resident host's part of a status answer. Only that host records a start to report. */
-  async function guideStatus(repo: Pick<Resolved, 'tree' | 'worktree'>): Promise<GuideStatus | undefined> {
+  async function guideStatus(repo: Resolved): Promise<GuideStatus | undefined> {
     const start = options.hostStart;
     if (start === undefined) return undefined;
     return statusGuide(repo, {
@@ -407,6 +407,7 @@ export function createHost(options: HostOptions): Host {
       hookRefusals: options.hookRefusals?.() ?? { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
       outages: guide.outageCounts(),
       readProfile: profiles.read,
+      ...(await guide.statusParts(repo)),
     });
   }
 
@@ -834,7 +835,7 @@ export function createHost(options: HostOptions): Host {
     outageLog: options.outageLog,
     readProfile: profiles.read,
     onReading: wantFacts,
-    asking: { check: checkDeps, ruleSets: rules },
+    asking: { check: checkDeps, ruleSets: rules, facts },
   });
 
   /** The profile kinds: the repository is resolved as for every other kind; no tenant and no store is needed. */

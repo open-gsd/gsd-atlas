@@ -34,7 +34,7 @@ import type {
 import { dropOutages, keepLastTold, lastToldOutage, outagesWithout, pendingOutages } from '../host-transport/index.ts';
 import type { HostStart, Outage, OutageLog, OutageReason } from '../host-transport/index.ts';
 import { buildRequest, cleanField, errorEnvelope, fenceText, newNonce, replaceInvisible, weakestTier } from '../query/index.ts';
-import type { GuideStatus } from '../query/index.ts';
+import type { GuideStatus, RuleStatus } from '../query/index.ts';
 import {
   BUILTIN_FAMILIES,
   PROFILE_CONCEPT_PATH,
@@ -52,10 +52,12 @@ import type { CheckRequestDeps } from './check.ts';
 import { createDiffCheck } from './diff-check.ts';
 import type { DiffCheck, LeftFile } from './diff-check.ts';
 import { factsRange } from './facts.ts';
+import type { FactsKeeper } from './facts.ts';
 import type { HeadOf } from './head.ts';
 import { createProfileReader } from './profile-reading.ts';
 import type { ProfileReader } from './profile-reading.ts';
 import type { Resolved } from './route.ts';
+import { ruleStatus } from './rule-status.ts';
 import { factsFrom } from './rulebook.ts';
 import type { HostRulebook } from './rulebook.ts';
 import type { RuleSets } from './rules.ts';
@@ -102,10 +104,11 @@ export interface ComposeGuideOptions {
   readonly readProfile?: ProfileReader['read'] | undefined;
   /** Called with the profile read for each event, before the event is decided. It must not wait for anything. */
   onReading?(reading: ProfileReading, repo: Resolved): void;
-  /** What `ask` reads the rules from and checks a change with. Absent: `how` names no rule. */
+  /** What the rules are read from and a change is checked with. Absent: `how` names no rule and nothing sums them up. */
   readonly asking?: {
     readonly check: CheckRequestDeps;
-    readonly ruleSets: Pick<RuleSets, 'viewOf' | 'catalogFile' | 'sharedDir'>;
+    readonly ruleSets: Pick<RuleSets, 'viewOf' | 'read' | 'catalogFile' | 'sharedDir'>;
+    readonly facts: Pick<FactsKeeper, 'state' | 'lastReport'>;
   } | undefined;
 }
 
@@ -145,6 +148,8 @@ export interface HostGuide {
   /** `context` says when the reply was delivered. Without one it is as soon as it is returned. */
   tell(request: Request, context?: RequestContext): Promise<Envelope>;
   outageCounts(): OutageCounts;
+  /** The parts of `status` that the Guide's own host alone can tell: the rules of `repo`, from the sets the hook judges by. */
+  statusParts(repo: Resolved): Promise<Pick<StatusGuideFacts, 'rules'>>;
   close(): Promise<void>;
 }
 
@@ -157,15 +162,17 @@ export interface StatusGuideFacts {
   readonly outages: OutageCounts;
   /** The host's own reader, so that `status` says what every other answer says. */
   readonly readProfile?: ProfileReader['read'] | undefined;
+  readonly rules?: RuleStatus | undefined;
 }
 
 /** What `status` shows of the resident host for one worktree: its profile, this process, the one before it and the outages. */
 export async function statusGuide(
   repo: HeadOf,
-  { start: { record, previous }, transport, hookPort, hookRefusals, outages, readProfile = createProfileReader().read }: StatusGuideFacts,
+  { start: { record, previous }, transport, hookPort, hookRefusals, outages, readProfile = createProfileReader().read, rules }: StatusGuideFacts,
 ): Promise<GuideStatus> {
   return {
     ...(await profilePart(readProfile, repo)),
+    ...(rules === undefined ? {} : { rules }),
     hook_port: hookPort,
     hook_refusals: hookRefusals,
     host: {
@@ -794,6 +801,17 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     });
   }
 
+  /** The rules of `repo` as they stand. Undefined: nothing sums them up here, or they can not be read. */
+  async function rulesNow(repo: Resolved, reading: ProfileReading | undefined): Promise<RuleStatus | undefined> {
+    const { asking } = options;
+    if (asking === undefined) return undefined;
+    try {
+      return await ruleStatus(repo, { sets: asking.ruleSets, facts: asking.facts, reading });
+    } catch {
+      return undefined;
+    }
+  }
+
   const resolve = keptResolver(options.resolveRepo);
 
   return {
@@ -862,6 +880,12 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const today = new Date(clock.now()).toISOString().slice(0, 10);
       const rulesFor = options.asking === undefined ? undefined : rulesOf(options.asking, repo, reading, directory, today);
       return guideFor(ledger, repo, reading, { backends, rulesFor }).ask({ ...parsed.data, worktree: repo.worktree });
+    },
+
+    async statusParts(repo) {
+      const rules = await rulesNow(repo, await readingOf(readProfile, repo));
+      // Without a profile there is nothing to say of the rules but what cannot be read.
+      return rules === undefined || (rules.facts === undefined && rules.unreadable.length === 0) ? {} : { rules };
     },
 
     // The log is read each time, so what waits in it is what no session has been told of at this moment.
