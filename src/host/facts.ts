@@ -65,6 +65,8 @@ export interface FactsKeeper {
   wantTypes(repo: Pick<Resolved, 'worktree'>, profile: ProfileReading): void;
   /** The SDK ids of the installed versions, or null while there are none yet. */
   typesOf(repo: Pick<Resolved, 'worktree'>): readonly string[] | null;
+  /** Settles when every build of TypeScript facts wanted so far has ended. A failed one is not repeated. */
+  typesReady(): Promise<void>;
   /** Read what the catalog holds and, in the background, start the recheck. One time for every caller. */
   warm(): Promise<void>;
   /** Abort a running build, which leaves whole lines, and start no other. */
@@ -315,6 +317,7 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
     wantTypes,
 
     typesOf: (repo) => types.get(repo.worktree)?.sdks ?? null,
+    typesReady: () => typing.then(ignore),
 
     warm() {
       if (warmed === undefined) {

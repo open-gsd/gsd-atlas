@@ -30,7 +30,7 @@ import {
   linesIn,
   withTypeFacts,
 } from '../rulebook/index.ts';
-import type { ApiFacts, ApiUse, FactsPort, FileChange, Finding, JudgeInput, ProfileReading, RuleSet, UncheckedReason, UseAnalyser } from '../rulebook/index.ts';
+import type { ApiFacts, ApiUse, FactsPort, FileChange, Finding, JudgeInput, LintPort, ProfileReading, RuleSet, UncheckedReason, UseAnalyser } from '../rulebook/index.ts';
 import { stabilityAcross } from '../sdk/index.ts';
 import { applyChange } from './changes.ts';
 import type { LeftFile } from './diff-check.ts';
@@ -49,6 +49,20 @@ type Judged = NonNullable<Awaited<ReturnType<NonNullable<GuideDeps['judge']>>>>;
  */
 export type HostJudged = Judged & { readonly failed?: true; readonly left?: readonly LeftFile[] };
 
+/** What only a check of a diff brings to a judgement (plan 05-31). No edit, command or Stop gives any of it (D-47). */
+export interface DiffExtras {
+  /** The project's linter. It is asked in the full lane only. */
+  readonly lint?: LintPort;
+  /** Code files of the diff that were not read, by why: too large, or a text that could not be had. */
+  readonly tooLarge?: readonly string[];
+  readonly unparsed?: readonly string[];
+  /** The rule sets of this judgement, in place of the composed ones. Nothing is noted of them. */
+  readonly ruleSets?: Pick<RuleSets, 'forRepository'>;
+}
+
+/** `older`: the items of `advice` that are uses which were there before the change, the same objects. */
+export type DiffJudged = HostJudged & { readonly older?: Judged['breaks'] };
+
 /** How long a call waits for another's judgement of the same event, and the longest a running one is shared. */
 export const SHARED_JUDGEMENT_MS = 1000;
 
@@ -59,7 +73,7 @@ export interface HostRulebook {
    */
   judgeEvent(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined>;
   /** What the rules say about these texts before and after, under `profile`: what grew over all of them is a break. */
-  judgeChanges(repo: Resolved, changes: readonly FileChange[], profile: ProfileReading, lane: JudgeInput['lane']): Promise<HostJudged>;
+  judgeChanges(repo: Resolved, changes: readonly FileChange[], profile: ProfileReading, lane: JudgeInput['lane'], extras?: DiffExtras): Promise<DiffJudged>;
   /**
    * Every use in `content`, as the file at `path`, that a rule would block, one entry for each use; a use an exception
    * allows is not one. Null: the text or the facts could not be read, so nothing is known of it.
@@ -325,15 +339,15 @@ async function changesOf(repo: Resolved, event: TellEvent): Promise<{ readonly c
   return { changes: [...files.values()], tooLarge: [...tooLarge] };
 }
 
-/** What is said of code files too large to read: the built-in rules, and the hand-written ones about those files. */
-function unreadOf(files: readonly string[], rules: RuleSet): Judged['unchecked'] {
+/** What is said of code files that were not read: the built-in rules, and the hand-written ones about those files. */
+function unreadOf(files: readonly string[], rules: RuleSet, reason: UncheckedReason = 'file_too_large'): Judged['unchecked'] {
   if (files.length === 0) return [];
   const about = files.flatMap((file) => {
     const { rules: blocking, guidance } = applicableRules(rules, { path: file, platform: 'node' });
     return [...blocking, ...guidance].filter(({ concept }) => concept.check !== null);
   });
   const ids = [...new Set(about.map(({ scope, id }) => `${scope === 'shared' ? 'shared' : 'repo'}/${id}`))].sort();
-  return [...TOO_LARGE, ...ids.map((rule_id) => ({ rule_id, reason: 'file_too_large' as const }))];
+  return [...TOO_LARGE.map(({ rule_id }) => ({ rule_id, reason })), ...ids.map((rule_id) => ({ rule_id, reason }))];
 }
 
 const GIVEN_UP = Symbol('given up');
@@ -445,10 +459,10 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   }
 
   /** What the repository and the shared folder add to the built-in rules. A set that can not be had is not an empty one. */
-  async function ruleSetOf(repo: Resolved): Promise<RuleSet> {
-    if (options.ruleSets === undefined) return emptyRuleSet();
+  async function ruleSetOf(repo: Resolved, sets: Pick<RuleSets, 'forRepository'> | undefined = options.ruleSets): Promise<RuleSet> {
+    if (sets === undefined) return emptyRuleSet();
     try {
-      return (await options.ruleSets.forRepository(repo)).set;
+      return (await sets.forRepository(repo)).set;
     } catch {
       return { ...emptyRuleSet(), unreadable: 1 };
     }
@@ -461,21 +475,27 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     profile: ProfileReading,
     lane: JudgeInput['lane'],
     tooLarge: readonly string[] = [],
-  ): Promise<HostJudged> {
-    const rules = await ruleSetOf(repo);
-    const unread = unreadOf(tooLarge, rules);
+    extras?: DiffExtras,
+  ): Promise<DiffJudged> {
+    const rules = await ruleSetOf(repo, extras?.ruleSets);
+    const unread = [...unreadOf(tooLarge, rules), ...unreadOf(extras?.unparsed ?? [], rules, 'parse_failed')];
     if (changes.length === 0) return { breaks: [], advice: [], unchecked: unread, checked: [] };
     const engines = enginesOf(profile);
     const input = { lane, enforcing: !profile.advising_only, changes, engines, rules, today: todayBy(clock) };
     const before = faults;
     const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
-    const { breaks, advice, unchecked, checked, review } = await judge(input, { facts, analyser: analyserNow() });
-    options.ruleSets?.reviewed(
-      repo,
-      review.map(({ exception }) => exception),
-    );
+    const lint = extras?.lint === undefined ? {} : { lint: extras.lint };
+    const { breaks, advice, unchecked, checked, review } = await judge(input, { facts, analyser: analyserNow(), ...lint });
+    if (extras?.ruleSets === undefined) {
+      options.ruleSets?.reviewed(
+        repo,
+        review.map(({ exception }) => exception),
+      );
+    }
     const unsaid = unread.filter((each) => !unchecked.some((said) => said.rule_id === each.rule_id && said.reason === each.reason));
-    const judged = { breaks: breaks.map(told), advice: advice.map(told), unchecked: [...unchecked, ...unsaid], checked };
+    const advised = advice.map(told);
+    const older = extras === undefined ? {} : { older: advised.filter((_, at) => advice[at]?.already_there === true) };
+    const judged = { breaks: breaks.map(told), advice: advised, unchecked: [...unchecked, ...unsaid], checked, ...older };
     return faults === before ? judged : { ...judged, failed: true };
   }
 
@@ -525,7 +545,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   return {
     judgeEvent: (repo, event, profile) =>
       shared(JSON.stringify(eventKey(event, repo.worktree)), () => judgeOnce(repo, event, profile)),
-    judgeChanges: (repo, changes, profile, lane) => judgeChanges(repo, changes, profile, lane),
+    judgeChanges: (repo, changes, profile, lane, extras) => judgeChanges(repo, changes, profile, lane, extras?.tooLarge, extras),
     findingsOf,
 
     async close() {

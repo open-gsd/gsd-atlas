@@ -57,6 +57,8 @@ const PACKAGE = '{ "name": "widgets-app", "type": "module", "engines": { "node":
 const PLAIN = "export const farewell = 'bye';\n";
 /** One use of an experimental function of the invented module. */
 const BROKEN = "import { frobnicate } from 'node:widgets';\nexport const a = frobnicate();\n";
+/** The same break in a file of its own, so that it is no copy of the file that holds `BROKEN`. */
+const alsoBroken = (name: string): string => `${BROKEN}export const ${name} = 1;\n`;
 const EVAL = 'export const run = (text) => eval(text);\n';
 const CONFIG = 'export default [{ rules: {} }];\n';
 
@@ -176,6 +178,7 @@ async function world(t: TestContext, committed: Readonly<Record<string, string>>
     check: (input = {}) => runCheck({ repo: resolved, mode: { worktree: true }, askedThrough: 'command', ...input }, deps),
     async facts() {
       const parsed = parseNodeApi(DOCUMENT, { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt: '2026-12-23T00:00:00.000Z' });
+      assert.ok(!('error' in parsed), JSON.stringify(parsed));
       const opened = await openCatalog({ file: catalog });
       opened.replaceSdk(parsed.sdk, parsed.symbols);
       opened.close();
@@ -265,7 +268,7 @@ test('a rename brings no new break', async (t) => {
   assert.equal(moved.older.count, 1);
   assert.equal(moved.compared.files, 2);
 
-  await made.stage({ 'src/b.js': BROKEN, 'src/c.js': BROKEN });
+  await made.stage({ 'src/b.js': alsoBroken('b'), 'src/c.js': alsoBroken('c') });
   const added = await made.check({ mode: { staged: true } });
   assert.deepEqual(breaksOf(added), [
     ['src/b.js', 'atlas/experimental-api'],
@@ -464,7 +467,7 @@ test('every check includes the linter rules', async (t) => {
 test('named paths limit what a check reports and change nothing about the judging', async (t) => {
   const made = await confirmed(t, { 'src/old.js': BROKEN });
   await made.repo.git(['mv', 'src/old.js', 'src/new.js']);
-  made.repo.write('src/b.js', BROKEN);
+  made.repo.write('src/b.js', alsoBroken('b'));
   made.repo.write('README.md', '# demo\n');
   const whole = await made.check();
   assert.deepEqual(breaksOf(whole), [['src/b.js', 'atlas/experimental-api']]);

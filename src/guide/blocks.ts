@@ -34,7 +34,7 @@ export interface BlockInput {
   readonly checked: Judged['checked'];
 }
 
-function verdictBreak({ rule, approved_way, facts, target, key }: JudgedBreak): VerdictBreak {
+export function verdictBreak({ rule, approved_way, facts, target, key }: JudgedBreak): VerdictBreak {
   return {
     rule,
     approved_way,
