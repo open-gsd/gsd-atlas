@@ -221,11 +221,8 @@ test('after a command the block is context, so that the output of the command st
 });
 
 test('at Stop a redirect holds once and an escalation is told to the person', async () => {
-  for (const verdict of [
-    block('redirect', { already_written: true }),
-    block('escalate', { already_written: true }),
-    { kind: 'proceed', profile: CONFIRMED, elsewhere: [{ path: 'src/late.ts' }] } as const,
-  ]) {
+  const foreignOnly: Verdict = { kind: 'proceed', profile: CONFIRMED, elsewhere: [{ path: 'src/late.ts' }] };
+  for (const verdict of [block('redirect', { already_written: true }), block('escalate', { already_written: true }), foreignOnly]) {
     assert.deepEqual(accepted(codexOutput('Stop', verdict)), await claudeAnswer('stop', CLAUDE_STOP, verdict));
   }
   assert.equal(accepted(codexOutput('Stop', block('redirect')))['decision'], 'block');

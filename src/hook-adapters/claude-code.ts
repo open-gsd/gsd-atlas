@@ -10,13 +10,14 @@
  * Before a shell command nothing is refused: the host only notes what the files look like, and what the command added is
  * said after it and at Stop (D-27 to D-29).
  */
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
-import { PROTOCOL_VERSION, eventId, verdictSchema } from '../host-client/index.ts';
-import type { FileChangeInput, HostClient, ProfileStatus, Session, TellEvent, Verdict } from '../host-client/index.ts';
-import { cut, renderBlock } from './block-text.ts';
+import { PROTOCOL_VERSION, verdictSchema } from '../host-client/index.ts';
+import type { FileChangeInput, HostClient, TellEvent, Verdict } from '../host-client/index.ts';
+import { renderBlock } from './block-text.ts';
 import type { ClaudeHookOutput, ClaudeStopOutput } from './claude-code-output.ts';
+import { afterCommandSaid, commandEvent, common, cutTo, identity, passingContext, sessionEvent, sessionSaid, stopSaid, text } from './common.ts';
+import type { BlockOf, Render, SessionOutputInput } from './common.ts';
 
 export const CLAUDE_CODE_SURFACE = 'claude-code';
 
@@ -34,9 +35,6 @@ const HTTP_ROUTES: ReadonlyMap<string, HttpEventName> = new Map([
   ['stop', 'Stop'],
 ] as const);
 
-const text = z.string().min(1);
-/** Loose objects: Claude Code adds fields over time, and Atlas reads only these. */
-const common = { session_id: text, cwd: text.refine((value) => path.isAbsolute(value)), agent_id: z.string().optional() };
 /**
  * The write tools of Xcode's MCP server, under whatever name it was added. Their field names are not confirmed: they are
  * tried on a Mac in Phase 9, and a payload that names them another way goes unjudged.
@@ -50,18 +48,6 @@ const preToolUse = z.looseObject({
   /** Loose: each tool has its own fields, and only the ones named below are read. */
   tool_input: z.looseObject({}),
 });
-/** A shell command. Its text is not read: only which call it is, and where, goes on. */
-const shellCommand = z.looseObject({
-  ...common,
-  hook_event_name: z.enum(['PreToolUse', 'PostToolUse', 'PostToolUseFailure']),
-  tool_name: z.literal('Bash'),
-  /** Without it the events before and after a command could not be told to be of one command. */
-  tool_use_id: text,
-});
-const stop = z.looseObject({ ...common, hook_event_name: z.literal('Stop') });
-const sessionStart = z.looseObject({ ...common, hook_event_name: z.literal('SessionStart'), source: z.string().optional() });
-const preCompact = z.looseObject({ ...common, hook_event_name: z.literal('PreCompact'), trigger: z.string().optional() });
-
 type ToolInput = Readonly<Record<string, unknown>>;
 type TextEdit = NonNullable<FileChangeInput['edits']>[number];
 /** What a tool call does to files, as its event says it. */
@@ -147,74 +133,18 @@ function describedBy(tool: string, cwd: string, input: ToolInput): Described | u
   return content === undefined && xcode === 'Update' ? editing(file, []) : writing(file, content);
 }
 
-/**
- * The id of an event and the session it came from. The same payload gives the same id, so a repeated call is answered
- * with the stored verdict. An event with no tool-use id is told apart by its source and a hash of the whole payload.
- */
-function identity(
-  eventName: string,
-  input: { readonly session_id: string; readonly cwd: string; readonly agent_id?: string | undefined },
-  payload: unknown,
-  parts: { readonly toolUseId?: string | undefined; readonly source?: string | undefined },
-): { readonly id: string; readonly session: Session } {
-  const agentId = input.agent_id === '' ? undefined : input.agent_id;
-  return {
-    id: eventId({
-      surface: CLAUDE_CODE_SURFACE,
-      sessionId: input.session_id,
-      ...(agentId === undefined ? {} : { agentId }),
-      eventName,
-      ...(parts.toolUseId === undefined ? {} : { toolUseId: parts.toolUseId }),
-      ...(parts.source === undefined ? {} : { source: parts.source }),
-      payloadSha256: createHash('sha256').update(JSON.stringify(payload)).digest('hex'),
-    }),
-    session: {
-      surface: CLAUDE_CODE_SURFACE,
-      session_id: input.session_id,
-      ...(agentId === undefined ? {} : { agent_id: agentId }),
-      caller: 'agent',
-      worktree: input.cwd,
-    },
-  };
-}
-
-/**
- * The name both events of one command are told under. The diff check finds what it noted before a command by the event
- * id, so the two share one; the ledger keeps them apart by their kind.
- */
-const COMMAND_EVENT = 'Bash';
-
-/** The event before or after a shell command, or undefined when the payload is not of one. */
-function commandEvent(eventName: 'PreToolUse' | AfterCommandName, payload: unknown): TellEvent | undefined {
-  const input = shellCommand.safeParse(payload).data;
-  if (input?.hook_event_name !== eventName) return undefined;
-  return {
-    ...identity(COMMAND_EVENT, input, payload, { toolUseId: input.tool_use_id }),
-    kind: eventName === 'PreToolUse' ? 'before_action' : 'after_action',
-    action: 'command',
-  };
-}
-
 /** The event a hook payload stands for, or undefined when the payload cannot be read or names another tool. */
 export function toTellEvent(eventName: ClaudeCodeEventName, payload: unknown): TellEvent | undefined {
-  if (eventName === 'SessionStart') {
-    const input = sessionStart.safeParse(payload).data;
-    return input && { ...identity(eventName, input, payload, { source: input.source }), kind: 'session_start' };
+  if (eventName === 'SessionStart' || eventName === 'PreCompact' || eventName === 'Stop') {
+    return sessionEvent(CLAUDE_CODE_SURFACE, eventName, payload);
   }
-  if (eventName === 'PreCompact') {
-    const input = preCompact.safeParse(payload).data;
-    return input && { ...identity(eventName, input, payload, { source: input.trigger }), kind: 'before_compaction' };
-  }
-  if (eventName === 'Stop') {
-    const input = stop.safeParse(payload).data;
-    return input && { ...identity(eventName, input, payload, {}), kind: 'stop' };
-  }
-  const command = commandEvent(eventName, payload);
+  // A command's text is not read: only which call it is, and where, goes on.
+  const command = commandEvent(CLAUDE_CODE_SURFACE, eventName, payload);
   if (command !== undefined || eventName !== 'PreToolUse') return command;
   const input = preToolUse.safeParse(payload).data;
   if (input === undefined) return undefined;
   const described = describedBy(input.tool_name, input.cwd, input.tool_input);
-  return described && { ...identity(eventName, input, payload, { toolUseId: input.tool_use_id }), kind: 'before_action', ...described };
+  return described && { ...identity(CLAUDE_CODE_SURFACE, eventName, input, payload, { toolUseId: input.tool_use_id }), kind: 'before_action', ...described };
 }
 
 /** Claude Code takes at most 10,000 characters of hook output as context, so every output stays under that. */
@@ -222,18 +152,7 @@ const OUTPUT_LIMIT = 10_000;
 /** The most characters of a block's text, which leaves room for what escaping adds. */
 const CLAUDE_BLOCK_MAX_CHARS = 9000;
 
-/** A text made to fit the room it is given. */
-type Render = (room: number) => string;
-
-const cutTo =
-  (value: string): Render =>
-  (room) =>
-    cut(value, room);
-
-const blockOf =
-  (verdict: Exclude<Verdict, { kind: 'proceed' }>): Render =>
-  (room) =>
-    renderBlock(verdict, { maxChars: Math.min(room, CLAUDE_BLOCK_MAX_CHARS) });
+const blockOf: BlockOf = (verdict) => (room) => renderBlock(verdict, { maxChars: Math.min(room, CLAUDE_BLOCK_MAX_CHARS) });
 
 /** The JSON output around a text, which is given less room until the whole is under the limit: escaping lengthens it. */
 function output(render: Render, around: (value: string) => ClaudeHookOutput | ClaudeStopOutput): string {
@@ -249,48 +168,19 @@ function output(render: Render, around: (value: string) => ClaudeHookOutput | Cl
   return body;
 }
 
-function profileLine({ status, advising_only }: ProfileStatus): string {
-  return `Atlas: the environment profile is ${status}${advising_only ? ', so Atlas is advising only' : ''}.`;
-}
-
-/** The most files of others a message names, and the most characters of one of their paths. */
-const ELSEWHERE_MAX = 10;
-const PATH_MAX_CHARS = 200;
-const JUDGED_LATER = 'Commit and CI judge these files.';
-
-/** The changed files that are not this session's (D-29), on one line. Undefined: there are none. */
-function elsewhereLine({ elsewhere = [] }: Verdict): string | undefined {
-  if (elsewhere.length === 0) return undefined;
-  // A file's name is untrusted: it is kept on the line, so that it cannot pose as a line of Atlas's.
-  const named = elsewhere.slice(0, ELSEWHERE_MAX).map(({ path: file }) => cut(file.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' '), PATH_MAX_CHARS));
-  const left = elsewhere.length - named.length;
-  return `Not from this session: ${named.join(', ')}${left > 0 ? ` and ${String(left)} more` : ''}`;
-}
-
-/** `render` with `line` after it, which the cut of a long text never takes. */
-const endingWith = (render: Render, line: string | undefined): Render =>
-  line === undefined ? render : (room) => `${render(room - line.length - 1)}\n${line}`;
-
-/** The body after a command: what it broke, or what is advised and which files are not its own. Nothing blocks here. */
+/** The body after a command. Nothing blocks there. */
 function afterCommandResponse(hookEventName: AfterCommandName, verdict: Verdict): string {
-  const line = elsewhereLine(verdict);
-  const around = (additionalContext: string): ClaudeHookOutput => ({ hookSpecificOutput: { hookEventName, additionalContext } });
-  if (verdict.kind !== 'proceed') return output(endingWith(blockOf(verdict), line), around);
-  const context = verdict.context ?? '';
-  if (context !== '') return output(endingWith(cutTo(context), line), around);
-  return line === undefined ? '' : output(cutTo(line), around);
+  const said = afterCommandSaid(verdict, blockOf);
+  return said === undefined ? '' : output(said, (additionalContext) => ({ hookSpecificOutput: { hookEventName, additionalContext } }));
 }
 
-/**
- * The body at Stop: a redirect keeps the session going with the breaks, once; an escalation is shown to the person and
- * lets the session end (D-28). Files of others never hold a session.
- */
+/** The body at Stop: it keeps the session going with the breaks, or shows the person a message. */
 function stopResponse(verdict: Verdict): string {
-  const line = elsewhereLine(verdict);
-  const toPerson = (systemMessage: string): ClaudeStopOutput => ({ systemMessage });
-  if (verdict.kind === 'proceed') return line === undefined ? '' : output(cutTo(`${line}\n${JUDGED_LATER}`), toPerson);
-  const render = endingWith(blockOf(verdict), line);
-  return verdict.kind === 'escalate' ? output(render, toPerson) : output(render, (reason) => ({ decision: 'block', reason }));
+  const said = stopSaid(verdict, blockOf);
+  if (said === undefined) return '';
+  return said.holds
+    ? output(said.render, (reason) => ({ decision: 'block', reason }))
+    : output(said.render, (systemMessage) => ({ systemMessage }));
 }
 
 /** The body for a PreToolUse verdict. It never allows: an explicit allow would bypass the user's own permission flow. */
@@ -300,34 +190,19 @@ export function toPreToolUseResponse(verdict: Verdict): string {
       hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
     }));
   }
-  const context = [verdict.profile.advising_only ? profileLine(verdict.profile) : '', verdict.context ?? ''].filter((line) => line !== '').join('\n');
+  const context = passingContext(verdict);
   return context === '' ? '' : output(cutTo(context), (additionalContext) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext } }));
-}
-
-/** A verdict on a session event, or why the host could not give one. */
-export type SessionOutputInput = Verdict | { readonly unreachable: string };
-
-/** A block's text, or the verdict's context, which the Guide renders, or at least where the profile stands. */
-function sessionText(verdict: Verdict): Render {
-  if (verdict.kind !== 'proceed') return blockOf(verdict);
-  return cutTo(verdict.context ?? profileLine(verdict.profile));
-}
-
-/** The reason comes last, so that a cut never takes what the agent needs to know. */
-function unreachableText(lead: string, reason: string): string {
-  return `${lead}: nothing is checked, and edits are not blocked. Run \`gsd-atlas status\` to see why. (${reason})`;
 }
 
 /** What the SessionStart command hook prints. */
 export function sessionStartOutput(input: SessionOutputInput): string {
-  const render = 'unreachable' in input ? cutTo(unreachableText('Atlas is unreachable', input.unreachable)) : sessionText(input);
+  const render = sessionSaid('SessionStart', input, blockOf);
   return output(render, (additionalContext) => ({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));
 }
 
 /** What the PreCompact command hook prints: plain text, which Claude Code adds to the compaction instructions. */
 export function preCompactOutput(input: SessionOutputInput): string {
-  const render = 'unreachable' in input ? cutTo(unreachableText('Atlas was unreachable before this compaction', input.unreachable)) : sessionText(input);
-  return render(OUTPUT_LIMIT - 1);
+  return sessionSaid('PreCompact', input, blockOf)(OUTPUT_LIMIT - 1);
 }
 
 interface HookReply {
