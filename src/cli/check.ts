@@ -65,6 +65,7 @@ const RESULT = z.looseObject({
   approvals: z.array(z.looseObject({ kind: z.string(), path: z.string(), by: z.string().nullable(), state: z.string() })),
   failures: z.array(z.looseObject({ source: z.string(), reason: z.string() })),
   not_read: z.looseObject({ count: z.number(), files: z.array(z.looseObject({ path: z.string(), why: z.string() })) }).optional(),
+  profile_pending: z.string().optional(),
 });
 
 type Result = z.infer<typeof RESULT>;
@@ -117,6 +118,10 @@ const NOT_ENFORCED =
   'Nothing is enforced until a person confirms the environment profile with `gsd-atlas profile confirm`. What is found below is advice.';
 const PROFILE_MOVED =
   "The project's files have changed since the profile was confirmed; the confirmed profile applies until a person confirms it again.";
+
+/** In the words of `gsd-atlas profile`. */
+const pendingLine = (why: string): string =>
+  `A change to the profile waits for a person (${plain(why)}); the committed profile applies until a person confirms again.`;
 
 function exampleLines(example: string | undefined): string[] {
   if (example === undefined) return [];
@@ -231,6 +236,7 @@ function summary(result: Result): string {
 function report(result: Result): string[] {
   return [
     result.enforcing ? ENFORCED : NOT_ENFORCED,
+    ...(result.profile_pending === undefined ? [] : [pendingLine(result.profile_pending)]),
     ...(result.verdict.profile.status === 'changed' ? [PROFILE_MOVED] : []),
     ...part(
       'Approvals and exceptions in this change:',

@@ -695,7 +695,7 @@ What is compared:
 
 The report on stdout has these parts, in this order. A part with nothing to say is left out.
 
-1. Whether rules are enforced. Where they are not, the line names `gsd-atlas profile confirm`. A second line says so when the project's files have changed since the profile was confirmed.
+1. Whether rules are enforced. Where they are not, the line names `gsd-atlas profile confirm`. A further line says so when a change to the profile waits for a person and the committed profile applies, and another when the project's files have changed since the profile was confirmed.
 2. The approvals and exceptions in the change: the path, the kind, the state and the typed id, or that there is none.
 3. The breaks, in the text of a block: for each the approved way, the rule, the file and the key, and the facts with their sources and dates. The line on how to ask for an exception follows them.
 4. Advice, which blocks nothing.
@@ -705,7 +705,7 @@ The report on stdout has these parts, in this order. A part with nothing to say 
 8. One summary line: the number of rules checked and not checked and what was found, or that no file changed, that no Atlas rule applies to the files of the change, or that nothing was checked.
 
 - Paths, keys, rule texts and reasons come from the repository. Control and hidden characters in them are escaped as `\u` and four digits, none of them starts a line of the report, and marks that a CI system reads inside a line, such as `##[`, are escaped too.
-- With `--json`, stdout holds the envelope `gsd-atlas.check/1`, whose `data` holds `outcome` (`checked`, `nothing_checked` or `no_rule_applies`), `verdict` (the [verdict](mcp.md) of the change), `older`, `checked`, `unchecked`, `enforcing`, `compared`, `approvals`, `failures` and, when files were not read, `not_read`. The exit code is the same as without `--json`.
+- With `--json`, stdout holds the envelope `gsd-atlas.check/1`, whose `data` holds `outcome` (`checked`, `nothing_checked` or `no_rule_applies`), `verdict` (the [verdict](mcp.md) of the change), `older`, `checked`, `unchecked`, `enforcing`, `compared`, `approvals`, `failures`, when files were not read, `not_read`, and, when a change to the profile waits for a person, `profile_pending`. The exit code is the same as without `--json`.
 
 #### Exit codes of `check`
 
