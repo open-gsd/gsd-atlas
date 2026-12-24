@@ -173,7 +173,7 @@ test('a rule that no changed file concerns is neither checked nor unchecked', as
       assert.deepEqual(told(await judged(rules, changes, { lane, lint: linter(asked) })), NOTHING, `${lane} ${changes[0]?.path ?? ''}`);
     }
   }
-  assert.deepEqual(asked, []);
+  assert.equal(asked.length, 0);
   // Only the files in the rule's folders are sent.
   const both = await judged(rules, [added(ONE, 'src/web/x.ts'), added(ONE, 'src/server/x.ts')], { lint: linter(asked) });
   assert.deepEqual(placed(both.breaks), ['src/web/x.ts repo/web eslint:no-eval']);

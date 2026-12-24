@@ -155,7 +155,12 @@ describe('the linter worker', () => {
     );
     assert.deepEqual(
       reply,
-      ok(found('src/widget.ts', ['no-eval', 2]), found('generated/widget.ts'), found('src/plain.js', ['no-eval', 1])),
+      ok(
+        found('src/widget.ts', ['no-eval', 2]),
+        // Said apart from a clean file, so that no rule counts as checked on it.
+        { path: 'generated/widget.ts', findings: [], parse_error: false, ignored: true },
+        found('src/plain.js', ['no-eval', 1]),
+      ),
     );
   });
 

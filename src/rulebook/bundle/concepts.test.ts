@@ -79,11 +79,13 @@ test('each check kind reads with its fields', () => {
     kind: 'required_lint_rule',
     linter_rule: '@typescript-eslint/no-floating-promises',
     options: null,
+    folders: null,
   });
-  assert.deepEqual(value(checkRule('{kind: required_lint_rule, linter_rule: no-frob, options: [{ignoreVoid: false}]}')).check, {
+  assert.deepEqual(value(checkRule('{kind: required_lint_rule, linter_rule: no-frob, options: [{ignoreVoid: false}], folders: [src/]}')).check, {
     kind: 'required_lint_rule',
     linter_rule: 'no-frob',
     options: [{ ignoreVoid: false }],
+    folders: ['src'],
   });
 });
 

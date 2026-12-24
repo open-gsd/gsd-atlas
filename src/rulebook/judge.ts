@@ -1,8 +1,8 @@
 /**
  * The judge (RULE-01, GUIDE-05; ADR 32, Proposed): file changes in; what they break, what is only advice, what could not
  * be checked and which rules were decided, out. The built-in families and the hand-written rules it is given are judged
- * alike. It asks the facts it is given and parses the text it is given. It reads and writes nothing, starts nothing and
- * uses no network.
+ * alike. It asks the facts it is given and parses the text it is given. It reads and writes nothing and uses no network.
+ * It starts nothing itself: a required linter rule goes to the port that the caller of the full lane gives it (D-47).
  *
  * A change breaks a rule only where it adds a use (D-02): each `(rule, key)` is counted over every file of the call, before
  * and after, so that moving a file or a use adds none. Where the count grew, the files that gained a use have a break.
@@ -16,6 +16,8 @@ import type { ActiveRule, AuthoredDecision } from './authored.ts';
 import { FAMILIES } from './families/index.ts';
 import type { Context, Decision, Fact, FactsPort, Family } from './families/index.ts';
 import { BUILTIN_FAMILIES } from './families/wording.ts';
+import { lintChanges, linterFindings, requiresLinter } from './linter/findings.ts';
+import type { LintPort } from './linter/findings.ts';
 import { applyPrecedence, emptyRuleSet } from './precedence.ts';
 import type { Precedence, RuleSet } from './precedence.ts';
 import type { ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
@@ -108,6 +110,11 @@ export interface JudgeDeps {
   /** What is known of Node's APIs. Undefined: the catalog could not be opened. */
   readonly facts: FactsPort | undefined;
   readonly analyser: Pick<UseAnalyser, 'analyse'>;
+  /**
+   * Runs the project's linter, which runs the project's own code (D-47). Only the check of a diff gives one, and it is
+   * asked only in the full lane. Where it is not asked, every required linter rule is `full_lane_only`.
+   */
+  readonly lint?: LintPort;
 }
 
 const SOURCE = 'a built-in rule of gsd-atlas';
@@ -258,7 +265,7 @@ function findingsOf(files: readonly Counted[], enforcing: boolean): Pick<Judgeme
 }
 
 /** One attempt at a judgement, with these facts. It throws only when the facts do. */
-async function judgeWith(input: JudgeInput, analyser: JudgeDeps['analyser'], facts: FactsPort | undefined): Promise<Judgement> {
+async function judgeWith(input: JudgeInput, { analyser, lint }: JudgeDeps, facts: FactsPort | undefined): Promise<Judgement> {
   const rules = input.rules ?? emptyRuleSet();
   const unchecked = new Map<string, Unchecked>();
   const skip = (ids: readonly { readonly id: string }[], reason: UncheckedReason): void => {
@@ -281,10 +288,11 @@ async function judgeWith(input: JudgeInput, analyser: JudgeDeps['analyser'], fac
   if (rules.unreadable > 0) skip([{ id: 'repo' }], 'rule_unreadable');
 
   const concerned = rules.rules.filter((rule) => changed.some(({ path }) => concerns(rule, path)));
-  // The edit hook starts no linter.
-  const linted = concerned.filter((rule) => rule.concept.check?.kind === 'required_lint_rule');
-  skip(linted.map((rule) => ({ id: shownId(rule) })), 'full_lane_only');
-  const authored = concerned.filter((rule) => !linted.includes(rule));
+  // The edit hook starts no linter: it is in the fast lane, and it has no port to start one with.
+  const linted = concerned.filter(requiresLinter);
+  const linter = input.lane === 'full' ? lint : undefined;
+  if (linter === undefined) skip(linted.map((rule) => ({ id: shownId(rule) })), 'full_lane_only');
+  const authored = concerned.filter((rule) => !requiresLinter(rule));
 
   const context: Context = { engines: input.engines };
   let active: readonly Family[] = [];
@@ -298,7 +306,8 @@ async function judgeWith(input: JudgeInput, analyser: JudgeDeps['analyser'], fac
     });
   }
   // Without a rule to decide, no file is parsed.
-  if (active.length === 0 && authored.length === 0) return judgement();
+  const parsing = active.length > 0 || authored.length > 0;
+  if (!parsing && (linter === undefined || linted.length === 0)) return judgement();
 
   const decide = (uses: readonly ApiUse[], path: string): AuthoredDecision[] => [
     ...(facts === undefined ? [] : active.map((family) => ({ id: family.id, mayBlock: true, byKey: inFile(family, uses, path, facts, context) }))),
@@ -307,7 +316,7 @@ async function judgeWith(input: JudgeInput, analyser: JudgeDeps['analyser'], fac
 
   const environment = environmentOf(facts, authored);
   const read = await Promise.all(
-    changed.map(async ({ path, after }) => {
+    (parsing ? changed : []).map(async ({ path, after }) => {
       const now = await readText(path, after, environment, analyser);
       return { path, now, found: decide(now.uses, path) };
     }),
@@ -336,14 +345,22 @@ async function judgeWith(input: JudgeInput, analyser: JudgeDeps['analyser'], fac
     if (after !== null || before === undefined || before.unread !== null) continue;
     for (const each of decide(before.uses, path)) files.push({ ...each, path, byKey: new Map(), before: each.byKey, proven: true });
   }
+  // Last, so that a second attempt without facts does not run the linter twice.
+  const code = input.changes.filter((change) => isCodeFile(change.path));
+  for (const answered of linter === undefined ? [] : await lintChanges(linted, code, linter)) {
+    const found = linterFindings(answered);
+    files.push(...found.files);
+    for (const id of found.checked) checked.add(id);
+    for (const { rule_id, reason } of found.unchecked) skip([{ id: rule_id }], reason);
+  }
   return judgement(findingsOf(files, input.enforcing));
 }
 
 export async function judge(input: JudgeInput, deps: JudgeDeps): Promise<Judgement> {
   try {
-    return await judgeWith(input, deps.analyser, deps.facts);
+    return await judgeWith(input, deps, deps.facts);
   } catch {
     // The analyser does not reject, so a throw is the facts' catalog. The hand-written rules need none.
-    return judgeWith(input, deps.analyser, undefined);
+    return judgeWith(input, deps, undefined);
   }
 }

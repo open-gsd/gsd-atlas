@@ -6,6 +6,9 @@
  */
 import { z } from 'zod';
 
+/** The file types the linter is asked about. */
+export const LINTABLE_FILE = /\.(?:js|mjs|cjs|jsx|ts|tsx|mts|cts)$/;
+
 const ruleSchema = z.object({
   /** The linter's own rule id. */
   id: z.string().min(1),
@@ -29,6 +32,8 @@ const fileResultSchema = z.object({
   path: z.string(),
   findings: z.array(z.object({ rule: z.string(), line: z.number().int().nonnegative() })),
   parse_error: z.boolean(),
+  /** Present when the configuration ignores the file, so no rule was run on it. */
+  ignored: z.literal(true).optional(),
 });
 
 export const linterReplySchema = z.discriminatedUnion('state', [
