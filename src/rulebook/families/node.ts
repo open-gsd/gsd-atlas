@@ -51,7 +51,7 @@ const OWN_GLOBALS: ReadonlySet<string> = new Set([
 ]);
 
 /** Marks the decision about a global that browsers have too, or about a member of one (D-54). */
-const sharedOf = (key: string): { readonly shared?: true } => {
+export const sharedOf = (key: string): { readonly shared?: true } => {
   const name = /^global#([^.#]*)/.exec(key)?.[1];
   return name === undefined || OWN_GLOBALS.has(name) ? {} : { shared: true };
 };
