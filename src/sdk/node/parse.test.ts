@@ -269,6 +269,20 @@ test('hostile input gives a result and never throws', () => {
   );
   const rows = rowsOf(nodeDocument({ modules: [page('widgets', { methods: [method('`constructor.toString()`'), property('`__proto__`')] })] }));
   assert.equal(rowAt(rows, 'node:widgets#constructor#toString').kind, 'instance-method');
+
+  // Headings and texts of the deprecations page that are far over their bounds, and entries of no shape.
+  const entries = [
+    { textRaw: `DEP9001: \`widgets.${'a.'.repeat(100_000)}\``, desc: '<p>Type: Runtime</p>' },
+    { textRaw: `DEP9002: ${'`widgets.a`, '.repeat(50_000)}`, desc: '<p>Type: Runtime</p>' },
+    { textRaw: 'DEP9003: `widgets.long`', desc: `<p>Type: Runtime</p><p>${'<'.repeat(100_000)}${'Use `'.repeat(50_000)}</p>` },
+    { textRaw: 'DEP9004: `widgets.odd`', desc: 7, meta: { changes: [7, null, { version: 7 }] } },
+    { textRaw: 'DEP9005: `constructor`', desc: '<p>Type: Runtime</p>' },
+    7 as never,
+  ];
+  const listed = { source: 'doc/api/deprecations.md', miscs: [{ modules: entries }] };
+  const crafted = rowsOf({ modules: [page('widgets')], miscs: [listed] });
+  assert.deepEqual([...crafted.keys()], ['node:widgets', 'node:widgets#long']);
+  assert.ok((rowAt(crafted, 'node:widgets#long').note?.length ?? 0) <= 200);
 });
 
 test('only a class is placed in another module by the module name it is written on', () => {
@@ -725,6 +739,127 @@ test('an API that only the deprecations page marks is listed with its code, and 
   const spin = symbols.find((row) => row.key === 'node:widgets#spin');
   assert.deepEqual([spin?.stability, spin?.stabilityFrom, spin?.deprecated, spin?.replacement], ['2', 'page', [], null]);
   assert.deepEqual(parse(nodeDocument()).listed_deprecations, []);
+});
+
+/** An entry of the page of deprecations. A change is a version with what happened in it. */
+const gone = (textRaw: string, type: string, text = '', changes: readonly (readonly [string | string[], string])[] = []): Entry => ({
+  type: 'module',
+  textRaw,
+  desc: `<p>Type: ${type}</p>\n<p>${text}</p>`,
+  meta: { changes: changes.map(([version, description]) => ({ version, description })) },
+});
+
+const deprecationsPage = (entries: readonly Entry[]): Entry => ({
+  type: 'misc',
+  textRaw: 'Deprecated things',
+  source: 'doc/api/deprecations.md',
+  miscs: [{ type: 'misc', textRaw: 'The list', modules: entries.map((entry, at) => ({ ...entry, textRaw: `DEP${String(9001 + at)}: ${String(entry.textRaw)}` })) }],
+});
+
+test('the deprecations page gives rows to the names that no other page has', () => {
+  const ended: readonly (readonly [string, string])[] = [
+    ['v22.0.0', 'End-of-Life.'],
+    ['v21.0.0', 'Runtime deprecation.'],
+  ];
+  const widgets = page('widgets', {
+    stability: 2,
+    methods: [method('`widgets.spin()`'), method('`widgets.makeGear()`')],
+    classes: [klass('Class: `widgets.Gear`')],
+  });
+  const relic = (name: string, type: string, changes = ended): Entry => gone(name, type, 'It is old.', changes);
+  const entries = [
+    gone('`widgets.Gear()` constructor', 'Runtime', 'Use <a href="w.html#make"><code>widgets.makeGear()</code></a> instead.'),
+    relic('`widgets.unwind()`', 'End-of-Life'),
+    relic('`widgets.a` and `widgets.b()`', 'Documentation-only', []),
+    relic('`widgets.spin()`', 'Runtime', []),
+    gone('`widgets.turned`', 'Runtime', 'It was renamed to <code>widgets.spin()</code>.'),
+    gone('`widgets.hidden()`', 'Runtime.', 'Use the publicly documented <code>widgets.spin()</code> instead.'),
+    // What gives no row: more than a name, no version of a removal, only a part removed, taken back, no module, no type.
+    relic('`widgets.c()` with a number', 'End-of-Life'),
+    relic('`widgets.d()`', 'End-of-Life', [['v22.0.0', 'Runtime deprecation.']]),
+    relic('`widgets.e()`', 'End-of-Life', [['v22.0.0', 'End-of-Life (for one argument).']]),
+    relic('`widgets.f()`', 'Deprecation revoked', []),
+    relic('`widgets.g()`', 'Revoked', []),
+    relic('`widgets.h({ deep: true })`', 'Runtime', []),
+    relic("`widgets.i('now')`", 'Runtime', []),
+    relic('`widgets.j` `options.k`', 'Runtime', []),
+    relic('`widgets.l` and `WIDGETS=1`', 'Runtime', []),
+    relic('the `widgets.m` class', 'Runtime', []),
+    relic('the `widgets.q`', 'Runtime', []),
+    relic('the `widgets.r()` constructor', 'Runtime', []),
+    relic('`widgets.n` module', 'Runtime', []),
+    relic('`relic`', 'Runtime', []),
+    relic('`relics.wind()`', 'Runtime', []),
+    relic("`require('relics')`", 'Runtime', []),
+    { type: 'module', textRaw: '`widgets.o()`' },
+    relic("`require('node:relics')`", 'Documentation-only', []),
+  ];
+  const before = parse(nodeDocument({ modules: [deprecationsPage(entries), widgets], miscs: [] })).symbols;
+  const after = parse(nodeDocument({ modules: [widgets], miscs: [deprecationsPage(entries)] })).symbols;
+  assert.deepEqual(before, after);
+  const rows = new Map(after.map((row) => [row.key, row]));
+  const without = rowsOf(nodeDocument({ modules: [widgets], miscs: [] }));
+  assert.deepEqual(
+    [...rows.keys()].filter((key) => !without.has(key)),
+    [
+      'node:relics',
+      'node:widgets#Gear.new',
+      'node:widgets#a',
+      'node:widgets#b',
+      'node:widgets#hidden',
+      'node:widgets#m',
+      'node:widgets#turned',
+      'node:widgets#unwind',
+    ],
+  );
+  // A name with a row of its own keeps it.
+  for (const [key, row] of without) assert.deepEqual(rows.get(key), row, key);
+
+  const made = rowAt(rows, 'node:widgets#Gear.new');
+  assert.deepEqual(
+    [made.kind, made.stability, made.stabilityFrom, made.replacement, made.note],
+    ['deprecated', '0', 'own', 'node:widgets#makeGear', 'Use widgets.makeGear() instead.'],
+  );
+  assert.deepEqual([made.added, made.deprecated, made.removed], [[], [], []]);
+  assert.deepEqual([made.declaration, made.sourceUrl], ['DEP9001: widgets.Gear() constructor', OPTIONS.sourceUrl]);
+  const unwound = rowAt(rows, 'node:widgets#unwind');
+  assert.deepEqual([unwound.kind, unwound.stability, unwound.stabilityFrom, unwound.removed], ['removed', null, null, ['22.0.0']]);
+  for (const key of ['node:widgets#a', 'node:widgets#b', 'node:relics']) assert.deepEqual(levelOf(rows, key), ['0', 'own'], key);
+  for (const key of ['node:widgets#turned', 'node:widgets#hidden']) assert.equal(rowAt(rows, key).replacement, 'node:widgets#spin', key);
+
+  const written = deprecationsPage([gone('`new widgets.Gear()`', 'Application (not for packages)')]);
+  assert.equal(rowsOf(nodeDocument({ modules: [widgets], miscs: [written] })).get('node:widgets#Gear.new')?.kind, 'deprecated');
+
+  // The names that Atlas's own tables hold are Node's; every other word here is invented.
+  const buffer = page('buffer', { classes: [klass('Class: `Buffer`', { classMethods: [method('Static method: `Buffer.from(x)`')] })] });
+  const crypto = page('crypto', { classes: [klass('Class: `Certificate`')] });
+  const real = rowsOf({
+    modules: [buffer, crypto, page('module'), page('zlib')],
+    miscs: [
+      globalPage({ classes: [klass('Class: `Buffer`')] }),
+      deprecationsPage([
+        gone('`Buffer()` constructor', 'Runtime', 'Take one of these:</p>\n<ul><li>Use <code>Buffer.from()</code>.</li></ul><p>'),
+        gone('`new crypto.Certificate()`', 'Documentation-only'),
+        relic('`SlowBuffer`', 'End-of-Life'),
+        relic('`Module.gleam()`', 'End-of-Life'),
+        // Under these names the page means a value, not the module.
+        relic('`buffer.gleam()`', 'Runtime', []),
+        relic('`module.gleam`', 'Runtime', []),
+        relic('`zlib.gleam`', 'Runtime', []),
+      ]),
+    ],
+  });
+  for (const key of ['node:buffer#Buffer.new', 'global#Buffer.new']) {
+    const row = rowAt(real, key);
+    assert.deepEqual([row.kind, row.stability, row.replacement, row.note], ['deprecated', '0', 'global#Buffer.from', 'Take one of these:'], key);
+  }
+  // Atlas names a replacement of its own for the `Buffer` constructor alone.
+  assert.equal(rowAt(real, 'node:crypto#Certificate.new').replacement, null);
+  for (const key of ['node:buffer#SlowBuffer', 'node:module#gleam']) assert.equal(rowAt(real, key).kind, 'removed', key);
+  assert.deepEqual(
+    [...real.keys()].filter((key) => key.endsWith('gleam')),
+    ['node:module#gleam'],
+  );
 });
 
 /** A newer line heads a property with its type, or with a word for its argument, and names it in `name`. */
