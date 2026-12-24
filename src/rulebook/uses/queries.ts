@@ -25,13 +25,13 @@ const IMPORTS = `
   source: (string) @import.source) @import.statement
 
 (import_statement
-  (import_clause (named_imports (import_specifier name: (_) @import.name alias: (_)? @import.alias) @import.specifier))
+  (import_clause (named_imports (import_specifier name: _ @import.name alias: (_)? @import.alias) @import.specifier))
   source: (string) @import.source) @import.statement
 
 (export_statement source: (string) @export.source) @export.statement
 
 (export_statement
-  (export_clause (export_specifier name: (_) @export.name) @export.specifier)
+  (export_clause (export_specifier name: _ @export.name) @export.specifier)
   source: (string) @export.source) @export.statement
 `;
 
@@ -65,7 +65,7 @@ const REFS = `
 
 [(property_identifier) (private_property_identifier)] @property.name
 
-("[" . (string) @index.string . "]" @index.close)
+("[" . [(string) (template_string)] @index.string . "]" @index.close)
 
 (call_expression
   function: (identifier) @require.name
@@ -81,6 +81,8 @@ const REFS = `
 (parenthesized_expression . (comment) . (_) @wrap.inner) @wrap.node
 
 (variable_declarator name: (_) @declarator.name value: (_) @declarator.value)
+
+(assignment_expression left: (object_pattern) @declarator.name right: (_) @declarator.value)
 
 (object_pattern (shorthand_property_identifier_pattern) @entry.name) @entry.pattern
 

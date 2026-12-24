@@ -292,7 +292,7 @@ test('a computed member proves nothing', async () => {
   await check(
     [
       [`${NS}ns[name]();`, [IMPORTED]],
-      [`${NS}ns[\`spin\`]();`, [IMPORTED]],
+      [`${NS}ns[\`sp\${name}\`]();`, [IMPORTED]],
       [`${NS}const other = ns;\nother.spin();`, [IMPORTED]],
       [`${NS}const { ...rest } = ns;\nrest.spin();`, [IMPORTED]],
       [`${NS}const mine = { ...ns };\nmine.spin();`, [IMPORTED]],
@@ -646,4 +646,27 @@ test('the work on a long chain of a global is bounded too', async () => {
   for (const base of ['frobGlobal', 'import.meta']) {
     assert.deepEqual(await read(`const {${names}} = ${base}${chain};`), { unchecked: 'parse_failed' }, base);
   }
+});
+
+test('every way to write one member or one default export is one use', async () => {
+  const used = [IMPORTED, member('spin')];
+  await check(
+    [
+      [`${NS}ns[\`spin\`]();`, used],
+      ["import { default as ns } from 'node:widgets';\nns.spin();", used],
+      ["const { default: ns } = await import('node:widgets');\nns.spin();", [['node:widgets', 'dynamic_import'], member('spin')]],
+      ["export { default as ns } from 'node:widgets';", [['node:widgets', 'reexport']]],
+      [`${NS}({ spin: mine } = ns);`, used],
+      [`${NS}({ spin } = ns);`, used],
+    ],
+    EVERY,
+  );
+  await check(
+    [
+      ['import . meta . spin;', [['global#import.meta.spin', 'member']]],
+      ['const { spin } = import . meta;', [['global#import.meta.spin', 'member']]],
+      [`${NS}ns[\`\${name}\`]();`, [IMPORTED]],
+    ],
+    EVERY,
+  );
 });

@@ -120,7 +120,10 @@ export interface UseAnalyser {
 }
 
 /** The text of a string literal without its quotes. A longer literal than a capture keeps is empty. */
-const unquote = (text: string): string => (/^(['"]).*\1$/s.test(text) ? text.slice(1, -1) : text);
+const unquote = (text: string): string => (/^(['"`]).*\1$/s.test(text) ? text.slice(1, -1) : text);
+
+/** A meta property may be written with space and comments around its dot. */
+const BETWEEN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|\s+/g;
 
 const at = (capture: Capture): string => nodeOf(capture.span);
 
@@ -247,7 +250,8 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     }
     const index = match.get('index.string');
     if (index !== undefined) {
-      ending.set(endOf(match.get('index.close') as Capture), unquote(index.text));
+      // A template literal is a literal name only where nothing is put into it.
+      if (!index.text.includes('${')) ending.set(endOf(match.get('index.close') as Capture), unquote(index.text));
       continue;
     }
     const optional = match.get('member.optional');
@@ -263,7 +267,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     const meta = match.get('meta.node');
     if (meta !== undefined) {
       // `new.target` is a meta property too, and is no API.
-      if (meta.text === IMPORT_META) metas.add(at(meta));
+      if (meta.text.replace(BETWEEN, '') === IMPORT_META) metas.add(at(meta));
       continue;
     }
     const constructed = match.get('made.class');
