@@ -10,7 +10,8 @@
  *
  * A global that browsers have too blocks only in a file that loads a Node module, and is advice in any other, since such
  * a file may be meant for a browser (D-54). Its uses are counted like all others, so that a module loaded later makes
- * none of them new. A hand-written rule blocks in every file.
+ * none of them new. A hand-written rule blocks in every file. A member of `import.meta` is judged the same way, but for
+ * those that no browser has (D-56).
  */
 import { createHash } from 'node:crypto';
 import { isBuiltin } from 'node:module';
@@ -211,7 +212,9 @@ function environmentOf(facts: FactsPort | undefined, rules: readonly ActiveRule[
   const named = new Set(
     rules.flatMap(({ concept: { check } }) => {
       const symbol = check?.kind === 'banned_symbol' ? foldKey(check.symbol) : '';
-      return symbol.startsWith('global#') ? [symbol.slice('global#'.length).split(/[.#]/, 1)[0]] : [];
+      // The name of a global ends at the first `.` or `#`, but for `import.meta`, which holds one.
+      const name = /^global#(import\.meta|[^.#]*)/.exec(symbol)?.[1];
+      return name === undefined ? [] : [name];
     }),
   );
   return {
@@ -264,11 +267,11 @@ function findingOf(family: Family, { key, approved_way, facts }: Found, path: st
 }
 
 /** The finding as the advice it is in a file that may be meant for a browser, saying why. */
-const browsersToo = (finding: Finding): Finding => ({
-  ...finding,
-  approved_way: { ...finding.approved_way, text: fill(WORDING.sharedGlobal, { way: finding.approved_way.text }) },
-  shared: true,
-});
+const browsersToo = (finding: Finding): Finding => {
+  // `import.meta` is no global of a browser, so it has words of its own.
+  const words = finding.key.startsWith('global#import.meta.') ? WORDING.sharedMeta : WORDING.sharedGlobal;
+  return { ...finding, approved_way: { ...finding.approved_way, text: fill(words, { way: finding.approved_way.text }) }, shared: true };
+};
 
 const counter = (rule: string, key: string): string => `${rule}\n${key}`;
 

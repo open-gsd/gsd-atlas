@@ -49,9 +49,11 @@ const TYPED_IMPORTS = `
   (import_require_clause (identifier) @equals.local source: (string) @equals.source)) @equals.statement
 `;
 
-/** The expressions that can name an API: a load of a module, a member of something, and what takes it apart. */
+/** The expressions that can name an API: a load of a module, a member of something, `import.meta`, and what takes it apart. */
 const REFS = `
 (member_expression object: (_) @member.object) @member.node
+
+(meta_property) @meta.node
 
 (subscript_expression object: (_) @member.object) @member.node
 

@@ -1,8 +1,9 @@
 /**
  * Which APIs a file's text uses, as far as the text alone proves it (RULE-05, D-01). Every module is read, Node's and any
  * other: an import, a re-export, a `require`, an awaited import with a literal name, a member of a name those bind while
- * nothing shadows it, and a global the environment has that the file declares nowhere. A computed member, a name handed
- * on and a method on a value of unknown type give nothing: a member is never matched by its name alone.
+ * nothing shadows it, and a global the environment has that the file declares nowhere. A member of `import.meta` is one of
+ * a global of that name. A computed member, a name handed on and a method on a value of unknown type give nothing: a member
+ * is never matched by its name alone.
  *
  * Code that does not parse is `unchecked`, and what could be read of it still comes back, with the uses that stand in
  * broken code marked.
@@ -38,6 +39,9 @@ export const USE_MAX_BYTES = GRAMMAR_LIMITS.sourceBytes;
  * members are those of `node:process`.
  */
 const NOT_A_USE = new Set(['globalThis', 'global', 'require', 'process']);
+
+/** The one name of a global that is no identifier. Its members are uses as those of a global are (D-54, D-56). */
+const IMPORT_META = 'import.meta';
 
 /**
  * `deferred_import`: a literal `import()` that no `await` stands directly before, such as one behind `.then` or in a
@@ -124,6 +128,8 @@ interface Syntax {
   /** The literal `import()` calls that no `await` takes. They give no name a meaning. */
   readonly deferred: readonly { readonly specifier: string; readonly span: Span }[];
   readonly members: ReadonlyMap<string, Member>;
+  /** Where `import.meta` stands. */
+  readonly metas: ReadonlySet<string>;
   /** Every plain name read or written, by where it stands. */
   readonly names: ReadonlyMap<string, Capture>;
   /** In the order they stand in the file. */
@@ -170,6 +176,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   /** The literal names that end a member, by where the member ends. */
   const ending = new Map<string, string>();
   const names = new Map<string, Capture>();
+  const metas = new Set<string>();
   const loads = new Map<string, Load>();
   const dynamics = new Map<string, { readonly specifier: string; readonly span: Span }>();
   const awaits: { readonly node: Capture; readonly inner: string }[] = [];
@@ -204,6 +211,12 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     const plain = match.get('name.node');
     if (plain !== undefined) {
       names.set(at(plain), plain);
+      continue;
+    }
+    const meta = match.get('meta.node');
+    if (meta !== undefined) {
+      // `new.target` is a meta property too, and is no API.
+      if (meta.text === IMPORT_META) metas.add(at(meta));
       continue;
     }
     const call = match.get('require.call');
@@ -297,7 +310,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const region = innermost(regions);
   const ignored = (span: Span): boolean => region(position(span.startLine, span.startColumn)) !== undefined;
 
-  return { loads, deferred, members, names, declarators, patterns, unread, unwrap, ignored, broken: touching(errors) };
+  return { loads, deferred, members, metas, names, declarators, patterns, unread, unwrap, ignored, broken: touching(errors) };
 }
 
 /** What an expression reads: the members it takes, and of what. */
@@ -395,7 +408,7 @@ interface Named {
   readonly loaded?: string;
 }
 
-/** What the root of an expression stands for: a load, a name that was bound to a module, or a global. */
+/** What the root of an expression stands for: a load, a name that was bound to a module, `import.meta`, or a global. */
 interface Source {
   /** The load and its node, when the root is one. Only a load gives the name it is assigned to a meaning. */
   readonly load: (Load & { readonly node: string }) | null;
@@ -432,6 +445,12 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
   const load = syntax.loads.get(root);
   if (load !== undefined) {
     return { load: { ...load, node: root }, name: null, globalObject: false, keys: through(load.specifier, module(load.specifier, [], load.form)) };
+  }
+
+  // Nothing can shadow it, so no binding is looked up.
+  if (syntax.metas.has(root)) {
+    if (isGlobal?.(IMPORT_META) !== true) return undefined;
+    return { load: null, name: IMPORT_META, globalObject: false, keys: (members) => membersOfGlobal(IMPORT_META, members) };
   }
 
   const written = syntax.names.get(root);
