@@ -22,6 +22,8 @@ const ALREADY_WRITTEN = 'This change is already in the file. Correct it there: A
 const AUTHOR = 'that names its author as `generated.by: agent:<name>`.';
 /** Where drafts go, when the verdict names no path. */
 const DRAFTS = 'okf/atlas/drafts/exceptions/';
+/** The Rulebook's id of the rule about the protected files. An adapter reads a verdict and not the Rulebook. */
+const PROTECTED_RULE = 'atlas/protected-files';
 
 /** At most `max` characters, ending with the marker when cut, and never between the halves of a surrogate pair. */
 export function cut(value: string, max: number): string {
@@ -85,14 +87,28 @@ function head(verdict: Block): string[] {
   return already.length > 0 ? already : ['Atlas blocked this change.'];
 }
 
+/**
+ * Whether anything in the repository can allow a break. The protected files take no exception, and only the business's
+ * own repository opens a rule of a shared bundle.
+ */
+const takesException = ({ rule }: Break): boolean => rule.id !== PROTECTED_RULE && rule.bundle === undefined;
+
+/** How to ask for an exception, for the first shown break that takes one. Nothing when none does. */
+function exceptionLines(verdict: Block, breaks: readonly Break[], total: number): string[] {
+  const at = breaks.findIndex(takesException);
+  if (at === -1) return [];
+  // The verdict's draft is the first break's. That of another break is not named.
+  const draft = at === 0 ? verdict.draft_path : undefined;
+  const which = total === 1 || (at === 0 && draft === undefined) ? '' : ` to break ${String(at + 1)}`;
+  const where = draft === undefined ? `under ${DRAFTS}` : `at ${oneLine(draft)}`;
+  return [`To ask for an exception${which}, write a draft ${where} ${AUTHOR}`];
+}
+
 /** What comes after the breaks and is never cut away: how to ask for an exception, and the command of an escalation. */
-function tail(verdict: Block, total: number): string[] {
-  const { draft_path } = verdict;
-  const what = draft_path === undefined || total === 1 ? 'To ask for an exception' : 'To ask for an exception to break 1';
-  const where = draft_path === undefined ? `under ${DRAFTS}` : `at ${oneLine(draft_path)}`;
+function tail(verdict: Block, breaks: readonly Break[], total: number): string[] {
   const command = verdict.kind === 'escalate' ? verdict.escalation?.allow_command : undefined;
   // The command is given whole: a shortened one would allow something else, or nothing.
-  return [`${what}, write a draft ${where} ${AUTHOR}`, ...(command === undefined ? [] : ['Command that would allow it:', clean(command)])];
+  return [...exceptionLines(verdict, breaks, total), ...(command === undefined ? [] : ['Command that would allow it:', clean(command)])];
 }
 
 const leftLine = (left: number): string =>
@@ -106,7 +122,7 @@ export function renderBlock(verdict: Block, { maxChars }: BlockTextOptions): str
   const total = breaks.length + (verdict.omitted ?? 0);
   const header = (at: number): string[] => (total === 1 ? [] : [`Break ${String(at + 1)} of ${String(total)}:`]);
   const before = head(verdict);
-  const after = tail(verdict, total);
+  const after = tail(verdict, breaks, total);
   const compose = (sections: readonly string[]): string =>
     [...before, ...sections, ...(total > sections.length ? [leftLine(total - sections.length)] : []), ...after].join('\n');
 
