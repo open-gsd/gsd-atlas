@@ -150,3 +150,5 @@ Dated amendment sections appended to Accepted ADRs, one line per amendment. The 
 - Amendment 2026-12-23: guide-ask-and-tell - several breaks, repeats, the diff check, Stop and an asked check
 - Amendment 2026-12-23: rulebook-and-rule-lifecycle - the rule file, approval, exceptions, protected files and the asked check
 - Amendment 2026-12-23: sdk-catalog - Node and TypeScript facts as built
+- Amendment 2026-12-24: sdk-catalog - reading the whole Node document
+- Amendment 2026-12-24: rulebook-and-rule-lifecycle - browser globals and built-in replacements

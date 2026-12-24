@@ -58,6 +58,7 @@ export { BUNDLE_MAX_ENTRIES, BUNDLE_MAX_LEVELS, createFolderReader, createTextsR
 export type { BundleReader } from './bundle/reader.ts';
 export { createUseAnalyser } from './uses/analyse.ts';
 export type { AnalyseInput, Analysis, ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
+export { foldKey } from './uses/key.ts';
 export { availabilityOver, effectiveRange, linesFrom, linesIn } from './node-range.ts';
 export type { Availability } from './node-range.ts';
 export { withTypeFacts } from './families/typescript.ts';

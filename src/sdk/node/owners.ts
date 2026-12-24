@@ -110,6 +110,25 @@ export const MIRRORS: readonly Mirror[] = [
   { of: 'inspector', as: 'inspector/promises', without: 'Session' },
 ];
 
+/** A copy of only some of a module's members is tried first: `node:sys#types.x` is of `util/types`, not of `util`. */
+const MIRRORS_NARROWEST_FIRST: readonly Mirror[] = [...MIRRORS].sort((a, b) => (b.under?.length ?? 0) - (a.under?.length ?? 0));
+
+/**
+ * The key that the rows of `key` are copied from, when `key` is of a module that is another one under a second name.
+ * Null for every other key, and for what the second module does not share.
+ */
+export function originalOf(key: string): string | null {
+  for (const { of, as, under, takes, without } of MIRRORS_NARROWEST_FIRST) {
+    if (under === undefined && key === `node:${as}`) return `node:${of}`;
+    const start = `node:${as}#${under ?? ''}`;
+    if (!key.startsWith(start)) continue;
+    const member = key.slice(start.length);
+    const first = member.split(/[.#]/, 1)[0] as string;
+    return first === without ? null : `node:${of}#${takes?.get(first) ?? first}${member.slice(first.length)}`;
+  }
+  return null;
+}
+
 /** The objects whose members the instance members of a class are, by page and class. */
 const CLASS_OBJECTS: ReadonlyMap<string, readonly string[]> = new Map([
   ['test#MockTracker', ['node:test#mock']],

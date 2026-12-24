@@ -77,9 +77,9 @@ A path in `folders` or in `in` is relative to the repository root and uses `/`, 
 | `banned_import` | An `import`, `export … from`, `require` or `import()` of the specifier, awaited or not, where the specifier is written as a string. For a module of Node, the name with and without `node:` is one. |
 | `banned_symbol` | A use of the key or of a member below it. A module covers its members. |
 
-A key is read as a use of it is spelt: `fs#promises.x` as `node:fs/promises#x`, `node:fs#promises` as `node:fs/promises`, `global#process.x` as `node:process#x`, and `#default.` before a name is dropped. A `banned_symbol` that ends in `#default` alone names nothing that code is read as, and is refused as `invalid_value`.
+A key is read as a use of it is spelt. A key of a part of a module that is a module itself is read as the part's own module: `fs#promises.x` as `node:fs/promises#x`, `util#types.x` as `node:util/types#x`, `node:fs#promises` as `node:fs/promises`. `global#process.x` is read as `node:process#x`, and `#default.` before a name is dropped. A `banned_symbol` that ends in `#default` alone names nothing that code is read as, and is refused as `invalid_value`.
 
-A ban on `node:fs` does not match `require('node:fs').promises.x`, which is read as a use of `node:fs/promises` alone.
+A part that is taken through its module, as in `require('node:fs').promises.x`, is matched by a ban on `node:fs` and by one on `node:fs/promises`. A ban on `node:fs` does not match an import of `node:fs/promises`.
 
 ## Exceptions
 
