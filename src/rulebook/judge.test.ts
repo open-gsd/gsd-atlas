@@ -290,7 +290,7 @@ test('a missing member names the level of the module that its way loads', async 
   assert.deepEqual(await said(printed), { breaks: [module], advice: [] });
   const read = readExceptionConcept(
     'gears',
-    '---\ntype: Rule Exception\nx-atlas-exception:\n  rule: atlas/experimental-api\n  api: "node:gears"\nverified: {by: "human:owner-id", at: "2026-12-21T09:00:00Z"}\n---\nUntil the rewrite.\n',
+    '---\ntype: Rule Exception\nx-atlas-exception:\n  rule: atlas/experimental-api\n  api: "node:gears"\ngenerated: {by: "agent:claude-code", at: "2026-12-20T08:00:00Z"}\nverified: {by: "human:owner-id", at: "2026-12-21T09:00:00Z"}\n---\nUntil the rewrite.\n',
   );
   assert.ok(read.ok, JSON.stringify(read));
   const rules = { ...emptyRuleSet(), exceptions: [{ id: 'gears', scope: 'repository' as const, concept: read.value }] };
