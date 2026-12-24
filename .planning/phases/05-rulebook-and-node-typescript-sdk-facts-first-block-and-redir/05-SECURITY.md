@@ -173,6 +173,8 @@ created: "2026-12-23"
 | T-05-138 | Repudiation | a page that promises a block the code does not give | low | mitigate | Each statement is checked against the source files under `read_first`; the limits that stay are listed. (05-57) | closed |
 | T-05-139 | Denial of Service | an approved way that is denied when it is followed, so that the third try goes to a person | medium | mitigate | The way is chosen by whether the module is in the range, a case writes the printed way back, and an experimental module is named at the first try. (05-58, c77d81a) | closed |
 | T-05-140 | Elevation of Privilege | a type assertion that hides a use | low | mitigate | A value in angle brackets is read like one under `as`. (05-58) | closed |
+| T-05-141 | Denial of Service | a second refusal for a reason that was known at the first, which uses up the tries before a person is asked | medium | mitigate | The module that the way loads is named at the first refusal. Every way printed for a documented API was written back over ten ranges, and none met a reason that was not told. (05-59) | closed |
+| T-05-142 | Denial of Service | a stable API that is refused because of its module | medium | mitigate | The added finding stands only beside one about availability; the comparison with the base shows no other. (05-59) | closed |
 
 *Status: open · closed · open — below high threshold (non-blocking)*
 *Severity: critical > high > medium > low — only open threats at or above workflow.security_block_on count toward threats_open*
@@ -224,6 +226,7 @@ Below the blocking threshold, and known:
 | 2026-12-24 | 139 | 136 | 3 (T-05-123, T-05-130, T-05-134) | gsd-security-auditor over plans 05-53 to 05-56, at c49403f |
 | 2026-12-24 | 139 | 139 | 0 | orchestrator, after the fixes, at c3b17ae; the bypass scripts of the audit run again; T-05-136 to T-05-138 read by the orchestrator |
 | 2026-12-24 | 141 | 141 | 0 | orchestrator, at 4f766ee; T-05-139 and T-05-140 read by the orchestrator and tried on real documents |
+| 2026-12-24 | 143 | 143 | 0 | orchestrator, at 6edd1c6; T-05-141 and T-05-142 read by the orchestrator, with the counts of the check over the real documents |
 
 The first audit counted T-05-101 as closed. The code review then showed a way around it, which f0ece7d closes. After the fixes only the open items and the weak points of the audit were looked at again, not the whole register.
 

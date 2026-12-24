@@ -201,3 +201,13 @@ Read on 2026-12-24 by the orchestrator from ab62243 to 4f766ee, 3 files of `src/
 |---|---|---|---|
 | Two steps to one refusal | On `>=20.0.0` a member of `node:sqlite` got only the finding about missing versions. The way it named was then refused as experimental, because a lowest line without the module counted as one that does not agree on the level | fixed: the lowest line that has the page is asked | c77d81a |
 | Cited version | The finding about `node:sqlite#DatabaseSync` cites Node 25.9.0 although 26.15.1 is held, whose list of deprecations describes the renamed class | left | none |
+
+# Gap closure 05-59, reading of the change
+
+Read on 2026-12-24 by the orchestrator from 1fc1d5f to 6edd1c6, 3 files of `src/` without the tests. No separate reviewer ran; the fifth verification looks at it.
+
+| Finding | What happened | Disposition | Commit |
+|---|---|---|---|
+| An exception for one rule | Where a person excepted or lowered `atlas/api-availability` for a missing member of an experimental module, a new use is now refused by `atlas/experimental-api` on the module | left: each rule has its own exception, and nothing of these rules was released | none |
+| Nested version tests | Two version tests around a destructured member are read by their order, so one order is refused | left, older than this plan; no printed way asks for nesting | none |
+| Date of `node:sea` | Node's page dates the module from the feature, so on `^20.0.0` the example is a static import that fails on 20.0 to 20.11. The refusal as experimental comes with it | left: the date is Node's | none |
