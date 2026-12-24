@@ -520,6 +520,45 @@ async function twoLines(t: TestContext, documents: Readonly<Record<number, objec
   return catalog;
 }
 
+test('a module in a section has the date and the level of the section', async (t) => {
+  // The two module names are Node's own; what the page says of them is invented. The older line has no section.
+  const open = { type: 'method', name: 'open', textRaw: '`inspector.open()`' };
+  const section = {
+    type: 'module',
+    name: 'promises_api',
+    textRaw: 'Promises API',
+    stability: 1,
+    meta: { added: ['v19.0.0'] },
+    classes: [{ type: 'class', name: 'Session', textRaw: 'Class: `inspector.Session`' }],
+  };
+  const inspector = (modules: readonly object[]) => ({
+    modules: [{ type: 'module', name: 'inspector', textRaw: 'Inspector', source: 'doc/api/inspector.md', stability: 2, methods: [open], modules }],
+  });
+  const catalog = await twoLines(t, { 18: inspector([]), 20: inspector([section]) });
+  const analyser = createUseAnalyser({ engine, moduleDirs: [path.join(BUILTIN, 'typescript'), path.join(BUILTIN, 'javascript')] });
+  t.after(() => analyser.dispose());
+  const named = async (after: string, engines: string) => {
+    const input = { lane: 'fast', enforcing: true, changes: [{ path: 'src/a.mjs', before: null, after }], platform: 'node', engines } as const;
+    const { breaks } = await judge(input, { facts: factsFrom(catalog, engines), analyser });
+    return breaks.map(({ rule, key }) => `${rule.id} ${key}`);
+  };
+
+  const member = "import { open } from 'node:inspector/promises';\nopen();\n";
+  const whole = "import inspector from 'node:inspector/promises';\nexport const o = inspector;\n";
+  const experimental = 'atlas/experimental-api node:inspector/promises';
+  assert.deepEqual(await named(member, '>=20.0.0'), [experimental]);
+  assert.deepEqual(await named(whole, '>=20.0.0'), [experimental]);
+  assert.deepEqual(await named(member, '^18.0.0'), ['atlas/api-availability node:inspector/promises#open']);
+  assert.deepEqual(await named(whole, '^18.0.0'), ['atlas/api-availability node:inspector/promises']);
+  assert.deepEqual(await named("import { Session } from 'node:inspector/promises';\nnew Session();\n", '^18.0.0'), [
+    'atlas/api-availability node:inspector/promises#Session',
+  ]);
+  assert.deepEqual(await named(member, '>=18.0.0'), ['atlas/api-availability node:inspector/promises#open', experimental]);
+  for (const engines of ['^18.0.0', '>=18.0.0', '>=20.0.0']) {
+    assert.deepEqual(await named("import { open } from 'node:inspector';\nopen();\n", engines), [], engines);
+  }
+});
+
 test('a member that no line of the range describes has the level of its module', async (t) => {
   const call = (name: string, added: string, more: Readonly<Record<string, unknown>> = {}) => ({
     type: 'method',
@@ -600,7 +639,7 @@ test('a member that no line of the range describes has the level of its module',
   assert.deepEqual(await named("import { hum } from 'node:gears';\nhum();\n"), module);
   // A name that no document has, as one that an instance key alone holds, is told as its module is.
   assert.deepEqual(await named("import { nope } from 'node:gears';\nnope.from([]);\n"), module);
-  assert.deepEqual(await named("import { nope } from 'node:gears';\n", '^22.0.0 || ^24.0.0'), module);
+  assert.deepEqual(await named("import { nope } from 'node:gears';\nnope();\n", '^22.0.0 || ^24.0.0'), module);
   assert.deepEqual(await named("import { grind } from 'node:gears';\ngrind.nope();\n"), []);
   for (const level of [2, null] as const) {
     const other = await twoLines(t, { 22: older(level), 24: newer });

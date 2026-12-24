@@ -291,6 +291,16 @@ const PLAIN_REFS = `
 
 /** The wrappers that leave a value what it was, and the places that hold types, where no name is a use. */
 const TYPED_REFS = `
+; A name that is given on as it stands, which may be a type as well as a value.
+(export_statement value: (identifier) @handed.name)
+
+(export_statement "=" (identifier) @handed.name)
+
+(import_alias (identifier) @handed.name)
+
+; The base class of a class that is only declared, which loads nothing.
+(ambient_declaration (_ (class_heritage (extends_clause value: (identifier) @handed.name))))
+
 [
   (type_annotation)
   (type_query)

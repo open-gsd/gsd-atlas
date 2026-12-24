@@ -71,7 +71,10 @@ const PARTS: ReadonlyMap<string, string> = new Map([
   ['node:assert#strict.', 'node:assert/strict#'],
 ]);
 
-/** The sections of a page, by their `name` in the document, that are about another module than the page's. */
+/**
+ * The sections of a page, by their `name` in the document, that are about another module than the page's. What a section
+ * says of its level and version is that module's.
+ */
 const SECTION_MODULES: ReadonlyMap<string, string> = new Map([
   ['inspector#promises_api', 'inspector/promises'],
   ['zlib#iterable_compression', 'zlib/iter'],
@@ -89,6 +92,8 @@ export interface Mirror {
   readonly takes?: ReadonlyMap<string, string>;
   /** Members of `of` that `as` does not share, nor what is below them. */
   readonly without?: readonly string[];
+  /** `as` is a module that a section of the page of `of` is about: without that section there is none. */
+  readonly section?: true;
 }
 
 export const MIRRORS: readonly Mirror[] = [
@@ -107,7 +112,7 @@ export const MIRRORS: readonly Mirror[] = [
     ]),
   },
   // Its `Session` is a class of its own.
-  { of: 'inspector', as: 'inspector/promises', without: ['Session'] },
+  { of: 'inspector', as: 'inspector/promises', section: true, without: ['Session'] },
   // These modules are one of their own exports, so that code writes their members on that export too. The export is not
   // written on itself, and `test` and `it` are both the export of their module.
   { of: 'events', as: 'events', under: 'EventEmitter.', without: ['EventEmitter'] },
