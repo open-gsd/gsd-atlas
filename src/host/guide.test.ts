@@ -482,6 +482,26 @@ const WIDGETS = {
         { type: 'method', name: 'burnish', textRaw: '`widgets.burnish()`', stability: 2, meta: { added: ['v24.5.0'] } },
       ],
     },
+    // Invented members of modules that Node gives under more than one name, and an invented global.
+    {
+      type: 'module',
+      name: 'util',
+      textRaw: 'Util',
+      source: 'doc/api/util.md',
+      methods: [{ type: 'method', name: 'gleam', textRaw: '`util.gleam()`', stability: 1 }],
+      // As the document lists a part of a module: a property, with its members below it.
+      properties: [
+        {
+          type: 'property',
+          name: 'types',
+          textRaw: '`util.types`',
+          methods: [{ type: 'method', name: 'isCog', textRaw: '`util.types.isCog(value)`', stability: 2, meta: { added: ['v24.5.0'] } }],
+        },
+      ],
+    },
+    { type: 'module', name: 'path', textRaw: 'Path', source: 'doc/api/path.md', methods: [{ type: 'method', name: 'shine', textRaw: '`path.shine()`', stability: 1 }] },
+    { type: 'module', name: 'assert', textRaw: 'Assert', source: 'doc/api/assert.md', methods: [{ type: 'method', name: 'shine', textRaw: '`assert.shine()`', stability: 1 }] },
+    { type: 'module', name: 'globals', textRaw: 'Global objects', source: 'doc/api/globals.md', classes: [{ type: 'class', name: 'Sprocket', textRaw: 'Class: `Sprocket`', stability: 1 }] },
   ],
 };
 const PLAIN = "export const farewell = 'bye';\n";
@@ -769,6 +789,44 @@ test('ask how names what the hook enforces, the exceptions that matter and what 
 
   const protectedFile = await about({ paths: ['okf/atlas/rules/logger.md'] });
   assert.deepEqual(protectedFile.ids, ['atlas/protected-files']);
+});
+
+test('ask how finds an API by each of its names', async (t) => {
+  const made = await diffWorld(t, {
+    files: {
+      ...SOURCES,
+      'okf/atlas/exceptions/cog.md': concept(
+        'Rule Exception',
+        'x-atlas-exception: { rule: atlas/api-availability, api: "util#types.isCog", in: src/server, until: "2099-01-01" }',
+        'The server needs it.\n',
+      ),
+    },
+  });
+  await made.build();
+  const about = async (symbol: string): Promise<RuleData> => {
+    const reply = await made.ask({ intent: 'how', symbols: [symbol] });
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    return reply.data as RuleData;
+  };
+  const named = (data: RuleData, member: string): string[] =>
+    [...new Set(data.facts.flatMap(({ statement }) => statement.match(new RegExp(`node:[a-z/_]+#${member}`, 'g')) ?? []))].sort();
+
+  for (const symbol of ['util.types.isCog', 'util#types.isCog', 'util/types#isCog', 'isCog']) {
+    const data = await about(symbol);
+    assert.match(data.approved_way?.text ?? '', /^Do not use node:util\/types#isCog\b/, symbol);
+    assert.deepEqual(data.exceptions?.map(({ id }) => id), ['repo/cog'], symbol);
+  }
+
+  // Five modules give this name, and three of them give it as a copy of one of the other two.
+  assert.deepEqual(named(await about('shine'), 'shine'), ['node:assert#shine', 'node:path#shine']);
+
+  const gleam = await about('gleam');
+  assert.equal(gleam.facts.length, 1, JSON.stringify(gleam.facts));
+  assert.deepEqual(named(gleam, 'gleam'), ['node:util#gleam']);
+  assert.deepEqual(named(await about('node:sys#gleam'), 'gleam'), ['node:sys#gleam']);
+
+  const global = await about('Sprocket');
+  assert.match(global.approved_way?.text ?? '', /In a file that loads no Node module this is only advice: browsers have this global too\.$/);
 });
 
 // ---------------------------------------------------------------------------------------------
