@@ -50,6 +50,8 @@ import { LANG_KINDS, handleLang } from './lang.ts';
 import { checkRequest } from './check.ts';
 import type { CheckRequestDeps } from './check.ts';
 import { createProfileReader } from './profile-reading.ts';
+import { GIT_HOOK_KIND, gitHookRequest } from './git-hook.ts';
+import type { GitHookDeps } from './git-hook.ts';
 import { handleProfile, isProfileKind } from './profile.ts';
 import type { ProfileKind } from './profile.ts';
 import { classFor, firstProblem, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
@@ -812,6 +814,12 @@ export function createHost(options: HostOptions): Host {
     admit: (job) => admitted('check', classFor('allow'), job),
   };
 
+  // The git pre-commit hook (plan 05-36): a repository and its hooks folder, no tenant and no store.
+  const gitHookDeps: GitHookDeps = {
+    resolve: (selection) => resolveRepository(selection, hostCwd, makeTree),
+    held: (job) => held('git-hook', classFor('allow'), job),
+  };
+
   let warming: Promise<void> | undefined;
   /** What the catalog holds, and in a process that stays the grammars and the recheck. One load for every caller. */
   function warm(): Promise<void> {
@@ -882,6 +890,8 @@ export function createHost(options: HostOptions): Host {
     if (request.kind.startsWith('rules_')) return rulesRequest(request, context, rulesDeps);
     // Open to every origin: a check writes nothing. What only a person may name is refused inside.
     if (request.kind === CHECK_KIND) return checkRequest(request, context, checkDeps);
+    // Only a person installs a hook; an agent is refused inside, before the arguments are read.
+    if (request.kind === GIT_HOOK_KIND) return gitHookRequest(request, context, gitHookDeps);
     if ((LANG_KINDS as readonly string[]).includes(request.kind)) {
       const approved = await approvalCheck(request, context);
       return handleLang(request, {
