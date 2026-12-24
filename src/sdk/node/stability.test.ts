@@ -156,6 +156,44 @@ test('a level that only one overload has does not speak for the API', () => {
   assert.deepEqual(levelOf(rowsOf(page('widgets', { stability: 2, methods: [marked, marked] })), 'node:widgets#spin'), ['0', 'own']);
 });
 
+test('a level that a page has only from one of its miscs is not the level of the page', () => {
+  const early = { stability: 1, stabilityText: '.1 - Early words' };
+  const spinning = (misc?: Entry): Entry =>
+    page('widgets', {
+      ...early,
+      ...(misc === undefined ? {} : { miscs: [section('Tuning hooks', misc)] }),
+      methods: [method('`widgets.spin()`'), method('`widgets.rush()`', { stability: 1 })],
+      modules: [section('Faster spinning', { stability: 1, methods: [method('`widgets.hurry()`')] })],
+    });
+  const levels = (entry: Entry): unknown[] => {
+    const rows = rowsOf(entry);
+    return ['node:widgets', 'node:widgets#spin', 'node:widgets#rush', 'node:widgets#hurry'].map((key) => levelOf(rows, key));
+  };
+
+  // One of the page's parts has this level and these words: the generator lifted them, and the page has none.
+  assert.deepEqual(levels(spinning(early)), [[null, null], [null, null], ['1', 'own'], ['1', 'class']]);
+  assert.equal(rowsOf(spinning(early)).get('node:widgets')?.note, null);
+
+  // Without such a part, with other words or with another level, the level is the page's own.
+  const kept = [['1.1', 'own'], ['1.1', 'page'], ['1', 'own'], ['1.1', 'page']];
+  for (const misc of [undefined, { stability: 1, stabilityText: '.1 - Other words' }, { stability: 2, stabilityText: '.1 - Early words' }]) {
+    assert.deepEqual(levels(spinning(misc)), kept, JSON.stringify(misc));
+  }
+
+  // Without words on either, nothing shows that the level was lifted.
+  const silent = rowsOf(
+    page('widgets', { stability: 1, miscs: [section('Tuning hooks', { stability: 1 })], methods: [method('`widgets.spin()`')] }),
+  );
+  assert.deepEqual(levelOf(silent, 'node:widgets'), ['1', 'own']);
+  assert.deepEqual(levelOf(silent, 'node:widgets#spin'), ['1', 'page']);
+
+  // The page of Node's own where this is so, with an API that only the page would give a level.
+  const loader = rowsOf(
+    page('module', { ...early, miscs: [section('Tuning hooks', early)], methods: [method('`module.createRequire(filename)`')] }),
+  );
+  assert.deepEqual(levelOf(loader, 'node:module#createRequire'), [null, null]);
+});
+
 const own = (stability: string): LineStability['row'] => ({ stability, stabilityFrom: 'own' });
 const fromPage = (stability: string): LineStability['row'] => ({ stability, stabilityFrom: 'page' });
 const UNKNOWN = { stability: null, from: null, version: null };

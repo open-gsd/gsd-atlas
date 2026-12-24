@@ -16,8 +16,10 @@ import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
+import type { Verdict } from '../guide/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
+import type { CheckResult } from './check.ts';
 import { createFactsKeeper, FACTS_RECHECK_MS, NODE_DATA_PROVIDER } from './facts.ts';
 import type { FactsKeeper, FactsKeeperOptions } from './facts.ts';
 import { makeWorld } from './harness.test.ts';
@@ -162,7 +164,7 @@ test('lines that an earlier parser read are built again by a host that does not 
   made.site.urls.length = 0;
 
   assert.equal(await made.keeper().ready('^24'), 'ready');
-  assert.deepEqual(made.site.urls, [INDEX, urlOf('24.1.0')]);
+  assert.deepEqual(made.site.urls, [INDEX, urlOf('24.1.0'), urlOf('25.2.0')]);
 });
 
 test('the ranges of two repositories are built together', async (t) => {
@@ -171,7 +173,7 @@ test('the ranges of two repositories are built together', async (t) => {
   keeper.want('^22');
   keeper.want('^25');
   assert.equal(await keeper.ready('^25'), 'ready');
-  assert.deepEqual(made.site.urls, [INDEX, urlOf('22.1.0'), urlOf('25.2.0')]);
+  assert.deepEqual(made.site.urls, [INDEX, urlOf('22.1.0'), urlOf('24.1.0'), urlOf('25.2.0')]);
 });
 
 test('a recheck costs one request', async (t) => {
@@ -254,7 +256,7 @@ test('a failed build is tried again by the next recheck', async (t) => {
   made.site.answers.clear();
   await made.clock.advance(FACTS_RECHECK_MS);
   await until(() => keeper.state('^24') === 'ready', 'the recheck to build');
-  assert.deepEqual(await made.lines(), ['node:24.1.0']);
+  assert.deepEqual(await made.lines(), ['node:24.1.0', 'node:25.2.0']);
 });
 
 test('the off switch stops every request', async (t) => {
@@ -275,7 +277,7 @@ test('ten waits at once start one build', async (t) => {
   const keeper = made.keeper();
   const answers = await Promise.all(Array.from({ length: 10 }, () => keeper.ready('^24')));
   assert.deepEqual(answers, Array.from({ length: 10 }, () => 'ready'));
-  assert.deepEqual(made.site.urls, [INDEX, urlOf('24.1.0')]);
+  assert.deepEqual(made.site.urls, [INDEX, urlOf('24.1.0'), urlOf('25.2.0')]);
 });
 
 test('waiting for facts joins the build that runs', async (t) => {
@@ -297,7 +299,31 @@ test('waiting for facts joins the build that runs', async (t) => {
   assert.equal(ended, undefined);
   answer();
   assert.equal(await waiting, 'ready');
-  assert.equal(made.site.urls.length, 2);
+  assert.equal(made.site.urls.length, 3);
+});
+
+test('a machine that holds only the lines of a closed range fetches the newer ones', async (t) => {
+  const made = kept(t);
+  assert.equal(await made.keeper().ready('>=24'), 'ready');
+  // As an earlier Atlas left the catalog for `^24`: the release list and line 24 alone.
+  await made.read((catalog) => catalog.removeSdk('node:25.2.0'));
+  made.site.urls.length = 0;
+
+  const keeper = made.keeper();
+  await keeper.warm();
+  assert.equal(keeper.state('^24'), 'missing');
+  assert.equal(await keeper.ready('^24'), 'ready');
+  assert.deepEqual(made.site.urls, [INDEX, urlOf('25.2.0')]);
+  assert.equal(keeper.state('^24'), 'ready');
+});
+
+test('a newer line that can not be read leaves a closed range missing, and its own line is kept', async (t) => {
+  const made = kept(t);
+  made.site.answers.set(urlOf('25.2.0'), offline);
+  const keeper = made.keeper();
+  assert.equal(await keeper.ready('^24'), 'missing');
+  assert.deepEqual(keeper.lastReport(), { built: ['node:24.1.0'], kept: [], failed: [{ source: urlOf('25.2.0'), reason: 'offline' }] });
+  assert.deepEqual(await made.lines(), ['node:24.1.0']);
 });
 
 test('a close aborts the build and leaves whole lines', async (t) => {
@@ -350,8 +376,8 @@ test('a refresh builds a damaged catalog anew', async (t) => {
   assert.equal(await keeper.ready('^24'), 'missing');
   assert.equal(fs.readFileSync(made.file, 'utf8').startsWith('this is not a database'), true, 'only a refresh removes it');
 
-  assert.deepEqual(await keeper.refresh(), { built: ['node:24.1.0'], kept: [], failed: [] });
-  assert.deepEqual(await made.lines(), ['node:24.1.0']);
+  assert.deepEqual(await keeper.refresh(), { built: ['node:24.1.0', 'node:25.2.0'], kept: [], failed: [] });
+  assert.deepEqual(await made.lines(), ['node:24.1.0', 'node:25.2.0']);
   assert.equal(keeper.state('^24'), 'ready');
 });
 
@@ -543,6 +569,76 @@ test('a host that does not stay sets no recheck', async (t) => {
   await clock.advance(FACTS_RECHECK_MS * 2);
   await aMoment();
   assert.deepEqual(site.urls, []);
+});
+
+/** The invented module as each line's document has it: line 24 marks one function, and line 25 has one more. */
+function widgetsOf(release: string): string {
+  const line = release.split('.', 1)[0];
+  const method = (name: string, stability: number, added: string): object => ({
+    type: 'method',
+    name,
+    textRaw: `\`widgets.${name}()\``,
+    stability,
+    meta: { added: [added] },
+  });
+  const methods = [method('frobnicate', line === '24' ? 1 : 2, 'v20.3.0'), ...(line === '25' ? [method('lately', 2, 'v25.1.0')] : [])];
+  return JSON.stringify({ ...DOCUMENT, modules: [{ type: 'module', name: 'widgets', textRaw: 'Widgets', methods }] });
+}
+
+/** `package.json` promises `range`, and a person confirms the profile and commits it. */
+async function promises(world: World, range: string): Promise<void> {
+  world.repo.write('package.json', `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: range } })}\n`);
+  await confirmedBefore(world);
+  await world.repo.commitAll(`promise ${range}`);
+}
+
+const NEW_USES = "import { frobnicate, lately } from 'node:widgets';\nexport const greeting = frobnicate() + lately();\n";
+
+/** What a verdict says: each break with its statements and their sources, and the rules that lack facts. */
+function saidBy(verdict: Verdict, unchecked: readonly { readonly rule_id: string; readonly reason: string }[]) {
+  const breaks = verdict.kind === 'proceed' ? [] : [verdict, ...(verdict.more_breaks ?? [])];
+  return {
+    breaks: breaks
+      .map(({ rule, facts }) => ({ rule: rule.id, facts: facts.map(({ statement, citation }) => [statement, citation.url]) }))
+      .sort((a, b) => a.rule.localeCompare(b.rule)),
+    missing: unchecked.filter(({ reason }) => reason === 'sdk_facts_missing'),
+  };
+}
+
+test('machines with other Node lines say the same of a closed range, in an edit and in a check', async (t) => {
+  const machine = async (): Promise<Served> => {
+    const made = await served(t);
+    for (const release of made.site.releases) made.site.answers.set(urlOf(release), () => new Response(widgetsOf(release)));
+    return made;
+  };
+  // One machine holds nothing. The other's repository promised an open range before, so it holds line 22 too.
+  const empty = await machine();
+  await promises(empty.world, '^24.0.0');
+  const full = await machine();
+  await promises(full.world, '>=22.0.0');
+  assert.equal((await send(full.world.host, 'rules_refresh', { repo: full.world.repo.dir })).ok, true);
+  await promises(full.world, '^24.0.0');
+
+  const answers = [];
+  for (const { world } of [empty, full]) {
+    world.repo.write('src/greet.js', NEW_USES);
+    const checked = await send(world.host, 'check', { repo: world.repo.dir });
+    assert.equal(checked.ok, true, JSON.stringify(checked.diagnostics));
+    const result = checked.data as CheckResult;
+    world.repo.write('src/greet.js', PROJECT['src/greet.js']);
+    const told = await send(world.host, 'tell', { ...writeEvent(world.repo.dir), proposed_content: NEW_USES }, 'hook');
+    assert.equal(told.ok, true, JSON.stringify(told.diagnostics));
+    const verdict = told.data as Verdict;
+    answers.push(saidBy(result.verdict, result.unchecked), saidBy(verdict, verdict.unchecked ?? []));
+  }
+
+  const [first, ...others] = answers;
+  assert.deepEqual(first?.missing, []);
+  assert.deepEqual(first?.breaks.map(({ rule }) => rule), ['atlas/api-availability', 'atlas/experimental-api']);
+  assert.match(String(first?.breaks[0]?.facts[0]?.[0]), /widgets#lately.*missing in 24\.x/);
+  assert.match(String(first?.breaks[1]?.facts[0]?.[0]), /widgets#frobnicate/);
+  assert.equal(first?.breaks[1]?.facts[0]?.[1], urlOf('24.1.0'));
+  for (const other of others) assert.deepEqual(other, first);
 });
 
 // ---------------------------------------------------------------------------------------------

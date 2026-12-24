@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { satisfies } from 'semver';
-import { availabilityOver, effectiveRange, linesIn, type Availability } from './node-range.ts';
+import { availabilityOver, effectiveRange, linesFrom, linesIn, type Availability } from './node-range.ts';
 
 interface Case {
   readonly added: readonly string[];
@@ -196,4 +196,13 @@ test('the lines a range reaches, up to the newest known one', () => {
   assert.deepEqual(linesIn('>=27', 26), []);
   assert.deepEqual(linesIn('not a range', 26), []);
   assert.deepEqual(linesIn(null, 26), []);
+});
+
+test('the lines a range is judged by run from its lowest one to the newest known one', () => {
+  assert.deepEqual(linesFrom('^22.4.0', 26), [22, 23, 24, 25, 26]);
+  assert.deepEqual(linesFrom('>=22.4.0', 26), linesIn('>=22.4.0', 26));
+  // A closed range on the newest line needs that line alone.
+  assert.deepEqual(linesFrom('^26.0.0', 26), [26]);
+  assert.deepEqual(linesFrom('>=20.12 <21 || ^24', 25), [20, 21, 22, 23, 24, 25]);
+  for (const engines of ['>=27', 'not a range', null]) assert.deepEqual(linesFrom(engines, 26), [], String(engines));
 });

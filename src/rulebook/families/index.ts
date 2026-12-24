@@ -7,8 +7,9 @@ import { NODE_FAMILIES } from './node.ts';
 import { TYPESCRIPT_FAMILY } from './typescript.ts';
 
 /**
- * What is known about one API: from every Node line the catalog holds, or from the installed declarations that mark it,
- * where the versions are empty.
+ * What is known about one API: from the Node lines of the range and the newer ones that the catalog holds (every held
+ * line without a range), or from the installed declarations that mark it, where the versions are empty. Level, note and
+ * replacement come from the lines of the range alone.
  */
 export interface ApiFacts {
   readonly added: readonly string[];
@@ -28,9 +29,12 @@ export interface ApiFacts {
 }
 
 export interface FactsPort {
-  /** The Node majors the facts hold. */
+  /**
+   * The Node majors the facts are read from: the held ones from the lowest of the range on, and none when no line of the
+   * range is held. Without a range, every held one.
+   */
   readonly ready: readonly number[];
-  /** The Node majors the project's range reaches. */
+  /** The Node majors the range needs: every released one from its lowest to the newest. Without a range, none. */
   readonly needed: readonly number[];
   api(key: string): ApiFacts | null;
   isNodeModule(specifier: string): boolean;

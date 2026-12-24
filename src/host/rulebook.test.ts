@@ -13,7 +13,7 @@ import type { TellEvent } from '../guide/index.ts';
 import { availabilityOver, createUseAnalyser, emptyRuleSet, judge, readRuleConcept } from '../rulebook/index.ts';
 import type { ActiveRule, ProfileReading } from '../rulebook/index.ts';
 import { resolveModules } from '../lang/index.ts';
-import { parseNodeApi } from '../sdk/index.ts';
+import { NODE_PARSER_VERSION, parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
 import { composeRulebook, factsFrom, keptFacts } from './rulebook.ts';
@@ -320,4 +320,157 @@ test('two ranges that are judged at once each get their own approved way', async
   const advised = { breaks: 0, ways: ['Use an API that Node does not mark as deprecated.'] };
   const denied = { breaks: 1, ways: ['Use global#Error.isError instead.'] };
   assert.deepEqual(await Promise.all(['>=22.0.0', '>=24.0.0', '>=22.0.0'].map(said)), [advised, denied, advised]);
+});
+
+/** Four invented Node lines that are released. What each one's document says of an invented module's functions. */
+const RANGE_LINES = ['20.99.0', '22.99.0', '23.99.0', '24.99.0'];
+
+function lineDocument(line: number) {
+  const call = (module: string, name: string, stability: number, more: Readonly<Record<string, unknown>> = {}) => ({
+    type: 'method',
+    name,
+    textRaw: `\`${module}.${name}()\``,
+    stability,
+    meta: { added: ['v20.0.0'] },
+    ...more,
+  });
+  const page = (stem: string, methods: readonly unknown[]) => ({ type: 'module', name: stem, textRaw: stem, source: `doc/api/${stem}.md`, methods });
+  const named = line === 24 ? { stabilityText: 'Deprecated: Use `widgets.glow()` instead.' } : {};
+  const widgets = [
+    ...(line === 24 ? [call('widgets', 'wick', 1, { meta: { added: ['v24.0.0'] } })] : []),
+    call('widgets', 'glow', line === 20 ? 0 : line === 24 ? 2 : 1),
+    call('widgets', 'soot', line === 20 ? 1 : line === 24 ? 0 : 2, named),
+    ...(line === 20 ? [call('widgets', 'cinder', 1)] : []),
+  ];
+  return { modules: [page('widgets', widgets), ...(line === 20 ? [page('relics', [call('relics', 'dig', 2)])] : [])] };
+}
+
+/** A catalog with these lines, put in in this order, and a list that names `released` as the lines that were released. */
+async function rangeCatalog(t: TestContext, versions: readonly string[], released?: readonly number[]) {
+  const tmp = makeTempDir();
+  t.after(() => tmp.cleanup());
+  const catalog = await openCatalog({ file: path.join(tmp.path, 'catalog.db') });
+  t.after(() => catalog.close());
+  const readAt = '2026-12-23T00:00:00.000Z';
+  for (const version of versions) {
+    const sourceUrl = `https://docs.example.invalid/${version}/all.json`;
+    const parsed = parseNodeApi(lineDocument(Number(version.split('.')[0])), { version, sourceUrl, readAt });
+    assert.ok(!('error' in parsed), JSON.stringify(parsed));
+    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  }
+  if (released === undefined) return catalog;
+  const sourceUrl = 'https://docs.example.invalid/index.json';
+  const rows = released.map((line) => ({
+    key: String(line),
+    kind: 'release_line',
+    declaration: null,
+    stability: null,
+    stabilityFrom: null,
+    note: null,
+    replacement: null,
+    added: [`${String(line)}.99.0`],
+    deprecated: [],
+    removed: [],
+    sourceUrl,
+    privacyReason: null,
+  }));
+  const list = { id: 'node-releases:index', platform: 'node-releases', version: `${String(Math.max(...released))}.99.0`, build: null, variant: null };
+  catalog.replaceSdk({ ...list, sourceUrl, readAt, etag: null, contentSha256: 'invented', parser: NODE_PARSER_VERSION }, rows);
+  return catalog;
+}
+
+const RELEASED = [20, 22, 23, 24];
+
+/** What is said on `engines`: the lines, and of each function its level, note, replacement, cited version and additions. */
+function saidOn(catalog: Parameters<typeof factsFrom>[0], engines: string | null) {
+  const facts = factsFrom(catalog, engines);
+  const api = (name: string) => {
+    const found = facts.api(`node:widgets#${name}`);
+    return found === null ? null : [found.stability, found.note, found.replacement, found.version, [...found.added].sort()];
+  };
+  return {
+    ready: [...facts.ready].sort(),
+    needed: [...facts.needed],
+    wick: api('wick'),
+    glow: api('glow'),
+    soot: api('soot'),
+    cinder: api('cinder'),
+    relics: facts.isNodeModule('node:relics'),
+  };
+}
+
+/** The judgement of a new use of `widgets.<name>` on `engines`. */
+async function judgedUse(t: TestContext, catalog: Parameters<typeof factsFrom>[0], engines: string, name: string) {
+  const analyser = createUseAnalyser({ engine, moduleDirs: [path.join(BUILTIN, 'typescript'), path.join(BUILTIN, 'javascript')] });
+  t.after(() => analyser.dispose());
+  const changes = [{ path: 'src/a.ts', before: null, after: `import widgets from 'node:widgets';\nwidgets.${name}();\n` }];
+  const input = { lane: 'fast', enforcing: true, changes, platform: 'node', engines } as const;
+  const { breaks, unchecked } = await judge(input, { facts: factsFrom(catalog, engines), analyser });
+  return {
+    breaks: breaks.map(({ rule }) => rule.id).sort(),
+    statements: breaks.flatMap(({ facts }) => facts.map(({ statement }) => statement)).join(' '),
+    missing: unchecked.filter(({ reason }) => reason === 'sdk_facts_missing').map(({ rule_id }) => rule_id).sort(),
+  };
+}
+
+test('what else the catalog holds changes nothing of what is said on a range', async (t) => {
+  const all = await rangeCatalog(t, RANGE_LINES, RELEASED);
+  const without = await rangeCatalog(t, RANGE_LINES.slice(1), RELEASED);
+  const reversed = await rangeCatalog(t, [...RANGE_LINES].reverse(), RELEASED);
+  for (const engines of ['^22.0.0', '>=22.0.0 <24.0.0', '^22.0.0 || ^24.0.0', '>=22.0.0']) {
+    const said = saidOn(all, engines);
+    assert.deepEqual(saidOn(without, engines), said, engines);
+    assert.deepEqual(saidOn(reversed, engines), said, engines);
+  }
+
+  assert.deepEqual(saidOn(all, '^22.0.0'), {
+    ready: [22, 23, 24],
+    needed: [22, 23, 24],
+    // Only a newer line documents it: nothing is said but that it came later.
+    wick: [null, null, null, '24.99.0', ['24.0.0']],
+    glow: ['1', null, null, '22.99.0', ['20.0.0', '22.0.0']],
+    soot: ['2', null, null, '22.99.0', ['20.0.0', '22.0.0']],
+    cinder: null,
+    relics: false,
+  });
+
+  // Without a release list and a range, every held line counts.
+  const unbounded = saidOn(await rangeCatalog(t, RANGE_LINES), null);
+  assert.deepEqual([unbounded.ready, unbounded.needed, unbounded.relics], [[20, 22, 23, 24], [], true]);
+  assert.equal(unbounded.cinder?.[0], '1');
+  assert.equal(unbounded.glow?.[0], '2');
+});
+
+test('without a line of its range nothing is judged', async (t) => {
+  const gap = await rangeCatalog(t, ['20.99.0', '24.99.0'], RELEASED);
+  const all = await rangeCatalog(t, RANGE_LINES, RELEASED);
+  for (const [catalog, engines] of [
+    [gap, '^22.0.0'],
+    [all, '>=27.0.0'],
+  ] as const) {
+    assert.deepEqual(factsFrom(catalog, engines).ready, [], engines);
+    const judged = await judgedUse(t, catalog, engines, 'glow');
+    assert.deepEqual(judged.breaks, [], engines);
+    assert.deepEqual(judged.missing, ['atlas/api-availability', 'atlas/deprecated-api', 'atlas/experimental-api'], engines);
+  }
+});
+
+test('a missing newer line leaves only the missing versions unknown', async (t) => {
+  const own = await rangeCatalog(t, ['22.99.0'], RELEASED);
+  const facts = factsFrom(own, '^22.0.0');
+  assert.deepEqual([facts.ready, facts.needed], [[22], [22, 23, 24]]);
+  assert.equal(facts.api('node:widgets#glow')?.stability, '1');
+  const partly = await judgedUse(t, own, '^22.0.0', 'glow');
+  assert.deepEqual(partly.breaks, ['atlas/experimental-api']);
+  assert.deepEqual(partly.missing, ['atlas/api-availability']);
+
+  const whole = await judgedUse(t, await rangeCatalog(t, RANGE_LINES, RELEASED), '^22.0.0', 'wick');
+  assert.deepEqual(whole.breaks, ['atlas/api-availability']);
+  assert.match(whole.statements, /missing in 22\.x/);
+  assert.deepEqual(whole.missing, []);
+
+  // A line that the release list does not name is not waited for.
+  const skipped = await rangeCatalog(t, ['22.99.0', '24.99.0'], [20, 22, 24]);
+  assert.deepEqual(factsFrom(skipped, '^22.0.0').needed, [22, 24]);
+  assert.deepEqual((await judgedUse(t, skipped, '^22.0.0', 'glow')).missing, []);
 });
