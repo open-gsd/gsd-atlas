@@ -108,7 +108,7 @@ interface FindRow {
 export const findRows = (envelope: Envelope): FindRow[] => (envelope.data as { results: FindRow[] }).results;
 
 describe('gsd-atlas-mcp over stdio: the default profile and a first tool call', () => {
-  it('tools/list over a real stdio session returns exactly the fourteen tools, each but atlas_tell read-only', async (t) => {
+  it('tools/list over a real stdio session returns exactly the fourteen tools, each but atlas_tell and atlas_check read-only', async (t) => {
     const fixture = await makeFixture(t);
     const server = fixture.start();
     const init = await server.handshake();
@@ -116,7 +116,7 @@ describe('gsd-atlas-mcp over stdio: the default profile and a first tool call', 
     const tools = await server.listTools();
     assert.deepEqual(tools.map((tool) => tool.name).sort(), [...ALL_NAMES].sort());
     for (const tool of tools) {
-      assert.equal(tool.annotations?.readOnlyHint, tool.name !== TELL_TOOL_NAME, tool.name);
+      assert.equal(tool.annotations?.readOnlyHint, tool.name !== TELL_TOOL_NAME && tool.name !== 'atlas_check', tool.name);
       const { inputSchema = {} } = tool as { readonly inputSchema?: Readonly<Record<string, unknown>> };
       assert.equal(inputSchema.type, 'object', tool.name);
       assert.equal(typeof inputSchema.properties, 'object', tool.name);

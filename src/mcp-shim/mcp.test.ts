@@ -105,7 +105,8 @@ describe('buildMcpServer: the default profile (D-07, QRY-06)', () => {
       assert.equal(new Set(tools.map((tool) => tool.name)).size, 14, 'no name twice');
       assert.ok(tools.some((tool) => tool.name === 'code_explain'), 'code_explain stays (QRY-07)');
       for (const tool of tools) {
-        assert.equal(tool.annotations?.readOnlyHint, tool.name !== TELL_TOOL_NAME, `${tool.name}: only tell records anything`);
+        const changes = tool.name === TELL_TOOL_NAME || tool.name === 'atlas_check';
+        assert.equal(tool.annotations?.readOnlyHint, !changes, `${tool.name}: only tell records, and only check runs code`);
         assert.equal(tool.inputSchema?.type, 'object', `${tool.name} takes an object`);
         assert.equal(tool.inputSchema.additionalProperties, false, `${tool.name} refuses unknown arguments`);
         assert.ok(tool.inputSchema.properties !== undefined, `${tool.name} lists its arguments`);
