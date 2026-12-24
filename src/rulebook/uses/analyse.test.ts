@@ -328,7 +328,7 @@ test('an undeclared global the environment has is a use', async () => {
       ['frobGlobal();', [global('frobGlobal')]],
       ['export default frobGlobal;', [global('frobGlobal')]],
       ['const mine = frobGlobal;\nrun({ frobGlobal });', [global('frobGlobal'), global('frobGlobal')]],
-      ['new FrobSignal();', [global('FrobSignal')]],
+      ['new FrobSignal();', [global('FrobSignal'), ['global#FrobSignal.new', 'construct']]],
       ['frobGlobal.make();', [global('frobGlobal'), ['global#frobGlobal.make', 'member']]],
       ['globalThis.frobGlobal();', [global('frobGlobal')]],
       ["global['frobGlobal']();", [global('frobGlobal')]],
@@ -426,6 +426,53 @@ test('a member of import.meta is a use of a global', async () => {
     const content = 'import.meta.spin;\nconst { turn } = import.meta;';
     assert.deepEqual(await analyser.analyse({ path: file, content, isNodeModule, isGlobal: without }), { uses: [] }, extension);
   }
+});
+
+test('making an instance is a use beside the use of the class', async () => {
+  const instance = (name: string): readonly [string, ApiUse['form']] => [`node:widgets#${name}.new`, 'construct'];
+  const signal = instance('Gear');
+  const made = [global('FrobSignal'), ['global#FrobSignal.new', 'construct']] as const;
+  await check(
+    [
+      [`${NS}new ns.Gear(1);`, [IMPORTED, member('Gear'), signal]],
+      [`${NS}ns.Gear(1);`, [IMPORTED, member('Gear'), signal]],
+      [`${NS}new (ns.Gear);`, [IMPORTED, member('Gear'), signal]],
+      ["import { Gear } from 'node:widgets';\nnew Gear();", [['node:widgets#Gear', 'named_import'], signal]],
+      ["import { Gear as Cog } from 'node:widgets';\nCog();", [['node:widgets#Gear', 'named_import'], signal]],
+      ["new (require('widgets').Gear)();", [['node:widgets#Gear', 'require'], signal]],
+      ['new FrobSignal;', made],
+      ['FrobSignal();', made],
+      ['new globalThis.FrobSignal();', made],
+      // The instance is of the last name alone.
+      ['new FrobSignal.Part();', [global('FrobSignal'), ['global#FrobSignal.Part', 'member'], ['global#FrobSignal.Part.new', 'construct']]],
+      [`${NS}new ns.Gear.Part();`, [IMPORTED, member('Gear.Part'), instance('Gear.Part')]],
+      // None of these makes an instance.
+      ['FrobSignal.from(1);', [global('FrobSignal'), ['global#FrobSignal.from', 'member']]],
+      ['x instanceof FrobSignal;', [global('FrobSignal')]],
+      ['class A extends FrobSignal {}', [global('FrobSignal')]],
+      ['frobGlobal();\nnew.target;', [global('frobGlobal')]],
+      [`${NS}ns.spin();`, [IMPORTED, member('spin')]],
+      ['function FrobSignal() {}\nnew FrobSignal();\nFrobSignal();', []],
+      [`${NS}function f(ns) { new ns.Gear(); }`, [IMPORTED]],
+      // The module itself and a part of it are no class of the module.
+      ["import Widgets from 'widgets';\nnew Widgets();\nWidgets();", [IMPORTED]],
+      ["new (require('widgets'))();", [['node:widgets', 'require']]],
+      ["import { Gear } from 'acme-gears';\nnew Gear();\nGear();", [['acme-gears#Gear', 'named_import']]],
+    ],
+    EVERY,
+  );
+  await check(
+    [
+      [`${NS}new ns.Gear<number>();`, [IMPORTED, member('Gear'), signal]],
+      [`${NS}(ns.Gear as any)();`, [IMPORTED, member('Gear'), signal]],
+      [`${NS}let a: ns.Gear;\ntype T = InstanceType<typeof ns.Gear>;\nlet b: FrobSignal;`, [IMPORTED]],
+    ],
+    TYPESCRIPT,
+  );
+  const [, , instanced] = await usesOf(`${NS}new ns.Gear(1);`);
+  assert.equal(instanced?.expression, 'ns.Gear');
+  assert.equal(instanced?.static_import, false);
+  assert.deepEqual(instanced?.span, { startLine: 1, startColumn: 4, endLine: 1, endColumn: 11 });
 });
 
 test('without the lists of the environment, a name is neither a global nor a module of Node', async () => {

@@ -268,6 +268,19 @@ test('a banned symbol matches its key, and a class key also its static members',
   assert.deepEqual(await broken(whole, `${NS}widgets.spin();\n`), ['widgets', 'widgets#spin']);
 });
 
+test('a banned class is counted once where an instance of it is made', async () => {
+  const facts: FactsPort = { ...FACTS, isNodeModule: (specifier) => specifier.replace(/^node:/, '') === 'widgets' };
+  const NS = "import * as widgets from 'node:widgets';\n";
+  const told = async (symbol: string, code: string): Promise<unknown> => {
+    const { breaks, advice } = await judged(setOf(rule('gear', bannedSymbol(symbol))), [added(`${NS}${code}\n`)], { facts });
+    assert.deepEqual(advice, [], code);
+    return breaks.map((found) => [found.key, found.uses]);
+  };
+  assert.deepEqual(await told('node:widgets#Gear', 'new widgets.Gear();'), [['node:widgets#Gear', 1]]);
+  assert.deepEqual(await told('node:widgets#Gear.new', 'new widgets.Gear();'), [['node:widgets#Gear.new', 1]]);
+  assert.deepEqual(await told('node:widgets#Gear.new', 'widgets.Gear.make();'), []);
+});
+
 test('a banned global is seen even where the facts do not know it', async () => {
   const rules = setOf(rule('signal', bannedSymbol('global#FrobSignal.any')));
   assert.deepEqual(await broken(rules, 'FrobSignal.any([]);\n'), ['global#FrobSignal.any']);
