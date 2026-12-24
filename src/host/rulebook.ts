@@ -473,10 +473,14 @@ async function changesOf(repo: Resolved, event: TellEvent): Promise<EventChanges
   return { changes: [...files.values()].map(landed), tooLarge: [...tooLarge], unworked: [...unworked], also };
 }
 
-/** What is said of code files that were not read: the built-in rules, and the hand-written ones about those files. */
-function unreadOf(files: readonly string[], rules: RuleSet, reason: UncheckedReason = 'file_too_large'): Judged['unchecked'] {
+/** Where `file` of the worktree lands, when a link leads it elsewhere within the worktree, and `file` otherwise. */
+export const landingOf = (repo: Pick<Resolved, 'worktree'>, file: string): string =>
+  below(landsOn(repo.worktree), landsOn(path.join(repo.worktree, file))) ?? file;
+
+/** What is said of code files that were not read: the built-in rules, and the hand-written ones about either name of them. */
+function unreadOf(repo: Resolved, files: readonly string[], rules: RuleSet, reason: UncheckedReason = 'file_too_large'): Judged['unchecked'] {
   if (files.length === 0) return [];
-  const about = files.flatMap((file) => {
+  const about = files.flatMap((named) => [...new Set([named, landingOf(repo, named)])]).flatMap((file) => {
     const { rules: blocking, guidance } = applicableRules(rules, { path: file, platform: PROJECT_PLATFORM });
     return [...blocking, ...guidance].filter(({ concept }) => concept.check !== null);
   });
@@ -636,7 +640,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     { agent, unworked = [], extras }: { readonly agent?: JudgeInput['agent']; readonly unworked?: readonly string[]; readonly extras?: DiffExtras | undefined } = {},
   ): Promise<DiffJudged> {
     const rules = await ruleSetOf(repo, extras?.ruleSets);
-    const unread = [...unreadOf(tooLarge, rules), ...unreadOf([...unworked, ...(extras?.unparsed ?? [])], rules, 'parse_failed')];
+    const unread = [...unreadOf(repo, tooLarge, rules), ...unreadOf(repo, [...unworked, ...(extras?.unparsed ?? [])], rules, 'parse_failed')];
     if (changes.length === 0 && (agent?.also ?? []).length === 0) return { breaks: [], advice: [], unchecked: unread, checked: [] };
     const engines = enginesOf(profile);
     const input = { lane, enforcing: !profile.advising_only, changes, platform: PROJECT_PLATFORM, engines, rules, today: todayBy(clock), ...(agent === undefined ? {} : { agent }) };
@@ -710,8 +714,8 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const { changes, tooLarge, unworked, also } = await changesOf(repo, event);
     const guarded = protectedFindings([...changes, ...also], placesOf(landsOn(repo.worktree), options.ruleSets?.sharedDir));
     const found = guarded.findings.map(told).map((broken) => ({ ...broken, moment: 'before' as const }));
-    const code = changes.filter((change) => change.after !== null && isCodeFile(change.path)).map((change) => change.path);
-    const unchecked = unreadOf([...code, ...tooLarge, ...unworked], await ruleSetOf(repo), 'sdk_facts_missing');
+    const code = changes.filter((change) => change.after !== null && [change.path, change.reaches].some((name) => name !== undefined && isCodeFile(name)));
+    const unchecked = unreadOf(repo, [...code.map((change) => change.path), ...tooLarge, ...unworked], await ruleSetOf(repo), 'sdk_facts_missing');
     return {
       breaks: profile.advising_only ? [] : found,
       advice: profile.advising_only ? found : [],

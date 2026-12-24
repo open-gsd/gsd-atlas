@@ -722,6 +722,14 @@ test('ask how names what the hook enforces, the exceptions that matter and what 
     [['repo/frobnicate', 'src/server', '2099-01-01']],
   );
 
+  // A link below the exception's folder that lands elsewhere is not in it, as for the judgement.
+  fs.mkdirSync(path.join(made.root, 'src', 'server'), { recursive: true });
+  made.write('src/out.ts', '// x\n');
+  fs.symlinkSync('../out.ts', path.join(made.root, 'src', 'server', 'out.ts'));
+  const listed = async (file: string): Promise<number> => (await about({ symbols: ['widgets.frobnicate'], paths: [file] })).data.exceptions?.length ?? 0;
+  assert.equal(await listed('src/server/a.ts'), 1);
+  assert.equal(await listed('src/server/out.ts'), 0);
+
   const protectedFile = await about({ paths: ['okf/atlas/rules/logger.md'] });
   assert.deepEqual(protectedFile.ids, ['atlas/protected-files']);
 });

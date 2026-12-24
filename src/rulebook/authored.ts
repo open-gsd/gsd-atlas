@@ -3,10 +3,11 @@
  * banned import, a banned symbol or a required linter rule; this decides the first two. A rule blocks only when a person's
  * approval of it stands and it names the approved way. Its words come from its own file. Nothing here reads or writes.
  */
+import { isAbsolute } from 'node:path';
 import { approvalOf } from './bundle/concepts.ts';
 import type { RuleConcept } from './bundle/concepts.ts';
 import type { Fact } from './families/index.ts';
-import type { Finding } from './judge.ts';
+import type { FileChange, Finding } from './judge.ts';
 import { LINTABLE_FILE } from './linter/protocol.ts';
 import type { ApiUse, UseForm } from './uses/analyse.ts';
 import { foldKey, moduleOfKey, plainKey } from './uses/key.ts';
@@ -36,6 +37,9 @@ export interface AuthoredDecision {
 
 export const shownId = ({ scope, id }: { readonly scope: 'repository' | 'shared'; readonly id: string }): string =>
   `${scope === 'shared' ? 'shared' : 'repo'}/${id}`;
+
+/** Where a change lands, when that is another name inside the worktree. One outside is the absolute path. */
+export const landed = ({ reaches }: FileChange): string | undefined => (reaches === undefined || isAbsolute(reaches) ? undefined : reaches);
 
 /** `text` as one word of a shell command. */
 const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;

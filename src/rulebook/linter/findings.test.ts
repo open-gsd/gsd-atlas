@@ -197,6 +197,17 @@ test('a file named in folders is sent to the linter', async () => {
   assert.deepEqual(asked.flatMap((each) => each.files.map((file) => file.path)), ['src/legacy.ts']);
 });
 
+test('a file is sent to the linter by where it lands, and a finding names it as the change did', async () => {
+  const rules = setOf(rule('web', 'no-eval', { folders: ['src/web'] }));
+  for (const named of ['src/other/x.ts', 'notes']) {
+    const asked: LintRequest[] = [];
+    const change: FileChange = { ...held('// x\n', ONE, named), reaches: 'src/web/x.ts' };
+    const result = await judged(rules, [change], { lint: linter(asked) });
+    assert.deepEqual(placed(result.breaks), [`${named} repo/web eslint:no-eval`]);
+    assert.deepEqual(asked.flatMap((each) => each.files.map((file) => file.path)), ['src/web/x.ts', 'src/web/x.ts']);
+  }
+});
+
 test('in the fast lane each rule that applies is full_lane_only', async () => {
   const rules = setOf(NO_EVAL, rule('web', 'no-var', { folders: ['src/web'] }));
   const asked: LintRequest[] = [];
