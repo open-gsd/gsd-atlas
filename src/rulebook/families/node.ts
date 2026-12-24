@@ -38,12 +38,24 @@ const reachedReady = ({ reached, needed, ready }: FactsPort): boolean => {
   return lines.length > 0 && lines.every((line) => ready.includes(line));
 };
 
+/** The nearest member that holds the member of `key` and that the facts know, or null. */
+function knownAbove(key: string, facts: FactsPort): ApiFacts | null {
+  const hash = key.indexOf('#');
+  for (let at = key.lastIndexOf('.'); hash !== -1 && at > hash; at = key.lastIndexOf('.', at - 1)) {
+    const api = facts.api(key.slice(0, at));
+    if (api !== null) return api;
+  }
+  return null;
+}
+
 /**
  * Whether no document of the range's own lines describes the member of `key` while its module is experimental there, so
- * that the module's level is the member's. With a line of the range missing, that line might describe it.
+ * that the module's level is the member's. With a line of the range missing, that line might describe it. A name that the
+ * facts do not know at all (`api` is null) is described by none, unless they know what holds it, whose answer is its own.
  */
-function experimentalByModule(key: string, api: ApiFacts, facts: FactsPort): boolean {
-  if (api.undescribed !== true || !reachedReady(facts)) return false;
+function experimentalByModule(key: string, api: ApiFacts | null, facts: FactsPort): boolean {
+  const said = api ?? knownAbove(key, facts);
+  if ((said !== null && said.undescribed !== true) || !reachedReady(facts)) return false;
   const module = moduleOf(key);
   const holder = module === key ? null : facts.api(module);
   return holder !== null && levelOf(holder) === EXPERIMENTAL;
@@ -237,16 +249,19 @@ function experimentalOf(found: Found['found'], used: string, api: ApiFacts, fact
  * The finding on the module of a member, for its module's level. Where availability finds something for the member and
  * the approved way loads the module, following the way would be refused for that level, so it is told at once, whether or
  * not the member has a level of its own, and it is advice where the other finding is. Where availability finds nothing, a
- * member that no line of the range describes has its module's level, which no guard excuses.
+ * member that no line of the range describes has its module's level, which no guard excuses, and so does a name that the
+ * facts do not know at all.
  */
 function onModule(use: ApiUse, facts: FactsPort, context: Context): Found | 'pass' {
   const module = moduleOf(use.key);
   // A module that is used itself, and a global, have no level but their own.
   const loaded = module === use.key ? null : facts.api(module);
   const api = facts.api(use.key);
-  if (loaded === null || api === null || levelOf(loaded) !== EXPERIMENTAL) return 'pass';
+  if (loaded === null || levelOf(loaded) !== EXPERIMENTAL) return 'pass';
+  // The making of an instance of a name that no fact knows stands beside the use of the name, which is judged.
+  if (api === null && use.form === 'construct') return 'pass';
   const missing = availability.unchecked(facts, context) === null ? availability.decide(use, facts, context) : 'pass';
-  if (missing === 'pass') return experimentalByModule(use.key, api, facts) ? experimentalOf('break', module, loaded, facts, context) : 'pass';
+  if (api === null || missing === 'pass') return experimentalByModule(use.key, api, facts) ? experimentalOf('break', module, loaded, facts, context) : 'pass';
   return wayElsewhere(api, facts, context) === null ? experimentalOf(missing.found, module, loaded, facts, context) : 'pass';
 }
 

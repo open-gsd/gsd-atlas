@@ -422,6 +422,90 @@ test("a member that no line of the range describes is told with its module's lev
   assert.deepEqual([excused.breaks, excused.advice, excused.allowed.length], [[], [], 1]);
 });
 
+test('a name that the facts do not know has the level of its experimental module', async () => {
+  const gears = api({ stability: '1', version: '24.50.0' });
+  const apis = {
+    'node:gears': gears,
+    'node:gears#fresh': api({ stability: null, stability_from: null, undescribed: true }),
+    'node:gears#bright': api(),
+    'node:gears#dim': api({ stability: null, stability_from: null }),
+    'node:widgets': api(),
+    'node:process': api({ stability: null, stability_from: null }),
+  };
+  const found = async (code: string) => {
+    const { breaks, advice } = await judged(apis, [added(`${code}\n`)]);
+    return [...breaks, ...advice].map(({ rule, key, uses, approved_way, facts }) => ({ rule: rule.id, key, uses, approved_way, facts }));
+  };
+  const module = `experimental-api node:gears ${ANY_WAY}`;
+
+  // It is answered as a member of the module that the facts know: the same finding, the same count, the same way.
+  for (const code of [
+    "import { NAME } from 'node:gears';",
+    "import { NAME } from 'node:gears';\nNAME();",
+    "import { NAME } from 'node:gears';\nnew NAME();",
+    "import { NAME } from 'node:gears';\nNAME.from([]);",
+    "export { NAME } from 'node:gears';",
+    "const { NAME } = require('node:gears');\nNAME();",
+    "const { NAME } = await import('node:gears');\nNAME();",
+    "require('node:gears').NAME();",
+    "require('node:gears').NAME.deep.er();",
+    "new (require('node:gears').NAME)();",
+    "const gears = require('node:gears');\nif (gears.NAME) gears.NAME();",
+    "const gears = require('node:gears');\nif (typeof gears.NAME === 'function') gears.NAME();",
+    "const gears = require('node:gears');\nif ('NAME' in gears) gears.NAME();",
+    "const gears = require('node:gears');\ngears.NAME?.();",
+    "try { require('node:gears').NAME(); } catch {}",
+    "import semver from 'semver';\nif (semver.gte(process.versions.node, '24.0.0')) require('node:gears').NAME();",
+  ]) {
+    const known = await found(code.replaceAll('NAME', 'fresh'));
+    assert.deepEqual(await found(code.replaceAll('NAME', 'nope')), known, code);
+    assert.deepEqual(known.map(({ rule, key }) => `${rule} ${key}`), ['atlas/experimental-api node:gears'], code);
+  }
+  assert.deepEqual((await found("require('node:gears').nope();")).map(({ uses }) => uses), [1]);
+  const { breaks } = await judged(apis, [added("require('node:gears').nope();\n")]);
+  assert.deepEqual(breaks[0]?.facts.map((fact) => fact.statement), ['node:gears has stability 1 (experimental) in Node 24.50.0.']);
+
+  // A member with a level of its own, or whose level is not read, keeps it, and so does what is below it.
+  for (const code of [
+    "require('node:gears').bright();",
+    "require('node:gears').bright.deeper();",
+    "new (require('node:gears').bright)();",
+    "require('node:gears').dim.deeper();",
+    // Neither a stable module, one without a level, nor one that no fact knows gives a name anything.
+    "require('node:widgets').nope();",
+    "require('node:process').nope();",
+    "require('node:unheard').nope();",
+    'process.nope();',
+  ]) {
+    assert.deepEqual(await told(apis, `${code}\n`), NOTHING, code);
+  }
+  const { 'node:gears': _unknown, ...unnamed } = apis;
+  assert.deepEqual(await told(unnamed, "require('node:gears').nope();\n"), NOTHING);
+  assert.deepEqual(await told(apis, `${LOADS}FrobSignal.nope();\n`, { facts: factsOf(apis, { globals: ['FrobSignal'] }) }), NOTHING);
+  // A type loads nothing.
+  for (const code of ["import type { nope } from 'node:gears';", "import { type nope } from 'node:gears';\nlet n: nope;"]) {
+    assert.deepEqual(await told(apis, `${code}\n`), NOTHING, code);
+  }
+  // Without a range, or without a line of it, nothing says that the module's level is the name's.
+  assert.deepEqual(await told(apis, "require('node:gears').nope();\n", { engines: null, facts: factsOf(apis, { needed: [] }) }), NOTHING);
+  assert.deepEqual(await told(apis, "require('node:gears').nope();\n", { facts: factsOf(apis, { ready: [22, 23] }) }), NOTHING);
+
+  // An installed mark says what it said, and the module's level stands beside it. Below a member with a level of its own
+  // the mark is alone.
+  const marking = (marked: string): Asked => ({
+    facts: { ...factsOf(apis), types: { sdks: ['typescript:0.0.0'], deprecated: (key) => (key === marked ? api({ stability: '0' }) : null) } },
+  });
+  const mark = (key: string): string => `deprecated-api ${key} ${WORDING.notMarked}`;
+  assert.deepEqual(await told(apis, "require('node:gears').nope();\n", marking('node:gears#nope')), {
+    breaks: [module],
+    advice: [mark('node:gears#nope')],
+  });
+  assert.deepEqual(await told(apis, "require('node:gears').bright.old();\n", marking('node:gears#bright.old')), {
+    breaks: [],
+    advice: [mark('node:gears#bright.old')],
+  });
+});
+
 test('a deprecated API with a replacement that passes is a break', async () => {
   const note = 'Deprecated: an invented note.';
   const apis = {
