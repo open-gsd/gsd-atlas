@@ -544,7 +544,14 @@ async function diffWorld(t: TestContext, { confirm = true, files = SOURCES, host
   const userDir = path.join(dirs.path, 'user');
   const { world } = await guideWorld(t, {
     files,
-    host: { cacheRoot, userDir, roots: { repoRoot: userDir, userDir, builtinDir: BUILTIN_MODULES, npmRoots: [] }, ...host },
+    // No case here is about the time a look may take, so a busy machine does not decide one.
+    host: {
+      cacheRoot,
+      userDir,
+      roots: { repoRoot: userDir, userDir, builtinDir: BUILTIN_MODULES, npmRoots: [] },
+      diffDeadlineMs: 60_000,
+      ...host,
+    },
   });
   const root = world.repo.dir;
   const catalog = await openCatalog({ file: catalogFile(cacheRoot) });
