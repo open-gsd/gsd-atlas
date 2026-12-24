@@ -5,7 +5,19 @@
 import { isDeepStrictEqual } from 'node:util';
 import { Document, isMap, parseDocument } from 'yaml';
 
-export type ConceptError = 'no_frontmatter' | 'invalid_yaml' | 'not_a_mapping';
+export type ConceptError = 'no_frontmatter' | 'invalid_yaml' | 'not_a_mapping' | 'too_large';
+
+/**
+ * The most UTF-8 bytes of front matter that are parsed. The YAML library's time grows with the square of the number of
+ * keys: 16 KiB of short keys takes some tens of milliseconds, and ten times that would hold the event loop for seconds.
+ */
+export const FRONTMATTER_MAX_BYTES = 16_384;
+
+export interface ConceptFailure {
+  readonly error: ConceptError;
+  /** With `too_large`: the front matter, which was not parsed. */
+  readonly source?: string;
+}
 
 export interface Concept {
   readonly frontmatter: Record<string, unknown>;
@@ -19,13 +31,14 @@ const OPENING = /^﻿?---[ \t]*\r?\n/;
 const CLOSING = /^---[ \t]*(?:\r?\n|$)/m;
 const NO_ALIASES = { aliasDuplicateObjects: false } as const;
 
-export function parseConcept(text: string): Concept | { readonly error: ConceptError } {
+export function parseConcept(text: string): Concept | ConceptFailure {
   const opening = OPENING.exec(text);
   if (opening === null) return { error: 'no_frontmatter' };
   const rest = text.slice(opening[0].length);
   const closing = CLOSING.exec(rest);
   if (closing === null) return { error: 'no_frontmatter' };
   const source = rest.slice(0, closing.index);
+  if (Buffer.byteLength(source, 'utf8') > FRONTMATTER_MAX_BYTES) return { error: 'too_large', source };
   let value: unknown;
   try {
     const document = parseDocument(source);

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { APPROVAL_RULE_ID, approvalFindings } from './approvals.ts';
 import type { ApprovalChange, ApprovalFindings, ApprovalNote } from './approvals.ts';
 import { conceptHash } from './bundle/concepts.ts';
-import { renderConcept } from './okf/frontmatter.ts';
+import { FRONTMATTER_MAX_BYTES, renderConcept } from './okf/frontmatter.ts';
 import { contentHash, PROFILE_CONCEPT_PATH } from './profile/concept.ts';
 
 const T0 = '2025-12-01T00:00:00Z';
@@ -363,4 +363,13 @@ test('notes are sorted by path and kind whatever the order of the changes', asyn
     [CHECKLIST, EXCEPTION, LOWERING, RULE],
   );
   assert.deepEqual(await approvalFindings([...changes].reverse()), found);
+});
+
+test('a file whose front matter is too large to read still counts as one a person approves', async () => {
+  const large = doc({ lines: [`x-note: ${'a'.repeat(FRONTMATTER_MAX_BYTES)}`] });
+  const found = await approvalFindings([change('okf/notes.md', null, large)]);
+  assert.deepEqual(
+    found.breaks.map((each) => each.path),
+    ['okf/notes.md'],
+  );
 });

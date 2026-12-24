@@ -4,7 +4,7 @@ The format of the files that hold a repository's own rules, exceptions, lowered 
 
 ## Files and folders
 
-A rule file is a Markdown file that starts with YAML front matter between two `---` lines, followed by a Markdown body. A file is at most 262,144 bytes.
+A rule file is a Markdown file that starts with YAML front matter between two `---` lines, followed by a Markdown body. A file is at most 262,144 bytes, and the front matter between its two `---` lines at most 16,384 bytes. A file over either limit is unreadable (`too_large`). Where its front matter names a type a person approves, an agent's change of it is still refused.
 
 | Folder | `type` | Holds |
 | --- | --- | --- |
@@ -182,7 +182,7 @@ A folder of rules for several repositories is named by the person, never by a re
 | `unknown_check` | The check's `kind` is not listed |
 | `missing_field` | A required key is absent or empty |
 | `invalid_value` | A value, a key or the id is not as described here |
-| `too_large` | The file is over the size limit |
+| `too_large` | The file or its front matter is over the size limit |
 | `refused` | The file could not be opened as a plain file of the bundle |
 | `duplicate_id` | Another file of the same kind has the id |
 | `folder_missing` | The shared folder is not there |
