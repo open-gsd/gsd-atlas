@@ -52,7 +52,7 @@ Some experimental modules have members that Node calls stable, such as `AsyncLoc
 
 | Condition | Passes | Blocks as before |
 | --- | --- | --- |
-| Every place that names the module takes literal members from it, or names it in a type | `ns.Wheel`, `ns['Wheel']`, `const { Wheel } = ns` | `run(ns)`, `ns[name]`, `export { ns }`, `export default ns`, `{ ...ns }`, `const { Wheel, ...rest } = ns`, `const other = ns`, `'turn' in ns` |
+| Every place that names the module takes literal members from it, names it in a type, or asks it with `in` for a literal name | `ns.Wheel`, `ns['Wheel']`, `const { Wheel } = ns`, `'turn' in ns` | `run(ns)`, `ns[name]`, `name in ns`, `export { ns }`, `export default ns`, `export const ns = require('m')`, `module.exports = { ns }`, `{ ...ns }`, `const { Wheel, ...rest } = ns`, `const other = ns` |
 | At least one member is taken, and Node gives each the stability level 2 | `new ns.Wheel()` | A name that nothing uses, a member that is experimental or has no entry, `import 'm'`, `export * from 'm'` |
 
 A member in a type loads nothing, so it counts only where the file takes no member as a value. `atlas/api-availability` judges the import as before.
@@ -111,7 +111,7 @@ A test in the code that protects a use from a Node version without the API excus
 | A guarded region does not reach into a function declared inside it | The use in that function is advice. |
 | The code says in another way that the member may be missing: a `?.` after a member that holds it, as in `widgets.spin?.fast`, a default in a pattern, as in `const { spin = other } = widgets;`, an assignment to it, or `??=`, `\|\|=` or `&&=`. A `?.` directly after a module, `import.meta` or a global, as in `widgets?.spin`, says nothing of the member. | A finding of a missing API is advice. |
 | A test or a `try` of another form may be about the API, such as a `try` with `catch` around the use, a side of `\|\|`, or a test in a loop or a `switch` | The finding is advice. |
-| The answer is kept by assignment and not by a declaration, as in `this.has = !!widgets.spin;` | A later test of it is not read, so the use it protects is judged without a test. |
+| The answer is kept by assignment, as in `this.has = !!widgets.spin;` | A later test of it, as in `if (this.has)`, is advice. |
 
 ### Asking is no use
 
@@ -129,7 +129,7 @@ It does not excuse an experimental or deprecated API, a static `import`, a modul
 
 ### Advice instead of a finding
 
-Where a test may be about the API and Atlas does not prove that it protects the use, the finding is advice. A test is about the API when it names it, its module as a whole, a Node version, or a name declared from one of these. A use that no such test touches is a finding as before.
+Where a test may be about the API and Atlas does not prove that it protects the use, the finding is advice. A test is about the API when it names it, its module where the module stands for itself and not for a member, a Node version, or a name declared from one of these. A name that an import or a load binds to a module or a member of one says only that, whatever else its declaration holds. A version that an object or a string only holds, as in `{ ua: process.version }`, is no version test. A use that no such test touches, and that no [question that stops](#a-question-that-stops) reaches, is a finding as before.
 
 | What may protect the use | Example |
 | --- | --- |
@@ -139,10 +139,25 @@ Where a test may be about the API and Atlas does not prove that it protects the 
 | A call of a function of the file that throws or ends the program behind such a test | `check();` then `widgets.spin();` |
 | The `else` branch that leaves | `if (widgets.spin) {} else { return; }` |
 | A value of its own where the member is missing | `if (!ns.spin) ns.spin = own;` or `ns.spin ??= own;` |
-| A test that a test runner skips | `it('x', { skip: !widgets.spin }, …)`, `(widgets.spin ? it : it.skip)('x', …)`, `it.skipIf(!widgets.spin)`, `it.runIf(widgets.spin)`, `itIf(…)`, `testIf(…)`, `describeIf(…)`, or a name chosen by a conditional |
+| A test that a test runner skips | `it('x', { skip: !widgets.spin }, …)`, `(widgets.spin ? it : it.skip)('x', …)`, `it.skipIf(!widgets.spin)`, `it.runIf(widgets.spin)`, `itIf(…)`, `testIf(…)`, `describeIf(…)`, or a name chosen by a conditional, `\|\|` or `??` that is about the API, and called as a runner is, such as `maybe(…)` or `maybe.each(…)` |
 | A function declared inside or below the test, or above an early exit in its block | `if (!widgets.spin) process.exit(1);` then `function main() { widgets.spin(); }` |
 
-`console` calls, `process.stderr.write` and `process.emitWarning` end nothing. Neither does a branch that runs where something is there, as in `if (options.spin) usage();`.
+`console` calls, `process.stderr.write` and `process.emitWarning` end nothing. A function that only returns does not end what calls it. A branch that runs where something is there, as in `if (options.spin) usage();`, protects nothing after it. A comparison with a Node version counts where its branch runs on an older Node: `major < 22` does and `major >= 22` does not.
+
+### A question that stops
+
+A file may ask for a member or a global and, where it is missing, throw, call `process.exit()`, assert it, or skip the tests of a suite from a `before`, `beforeAll` or `beforeEach` hook. Then a use of that member or global is advice where the answer can reach it: after the question, or in another function or method than a question that stands in one. So it is for a check in a constructor, in a method such as `env.check()`, in a helper that is called as `const v = need();` or `ensure().then(…)`, and in a hook. Which calls run first is not followed.
+
+Some correct code is still refused:
+
+| Code | Why |
+| --- | --- |
+| A use above the question and outside every function, or above it in the same function | It runs first, where nothing has asked yet. |
+| A check in a function that nothing else in the file names, such as an exported one that only another file calls | The file never runs it. |
+| `const ok = widgets.spin \|\| (() => { throw new Error(); })(); widgets.spin();` and `switch (true) { case !widgets.spin: break; }` | Neither form is read as a question that stops. |
+| A flag that a branch sets, as in `if (!widgets.spin) { this.off = true; }`, tested elsewhere | The flag does not keep the answer. |
+| A name declared from an answer that was kept by assignment, as in `has = !!widgets.spin; const also = has;` | Only a declaration from the question itself, or from a declared name, carries it on. |
+| `new ns!.Wheel()` of a whole module in TypeScript | The non-null mark after the name is read as a place that hands the module on. |
 
 ## When a change is checked
 

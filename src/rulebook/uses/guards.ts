@@ -6,10 +6,11 @@
  * A read that only asks whether a member is there, as `!ns.spin` does, is no use of it, wherever the answer goes.
  *
  * A condition or a `try` that could be about the API, but is none of those forms, is `unread`: it is advice, because
- * Atlas cannot tell. It could be about the API when it mentions the API's name, a name bound to its module or a version
- * of the process, or a name declared from one of these. So is what such a test may protect without proof: the code after
- * a call that may end the program, a test that a test runner skips, and a function that is declared inside or below the
- * test, or above it in the block that the test leaves.
+ * Atlas cannot tell. It could be about the API when it mentions the API's name, its module where that stands for itself,
+ * or a version of the process, or a name declared from one of these. So is what such a test may protect without proof:
+ * the code after a call that may end the program, a test that a test runner skips, and a function that is declared inside
+ * or below the test, or above it in the block that the test leaves. So is a use that a question about the API can reach
+ * where the file stops on the answer, after it or in another function.
  *
  * Every construct of the file is read once, and leaves behind the parts of the file it guards. A use is then looked up in
  * them by where it stands, so deep nesting is not walked again for each use. A proven part never reaches into a function
