@@ -405,3 +405,65 @@ test('the install is told apart by the package files alone', async () => {
   assert.notEqual(typescriptInstall(project('project', { widgets: '1.3.0' })), before);
   assert.notEqual(typescriptInstall(project('project', { compiler: '6.1.0' })), before);
 });
+
+/** Put an SDK back as a build of an earlier Atlas left it: no parser version, and what that parser made of it. */
+function asAnEarlierParserLeftIt(platform: string): void {
+  for (const { parser: _, ...sdk } of catalog.sdks(platform)) catalog.replaceSdk(sdk, []);
+}
+
+test('a release that an earlier parser read is downloaded and read again', async () => {
+  await build();
+  asAnEarlierParserLeftIt('node');
+  site.requests.length = 0;
+  const report = await build();
+  assert.deepEqual(report, { built: ['node:24.1.0', 'node:25.2.0', 'node:26.0.0'], kept: [], failed: [] });
+  assert.deepEqual(site.urls, [INDEX, urlOf('24.1.0'), urlOf('25.2.0'), urlOf('26.0.0')]);
+  assert.ok(catalog.symbol('node:25.2.0', SPIN) !== undefined);
+  assert.deepEqual((await build()).built, []);
+});
+
+test('offline, what an earlier parser read stays until a download succeeds', async () => {
+  await build(25, 25);
+  const [sdk] = catalog.sdks('node');
+  assert.ok(sdk !== undefined);
+  const { parser: _, ...earlier } = sdk;
+  const rows = [catalog.symbol(sdk.id, SPIN)!];
+  catalog.replaceSdk(earlier, rows);
+  site.answers.set(urlOf('25.2.0'), () => Promise.reject(new TypeError('fetch failed')));
+  assert.deepEqual(await build(25, 25), { built: [], kept: [], failed: [{ source: urlOf('25.2.0'), reason: 'offline' }] });
+  assert.deepEqual(catalog.sdks('node'), [earlier]);
+  assert.ok(catalog.symbol(sdk.id, SPIN) !== undefined);
+  site.answers.clear();
+  assert.deepEqual((await build(25, 25)).built, ['node:25.2.0']);
+});
+
+test('a release list that an earlier parser read is asked for again without its validator', async () => {
+  await build(24, 24);
+  asAnEarlierParserLeftIt('node-releases');
+  site.requests.length = 0;
+  await build(24, 24);
+  assert.deepEqual(site.requests, [[INDEX, undefined]]);
+});
+
+test('installed facts that an earlier parser read are read again', async () => {
+  const root = project();
+  const first = await typed(root);
+  asAnEarlierParserLeftIt('typescript');
+  asAnEarlierParserLeftIt('types/widgets');
+  const again = await typed(root);
+  assert.deepEqual([again.built, again.kept], [first.sdks, []]);
+  assert.equal(catalog.symbol(first.sdks[1] ?? '', 'widgets#spin')?.stability, '0');
+});
+
+test('a line with far fewer rows of a kind than the line before it is reported, and keeps what was read', async () => {
+  const many = (count: number): string =>
+    JSON.stringify(nodeDocument({ modules: [page('widgets', { methods: Array.from({ length: count }, (_, at) => method(`\`widgets.spin${String(at)}()\``)) })], globals: [], methods: [] }));
+  site.answers.set(urlOf('24.1.0'), () => new Response(many(40)));
+  site.answers.set(urlOf('25.2.0'), () => new Response(many(30)));
+  assert.deepEqual((await build(24, 25)).failed, []);
+  site.releases = ['24.1.0', '25.2.0', '26.0.0'];
+  site.answers.set(urlOf('26.0.0'), () => new Response(many(10)));
+  const report = await build();
+  assert.deepEqual(report.failed, [{ source: urlOf('26.0.0'), reason: 'fewer_rows_than_line_before' }]);
+  assert.deepEqual(ids(), ['node:24.1.0', 'node:25.2.0', 'node:26.0.0']);
+});

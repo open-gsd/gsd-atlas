@@ -39,7 +39,7 @@ const TABLES = ['sdks', 'sdk_symbols', 'sdk_availability', 'rule_families', 'rul
 /** Every statement creates only what is missing, so a file of an earlier build gains the tables it does not have. */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sdks (id TEXT PRIMARY KEY, platform TEXT NOT NULL, version TEXT NOT NULL, build TEXT, variant TEXT,
-  source_url TEXT NOT NULL, read_at TEXT NOT NULL, etag TEXT, content_sha256 TEXT NOT NULL);
+  source_url TEXT NOT NULL, read_at TEXT NOT NULL, etag TEXT, content_sha256 TEXT NOT NULL, parser INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sdk_symbols (sdk TEXT NOT NULL, key TEXT NOT NULL, kind TEXT NOT NULL, declaration TEXT, stability TEXT,
   stability_from TEXT, note TEXT, replacement TEXT, source_url TEXT NOT NULL, privacy_reason TEXT,
   PRIMARY KEY (sdk, key)) WITHOUT ROWID;
@@ -58,6 +58,12 @@ CREATE TABLE IF NOT EXISTS sources (url TEXT PRIMARY KEY, etag TEXT, read_at TEX
 
 export const catalogFile = (cacheRoot: string): string => path.join(cacheRoot, 'catalog', 'catalog.db');
 
+/**
+ * A column that a file of an earlier build lacks. It has a default, so that such a build can go on writing the file, and
+ * what it writes says that no parser version was recorded.
+ */
+const hasParser = (db: Db): boolean => db.prepare("SELECT 1 FROM pragma_table_info('sdks') WHERE name = 'parser'").get() !== undefined;
+
 function createSchema(db: Db): void {
   const version = (): number => Number(db.pragma('user_version') ?? 0);
   const refuseNewer = (): void => {
@@ -68,11 +74,13 @@ function createSchema(db: Db): void {
   const present = db
     .prepare(`SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN (${TABLES.map(() => '?').join(', ')})`)
     .get(...TABLES);
-  if (version() === SCHEMA_VERSION && Number(present?.n) === TABLES.length) return;
+  if (version() === SCHEMA_VERSION && Number(present?.n) === TABLES.length && hasParser(db)) return;
   db.transaction(() => {
     // A newer build may have written the file while this one waited for the write lock.
     refuseNewer();
     db.exec(SCHEMA);
+    // Looked at inside the transaction: another process may have added it while this one waited.
+    if (!hasParser(db)) db.exec('ALTER TABLE sdks ADD COLUMN parser INTEGER NOT NULL DEFAULT 0');
     db.pragma('user_version', SCHEMA_VERSION);
   });
 }
@@ -107,6 +115,7 @@ const sdkOf = (row: Row): SdkRecord => ({
   readAt: String(row.read_at),
   etag: optional(row.etag),
   contentSha256: String(row.content_sha256),
+  ...(Number(row.parser) > 0 ? { parser: Number(row.parser) } : {}),
 });
 
 /** The rule of a row, or undefined when the row does not have the shape of one. */
@@ -173,12 +182,13 @@ function sdkTables(db: Db) {
       WHERE d.platform = ? AND s.kind = 'module' ORDER BY s.key`,
   );
   const countSymbols = db.prepare('SELECT count(*) AS n FROM sdk_symbols WHERE sdk = ?');
+  const countKind = db.prepare('SELECT count(*) AS n FROM sdk_symbols WHERE sdk = ? AND kind = ?');
   const removeRecord = db.prepare('DELETE FROM sdks WHERE id = ?');
   const removeSymbols = db.prepare('DELETE FROM sdk_symbols WHERE sdk = ?');
   const removeAvailability = db.prepare('DELETE FROM sdk_availability WHERE sdk = ?');
   const putSdk = db.prepare(
-    `INSERT INTO sdks (id, platform, version, build, variant, source_url, read_at, etag, content_sha256)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sdks (id, platform, version, build, variant, source_url, read_at, etag, content_sha256, parser)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const putSymbol = db.prepare(
     `INSERT INTO sdk_symbols (sdk, key, kind, declaration, stability, stability_from, note, replacement, source_url, privacy_reason)
@@ -219,7 +229,7 @@ function sdkTables(db: Db) {
     replaceSdk(sdk, rows) {
       db.transaction(() => {
         drop(sdk.id);
-        putSdk.run(sdk.id, sdk.platform, sdk.version, sdk.build, sdk.variant, sdk.sourceUrl, sdk.readAt, sdk.etag, sdk.contentSha256);
+        putSdk.run(sdk.id, sdk.platform, sdk.version, sdk.build, sdk.variant, sdk.sourceUrl, sdk.readAt, sdk.etag, sdk.contentSha256, sdk.parser ?? 0);
         const written = new Set<string>();
         for (const row of rows) {
           if (written.has(row.key)) continue;
@@ -243,7 +253,7 @@ function sdkTables(db: Db) {
     removeSdk: (sdkId) => db.transaction(() => drop(sdkId)),
     sdks,
     symbol: (sdkId, key) => atOneMoment(db, () => readSymbol(sdkId, key)),
-    symbolCount: (sdkId) => Number(countSymbols.get(sdkId)?.n ?? 0),
+    symbolCount: (sdkId, kind) => Number((kind === undefined ? countSymbols.get(sdkId) : countKind.get(sdkId, kind))?.n ?? 0),
     symbolAcross: (platform, key) => atOneMoment(db, () => sdks(platform).map((sdk) => ({ sdk, symbol: readSymbol(sdk.id, key) }))),
     modules: (platform) => moduleKeys.all(platform).map((row) => String(row.key).replace(/^node:/, '')),
   } satisfies Partial<Catalog>;
