@@ -250,3 +250,14 @@ Four readings on 2026-12-24 by reviewers who did not build the change: 05-62, it
 | Numbers that are no version, and forms of semver, of `process.versions` and of lists of names (05-65) | The first hid breaks, the others were refused | fixed | cc46e099, 38c307fe, 14b44b95 |
 | A later line that got an API later | `major >= 22` does not cover an API that Node 23 got only after 23.0 | left: 23.0 lacks it, and the page says so | none |
 | Several targets in one project | The facts and the target hold one version each, so availability for several deployment targets needs a wider seam | left for the phase that adds such an SDK | none |
+
+# Gap closure 05-66, reading of the change
+
+Read on 2026-12-25 by the orchestrator, by its summary and the code that it replaced. No separate reviewer ran; the ninth verification looks at it.
+
+| Finding | What happened | Disposition | Commit |
+|---|---|---|---|
+| `fs.constants` on Node 18 | It had the date of `fsPromises.constants`, which stands on the same page | fixed, and the other pages were compared | 819bf4bd |
+| Ways a version travels | A shorthand property, a destructured object, a parameter and an assignment to a list lost the version | fixed: the value is no longer followed | 40ab3d6e |
+| Decisions beside the policy | The Guide worked out availability, and the marks worked out what may be named | fixed | ce2fc054 |
+| A version from another file | `import { major } from './env.js'` and an imported `isSupported(process.versions.node)` say no version of Node in the file | left: a name such as `nodeMajor`, or a number in the file, is enough | none |

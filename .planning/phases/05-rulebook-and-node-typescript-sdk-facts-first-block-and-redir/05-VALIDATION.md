@@ -127,3 +127,7 @@ Its requirements are RULE-01 and SDK-01, which the map above lists. Both tasks h
 ### Gap plans 05-62 to 05-65
 
 Their requirements are PROF-06, RULE-01 and RULE-05, which the map above lists. Each of their tasks has an automated command, and each was run. New cases stand in `src/rulebook/judge.test.ts`, `src/rulebook/uses/*.test.ts`, `src/rulebook/families/policy.test.ts`, `src/host/guide.test.ts` and `src/host/rules.test.ts`. `policy.test.ts` runs one table over Node and an invented SDK. The comparison with Node's real documents is run by hand.
+
+### Gap plan 05-66
+
+Its requirements are SDK-01, PROF-06, RULE-01 and RULE-05, which the map above lists. Its three tasks have an automated command, and each was run. New cases stand in `src/sdk/node/parse.test.ts`, `src/rulebook/judge.test.ts`, `src/rulebook/uses/guards.test.ts` and `src/rulebook/families/policy.test.ts`. The comparison of all rows and verdicts before and after is run by hand.
