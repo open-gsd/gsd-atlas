@@ -197,6 +197,7 @@ Recent decisions affecting current work:
 | 261223-j7k | Count a reply as delivered only when it was | 2026-12-23 | 22e5bda | [261223-j7k-count-a-reply-as-delivered-only-when-it-was](./quick/261223-j7k-count-a-reply-as-delivered-only-when-it-was/) |
 | 261225-096 | Record a hook call whose caller had gone when a stopped or blocked host answers it | 2026-12-25 | bab7f772 | [261225-096-record-every-hook-call-whose-caller-went](./quick/261225-096-record-every-hook-call-whose-caller-went/) |
 | 261225-ggd | Notice a branch switch whose event the file watcher lost | 2026-12-25 | 7df58d00 | [261225-ggd-notice-a-branch-switch-whose-event-was-lost](./quick/261225-ggd-notice-a-branch-switch-whose-event-was-lost/) |
+| 261225-et7 | A branch switch is cheap for the code map, and a stop ends a sync | 2026-12-25 | 3da4b9cc | [261225-et7-make-a-branch-switch-cheap-for-the-code-map](./quick/261225-et7-make-a-branch-switch-cheap-for-the-code-map/) |
 
 ## Deferred Items
 

@@ -42,6 +42,10 @@ const integerAtLeast0 = (value: number): boolean => Number.isInteger(value) && v
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const keyOf = (worktree: string, rel: string): string => `${worktree}\0${rel}`;
 const ignore = (): void => {};
+/** For a caller whose work a stop may end early: the stop is not its failure. */
+const unlessStopped = (error: unknown): void => {
+  if (!(error instanceof IndexerError && error.code === 'stopped')) throw error;
+};
 
 function resolveConfig(partial: Partial<IndexerConfig> | undefined): IndexerConfig {
   const config: IndexerConfig = { ...DEFAULT_INDEXER_CONFIG, ...partial };
@@ -313,7 +317,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           },
         }).then((results) => {
           account(worktree, results, taken, startedAt);
-        }),
+        }, unlessStopped),
       );
       // After a timeout the work carries on in the background; its failure must not become an unhandled rejection.
       work.catch(() => {});
@@ -617,7 +621,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       // Every subscription first, so an edit made while the first Reconcile runs is not missed.
       await watchGitDir(await commonDirOf());
       for (const [root, name] of targets) await cover(root, name);
-      for (const [root] of targets) await requestReconcile(root, 'indexing', false);
+      for (const [root] of targets) await requestReconcile(root, 'indexing', false).catch(unlessStopped);
     },
 
     async reconcile(worktree?: string): Promise<ReconcileOutcome> {
@@ -638,7 +642,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         armIdle();
         await watchGitDir(commonDir);
         await cover(first, name);
-        await requestReconcile(first, 'indexing', false);
+        await requestReconcile(first, 'indexing', false).catch(unlessStopped);
         return;
       }
       activeSource ??= first;

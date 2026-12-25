@@ -93,6 +93,7 @@ export function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
     },
     listDirectory: (worktree, dir, options) => tree.listDirectory(worktree, dir, options),
     hasObject: (hash) => tree.hasObject(hash),
+    hasObjects: (hashes) => tree.hasObjects(hashes),
     read: (commit, relPath) => tree.read(commit, relPath),
     identity: () => tree.identity(),
     resolveCommit: (rev) => tree.resolveCommit(rev),

@@ -540,6 +540,13 @@ export interface FactStore {
   /** A reader for one worktree overlay. Throws `UnknownWorktree` and `StoreClosed` only, at call time. */
   at(worktree: WorktreeId): Reader;
 
+  /**
+   * The content hash of the facts the overlay serves for each of `paths`, from one query whose cost follows the
+   * number of paths. A path the overlay does not hold, or holds without facts yet, is left out. It answers what
+   * `at(worktree).fileFacts(path)` would, without building a fact. Throws `UnknownWorktree` and `StoreClosed`.
+   */
+  hashesAt(worktree: WorktreeId, paths: readonly string[]): Promise<ReadonlyMap<string, string>>;
+
   /** Take the single writer lease. Throws `WriterBusy` when it is held and `StoreClosed` after `close()`. */
   writer(): Writer;
 
@@ -594,6 +601,11 @@ export interface StoreDeps {
   readonly clock: Clock;
   /** Whether git still has this blob; the collection rule of A20. */
   readonly gitHas: (hash: string) => Promise<boolean>;
+  /**
+   * {@link StoreDeps.gitHas} for many blobs in one question: the ones of `hashes` git still has. A hash it does not
+   * answer for is not held. When given, `collect` asks it in place of `gitHas`.
+   */
+  readonly gitHasAll?: (hashes: readonly string[]) => Promise<ReadonlySet<string>>;
 }
 
 /**

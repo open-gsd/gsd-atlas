@@ -72,6 +72,24 @@ describe('Source Tree tracer: one batched hash-object over a whole snapshot', ()
   });
 });
 
+describe('Source Tree: one question for many object ids', () => {
+  it('asks git once however many ids there are, and not at all without a well-formed one', async (t) => {
+    const repo = await createTempGitRepo({ runner: setupRunner, files: { 'a.txt': 'alpha\n' } });
+    t.after(() => repo.cleanup());
+    const recording = createRecordingRunner({ delegate: createRealRunner() });
+    const tree = createSourceTree({ runner: recording, repoDir: repo.dir, envOverlay: repo.envOverlay });
+
+    assert.deepEqual([...(await tree.hasObjects(['HEAD', '']))], []);
+    assert.equal(recording.starts.length, 0);
+
+    const absent = Array.from({ length: 49 }, (_, n) => (n + 1).toString(16).padStart(40, '0'));
+    assert.deepEqual([...(await tree.hasObjects([...absent, blobId('alpha\n')]))], [blobId('alpha\n')]);
+    assert.equal(recording.starts.length, 1);
+    assert.equal(recording.denials.length, 0);
+    assert.equal(subcommand(recording.starts[0] as RecordedSpec), 'cat-file');
+  });
+});
+
 defineSourceTreeContract('fake', (world) =>
   Promise.resolve({ tree: createFakeSourceTree(world), worktree: '/fake', cleanup: () => {} }),
 );

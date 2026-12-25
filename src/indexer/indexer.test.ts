@@ -82,6 +82,7 @@ function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
     },
     listDirectory: (worktree, dir, options) => tree.listDirectory(worktree, dir, options),
     hasObject: (hash) => tree.hasObject(hash),
+    hasObjects: (hashes) => tree.hasObjects(hashes),
     read: (commit, path) => tree.read(commit, path),
     identity: () => tree.identity(),
     resolveCommit: (rev) => tree.resolveCommit(rev),

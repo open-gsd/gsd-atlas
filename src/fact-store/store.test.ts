@@ -453,5 +453,24 @@ for (const driver of ['node:sqlite', 'better-sqlite3'] as const satisfies readon
         again.release();
       });
     });
+
+    it('hashesAt gives what fileFacts would for each path of one worktree, and leaves out what has no facts', async () => {
+      await withRig(driver, async (rig) => {
+        const store = await rig.open();
+        const writer = store.writer();
+        const odd = 'src/a "b" \\ c é.ts';
+        for (const [path, hash] of [['src/a.ts', H(1)], [odd, H(2)]] as const) {
+          await writer.commitFile({ worktree: 'main', path, hash, facts: citedFacts(path, hash) });
+        }
+        await writer.commitFile({ worktree: 'other', path: 'src/o.ts', hash: H(3), facts: citedFacts('src/o.ts', H(3)) });
+        await writer.setOverlay('main', 'main', new Map([['src/a.ts', H(1)], [odd, H(2)], ['src/pending.ts', H(4)]]));
+
+        const held = await store.hashesAt('main', ['src/pending.ts', odd, 'src/o.ts', 'src/a.ts', 'src/none.ts']);
+        assert.deepStrictEqual([...held].sort(), [[odd, H(2)], ['src/a.ts', H(1)]].sort());
+        assert.equal((await store.hashesAt('main', [])).size, 0);
+        await assert.rejects(store.hashesAt('nobody', ['src/a.ts']), UnknownWorktree);
+        writer.release();
+      });
+    });
   });
 }

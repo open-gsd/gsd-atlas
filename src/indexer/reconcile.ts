@@ -25,6 +25,7 @@ import { SOURCE_TREE_CODES } from '../source-tree/index.ts';
 import type { ExclusionCounts } from '../source-tree/index.ts';
 import { compareCodeUnits, emitOutputsAmong, processBatch, runJob } from './process.ts';
 import type { PathResult, ProcessContext } from './process.ts';
+import { IndexerError } from './types.ts';
 import type { FailedPath, ReconcileOutcome } from './types.ts';
 
 /** The aggregated note a run leaves when it kept emit outputs out of the overlay; counts only, never a path. */
@@ -83,7 +84,7 @@ export interface ReconcileReport extends ReconcileOutcome {
 async function overlayHash(ctx: ProcessContext, worktree: string, result: PathResult, onDisk: string): Promise<string> {
   if (result.outcome !== 'failed') return result.hash ?? onDisk;
   try {
-    return (await ctx.store.at(worktree).fileFacts(result.path)).data?.contentHash ?? onDisk;
+    return (await ctx.store.hashesAt(worktree, [result.path])).get(result.path) ?? onDisk;
   } catch (error) {
     if (error instanceof UnknownWorktree) return onDisk;
     throw error;
@@ -92,16 +93,24 @@ async function overlayHash(ctx: ProcessContext, worktree: string, result: PathRe
 
 /** Let the overlay say what the store holds now for the paths other jobs committed during the run. */
 async function applyTouched(ctx: ProcessContext, worktree: string, overlay: Map<string, string>, touched: ReadonlySet<string>): Promise<void> {
-  const reader = ctx.store.at(worktree);
-  for (const rel of [...touched].sort(compareCodeUnits)) {
-    try {
-      const facts = (await reader.fileFacts(rel)).data;
-      if (facts === null) overlay.delete(rel);
-      else overlay.set(rel, facts.contentHash);
-    } catch (error) {
-      if (!(error instanceof UnknownWorktree)) throw error;
-    }
+  const paths = [...touched];
+  let held: ReadonlyMap<string, string>;
+  try {
+    held = await ctx.store.hashesAt(worktree, paths);
+  } catch (error) {
+    if (error instanceof UnknownWorktree) return;
+    throw error;
   }
+  for (const rel of paths) {
+    const hash = held.get(rel);
+    if (hash === undefined) overlay.delete(rel);
+    else overlay.set(rel, hash);
+  }
+}
+
+/** Ends the run between two of its pieces once the Indexer is stopping. */
+function stopIfAsked(ctx: ProcessContext): void {
+  if (ctx.isStopped()) throw new IndexerError('stopped', 'the indexer was stopped');
 }
 
 /** How many files of the worktree's overlay hold a citation gap, from the store. A worktree the store does not know has none. */
@@ -131,6 +140,7 @@ export async function reconcileWorktree(
   const extensions = ctx.host.extensions();
 
   const snapshot = await runJob(ctx, job, () => ctx.tree.snapshot(worktree));
+  stopIfAsked(ctx);
   // A snapshot lists only files git does not ignore, so these paths need no ignore verdict later.
   ctx.filter.learn(worktree, snapshot.files.keys());
   const source = await runJob(ctx, job, () =>
@@ -148,14 +158,18 @@ export async function reconcileWorktree(
     .map((d) => d.subject as string);
   const isOversize = new Set(oversize);
 
+  stopIfAsked(ctx);
   const { reindex } = await ctx.store.reconcile({ worktree, pathToHash: truth });
   const toIndex = reindex.filter((path) => truth.has(path)).sort(compareCodeUnits);
   const departed = reindex.filter((path) => !truth.has(path) && !isOversize.has(path));
 
   const results: PathResult[] = [];
   for (let from = 0; from < toIndex.length; from += RECONCILE_CHUNK) {
+    stopIfAsked(ctx);
     results.push(...(await processBatch(ctx, writer, worktree, toIndex.slice(from, from + RECONCILE_CHUNK), { job })));
   }
+  // A stopped run writes no overlay: what was committed stays, and the next Reconcile compares the tree with it again.
+  stopIfAsked(ctx);
 
   const overlay = new Map(truth);
   for (const result of results) {

@@ -167,7 +167,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   try {
     store = await (deps.openStore ?? openFactStore)(
       location.dir,
-      { resolver, clock, gitHas: (hash) => tree.hasObject(hash) },
+      { resolver, clock, gitHas: (hash) => tree.hasObject(hash), gitHasAll: (hashes) => tree.hasObjects(hashes) },
       {
         lease: 'acquire',
         ...(projectContext === undefined ? {} : { projectContext }),
@@ -646,13 +646,16 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
    * running Indexer holds; then `collect` and `compact` (which need the lease, not the slot) do the same work with
    * the same policy (the full request goes with the compact step only after a collect that reported complete), and
    * `check` closes the pass. A VACUUM that has started cannot be interrupted: it is the one documented exception to
-   * the 200 ms maintenance bound (02-CONSTANTS.md).
+   * the 200 ms maintenance bound (02-CONSTANTS.md). While the start-up is pending, the slot is left alone: an Indexer
+   * that finds it taken gives up (`lease_held`) and answers then stay old.
    */
   async function maintenanceSlice(): Promise<MaintenanceResult> {
-    try {
-      return await store.maintain(tuning.maintenanceSliceMs, IDLE_MAINTENANCE);
-    } catch (error) {
-      if (!(error instanceof WriterBusy)) throw error;
+    if (starting === undefined) {
+      try {
+        return await store.maintain(tuning.maintenanceSliceMs, IDLE_MAINTENANCE);
+      } catch (error) {
+        if (!(error instanceof WriterBusy)) throw error;
+      }
     }
     const collected = await store.collect({ budgetMs: tuning.maintenanceSliceMs });
     const compacted = await store.compact({ budgetMs: tuning.maintenanceSliceMs, ...(collected.complete ? IDLE_MAINTENANCE : {}) });
@@ -722,6 +725,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   if (opening.writerLeaseHeld) beginIndexing(opening.worktrees.map((entry) => entry.worktree));
 
   async function snapshot(): Promise<TenantStatus> {
+    // As in `handle`: counts read while the start-up was pending are reported as pending, though it may have settled since.
+    const startingBefore = starting !== undefined;
     const storeStatus = await store.status();
     return {
       storeId: identity.storeId,
@@ -731,7 +736,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       indexer: indexer?.status() ?? null,
       governor: governor.status(),
       metrics: metrics.status(),
-      startup: starting !== undefined ? 'pending' : startAttempted ? 'ready' : 'none',
+      startup: startingBefore || starting !== undefined ? 'pending' : startAttempted ? 'ready' : 'none',
       idle: { lastRoundAt: idleLastRoundAt, rounds: idleRounds, failedSteps: idleFailedSteps },
       ...(startError === undefined ? {} : { startError }),
     };
@@ -900,6 +905,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       const started = clock.now();
       idle.touch();
       await startupGate();
+      // Read before the query too: the start-up may settle while the query still holds what it read before that.
+      const startingBefore = starting !== undefined;
       let answered: Envelope;
       try {
         answered = await query.ask({ ...request, worktree });
@@ -919,7 +926,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       }
       // Until the start-up Reconcile settles, an answer may lag the working tree: say so (D-02).
       const lagging =
-        answered.ok && starting !== undefined && !(answered.degraded ?? []).includes('reconciling')
+        answered.ok && (startingBefore || starting !== undefined) && !(answered.degraded ?? []).includes('reconciling')
           ? { ...answered, degraded: [...(answered.degraded ?? []), 'reconciling' as const] }
           : answered;
       const envelope = explained(lagging, worktree);
@@ -1078,11 +1085,13 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       closed = true;
       closing ??= (async () => {
         cancelGate?.();
-        // No idle timer may outlive the Tenant, and a round in flight is asked to yield and awaited.
+        // The Indexer is told first: a sync then ends after the piece it is on, also one that runs beside an idle round or
+        // is a step of it. No idle timer may outlive the Tenant, and a round in flight is asked to yield and awaited.
+        const running = indexer;
+        const stopping = running?.stop().catch(ignore);
         await idle.close();
         await leaseWork.catch(ignore);
-        const running = indexer;
-        if (running !== undefined) await running.stop().catch(ignore);
+        await stopping;
         await starting?.catch(ignore);
         // The start-up may have created the Indexer after the stop above looked; it is stopped now.
         if (indexer !== undefined && indexer !== running) await indexer.stop().catch(ignore);

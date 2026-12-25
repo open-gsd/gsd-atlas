@@ -735,6 +735,19 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     return found;
   }
 
+  async function hasObjects(hashes: readonly string[]): Promise<ReadonlySet<string>> {
+    // Only full ids go in (the batch reads any object spec), and each answer is matched to its request by position.
+    const asked = [...new Set(hashes)].filter(isObjectId);
+    if (asked.length === 0) return new Set();
+    const { stdout, found } = await probe(
+      spec(['cat-file', '--batch-check'], repoDir, { stdin: `${asked.join('\n')}\n`, maxStdoutBytes: asked.length * CHECK_FOUND_LINE_BYTES, timeoutMs: GIT_TIMEOUT_MS }),
+      'cat-file --batch-check',
+    );
+    if (!found) return new Set();
+    const answers = parseBatchCheck(stdout, asked.length);
+    return new Set(asked.filter((_hash, at) => answers[at]?.kind === 'found'));
+  }
+
   async function read(commit: string, relPath: string, readOptions?: { readonly maxBytes?: number }): Promise<Uint8Array | null> {
     assertReadArguments(commit, relPath);
     const cap = readOptions?.maxBytes ?? DEFAULT_READ_TEXT_BYTES;
@@ -1024,6 +1037,7 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     readText,
     listDirectory: listConfinedDirectory,
     hasObject,
+    hasObjects,
     read,
     identity,
     resolveCommit,

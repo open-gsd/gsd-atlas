@@ -317,6 +317,12 @@ export interface SourceTree {
   /** True when the object database holds the object. False for an unknown or malformed id. */
   hasObject(hash: string): Promise<boolean>;
   /**
+   * The ids of `hashes` the object database holds, from one `git cat-file --batch-check` run; no git at all when
+   * there is no well-formed id. An unknown or malformed id is left out. A git run that cannot be started or does not
+   * finish throws `git_failed`; one that ends with an error gives an empty set, as `hasObject` says false then.
+   */
+  hasObjects(hashes: readonly string[]): Promise<ReadonlySet<string>>;
+  /**
    * The bytes of `path` at `commit`, or null when the commit has no such blob. A blob over `options.maxBytes`
    * (default 2 MiB) throws {@link SourceTreeError} with code `source_too_large`; the real tree stops git one byte
    * past the cap, so an oversize blob is never buffered whole.

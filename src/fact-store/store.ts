@@ -6,7 +6,7 @@ import { checkStore, collectRetired, compactStore } from './lifecycle.ts';
 import { maintainStore } from './maintain.ts';
 import { assertOpen, readTransaction } from './parts.ts';
 import type { StoreParts } from './parts.ts';
-import { createReader } from './reader.ts';
+import { createReader, readHashes } from './reader.ts';
 import type { DirtyGuard } from './recovery.ts';
 import { resolveAllSites } from './resolve.ts';
 import { SCHEMA_VERSION } from './schema.ts';
@@ -198,6 +198,9 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
   };
   return {
     at: (worktree) => createReader(parts, worktree),
+    async hashesAt(worktree, paths) {
+      return readHashes(parts, worktree, paths);
+    },
     writer() {
       assertOpen(parts);
       // A follower never writes: while another process holds the cross-process lease there is no writer to give.

@@ -20,6 +20,8 @@ import type { CheckResult, MaintenanceOptions, MaintenanceResult } from './types
 export const lifecycleTestHooks: {
   /** Called after `collect` chose the hashes of a chunk and before it deletes them (the revival race). */
   onSelected?: (hashes: readonly string[]) => void | Promise<void>;
+  /** Called just before `collect` searches all fact rows for names nothing uses. */
+  onNameSearch?: () => void;
   /** Called after every incremental-vacuum slice with the pages asked for and the real time it took. */
   onSlice?: (slice: { readonly pages: number; readonly ms: number }) => void;
   /** Called just before a full `VACUUM` runs. */
@@ -60,6 +62,9 @@ const cursors = new WeakMap<StoreParts, CollectCursor>();
 /** Fact tables keyed by the file they came from. */
 const FACT_TABLES = ['symbols', 'refs', 'imports', 'import_bindings', 'exports', 'citations', 'citation_gaps'] as const;
 
+/** `meta` entry: files were removed and the names they alone used are still to be looked for. */
+const NAMES_PENDING_META = 'names_pending';
+
 /**
  * Delete the fact rows and the `files` row of every picked file that is still retired and still unreferenced,
  * in one transaction, and return how many went. A file revived or mapped by an overlay since it was picked is
@@ -80,6 +85,8 @@ function deleteRetired(parts: StoreParts, picked: readonly number[]): number {
       for (const remove of factDeletes) remove.run(id);
       removed += Number(removeFile.run(id, id).changes);
     }
+    // With the delete, so that a pass that stops here, or a process that ends, leaves the search owed.
+    if (removed > 0) db.prepare("INSERT OR REPLACE INTO meta (name, value) VALUES (?, '1')").run(NAMES_PENDING_META);
     return removed;
   });
 }
@@ -96,11 +103,14 @@ const USED_NAMES = `SELECT name_id FROM symbols
 
 /**
  * Delete the interned names no fact row uses, and their trigram rows when the fuzzy index is on. One
- * transaction, so a name and its index entry go together. Returns how many names went.
+ * transaction, so a name and its index entry go together. It reads every fact row, so `collect` runs it once, at
+ * the end of a pass that removed files, and not after each piece. Returns how many names went.
  */
 function deleteUnusedNames(parts: StoreParts): number {
   const db: Db = parts.writeDb;
   return db.transaction(() => {
+    lifecycleTestHooks.onNameSearch?.();
+    db.prepare('DELETE FROM meta WHERE name = ?').run(NAMES_PENDING_META);
     const unused = db.prepare(`SELECT id, name FROM names WHERE id NOT IN (${USED_NAMES})`).all();
     if (unused.length === 0) return 0;
     if (parts.fuzzyTrigram) {
@@ -145,7 +155,7 @@ function resetLastInsertRowid(db: Db): void {
 
 /**
  * Collect retired file versions (D-16): a version goes once git holds its blob (`gitHas`) or its grace period
- * has passed, and the names no remaining fact uses go with them.
+ * has passed, and the names no remaining fact uses go when the pass reaches the end.
  *
  * Chunks of `settings.chunkSize` files in retired-at order, one transaction each. After a chunk the call stops
  * when the budget is spent, so a call always processes at least one chunk. A call that stops early remembers
@@ -153,10 +163,14 @@ function resetLastInsertRowid(db: Db): void {
  * keep the ones behind them from being reached; a call that reaches the end forgets the position and the next
  * one starts again from the front.
  *
- * `processed` counts files. The names are deleted at the end of every call that collected a file.
+ * `processed` counts files. The names are deleted by the call that completes a pass, when that pass or an earlier
+ * one, in this process or in an earlier one, removed a file and has not looked for them yet.
+ *
+ * Git is asked about all files of a chunk at once where the store has `gitHasAll`. A question that fails rejects
+ * the call, and every file it was about stays.
  */
 export async function collectRetired(parts: StoreParts, options: MaintenanceOptions): Promise<MaintenanceResult> {
-  const { clock, gitHas } = parts.deps;
+  const { clock, gitHas, gitHasAll } = parts.deps;
   const { chunkSize, graceMs } = parts.settings;
   const started = clock.now();
   let cursor: CollectCursor = cursors.get(parts) ?? { retiredAt: -1, id: 0 };
@@ -178,9 +192,11 @@ export async function collectRetired(parts: StoreParts, options: MaintenanceOpti
     const now = clock.now();
     const hashes: string[] = [];
     const ids: number[] = [];
+    const waiting = page.filter((row) => Number(row.retired_at) + graceMs > now).map((row) => String(row.hash));
+    const held = gitHasAll === undefined || waiting.length === 0 ? undefined : await gitHasAll(waiting);
     for (const row of page) {
       const hash = String(row.hash);
-      if (Number(row.retired_at) + graceMs <= now || (await gitHas(hash))) {
+      if (Number(row.retired_at) + graceMs <= now || (held === undefined ? await gitHas(hash) : held.has(hash))) {
         hashes.push(hash);
         ids.push(Number(row.id));
       }
@@ -201,7 +217,8 @@ export async function collectRetired(parts: StoreParts, options: MaintenanceOpti
 
   if (complete) cursors.delete(parts);
   else cursors.set(parts, cursor);
-  if (processed > 0 && deleteUnusedNames(parts) > 0 && parts.fuzzyTrigram) resetLastInsertRowid(parts.writeDb);
+  const owed = complete && parts.writeDb.prepare('SELECT 1 AS present FROM meta WHERE name = ?').get(NAMES_PENDING_META) !== undefined;
+  if (owed && deleteUnusedNames(parts) > 0 && parts.fuzzyTrigram) resetLastInsertRowid(parts.writeDb);
   return { complete, spentMs: clock.now() - started, processed };
 }
 

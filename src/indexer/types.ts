@@ -192,7 +192,10 @@ export interface StartOptions {
 }
 
 export interface Indexer {
-  /** Index a whole worktree and record its overlay. Throws `IndexerError` (`lease_held`, `unknown_worktree`). */
+  /**
+   * Index a whole worktree and record its overlay. Throws `IndexerError` (`lease_held`, `unknown_worktree`, `stopped`):
+   * `stopped` also when `stop()` ends the build before all of it is indexed. What was committed by then stays.
+   */
   build(worktree: string): Promise<BuildResult>;
   /** Report that `path` (repo-relative, POSIX) of `worktree` may have changed. Coalesced; never throws. */
   submit(worktree: string, path: string): void;
@@ -205,18 +208,22 @@ export interface Indexer {
   attach(source: EventSource, worktrees: readonly string[]): Promise<void>;
   /**
    * Cover one more worktree: subscribe its root (and the git directory, once), then Reconcile it. The Tenant calls
-   * this after a successful build. Throws `IndexerError` (`unknown_worktree`, `lease_held`, `stopped`).
+   * this after a successful build. Throws `IndexerError` (`unknown_worktree`, `lease_held`, `stopped`). A `stop()`
+   * during the Reconcile ends it early and the call still resolves; `stopped` is for a call made after `stop()`.
    */
   attach(worktree: string): Promise<void>;
   /**
    * Start covering the repository: subscribe the worktrees (see {@link StartOptions}) and the common git
    * directory, Reconcile each worktree at the `indexing` priority, and arm the idle timer. Resolves when the
-   * start-up Reconcile has completed. Rejects with `IndexerError` when the writer slot is held (`lease_held`).
+   * start-up Reconcile has completed, and also when `stop()` ends it early: resolving does not say the store is up to
+   * date, and the next start finishes the work. Rejects with `IndexerError` when the writer slot is held
+   * (`lease_held`), or when called after `stop()` (`stopped`).
    */
   start(options?: StartOptions): Promise<void>;
   /**
    * Compare a worktree with the store and index exactly what differs (IDX-03). Without an argument, every covered
-   * worktree. Requests for one worktree that arrive while a run is in progress share it.
+   * worktree. Requests for one worktree that arrive while a run is in progress share it. Rejects with `IndexerError`
+   * `stopped` when `stop()` ends the run early.
    */
   reconcile(worktree?: string): Promise<ReconcileOutcome>;
   /**
@@ -227,6 +234,9 @@ export interface Indexer {
    */
   refresh(worktree: string): Promise<RefreshOutcome>;
   status(): IndexerStatus;
-  /** Cancel timers, finish the work in progress, release the writer slot. Safe to call twice. */
+  /**
+   * Cancel timers, end the work in progress after the piece it is on, release the writer slot. Work not done by then
+   * is left for the next start. Safe to call twice.
+   */
   stop(): Promise<void>;
 }
