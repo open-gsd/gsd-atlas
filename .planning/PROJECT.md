@@ -45,10 +45,14 @@ When an agent asks Atlas how to do something in this environment, the answer is 
 - ✓ Grammar-tier indexer and stateless stdio MCP host with seven read-only tools — v0.1 Phase 2
 - ✓ TypeScript precise resolver and `explain` — v0.1 Phase 3
 - ✓ Resident host per user, serving MCP, the CLI and Claude Code hooks; edits go ahead and the outage is shown when Atlas is down — v0.2 Phase 4
-- ✓ Guide `ask` and `tell` with one verdict on every surface, advising only, no rules yet — v0.2 Phase 4
+- ✓ Guide `ask` and `tell` with one verdict on every surface — v0.2 Phase 4 (rules since Phase 5)
 - ✓ TypeScript environment profile, proposed from project files and confirmed by a person as an OKF concept — v0.2 Phase 4
 - ✓ `gsd-atlas init` for Claude Code, Cursor and Codex at user scope, and Claude Agent in Xcode on request — v0.2 Phase 4
 - ✓ Registered evaluation removed from CI — v0.2 Phase 4
+- ✓ Node and TypeScript SDK facts, built on the developer's machine from Node's own documents and the installed compiler; nothing of them is in the repository or the package — v0.2 Phase 5
+- ✓ Rulebook: rule families over exact facts, repository rules and a business's shared rules as OKF concepts, exceptions and lowered rules that only a person approves — v0.2 Phase 5
+- ✓ Block and redirect before an edit in Claude Code and Codex, a check around shell commands and at Stop, a commit hook and a CI check, with the same verdict on every surface — v0.2 Phase 5
+- ✓ Atlas checks its own repository with a confirmed profile — v0.2 Phase 5
 
 All of the above are alpha code. The PRD's section 11 verdicts (keep, extend, evaluate against codegraph, retire) are checked as each v0.2 phase touches them.
 
@@ -112,6 +116,9 @@ Every decision below is a proposal until the Open GSD team accepts it. "Team dir
 | The CLI uses the same resident host as MCP and hooks; no in-process fallback for store commands | One answer on every surface | Team decision, Phase 4 (04-CONTEXT.md) |
 | Hook port picked at random per user; an allowed range comes after the MVP | Avoids a fixed, guessable port | Team decision, Phase 4 (D-16) |
 | `init` registers no Node link in a git repository; `/opt/homebrew` and the running Node's own path are accepted exceptions for the alpha | A repository must not redirect what an agent starts | Team decision, Phase 4 (D-29, D-30) |
+| Correct code that is blocked, a miss in a commonly used API and a failing route hold work open; a rare miss is a documented limit | A bar was needed for a check that can never be complete | Team decision, Phase 5 (D-57) |
+| What a rule says about an SDK is decided by one general mechanism, not by special cases for Node | The next SDKs must not repeat the same logic in another way | Team direction, Phase 5 (D-60) |
+| Without a confirmed profile the check around shell commands stays quiet | The hooks run in every project of a user | Team decision, 2026-12-25; not built yet (see `todos/pending`) |
 
 ## Evolution
 
@@ -131,4 +138,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-23 after Phase 4*
+*Last updated: 2026-12-25 after Phase 5*
