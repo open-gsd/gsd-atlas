@@ -734,3 +734,17 @@ describe('decide: the three ls-files tokens of the index exclusions (quick task 
     }
   });
 });
+
+describe('decide: the one variable listing (ADR amendment 2026-12-25)', () => {
+  it('allows var -l with the overrides and the pinned environment', () => {
+    assert.equal(decide(safeGit('var', '-l')).allowed, true);
+  });
+
+  it('denies every other form of var, and var -l without an override or a pinned variable', () => {
+    for (const args of [['var'], ['var', 'GIT_EDITOR'], ['var', '-l', 'GIT_EDITOR'], ['var', '--list'], ['var', '-l', '-l'], ['var', '-h']]) {
+      assertDenied(decide(safeGit(...args)), args.join(' '));
+    }
+    assertDenied(decide(withoutOverride('core.fsmonitor', 'var', '-l')));
+    assertDenied(decide(withEnv('GIT_NO_LAZY_FETCH', undefined, 'var', '-l')));
+  });
+});

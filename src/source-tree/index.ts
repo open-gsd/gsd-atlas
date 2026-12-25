@@ -24,8 +24,11 @@ export type {
   SourceSetResult,
   SourceTree,
   SourceTreeIdentity,
+  SourceTreeLook,
   SourceTreeWorld,
   StagedListing,
   TreeEntry,
   WorktreeInfo,
 } from './types.ts';
+export { createKeptHashes } from './kept-hashes.ts';
+export type { KeptHashes, KeptHashesOptions, WorktreeHashes } from './kept-hashes.ts';

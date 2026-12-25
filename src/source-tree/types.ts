@@ -1,4 +1,5 @@
 import type { Diagnostic } from '../facts/index.ts';
+import type { KeptHashes } from './kept-hashes.ts';
 
 /** Diagnostic codes a snapshot reports for paths it could not hash. */
 export const SOURCE_TREE_CODES = {
@@ -221,6 +222,14 @@ export interface SourceTreeIdentity {
   readonly commonDir: string;
 }
 
+/** What one look at a working tree brings to the tree it reads through; see {@link SourceTree.during}. */
+export interface SourceTreeLook {
+  /** Raised when the look is over, at its deadline or at its end. */
+  readonly signal: AbortSignal;
+  /** The hashes to use again and to add to. Without it every listed file is hashed, as ever. */
+  readonly kept?: KeptHashes;
+}
+
 /**
  * The Source Tree seam: everything the rest of the system learns from git and the file system.
  *
@@ -233,6 +242,12 @@ export interface SourceTreeIdentity {
  * {@link SourceTreeError} with code `invalid_argument`.
  */
 export interface SourceTree {
+  /**
+   * This tree for one look at a working tree (plan 05-69). Every git process that a method of the view starts is ended
+   * when the look's signal is raised, none starts after that, and a method that needs git then rejects. The tree itself
+   * is not changed.
+   */
+  during(look: SourceTreeLook): SourceTree;
   /**
    * Hashes the files of `worktree` that git lists (tracked, plus untracked and not ignored), less what the index
    * exclusions remove (quick task 261021-re7): the built-in tooling and build-output defaults (`INDEX_DEFAULT_EXCLUDES`,

@@ -164,13 +164,17 @@ async function loaded(made: World): Promise<void> {
   assert.match(body, /"permissionDecision":"deny"/);
 }
 
-/** A repository with a confirmed profile, the synthetic Node API data in the catalog, and a resident host serving them. */
-async function world(t: TestContext): Promise<World> {
+/**
+ * A repository with a confirmed profile, the synthetic Node API data in the catalog, and a resident host serving them.
+ * `more` adds that many committed files, a hundred to a directory.
+ */
+async function world(t: TestContext, more = 0): Promise<World> {
   const repo = await createTempGitRepo({ runner: createRealRunner({ decide: allowAll }) });
   repo.write('package.json', `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=24.0.0' } })}\n`);
   repo.write('src/greet.ts', GREETING);
   repo.write('src/old.ts', "export const old = 'kept';\n");
   repo.write('src/gone.ts', "export const gone = 'soon';\n");
+  for (let at = 0; at < more; at += 1) repo.write(`src/more/d${String(Math.floor(at / 100))}/f${String(at)}.ts`, `export const n = ${String(at)};\n`);
   await repo.commitAll('the project');
 
   const user = makeTempDir();
@@ -420,4 +424,18 @@ test('with hundreds of uncommitted files a break is told from the first command 
     assert.match(told, new RegExp(file.replace('.', '\\.')), file);
     assert.doesNotMatch(told, /look_unfinished/, file);
   }
+});
+
+test('in a repository of 20,000 files a command that changes nothing brings no line, and a break it writes is told', async (t) => {
+  const made = await world(t, 20_000);
+  // A first look may not get through the tree. It keeps what it hashed, so a few commands finish it.
+  let told = 'none yet';
+  for (let at = 0; at < 10 && told !== ''; at += 1) told = await command(made);
+  assert.equal(told, '', 'the looks are complete within a few commands');
+
+  const broken = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  assert.match(broken, ALREADY_WRITTEN);
+  assert.match(broken, /widgets/);
+  // The next command changes nothing, and its looks get through the tree as well.
+  assert.doesNotMatch(await command(made), /look_unfinished|This change is already in the file/);
 });

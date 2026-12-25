@@ -31,7 +31,7 @@ import type { Clock } from '../facts/index.ts';
 import type { Judged, JudgedBreak, Ledger, OpenBreak, Snapshot } from '../guide/index.ts';
 import { isCodeFile, PROFILE_CONCEPT_PATH, PROTECTED_RULE_ID, protectedFindings } from '../rulebook/index.ts';
 import type { FileChange, Finding } from '../rulebook/index.ts';
-import type { SourceTree } from '../source-tree/index.ts';
+import type { KeptHashes, SourceTree } from '../source-tree/index.ts';
 import { writtenForPerson } from './person-writes.ts';
 
 /** How long one look at the working tree may take before the event goes on without it. */
@@ -132,6 +132,8 @@ export interface DiffCheckDeps<R extends DiffRepo> {
   readonly deadlineMs?: number;
   /** The files that sessions changed, where the host keeps them from one request to the next. */
   readonly changed?: Set<string>;
+  /** The file hashes the host keeps from one request to the next, so that a look reads only what changed. */
+  readonly hashes?: KeptHashes;
 }
 
 type Counts = NonNullable<Snapshot[string]['breaks']>;
@@ -269,20 +271,27 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     return [...files].sort((a, b) => own(b) - own(a) || (at.get(b) ?? 0) - (at.get(a) ?? 0) || order(a, b));
   }
 
-  /** `work`, or a rejection at the deadline. `expired` tells the work that nothing it finds may be written any more. */
-  async function bounded<T>(work: (expired: () => boolean) => Promise<T>): Promise<T> {
-    let expired = false;
+  /**
+   * `work`, or a rejection at the deadline. `expired` tells the work that nothing it finds may be written any more. The
+   * work reads the repository through `at`, whose git processes end with the deadline, and with the work at the latest,
+   * and which hashes only the files whose hash is not kept.
+   */
+  async function bounded<T>(repo: R, work: (at: R, expired: () => boolean) => Promise<T>): Promise<T> {
+    const over = new AbortController();
+    const kept = deps.hashes === undefined ? {} : { kept: deps.hashes };
+    const at: R = { ...repo, tree: deps.sourceTree(repo).during({ signal: over.signal, ...kept }) };
     let cancel = (): void => undefined;
     const late = new Promise<never>((_resolve, reject) => {
       cancel = clock.after(deadlineMs, () => {
-        expired = true;
         reject(new Error('the diff check passed its deadline'));
+        over.abort();
       });
     });
     try {
-      return await Promise.race([work(() => expired), late]);
+      return await Promise.race([work(at, () => over.signal.aborted), late]);
     } finally {
       cancel();
+      over.abort();
     }
   }
 
@@ -617,11 +626,11 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       // The record as far as the look got. It is there once the files are known.
       let record: Record<string, Snapshot[string]> | undefined;
       try {
-        await bounded(async (expired) => {
+        await bounded(repo, async (at, expired) => {
           const started = clock.now();
           const ledger = await deps.ledgerOf();
           if (ledger === undefined) return;
-          const state = await stateOf(repo, []);
+          const state = await stateOf(at, []);
           if (expired()) return;
           const made: Record<string, Snapshot[string]> = Object.fromEntries([...state.hashes].map(([file, hash]) => [file, { hash, breaks: null }]));
           const inGit = new Set(state.committed.values());
@@ -638,9 +647,9 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
             }
           }
           record = made;
-          for (const file of await inTurn(repo, id, unread)) {
+          for (const file of await inTurn(at, id, unread)) {
             if (expired() || clock.now() - started >= deadlineMs * (1 - WRITING_SHARE)) break;
-            const found = await findingsIn(repo, file, await textOf(repo, file));
+            const found = await findingsIn(at, file, await textOf(at, file));
             if (expired()) break;
             // Null uses of a changed file: its content is not in git, so it is never counted.
             made[file] = {
@@ -661,7 +670,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     },
 
     after: (repo, session, commandId) =>
-      bounded(async (expired) => {
+      bounded(repo, async (repo, expired) => {
         const ledger = await deps.ledgerOf();
         if (ledger === undefined) return NOTHING;
         const { session_id: id } = session;
@@ -683,7 +692,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       }),
 
     atStop: (repo, session) =>
-      bounded(async (expired) => {
+      bounded(repo, async (repo, expired) => {
         const ledger = await deps.ledgerOf();
         if (ledger === undefined) return NOTHING;
         const { session_id: id } = session;

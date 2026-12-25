@@ -61,6 +61,7 @@ import { CHECK_SCHEMA, CheckRefused, runCheck } from './check.ts';
 import type { CheckRequestDeps } from './check.ts';
 import { createDiffCheck } from './diff-check.ts';
 import type { DiffCheck, LeftFile } from './diff-check.ts';
+import { createKeptHashes } from '../source-tree/index.ts';
 import { factsRange } from './facts.ts';
 import type { FactsKeeper } from './facts.ts';
 import type { HeadOf } from './head.ts';
@@ -804,6 +805,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
 
   /** The files that sessions changed: a look before a command judges those first. */
   const changedBySessions = new Set<string>();
+  /** The file hashes of the last looks, for the looks to come. */
+  const keptHashes = createKeptHashes();
 
   /** The diff check of one request: uses are counted under the profile read for it. */
   function diffCheckFor(reading: ProfileReading, ledgerOf: () => Promise<Ledger | undefined>): DiffCheck<Resolved> | undefined {
@@ -818,6 +821,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         rulebook.findingsOf?.(repo, file, content, reading, look) ?? Promise.resolve({ findings: null, unchecked: [] }),
       clock,
       changed: changedBySessions,
+      hashes: keptHashes,
       ...(options.diffDeadlineMs === undefined ? {} : { deadlineMs: options.diffDeadlineMs }),
     });
   }

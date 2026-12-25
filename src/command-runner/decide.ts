@@ -29,7 +29,7 @@ interface Builtin {
 }
 
 /**
- * The generic read subcommands are the keys of {@link GIT_ALLOWED_OPTIONS}; `config`, `worktree` and `merge-base`
+ * The generic read subcommands are the keys of {@link GIT_ALLOWED_OPTIONS}; `config`, `worktree`, `merge-base` and `var`
  * are accepted by {@link matchGit} only in one exact shape each. The command-runner ADR amendment dated 2026-10-16 added two
  * read shapes to the original list: `ls-tree` (with the options in its set, like the others) and the single
  * worktree shape `worktree list --porcelain -z`. `worktree` is deliberately NOT a generic subcommand: `add`,
@@ -244,6 +244,8 @@ function matchGit(spec: CommandSpec): boolean {
   if (sub === 'config') {
     return rest.length === 3 && rest[0] === '--name-only' && rest[1] === '--get-regexp' && rest[2] !== '';
   }
+  // The one variable listing (command-runner ADR amendment of 2026-12-25): it prints and writes nothing.
+  if (sub === 'var') return rest.length === 1 && rest[0] === '-l';
   if (sub === 'worktree') {
     // The one worktree read shape (amendment 2026-10-16): exactly `list --porcelain -z`, in this order.
     return rest.length === 3 && rest[0] === 'list' && rest[1] === '--porcelain' && rest[2] === '-z';

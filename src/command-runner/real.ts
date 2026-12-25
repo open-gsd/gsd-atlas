@@ -29,6 +29,8 @@ import {
   deniedResult,
   emptyResult,
   spawnErrorResult,
+  stoppedDiagnostic,
+  stoppedResult,
 } from './spec.ts';
 import type {
   BuiltinShape,
@@ -182,6 +184,8 @@ export function createRealRunner(opts: RealRunnerOptions = {}): CommandRunner {
   function start(spec: CommandSpec, ctx: RunContext, streaming: boolean): CommandStream {
     const decision = rule(spec, ctx);
     if (!decision.allowed) return settled(deniedResult(decision.diagnostic));
+    const { signal } = ctx;
+    if (signal?.aborted === true) return settled(stoppedResult(spec.executable));
 
     const parentEnv = ctx.env ?? opts.env ?? process.env;
     const scrubbed = scrubEnv(parentEnv, spec.env);
@@ -221,6 +225,7 @@ export function createRealRunner(opts: RealRunnerOptions = {}): CommandRunner {
     let outCapped = false;
     let errCapped = false;
     let timedOut = false;
+    let stopped = false;
     let spawned = false;
     let finished = false;
     let timer: NodeJS.Timeout | undefined;
@@ -230,11 +235,12 @@ export function createRealRunner(opts: RealRunnerOptions = {}): CommandRunner {
       resolveResult = resolve;
     });
 
-    const finish = (exitCode: number | null, signal: NodeJS.Signals | null, spawnError?: Diagnostic): void => {
+    const finish = (exitCode: number | null, killedBy: NodeJS.Signals | null, spawnError?: Diagnostic): void => {
       if (finished) return;
       finished = true;
       if (timer !== undefined) clearTimeout(timer);
       if (grace !== undefined) clearTimeout(grace);
+      signal?.removeEventListener('abort', stop);
       queue?.end();
       if (spawnError !== undefined) {
         resolveResult(spawnErrorResult(spawnError));
@@ -242,13 +248,14 @@ export function createRealRunner(opts: RealRunnerOptions = {}): CommandRunner {
       }
       resolveResult(
         emptyResult({
-          ok: exitCode === 0 && signal === null && !timedOut && !outCapped,
+          ok: exitCode === 0 && killedBy === null && !timedOut && !outCapped && !stopped,
           exitCode,
-          signal,
+          signal: killedBy,
           stdout: new Uint8Array(Buffer.concat(outChunks)),
           stderr: new Uint8Array(Buffer.concat(errChunks)),
           truncated: outCapped || errCapped,
           timedOut,
+          ...(stopped ? { stopped } : {}),
           diagnostics,
         }),
       );
@@ -264,6 +271,15 @@ export function createRealRunner(opts: RealRunnerOptions = {}): CommandRunner {
         finish(null, 'SIGKILL');
       }, PIPE_GRACE_MS);
     };
+
+    /** The call's signal was raised while the child ran. */
+    const stop = (): void => {
+      if (finished) return;
+      stopped = true;
+      diagnostics.push(stoppedDiagnostic(spec.executable));
+      kill();
+    };
+    signal?.addEventListener('abort', stop, { once: true });
 
     child.on('spawn', () => {
       spawned = true;
