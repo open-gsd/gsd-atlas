@@ -637,9 +637,15 @@ test('the workflow example of the check page runs a pull request with no more th
   assert.doesNotMatch(all, /pull_request_target|secrets\./);
   const uses = all.split('\n').filter((line) => /^\s*(?:- )?uses:/.test(line));
   assert.ok(uses.length > 0 && uses.every((line) => /@[0-9a-f]{40} # v\d/.test(line)), 'every action is pinned to a commit');
-  assert.match(text, /checkout --detach "\$ATLAS_COMMIT"/, 'gsd-atlas is built at the commit the reader names');
+  const commands = runBlocks(workflow).map((run) => run.text);
+  assert.ok(
+    commands.some((run) => /^npm install -g --ignore-scripts @opengsd\/gsd-atlas@\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?$/.test(run)),
+    'gsd-atlas is installed from npm at one exact version, without install scripts',
+  );
+  assert.equal(all.match(/@opengsd\/gsd-atlas/g)?.length, 1, 'no second install of gsd-atlas');
+  assert.equal(commands.at(-1), 'gsd-atlas check --base "$BASE_SHA"', 'the installed command runs the check');
   for (const lines of examples) {
     for (const { text: run } of runBlocks(lines)) assert.ok(!run.includes('${{'), `an expression inside a run block: ${run}`);
-    assert.match(lines.join('\n'), /env:\n\s+BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\n[\s\S]*check --base "\$BASE_SHA"/);
+    assert.match(lines.join('\n'), /env:\n\s+BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\n[\s\S]*gsd-atlas check --base "\$BASE_SHA"/);
   }
 });
