@@ -278,7 +278,8 @@ const COMPILER_FILE = /\.(?:[cm]?ts|tsx|[cm]?js|jsx)$/i;
 /** A path that can only be resolved under a config (used when the store has no project facts at all). */
 const TYPESCRIPT_FILE = /\.(?:[cm]?ts|tsx)$/i;
 
-const MEMORY_ABORT = /heap out of memory|allocation failed|reached heap limit/i;
+// V8 has two out-of-memory ends: "... heap out of memory" (abort), and FatalOOM's "Fatal JavaScript|process out of memory" (a trap).
+const MEMORY_ABORT = /(?:heap|JavaScript|process) out of memory|allocation failed|reached heap limit/i;
 const WINDOWS_ABORT_CODES = new Set([3, 134, 3221226505]);
 
 const decoder = new TextDecoder('utf-8');
