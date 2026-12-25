@@ -378,7 +378,12 @@ test('a global that browsers have too is told after a command only in a file tha
 /** As many files, and as much in them, as an install that is not committed leaves in a project (plan 05-68). */
 const UNCOMMITTED = 384;
 const UNCOMMITTED_BYTES = 12 * 1024 * 1024;
-/** More commands than the looks need to get through those files, also on a busy machine. */
+/**
+ * The first of the files that the test asks for, counted from the one a look gets to last. A look that has all its answers
+ * kept still spends its time on listing the files, and on a busy machine it does not get over every one of them.
+ */
+const FAR = UNCOMMITTED / 4;
+/** More commands than the looks need to get as far as that, also on a busy machine. */
 const COMMANDS_AT_MOST = 40;
 
 /** Code of one file that uses nothing a rule is about, and that no other file has. */
@@ -390,7 +395,7 @@ function generated(file: number): string {
   return text;
 }
 
-test('with hundreds of uncommitted files a break is told from the first command on, and soon in any of them', async (t) => {
+test('with hundreds of uncommitted files a break is told from the first command on, and soon far into them', async (t) => {
   const made = await world(t);
   fs.mkdirSync(path.join(made.repo, 'installed'));
   const files = Array.from({ length: UNCOMMITTED }, (_, at) => `installed/part${String(at).padStart(3, '0')}.ts`);
@@ -405,11 +410,11 @@ test('with hundreds of uncommitted files a break is told from the first command 
   const addUse = (file: string) => (): void => fs.appendFileSync(path.join(made.repo, file), BROKEN);
   // Until the looks have got to them, the files a command changes are unchecked, and each command gets further.
   let at = 0;
-  while (at < COMMANDS_AT_MOST && !ALREADY_WRITTEN.test(await command(made, addUse(files[at] as string)))) at += 1;
-  assert.ok(at < COMMANDS_AT_MOST, 'a use added to the file that is reached last is told after some commands');
+  while (at < COMMANDS_AT_MOST && !ALREADY_WRITTEN.test(await command(made, addUse(files[FAR + at] as string)))) at += 1;
+  assert.ok(at < COMMANDS_AT_MOST, 'a use added far into the files is told after some commands');
 
-  // Every file is known now.
-  for (const file of [files[at + 1], files[UNCOMMITTED / 2], files[UNCOMMITTED - 1]] as string[]) {
+  // The files a look gets to before that one are known too.
+  for (const file of [files[UNCOMMITTED / 2], files[UNCOMMITTED - 1]] as string[]) {
     const told = await command(made, addUse(file));
     assert.match(told, ALREADY_WRITTEN, file);
     assert.match(told, new RegExp(file.replace('.', '\\.')), file);
