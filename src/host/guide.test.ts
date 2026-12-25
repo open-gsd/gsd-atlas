@@ -1292,6 +1292,75 @@ test('without a confirmed profile an edit is still advised, and the command and 
   }
 });
 
+/** What a verdict names outside `okf/`, where the confirmation that a person wrote may be named. */
+const namedElsewhere = (told: Told): string[] => elsewhereOf(told).filter((file) => !file.startsWith('okf/'));
+
+test('edits that Atlas let pass while nothing was confirmed are not foreign after the confirmation', async (t) => {
+  const world = await diffWorld(t, { confirm: false });
+  const one = `${PLAIN}// one\n`;
+  assert.equal((await world.edit('e1', 'src/a.ts', one)).kind, 'proceed');
+  world.write('src/a.ts', one);
+  assert.equal((await world.edit('e2', 'src/new.ts', PLAIN)).kind, 'proceed');
+  world.write('src/new.ts', PLAIN);
+  assert.equal((await world.edit('e3', 'notes.md', 'more notes\n')).kind, 'proceed');
+  world.write('notes.md', 'more notes\n');
+  const changes = [
+    { path: 'src/b.ts', operation: 'edit', edits: [{ old_text: 'bye', new_text: 'ciao' }] },
+    { path: 'src/a.ts', operation: 'move', to: 'src/moved.ts' },
+    { path: 'src/c.ts', operation: 'delete' },
+  ];
+  assert.equal((await world.change('e4', changes)).kind, 'proceed');
+  world.write('src/b.ts', PLAIN.replace('bye', 'ciao'));
+  fs.renameSync(path.join(world.root, 'src/a.ts'), path.join(world.root, 'src/moved.ts'));
+  fs.rmSync(path.join(world.root, 'src/c.ts'));
+  await confirmIn(world.root);
+  world.write('src/other.ts', PLAIN);
+  const stop = await world.stop('s1');
+  assert.deepEqual([stop.kind, namedElsewhere(stop)], ['proceed', ['src/other.ts']]);
+});
+
+test('what a command wrote while nothing was confirmed is not held or named after the confirmation', async (t) => {
+  const world = await diffWorld(t, { confirm: false });
+  await world.command('c1', () => world.write('src/a.ts', used(1)));
+  await confirmIn(world.root);
+  const after = await world.command('c2', () => world.write('src/b.ts', used(1)));
+  assert.deepEqual([after.kind, after.path, namedElsewhere(after)], ['redirect', 'src/b.ts', []], JSON.stringify(after));
+  const stop = await world.stop('s1');
+  assert.deepEqual([stop.kind, stop.path, namedElsewhere(stop)], ['redirect', 'src/b.ts', []], JSON.stringify(stop));
+  assert.ok(![after, stop].some((told) => JSON.stringify(told).includes('src/a.ts')), JSON.stringify([after, stop]));
+});
+
+test('a confirmation between the two events of a command names nothing, and the next command is checked', async (t) => {
+  const world = await diffWorld(t, { confirm: false });
+  const event = (kind: string) => ({ id: 'c1', kind, action: 'command', session: sessionIn(world.root) });
+  await world.tell(event('before_action'));
+  world.write('src/a.ts', used(1));
+  await confirmIn(world.root);
+  const after = await world.tell(event('after_action'));
+  assert.deepEqual([after.kind, saidBy(after)], ['proceed', []], JSON.stringify(after));
+  const next = await world.command('c2', () => world.write('src/b.ts', used(1)));
+  assert.deepEqual([next.kind, next.path], ['redirect', 'src/b.ts'], JSON.stringify(next));
+});
+
+for (const held of [false, true]) {
+  test(`an open break is kept while the profile is gone${held ? ', and the hold before it too' : ''}`, async (t) => {
+    const world = await diffWorld(t);
+    assert.equal((await world.command('c1', () => world.write('src/a.ts', used(1)))).kind, 'redirect');
+    if (held) assert.equal((await world.stop('s0')).kind, 'redirect');
+    fs.rmSync(path.join(world.root, 'okf/atlas/environment-profile.md'));
+    for (const told of [await world.command('c2', () => world.write('src/b.ts', used(1))), await world.stop('s1')]) {
+      assert.deepEqual([told.kind, saidBy(told)], ['proceed', []], JSON.stringify(told));
+    }
+    await confirmIn(world.root);
+    const stop = await world.stop('s2');
+    assert.deepEqual(
+      [stop.kind, stop.escalation?.because, stop.path],
+      [held ? 'escalate' : 'redirect', held ? 'still_open_at_stop' : undefined, 'src/a.ts'],
+      JSON.stringify(stop),
+    );
+  });
+}
+
 test('a command that repairs one rule file is held to the other rules, which were loaded all along', async (t) => {
   const banned = (title: string, specifier: string): string => governed(title, `{ kind: banned_import, specifier: ${specifier} }`, 'Use the team module.');
   const world = await diffWorld(t, {

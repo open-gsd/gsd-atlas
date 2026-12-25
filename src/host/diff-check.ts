@@ -91,6 +91,11 @@ export interface DiffCheck<R extends DiffRepo> {
    */
   after(repo: R, session: InSession, commandId: string): Promise<DiffResult>;
   atStop(repo: R, session: InSession): Promise<StopResult>;
+  /**
+   * Notes that a command of the session ran, or is about to, while the check is off. No git runs and no file is read. The
+   * next look calls no file another's that differs from HEAD by then, and ends the note.
+   */
+  unwatched(repo: R, session: InSession): Promise<void>;
   /** Notes what an edit that was let through is about to leave, so that it counts as the session's own. No git runs. */
   letThrough(repo: R, session: InSession, files: readonly LeftFile[]): Promise<void>;
 }
@@ -159,6 +164,12 @@ const MARK: Snapshot[string] = { hash: null, breaks: null };
 const UNREAD = '/unread';
 /** The command has run, and no look has finished the record yet. */
 const RAN = '/ran';
+/**
+ * A command ran while the check was off: what it wrote is not known to be the session's or another's. The note is one
+ * record for the session, under this id. It holds `RAN`, so that the next look finds it, and `UNREAD`, so that nothing
+ * is noted in it. It counts nothing, and the look that finds it says nothing of the files that differ from HEAD.
+ */
+const UNWATCHED = '/unwatched';
 /** A look read the files after the command; `/left/<path>` holds what each changed one was then. */
 const LEFT = '/left';
 const leftKey = (file: string): string => `${LEFT}/${file}`;
@@ -575,7 +586,9 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
    * What the commands of `due` changed and broke. `current` is the command that was just looked at, whose files are all
    * its own; of an older one only what is still as it was left, or as the session left it since, is counted. A record
    * without the look before it gives nothing, and the changed files are then noted as the session's, so that none is
-   * called another's.
+   * called another's. So does the note of `UNWATCHED`, without saying that a rule was not checked. Its files are added
+   * only once every record is done: added before an older one, a change by somebody else would count against the session
+   * there.
    */
   async function finish(repo: R, ledger: Ledger, session: string, due: readonly Due[], state: State, expired: () => boolean, current?: string) {
     const known = ledger.knownFiles(repo.worktree, session);
@@ -584,9 +597,14 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     const unchecked: Unchecked[number][] = [];
     let changes: readonly FileChange[] = [];
     let unread = false;
+    let unwatched = false;
     // The current command first: what it changed is the session's own for the older records.
     const ordered = [...due].sort((a, b) => Number(b.commandId === current) - Number(a.commandId === current));
     for (const { commandId, snapshot } of ordered) {
+      if (Object.hasOwn(snapshot, UNWATCHED)) {
+        unwatched = true;
+        continue;
+      }
       if (Object.hasOwn(snapshot, UNREAD)) {
         unread = true;
         for (const file of state.dirty) paths.add(file);
@@ -608,6 +626,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       breaks.push(...found.breaks);
       unchecked.push(...found.unchecked);
     }
+    if (unwatched) for (const file of state.dirty) paths.add(file);
     if (unread) unchecked.push(...(await notLooked(repo, null)));
     return { changes, breaks: eachOnce(breaks, identityOf), paths, unchecked };
   }
@@ -708,6 +727,13 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         const open = eachOnce([...breaks.map((broken) => ({ ...broken, moment: 'stop' as const })), ...found.open], identityOf);
         return { ...found, open, unchecked: onceEach([...unchecked, ...found.unchecked]), elsewhere };
       }),
+
+    async unwatched(repo, session) {
+      const { session_id: id } = session;
+      const ledger = await deps.ledgerOf();
+      if (ledger === undefined || ledger.snapshots(repo.worktree, id, UNWATCHED).length > 0) return;
+      ledger.putSnapshot(repo.worktree, id, UNWATCHED, { [UNWATCHED]: MARK, [UNREAD]: MARK, [RAN]: MARK });
+    },
 
     async letThrough(repo, session, files) {
       rememberChanged(

@@ -1098,6 +1098,12 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       if (event.kind === 'before_action' && event.action === 'command' && ledger.get(eventKey(event, repo.worktree)) === undefined) {
         await watched?.before(repo, event.session, event.id).catch(() => undefined);
       }
+      // A command that runs unwatched is noted before its reply and after it: the profile may be confirmed while it runs,
+      // or lost. A note that can not be stored changes no verdict.
+      const command = (event.kind === 'before_action' && event.action === 'command') || event.kind === 'after_action';
+      if (watched === undefined && command && ledger.get(eventKey(event, repo.worktree)) === undefined) {
+        await diffCheck?.unwatched(repo, event.session).catch(() => undefined);
+      }
       /** The reply, after what an edit that was let through will leave is noted as the session's own. */
       const answer = async (outageNote?: GuideDeps['outageNote'], ruleNews?: GuideDeps['ruleNews']) => {
         let left: readonly LeftFile[] | undefined;

@@ -83,6 +83,7 @@ async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(),
     before: (id = 'c1') => check.before(repo, session, id),
     after: (id = 'c1') => check.after(repo, session, id),
     atStop: () => check.atStop(repo, session),
+    unwatched: () => check.unwatched(repo, session),
     letThrough: (files: readonly { readonly path: string; readonly text: string | null }[]) => check.letThrough(repo, session, files),
     /** Keeps what a command broke open, as the Guide does. */
     keep: (result: Pick<DiffResult, 'breaks'>) =>
@@ -376,6 +377,54 @@ test('a look after a command that passes its deadline is finished by the next lo
   assert.deepEqual(result.elsewhere, []);
   assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/ran', 'c1'), []);
 });
+
+test('the note of unwatched commands asks the source tree nothing and is kept once', async (t) => {
+  const untouchable = new Proxy({} as SourceTree, {
+    get: (_target, name) => () => {
+      throw new Error(`the source tree was asked: ${String(name)}`);
+    },
+  });
+  const world = await checking(t, { tree: untouchable, worktree: '/fake' });
+  await world.unwatched();
+  await world.unwatched();
+  assert.equal(world.ledger.snapshots('/fake', 's1', '/unwatched').length, 1);
+});
+
+test('what was written while the check was off is counted against nobody, and the next look ends the note', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  await world.unwatched();
+  world.working['src/a.ts'] = calls(1);
+  await world.before();
+  const result = await world.after();
+  assert.deepEqual([result.changes, result.breaks, result.elsewhere, result.unchecked], [[], [], [], []]);
+  assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/unwatched'), []);
+  world.working['src/b.ts'] = calls(1);
+  assert.deepEqual((await world.atStop()).elsewhere, [{ path: 'src/b.ts' }]);
+});
+
+test('a command without a record of its own, looked at with the note there, names nothing', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  await world.unwatched();
+  world.working['src/a.ts'] = calls(1);
+  const result = await world.after('never recorded');
+  assert.deepEqual([result.changes, result.breaks, result.elsewhere, result.unchecked], [[], [], [], []]);
+});
+
+for (const order of ['the record, then the note', 'the note, then the record']) {
+  test(`an unfinished record and the note hold Stop for the session's own file only (${order})`, async (t) => {
+    const world = await stalling(t);
+    if (order === 'the note, then the record') await world.unwatched();
+    await world.before();
+    world.working['src/a.ts'] = calls(1);
+    await world.late(() => world.after());
+    if (order === 'the record, then the note') await world.unwatched();
+    // Written by somebody else once the late look had read the files: not the command's.
+    world.working['src/b.ts'] = calls(1);
+    const stop = await world.atStop();
+    assert.deepEqual(brokenIn(stop.open), ['src/a.ts']);
+    assert.deepEqual(stop.elsewhere, []);
+  });
+}
 
 test('a rule that cannot tell of a file is not counted for it, and the others are', async (t) => {
   const OTHER = 'atlas/api-availability';
