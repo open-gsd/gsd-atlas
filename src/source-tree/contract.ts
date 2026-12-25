@@ -496,6 +496,17 @@ export function defineSourceTreeContract(label: string, make: MakeSourceTree): v
     );
 
     it(
+      'hasObjects gives exactly the ids hasObject is true for, in one question',
+      withTree(CONTRACT_WORLD, async ({ tree }) => {
+        const held = Object.values(CONTRACT_WORLD.committed).map(blobId);
+        const asked = ['1'.repeat(40), ...held, '-h', 'HEAD', `${'2'.repeat(40)}\nHEAD`, '1'.repeat(64)];
+        assert.deepEqual([...(await tree.hasObjects(asked))].sort(), [...new Set(held)].sort());
+        assert.deepEqual([...(await tree.hasObjects([]))], []);
+        assert.deepEqual([...(await tree.hasObjects(['HEAD']))], []);
+      }),
+    );
+
+    it(
       'read returns the committed bytes, null for a missing path, and rejects option-like or NUL arguments',
       withTree(CONTRACT_WORLD, async ({ tree }) => {
         const { rootCommit } = await tree.identity();

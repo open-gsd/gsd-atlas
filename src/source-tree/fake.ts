@@ -339,6 +339,12 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
       return Promise.resolve(isObjectId(hash) && (committedBlobs.has(hash) || all.some((commit) => commit.id === hash)));
     },
 
+    async hasObjects(hashes: readonly string[]): Promise<ReadonlySet<string>> {
+      const held = new Set<string>();
+      for (const hash of hashes) if (await tree.hasObject(hash)) held.add(hash);
+      return held;
+    },
+
     // async so that invalid arguments reject, exactly as the real tree's read does.
     async read(commit: string, relPath: string, options?: { readonly maxBytes?: number }): Promise<Uint8Array | null> {
       assertReadArguments(commit, relPath);

@@ -53,6 +53,10 @@ interface Rig {
   readonly file: string;
   /** Hashes `gitHas` answers true for. */
   readonly git: Set<string>;
+  /** The hashes of each `gitHasAll` call: the question `collect` asks once for a whole piece. */
+  readonly asked: string[][];
+  /** The single-hash questions, which `collect` must not ask a store that can ask for many. */
+  readonly single: string[];
   open(extra?: Partial<StoreOpenOptions>): Promise<FactStore>;
   /** The first column `n` of `sql`, read through a second, read-only connection. */
   count(sql: string): Promise<number>;
@@ -65,13 +69,28 @@ async function withRig(driver: DriverName, run: (rig: Rig) => Promise<void>): Pr
   const file = path.join(dir, STORE_FILE_NAME);
   const git = new Set<string>();
   const opened: FactStore[] = [];
+  const asked: string[][] = [];
+  const single: string[] = [];
   const rig: Rig = {
     clock,
     dir,
     file,
     git,
+    asked,
+    single,
     async open(extra = {}) {
-      const deps: StoreDeps = { resolver: noResolver, clock, gitHas: async (hash) => git.has(hash) };
+      const deps: StoreDeps = {
+        resolver: noResolver,
+        clock,
+        gitHas: async (hash) => {
+          single.push(hash);
+          return git.has(hash);
+        },
+        gitHasAll: async (hashes) => {
+          asked.push([...hashes]);
+          return new Set(hashes.filter((hash) => git.has(hash)));
+        },
+      };
       const store = await openFactStore(dir, deps, { driver, repo: 'repo', version: '9.9.9', ...extra });
       opened.push(store);
       return store;
@@ -379,6 +398,104 @@ for (const driver of ['node:sqlite', 'better-sqlite3'] as const satisfies readon
         const after = await store.status();
         assert.deepStrictEqual({ ...after, sizeBytes: 0 }, { ...before, sizeBytes: 0 });
         writer.release();
+      });
+    });
+
+    /** Four retired versions of `a.ts` with a name of their own each, plus one name they share with a live file. */
+    async function retireFour(rig: Rig, writer: Writer, inGit: readonly number[]): Promise<void> {
+      await put(writer, H(9), ['shared'], 'b.ts');
+      for (const n of [1, 2, 3, 4]) {
+        await put(writer, H(n), [`gone${String(n)}`, 'shared']);
+        await rig.clock.advance(1);
+      }
+      await put(writer, H(5), ['keep']);
+      for (const n of inGit) rig.git.add(H(n));
+    }
+
+    const names = (rig: Rig): Promise<number> => rig.count("SELECT count(*) AS n FROM names WHERE name LIKE 'gone%'");
+
+    it('names are searched once for a complete pass, however many pieces it has', async () => {
+      await withRig(driver, async (rig) => {
+        const store = await rig.open({ chunkSize: 1 });
+        const writer = store.writer();
+        await retireFour(rig, writer, [1, 2, 3, 4]);
+        let searches = 0;
+        lifecycleTestHooks.onNameSearch = () => {
+          searches += 1;
+        };
+        const result = await store.collect({ budgetMs: 1000 });
+        assert.equal(result.processed, 4);
+        assert.equal(result.complete, true);
+        assert.equal(searches, 1);
+        assert.equal(await names(rig), 0);
+        assert.equal((await store.at('main').find('shared')).data.length, 1, 'a name another file uses stays');
+
+        await store.collect({ budgetMs: 1000 });
+        assert.equal(searches, 1, 'a pass with nothing removed since the last search does not search');
+        writer.release();
+      });
+    });
+
+    it('a pass stopped before the search leaves the names for the pass that ends, also after a restart', async () => {
+      await withRig(driver, async (rig) => {
+        const first = await rig.open({ chunkSize: 2 });
+        const writer = first.writer();
+        await retireFour(rig, writer, [1, 2]);
+        let searches = 0;
+        lifecycleTestHooks.onNameSearch = () => {
+          searches += 1;
+        };
+        const stopped = await first.collect({ budgetMs: 0 });
+        assert.deepStrictEqual([stopped.processed, stopped.complete, searches], [2, false, 0]);
+        assert.equal(await names(rig), 4);
+        writer.release();
+        await first.close();
+
+        const second = await rig.open({ chunkSize: 2 });
+        const ended = await second.collect({ budgetMs: 1000 });
+        assert.deepStrictEqual([ended.processed, ended.complete, searches], [0, true, 1], 'the rest waits, the names go');
+        assert.equal(await names(rig), 2, 'the names of the two waiting versions stay');
+      });
+    });
+
+    it('git is asked once for a piece, not once for a file, and a file it does not have stays', async () => {
+      await withRig(driver, async (rig) => {
+        const store = await rig.open({ chunkSize: 3 });
+        const writer = store.writer();
+        await retireFour(rig, writer, [1, 3, 4]);
+        const result = await store.collect({ budgetMs: 1000 });
+        assert.equal(result.processed, 3);
+        assert.deepStrictEqual(rig.asked, [[H(1), H(2), H(3)], [H(4)]]);
+        assert.deepStrictEqual(rig.single, []);
+        assert.equal(await rig.count(`SELECT count(*) AS n FROM files WHERE hash = '${H(2)}'`), 1);
+        writer.release();
+      });
+    });
+
+    it('a git call that fails keeps every file it was asked about', async () => {
+      await withRig(driver, async (rig) => {
+        const store = await openFactStore(
+          rig.dir,
+          {
+            resolver: noResolver,
+            clock: rig.clock,
+            gitHas: async () => true,
+            gitHasAll: async () => {
+              throw new Error('git failed');
+            },
+          },
+          { driver, repo: 'repo' },
+        );
+        try {
+          const writer = store.writer();
+          await put(writer, H(1), ['old']);
+          await put(writer, H(2), ['keep']);
+          await assert.rejects(store.collect({ budgetMs: 1000 }), /git failed/);
+          assert.equal(await rig.count('SELECT count(*) AS n FROM files'), 2);
+          writer.release();
+        } finally {
+          await store.close();
+        }
       });
     });
   });

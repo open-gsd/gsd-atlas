@@ -167,7 +167,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   try {
     store = await (deps.openStore ?? openFactStore)(
       location.dir,
-      { resolver, clock, gitHas: (hash) => tree.hasObject(hash) },
+      { resolver, clock, gitHas: (hash) => tree.hasObject(hash), gitHasAll: (hashes) => tree.hasObjects(hashes) },
       {
         lease: 'acquire',
         ...(projectContext === undefined ? {} : { projectContext }),

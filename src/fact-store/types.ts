@@ -594,6 +594,11 @@ export interface StoreDeps {
   readonly clock: Clock;
   /** Whether git still has this blob; the collection rule of A20. */
   readonly gitHas: (hash: string) => Promise<boolean>;
+  /**
+   * {@link StoreDeps.gitHas} for many blobs in one question: the ones of `hashes` git still has. A hash it does not
+   * answer for is not held. When given, `collect` asks it in place of `gitHas`.
+   */
+  readonly gitHasAll?: (hashes: readonly string[]) => Promise<ReadonlySet<string>>;
 }
 
 /**
