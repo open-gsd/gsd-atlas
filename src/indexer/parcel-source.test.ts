@@ -419,6 +419,8 @@ async function withHeadWatch(
     /** A batch of the git directory watch that carries no HEAD event, as after a lost one. */
     batch: () => void;
   }) => Promise<void>,
+  /** What the handler does with an event, besides recording it. */
+  react: (event: GitSourceEvent, checkout: (name: string, branch: string) => void) => void = () => {},
 ): Promise<void> {
   const tmp = makeTempDir();
   try {
@@ -434,7 +436,10 @@ async function withHeadWatch(
     const watcher = scriptedWatcher();
     const source = createParcelEventSource({ watcher: () => Promise.resolve(watcher.api), platform });
     const seen: GitSourceEvent[] = [];
-    const stop = await source.subscribeGit(common, (event) => seen.push(event));
+    const stop = await source.subscribeGit(common, (event) => {
+      seen.push(event);
+      react(event, checkout);
+    });
     const batch = (): void => watcher.deliver(common, null, eventsOf(common, 'index'));
     await body({ common, worktrees, watcher, seen, checkout, batch });
     await stop();
@@ -461,17 +466,133 @@ const WORKTREES: GitSourceEvent = { kind: 'worktrees' };
 
 describe('parcel event source when the watcher loses an event', () => {
   // @parcel/watcher can lose an event that arrives while it hands over an earlier batch (its issues 265 and 272).
-  it('reports a switched HEAD from a batch that arrived beside it, once, also when its own event follows', async () => {
+  it('reports a switched HEAD from a batch that arrived beside it, once per batch, and passes on its own event when that follows', async () => {
     await withHeadWatch('darwin', async ({ common, watcher, seen, checkout, batch }) => {
       batch();
       assert.deepEqual(seen, []);
       checkout('', 'topic');
       batch();
-      assert.deepEqual(seen, [MAIN_HEAD]);
-      watcher.deliver(common, null, eventsOf(common, 'HEAD'));
       batch();
       assert.deepEqual(seen, [MAIN_HEAD]);
+      watcher.deliver(common, null, eventsOf(common, 'HEAD'));
+      assert.deepEqual(seen, [MAIN_HEAD, MAIN_HEAD]);
+
+      seen.length = 0;
+      checkout('', 'other');
+      watcher.deliver(common, null, eventsOf(common, 'HEAD', 'index'));
+      assert.deepEqual(seen, [MAIN_HEAD], 'the event and the look in one batch');
     });
+  });
+
+  it('passes on a HEAD event although the text is that of the last look: a Reconcile may have read another branch in between', async () => {
+    await withHeadWatch('darwin', async ({ common, watcher, seen, checkout }) => {
+      checkout('', 'topic');
+      checkout('', 'main');
+      watcher.deliver(common, null, eventsOf(common, 'HEAD'));
+      assert.deepEqual(seen, [MAIN_HEAD]);
+    });
+  });
+
+  it('reports a switch of a symlink HEAD (core.preferSymlinkRefs) between two branches at one commit', async (t) => {
+    const repo = await createTempGitRepo({
+      runner: createRealRunner({ decide: allowAll }),
+      world: { committed: { 'a.txt': 'one\n' } },
+    });
+    t.after(() => repo.cleanup());
+    await repo.setConfig('core.preferSymlinkRefs', 'true');
+    await repo.git(['checkout', '--quiet', '-b', 'first']);
+    const common = realPath(path.join(repo.dir, '.git'));
+    if (!fs.lstatSync(path.join(common, 'HEAD')).isSymbolicLink()) {
+      t.skip('this git or system does not make HEAD a symlink');
+      return;
+    }
+    const watcher = scriptedWatcher();
+    const source = createParcelEventSource({ watcher: () => Promise.resolve(watcher.api), platform: 'darwin' });
+    const seen: GitSourceEvent[] = [];
+    const stop = await source.subscribeGit(common, (event) => seen.push(event));
+
+    await repo.git(['checkout', '--quiet', '-b', 'second']);
+    watcher.deliver(common, null, eventsOf(common, 'index'));
+
+    assert.deepEqual(seen, [MAIN_HEAD]);
+    await stop();
+  });
+
+  it('reads at most 4096 bytes of a HEAD', async () => {
+    await withHeadWatch('darwin', async ({ common, seen, batch }) => {
+      const head = path.join(common, 'HEAD');
+      const long = `ref: refs/heads/main\n${' '.repeat(4096)}`;
+      fs.writeFileSync(head, `${long}a`);
+      batch();
+      seen.length = 0;
+      fs.writeFileSync(head, `${long}b`);
+      batch();
+      assert.deepEqual(seen, []);
+    });
+  });
+
+  it('does not block on a FIFO where a HEAD should be', { skip: process.platform === 'win32' }, async (t) => {
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    const common = realPath(tmp.path);
+    const side = path.join(common, 'worktrees', 'side');
+    fs.mkdirSync(side, { recursive: true });
+    fs.writeFileSync(path.join(common, 'HEAD'), 'ref: refs/heads/main\n');
+    const runner = createRealRunner({ decide: allowAll });
+    assert.ok((await runner.run({ executable: 'mkfifo', args: [path.join(side, 'HEAD')] })).ok);
+    // In a process of its own: a blocked read stops every timer of this one, so only the runner's limit can end it.
+    const script = [
+      `import { createParcelEventSource } from ${JSON.stringify(new URL('./parcel-source.ts', import.meta.url).href)};`,
+      'const api = { subscribe: async () => ({ unsubscribe: async () => {} }) };',
+      'const source = createParcelEventSource({ watcher: async () => api });',
+      `await (await source.subscribeGit(${JSON.stringify(common)}, () => {}))();`,
+    ].join('\n');
+    const result = await runner.run({ executable: process.execPath, args: ['--input-type=module', '-e', script], timeoutMs: 15000 });
+    assert.equal(result.timedOut, false, 'the look blocked on the FIFO');
+    assert.ok(result.ok, new TextDecoder().decode(result.stderr));
+  });
+
+  it('reports a linked worktree that moved, its gitdir naming another directory, and renews once', async () => {
+    await withHeadWatch('linux', async ({ worktrees, watcher, seen, checkout, batch }) => {
+      const gitdir = path.join(worktrees, 'side', 'gitdir');
+      checkout('side', 'side');
+      fs.writeFileSync(gitdir, '/one/.git\n');
+      batch();
+      await settle();
+      seen.length = 0;
+      watcher.log.length = 0;
+
+      fs.writeFileSync(gitdir, '/two/.git\n');
+      batch();
+      await settle();
+      assert.deepEqual(seen, [WORKTREES]);
+      assert.deepEqual(watcher.log, ['unsubscribe 2', 'subscribe 3']);
+
+      // One that cannot be read for a moment is no change.
+      fs.rmSync(gitdir);
+      batch();
+      fs.writeFileSync(gitdir, '/two/.git\n');
+      batch();
+      await settle();
+      assert.deepEqual(seen, [WORKTREES]);
+    });
+  });
+
+  it('looks before it reports an error, so a switch made while the problem is handled is still found', async () => {
+    let switched = false;
+    await withHeadWatch(
+      'darwin',
+      async ({ common, watcher, seen, batch }) => {
+        watcher.deliver(common, new Error('events were dropped'), []);
+        batch();
+        assert.deepEqual(seen, [{ kind: 'problem', problem: 'overflow' }, MAIN_HEAD]);
+      },
+      (event, checkout) => {
+        if (event.kind !== 'problem' || switched) return;
+        switched = true;
+        checkout('', 'later');
+      },
+    );
   });
 
   it('reports an added and a removed linked worktree and its switched HEAD from a batch', async () => {
@@ -546,7 +667,7 @@ describe('parcel event source when the watcher loses an event', () => {
     });
   });
 
-  it('the own event of a HEAD that cannot be read is delivered as before', async () => {
+  it('the own event of a HEAD that cannot be read is delivered', async () => {
     await withHeadWatch('darwin', async ({ common, watcher, seen }) => {
       fs.rmSync(path.join(common, 'HEAD'));
       watcher.deliver(common, null, eventsOf(common, 'HEAD'));
@@ -593,19 +714,19 @@ describe('parcel event source when the watcher loses an event', () => {
     });
   });
 
-  it('an error covers the HEADs, which are not reported again, and still renews for a worktree added unseen', async () => {
+  it('an error batch reports the problem and what the look found, and renews for a worktree added unseen', async () => {
     await withHeadWatch('linux', async ({ common, watcher, seen, checkout, batch }) => {
       const overflow = { kind: 'problem', problem: 'overflow' } as const;
       checkout('', 'topic');
       watcher.deliver(common, new Error('events were dropped'), []);
       batch();
-      assert.deepEqual(seen, [overflow]);
+      assert.deepEqual(seen, [overflow, MAIN_HEAD]);
 
       seen.length = 0;
       checkout('side', 'side');
       watcher.deliver(common, new Error('events were dropped'), []);
       await settle();
-      assert.deepEqual(seen, [overflow, WORKTREES]);
+      assert.deepEqual(seen, [overflow, SIDE_HEAD, WORKTREES]);
       assert.deepEqual(watcher.log, ['subscribe 1', 'subscribe 2']);
     });
   });
