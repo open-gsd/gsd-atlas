@@ -584,6 +584,12 @@ describe('a change a person makes', () => {
     assert.deepEqual(await refused('rules_preview', { change: { ...LOWER, reason: ' ' } }), ['bad_request', 'missing_reason']);
     assert.deepEqual(await refused('rules_preview', { change: { ...ALLOW, rule: 'shared/clock' } }), ['not_permitted', 'business_rule']);
     assert.deepEqual(await refused('rules_apply', { change: LOWER, sha256: 'a'.repeat(64), human_id: 'owner-id' }), ['not_permitted', 'stale_preview']);
+    const badId = { change: LOWER, sha256: 'a'.repeat(64), human_id: 'two words' };
+    assert.deepEqual(await refused('rules_apply', badId), ['bad_request', 'invalid_human_id']);
+    assert.equal(
+      (await ask('rules_apply', badId)).diagnostics[0]?.message,
+      'A reviewer id is a name, such as a team or user name: letters, digits and . _ @ -, at most 64 characters, so nothing was written.',
+    );
     for (const args of [{}, { change: { op: 'erase' } }, { change: { ...LOWER, 'fact-sha256': 'a' } }]) {
       assert.equal((await ask('rules_preview', args)).diagnostics[0]?.code, 'invalid_args', JSON.stringify(args));
     }

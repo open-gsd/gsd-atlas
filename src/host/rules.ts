@@ -533,7 +533,7 @@ const REFUSALS: Readonly<Record<ApplyRefusalReason, string>> = {
   not_a_person: 'Only a person at a terminal changes a rule.',
   no_preview: 'Nothing was written, because no preview was shown first.',
   stale_preview: 'The files or the facts changed after the preview, so nothing was written; run the command again.',
-  invalid_human_id: 'A reviewer id is 1 to 64 of A-Z a-z 0-9 . _ @ -, so nothing was written.',
+  invalid_human_id: 'A reviewer id is a name, such as a team or user name: letters, digits and . _ @ -, at most 64 characters, so nothing was written.',
   missing_reason: 'An exception or a lowered rule needs a reason.',
   unknown_rule: 'No rule that applies here has that id; "gsd-atlas rules" lists them.',
   invalid_api: 'That is not the name of an API as a finding writes it.',

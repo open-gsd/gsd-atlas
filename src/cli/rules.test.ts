@@ -220,6 +220,10 @@ describe('a change a person makes', () => {
       ['rules_apply', { change, sha256: HASH, human_id: 'owner-id' }],
     ]);
     assert.deepEqual(h.asked.map(({ sent }) => sent), [0, 1], 'the reason before the preview, the id after it');
+    assert.equal(
+      h.asked[1]?.question,
+      'The id is written into the file, so it becomes public with the repository.\nType your reviewer id to write it, such as a team or user name (letters, digits and . _ @ -, at most 64 characters), or press Enter to cancel: ',
+    );
     const shown = h.asked[1]?.stderrBefore ?? '';
     for (const part of [FILE, 'type: Rule Exception', 'Kept until the rewrite.', 'added when it is written']) assert.ok(shown.includes(part), shown);
     assert.deepEqual(JSON.parse(h.out()), appliedReply());
