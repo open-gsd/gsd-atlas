@@ -50,4 +50,5 @@ itself had nothing to repair a lost event with.
   worktree removed and added again at the same directory with the same HEAD.
 - Each batch reads two small files per linked worktree. With 300 linked worktrees a batch took about 9 ms on the
   development machine.
-- The lost event was not reproduced on Linux, and nothing was run on Linux or Windows.
+- On Linux a batch takes longer: about 32 ms with 300 linked worktrees, 1.3 ms with 10 and 0.1 ms with none.
+- Checked on Linux with a copy of the library whose gap was widened: the test that failed in CI failed 16 of 80 times on the old code and 0 of 160 times on the new. Nothing was run on Windows.
