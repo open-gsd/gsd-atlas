@@ -2,7 +2,8 @@
  * The resident host's Guide (ADR 31 decisions 1, 7 and 13, Proposed): the ports the Guide module asks for, filled by
  * the Host with the Rulebook's environment profile, the Tenant's freshness and a session ledger under the state
  * directory. One composition serves every surface, so one event gets one verdict wherever it arrives. The Rulebook
- * also judges the edits and writes the Guide is told of, and the diff check looks around each command and at Stop.
+ * also judges the edits and writes the Guide is told of. The diff check looks around each command and at Stop under a
+ * profile that is or may be in force, and not otherwise, because the hooks run in every project of the user.
  *
  * The Guide's profile port answers at once and the Rulebook reads files, so each request reads the profile first and
  * hands the Guide what it read. The ledger is shared by every request.
@@ -128,7 +129,8 @@ export interface ComposeGuideOptions {
   readonly outageLog?: OutageLog | undefined;
   /**
    * Judges the edits and writes the Guide is told of. Absent: nothing is judged. With `findingsOf`, commands are looked at
-   * before and after, and Stop, as well.
+   * before and after, and Stop, as well, under a profile that is or may be in force: the hooks run in every project of
+   * the user.
    */
   readonly rulebook?: (Pick<HostRulebook, 'judgeEvent'> & Partial<Pick<HostRulebook, 'findingsOf'>>) | undefined;
   /** Where verdicts are counted, after the ledger stored them. Absent: nowhere. */
@@ -1054,6 +1056,9 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
   /** The working tree's profile is not confirmed and the committed one could not be read. */
   const maybeInForce = (reading: ProfileReading): boolean => reading.status === 'unconfirmed' && reading.committed_unread === true;
 
+  /** Whether the working tree is looked at around a command and at Stop: the profile is in force, or may be. */
+  const looksAt = (reading: ProfileReading): boolean => !reading.advising_only || maybeInForce(reading);
+
   const resolve = keptResolver(options.resolveRepo);
 
   return {
@@ -1087,10 +1092,11 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       // A record finished while the committed profile may be in force is kept, so that a later look holds what it found.
       const records: Ledger = reading !== undefined && maybeInForce(reading) ? { ...own, takeSnapshot: () => undefined } : own;
       const diffCheck = reading === undefined ? undefined : diffCheckFor(reading, async () => records);
+      const watched = reading !== undefined && looksAt(reading) ? diffCheck : undefined;
       // Recorded before the reply lets the command run, and only once: a second delivery may come after it ran. A diff
       // check that fails holds nothing up, and without its record nothing is held against the session.
       if (event.kind === 'before_action' && event.action === 'command' && ledger.get(eventKey(event, repo.worktree)) === undefined) {
-        await diffCheck?.before(repo, event.session, event.id).catch(() => undefined);
+        await watched?.before(repo, event.session, event.id).catch(() => undefined);
       }
       /** The reply, after what an edit that was let through will leave is noted as the session's own. */
       const answer = async (outageNote?: GuideDeps['outageNote'], ruleNews?: GuideDeps['ruleNews']) => {
@@ -1103,7 +1109,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         const onDecided = (verdict: Verdict, checked: readonly string[]): void => {
           decided = { verdict, checked };
         };
-        const guide = guideFor(kept, repo, reading, { diffCheck, onJudged, onDecided, ...brought });
+        const guide = guideFor(kept, repo, reading, { diffCheck: watched, onJudged, onDecided, ...brought });
         const reply = await guide.tell(event);
         if (left !== undefined && reply.data?.kind === 'proceed') {
           await diffCheck?.letThrough(repo, event.session, left).catch(() => undefined);
