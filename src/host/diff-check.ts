@@ -92,10 +92,12 @@ export interface DiffCheck<R extends DiffRepo> {
   after(repo: R, session: InSession, commandId: string): Promise<DiffResult>;
   atStop(repo: R, session: InSession): Promise<StopResult>;
   /**
-   * Notes that a command of the session ran, or is about to, while the check is off. No git runs and no file is read. The
-   * next look calls no file another's that differs from HEAD by then, and ends the note.
+   * Notes that a command of the session is about to run, or has run, while the check is off. No git runs and no file is
+   * read. The next look calls no file another's that differs from HEAD by then. A command that is still running keeps a
+   * note of its own: a look after it says the rules were not checked. That note is taken away where the command also ends
+   * unwatched.
    */
-  unwatched(repo: R, session: InSession): Promise<void>;
+  unwatched(repo: R, session: InSession, commandId: string, moment: 'before' | 'after'): Promise<void>;
   /** Notes what an edit that was let through is about to leave, so that it counts as the session's own. No git runs. */
   letThrough(repo: R, session: InSession, files: readonly LeftFile[]): Promise<void>;
 }
@@ -165,9 +167,11 @@ const UNREAD = '/unread';
 /** The command has run, and no look has finished the record yet. */
 const RAN = '/ran';
 /**
- * A command ran while the check was off: what it wrote is not known to be the session's or another's. The note is one
- * record for the session, under this id. It holds `RAN`, so that the next look finds it, and `UNREAD`, so that nothing
- * is noted in it. It counts nothing, and the look that finds it says nothing of the files that differ from HEAD.
+ * A command ran while the check was off: what it wrote is not known to be the session's or another's. A note holds this
+ * key and `UNREAD`, so that nothing is noted in it. It counts nothing, and the look that finds one says nothing of the
+ * files that differ from HEAD. There are two kinds. The session's note is one record under this id, with `RAN`, so that
+ * the next look finds it. A command that began unwatched has one under its own id until it ends, so that only the look
+ * after it finds it, also when another look has ended the session's note by then.
  */
 const UNWATCHED = '/unwatched';
 /** A look read the files after the command; `/left/<path>` holds what each changed one was then. */
@@ -572,11 +576,18 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       .map(([file]) => file)
       .sort(order);
 
-  /** Notes in each record what its changed files are now, the first time a look reads the files after its command. */
-  function noteLeft(ledger: Ledger, repo: R, session: string, due: readonly Due[], state: State): void {
+  const ranUnwatched = (due: readonly Due[]): boolean => due.some(({ snapshot }) => Object.hasOwn(snapshot, UNWATCHED));
+
+  /**
+   * Notes in each record what its changed files are now, the first time a look reads the files after its command. Once
+   * commands ran unwatched, that is too late for an older record: what differs may be theirs, so nothing is noted in it.
+   */
+  function noteLeft(ledger: Ledger, repo: R, session: string, due: readonly Due[], state: State, current?: string): void {
     const kept = new Set(ledger.snapshots(repo.worktree, session, RAN).map((each) => each.commandId));
+    const off = ranUnwatched(due);
     for (const { commandId, snapshot } of due) {
       if (!kept.has(commandId) || Object.hasOwn(snapshot, UNREAD) || Object.hasOwn(snapshot, LEFT)) continue;
+      if (off && commandId !== current) continue;
       const left = differingIn(snapshot, state).map((file) => [leftKey(file), { hash: state.hashes.get(file) ?? null, breaks: null }] as const);
       ledger.putSnapshot(repo.worktree, session, commandId, { ...snapshot, ...Object.fromEntries(left), [LEFT]: MARK });
     }
@@ -586,9 +597,10 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
    * What the commands of `due` changed and broke. `current` is the command that was just looked at, whose files are all
    * its own; of an older one only what is still as it was left, or as the session left it since, is counted. A record
    * without the look before it gives nothing, and the changed files are then noted as the session's, so that none is
-   * called another's. So does the note of `UNWATCHED`, without saying that a rule was not checked. Its files are added
-   * only once every record is done: added before an older one, a change by somebody else would count against the session
-   * there.
+   * called another's. So does a note of `UNWATCHED`, and it says that a rule was not checked only where it is the
+   * current command's own. Its files are added only once every record is done: added before an older one, a change by
+   * somebody else would count against the session there. While a note is due, an older record with nothing noted of what
+   * its command left counts nothing either, and the rules are said to be unchecked.
    */
   async function finish(repo: R, ledger: Ledger, session: string, due: readonly Due[], state: State, expired: () => boolean, current?: string) {
     const known = ledger.knownFiles(repo.worktree, session);
@@ -597,17 +609,21 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     const unchecked: Unchecked[number][] = [];
     let changes: readonly FileChange[] = [];
     let unread = false;
-    let unwatched = false;
+    const off = ranUnwatched(due);
     // The current command first: what it changed is the session's own for the older records.
     const ordered = [...due].sort((a, b) => Number(b.commandId === current) - Number(a.commandId === current));
     for (const { commandId, snapshot } of ordered) {
       if (Object.hasOwn(snapshot, UNWATCHED)) {
-        unwatched = true;
+        if (commandId === current) unread = true;
         continue;
       }
       if (Object.hasOwn(snapshot, UNREAD)) {
         unread = true;
         for (const file of state.dirty) paths.add(file);
+        continue;
+      }
+      if (off && commandId !== current && !Object.hasOwn(snapshot, LEFT)) {
+        unread = true;
         continue;
       }
       const narrowed = commandId !== current && Object.hasOwn(snapshot, LEFT);
@@ -626,7 +642,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       breaks.push(...found.breaks);
       unchecked.push(...found.unchecked);
     }
-    if (unwatched) for (const file of state.dirty) paths.add(file);
+    if (off) for (const file of state.dirty) paths.add(file);
     if (unread) unchecked.push(...(await notLooked(repo, null)));
     return { changes, breaks: eachOnce(breaks, identityOf), paths, unchecked };
   }
@@ -698,7 +714,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         if (own !== undefined) ledger.putSnapshot(repo.worktree, id, commandId, { ...own.snapshot, [RAN]: MARK });
         const due = dueIn(ledger, repo, id, commandId);
         const state = await stateOf(repo, due.flatMap(({ snapshot }) => filesOf(snapshot)));
-        noteLeft(ledger, repo, id, due, state);
+        noteLeft(ledger, repo, id, due, state, commandId);
         const { changes, breaks, paths, unchecked } = await finish(repo, ledger, id, due, state, expired, commandId);
         rememberChanged(repo, id, changes.map((change) => change.path));
         const mine = await noted(repo, state, [...paths]);
@@ -728,11 +744,20 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         return { ...found, open, unchecked: onceEach([...unchecked, ...found.unchecked]), elsewhere };
       }),
 
-    async unwatched(repo, session) {
+    async unwatched(repo, session, commandId, moment) {
       const { session_id: id } = session;
       const ledger = await deps.ledgerOf();
-      if (ledger === undefined || ledger.snapshots(repo.worktree, id, UNWATCHED).length > 0) return;
-      ledger.putSnapshot(repo.worktree, id, UNWATCHED, { [UNWATCHED]: MARK, [UNREAD]: MARK, [RAN]: MARK });
+      if (ledger === undefined) return;
+      const found = ledger.snapshots(repo.worktree, id, UNWATCHED, commandId);
+      const note = { [UNWATCHED]: MARK, [UNREAD]: MARK };
+      if (moment === 'before') ledger.putSnapshot(repo.worktree, id, commandId, note);
+      // Only a note is taken away: the record of a look made before the command stays.
+      else if (found.some((each) => each.commandId === commandId && Object.hasOwn(each.snapshot, UNWATCHED))) {
+        ledger.takeSnapshot(repo.worktree, id, commandId);
+      }
+      if (!found.some((each) => each.commandId === UNWATCHED)) {
+        ledger.putSnapshot(repo.worktree, id, UNWATCHED, { ...note, [RAN]: MARK });
+      }
     },
 
     async letThrough(repo, session, files) {

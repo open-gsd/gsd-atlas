@@ -1325,10 +1325,14 @@ test('what a command wrote while nothing was confirmed is not held or named afte
   await confirmIn(world.root);
   const after = await world.command('c2', () => world.write('src/b.ts', used(1)));
   assert.deepEqual([after.kind, after.path, namedElsewhere(after)], ['redirect', 'src/b.ts', []], JSON.stringify(after));
+  assert.ok(!after.unchecked?.some((each) => each.reason === 'look_unfinished'), 'an earlier command adds no line');
   const stop = await world.stop('s1');
   assert.deepEqual([stop.kind, stop.path, namedElsewhere(stop)], ['redirect', 'src/b.ts', []], JSON.stringify(stop));
   assert.ok(![after, stop].some((told) => JSON.stringify(told).includes('src/a.ts')), JSON.stringify([after, stop]));
 });
+
+/** The reasons of what a verdict lists as not checked, each once. */
+const reasonsOf = (told: Told): string[] => [...new Set((told.unchecked ?? []).map((each) => each.reason))];
 
 test('a confirmation between the two events of a command names nothing, and the next command is checked', async (t) => {
   const world = await diffWorld(t, { confirm: false });
@@ -1337,9 +1341,44 @@ test('a confirmation between the two events of a command names nothing, and the 
   world.write('src/a.ts', used(1));
   await confirmIn(world.root);
   const after = await world.tell(event('after_action'));
-  assert.deepEqual([after.kind, saidBy(after)], ['proceed', []], JSON.stringify(after));
+  assert.deepEqual([after.kind, saidBy(after), reasonsOf(after)], ['proceed', ['context', 'unchecked'], ['look_unfinished']], JSON.stringify(after));
+  assert.ok(!JSON.stringify(after).includes('src/a.ts'), JSON.stringify(after));
   const next = await world.command('c2', () => world.write('src/b.ts', used(1)));
   assert.deepEqual([next.kind, next.path], ['redirect', 'src/b.ts'], JSON.stringify(next));
+  assert.ok(!reasonsOf(next).includes('look_unfinished'), JSON.stringify(next));
+});
+
+test('of two commands that run while the profile is confirmed, neither calls a file another\'s', async (t) => {
+  const world = await diffWorld(t, { confirm: false });
+  const event = (id: string, kind: string, agent: string) => ({ id, kind, action: 'command', session: { ...sessionIn(world.root), agent_id: agent } });
+  await world.tell(event('c1', 'before_action', 'one'));
+  await world.tell(event('c2', 'before_action', 'two'));
+  await confirmIn(world.root);
+  await world.tell(event('c1', 'after_action', 'one'));
+  world.write('src/b.ts', used(1));
+  const second = await world.tell(event('c2', 'after_action', 'two'));
+  assert.deepEqual([second.kind, namedElsewhere(second), reasonsOf(second)], ['proceed', [], ['look_unfinished']], JSON.stringify(second));
+});
+
+test('what a command wrote whose profile was lost while it ran is not named after a new confirmation', async (t) => {
+  const world = await diffWorld(t);
+  const event = (kind: string) => ({ id: 'c1', kind, action: 'command', session: sessionIn(world.root) });
+  await world.tell(event('before_action'));
+  world.write('src/a.ts', used(1));
+  fs.rmSync(path.join(world.root, 'okf/atlas/environment-profile.md'));
+  await world.tell(event('after_action'));
+  await confirmIn(world.root);
+  const stop = await world.stop('s1');
+  assert.deepEqual([stop.kind, namedElsewhere(stop)], ['proceed', []], JSON.stringify(stop));
+});
+
+test('an event after anything but a command leaves no note', async (t) => {
+  const world = await diffWorld(t, { confirm: false });
+  await world.tell({ id: 'e1', kind: 'after_action', action: 'edit', session: sessionIn(world.root) });
+  await confirmIn(world.root);
+  world.write('src/other.ts', PLAIN);
+  const stop = await world.stop('s1');
+  assert.deepEqual(namedElsewhere(stop), ['src/other.ts'], JSON.stringify(stop));
 });
 
 for (const held of [false, true]) {
