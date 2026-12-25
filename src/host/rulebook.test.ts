@@ -887,3 +887,76 @@ test('a closed range names a replacement from its own lines alone, whatever newe
   // An open range reaches the newer lines, so without them it is not known that the replacement is in all of it.
   assert.deepEqual((await judgedUse(t, own, '>=20.0.0', 'soot')).breaks, []);
 });
+
+test('what is experimental on the range and stable in a newer line is advice that says since which line', async (t) => {
+  const released = [20, 22, 24];
+  const catalog = await rangeCatalog(t, [], released);
+  const call = (module: string, name: string, stability: number | null) => ({
+    type: 'method',
+    name,
+    textRaw: `\`${module}.${name}()\``,
+    ...(stability === null ? {} : { stability }),
+    meta: { added: ['v20.0.0'] },
+  });
+  // What each line says: `glow` settles in line 22, `dim` settles there and is taken back, `soot` never does. The page of
+  // `kiln` settles in line 22, and `bake` has no level of its own.
+  const said: Readonly<Record<number, readonly [number, number, number, number]>> = { 20: [1, 1, 1, 1], 22: [2, 2, 1, 2], 24: [2, 1, 1, 2] };
+  for (const line of released) {
+    const [glow, dim, soot, kiln] = said[line] ?? [0, 0, 0, 0];
+    const page = (name: string, methods: readonly unknown[], more: Readonly<Record<string, unknown>> = {}) => ({
+      type: 'module',
+      name,
+      textRaw: name,
+      source: `doc/api/${name}.md`,
+      meta: { added: ['v20.0.0'] },
+      methods,
+      ...more,
+    });
+    const modules = [
+      page('widgets', [call('widgets', 'glow', glow), call('widgets', 'dim', dim), call('widgets', 'soot', soot)]),
+      page('kiln', [call('kiln', 'bake', null)], { stability: kiln }),
+    ];
+    const version = `${String(line)}.99.0`;
+    const parsed = parseNodeApi({ modules }, { version, sourceUrl: `https://docs.example.invalid/${version}/all.json`, readAt: '2026-12-23T00:00:00.000Z' });
+    assert.ok(!('error' in parsed), JSON.stringify(parsed));
+    catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  }
+  const analyser = createUseAnalyser({ engine, moduleDirs: [path.join(BUILTIN, 'typescript'), path.join(BUILTIN, 'javascript')] });
+  t.after(() => analyser.dispose());
+  const judged = async (code: string, engines: string) => {
+    const input = { lane: 'fast', enforcing: true, changes: [{ path: 'src/a.ts', before: null, after: code }], platform: 'node', engines } as const;
+    const { breaks, advice } = await judge(input, { facts: factsFrom(catalog, engines), analyser });
+    const told = (findings: typeof breaks) =>
+      findings.map(({ rule, key, facts }) => ({
+        rule: rule.id,
+        key,
+        statements: facts.map(({ statement }) => statement),
+        cited: facts.map(({ citation }) => citation.read_at_version),
+      }));
+    return { breaks: told(breaks), advice: told(advice) };
+  };
+  const use = (module: string, name: string) => `import { ${name} } from 'node:${module}';\n${name}();\n`;
+
+  assert.deepEqual(await judged(use('widgets', 'glow'), '^20.0.0'), {
+    breaks: [],
+    advice: [
+      {
+        rule: 'atlas/experimental-api',
+        key: 'node:widgets#glow',
+        statements: ['node:widgets#glow has stability 1 (experimental) in Node 20.99.0.', 'From Node 22 on, node:widgets#glow is stable.'],
+        cited: ['20.99.0', '22.99.0'],
+      },
+    ],
+  });
+  const kiln = await judged(use('kiln', 'bake'), '^20.0.0');
+  assert.deepEqual([kiln.breaks, kiln.advice.map(({ key, cited }) => [key, cited])], [[], [['node:kiln', ['20.99.0', '22.99.0']]]]);
+  for (const name of ['dim', 'soot']) {
+    const found = await judged(use('widgets', name), '^20.0.0');
+    assert.deepEqual([found.breaks.map(({ key }) => key), found.advice], [[`node:widgets#${name}`], []], name);
+  }
+  // With no line above the range there is nothing to say it: the newest line is the range's own.
+  const own = await judged(use('widgets', 'soot'), '>=20.0.0 <25.0.0');
+  assert.deepEqual(own.breaks.flatMap(({ statements }) => statements).length, 1);
+  assert.equal(factsFrom(catalog, '>=20.0.0').api('node:widgets#glow')?.later, undefined);
+  assert.equal(factsFrom(catalog, null).api('node:widgets#glow')?.later, undefined);
+});
