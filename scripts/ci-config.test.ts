@@ -196,22 +196,22 @@ test('no workflow fetches a corpus', () => {
   }
 });
 
-test('ci.yml jobs are exactly atlas-check, grammar, static, test', () => {
-  assert.deepEqual([...jobs(readLines('ci.yml')).keys()].sort(), ['atlas-check', 'grammar', 'static', 'test']);
+test('ci.yml jobs are exactly atlas-check, docs, grammar, required, scope, static, test', () => {
+  assert.deepEqual([...jobs(readLines('ci.yml')).keys()].sort(), ['atlas-check', 'docs', 'grammar', 'required', 'scope', 'static', 'test']);
 });
 
 // D-42: the repository judges its own pull requests, with the command every CI system can use (D-10).
 const ATLAS_CHECK = 'atlas-check';
 const ATLAS_COMMAND = 'node dist/bin/gsd-atlas.js check --base "$BASE_SHA"';
 
-test('ci.yml: the atlas check runs on pull requests, reads only and is needed by no job', () => {
+test('ci.yml: the atlas check runs on pull requests, reads only and holds no job back', () => {
   const lines = readLines('ci.yml');
   const all = jobs(lines);
   const body = all.get(ATLAS_CHECK);
   assert.ok(body !== undefined, `the ${ATLAS_CHECK} job is missing`);
   const text = body.join('\n');
 
-  assert.match(text, /^ {4}if:\s*github\.event_name == 'pull_request'\s*$/m, 'it runs for pull requests only');
+  assert.match(text, /^ {4}if:\s*github\.event_name == 'pull_request' && needs\.scope\.outputs\.docs_only != 'true'\s*$/m, 'it runs for pull requests that change code');
   assert.match(text, /^ {4}runs-on:\s*ubuntu-latest\s*$/m);
   assert.match(text, /node-version:\s*"24\.16\.0"/);
   assert.match(text, /^ {10}fetch-depth:\s*0\s*$/m, 'the base commit is in the checkout');
@@ -231,8 +231,10 @@ test('ci.yml: the atlas check runs on pull requests, reads only and is needed by
   const known = actions(all.get('static') ?? []);
   for (const action of actions(body)) assert.ok(known.includes(action), `a new action or pin: ${action}`);
 
-  // No job waits for it, so it can not hold another one back.
+  // No job waits for it, so it can not hold another one back. `required` waits to print its result, and does not judge it
+  // (ci-scope.test.ts runs that step).
   for (const [name, other] of all) {
+    if (name === 'required') continue;
     const needs = other.findIndex((l) => /^ {4}needs:/.test(l));
     if (needs < 0) continue;
     assert.ok(![other[needs] ?? '', ...blockUnder(other, needs)].join('\n').includes(ATLAS_CHECK), `job ${name} needs ${ATLAS_CHECK}`);

@@ -18,9 +18,36 @@ defaults:
     shell: bash
 
 jobs:
+  # A pull request that changes documentation only runs `docs` in place of the jobs that test code. Any other event, such
+  # as a push to main, has no answer here and counts as code.
+  scope:
+    name: Change scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Both commits of the pull request, and where they meet, have to be in the checkout.
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.16.0"
+      - name: Read what changed
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-scope.ts --base "$BASE_SHA" --head "$HEAD_SHA"
+
   # Cheap, OS-independent checks run once.
   static:
     name: Static checks
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -46,13 +73,14 @@ jobs:
           npm publish --dry-run --ignore-scripts --tag "$tag"
 
   # gsd-atlas judges its own pull requests with `gsd-atlas check`, the command any CI system can run; no published action
-  # is involved. It is not a required check until the team decides, and no other job needs it. Its result is the command's
-  # exit code: 4 for a rule break and 5 when rules apply and none could be checked. While nobody has confirmed the profile
-  # nothing is enforced and the job passes. The branch's code runs here, so the event is pull_request: a read-only token,
-  # no stored credentials and no secrets, also for a pull request from a fork.
+  # is involved. It is not a required check until the team decides, and `required` needs it only to print its result. Its
+  # result is the command's exit code: 4 for a rule break and 5 when rules apply and none could be checked. While nobody
+  # has confirmed the profile nothing is enforced and the job passes. The branch's code runs here, so the event is
+  # pull_request: a read-only token, no stored credentials and no secrets, also for a pull request from a fork.
   atlas-check:
     name: Atlas check
-    if: github.event_name == 'pull_request'
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,6 +103,8 @@ jobs:
   # Node 24.16.0 is the floor (24.15.0 truncates TEXT at NUL in node:sqlite); 26 is the next LTS.
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     # Windows is postponed past the initial alpha (Decision 2026-10-18, Decision 2) and is not run here; windows-latest is
@@ -115,6 +145,8 @@ jobs:
   # The only job that fetches the wasi-sdk toolchain: rebuild grammars on every OS and compare hashes (D-07).
   grammar:
     name: Grammar rebuild (${{ matrix.os }})
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     # Windows is postponed past the initial alpha (Decision 2026-10-18, Decision 2) and is not run here; windows-latest is
@@ -144,3 +176,52 @@ jobs:
       - name: Report rebuild hashes
         run: node scripts/grammar-build.ts --report
       - run: npm run grammar:verify
+
+  # The tests that read documentation, in place of the jobs above. Nothing is built first; a test that needs dist/ builds it.
+  docs:
+    name: Documentation checks
+    needs: scope
+    if: needs.scope.outputs.docs_only == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.16.0"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # `node --test` with no file would run the whole suite, so an empty list is an error.
+      - name: Run the tests that read documentation
+        run: |
+          tests=$(node scripts/ci-scope.ts --print-tests)
+          if [ -z "$tests" ]; then echo "no documentation tests are listed" >&2; exit 1; fi
+          echo "$tests" | xargs node --test
+
+  # The one check for the rule set of main to name: it runs for every change and judges the jobs that should have run.
+  required:
+    name: Required checks
+    needs: [scope, static, atlas-check, test, grammar, docs]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Judge the results
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          DOCS_ONLY: ${{ needs.scope.outputs.docs_only }}
+          STATIC: ${{ needs.static.result }}
+          ATLAS_CHECK: ${{ needs.atlas-check.result }}
+          TEST: ${{ needs.test.result }}
+          GRAMMAR: ${{ needs.grammar.result }}
+          DOCS: ${{ needs.docs.result }}
+        run: |
+          echo "scope=$SCOPE docs_only=$DOCS_ONLY static=$STATIC test=$TEST grammar=$GRAMMAR docs=$DOCS"
+          echo "atlas-check=$ATLAS_CHECK (printed, it does not decide)"
+          if [ "$SCOPE" != success ]; then echo "the change scope is not known" >&2; exit 1; fi
+          if [ "$DOCS_ONLY" = true ]; then wanted=("$DOCS"); else wanted=("$STATIC" "$TEST" "$GRAMMAR"); fi
+          for result in "${wanted[@]}"; do
+            if [ "$result" != success ]; then echo "a job that had to succeed did not: $result" >&2; exit 1; fi
+          done
