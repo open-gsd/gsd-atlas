@@ -9,6 +9,17 @@ import { familiesOf } from './policy.ts';
 import type { Sdk } from './sdk.ts';
 import { typescriptFamily } from './typescript.ts';
 
+/** What one line newer than every line of the range says of an API, on the page that would be cited for it. */
+export interface LaterLine {
+  /** The level as text, or null when the line states none. */
+  readonly stability: string | null;
+  /** The line has no entry for the API at all. */
+  readonly absent?: true;
+  readonly version: string;
+  readonly source: string;
+  readonly read_at: string;
+}
+
 /**
  * What is known about one API: from the Node lines of the range and the newer ones that the catalog holds (every held
  * line without a range), or from the installed declarations that mark it, where the versions are empty. Level, note and
@@ -36,6 +47,8 @@ export interface ApiFacts {
    * and it has no level.
    */
   readonly gone?: true;
+  /** What each held line newer than every line of the range says, the newest first (D-62). Absent: none is held. */
+  readonly later?: readonly LaterLine[];
 }
 
 export interface FactsPort {

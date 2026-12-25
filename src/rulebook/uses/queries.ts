@@ -199,6 +199,14 @@ const GUARDS = `
 
 (assignment_expression right: (_) @gives.value)
 
+; A property that an assignment or a shorthand writes, which may then hold the running version.
+(assignment_expression left: (member_expression property: (property_identifier) @kept.name) right: (_) @kept.value)
+
+(object (shorthand_property_identifier) @kept.short)
+
+; An object that a property is given holds what is written in it, and is not that itself.
+(pair value: (object) @bag.value)
+
 ; A call that is a statement, which may end the program.
 (expression_statement (call_expression function: (_) @stop.callee)) @stop.node
 
@@ -402,15 +410,93 @@ const TYPED_REFS = `
 (public_field_definition name: (property_identifier) @gives.name value: (_) @gives.value)
 `;
 
+/**
+ * What is asked besides of a file that names `createRequire` or calls `import()`, and of no other, since a match of every
+ * call is work: what each call calls and is given. The two are joined by where both end, since a pattern that began at the
+ * call would wait for what it is given below a chain of any length.
+ */
+const CALLS = `
+(call_expression function: (_) @invoked.callee) @invoked.node
+`;
+
+/** A literal first may make a load where `createRequire` gave what is called. */
+const CREATED = `
+(arguments . (string) @given.source) @given.arguments
+`;
+
+/** A function or a name after a comma takes a failure for `.then`, and a function that `.then` is given names the module. */
+const THENS = `
+(arguments "," . [(arrow_function) (function_expression) (identifier) (member_expression) (call_expression)] @second.argument) @second.arguments
+
+(arguments . (arrow_function parameter: (identifier) @first.param)) @first.arguments
+`;
+
+/** A list may be one that is waited for, and a pattern takes it apart by position. */
+const LISTS = `
+(arguments . (array (_) @list.element)) @list.arguments
+
+(array_pattern (_) @slot.element) @slot.pattern
+
+(array_pattern "," @slot.comma) @slot.pattern
+`;
+
+const PLAIN_THENS = `
+(arguments . [
+    (arrow_function parameters: (formal_parameters . (_) @first.param))
+    (function_expression parameters: (formal_parameters . (_) @first.param))
+]) @first.arguments
+`;
+
+const TYPED_THENS = `
+(arguments . [
+    (arrow_function parameters: (formal_parameters . [(required_parameter pattern: (_) @first.param) (optional_parameter pattern: (_) @first.param)]))
+    (function_expression parameters: (formal_parameters . [(required_parameter pattern: (_) @first.param) (optional_parameter pattern: (_) @first.param)]))
+]) @first.arguments
+`;
+
 export interface UseQueries {
   readonly tags: string;
   readonly refs: string;
   readonly imports: string;
 }
 
-export const USE_QUERIES: { readonly javascript: UseQueries; readonly typescript: UseQueries } = {
-  javascript: { tags: TAGS + PLAIN_TAGS, refs: REFS + PLAIN_REFS + GUARDS, imports: IMPORTS },
-  typescript: { tags: TAGS + TYPED_TAGS, refs: REFS + TYPED_REFS + GUARDS, imports: IMPORTS + TYPED_IMPORTS },
+/**
+ * The ways of loading that a text may use, as far as its words say. Each asks for queries of its own, so that a file pays
+ * for no more than its words call for. `takes`, `thens` and `lists` are of a file that calls `import()`: something takes a
+ * promise on, `.then` does, and `Promise.all` or `Promise.allSettled` waits for a list.
+ */
+export interface Ways {
+  readonly creates: boolean;
+  readonly takes: boolean;
+  readonly thens: boolean;
+  readonly lists: boolean;
+}
+
+export function waysOf(content: string): Ways {
+  // The call on one line, also with a comment before its bracket: the word at the end of a line of prose is no call.
+  const imports = /\bimport[ \t]*(\(|\/\*)/.test(content);
+  return {
+    creates: content.includes('createRequire'),
+    takes: imports && /\.\s*(then|catch|finally)\b/.test(content),
+    thens: imports && /\.\s*then\b/.test(content),
+    lists: imports && /\bPromise\s*\.\s*all/.test(content),
+  };
+}
+
+/** The queries of one language, for the ways that a text may load. */
+export type Language = (ways: Ways) => UseQueries;
+
+const language = (tags: string, refs: string, thenParameters: string, imports: string): Language => {
+  return ({ creates, takes, thens, lists }) => {
+    const calls = creates || takes || lists ? CALLS : '';
+    const more = [calls, creates ? CREATED : '', thens ? THENS + thenParameters : '', lists ? LISTS : ''].join('');
+    return { tags, refs: refs + more + GUARDS, imports };
+  };
+};
+
+export const USE_QUERIES: { readonly javascript: Language; readonly typescript: Language } = {
+  javascript: language(TAGS + PLAIN_TAGS, REFS + PLAIN_REFS, PLAIN_THENS, IMPORTS),
+  typescript: language(TAGS + TYPED_TAGS, REFS + TYPED_REFS, TYPED_THENS, IMPORTS + TYPED_IMPORTS),
 };
 
 /** The captures of one match, by name. */

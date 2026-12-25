@@ -146,6 +146,8 @@ interface Entry {
   readonly lowerBound?: true;
   readonly note?: string;
   readonly undated?: true;
+  /** What the lines above the target say of the name, newest first, each with its number. Unsaid: no such line is held. */
+  readonly later?: readonly (readonly [number, Level | 'none' | 'absent'])[];
 }
 
 interface Case {
@@ -616,6 +618,102 @@ const CASES: readonly Case[] = [
     compared: [7],
     says: ['break spin: whole', 'pass', 'pass'],
   },
+  // Experimental on the target and stable later (D-62).
+  {
+    name: 'experimental, and stable in every newer line',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'stable'], [7, 'stable']] } },
+    says: ['pass', 'advice spin: any stable [stable since 7]', 'pass'],
+  },
+  {
+    name: 'experimental, and stable in the newest line but not in the one before',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'stable'], [7, 'experimental']] } },
+    says: ['pass', 'advice spin: any stable [stable since 8]', 'pass'],
+  },
+  {
+    name: 'experimental, and experimental in the newest line too',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'experimental'], [7, 'stable']] } },
+    says: ['pass', 'break spin: any stable', 'pass'],
+  },
+  {
+    name: 'experimental, and deprecated in the newest line',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'deprecated'], [7, 'stable']] } },
+    says: ['pass', 'break spin: any stable', 'pass'],
+  },
+  {
+    name: 'experimental, and legacy in the newest line',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'legacy']] } },
+    says: ['pass', 'break spin: any stable', 'pass'],
+  },
+  {
+    name: 'experimental, and the newest line has no entry of it',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'absent'], [7, 'stable']] } },
+    says: ['pass', 'break spin: any stable', 'pass'],
+  },
+  {
+    name: 'experimental, stated stable in one line and with no level in the newer ones and between',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[9, 'none'], [8, 'stable'], [7, 'none'], [6, 'stable'], [5, 'experimental']] } },
+    says: ['pass', 'advice spin: any stable [stable since 6]', 'pass'],
+  },
+  {
+    name: 'experimental, and no newer line states a level',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'none'], [7, 'none']] } },
+    says: ['pass', 'break spin: any stable', 'pass'],
+  },
+  {
+    name: 'experimental, stated experimental and then with no level',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'none'], [7, 'experimental'], [6, 'stable']] } },
+    says: ['pass', 'break spin: any stable', 'pass'],
+  },
+  {
+    name: 'experimental by the level of its module’s page, which is stable later',
+    facts: { module: { level: 'experimental', later: [[8, 'stable']] }, spin: { level: 'experimental', page: true, later: [[8, 'stable']] } },
+    says: ['pass', 'advice module: any stable [from module] [stable since 8]', 'pass'],
+  },
+  {
+    name: 'described by no document of an experimental module, which is stable later',
+    facts: { module: { level: 'experimental', later: [[8, 'stable']] } },
+    says: ['pass', 'advice module: any stable [stable since 8]', 'pass'],
+  },
+  {
+    name: 'described by no document of an experimental module, which is experimental later',
+    facts: { module: { level: 'experimental', later: [[8, 'experimental']] } },
+    says: ['pass', 'break module: any stable', 'pass'],
+  },
+  {
+    name: 'described by a newer line alone, which calls it experimental, in a module that is stable later',
+    facts: { module: { level: 'experimental', later: [[8, 'stable']] }, spin: { undescribed: true, later: [[8, 'experimental']] } },
+    says: ['pass', 'break module: any stable', 'pass'],
+  },
+  {
+    name: 'described by a newer line alone, which calls it stable',
+    facts: { module: { level: 'experimental', later: [[8, 'experimental']] }, spin: { undescribed: true, later: [[8, 'stable']] } },
+    says: ['pass', 'advice module: any stable [stable since 8]', 'pass'],
+  },
+  {
+    name: 'missing in an experimental module that is stable later',
+    facts: { module: { level: 'experimental', later: [[8, 'stable']] }, spin: LATER },
+    says: ['break spin: whole', 'advice module: any stable [stable since 8]', 'pass'],
+  },
+  {
+    name: 'experimental and stable later, in an experimental module that is not, and missing',
+    facts: { module: { level: 'experimental', later: [[8, 'experimental']] }, spin: { added: 4, level: 'experimental', later: [[8, 'stable']] } },
+    says: ['break spin: whole', 'advice spin: any stable [stable since 8] + break module: any stable', 'pass'],
+  },
+  {
+    name: 'experimental, in an experimental module that alone is stable later, and missing',
+    facts: { module: { level: 'experimental', later: [[8, 'stable']] }, spin: { added: 4, level: 'experimental', later: [[8, 'experimental']] } },
+    says: ['break spin: whole', 'break spin: any stable + advice module: any stable [stable since 8]', 'pass'],
+  },
+  {
+    name: 'deprecated, and replaced by one that is experimental in the newest line',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'turn' }, turn: { later: [[8, 'experimental']] } },
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+  },
+  {
+    name: 'deprecated, and replaced by one that is experimental on the target and stable later',
+    facts: { module: MODULE, spin: { level: 'deprecated', replacement: 'turn' }, turn: { level: 'experimental', later: [[8, 'stable']] } },
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+  },
   // A replacement that the mark of a declaration names.
   { name: 'marked, with a replacement that nothing speaks against', facts: { module: MODULE }, mark: { replacement: 'turn' }, says: ['pass', 'pass', 'break spin: use turn'] },
   {
@@ -641,7 +739,8 @@ const CASES: readonly Case[] = [
 const factsOf = (written: Written, { facts, builtin, mark, ready = [3, 4, 5, 6], needed = [3, 4, 5, 6], reached }: Case): FactsPort => {
   const apis = new Map(
     Object.entries(facts).map(([name, entry]) => {
-      const { added = 1, removed = [], level = 'stable', replacement, gone, undescribed, note } = entry;
+      const { added = 1, removed = [], level = 'stable', replacement, gone, undescribed, note, later } = entry;
+      const read = { source: 'https://docs.example.invalid/gears.json', read_at: '2026-12-24T08:00:00.000Z' };
       const api: ApiFacts = {
         added: [written.version(added)],
         removed: [removed].flat().map(written.version),
@@ -655,6 +754,16 @@ const factsOf = (written: Written, { facts, builtin, mark, ready = [3, 4, 5, 6],
         lower_bound: entry.lowerBound === true,
         ...(gone === true ? { gone } : {}),
         ...(undescribed === true ? { undescribed } : {}),
+        ...(later === undefined
+          ? {}
+          : {
+              later: later.map(([line, said]) => ({
+                ...read,
+                stability: said === 'none' || said === 'absent' ? null : written.level[said],
+                version: written.version(line),
+                ...(said === 'absent' ? { absent: true as const } : {}),
+              })),
+            }),
       };
       return [written.key[name as Name], api] as const;
     }),
@@ -694,15 +803,17 @@ const useOf = (written: Written, { uses = 'spin', guard, compared, takes, dynami
 });
 
 /** What the sentences of a finding add to what was found: which of the things that may be said of it they say. */
-function said({ facts: [first, second] }: Found): string {
+function said({ facts: [first, ...more] }: Found): string {
   const { statement, citation } = first as Found['facts'][number];
+  const stable = more.map((fact) => /^From \S+ (\d+) on, /.exec(fact.statement)?.[1]).find((line) => line !== undefined);
   const since = /no longer has .* since (\d+)/.exec(statement)?.[1];
   const marks = [
     ...(statement.includes(' is held by ') ? ['held'] : []),
     ...(since === undefined ? [] : [`gone since ${since}`]),
     ...(statement.includes(' comes from ') ? ['from module'] : []),
-    ...(second === undefined ? [] : ['note']),
+    ...(more.some((fact) => fact.statement.startsWith('The note on it reads:')) ? ['note'] : []),
     ...(citation.read_at === undefined ? ['undated'] : []),
+    ...(stable === undefined ? [] : [`stable since ${stable}`]),
   ];
   return marks.map((mark) => ` [${mark}]`).join('');
 }
@@ -824,6 +935,20 @@ test('each sentence says what the facts hold of the name', () => {
     assert.ok(stated({ level: 'deprecated', note: 'Read this first.' }).includes(fill(words.noteFact, { note: 'Read this first.' })));
     const subject = fill(words.comesFrom, { api: spin, module: key.module });
     assert.ok(stated({ level: 'deprecated', page: true }).includes(fill(words.deprecatedFact, { subject, version: version(6) })));
+  }
+});
+
+test('a finding that is advice for a stable later line says which, and cites that line’s page', () => {
+  for (const written of [NODE_WRITTEN, GIZMO_WRITTEN]) {
+    const { sdk, key, version } = written;
+    const later: Entry['later'] = [[8, 'stable'], [7, 'stable'], [6, 'experimental']];
+    const one: Case = { name: 'later', facts: { module: MODULE, spin: { level: 'experimental', later } }, says: ['', '', ''] };
+    const { sentences, citations } = judged(written, one);
+    assert.ok(sentences.includes(fill(policyWords(sdk.nouns).stableFact, { line: '7', subject: key.spin })), JSON.stringify(sentences));
+    assert.deepEqual(
+      citations.map(({ read_at_version }) => read_at_version),
+      [version(6), version(7)],
+    );
   }
 });
 

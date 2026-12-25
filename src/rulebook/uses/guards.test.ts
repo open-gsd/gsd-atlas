@@ -297,8 +297,8 @@ test('a comparison of the version names the newest version it says, on whichever
     ['22 <= major', '22'],
     ["process.version < 'v22.3'", '22.3'],
     ["process.version > 'v22.3.0'", '22.3.1'],
-    ["semver.satisfies(process.version, '>=18 <22')", '22'],
-    ["semver.satisfies(process.version, '<=21')", '22'],
+    ["semver.satisfies(process.version, '>=18 <22')", '22 18.0.0 <22.0.0-0'],
+    ["semver.satisfies(process.version, '<=21')", '22 <22.0.0-0'],
     ["semver.satisfies(process.version, '^18.0.0 || ^22.12.0')", '18.0.0 <19.0.0-0||>=22.12.0 <23.0.0-0'],
     ["semver.cmp(process.version, '>=', '22.1.0')", '22.1.0'],
     ["atLeast(process.versions.node, 22)", '22'],
@@ -664,6 +664,33 @@ test('a comparison counts whatever its branch does, and a mention of the version
     ['const isBun = !!process.versions.bun;\nif (!isBun) patch();\nwidgets.spin();', [null]],
     ['const headers = { ua: `x/${process.version}` };\nif (!headers.auth) login();\nwidgets.spin();', [null]],
     ['const info = { node: process.version };\nif (verbose(info)) report();\nwidgets.spin();', [null]],
+  ]);
+});
+
+test('a range that lets versions through is compared as that range, also with a lower end (D-61)', async () => {
+  const SEMVER = "import semver from 'semver';\n";
+  await check([
+    [`${SEMVER}semver.satisfies(process.version, '>=22 <27');\nwidgets.spin();`, ['compared 27 22.0.0 <27.0.0-0']],
+    [`${SEMVER}semver.satisfies(process.version, '<27');\nwidgets.spin();`, ['compared 27 <27.0.0-0']],
+  ]);
+});
+
+test('a property that the file writes the running version into is read as the version (D-61)', async () => {
+  const MAJOR = "const major = Number(process.versions.node.split('.')[0]);\n";
+  const COMPARED = 'if (info.major < MIN) x();\nwidgets.spin();';
+  await check([
+    [`const info = { major: Number(process.versions.node.split('.')[0]) };\n${COMPARED}`, ['compared ?']],
+    [`${MAJOR}const info = { major };\n${COMPARED}`, ['compared ?']],
+    [`${MAJOR}const info = {};\ninfo.major = major;\n${COMPARED}`, ['compared ?']],
+    ['class Env { version = process.version; check() { if (this.version < MIN) x(); } }\nwidgets.spin();', ['compared ?']],
+    ['class Env { constructor() { this.version = process.version; } check() { if (this.version < MIN) x(); } }\nwidgets.spin();', ['compared ?']],
+    [`${MAJOR}export const info = { env: { major } };\nif (info.env.major < MIN) x();\nwidgets.spin();`, ['compared ?']],
+    // A name that nothing is written into, an object that holds the version and is not it, and an object that the file got
+    // from elsewhere.
+    [`${MAJOR}export const info = { env: { major } };\nif (info.env < MIN) x();\nwidgets.spin();`, [null]],
+    ['console.log(process.version);\nif (row.major < limit) x();\nwidgets.spin();', [null]],
+    [`import other from './other.ts';\n${MAJOR}log({ major });\nif (other.major < MIN) x();\nwidgets.spin();`, [null]],
+    [`const pkg = require('./package.json');\n${MAJOR}log({ major });\nif (pkg.engines.major < MIN) x();\nwidgets.spin();`, [null]],
   ]);
 });
 

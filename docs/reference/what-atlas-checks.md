@@ -21,12 +21,12 @@ In one agent session, an edit that a rule blocks for the third time on the same 
 
 ### Globals that browsers have too
 
-A file loads a Node module when its text after the change has an `import`, an `export … from`, a `require` or an `import()` of a module of Node with a literal name, with `node:` or, for a module that Node also gives without it, without. A type-only import does not load one, and neither does the global `process`. These globals are Node's own and block in every file: `Buffer`, `__dirname`, `__filename`, `clearImmediate`, `exports`, `global`, `module`, `process`, `require` and `setImmediate`. A `@deprecated` mark of the TypeScript library or a type package on a global that browsers have too follows the same condition. A rule of the repository or of a shared folder about a global blocks whatever the file loads. [About how Atlas decides what to block](../explanation/how-atlas-decides-what-to-block.md#why-does-a-browser-global-only-advise-in-some-files) gives the reason.
+A file loads a Node module when its text after the change has an `import`, an `export … from`, a `require`, also one that `createRequire` gives, or an `import()` of a module of Node with a literal name, with `node:` or, for a module that Node also gives without it, without. A type-only import does not load one, and neither does the global `process`. These globals are Node's own and block in every file: `Buffer`, `__dirname`, `__filename`, `clearImmediate`, `exports`, `global`, `module`, `process`, `require` and `setImmediate`. A `@deprecated` mark of the TypeScript library or a type package on a global that browsers have too follows the same condition. A rule of the repository or of a shared folder about a global blocks whatever the file loads. [About how Atlas decides what to block](../explanation/how-atlas-decides-what-to-block.md#why-does-a-browser-global-only-advise-in-some-files) gives the reason.
 
-A new use of a member of `import.meta` blocks when Node's data calls the member experimental or some version of the range lacks it. `import.meta.resolve`, which browsers have, follows the same condition as a browser global. A finding about `import.meta.main`, `import.meta.dirname` or `import.meta.filename`, which no browser has, blocks in every file, so code that is meant only for Deno or Bun needs an [exception](rule-files.md#exceptions). Node's data calls `main` and `resolve` experimental, and the first releases of line 20 lack `dirname` and `filename`.
+A new use of a member of `import.meta` blocks when Node's data calls the member experimental, and [no newer line calls it stable](#experimental-on-your-range-stable-in-a-newer-line), or some version of the range lacks it. `import.meta.resolve`, which browsers have, follows the same condition as a browser global. A finding about `import.meta.main`, `import.meta.dirname` or `import.meta.filename`, which no browser has, blocks in every file, so code that is meant only for Deno or Bun needs an [exception](rule-files.md#exceptions). Node's data calls `main` and `resolve` experimental, and the first releases of line 20 lack `dirname` and `filename`.
 
 - Atlas goes by the name in the import, not by what a bundler or `node_modules` puts in its place. A front-end file that imports a polyfill under the name of a Node module, such as `events`, `buffer`, `path` or `url`, counts as Node code, and a new use of a browser global in it blocks. A file that imports a package under a name of its own does not count.
-- Where the newest Node line that the range reaches marks a global as experimental and a later line calls it stable, a new use of it in Node code blocks. An exception that a person approves opens a global by name. `webcrypto` and `randomUUID` of `node:crypto` are not marked.
+- Where the newest Node line that the range reaches marks a global as experimental and a later line calls it stable, a use of it is [advice](#experimental-on-your-range-stable-in-a-newer-line). One that some version of the range lacks still blocks, as `WebSocket` does on `^20.0.0`. `webcrypto` and `randomUUID` of `node:crypto` are not marked.
 
 | Newest line the range reaches | Globals that Node's document marks as experimental there, and that a later line calls stable |
 | --- | --- |
@@ -38,7 +38,7 @@ A new use of a member of `import.meta` blocks when Node's data calls the member 
 | Rule | Blocks | Advice only | Where it runs |
 | --- | --- | --- | --- |
 | `atlas/api-availability` | A use of a Node API that some version in the confirmed `engines` range lacks, also of an API that Node removed before the lowest version of the range or in it. For a removed API the approved way names what Node names instead, when that is a usable replacement in the sense of `atlas/deprecated-api`. | A use that no form under [Guards](#guards) proves, where the file [asks whether the API is there](#one-question-makes-the-other-uses-advice), [compares the Node version](#tests-of-the-node-version) and compares with a number that is high enough for it, catches around it, or [writes it as one that may be missing](#one-question-makes-the-other-uses-advice) | Every moment below |
-| `atlas/experimental-api` | A use of an API that Node gives stability level 1, any sub-level. No guard excuses it. A member of a module that [no line of the range describes](#where-the-facts-come-from) has the level of its module, and so does a name of the module that no document has an entry for; the finding names the module. In a TypeScript file such a name may be a type, so its import, or its export from the module, blocks only where the file uses the name as a value, and is advice otherwise. A name that has an entry is judged alike in every file, and so is `import * as`, except for an [import that only types use](#imports-that-only-types-use). The [import of a whole module for its stable members](#a-whole-module-for-its-stable-members) passes. Where `atlas/api-availability` finds something for a member of a module and its approved way loads that module, and Node gives the module this level, the finding on the module comes with it, so both are told at once. | That finding on the module, where the one about availability is advice | Every moment below |
+| `atlas/experimental-api` | A use of an API that Node gives stability level 1, any sub-level, unless [a newer line calls it stable](#experimental-on-your-range-stable-in-a-newer-line). No guard excuses it. A member of a module that [no line of the range describes](#where-the-facts-come-from) has the level of its module, and so does a name of the module that no document has an entry for; the finding names the module. In a TypeScript file such a name may be a type, so its import, or its export from the module, blocks only where the file uses the name as a value, and is advice otherwise. A name that has an entry is judged alike in every file, and so is `import * as`, except for an [import that only types use](#imports-that-only-types-use). The [import of a whole module for its stable members](#a-whole-module-for-its-stable-members) passes. Where `atlas/api-availability` finds something for a member of a module and its approved way loads that module, and Node gives the module this level, the finding on the module comes with it, so both are told at once. | [An API that a newer line calls stable](#experimental-on-your-range-stable-in-a-newer-line), and the finding on the module where the one about availability is advice | Every moment below |
 | `atlas/deprecated-api` | A use of an API that Node marks as deprecated (stability 0), or that the installed TypeScript library or type packages mark `@deprecated` where Node's data has no entry for it, when a usable replacement is named. For a mark in Node's data, a usable replacement is a Node API or a JavaScript built-in, such as `Array.isArray`, that every version in the `engines` range has and that Node does not mark as experimental, deprecated or Legacy. | The same when no usable replacement is named; a Legacy API (stability 3) | Every moment below |
 | `atlas/required-reason-api` | Nothing | Nothing | The rule is listed for Apple platforms. No Apple facts are built, so it decides nothing. |
 | `atlas/protected-files` | An agent's change to the environment profile, to a file under `okf/atlas/rules/`, `exceptions/`, `lowered/` or `checklists/`, to the shared rule folder, or to a Markdown file whose `type` is that of one of these. A valid draft under `okf/atlas/drafts/` passes. No exception or lowering opens this rule. | none | The agent's edit hooks, after a shell command, and at Stop |
@@ -46,9 +46,22 @@ A new use of a member of `import.meta` blocks when Node's data calls the member 
 
 `atlas/deprecated-api` tells a constructor from its class: `new Buffer()` and `Buffer()` are uses of the deprecated constructor, `Buffer.from()` is not.
 
+### Experimental on your range, stable in a newer line
+
+A project on an older line would be refused an API that every newer line calls stable, such as `fetch` on `^20.0.0`. So `atlas/experimental-api` gives advice there, not a block. The finding keeps its key and approved way, and says from which line on the API is stable, with that line's document. It holds for an API and for its module alike, and for every moment of judging.
+
+| What the lines above the range say of the API, the newest first | Effect |
+| --- | --- |
+| The newest has it, and the last level stated for it is stable. A line that has the API and states no level takes nothing back: Node's documents drop the mark of some APIs that are stable. | Advice |
+| The last level stated is experimental, also a release candidate, or deprecated or Legacy | Blocks |
+| The newest line does not have the API, or no line above the range states a level | Blocks |
+| There is no line above the range, as with `>=20.0.0` | The levels of the range decide, [as below](#where-the-facts-come-from) |
+
+An experimental API is still never named as an approved way.
+
 ### A whole module for its stable members
 
-Some experimental modules have members that Node calls stable, such as `AsyncLocalStorage` of `node:async_hooks`. `atlas/experimental-api` passes the import of a whole module, by `import * as`, a default `import`, `import x = require()`, `require` or `await import()`, when both hold:
+Some experimental modules have members that Node calls stable, such as `AsyncLocalStorage` of `node:async_hooks`. `atlas/experimental-api` passes the import of a whole module, by `import * as`, a default `import`, `import x = require()`, `require` or `import()`, when both hold:
 
 | Condition | Passes | Blocks as before |
 | --- | --- | --- |
@@ -71,7 +84,9 @@ A use is judged when the text of the file alone proves it.
 | --- | --- |
 | A named, default, namespace or bare `import`, `export … from`, and `import x = require()` | A type-only import or export, a type, and a `.d.ts` file |
 | `require` of a literal name, in a file that does not declare its own `require` | `require` or `import()` of a computed name |
-| `await import()` of a literal name | `import()` without `await` |
+| A call with a literal name of what `createRequire` of `node:module` gives, under any name: `const require = createRequire(import.meta.url); require('widgets')`, `createRequire(__filename)('widgets')` | A function of the file's own or of another module that is called `createRequire`, and a `require` that is given another value later |
+| `await import()` of a literal name, also with `.catch` or `.finally` before the `await` | A promise of `import()` that is handed to other code |
+| A promise of `import()` of a literal name that is awaited later through a name, taken by `.then` with a parameter or a pattern, or one of a list that `Promise.all` or `Promise.allSettled` is given and that is taken apart by position | A second `.then`, what a `.then` gives back, and a list that is kept under one name |
 | Destructuring of a module or of a load, also by assignment, as in `({ spin } = ns)` | A computed member, such as `ns[name]` |
 | A member of a name that an import or a load binds, while nothing shadows it, written as `ns.spin`, `ns['spin']` or a template literal that puts nothing in | A method on a value of unknown type, such as an instance member |
 | A global that the environment has and the file declares nowhere, also as `globalThis.x` or `global.x` | A module or function handed to other code and used there |
@@ -79,6 +94,8 @@ A use is judged when the text of the file alone proves it.
 | A member of `import.meta`, also destructured | An argument or an option of an API |
 | Making an instance of a class of Node's or of a global: `new X()`, and `X()` where the name starts with a capital letter | A name bound to another name, such as `const m = import.meta` |
 | A member below a member, such as `process.mainModule.filename`, judged as the nearest API above it, among its first eight members, that Node's data or an installed mark knows | A member of a name that is declared first and assigned later, as `u.format` after `let u; u = require('util')` |
+
+Where the file hands a promise of `import()` on, as in `export const load = () => import('widgets')` or `import('widgets').then(run)`, the module is loaded and its members are not seen. It is judged as `await import()` that is handed on is: a finding about the module, such as an experimental or a missing module, applies.
 
 A member that is only given a value, as in `process.exitCode = 1`, is a use of it too. Only its missing API finding is advice. A file that gives `Buffer`, `setImmediate`, `clearImmediate`, `__dirname`, `__filename` or `global` a value by its name, as in `Buffer = require('safer-buffer').Buffer`, may use its own, so the built-in rules judge no use of that name anywhere in the file. A hand-written rule still does. A value given to any other global changes nothing.
 
@@ -160,6 +177,7 @@ Advice too, without a question:
 | Code around the use | Example |
 | --- | --- |
 | The body of a `try` that has a `catch` | `try { widgets.spin(); } catch { fallback(); }` |
+| A load whose failure is caught: a `.catch` on the promise of `import()`, or a second function that `.then` is given. It covers what stands before it, also the functions that `.then` is given there | `import('widgets').then((w) => w.spin()).catch(fallback)`, `(await import('widgets').catch(fallback)).spin()` |
 | The code says that the member may be missing: a `?.` after a member that holds it, a default in a pattern, or an assignment to it | `widgets.spin?.fast`, `const { spin = own } = widgets;`, `widgets.spin = own;` |
 
 A `?.` directly after a module, `import.meta` or a global, as in `widgets?.spin`, says nothing of the member.
@@ -194,7 +212,7 @@ The cost: in a file that reads the version, a comparison of something else with 
 
 A result is tested when the call stands in a condition, is negated or compared, is returned by a function, is exported, or is kept in a name that is then tested. A number that is handed to a call without the running version is not read, so `check(22)` compares nothing by itself. A `length`, and another entry of `process.versions`, such as `modules` or `bun`, is no Node version, and what it is compared with does not count.
 
-A number is high enough when the newest version that the comparison names has the API, and so has every newer version of the range. A comparison of the major alone names its whole line, so `22` covers what came in 22.3. With an open side the bound is what is left: `> 21`, `<= 21` and `< 22` all name 22, and so does `'>=18 <22'`. A comparison for being equal, a `case`, and a range of `semver.satisfies` without `<` or `>`, such as `'^22.13.0'`, let only those versions through, so they cover what those versions have.
+A number is high enough when the newest version that the comparison names has the API, and so has every newer version of the range. A comparison of the major alone names its whole line, so `22` covers what came in 22.3. With an open side the bound is what is left: `> 21`, `<= 21` and `< 22` all name 22, and so does `'>=18 <22'`. A range of `semver.satisfies` with `<` or `>` is also weighed as the range that it is, since the file may run where it holds: `'>=22 <27'` covers `spin`, though 27 is no release, and not `turn`, which 22 and 23 lack. `'>=20 <27'` and `'<27'` cover neither. A comparison for being equal, a `case`, and a range of `semver.satisfies` without `<` or `>`, such as `'^22.13.0'`, let only those versions through, so they cover what those versions have.
 
 `major >= 22` does not cover an API that Node 23 got only in a later release, because 23.0 lacks it: for an API that came in 22.12.0 and 23.4.0, it stays a break.
 
@@ -202,7 +220,14 @@ For an API that Node removed, a number above the lowest version of the range and
 
 A lower number changes nothing: `if (major >= 20)` leaves `spin` a break. A number above the newest line that Node has released, such as the status in `res.status !== 200`, is no Node version and covers nothing.
 
-A number that Atlas cannot read covers every API only where one side is the running version itself: what the file reads it from, a name that is declared from it, or a function of the file that gives it back. So `major < MIN`, where `MIN` is imported, covers every API, and so does `if (!atLeast(process.versions.node, MIN)) fail();`. `manifest.version !== cache.version` compares nothing, and neither does a property of an object that holds the version, such as `info.major < MIN`.
+A number that Atlas cannot read covers every API only where one side is the running version itself: what the file reads it from, a name that is declared from it, or a function of the file that gives it back. So `major < MIN`, where `MIN` is imported, covers every API, and so does `if (!atLeast(process.versions.node, MIN)) fail();`. A property is read as the version by its name, where the same file writes the running version, or a part of it, into a property of that name, in an object, a class or an assignment, as in `const info = { major: Number(process.versions.node.split('.')[0]) }; if (info.major < MIN) fail();`. The object that is read must be `this`, or a name that the file declares and did not load from a module.
+
+| Compares nothing | Why |
+| --- | --- |
+| `manifest.version !== cache.version` where the file writes no `version` | No property of that name holds the running version |
+| `pkg.engines.node` of a `pkg` that `require` or `import` gave, or a property of a global or of a name that the file does not declare | The object is from elsewhere |
+| `const { major } = info`, a parameter `{ major }`, `info['major']` | Objects are not followed further than the name of the property |
+| `info.major` where only another file writes `major` | Atlas reads one file at a time |
 
 ### What no question excuses
 
@@ -301,7 +326,7 @@ For a range, Atlas downloads the newest release of each released Node line from 
 | --- | --- |
 | Which versions of the range lack an API | Every line from the lowest one the range reaches to the newest, by the APIs its document describes and by its list of deprecations |
 | What to use instead of an API that those lines no longer describe and name nothing for | The newest release of line 20, for a range that starts above it |
-| The level, the note and the replacement of an API | Those of the newest line that the range itself reaches. A later line gives none. A level that only the page of a module gives counts when the lowest line of the range that has the page and the newest line of the range agree on it. Where only one line of the range has the page, that line decides. |
+| The level, the note and the replacement of an API | Those of the newest line that the range itself reaches. A later line gives none, and says only whether an experimental API [has become stable](#experimental-on-your-range-stable-in-a-newer-line). A level that only the page of a module gives counts when the lowest line of the range that has the page and the newest line of the range agree on it. Where only one line of the range has the page, that line decides. |
 | The level of a member of a module that only newer lines describe, as after Node gave an older API a new name | That of its module on the range. It is given when every line of the range is in the catalog. |
 | The level of a name of a module that no document has an entry for, such as a method that is documented only for a class's instances or a misspelled name | That of its module on the range, on the same condition. Below a member that has an entry, that member's answer holds. |
 

@@ -1,6 +1,7 @@
 /**
  * Which APIs a file's text uses, as far as the text alone proves it (RULE-05, D-01). Every module is read, Node's and any
- * other: an import, a re-export, a `require`, an awaited import with a literal name, a member of a name those bind while
+ * other: an import, a re-export, a `require`, also one that `createRequire` gives, an `import()` with a literal name,
+ * awaited or taken by `.then`, a member of a name those bind while
  * nothing shadows it, and a global the environment has that the file declares nowhere. A member of `import.meta` is one of
  * a global of that name. Making an instance of a class is a use beside the use of the class. A computed member, a name handed on and a method on a value of unknown type give nothing: a member
  * is never matched by its name alone. A TypeScript file can name a type as it names a value, so an import that no value
@@ -25,8 +26,8 @@ import { conditionsOf, guardOf } from './guards.ts';
 import type { Conditions, Expressions, Guard } from './guards.ts';
 import { NODE_RUNTIME } from './node-runtime.ts';
 import { apiKey, moduleOfKey } from './key.ts';
-import { matchesOf, USE_QUERIES } from './queries.ts';
-import type { Match, UseQueries } from './queries.ts';
+import { matchesOf, USE_QUERIES, waysOf } from './queries.ts';
+import type { Language, Match, UseQueries, Ways } from './queries.ts';
 import { workBound } from './work.ts';
 import type { Spend } from './work.ts';
 
@@ -46,8 +47,8 @@ const NOT_A_USE = new Set(['globalThis', 'global', 'require', 'process']);
 const IMPORT_META = 'import.meta';
 
 /**
- * `deferred_import`: a literal `import()` that no `await` stands directly before, such as one behind `.then` or in a
- * function that is called later. It loads the module and says nothing of its members.
+ * `deferred_import`: a literal `import()` whose promise the file hands on, or takes in no way that shows the module, such
+ * as one that a function gives back. It loads the module and says nothing of its members.
  *
  * `construct`: an instance is made of a class of Node's or of a global, by `new X()`, or by `X()` where the last name of
  * `X` starts with a capital letter. Its key is that of the class with `.new` behind it. `X.from()`, `instanceof X`,
@@ -131,7 +132,7 @@ export interface AnalyseInput {
 }
 
 /** What the caller knows about the environment. */
-type Environment = Pick<AnalyseInput, 'isNodeModule' | 'isGlobal'> & { readonly spend: Spend };
+type Environment = Pick<AnalyseInput, 'isNodeModule' | 'isGlobal'> & { readonly spend: Spend; readonly loading: boolean };
 
 export interface UseAnalyser {
   /** Never rejects: what cannot be read is `unchecked`. */
@@ -151,10 +152,36 @@ const at = (capture: Capture): string => nodeOf(capture.span);
 /** Where a node ends. A member ends with its property, or with the bracket after its index. */
 const endOf = ({ span }: Capture): string => `${String(span.endLine)}:${String(span.endColumn)}`;
 
-/** A `require` or an awaited `import()` with a literal name. */
+/** A `require` with a literal name, or what gives the module of an `import()` with one. */
 interface Load {
   readonly specifier: string;
   readonly form: 'require' | 'dynamic_import';
+  readonly span: Span;
+  /** What a `require` calls: the load is one only where that is a loader. */
+  readonly callee?: string;
+  /** A `.catch` on the way to the module takes a failure of the load. */
+  readonly caught?: boolean;
+}
+
+/** A name or a pattern and the value that it is given. */
+interface Declarator {
+  readonly name: Capture;
+  readonly value: Capture;
+}
+
+/** The order in which declarations stand. */
+const byName = (a: Declarator, b: Declarator): number => a.name.span.startLine - b.name.span.startLine || a.name.span.startColumn - b.name.span.startColumn;
+
+/** An `import()` with a literal name, by its call. */
+interface Dynamic {
+  readonly specifier: string;
+  readonly span: Span;
+}
+
+/** `.then`, `.catch` or `.finally` of something. `span` is that of the member, which begins where `object` does. */
+interface Chain {
+  readonly object: string;
+  readonly name: string;
   readonly span: Span;
 }
 
@@ -186,8 +213,23 @@ interface Made {
 /** What the matches say about the expressions of one file. */
 interface Syntax {
   readonly loads: Map<string, Load>;
-  /** The literal `import()` calls that no `await` takes. They give no name a meaning. */
-  readonly deferred: readonly { readonly specifier: string; readonly span: Span }[];
+  /** The literal `import()` calls, and every `await` with what it waits for. */
+  readonly dynamics: ReadonlyMap<string, Dynamic>;
+  readonly awaits: readonly { readonly node: Capture; readonly inner: string }[];
+  /** What each call calls, by the call. */
+  readonly calls: ReadonlyMap<string, string>;
+  readonly chains: ReadonlyMap<string, Chain>;
+  /** The first parameter of a function that is written where `.then` takes one, and its second argument, by the call. */
+  readonly thenParams: ReadonlyMap<string, Capture>;
+  readonly seconds: ReadonlyMap<string, Capture>;
+  /** The lists that `Promise.all` and `Promise.allSettled` are given, by the call. */
+  readonly lists: ReadonlyMap<string, { readonly settled: boolean; readonly of: Capture; readonly elements: Capture[] }>;
+  /** What each array pattern holds, and its commas, which say at which position. */
+  readonly slots: ReadonlyMap<string, { readonly elements: Capture[]; readonly commas: number[] }>;
+  /** The names that their declaration exports. */
+  readonly exported: ReadonlySet<string>;
+  /** The declarations of the names that hold what `createRequire` gives, noted as they are read. */
+  readonly loaders: Set<object>;
   readonly members: ReadonlyMap<string, Member>;
   /** Where `import.meta` stands. */
   readonly metas: ReadonlySet<string>;
@@ -196,7 +238,7 @@ interface Syntax {
   /** Every plain name read or written, by where it stands. */
   readonly names: ReadonlyMap<string, Capture>;
   /** In the order they stand in the file. */
-  readonly declarators: readonly { readonly name: Capture; readonly value: Capture }[];
+  readonly declarators: Declarator[];
   readonly patterns: ReadonlyMap<string, readonly Entry[]>;
   /** The nodes that are given a value by `=`, and the names of small-letter tags: none of them is read as a global. */
   readonly unread: ReadonlySet<string>;
@@ -239,7 +281,51 @@ function touching(intervals: readonly Interval[]): (span: Span) => boolean {
   };
 }
 
-function syntaxOf(matches: readonly Match[]): Syntax {
+/** What calls are given: each by where it ends, which is where the call ends. */
+interface Given {
+  readonly literals: { readonly end: string; readonly specifier: string }[];
+  readonly lists: Map<string, Capture[]>;
+  /** What stands after the first comma. */
+  readonly seconds: Map<string, Capture>;
+  /** The first parameter of a function that is given first. */
+  readonly params: Map<string, Capture>;
+}
+
+/** Notes what `match` says a call is given. False: it says nothing of that. */
+function givenTo(given: Given, match: Match): boolean {
+  const literal = match.get('given.arguments');
+  if (literal !== undefined) {
+    const specifier = unquote((match.get('given.source') as Capture).text);
+    if (specifier !== '') given.literals.push({ end: endOf(literal), specifier });
+    return true;
+  }
+  const list = match.get('list.arguments');
+  if (list !== undefined) {
+    const end = endOf(list);
+    const elements = given.lists.get(end) ?? [];
+    given.lists.set(end, elements);
+    const element = match.get('list.element') as Capture;
+    if (!/^\/[/*]/.test(element.text)) elements.push(element);
+    return true;
+  }
+  const after = match.get('second.arguments');
+  if (after !== undefined) {
+    const end = endOf(after);
+    const argument = match.get('second.argument') as Capture;
+    const held = given.seconds.get(end);
+    if (held === undefined || intervalOf(argument.span).start < intervalOf(held.span).start) given.seconds.set(end, argument);
+    return true;
+  }
+  const first = match.get('first.arguments');
+  if (first !== undefined) {
+    given.params.set(endOf(first), match.get('first.param') as Capture);
+    return true;
+  }
+  return false;
+}
+
+/** `loading`: the file names `createRequire`, so that a call by another name than `require` may load. */
+function syntaxOf(matches: readonly Match[], loading: boolean): Syntax {
   const wraps = new Map<string, string>();
   const defaults = new Map<string, Capture>();
   const members = new Map<string, Member>();
@@ -250,7 +336,18 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const metas = new Set<string>();
   const classes: { readonly capture: Capture; readonly called: boolean }[] = [];
   const loads = new Map<string, Load>();
-  const dynamics = new Map<string, { readonly specifier: string; readonly span: Span }>();
+  const dynamics = new Map<string, Dynamic>();
+  const calls = new Map<string, string>();
+  /** Each call by where it ends, which is where what it is given ends. */
+  const callEnds = new Map<string, { readonly node: string; readonly span: Span }>();
+  /** What calls are given, by where that ends. */
+  const given: Given = { literals: [], lists: new Map(), seconds: new Map(), params: new Map() };
+  const chains = new Map<string, Chain>();
+  const thenParams = new Map<string, Capture>();
+  const seconds = new Map<string, Capture>();
+  const lists = new Map<string, { readonly settled: boolean; readonly of: Capture; readonly elements: Capture[] }>();
+  const slots = new Map<string, { readonly elements: Capture[]; readonly commas: number[] }>();
+  const exported = new Set<string>();
   const awaits: { readonly node: Capture; readonly inner: string }[] = [];
   const declarators: { name: Capture; value: Capture }[] = [];
   /** Where each `?.` of a member starts. */
@@ -312,7 +409,22 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     const call = match.get('require.call');
     if (call !== undefined) {
       const specifier = unquote((match.get('require.source') as Capture).text);
-      if (specifier !== '') loads.set(at(call), { specifier, form: 'require', span: call.span });
+      if (specifier !== '') loads.set(at(call), { specifier, form: 'require', span: call.span, callee: at(match.get('require.name') as Capture) });
+      continue;
+    }
+    const slot = match.get('slot.pattern');
+    if (slot !== undefined) {
+      const held = slots.get(at(slot)) ?? { elements: [], commas: [] };
+      slots.set(at(slot), held);
+      const comma = match.get('slot.comma');
+      const element = match.get('slot.element');
+      if (comma !== undefined) held.commas.push(intervalOf(comma.span).start);
+      else if (element !== undefined && !/^\/[/*]/.test(element.text)) held.elements.push(element);
+      continue;
+    }
+    const exporting = match.get('exported.name');
+    if (exporting !== undefined) {
+      exported.add(at(exporting));
       continue;
     }
     const dynamic = match.get('dynamic.call');
@@ -393,7 +505,18 @@ function syntaxOf(matches: readonly Match[]): Syntax {
       continue;
     }
     const error = match.get('error.node');
-    if (error !== undefined) errors.push(intervalOf(error.span));
+    if (error !== undefined) {
+      errors.push(intervalOf(error.span));
+      continue;
+    }
+    // What is asked only of a file that may load in a further way comes last: no other file pays for looking at it.
+    const invoked = match.get('invoked.node');
+    if (invoked !== undefined) {
+      calls.set(at(invoked), at(match.get('invoked.callee') as Capture));
+      callEnds.set(endOf(invoked), { node: at(invoked), span: invoked.span });
+      continue;
+    }
+    if (givenTo(given, match)) continue;
   }
 
   optionals.sort((x, y) => x - y);
@@ -416,6 +539,33 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     members.set(at(member), { object: at(object), name, span: member.span, optional: takenOptionally(member, object) });
   }
 
+  // What takes a promise on is a call of one of three members.
+  for (const [node, callee] of calls) {
+    const member = members.get(unwrap(callee));
+    if (member !== undefined && /^(then|catch|finally)$/.test(member.name)) chains.set(node, { object: member.object, name: member.name, span: member.span });
+  }
+  for (const [end, param] of given.params) {
+    const call = callEnds.get(end);
+    if (call !== undefined) thenParams.set(call.node, param);
+  }
+  for (const [end, argument] of given.seconds) {
+    const call = callEnds.get(end);
+    if (call !== undefined) seconds.set(call.node, argument);
+  }
+  for (const [end, elements] of given.lists) {
+    const call = callEnds.get(end);
+    const member = call === undefined ? undefined : members.get(unwrap(calls.get(call.node) as string));
+    const of = member === undefined || !/^(all|allSettled)$/.test(member.name) ? undefined : names.get(unwrap(member.object));
+    if (call !== undefined && member !== undefined && of?.text === 'Promise') lists.set(call.node, { settled: member.name === 'allSettled', of, elements });
+  }
+  // A literal that another name than `require` is given loads where that name, or a call, is a loader.
+  for (const { end, specifier } of loading ? given.literals : []) {
+    const call = callEnds.get(end);
+    if (call === undefined || loads.has(call.node)) continue;
+    const callee = unwrap(calls.get(call.node) as string);
+    if (names.has(callee) || calls.has(callee)) loads.set(call.node, { specifier, form: 'require', span: call.span, callee });
+  }
+
   // A name or a member is all that can be followed. A call makes an instance only of what is named like a class.
   const made: Made[] = [];
   for (const { capture, called } of classes) {
@@ -428,16 +578,6 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     made.push({ node, span });
   }
 
-  const taken = new Set<string>();
-  for (const { node, inner } of awaits) {
-    const call = unwrap(inner);
-    const specifier = dynamics.get(call)?.specifier;
-    if (specifier === undefined || specifier === '') continue;
-    taken.add(call);
-    loads.set(at(node), { specifier, form: 'dynamic_import', span: node.span });
-  }
-  const deferred = [...dynamics].filter(([call, { specifier }]) => specifier !== '' && !taken.has(call)).map(([, load]) => load);
-
   const patterns = new Map<string, Entry[]>();
   for (const { pattern, name, value, defaulted } of entries) {
     const bound = defaults.get(at(value)) ?? value;
@@ -447,7 +587,7 @@ function syntaxOf(matches: readonly Match[]): Syntax {
     list.push({ name, value: at(bound), local, span: value.span, defaulted: defaulted || defaults.has(at(value)) });
   }
 
-  declarators.sort((a, b) => a.name.span.startLine - b.name.span.startLine || a.name.span.startColumn - b.name.span.startColumn);
+  declarators.sort(byName);
   const region = innermost(regions);
   const ignored = (span: Span): boolean => region(position(span.startLine, span.startColumn)) !== undefined;
 
@@ -455,7 +595,9 @@ function syntaxOf(matches: readonly Match[]): Syntax {
   const tested = new Set(assigning.map(unwrap));
 
   const broken = touching(errors);
-  return { loads, deferred, members, metas, made, names, declarators, patterns, unread, written, tested, handedOn, open, unwrap, ignored, broken };
+  // One literal, not two spread into one: every later step reads these, and an object that was spread is slower to read.
+  const loaders = new Set<object>();
+  return { loads, dynamics, awaits, calls, chains, thenParams, seconds, lists, slots, exported, loaders, members, metas, made, names, declarators, patterns, unread, written, tested, handedOn, open, unwrap, ignored, broken };
 }
 
 /** What an expression reads: the members it takes, and of what. `through` holds the node of each member. */
@@ -463,7 +605,8 @@ function referent(syntax: Syntax, node: string): { readonly root: string; readon
   const members: string[] = [];
   const through: string[] = [];
   let current = syntax.unwrap(node);
-  for (let member = syntax.members.get(current); member !== undefined; member = syntax.members.get(current)) {
+  // A member that gives a module, as `value` of a settled result does, is where the expression begins.
+  for (let member = syntax.members.get(current); member !== undefined && !syntax.loads.has(current); member = syntax.members.get(current)) {
     members.push(member.name);
     through.push(current);
     current = syntax.unwrap(member.object);
@@ -663,7 +806,7 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
       return keys(members).map((each) => (moduleOfKey(each.key) === whole ? each : { ...each, loaded: whole }));
     };
   const load = syntax.loads.get(root);
-  if (load !== undefined) {
+  if (load !== undefined && isLoad(syntax, bindings, load, environment)) {
     return { load: { ...load, node: root }, name: null, globalObject: false, keys: through(load.specifier, module(load.specifier, [], load.form)) };
   }
 
@@ -699,6 +842,205 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
     };
   }
   return isGlobal?.(name) === true ? { ...named, keys: (members) => membersOfGlobal(name, members, spend) } : undefined;
+}
+
+/** Whether the value of `node` is what `createRequire` of Node gives, whatever name it was taken under. */
+function makesRequire(syntax: Syntax, bindings: Bindings, node: string, environment: Environment): boolean {
+  const callee = syntax.calls.get(syntax.unwrap(node));
+  // What a call gives is not `createRequire` itself, which is taken from its module. So a chain of calls ends here.
+  if (callee === undefined || syntax.calls.has(syntax.unwrap(callee))) return false;
+  const { root, members } = referent(syntax, callee);
+  return sourceOf(syntax, bindings, root, environment)?.keys(members).at(-1)?.key === 'node:module#createRequire';
+}
+
+/** Whether what a call by `load.callee` gives is a module: it calls `require`, or a `require` that `createRequire` gave. */
+function isLoad(syntax: Syntax, bindings: Bindings, load: Load, environment: Environment): boolean {
+  if (load.callee === undefined) return true;
+  const callee = syntax.unwrap(load.callee);
+  const name = syntax.names.get(callee);
+  if (name === undefined) return makesRequire(syntax, bindings, callee, environment);
+  const held = bindings.unchanged(name.text, name.span);
+  if (held !== undefined && syntax.loaders.has(held)) return true;
+  // A `require` that the file declares itself is not the loader.
+  return name.text === 'require' && bindings.declarationOf(name.text, name.span) === undefined;
+}
+
+/** A promise of a module: of which `import()`, and whether a `.catch` takes its failure on the way. */
+interface Promised {
+  readonly origin: string;
+  readonly caught: boolean;
+}
+
+/**
+ * What the `import()` calls of a file give a module (D-63): an `await` of the promise, also through a name, a parameter of
+ * `.then`, and a place in a list that is waited for with `Promise.all` or `Promise.allSettled` and taken apart by position.
+ * Each is noted in `syntax.loads`, and a parameter or a place is read as a declaration of its own, so that it is read as
+ * what `await import()` gives is. An `import()` that nothing takes so, or whose promise is also handed on, is `deferred`.
+ * `caught`: the parts of the file whose failures a `.catch`, or a second function of `.then`, takes.
+ */
+function promiseLoads(syntax: Syntax, bindings: Bindings) {
+  const { loads, dynamics, chains, names, patterns, unwrap } = syntax;
+  if (dynamics.size === 0) return { declarators: [], deferred: [], caught: [] };
+  /** The names that hold a promise, by declaration. */
+  const kept = new Map<object, Promised>();
+  const holding = new Set<string>();
+  /** The places where such a name is taken on in a way that is read. */
+  const read = new Set<string>();
+  const declarationOf = ({ text, span }: Capture): object | undefined => bindings.unchanged(text, span);
+
+  /** What `.catch` and `.finally` hand on, kept for each step, so that a long chain is walked once. */
+  const bases = new Map<string, { readonly base: string; readonly caught: boolean }>();
+  const baseOf = (node: string): { readonly base: string; readonly caught: boolean } => {
+    const passed: { readonly step: string; readonly catches: boolean }[] = [];
+    let current = unwrap(node);
+    let found = bases.get(current);
+    for (let chain = chains.get(current); found === undefined && chain !== undefined && chain.name !== 'then'; chain = chains.get(current)) {
+      passed.push({ step: current, catches: chain.name === 'catch' });
+      current = unwrap(chain.object);
+      found = bases.get(current);
+    }
+    let result = found ?? { base: current, caught: false };
+    for (let index = passed.length - 1; index >= 0; index -= 1) {
+      const { step, catches } = passed[index] as (typeof passed)[number];
+      result = { base: result.base, caught: result.caught || catches };
+      bases.set(step, result);
+    }
+    return result;
+  };
+
+  const promisedBy = (node: string): Promised | undefined => {
+    const { base: current, caught } = baseOf(node);
+    if (dynamics.has(current)) return dynamics.get(current)?.specifier === '' ? undefined : { origin: current, caught };
+    const name = names.get(current);
+    const held = name === undefined || !holding.has(name.text) ? undefined : kept.get(declarationOf(name) as object);
+    if (held === undefined) return undefined;
+    read.add(current);
+    return { origin: held.origin, caught: held.caught || caught };
+  };
+
+  for (const { name, value } of syntax.declarators) {
+    if (patterns.has(at(name)) || /^[{[]/.test(name.text)) continue;
+    const promised = promisedBy(at(value));
+    const declared = promised === undefined ? undefined : declarationOf(name);
+    if (promised === undefined || declared === undefined) continue;
+    kept.set(declared, promised);
+    holding.add(name.text);
+    if (!syntax.exported.has(at(name))) read.add(at(name));
+  }
+
+  const taken = new Set<string>();
+  const declarators: Declarator[] = [];
+  /** `capture` is given the module: a name or a pattern, which is read as a declaration of it. */
+  const give = (capture: Capture, { origin, caught }: Promised): void => {
+    // Only a name or a pattern of members shows what is used. A list, a rest or a default is the promise handed on.
+    if (!/^(\{|[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*$)/u.test(capture.text)) return;
+    const { specifier, span } = dynamics.get(origin) as Dynamic;
+    loads.set(at(capture), { specifier, form: 'dynamic_import', span, caught });
+    declarators.push({ name: capture, value: capture });
+    taken.add(origin);
+  };
+
+  /** The list that `node` waits for, when it is one of `Promise`, and whether a `.catch` stands on it. */
+  const listOf = (node: string) => {
+    const list = syntax.lists.get(baseOf(node).base);
+    return list !== undefined && bindings.declarationOf('Promise', list.of.span) === undefined ? list : undefined;
+  };
+  /** The places of settled results, whose `value` is the module. */
+  const settled = new Map<object, Promised>();
+  const apart = (pattern: string, list: NonNullable<ReturnType<typeof listOf>>): void => {
+    const slot = syntax.slots.get(pattern);
+    if (slot === undefined) return;
+    const elements = [...list.elements].sort((a, b) => intervalOf(a.span).start - intervalOf(b.span).start);
+    const commas = slot.commas.sort((a, b) => a - b);
+    let position = 0;
+    for (const place of slot.elements.sort((a, b) => intervalOf(a.span).start - intervalOf(b.span).start)) {
+      while (position < commas.length && (commas[position] as number) < intervalOf(place.span).start) position += 1;
+      const element = elements[position];
+      const promised = element === undefined ? undefined : promisedBy(at(element));
+      if (promised === undefined) continue;
+      if (!list.settled) give(place, promised);
+      else if (!patterns.has(at(place))) {
+        const declared = declarationOf(place);
+        if (declared !== undefined) settled.set(declared, promised);
+      } else {
+        for (const { name, local } of patterns.get(at(place)) ?? []) if (name === 'value' && local !== null) give(local, promised);
+      }
+    }
+  };
+
+  /** The `await` nodes that wait for a list. */
+  const awaited = new Map<string, NonNullable<ReturnType<typeof listOf>>>();
+  for (const { node, inner } of syntax.awaits) {
+    const promised = promisedBy(inner);
+    if (promised !== undefined) {
+      const { specifier } = dynamics.get(promised.origin) as Dynamic;
+      loads.set(at(node), { specifier, form: 'dynamic_import', span: node.span, caught: promised.caught });
+      taken.add(promised.origin);
+      continue;
+    }
+    const list = listOf(inner);
+    if (list !== undefined) awaited.set(at(node), list);
+  }
+  for (const [call, { object, name }] of chains) {
+    const promised = promisedBy(object);
+    const param = name === 'then' ? syntax.thenParams.get(call) : undefined;
+    if (param === undefined) continue;
+    if (promised !== undefined) give(param, promised);
+    else {
+      const list = listOf(object);
+      if (list !== undefined) apart(at(param), list);
+    }
+  }
+  if (awaited.size > 0) {
+    for (const { name, value } of syntax.declarators) {
+      const list = awaited.get(unwrap(at(value)));
+      if (list !== undefined) apart(at(name), list);
+    }
+  }
+  if (settled.size > 0) {
+    for (const [node, member] of syntax.members) {
+      const object = member.name === 'value' ? names.get(unwrap(member.object)) : undefined;
+      const promised = object === undefined ? undefined : settled.get(declarationOf(object) as object);
+      if (promised === undefined) continue;
+      const { specifier, span } = dynamics.get(promised.origin) as Dynamic;
+      loads.set(node, { specifier, form: 'dynamic_import', span, caught: promised.caught });
+      taken.add(promised.origin);
+    }
+  }
+
+  if (holding.size > 0) {
+    for (const [node, name] of names) {
+      if (!holding.has(name.text) || read.has(node)) continue;
+      const held = kept.get(declarationOf(name) as object);
+      if (held !== undefined) taken.delete(held.origin);
+    }
+  }
+  const deferred = [...dynamics].filter(([call, { specifier }]) => specifier !== '' && !taken.has(call)).map(([, load]) => load);
+
+  /** Whether a chain is one of a promise that stems from an `import()`, through any of its steps. */
+  const roots = new Map<string, boolean>();
+  const loading = (node: string): boolean => {
+    const passed: string[] = [];
+    let current = unwrap(node);
+    for (let chain = chains.get(current); chain !== undefined && !roots.has(current); chain = chains.get(current)) {
+      passed.push(current);
+      current = unwrap(chain.object);
+    }
+    const name = names.get(current);
+    const found =
+      roots.get(current) ?? (dynamics.has(current) || syntax.lists.has(current) || (name !== undefined && kept.has(declarationOf(name) as object)));
+    for (const each of passed) roots.set(each, found);
+    return found;
+  };
+  const caught: Interval[] = [];
+  for (const [call, { object, name, span }] of chains) {
+    const second = name === 'then' ? syntax.seconds.get(call) : undefined;
+    if ((name !== 'catch' && second === undefined) || !loading(object)) continue;
+    const { start, end } = intervalOf(span);
+    caught.push({ start, end: second === undefined ? end : intervalOf(second.span).start });
+  }
+
+  return { declarators, deferred, caught };
 }
 
 /** The globals that stand by their own name. */
@@ -755,11 +1097,7 @@ function usedBy(keys: readonly Named[], use: Pick<Found, 'span' | 'expression' |
 
 /** The uses of what `require` and `import()` load, and of the members of every bound or global name. */
 function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environment): Found[] {
-  // A `require` the file declares itself is not the loader.
-  for (const [node, load] of syntax.loads) {
-    if (load.form === 'require' && bindings.resolve('require', load.span) !== undefined) syntax.loads.delete(node);
-  }
-
+  const promised = promiseLoads(syntax, bindings);
   const uses: Found[] = [];
   /** Loads that a member or a pattern reads from: the module as a whole is not what they use. */
   const read = new Set<string>();
@@ -769,8 +1107,16 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
   const named = new Map<string, string>();
   const whole = new Map<string, Target>();
 
+  // What `.then` or a list gives a name is read where it stands, as a declaration is.
+  if (promised.declarators.length > 0) syntax.declarators.push(...promised.declarators);
+  syntax.declarators.sort(byName);
   for (const { name, value } of syntax.declarators) {
     const pattern = at(name);
+    if (environment.loading && !syntax.patterns.has(pattern) && makesRequire(syntax, bindings, at(value), environment)) {
+      const declared = bindings.unchanged(name.text, name.span);
+      if (declared !== undefined) syntax.loaders.add(declared);
+      continue;
+    }
     const { root, members, through } = referent(syntax, at(value));
     const source = sourceOf(syntax, bindings, root, environment);
     if (source === undefined) continue;
@@ -798,7 +1144,7 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
         span: syntax.members.get(through[length - 1] ?? '')?.span ?? value.span,
         unsure: from <= length || defaulted.slice(0, Math.max(0, length - members.length)).includes(true),
       });
-      const use = { span: entry.span, expression: entry.local?.text ?? null, unsure: missing < names.length };
+      const use = { span: entry.span, expression: entry.local?.text ?? null, unsure: load?.caught === true || missing < names.length };
       uses.push(...usedBy(source.keys(names), use, () => aboveOf(source, names, syntax.unwrap(at(value)), step)));
       if (entry.local === null) continue;
       if (load !== null) {
@@ -815,11 +1161,14 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
     }
   }
 
+  // Every loader is noted now.
+  for (const [node, load] of syntax.loads) if (!isLoad(syntax, bindings, load, environment)) syntax.loads.delete(node);
+
   const inner = new Set<string>();
   for (const { object } of syntax.members.values()) inner.add(syntax.unwrap(object));
   for (const [node, member] of syntax.members) {
     // Only the outermost member of a chain names the API.
-    if (inner.has(node) || syntax.ignored(member.span)) continue;
+    if (inner.has(node) || syntax.loads.has(node) || syntax.ignored(member.span)) continue;
     const { root, members, through } = referent(syntax, node);
     const source = sourceOf(syntax, bindings, root, environment);
     if (source === undefined) continue;
@@ -833,7 +1182,8 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
       unsure: from <= length,
     });
     // A member that is only written, or read to test it, may be missing: the code gives it its value.
-    const use = { span: member.span, expression, unsure: from < members.length || syntax.written.has(node) || syntax.tested.has(node) };
+    const unsure = source.load?.caught === true || from < members.length || syntax.written.has(node) || syntax.tested.has(node);
+    const use = { span: member.span, expression, unsure };
     uses.push(...usedBy(source.keys(members), use, () => aboveOf(source, members, node, step)));
   }
 
@@ -841,14 +1191,21 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
     if (!read.has(node)) {
       const key = apiKey(load.specifier, [], environment.isNodeModule);
       const bound = whole.get(node);
-      uses.push({ key, form: load.form, span: load.span, expression: named.get(node) ?? null, ...(bound === undefined ? {} : { bound }) });
+      const use = { key, form: load.form, span: load.span, expression: named.get(node) ?? null, unsure: load.caught === true };
+      uses.push({ ...use, ...(bound === undefined ? {} : { bound }) });
     }
   }
-  for (const { specifier, span } of syntax.deferred) {
+  for (const { specifier, span } of promised.deferred) {
     // `typeof import('x')` is a type, which loads nothing.
     if (!syntax.ignored(span)) uses.push({ key: apiKey(specifier, [], environment.isNodeModule), form: 'deferred_import', span, expression: null });
   }
-  return uses;
+  if (promised.caught.length === 0) return uses;
+  const caughtAt = innermost(promised.caught);
+  return uses.map((use) => {
+    if (caughtAt(position(use.span.startLine, use.span.startColumn)) === undefined) return use;
+    const above = use.above?.map((each) => ({ ...each, unsure: true }));
+    return { ...use, unsure: true, ...(above === undefined ? {} : { above }) };
+  });
 }
 
 /** What the file does with a name that stands for a whole module. */
@@ -1002,10 +1359,12 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput, typed: boolea
     isNodeModule: (specifier) => input.isNodeModule(specifier),
     ...(input.isGlobal === undefined ? {} : { isGlobal: input.isGlobal.bind(input) }),
     spend: workBound(),
+    // Without the word, no call by another name than `require` loads.
+    loading: waysOf(input.content).creates,
   };
   const matches = matchesOf(captures);
   const bindings = bindingsOf(captures, environment.spend);
-  const syntax = syntaxOf(matches);
+  const syntax = syntaxOf(matches, environment.loading);
   // `globalThis.name = …` gives the global a value too.
   for (const node of [...syntax.written, ...syntax.tested]) {
     const member = syntax.members.get(node);
@@ -1035,7 +1394,7 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput, typed: boolea
 export function createUseAnalyser(options: { readonly engine: GrammarEngine; readonly moduleDirs: readonly string[] }): UseAnalyser {
   interface Reader {
     readonly dir: string;
-    readonly queries: UseQueries;
+    readonly language: Language;
   }
   let claimed: ReadonlyMap<string, Reader> | undefined;
   /** Which module reads files of each extension, and with which queries. */
@@ -1045,26 +1404,27 @@ export function createUseAnalyser(options: { readonly engine: GrammarEngine; rea
     for (const dir of options.moduleDirs) {
       const read = readManifest(dir);
       if (!read.ok) continue;
-      const queries = read.manifest.name === 'typescript' ? USE_QUERIES.typescript : USE_QUERIES.javascript;
-      for (const extension of read.manifest.extensions) found.set(extension.toLowerCase(), { dir, queries });
+      const language = read.manifest.name === 'typescript' ? USE_QUERIES.typescript : USE_QUERIES.javascript;
+      for (const extension of read.manifest.extensions) found.set(extension.toLowerCase(), { dir, language });
     }
     claimed = found;
     return found;
   }
 
   const loads = new Map<string, Promise<LoadedGrammar>>();
-  async function load({ dir, queries }: Reader): Promise<LoadedGrammar> {
+  async function load(dir: string, queries: UseQueries): Promise<LoadedGrammar> {
     const read = readModuleInputs(dir);
     if (!read.ok) throw new Error('module_unreadable');
     return options.engine.load({ ...read.input, queries });
   }
-  function loaded(reader: Reader): Promise<LoadedGrammar> {
-    let loading = loads.get(reader.dir);
+  function loaded({ dir, language }: Reader, ways: Ways): Promise<LoadedGrammar> {
+    const name = `${Object.values(ways).join(' ')} ${dir}`;
+    let loading = loads.get(name);
     if (loading === undefined) {
-      loading = load(reader);
-      loads.set(reader.dir, loading);
+      loading = load(dir, language(ways));
+      loads.set(name, loading);
       // A failed load is tried again by the next file.
-      loading.catch(() => loads.delete(reader.dir));
+      loading.catch(() => loads.delete(name));
     }
     return loading;
   }
@@ -1076,8 +1436,8 @@ export function createUseAnalyser(options: { readonly engine: GrammarEngine; rea
       if (Buffer.byteLength(input.content) > USE_MAX_BYTES) return { unchecked: 'file_too_large' };
       if (DECLARATION_FILE.test(input.path)) return { uses: [] };
       try {
-        const run: GrammarRunResult = await (await loaded(reader)).run(input.content);
-        const uses = usesOf(run.captures, input, reader.queries === USE_QUERIES.typescript);
+        const run: GrammarRunResult = await (await loaded(reader, waysOf(input.content))).run(input.content);
+        const uses = usesOf(run.captures, input, reader.language === USE_QUERIES.typescript);
         // A text the parser had to guess at is not read through.
         return run.errorBytes > 0 || run.missingNodes > 0 ? { unchecked: 'parse_failed', uses } : { uses };
       } catch {

@@ -32,7 +32,7 @@ export interface Sdk {
   /** Why a rule about versions is not checked without a target. */
   readonly noTarget: NonNullable<ReturnType<Family['unchecked']>>;
   /** Null: the fact states no level. */
-  readonly levelOf: (api: ApiFacts) => Level | null;
+  readonly levelOf: (api: Pick<ApiFacts, 'stability'>) => Level | null;
   /** The module of the SDK that a key is of, the key itself for a module; null for a name of none, such as a global. */
   readonly moduleOf: (key: string) => string | null;
   /** The keys of the members that hold the member of `key`, the nearest first. */

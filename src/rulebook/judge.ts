@@ -206,8 +206,6 @@ function inFile(family: Family, on: Platform, uses: readonly ApiUse[], path: str
   /** What is counted already of the expressions that read an API above a member. */
   const counted = new Set<string>();
   for (const use of uses) {
-    // A load that is not awaited is for the hand-written bans alone: it takes no API of the module that a family judges.
-    if (use.form === 'deferred_import') continue;
     // A name of the SDK that the file puts its own thing under is judged by the hand-written rules alone.
     if (use.assigned === true && on.sdk?.replaceable(use.key) === true) continue;
     const { judged, read } = judgedAs(use, facts, on);

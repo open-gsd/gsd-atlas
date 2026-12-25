@@ -205,8 +205,8 @@ function releasedOf(catalog: NodeCatalog, wanted: readonly number[]): readonly n
 /**
  * The facts the judge asks for, for a project whose range is `engines` (ADR 33, Proposed), read one name at a time and
  * kept. With a range, no line below the lowest one it reaches has a say, and only the lines it reaches give a level, so
- * that what else the catalog holds changes nothing. The newer lines say where an API is missing. Without a range every
- * held line counts.
+ * that what else of the older ones the catalog holds changes nothing. The newer lines say where an API is missing, and
+ * what each of them says of its level is carried beside it (`later`, D-62). Without a range every held line counts.
  *
  * Node removes APIs, and only its list of deprecations still names one then (D-55). What that list alone says of a name
  * counts only where no line has an entry of its own for it. A removal that it tells counts when its line is newer than
@@ -223,6 +223,9 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
   const older = linesBefore(engines, newestMajor);
   const counts = ({ version }: SdkRecord): boolean => engines === null || (lowest !== undefined && majorOf(version) >= lowest);
   const own = ({ version }: SdkRecord): boolean => engines === null || reached.includes(majorOf(version));
+  // Newer than every line of the range. Without a range, or a released line in it, none is.
+  const highest = reached.length === 0 ? Infinity : Math.max(...reached);
+  const newer = ({ version }: SdkRecord): boolean => majorOf(version) > highest;
   // Without a line of the range no level is known, so nothing is ready to judge with.
   const ready = held.some(own) ? held.filter(counts).map(({ version }) => majorOf(version)) : [];
   // The line a level of a page must be agreed by: the lowest of the range, or the newest one without a range.
@@ -294,12 +297,18 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
     if (newest === undefined) return goneFacts(key, removals);
     const module = key.replace(/#.*$/s, '');
     const pages = module === key ? undefined : new Map(rowsOf(module).entries.map(({ sdk, symbol }) => [sdk.id, symbol]));
-    const level = stabilityAcross(
-      entries
-        .filter(({ sdk }) => own(sdk))
-        .map(({ sdk, symbol }) => ({ version: sdk.version, row: symbol, page: pages === undefined ? symbol : pages.get(sdk.id) })),
-      { lowestMajor },
-    );
+    const lineOf = ({ sdk, symbol }: (typeof entries)[number]) => ({ version: sdk.version, row: symbol, page: pages === undefined ? symbol : pages.get(sdk.id) });
+    const level = stabilityAcross(entries.filter(({ sdk }) => own(sdk)).map(lineOf), { lowestMajor });
+    // Each newer line on its own, read as a level is read, and whether it has an entry of the API at all.
+    const later = entries
+      .filter(({ sdk }) => newer(sdk))
+      .map((entry) => ({
+        stability: stabilityAcross([lineOf(entry)], { lowestMajor: majorOf(entry.sdk.version) }).stability,
+        version: entry.sdk.version,
+        source: entry.symbol?.sourceUrl ?? '',
+        read_at: entry.sdk.readAt,
+        ...(entry.symbol === undefined ? { absent: true as const } : {}),
+      }));
     // What is cited, and gives note and replacement: the document of the level, else the newest of the range's own lines.
     // With none of those, the newest line that has the API is cited, and it gives neither.
     const inRange = documented.filter((each) => own(each.sdk));
@@ -332,6 +341,7 @@ export function factsFrom(catalog: NodeCatalog, engines: string | null): FactsPo
       read_at: sdk.readAt,
       lower_bound,
       ...(said === undefined ? { undescribed: true } : {}),
+      ...(later.length === 0 ? {} : { later }),
     };
   }
 

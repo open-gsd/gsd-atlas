@@ -105,6 +105,8 @@ export interface Runtime {
    * the operator that stands between the running version, on its left, and the text, or `satisfies` for a range.
    */
   named(text: string, how?: string): string | null | undefined;
+  /** The range that `text` is, where it is one that lets versions through: it is compared as a whole too (D-61). */
+  through(text: string): string | undefined;
   /** The range with the newer version first, as a sort takes two that `named` gave. */
   newestFirst(a: string, b: string): number;
   /** Whether a call of `key` ends the program, which makes it a published early exit. */
@@ -222,6 +224,8 @@ function syntaxOfTests(matches: readonly Match[]) {
   const literals = new Map<string, string>();
   /** The values of properties, with their names, and of assignments. */
   const gives: { readonly name?: string; readonly value: string }[] = [];
+  /** The values that an assignment or a shorthand writes into a property, with its name. */
+  const kept: { readonly name: string; readonly value: string }[] = [];
   /** The values of the `case` clauses. */
   const cases: string[] = [];
   /** The values that only hold what is written in them: an object, a list or a template. */
@@ -306,6 +310,8 @@ function syntaxOfTests(matches: readonly Match[]) {
       else if (name === 'await.inner') awaits.set(of('await.node'), node);
       else if (name === 'case.value') cases.push(node);
       else if (name === 'gives.value') gives.push({ ...(match.has('gives.name') ? { name: other('gives.name').text } : {}), value: node });
+      else if (name === 'kept.value') kept.push({ name: other('kept.name').text, value: node });
+      else if (name === 'kept.short') kept.push({ name: capture.text, value: node });
       else if (name === 'stop.node') stops.push({ node, callee: of('stop.callee') });
       else if (name === 'fill.target') fills.push(node);
       else if (name === 'last.close') lasts.set(of('last.statement'), intervalOf(capture.span).end);
@@ -357,7 +363,7 @@ function syntaxOfTests(matches: readonly Match[]) {
   return {
     nots, typeofs, binaries, texts, operatorTokens, followers, ifs, ternaries, loops, tries, catches, elses, exits, leaving,
     blocks, holders, barriers, optionals, endings, tokens, identifiers, passed, bindings, declared, leafNames, invokes,
-    arguments_, stops, fills, lasts, bags, objects, named, said, strings, held, literals, gives, cases,
+    arguments_, stops, fills, lasts, bags, objects, named, said, strings, held, literals, gives, kept, cases,
     functions, returned, awaits, exported, fractions,
   }; // prettier-ignore
 }
@@ -603,9 +609,31 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
   /** The names that hold the version, known by their declaration. */
   const spelled = new Set<string>();
   const declarations = new Set<unknown>();
+  /** The names of the properties that the file writes the version into (D-61). */
+  const properties = new Set<string>();
+  /** What the member that ends at a place is taken of. */
+  let takenFrom: ReadonlyMap<number, string> | undefined;
+  /** Whether a word names such a property, of an object that the file did not get from a module. */
+  const readsProperty = (index: number): boolean => {
+    const { text, span } = tokens[index] as Word;
+    if (!properties.has(text) || tests.strings.has(nodeOf(span))) return false;
+    takenFrom ??= new Map([...objects].map(([member, object]) => [intervalOfNode(member).end, object]));
+    let object = takenFrom.get(intervalOf(span).end);
+    if (object === undefined) return false;
+    object = unwrap(object);
+    for (let depth = 0, outer = objects.get(object); depth < MAX_PARENTS && outer !== undefined; depth += 1, outer = objects.get(object)) {
+      object = unwrap(outer);
+    }
+    const root = tests.identifiers.get(object);
+    // `this` is the file's own. A name that no declaration here gives, or that a module gives, is from elsewhere.
+    if (root === undefined) return true;
+    const where = spanOfNode(object);
+    // A name that nothing declares is given back as itself.
+    return typeof declarationOf(root, where) !== 'string' && !expressions.resolve(root, where);
+  };
   const holdsVersion = (index: number): boolean => {
     const { name, text, span } = tokens[index] as Word;
-    return readsDirectly(index) || (name && spelled.has(text) && declarations.has(declarationOf(text, span)));
+    return readsDirectly(index) || (name ? spelled.has(text) && declarations.has(declarationOf(text, span)) : readsProperty(index));
   };
   const reads = (node: string): boolean => mentions(node, holdsVersion);
   const holdsName = ({ name, span }: Written): void => {
@@ -646,6 +674,9 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
   ].sort((a, b) => a.start - b.start);
   // In file order, and once more for what is used above where it is declared.
   for (const { give } of [...sources, ...sources]) give();
+  // Then what is written into a property, and once more for the names that are taken from one.
+  if (reading) for (const { name, value } of [...tests.gives, ...tests.kept]) if (name !== undefined && holds(value)) properties.add(name);
+  if (properties.size > 0) for (const { give } of sources) give();
 
   // A number that is not whole is no major, where the file reads none as a number with places.
   const literals = new Map(tests.literals);
@@ -693,6 +724,9 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
     for (const text of texts) {
       const range = written || /\d/.test(text) ? runtime.named(text, how) : null;
       if (typeof range === 'string' || (running && range === undefined)) found.add(range ?? null);
+      // What the branch leaves was just named; what the range itself lets through may be the other branch.
+      const whole = how === 'satisfies' && typeof range === 'string' ? runtime.through(text) : undefined;
+      if (whole !== undefined) found.add(whole);
     }
   }
   /** A length, or another entry of what holds the version: a number of another kind, also through one name. */
