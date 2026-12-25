@@ -39,6 +39,53 @@ function alive(pid: number): boolean {
   }
 }
 
+describe('a signal of the call', () => {
+  /** A child that writes its pid to `file` and then waits. */
+  const WAITS = 'require("node:fs").writeFileSync(process.env.PIDFILE, String(process.pid)); setTimeout(() => {}, 20000)';
+
+  async function pidIn(file: string): Promise<number> {
+    for (;;) {
+      const written = fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : 0;
+      if (written > 0) return written;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
+  it('ends a running child at once, and the result says that it was stopped', async (t) => {
+    const dir = makeTempDir();
+    t.after(() => dir.cleanup());
+    const file = path.join(dir.path, 'pid');
+    const over = new AbortController();
+    const running = runner.run(node(WAITS, { env: { PIDFILE: file }, timeoutMs: 15_000 }), { signal: over.signal });
+    const pid = await pidIn(file);
+    over.abort();
+    const result = await running;
+    assert.equal(result.stopped, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.timedOut, false);
+    assert.equal(result.diagnostics.some((d) => d.code === 'stopped'), true);
+    assert.equal(alive(pid), false, 'the child is gone');
+  });
+
+  it('starts nothing when it is raised before', async (t) => {
+    const dir = makeTempDir();
+    t.after(() => dir.cleanup());
+    const file = path.join(dir.path, 'pid');
+    const over = new AbortController();
+    over.abort();
+    const result = await runner.run(node(WAITS, { env: { PIDFILE: file }, timeoutMs: 500 }), { signal: over.signal });
+    assert.equal(result.stopped, true);
+    assert.deepEqual([result.ok, result.exitCode, result.signal, result.timedOut], [false, null, null, false]);
+    assert.equal(fs.existsSync(file), false, 'no child ran');
+  });
+
+  it('changes nothing while it is not raised', async () => {
+    const result = await runner.run(node("process.stdout.write('quick')"), { signal: new AbortController().signal });
+    assert.equal(result.ok, true);
+    assert.equal(result.stopped, undefined);
+  });
+});
+
 describe('timeout and kill', () => {
   it('kills a sleeping child at timeoutMs and reports timedOut with a timeout diagnostic', async () => {
     const began = Date.now();

@@ -279,3 +279,23 @@ Run on 2026-12-25 on 58043904 with about 280 shapes on both trees, and again on 
 | A whole experimental module that is handed on | It blocks, also where only a stable member is used in the end | left: that is D-58, the same for every way of loading | none |
 | Two sentences | The page and ADR 32 said something else than the code | fixed | da85ae93 |
 | A type in the type arguments of a call | `createContext<{ als: import('m').T }>(x)` was judged as a load; the tenth verification found it | fixed: an `import()` of which a member is taken is a type | 9e21b50e |
+
+# Gap closures 05-68 and 05-69, independent reviews
+
+Run on 2026-12-25 on 8fb89afa and c07706ba, each compared with the commit before the plan.
+
+| Finding | What happened | Disposition | Commit |
+|---|---|---|---|
+| A committed move | A command that commits an uncommitted file under a new name and writes the same use elsewhere was not told | fixed; `git stash push -u` and a file that is edited again after the commit stay limits | ea2cb24c |
+| High: FAT32 and exFAT | The change time is a copy of the modification time there, so a changed file could count as unchanged | fixed: nothing is kept for such times | 158b2ae7 |
+| Any change of git's configuration | It made every kept hash void, also after `git push -u` | fixed for `branch.*` and `remote.*`, unless a value has a line break | 158b2ae7 |
+| A memory map that is still open | Its writes do not move the file's times | documented limit | 158b2ae7 |
+| `git var -l` | Atlas may now read git's whole configuration, credentials too | checked: only a digest is kept, and a made-up token reached no message | none |
+
+# Faults that CI of pull request 50 led to
+
+| Finding | What happened | Disposition | Commit |
+|---|---|---|---|
+| Critical: a half-typed line | `const { a = 1 = b;` in TypeScript sent the reader and the host into an endless loop | fixed: each link leads to a smaller part; 634,000 damaged variants without a hang | 7642829b |
+| Nested object patterns | Reading took time that grew with the square of the depth | fixed; arrays, calls and objects of 9,000 levels still take 1 to 3 s | 04780c7d |
+| A hook call that nobody waited for | It counted as answered after the host was stopped or blocked | fixed in quick task 261225-096 | 989afb2b |

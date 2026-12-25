@@ -9,6 +9,7 @@
  * ledger before and after it waits and two calls at the same time would otherwise both judge.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { isBuiltin } from 'node:module';
 import path from 'node:path';
@@ -101,9 +102,10 @@ export interface HostRulebook {
   /**
    * Every use in `content`, as the file at `path`, that a rule would block, and every one of a global that browsers have
    * too where it only advises, one entry for each use, and the rules that could not tell; a use an exception allows is not
-   * one. Without a content or a path, see `FileFindings`.
+   * one. Without a content or a path, see `FileFindings`. `look` is one object for the calls of one look at a working
+   * tree: the rules are read once for all of them.
    */
-  findingsOf(repo: Resolved, path: string | null, content: string | null, profile: ProfileReading): Promise<FileFindings>;
+  findingsOf(repo: Resolved, path: string | null, content: string | null, profile: ProfileReading, look?: object): Promise<FileFindings>;
   /**
    * What can be said of `event` before the grammars are loaded: the protected files are protected, and the other rules of
    * its code files are unchecked. It is `failed`, so the same event is judged anew.
@@ -123,7 +125,27 @@ export interface ComposeRulebookOptions {
   readonly ruleSets?: Pick<RuleSets, 'forRepository' | 'reviewed' | 'sharedDir'>;
   /** Ends the sharing of a judgement, and says what day it is. Default: the system clock. */
   readonly clock?: Pick<Clock, 'after' | 'now'>;
+  /** How many answers of `findingsOf` are kept. Default: `KEPT_ANSWERS`. */
+  readonly keptAnswers?: number;
 }
+
+/**
+ * How many answers of `findingsOf` are kept, one for each text of a file. A worktree may have some thousands of
+ * uncommitted files, and every look around a command asks of each one.
+ */
+export const KEPT_ANSWERS = 8_192;
+
+/** An answer of `findingsOf` as it is kept: each finding once, with how often the text uses it. No text of a file. */
+interface KeptAnswer {
+  readonly found: readonly { readonly use: FoundUse; readonly times: number }[];
+  readonly unchecked: Judged['unchecked'];
+  readonly loaded?: readonly string[];
+}
+
+/** The reasons that say the facts were not there: an answer that lists one is asked again. */
+const WITHOUT_FACTS: ReadonlySet<UncheckedReason> = new Set(['sdk_facts_missing', 'catalog_unavailable']);
+
+const digestOf = (text: string): string => createHash('sha256').update(text).digest('base64');
 
 /** A folder name inside the user's directory that is never a repository, so the module scan reads the built-ins alone. */
 const NO_REPOSITORY = '.diagnostics-no-repository';
@@ -704,6 +726,30 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   }
 
   const factsFor = keptFacts();
+  /** The rules of each look, with the value that stands for them in the key of an answer. */
+  const looked = new WeakMap<object, Promise<{ readonly rules: RuleSet; readonly digest: string }>>();
+  /** The answers of `findingsOf`, the one that was not asked for longest first. */
+  const answers = new Map<string, KeptAnswer>();
+  const keptAnswers = options.keptAnswers ?? KEPT_ANSWERS;
+  const serials = new WeakMap<FactsPort, number>();
+  let serial = 0;
+
+  /**
+   * One value that stands for the facts of this range and these SDKs: which of the kept Node facts they are, which are
+   * built anew when the catalog's Node data changes, and what the installed types are read from. Undefined: the catalog
+   * can not be read.
+   */
+  function factsStamp(catalog: Catalog, engines: string | null, sdks: readonly string[]): string | undefined {
+    try {
+      const node = factsFor(catalog, engines);
+      let number = serials.get(node);
+      if (number === undefined) serials.set(node, (number = serial += 1));
+      const installed = sdks.flatMap((id) => catalog.sdks(id.slice(0, id.indexOf(':'))).filter((sdk) => sdk.id === id));
+      return JSON.stringify([number, installed.map((sdk) => [sdk.id, sdk.contentSha256, sdk.readAt])]);
+    } catch {
+      return undefined;
+    }
+  }
 
   /** The facts for this range and these SDKs, or undefined when the catalog can not be read. */
   function factsNow(catalog: Catalog | undefined, engines: string | null, sdks: readonly string[]): FactsPort | undefined {
@@ -764,9 +810,19 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     return faults.count === 0 ? judged : { ...judged, failed: true };
   }
 
-  async function findingsOf(repo: Resolved, file: string | null, content: string | null, profile: ProfileReading): Promise<FileFindings> {
+  /** The rules of `repo` for `look`: a look reads them once, however many files it asks about. */
+  function rulesOfLook(repo: Resolved, look: object | undefined): Promise<{ readonly rules: RuleSet; readonly digest: string }> {
+    let read = look === undefined ? undefined : looked.get(look);
+    if (read === undefined) {
+      read = ruleSetOf(repo).then((rules) => ({ rules, digest: digestOf(JSON.stringify(rules)) }));
+      if (look !== undefined) looked.set(look, read);
+    }
+    return read;
+  }
+
+  async function findingsOf(repo: Resolved, file: string | null, content: string | null, profile: ProfileReading, look?: object): Promise<FileFindings> {
     if (closed) return { findings: null, unchecked: [] };
-    const rules = await ruleSetOf(repo);
+    const { rules, digest } = await rulesOfLook(repo, look);
     // Nothing was read: the rules name themselves, those about the file, or without one every rule that reads a file.
     if (file === null || content === null) {
       const about = rules.rules.filter(({ concept }) => concept.check !== null).map(({ scope, id }) => `${scope === 'shared' ? 'shared' : 'repo'}/${id}`);
@@ -776,26 +832,58 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
       return { findings: null, unchecked };
     }
     const engines = enginesOf(profile);
-    const facts = factsNow(await catalogNow(), engines, options.typesOf?.(repo) ?? []);
+    const catalog = await catalogNow();
+    const sdks = options.typesOf?.(repo) ?? [];
+    const facts = factsNow(catalog, engines, sdks);
     // A folder rule or an exception may be about where the file lands, as it is for an edit.
     const root = landsOn(repo.worktree);
     const lands = below(root, landsOn(path.join(repo.worktree, file))) ?? file;
-    const changes = [{ path: file, before: null, after: content, ...(lands === file ? {} : { reaches: lands }) }];
-    const input = { lane: 'fast', enforcing: true, changes, platform: PROJECT_PLATFORM, engines, rules, today: todayBy(clock) } as const;
-    const { breaks, advice, unchecked } = await judge(input, { facts, analyser: analyserNow() });
-    // The judge names a rule and key once for a file, so each is repeated as often as it is used there.
-    const eachUse = (finding: Finding, mark: Pick<FoundUse, 'advice_only'> = {}): FoundUse[] =>
-      Array.from({ length: finding.uses ?? 1 }, () => ({ ...told(finding), ...mark }));
-    // What only advises because the file may be meant for a browser is counted too, so that it is not new later (D-54).
-    const shared = advice.filter((finding) => finding.shared === true);
+    const today = todayBy(clock);
     const decides: FileFindings['decides'] = (rule, key, missing) =>
       missing.every((each) => each.rule_id !== rule || decidedWithout(each.reason, key, facts));
+    const answered = ({ found, unchecked, loaded }: KeptAnswer): FileFindings => ({
+      findings: found.flatMap(({ use, times }) => Array.from({ length: times }, () => use)),
+      unchecked,
+      decides,
+      ...(loaded === undefined ? {} : { loaded }),
+    });
+
+    // Everything the judge is given below, with one value for the rules and one for the facts.
+    const stamp = catalog === undefined || facts === undefined ? undefined : factsStamp(catalog, engines, sdks);
+    const key = stamp === undefined ? undefined : JSON.stringify([file, lands, digestOf(content), engines, today, stamp, digest]);
+    const held = key === undefined ? undefined : answers.get(key);
+    if (key !== undefined && held !== undefined) {
+      answers.delete(key);
+      answers.set(key, held);
+      return answered(held);
+    }
+
+    const changes = [{ path: file, before: null, after: content, ...(lands === file ? {} : { reaches: lands }) }];
+    const input = { lane: 'fast', enforcing: true, changes, platform: PROJECT_PLATFORM, engines, rules, today } as const;
+    const faults = { count: 0 };
+    const { breaks, advice, unchecked } = await faultsOf.run(faults, () => judge(input, { facts, analyser: analyserNow() }));
+    // The judge names a rule and key once for a file, with how often it is used there.
+    const usedIn = (finding: Finding, mark: Pick<FoundUse, 'advice_only'> = {}) => ({ use: { ...told(finding), ...mark }, times: finding.uses ?? 1 });
+    // What only advises because the file may be meant for a browser is counted too, so that it is not new later (D-54).
+    const shared = advice.filter((finding) => finding.shared === true);
     // Where the rules of the repository or the shared folder are listed as a whole, those that did load still tell.
     const loaded = unchecked.some(({ rule_id }) => rule_id === 'repo' || rule_id === 'shared')
       ? { loaded: rules.rules.map(({ scope, id }) => `${scope === 'shared' ? 'shared' : 'repo'}/${id}`) }
       : {};
-    const found = [...breaks.flatMap((each) => eachUse(each)), ...shared.flatMap((each) => eachUse(each, { advice_only: true }))];
-    return { findings: found, unchecked, decides, ...loaded };
+    const answer: KeptAnswer = {
+      found: [...breaks.map((each) => usedIn(each)), ...shared.map((each) => usedIn(each, { advice_only: true }))],
+      unchecked,
+      ...loaded,
+    };
+    // A judgement that failed, or that had no facts, says nothing about the next one.
+    if (key !== undefined && faults.count === 0 && !unchecked.some(({ reason }) => WITHOUT_FACTS.has(reason))) {
+      answers.set(key, answer);
+      for (const [oldest] of answers) {
+        if (answers.size <= keptAnswers) break;
+        answers.delete(oldest);
+      }
+    }
+    return answered(answer);
   }
 
   async function judgeOnce(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged | undefined> {
@@ -832,6 +920,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
 
     async close() {
       closed = true;
+      answers.clear();
       const catalog = await opening?.catch(() => undefined);
       opening = undefined;
       catalog?.close();

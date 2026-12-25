@@ -9,7 +9,7 @@ import { createTempGitRepo } from '../test-kit/index.ts';
 import type { TempGitRepoOptions } from '../test-kit/index.ts';
 import { defineSourceTreeContract } from './contract.ts';
 import { createFakeSourceTree, createSourceTree } from './index.ts';
-import type { SourceTreeWorld } from './index.ts';
+import type { SourceTree, SourceTreeWorld } from './index.ts';
 import { parseWorktreeList } from './worktrees.ts';
 
 /** Independent oracle: the git blob id of `content` in a SHA-1 repository. */
@@ -991,5 +991,47 @@ describe('real Source Tree hooks path', () => {
     const { repo, tree } = await realTree(t, { files: { 'a.ts': 'a\n' } });
     assert.equal(await tree.hooksPath(path.dirname(repo.dir)), null);
     assert.deepEqual(await createFakeSourceTree().hooksPath('/fake'), { dir: '/fake/.git/hooks', configured: false });
+  });
+});
+
+describe('a Source Tree during a look (plan 05-69)', () => {
+  const ASKS = (tree: SourceTree, dir: string, head: string): ReadonlyArray<readonly [string, () => Promise<unknown>]> => [
+    ['snapshot', () => tree.snapshot(dir)],
+    ['hashPaths', () => tree.hashPaths(dir, ['a.ts'])],
+    ['worktrees', () => tree.worktrees()],
+    ['listTree', () => tree.listTree(head)],
+    ['readMany', () => tree.readMany(head, ['a.ts'])],
+    ['readBlobs', () => tree.readBlobs([blobId('a\n')])],
+    ['read', () => tree.read(head, 'a.ts')],
+    ['resolveCommit', () => tree.resolveCommit('HEAD')],
+  ];
+
+  it('answers as the tree does until the look is over, and then starts no git', async (t) => {
+    const repo = await createTempGitRepo({ runner: setupRunner, files: { 'a.ts': 'a\n' } });
+    t.after(() => repo.cleanup());
+    const recording = createRecordingRunner({ delegate: createRealRunner() });
+    const tree = createSourceTree({ runner: recording, repoDir: repo.dir, envOverlay: repo.envOverlay });
+    const over = new AbortController();
+    const view = tree.during({ signal: over.signal });
+    const head = await view.resolveCommit('HEAD');
+    assert.ok(head !== null);
+    assert.deepEqual(await view.snapshot(repo.dir), await tree.snapshot(repo.dir));
+
+    over.abort();
+    recording.reset();
+    for (const [name, ask] of ASKS(view, repo.dir, head)) await assert.rejects(ask(), /is over/, name);
+    assert.deepEqual(recording.starts, []);
+    assert.equal((await tree.snapshot(repo.dir)).files.size, 1, 'the tree itself still answers');
+  });
+
+  it('is the same of the fake', async () => {
+    const tree = createFakeSourceTree({ committed: { 'a.ts': 'a\n' } });
+    const over = new AbortController();
+    const view = tree.during({ signal: over.signal });
+    const head = await view.resolveCommit('HEAD');
+    assert.ok(head !== null);
+    over.abort();
+    for (const [name, ask] of ASKS(view, '/fake', head)) await assert.rejects(ask(), /is over/, name);
+    assert.deepEqual(await view.readText('/fake', 'a.ts'), { kind: 'ok', text: 'a\n' });
   });
 });

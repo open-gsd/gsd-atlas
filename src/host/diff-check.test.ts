@@ -9,10 +9,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
+import { createRealRunner, resolveExecutable } from '../command-runner/index.ts';
+import type { CommandRunner } from '../command-runner/index.ts';
 import { openLedger } from '../guide/index.ts';
 import type { JudgedBreak, Ledger } from '../guide/index.ts';
-import { createFakeSourceTree, createSourceTree } from '../source-tree/index.ts';
-import type { SourceTree } from '../source-tree/index.ts';
+import { createFakeSourceTree, createKeptHashes, createSourceTree } from '../source-tree/index.ts';
+import type { KeptHashes, SourceTree } from '../source-tree/index.ts';
 import { createTempGitRepo, FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { createDiffCheck, DIFF_CHECK_DEADLINE_MS } from './diff-check.ts';
 import type { DiffCheck, DiffRepo, DiffResult, FileFindings } from './diff-check.ts';
@@ -63,7 +65,7 @@ async function ledgerIn(t: TestContext): Promise<{ readonly ledger: Ledger; read
 type Rules = (repo: DiffRepo, file: string | null, content: string | null) => Promise<FileFindings>;
 
 /** A diff check over `repo` with these rules, and what a test does to and asks of it in the session `s1`. */
-async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(), rules: Rules = findingsOf) {
+async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(), rules: Rules = findingsOf, hashes?: KeptHashes) {
   const { ledger, dir } = await ledgerIn(t);
   const check: DiffCheck<DiffRepo> = createDiffCheck({
     sourceTree: (at) => at.tree,
@@ -71,6 +73,7 @@ async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(),
     findingsOf: rules,
     clock,
     deadlineMs: DIFF_CHECK_DEADLINE_MS,
+    ...(hashes === undefined ? {} : { hashes }),
   });
   const session = { session_id: 's1' };
   return {
@@ -92,18 +95,19 @@ async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(),
 }
 
 /** A fake tree whose working files a test changes as it goes: a text writes a file, null deletes a committed one. */
-async function faked(t: TestContext, committed: Record<string, string>, ignored: readonly string[] = [], rules: Rules = findingsOf) {
+async function faked(t: TestContext, committed: Record<string, string>, ignored: readonly string[] = [], rules: Rules = findingsOf, clock = new FakeClock()) {
   const working: Record<string, string | null> = {};
   const tree = createFakeSourceTree({ committed, working, ignored });
   const asked: string[] = [];
   const watched: SourceTree = {
     ...tree,
+    during: () => watched,
     readBlobs: (ids) => {
       asked.push(...ids);
       return tree.readBlobs(ids);
     },
   };
-  return { ...(await checking(t, { tree: watched, worktree: '/fake' }, new FakeClock(), rules)), working, asked };
+  return { ...(await checking(t, { tree: watched, worktree: '/fake' }, clock, rules)), working, asked };
 }
 
 const paths = (files: readonly { readonly path: string }[]): string[] => files.map((file) => file.path);
@@ -272,6 +276,7 @@ test('a listing over the deadline before a command leaves a note, and the look a
   let held = true;
   const slow: SourceTree = {
     ...tree,
+    during: () => slow,
     snapshot: async (worktree) => {
       if (held) await listing;
       return tree.snapshot(worktree);
@@ -311,6 +316,7 @@ async function stalling(t: TestContext) {
   let release = (): void => undefined;
   const slow: SourceTree = {
     ...tree,
+    during: () => slow,
     snapshot: async (worktree) => {
       await held;
       return tree.snapshot(worktree);
@@ -724,4 +730,429 @@ test('on a real source tree, a command is held to what it wrote in its own workt
   await repo.git(['-C', linked, 'commit', '--quiet', '--no-verify', '-m', 'more', '--', 'src/c.ts']);
   const committed = await world.after('commit');
   assert.deepEqual([committed.breaks, committed.elsewhere], [[], []]);
+});
+
+/** Rules that take `ms` of the test's clock for each text they judge, and the files they were asked about. */
+function slowRules(clock: FakeClock) {
+  const judged: string[] = [];
+  const state = { ms: 20 };
+  const rules: Rules = async (repo, file, content) => {
+    if (file !== null && content !== null) {
+      judged.push(file);
+      await clock.advance(state.ms);
+    }
+    return findingsOf(repo, file, content);
+  };
+  return { rules, judged, state };
+}
+
+/** More uncommitted files than one look can judge, as an install that is not committed leaves them (plan 05-68). */
+const MANY = 400;
+const numbered = (at: number): string => `src/f${String(at).padStart(3, '0')}.ts`;
+/** The first file and the last one: a look judges the first and does not get to the last. */
+const FIRST = numbered(0);
+const LAST = numbered(MANY - 1);
+
+/** `MANY` uncommitted files without a use, except the last one, which has one. */
+async function crowded(t: TestContext) {
+  const clock = new FakeClock();
+  const slow = slowRules(clock);
+  const committed = Object.fromEntries(Array.from({ length: MANY }, (_, at) => [numbered(at), calls(0)]));
+  const world = await faked(t, committed, [], slow.rules, clock);
+  for (let at = 0; at < MANY; at += 1) world.working[numbered(at)] = `${calls(at === MANY - 1 ? 1 : 0)}// changed ${String(at)}\n`;
+  return { ...world, ...slow };
+}
+
+const UNFINISHED = [{ rule_id: RULE, reason: 'look_unfinished' }];
+
+/** Lets what still runs after a deadline run on as far as it would. */
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 100; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+test('with many uncommitted files a break of the first command is told, and nothing is unchecked', async (t) => {
+  const world = await crowded(t);
+  await world.before();
+  assert.ok(world.judged.length > 0 && world.judged.length < MANY, `the look got to some files: ${String(world.judged.length)}`);
+  assert.ok(!world.judged.includes(LAST));
+  world.working['src/new.ts'] = calls(1);
+  const result = await world.after();
+  assert.deepEqual(brokenIn(result.breaks), ['src/new.ts']);
+  assert.deepEqual(result.unchecked, []);
+});
+
+test('with many uncommitted files a command that changes no code says nothing is unchecked', async (t) => {
+  const world = await crowded(t);
+  await world.before();
+  const none = await world.after();
+  assert.deepEqual([none.changes, none.breaks, none.unchecked], [[], [], []]);
+  await world.before('c2');
+  world.working['notes.md'] = 'new\n';
+  const notes = await world.after('c2');
+  assert.deepEqual([paths(notes.changes), notes.breaks, notes.unchecked], [['notes.md'], [], []]);
+});
+
+test('a file that the look did not get to costs that file its check and no other one', async (t) => {
+  const world = await crowded(t);
+  const unreached = numbered(MANY - 2);
+  await world.before();
+  world.working[unreached] = calls(1);
+  const missed = await world.after();
+  assert.deepEqual([missed.breaks, missed.unchecked], [[], UNFINISHED]);
+  await world.before('c2');
+  world.working[FIRST] = calls(1);
+  const told = await world.after('c2');
+  assert.deepEqual([brokenIn(told.breaks), told.unchecked], [[FIRST], []]);
+});
+
+for (const [name, move] of [
+  ['deletes it and writes a new file', { from: null, to: 'src/new.ts' }],
+  ['takes the use out and writes a new file', { from: calls(0), to: 'src/new.ts' }],
+  ['takes the use out and writes a file that was reached', { from: calls(0), to: FIRST }],
+] as const) {
+  test(`a use of a file that the look did not get to is not told as new when the command ${name}`, async (t) => {
+    const world = await crowded(t);
+    await world.before();
+    world.working[LAST] = move.from;
+    world.working[move.to] = calls(1);
+    const result = await world.after();
+    assert.deepEqual(result.breaks, []);
+    assert.deepEqual(result.unchecked, UNFINISHED);
+  });
+}
+
+test('a use moved from a file that was not reached is not told by Stop either', async (t) => {
+  const world = await crowded(t);
+  await world.before();
+  world.working[LAST] = calls(0);
+  world.working['src/new.ts'] = calls(1);
+  world.state.ms = 2_000;
+  await assert.rejects(world.after(), /deadline/);
+  await settle();
+  world.state.ms = 0;
+  // Somebody else writes the file again, so Stop counts only the other one.
+  world.working[LAST] = `${calls(0)}// by somebody else\n`;
+  assert.deepEqual((await world.atStop()).open, []);
+});
+
+test('two commands that overlap take no use of a file that was not reached as their own', async (t) => {
+  const world = await crowded(t);
+  await world.before('first');
+  await world.before('second');
+  world.working[LAST] = null;
+  world.working['src/new.ts'] = calls(1);
+  assert.deepEqual((await world.after('second')).breaks, []);
+  assert.deepEqual((await world.after('first')).breaks, []);
+});
+
+test('after its time is over a look judges no further file', async (t) => {
+  const world = await crowded(t);
+  world.state.ms = 2_000;
+  await world.before().catch(() => undefined);
+  await settle();
+  assert.equal(world.judged.length, 1, 'before a command');
+
+  // What was had of the files is kept: a break the command writes is still told.
+  world.state.ms = 0;
+  world.working['src/new.ts'] = calls(1);
+  assert.deepEqual(brokenIn((await world.after()).breaks), ['src/new.ts']);
+
+  await world.before('c2');
+  for (const file of ['src/one.ts', 'src/two.ts', 'src/three.ts']) world.working[file] = calls(1);
+  world.state.ms = 2_000;
+  const judged = world.judged.length;
+  await assert.rejects(world.after('c2'), /deadline/);
+  await settle();
+  assert.equal(world.judged.length, judged + 1, 'after a command');
+});
+
+test('a file with the content of a committed one is not judged before a command', async (t) => {
+  const clock = new FakeClock();
+  const slow = slowRules(clock);
+  const world = await faked(t, { 'src/a.ts': calls(1) }, [], slow.rules, clock);
+  world.working['src/a.ts'] = null;
+  world.working['src/b.ts'] = calls(1);
+  await world.before();
+  assert.deepEqual(slow.judged, []);
+  world.working['src/b.ts'] = null;
+  world.working['src/c.ts'] = calls(1);
+  assert.deepEqual((await world.after()).breaks, []);
+});
+
+test('an uncommitted file that a command renames keeps its old uses', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  world.working['src/new.ts'] = calls(1);
+  await world.before();
+  delete world.working['src/new.ts'];
+  world.working['src/renamed.ts'] = calls(1);
+  assert.deepEqual((await world.after()).breaks, []);
+
+  await world.before('c2');
+  delete world.working['src/renamed.ts'];
+  world.working['src/again.ts'] = calls(2);
+  assert.deepEqual(brokenIn((await world.after('c2')).breaks), ['src/again.ts']);
+});
+
+test('the files the session changed are judged first', async (t) => {
+  const world = await crowded(t);
+  const [edited, run] = [numbered(MANY - 3), numbered(MANY - 2)];
+  await world.letThrough([{ path: edited, text: `${calls(0)}// edited\n` }]);
+  await world.before();
+  assert.equal(world.judged[0], edited);
+  world.working[run] = `${calls(0)}// by the command\n`;
+  await world.after();
+  world.judged.length = 0;
+  await world.before('c2');
+  assert.deepEqual(new Set(world.judged.slice(0, 2)), new Set([edited, run]));
+});
+
+test('of the other files the one that was changed last is judged first', async (t) => {
+  const repo = await createTempGitRepo({ runner: setupRunner, files: { 'src/a.ts': calls(0) } });
+  t.after(() => repo.cleanup());
+  const worktree = fs.realpathSync.native(repo.dir);
+  for (const [file, seconds] of [['src/old.ts', 1_000], ['src/new.ts', 3_000], ['src/middle.ts', 2_000]] as const) {
+    fs.writeFileSync(path.join(worktree, file), `// ${file}\n`);
+    fs.utimesSync(path.join(worktree, file), seconds, seconds);
+  }
+  const slow = slowRules(new FakeClock());
+  slow.state.ms = 0;
+  const tree = createSourceTree({ runner: setupRunner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  const world = await checking(t, { tree, worktree }, new FakeClock(), slow.rules);
+  await world.before();
+  assert.deepEqual(slow.judged, ['src/new.ts', 'src/middle.ts', 'src/old.ts']);
+});
+
+/** A real repository with a use in the uncommitted `src/u.ts`, and what a command does to it. */
+async function onDisk(t: TestContext, files: Record<string, string> = {}, clock = new FakeClock(), rules: Rules = findingsOf) {
+  const repo = await createTempGitRepo({ runner: setupRunner, files: { 'src/a.ts': calls(0), ...files } });
+  t.after(() => repo.cleanup());
+  const worktree = fs.realpathSync.native(repo.dir);
+  const tree = createSourceTree({ runner: setupRunner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  const write = (file: string, text: string): void => fs.writeFileSync(path.join(worktree, file), text);
+  const git = (...args: string[]) => repo.git(args);
+  return {
+    ...(await checking(t, { tree, worktree }, clock, rules)),
+    worktree,
+    write,
+    git,
+    remove: (file: string) => fs.rmSync(path.join(worktree, file)),
+    move: (from: string, to: string) => fs.renameSync(path.join(worktree, from), path.join(worktree, to)),
+    commit: (...of: string[]) => git('commit', '--quiet', '--no-verify', '-m', 'kept', '--', ...of),
+  };
+}
+
+const HELD = `${calls(1)}// held\n`;
+
+for (const [name, tracked, committedPaths] of [
+  ['git never had', false, ['src/v.ts']],
+  ['was tracked, and the commit takes it away', true, ['src/u.ts', 'src/v.ts']],
+  ['was tracked, and HEAD keeps the old text of', true, ['src/v.ts']],
+] as const) {
+  test(`a use written beside a committed rename of an uncommitted file that ${name} is told`, async (t) => {
+    const world = await onDisk(t, tracked ? { 'src/u.ts': calls(0) } : {});
+    world.write('src/u.ts', HELD);
+    await world.before();
+    world.move('src/u.ts', 'src/v.ts');
+    await world.git('add', 'src/v.ts');
+    await world.commit(...committedPaths);
+    world.write('src/w.ts', calls(1));
+    const result = await world.after();
+    assert.deepEqual([brokenIn(result.breaks), result.unchecked], [['src/w.ts'], []]);
+  });
+}
+
+test('a committed rename of an uncommitted file alone tells nothing', async (t) => {
+  const world = await onDisk(t);
+  world.write('src/u.ts', HELD);
+  await world.before();
+  world.move('src/u.ts', 'src/v.ts');
+  await world.git('add', 'src/v.ts');
+  await world.commit('src/v.ts');
+  const result = await world.after();
+  assert.deepEqual([result.breaks, result.unchecked], [[], []]);
+});
+
+test('a use moved out of a removed uncommitted file is not new, though a file of the same content is committed', async (t) => {
+  const world = await onDisk(t);
+  world.write('src/u.ts', HELD);
+  world.write('src/t.ts', HELD);
+  await world.before();
+  await world.git('add', 'src/t.ts');
+  await world.commit('src/t.ts');
+  world.remove('src/u.ts');
+  world.write('src/w.ts', calls(1));
+  assert.deepEqual((await world.after()).breaks, []);
+});
+
+test('a use written beside a committed rename of a file that was not reached is told', async (t) => {
+  const clock = new FakeClock();
+  const slow = slowRules(clock);
+  const world = await onDisk(t, {}, clock, slow.rules);
+  world.write('src/u.ts', HELD);
+  world.write('src/last.ts', '// written last, so judged first\n');
+  fs.utimesSync(path.join(world.worktree, 'src/u.ts'), 1_000, 1_000);
+  slow.state.ms = DIFF_CHECK_DEADLINE_MS * 0.9;
+  await world.before();
+  assert.deepEqual(slow.judged, ['src/last.ts']);
+  slow.state.ms = 0;
+  world.move('src/u.ts', 'src/v.ts');
+  await world.git('add', 'src/v.ts');
+  await world.commit('src/v.ts');
+  world.write('src/w.ts', calls(1));
+  const result = await world.after();
+  assert.deepEqual([brokenIn(result.breaks), result.unchecked], [['src/w.ts'], []]);
+});
+
+/** The processes that are still there one second after `pids` were to be ended. */
+async function left(pids: readonly number[]): Promise<readonly number[]> {
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const until = Date.now() + 1_000;
+  while (pids.some(alive) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10));
+  return pids.filter(alive);
+}
+
+/**
+ * A repository read through a `git` that stands in front of the real one. While a subcommand is stalled, its runs write
+ * down their process ids and never end of their own.
+ */
+async function stalledGit(t: TestContext, files: Record<string, string>) {
+  const repo = await createTempGitRepo({ runner: setupRunner, files });
+  const bin = makeTempDir();
+  const found = resolveExecutable('git', { platform: process.platform, env: process.env });
+  assert.ok(found.ok);
+  const written = path.join(bin.path, 'pids');
+  const stalled = path.join(bin.path, 'stalled');
+  const script = [
+    '#!/bin/sh',
+    `if [ -f '${stalled}' ]; then`,
+    `  read sub < '${stalled}'`,
+    `  for arg in "$@"; do if [ "$arg" = "$sub" ]; then echo $$ >> '${written}'; exec sleep 30; fi; done`,
+    'fi',
+    `exec '${found.path}' "$@"`,
+  ];
+  fs.writeFileSync(path.join(bin.path, 'git'), `${script.join('\n')}\n`, { mode: 0o755 });
+  const pids = (): number[] => (fs.existsSync(written) ? fs.readFileSync(written, 'utf8').split('\n').filter(Boolean).map(Number) : []);
+  t.after(() => {
+    for (const pid of pids()) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Gone, as it is meant to be.
+      }
+    }
+    bin.cleanup();
+    repo.cleanup();
+  });
+  const runner = createRealRunner({ env: { ...process.env, PATH: `${bin.path}${path.delimiter}${process.env['PATH'] ?? ''}` } });
+  const tree = createSourceTree({ runner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  const clock = new FakeClock();
+  const world = await checking(t, { tree, worktree: fs.realpathSync.native(repo.dir) }, clock);
+  return {
+    ...world,
+    repo,
+    pids,
+    stall(sub: string | null): void {
+      if (sub === null) fs.rmSync(stalled, { force: true });
+      else fs.writeFileSync(stalled, `${sub}\n`);
+      fs.rmSync(written, { force: true });
+    },
+    /** Lets `looks` pass their deadline once `starts` stalled runs of git are under way, and gives their process ids. */
+    async late(looks: () => readonly Promise<unknown>[], starts = 1): Promise<readonly number[]> {
+      let ended = false;
+      const failing = looks().map((look) =>
+        assert.rejects(
+          look.finally(() => {
+            ended = true;
+          }),
+          /deadline/,
+        ),
+      );
+      while (!ended && pids().length < starts) await new Promise((resolve) => setTimeout(resolve, 10));
+      await clock.advance(DIFF_CHECK_DEADLINE_MS);
+      await Promise.all(failing);
+      return pids();
+    },
+  };
+}
+
+/** The stand-in for git is a shell script. */
+const NEEDS_SHELL = { skip: process.platform === 'win32' && 'the stand-in for git is a shell script' };
+
+for (const sub of ['hash-object', 'ls-files', 'worktree', 'ls-tree']) {
+  test(`a look that passes its time leaves no git process of ${sub}: before a command, after it and at Stop`, NEEDS_SHELL, async (t) => {
+    const world = await stalledGit(t, { 'src/a.ts': calls(0) });
+    const change = (times: number): void => world.repo.write('src/a.ts', calls(times));
+
+    world.stall(sub);
+    const before = await world.late(() => [world.before('late')]);
+    assert.ok(before.length > 0, 'the look got as far as the stalled git');
+    assert.deepEqual(await left(before), [], 'before a command');
+
+    world.stall(null);
+    await world.before();
+    change(1);
+    world.stall(sub);
+    const after = await world.late(() => [world.after()]);
+    assert.ok(after.length > 0);
+    assert.deepEqual(await left(after), [], 'after a command');
+
+    const stop = await world.late(() => [world.atStop()]);
+    assert.ok(stop.length > 0);
+    assert.deepEqual(await left(stop), [], 'at Stop');
+
+    // With git answering again, the look that was not finished is.
+    world.stall(null);
+    assert.deepEqual(brokenIn((await world.atStop()).open), ['src/a.ts']);
+  });
+}
+
+test('twenty looks at once in one repository leave no git process', NEEDS_SHELL, async (t) => {
+  const world = await stalledGit(t, { 'src/a.ts': calls(0) });
+  world.stall('hash-object');
+  const pids = await world.late(() => Array.from({ length: 20 }, (_, at) => world.before(`c${String(at)}`)), 20);
+  assert.equal(pids.length, 20);
+  assert.deepEqual(await left(pids), []);
+});
+
+test('in a large repository the looks are complete within a few commands, and a break a command writes is told', async (t) => {
+  const FILES = 1_200;
+  const filler = Object.fromEntries(Array.from({ length: FILES }, (_, i) => [`src/more/f${String(i).padStart(4, '0')}.ts`, `export const n = ${String(i)};\n`]));
+  const repo = await createTempGitRepo({ runner: setupRunner, files: { 'src/a.ts': calls(0), ...filler } });
+  t.after(() => repo.cleanup());
+  const clock = new FakeClock();
+  const real = createRealRunner();
+  let asked = 0;
+  // Every file git hashes takes 2 ms of the look's time, so one pass over the tree is longer than a look may take.
+  const runner: CommandRunner = {
+    async run(spec, ctx) {
+      if (spec.args.includes('hash-object')) {
+        const files = String(spec.stdin).split('\n').length - 1;
+        asked += files;
+        await clock.advance(2 * files);
+      }
+      return real.run(spec, ctx);
+    },
+    stream: (spec, ctx) => real.stream(spec, ctx),
+  };
+  const tree = createSourceTree({ runner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  const hashes = createKeptHashes({ now: () => Date.now() + 60_000 });
+  const world = await checking(t, { tree, worktree: repo.dir }, clock, findingsOf, hashes);
+
+  await assert.rejects(world.before('c1'), /deadline/);
+  await world.before('c2');
+  repo.write('src/a.ts', calls(1));
+  assert.deepEqual(brokenIn((await world.after('c2')).breaks), ['src/a.ts']);
+
+  // A command that changes nothing has git hash nothing but the one file that is not committed.
+  await world.before('c3');
+  asked = 0;
+  assert.deepEqual((await world.after('c3')).breaks, []);
+  assert.ok(asked <= 1, `${String(asked)} files hashed`);
 });

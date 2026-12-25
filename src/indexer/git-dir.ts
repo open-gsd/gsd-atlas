@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isInside as isPathInside } from '../facts/index.ts';
 
-/** The `.git` file of a real worktree is one short line; anything much longer is not read. */
+/** The `.git`, `gitdir` and `HEAD` files git writes are one short line each; anything much longer is not read. */
 const MAX_DOT_GIT_BYTES = 4096;
 
 const realOf = (p: string): string | undefined => {
@@ -33,25 +33,35 @@ export function isInside(parent: string, child: string): boolean {
   return isPathInside(realParent, realChild);
 }
 
-/** The first `gitdir:` value of a `.git` file, or undefined. Reads at most {@link MAX_DOT_GIT_BYTES} bytes. */
-function readGitDirLine(dotGit: string): string | undefined {
+/**
+ * At most the first {@link MAX_DOT_GIT_BYTES} bytes of a regular file, or undefined for anything else. `flags` are
+ * added to the read-only open. The open does not wait for a writer, so a FIFO cannot block it, and the type is asked
+ * of the file that was opened, not of the name before. (A platform without a flag has no constant for it: it adds 0.)
+ */
+export function readShortFile(file: string, flags = 0): string | undefined {
   let fd: number | undefined;
   try {
-    fd = fs.openSync(dotGit, 'r');
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | flags);
+    if (!fs.fstatSync(fd).isFile()) return undefined;
     const buffer = Buffer.alloc(MAX_DOT_GIT_BYTES);
     const read = fs.readSync(fd, buffer, 0, MAX_DOT_GIT_BYTES, 0);
-    for (const line of buffer.subarray(0, read).toString('utf8').split(/\r?\n/)) {
-      if (line.startsWith('gitdir:')) {
-        const value = line.slice('gitdir:'.length).trim();
-        return value === '' || value.includes('\0') ? undefined : value;
-      }
-    }
-    return undefined;
+    return buffer.subarray(0, read).toString('utf8');
   } catch {
     return undefined;
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }
+}
+
+/** The first `gitdir:` value of a `.git` file, or undefined. */
+function readGitDirLine(dotGit: string): string | undefined {
+  for (const line of (readShortFile(dotGit) ?? '').split(/\r?\n/)) {
+    if (line.startsWith('gitdir:')) {
+      const value = line.slice('gitdir:'.length).trim();
+      return value === '' || value.includes('\0') ? undefined : value;
+    }
+  }
+  return undefined;
 }
 
 /**

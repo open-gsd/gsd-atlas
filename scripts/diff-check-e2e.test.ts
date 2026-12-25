@@ -164,13 +164,17 @@ async function loaded(made: World): Promise<void> {
   assert.match(body, /"permissionDecision":"deny"/);
 }
 
-/** A repository with a confirmed profile, the synthetic Node API data in the catalog, and a resident host serving them. */
-async function world(t: TestContext): Promise<World> {
+/**
+ * A repository with a confirmed profile, the synthetic Node API data in the catalog, and a resident host serving them.
+ * `more` adds that many committed files, a hundred to a directory.
+ */
+async function world(t: TestContext, more = 0): Promise<World> {
   const repo = await createTempGitRepo({ runner: createRealRunner({ decide: allowAll }) });
   repo.write('package.json', `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=24.0.0' } })}\n`);
   repo.write('src/greet.ts', GREETING);
   repo.write('src/old.ts', "export const old = 'kept';\n");
   repo.write('src/gone.ts', "export const gone = 'soon';\n");
+  for (let at = 0; at < more; at += 1) repo.write(`src/more/d${String(Math.floor(at / 100))}/f${String(at)}.ts`, `export const n = ${String(at)};\n`);
   await repo.commitAll('the project');
 
   const user = makeTempDir();
@@ -373,4 +377,65 @@ test('a global that browsers have too is told after a command only in a file tha
   assert.doesNotMatch(advised, /permissionDecision/);
   assert.match(advised, /global#Sprocket in src\/view\.ts: .*browsers have this global too\./);
   assert.match(await written(made, 'src/worker.ts', NODE), /"permissionDecision":"deny"/);
+});
+
+/** As many files, and as much in them, as an install that is not committed leaves in a project (plan 05-68). */
+const UNCOMMITTED = 384;
+const UNCOMMITTED_BYTES = 12 * 1024 * 1024;
+/**
+ * The first of the files that the test asks for, counted from the one a look gets to last. A look that has all its answers
+ * kept still spends its time on listing the files, and on a busy machine it does not get over every one of them.
+ */
+const FAR = UNCOMMITTED / 4;
+/** More commands than the looks need to get as far as that, also on a busy machine. */
+const COMMANDS_AT_MOST = 40;
+
+/** Code of one file that uses nothing a rule is about, and that no other file has. */
+function generated(file: number): string {
+  let text = '';
+  for (let line = 0; text.length < UNCOMMITTED_BYTES / UNCOMMITTED; line += 1) {
+    text += `export function made${String(file)}x${String(line)}(value: number): number {\n  return value + ${String(line)};\n}\n`;
+  }
+  return text;
+}
+
+test('with hundreds of uncommitted files a break is told from the first command on, and soon far into them', async (t) => {
+  const made = await world(t);
+  fs.mkdirSync(path.join(made.repo, 'installed'));
+  const files = Array.from({ length: UNCOMMITTED }, (_, at) => `installed/part${String(at).padStart(3, '0')}.ts`);
+  // Written one second apart, the first one longest ago: a look gets to it last.
+  for (const [at, file] of files.entries()) {
+    put(made, file, generated(at));
+    fs.utimesSync(path.join(made.repo, file), 1_000_000 + at, 1_000_000 + at);
+  }
+
+  assert.match(await command(made, () => put(made, 'src/farewell.ts', BROKEN)), ALREADY_WRITTEN, 'the first command');
+
+  const addUse = (file: string) => (): void => fs.appendFileSync(path.join(made.repo, file), BROKEN);
+  // Until the looks have got to them, the files a command changes are unchecked, and each command gets further.
+  let at = 0;
+  while (at < COMMANDS_AT_MOST && !ALREADY_WRITTEN.test(await command(made, addUse(files[FAR + at] as string)))) at += 1;
+  assert.ok(at < COMMANDS_AT_MOST, 'a use added far into the files is told after some commands');
+
+  // The files a look gets to before that one are known too.
+  for (const file of [files[UNCOMMITTED / 2], files[UNCOMMITTED - 1]] as string[]) {
+    const told = await command(made, addUse(file));
+    assert.match(told, ALREADY_WRITTEN, file);
+    assert.match(told, new RegExp(file.replace('.', '\\.')), file);
+    assert.doesNotMatch(told, /look_unfinished/, file);
+  }
+});
+
+test('in a repository of 20,000 files a command that changes nothing brings no line, and a break it writes is told', async (t) => {
+  const made = await world(t, 20_000);
+  // A first look may not get through the tree. It keeps what it hashed, so a few commands finish it.
+  let told = 'none yet';
+  for (let at = 0; at < 10 && told !== ''; at += 1) told = await command(made);
+  assert.equal(told, '', 'the looks are complete within a few commands');
+
+  const broken = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  assert.match(broken, ALREADY_WRITTEN);
+  assert.match(broken, /widgets/);
+  // The next command changes nothing, and its looks get through the tree as well.
+  assert.doesNotMatch(await command(made), /look_unfinished|This change is already in the file/);
 });

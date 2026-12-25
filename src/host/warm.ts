@@ -91,8 +91,8 @@ export function boundedByStart(
   return {
     judgeEvent: async (repo, event, profile) => ((await ready()) ? rulebook.judgeEvent(repo, event, profile) : rulebook.judgeUnread(repo, event, profile)),
     // Asked without the text, the rules only name themselves, which needs no grammar.
-    findingsOf: async (repo, file, content, profile) => {
-      if (await ready()) return rulebook.findingsOf(repo, file, content, profile);
+    findingsOf: async (repo, file, content, profile, look) => {
+      if (await ready()) return rulebook.findingsOf(repo, file, content, profile, look);
       const { unchecked } = await rulebook.findingsOf(repo, file, null, profile);
       return { findings: null, unchecked: unchecked.map(({ rule_id }) => ({ rule_id, reason: 'sdk_facts_missing' as const })) };
     },

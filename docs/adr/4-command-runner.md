@@ -162,3 +162,14 @@ Sources: [PRD](../PRD.md); the Open GSD team's phase 5 decisions D-47, D-48, D-5
 This changes the last sentence of point 4 of the amendment above on the ESLint worker. A user configuration file that is there and can not be read, or is not valid, may have turned the linter off. While it is so, no linter process starts and the linter's rules are unchecked (`linter_disabled`), and Atlas says that the file was ignored. A missing file keeps the default.
 
 Sources: the Open GSD team's ruling at the phase 5 review; `src/host/host.ts`, `src/host/config.ts`.
+
+## Amendment 2026-12-25: `git var -l` (Proposed)
+
+The check around a shell command now keeps file hashes in the host's memory, so that an unchanged file is not read again (plan 05-69). Git turns a file into a hash by its configuration as much as by the file: line endings, attribute files and settings that name them. A kept hash may be used only while all of that is the same.
+
+1. **One more read shape.** `var -l`, in exactly this form, with the same overrides and pinned environment as every other git spec. No other `var` form is allowed.
+2. **Why this one.** `config` is allowed with `--name-only` only, so it can not tell a setting that changed its value. Reading the configuration files directly would have to follow `include` and `includeIf` as git does, and would not find the system file of every installation. `var -l` prints the whole configuration as git reads it, and where the attribute files outside the worktree are.
+3. **What it runs.** Nothing. It prints and writes nothing to the repository. With its output piped, as the runner always has it, git starts no pager.
+4. **What Atlas does with the output.** It is hashed together with the stamps of those attribute files, and dropped. It is not logged, stored or sent. The configuration can hold credentials.
+
+Sources: plan 05-69; `src/command-runner/decide.ts`, `src/source-tree/real.ts`, `src/source-tree/kept-hashes.ts`.
