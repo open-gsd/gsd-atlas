@@ -6,7 +6,7 @@ What gsd-atlas checks in a change in this release, when it checks it, and what i
 
 | Condition | Effect |
 | --- | --- |
-| No person has confirmed the [environment profile](cli.md#gsd-atlas-profile) | Every finding is advice. Nothing blocks. |
+| No person has confirmed the [environment profile](cli.md#gsd-atlas-profile) | Every finding is advice. Nothing blocks. Nothing is looked at around a shell command or at Stop. |
 | A confirmed and committed profile is changed and not confirmed again | The committed profile stays in force until a person confirms the change. |
 | The change adds a use that a rule forbids | The finding blocks. |
 | The use was in a changed file before the change | The finding is advice. Uses are counted for each rule and API over all files of the change. |
@@ -240,6 +240,8 @@ An experimental or deprecated API and a static `import` of a member by name are 
 ## When a change is checked
 
 The column "Linter rules" is about `required_lint_rule`. The other rules are judged at every moment.
+
+Until a person has confirmed the environment profile, nothing is looked at before or after a shell command or at Stop, and nothing is said there. An edit is judged all the same and gets advice. The check starts with the first command after the confirmation. What the session's commands wrote before that is not told and is left to commit and CI. When no confirmed profile is left, the check ends, and breaks that are still open count again after a new confirmation. A profile that is confirmed and committed stays in force while its file is changed or removed, so there the check goes on.
 
 | Moment | Claude Code | Codex | What happens with a new break | Linter rules |
 | --- | --- | --- | --- | --- |

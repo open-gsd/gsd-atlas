@@ -65,3 +65,17 @@ Phase 5 built the enforcing part of the Guide. This section says what the code d
 9. **Limits.** Neither the Claude Code hooks nor the Codex hooks were tried in a live session. The session ledger's upgrade is one-way: an older Atlas refuses the newer file.
 
 Sources: [PRD](../PRD.md) sections 4.3 and 4.9; the Open GSD team's phase 5 decisions D-27, D-28, D-29, D-30, D-32, D-50, D-51 and D-52 in `05-CONTEXT.md`; `src/guide/`, `src/host/diff-check.ts`, `src/host/check.ts`, `src/hook-adapters/`.
+
+## Amendment 2026-12-25: no check around shell commands without a confirmed profile (Proposed)
+
+The Open GSD team decided that the check around shell commands stays quiet in a project without a confirmed profile. This section narrows points 4 and 5 of the amendment of 2026-12-23.
+
+1. **What is off.** Where the environment profile is known not to be confirmed (missing, a draft, changed since its confirmation with no confirmed one committed, or unreadable), Atlas takes no look before or after a shell command or at Stop. It asks the rules nothing there, says nothing and holds nobody.
+2. **Why.** The hooks are installed for the user and run in every project. There the look could only advise, and it cost time.
+3. **What stays.** The advice before an edit and the asked checks are as before.
+4. **A profile that is or may be in force keeps the check on.** A confirmed and committed profile stays in force while its file is changed or removed. While git cannot say whether the committed profile is confirmed, the look is made as before.
+5. **A profile confirmed in a session.** The first command that starts after it is checked. What the session's commands wrote before is not told, neither as its own nor as another's, and is left to commit and CI. For this Atlas notes in the session ledger, once for a session, that commands ran unwatched.
+6. **A profile lost in a session.** The check ends. Open breaks stay in the ledger and count again after a new confirmation.
+7. **The built-in rules for the protected files.** This also narrows point 8 of the amendment of 2026-12-23 in [32](32-rulebook-and-rule-lifecycle.md): without a confirmed profile they advise before an edit and in an asked check, and after a shell command they now say nothing.
+
+Sources: [PRD](../PRD.md) sections 4.3 and 4.9; the Open GSD team's decision of 2026-12-25; `src/host/guide.ts`, `src/host/diff-check.ts`.
