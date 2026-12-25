@@ -196,6 +196,7 @@ Recent decisions affecting current work:
 | 261223-h0d | Newest package versions for the alpha | 2026-12-23 | 25c2f4a | [261223-h0d-newest-package-versions-for-the-alpha](./quick/261223-h0d-newest-package-versions-for-the-alpha/) |
 | 261223-j7k | Count a reply as delivered only when it was | 2026-12-23 | 22e5bda | [261223-j7k-count-a-reply-as-delivered-only-when-it-was](./quick/261223-j7k-count-a-reply-as-delivered-only-when-it-was/) |
 | 261225-096 | Record a hook call whose caller had gone when a stopped or blocked host answers it | 2026-12-25 | bab7f772 | [261225-096-record-every-hook-call-whose-caller-went](./quick/261225-096-record-every-hook-call-whose-caller-went/) |
+| 261225-ggd | Notice a branch switch whose event the file watcher lost | 2026-12-25 | 7df58d00 | [261225-ggd-notice-a-branch-switch-whose-event-was-lost](./quick/261225-ggd-notice-a-branch-switch-whose-event-was-lost/) |
 
 ## Deferred Items
 
