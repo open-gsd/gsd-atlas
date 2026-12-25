@@ -402,15 +402,82 @@ const TYPED_REFS = `
 (public_field_definition name: (property_identifier) @gives.name value: (_) @gives.value)
 `;
 
+/**
+ * What is asked besides of a file that names `createRequire` or calls `import()`, and of no other, since a match of every
+ * call is work: what each call calls and is given. The two are joined by where both end, since a pattern that began at the
+ * call would wait for what it is given below a chain of any length.
+ */
+const CALLS = `
+(call_expression function: (_) @invoked.callee) @invoked.node
+`;
+
+/** A literal first may make a load where `createRequire` gave what is called. */
+const CREATED = `
+(arguments . (string) @given.source) @given.arguments
+`;
+
+/**
+ * For `import()`: a list may be one that is waited for, a function or a name after a comma takes a failure for
+ * `.then`, and a function that `.then` is given names the module.
+ */
+const PROMISED = `
+(arguments . (array (_) @list.element)) @list.arguments
+
+(arguments "," . [(arrow_function) (function_expression) (identifier) (member_expression) (call_expression)] @second.argument) @second.arguments
+
+(arguments . (arrow_function parameter: (identifier) @first.param)) @first.arguments
+
+; What takes a list apart by position.
+(array_pattern (_) @slot.element) @slot.pattern
+
+(array_pattern "," @slot.comma) @slot.pattern
+`;
+
+const PLAIN_PROMISED = `
+(arguments . [
+    (arrow_function parameters: (formal_parameters . (_) @first.param))
+    (function_expression parameters: (formal_parameters . (_) @first.param))
+]) @first.arguments
+`;
+
+const TYPED_PROMISED = `
+(arguments . [
+    (arrow_function parameters: (formal_parameters . [(required_parameter pattern: (_) @first.param) (optional_parameter pattern: (_) @first.param)]))
+    (function_expression parameters: (formal_parameters . [(required_parameter pattern: (_) @first.param) (optional_parameter pattern: (_) @first.param)]))
+]) @first.arguments
+`;
+
 export interface UseQueries {
   readonly tags: string;
   readonly refs: string;
   readonly imports: string;
 }
 
-export const USE_QUERIES: { readonly javascript: UseQueries; readonly typescript: UseQueries } = {
-  javascript: { tags: TAGS + PLAIN_TAGS, refs: REFS + PLAIN_REFS + GUARDS, imports: IMPORTS },
-  typescript: { tags: TAGS + TYPED_TAGS, refs: REFS + TYPED_REFS + GUARDS, imports: IMPORTS + TYPED_IMPORTS },
+/** The ways of loading that a text may use, as far as its words say: each asks for queries of its own. */
+export interface Ways {
+  readonly creates: boolean;
+  readonly imports: boolean;
+}
+
+export const waysOf = (content: string): Ways => ({
+  creates: content.includes('createRequire'),
+  // The call on one line, also with a comment before its bracket: the word at the end of a line of prose is no call.
+  imports: /\bimport[ \t]*(\(|\/\*)/.test(content),
+});
+
+/** The queries of one language, for the ways that a text may load. */
+export type Language = (ways: Ways) => UseQueries;
+
+const language = (tags: string, refs: string, promised: string, imports: string): Language => {
+  return ({ creates, imports: calls }) => {
+    const more = [creates || calls ? CALLS : '', creates ? CREATED : '', calls ? PROMISED + promised : ''].join('');
+    return { tags, refs: refs + more + GUARDS, imports };
+  };
+};
+
+export const USE_QUERIES: { readonly javascript: Language; readonly typescript: Language } = {
+  javascript: language(TAGS + PLAIN_TAGS, REFS + PLAIN_REFS, PLAIN_PROMISED, IMPORTS),
+  typescript: language(TAGS + TYPED_TAGS, REFS + TYPED_REFS, TYPED_PROMISED, IMPORTS + TYPED_IMPORTS),
 };
 
 /** The captures of one match, by name. */

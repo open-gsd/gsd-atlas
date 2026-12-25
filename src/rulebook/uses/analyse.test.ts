@@ -19,7 +19,7 @@ after(async () => {
 });
 
 /** What a catalog with the invented module `widgets`, its `promises` part and `process` would accept. */
-const NODE_MODULES = new Set(['widgets', 'widgets/promises', 'widgets/parts', 'process']);
+const NODE_MODULES = new Set(['widgets', 'widgets/promises', 'widgets/parts', 'process', 'module']);
 const isNodeModule = (specifier: string): boolean => NODE_MODULES.has(specifier.replace(/^node:/, ''));
 
 const TYPESCRIPT = ['.ts', '.mts', '.cts'];
@@ -139,10 +139,10 @@ test('what an import() that is not awaited, or createRequire, loads is read as a
       ["const [a, w] = await Promise.all([other(), import('widgets')]);\nw.spin();", [loaded, spin]],
       ["const [, { spin }] = await Promise.all([other(), import('widgets')]);", [['node:widgets#spin', 'dynamic_import']]],
       ["Promise.all([other(), import('widgets')]).then(([a, w]) => w.spin());", [loaded, spin]],
-      ["const [r] = await Promise.allSettled([import('widgets')]);\nr.value.spin();", [spin]],
+      ["const [r] = await Promise.allSettled([import('widgets')]);\nr.value.spin();", [['node:widgets#spin', 'dynamic_import']]],
       ["const [{ value: w }] = await Promise.allSettled([import('widgets')]);\nw.spin();", [loaded, spin]],
-      ["import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nrequire('widgets').spin();", [['node:module#createRequire', 'named_import'], ['node:module#createRequire', 'member'], ['global#import.meta.url', 'member'], ['node:widgets#spin', 'require']]],
-      ["import { createRequire as make } from 'module';\nmake(x)('widgets').spin();", [['node:module#createRequire', 'named_import'], ['node:module#createRequire', 'member'], ['node:widgets#spin', 'require']]],
+      ["import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nrequire('widgets').spin();", [['node:module#createRequire', 'named_import'], ['global#import.meta.url', 'member'], ['node:widgets#spin', 'require']]],
+      ["import { createRequire as make } from 'module';\nmake(x)('widgets').spin();", [['node:module#createRequire', 'named_import'], ['node:widgets#spin', 'require']]],
     ],
     ['.mjs', '.mts'],
   );

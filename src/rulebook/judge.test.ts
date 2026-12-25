@@ -60,7 +60,7 @@ interface World {
 }
 
 function factsOf(apis: Readonly<Record<string, ApiFacts>>, { ready = LINES, needed = LINES, globals = [] }: World = {}): FactsPort {
-  const modules = new Set(['widgets', 'gears', 'process']);
+  const modules = new Set(['widgets', 'gears', 'process', 'module']);
   return {
     ready,
     needed,
@@ -1089,9 +1089,11 @@ test('a deprecated use that was there before is not new while both parts of the 
   assert.deepEqual(grown.breaks.map(({ path: file, key }) => [file, key]), [['b.ts', 'node:widgets#old']]);
 });
 
-test('an import() that is not awaited says nothing of the built-in rules', async () => {
+test('the then of an import() is the promise’s own, and a load that is handed on is judged whole (D-63)', async () => {
   const apis = { 'node:widgets': api({ stability: '1' }), 'node:widgets#then': api({ stability: '1' }) };
-  assert.deepEqual(await told(apis, "import('node:widgets').then((m) => m);\nexport const load = () => import('node:widgets');\n"), NOTHING);
+  for (const code of ["import('node:widgets').then((m) => m);", "export const load = () => import('node:widgets');"]) {
+    assert.deepEqual(await told(apis, `${code}\n`), { breaks: [`experimental-api node:widgets ${ANY_WAY}`], advice: [] }, code);
+  }
 });
 
 test('no agent is sent to an API that is gone, also where the project names no range', async () => {
@@ -2265,6 +2267,7 @@ const SPINS: readonly string[] = [
   // A catch protects what stands before it, not what is read after the await.
   "const w = await import('widgets').catch(() => null);\nw.spin();",
   "const p = import('widgets');\np.catch(report);\n(await p).spin();",
+  "const p = import('widgets').catch(fail);\np.then((w) => w.spin());",
 ];
 
 test('how a module is loaded does not decide whether its APIs are judged (D-63)', async () => {
@@ -2280,13 +2283,18 @@ test('how a module is loaded does not decide whether its APIs are judged (D-63)'
   for (const [code, said] of [
     ["import('widgets').then((w) => { if (w.spin) w.spin(); });", NOTHING],
     ["import('widgets').then((w) => { if (!w.spin) return; w.spin(); });", NOTHING],
-    [`${major}if (major >= 24) import('widgets').then((w) => w.spin());`, NOTHING],
+    ["import semver from 'semver';\nif (semver.gte(process.versions.node, '24.0.0')) {\n  import('widgets').then((w) => w.spin());\n}", NOTHING],
+    [`${major}if (major >= 24) import('widgets').then((w) => w.spin());`, { breaks: [], advice: [SPIN] }],
     [`${major}if (major < 24) process.exit(1);\nimport('widgets').then((w) => w.spin());`, { breaks: [], advice: [SPIN] }],
     ["export function need(w) { if (!w.spin) throw new Error(); }\nimport('widgets').then((w) => { if (w.spin) log(); });\nimport('widgets').then((w) => w.spin());", { breaks: [], advice: [SPIN] }],
     // A load whose failure is caught.
     ["import('widgets').then((w) => w.spin()).catch(() => {});", { breaks: [], advice: [SPIN] }],
     ["import('widgets').then((w) => w.spin(), () => {});", { breaks: [], advice: [SPIN] }],
-    ["const p = import('widgets').catch(fail);\np.then((w) => w.spin());", { breaks: [], advice: [SPIN] }],
+    ["import('widgets').then((w) => w.spin(), report);", { breaks: [], advice: [SPIN] }],
+    ["import('widgets').then((w) => w.spin(), handlers.fail);", { breaks: [], advice: [SPIN] }],
+    // A value after the comma that is no function takes no failure.
+    ["register(import('widgets').then((w) => w.spin()), 'spin');", { breaks: [SPIN], advice: [] }],
+    ["import('widgets').catch(fail).then(({ spin }) => spin());", { breaks: [], advice: [SPIN] }],
     ["const { spin } = await import('widgets').catch(() => ({}));\nspin?.();", { breaks: [], advice: [SPIN] }],
     ["(await import('widgets').catch(fail)).spin();", { breaks: [], advice: [SPIN] }],
     ["const [w] = await Promise.all([import('widgets')]).catch(fail);\nw.spin();", { breaks: [SPIN], advice: [] }],

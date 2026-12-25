@@ -21,7 +21,7 @@ In one agent session, an edit that a rule blocks for the third time on the same 
 
 ### Globals that browsers have too
 
-A file loads a Node module when its text after the change has an `import`, an `export … from`, a `require` or an `import()` of a module of Node with a literal name, with `node:` or, for a module that Node also gives without it, without. A type-only import does not load one, and neither does the global `process`. These globals are Node's own and block in every file: `Buffer`, `__dirname`, `__filename`, `clearImmediate`, `exports`, `global`, `module`, `process`, `require` and `setImmediate`. A `@deprecated` mark of the TypeScript library or a type package on a global that browsers have too follows the same condition. A rule of the repository or of a shared folder about a global blocks whatever the file loads. [About how Atlas decides what to block](../explanation/how-atlas-decides-what-to-block.md#why-does-a-browser-global-only-advise-in-some-files) gives the reason.
+A file loads a Node module when its text after the change has an `import`, an `export … from`, a `require`, also one that `createRequire` gives, or an `import()` of a module of Node with a literal name, with `node:` or, for a module that Node also gives without it, without. A type-only import does not load one, and neither does the global `process`. These globals are Node's own and block in every file: `Buffer`, `__dirname`, `__filename`, `clearImmediate`, `exports`, `global`, `module`, `process`, `require` and `setImmediate`. A `@deprecated` mark of the TypeScript library or a type package on a global that browsers have too follows the same condition. A rule of the repository or of a shared folder about a global blocks whatever the file loads. [About how Atlas decides what to block](../explanation/how-atlas-decides-what-to-block.md#why-does-a-browser-global-only-advise-in-some-files) gives the reason.
 
 A new use of a member of `import.meta` blocks when Node's data calls the member experimental, and [no newer line calls it stable](#experimental-on-your-range-stable-in-a-newer-line), or some version of the range lacks it. `import.meta.resolve`, which browsers have, follows the same condition as a browser global. A finding about `import.meta.main`, `import.meta.dirname` or `import.meta.filename`, which no browser has, blocks in every file, so code that is meant only for Deno or Bun needs an [exception](rule-files.md#exceptions). Node's data calls `main` and `resolve` experimental, and the first releases of line 20 lack `dirname` and `filename`.
 
@@ -61,7 +61,7 @@ An experimental API is still never named as an approved way.
 
 ### A whole module for its stable members
 
-Some experimental modules have members that Node calls stable, such as `AsyncLocalStorage` of `node:async_hooks`. `atlas/experimental-api` passes the import of a whole module, by `import * as`, a default `import`, `import x = require()`, `require` or `await import()`, when both hold:
+Some experimental modules have members that Node calls stable, such as `AsyncLocalStorage` of `node:async_hooks`. `atlas/experimental-api` passes the import of a whole module, by `import * as`, a default `import`, `import x = require()`, `require` or `import()`, when both hold:
 
 | Condition | Passes | Blocks as before |
 | --- | --- | --- |
@@ -84,7 +84,9 @@ A use is judged when the text of the file alone proves it.
 | --- | --- |
 | A named, default, namespace or bare `import`, `export … from`, and `import x = require()` | A type-only import or export, a type, and a `.d.ts` file |
 | `require` of a literal name, in a file that does not declare its own `require` | `require` or `import()` of a computed name |
-| `await import()` of a literal name | `import()` without `await` |
+| A call with a literal name of what `createRequire` of `node:module` gives, under any name: `const require = createRequire(import.meta.url); require('widgets')`, `createRequire(__filename)('widgets')` | A function of the file's own or of another module that is called `createRequire`, and a `require` that is given another value later |
+| `await import()` of a literal name, also with `.catch` or `.finally` before the `await` | A promise of `import()` that is handed to other code |
+| A promise of `import()` of a literal name that is awaited later through a name, taken by `.then` with a parameter or a pattern, or one of a list that `Promise.all` or `Promise.allSettled` is given and that is taken apart by position | A second `.then`, what a `.then` gives back, and a list that is kept under one name |
 | Destructuring of a module or of a load, also by assignment, as in `({ spin } = ns)` | A computed member, such as `ns[name]` |
 | A member of a name that an import or a load binds, while nothing shadows it, written as `ns.spin`, `ns['spin']` or a template literal that puts nothing in | A method on a value of unknown type, such as an instance member |
 | A global that the environment has and the file declares nowhere, also as `globalThis.x` or `global.x` | A module or function handed to other code and used there |
@@ -92,6 +94,8 @@ A use is judged when the text of the file alone proves it.
 | A member of `import.meta`, also destructured | An argument or an option of an API |
 | Making an instance of a class of Node's or of a global: `new X()`, and `X()` where the name starts with a capital letter | A name bound to another name, such as `const m = import.meta` |
 | A member below a member, such as `process.mainModule.filename`, judged as the nearest API above it, among its first eight members, that Node's data or an installed mark knows | A member of a name that is declared first and assigned later, as `u.format` after `let u; u = require('util')` |
+
+Where the file hands a promise of `import()` on, as in `export const load = () => import('widgets')` or `import('widgets').then(run)`, the module is loaded and its members are not seen. It is judged as `await import()` that is handed on is: a finding about the module, such as an experimental or a missing module, applies.
 
 A member that is only given a value, as in `process.exitCode = 1`, is a use of it too. Only its missing API finding is advice. A file that gives `Buffer`, `setImmediate`, `clearImmediate`, `__dirname`, `__filename` or `global` a value by its name, as in `Buffer = require('safer-buffer').Buffer`, may use its own, so the built-in rules judge no use of that name anywhere in the file. A hand-written rule still does. A value given to any other global changes nothing.
 
@@ -173,6 +177,7 @@ Advice too, without a question:
 | Code around the use | Example |
 | --- | --- |
 | The body of a `try` that has a `catch` | `try { widgets.spin(); } catch { fallback(); }` |
+| A load whose failure is caught: a `.catch` on the promise of `import()`, or a second function that `.then` is given. It covers what stands before it, also the functions that `.then` is given there | `import('widgets').then((w) => w.spin()).catch(fallback)`, `(await import('widgets').catch(fallback)).spin()` |
 | The code says that the member may be missing: a `?.` after a member that holds it, a default in a pattern, or an assignment to it | `widgets.spin?.fast`, `const { spin = own } = widgets;`, `widgets.spin = own;` |
 
 A `?.` directly after a module, `import.meta` or a global, as in `widgets?.spin`, says nothing of the member.
