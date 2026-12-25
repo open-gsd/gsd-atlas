@@ -157,6 +157,45 @@ describe('start-up Reconcile deadline', () => {
     assert.equal((await tenant.status()).startup, 'ready');
   });
 
+  it('an idle round while start is pending leaves the writer slot to the Indexer', async (t) => {
+    const { repo, open } = await indexedWorld(t);
+    const fake = new FakeClock(1_000_000);
+    const clock = countingClock(fake);
+    const scripted = scriptedIndexers();
+    let slotTaken = 0;
+    let collected = 0;
+    const capture = captureStore((store): FactStore => ({
+      ...store,
+      maintain: (...args) => {
+        slotTaken += 1;
+        return store.maintain(...args);
+      },
+      collect: (...args) => {
+        collected += 1;
+        return store.collect(...args);
+      },
+    }));
+    const tenant = await open({ clock, indexerFactory: scripted.factory, openStore: capture.open });
+    await started(scripted);
+    const round = async (number: number): Promise<void> => {
+      const asked = tenant.handle(find('helper', repo.dir), repo.dir);
+      await settle();
+      await fake.advance(DEADLINE);
+      await within(asked, 'the answer');
+      await fake.advance(DEFAULT_TENANT_TUNING.idleAfterMs);
+      await eventually(async () => (await tenant.status()).idle.rounds === number, 'the idle round to finish');
+    };
+
+    await round(1);
+    assert.equal(slotTaken, 0, 'store.maintain takes the writer slot, which the start-up Indexer is about to take');
+    assert.ok(collected > 0, 'the upkeep still ran');
+
+    scripted.releaseStart();
+    await eventually(async () => (await tenant.status()).startup === 'ready', 'start-up to be ready');
+    await round(2);
+    assert.ok(slotTaken > 0, 'a settled start-up no longer holds the round back');
+  });
+
   it('start finishing first answers without reconciling and cancels the deadline timer', async (t) => {
     const { repo, open } = await indexedWorld(t);
     const clock = countingClock(new FakeClock(1_000_000));

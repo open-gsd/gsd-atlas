@@ -646,13 +646,16 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
    * running Indexer holds; then `collect` and `compact` (which need the lease, not the slot) do the same work with
    * the same policy (the full request goes with the compact step only after a collect that reported complete), and
    * `check` closes the pass. A VACUUM that has started cannot be interrupted: it is the one documented exception to
-   * the 200 ms maintenance bound (02-CONSTANTS.md).
+   * the 200 ms maintenance bound (02-CONSTANTS.md). While the start-up is pending, the slot is left alone: an Indexer
+   * that finds it taken gives up (`lease_held`) and answers then stay old.
    */
   async function maintenanceSlice(): Promise<MaintenanceResult> {
-    try {
-      return await store.maintain(tuning.maintenanceSliceMs, IDLE_MAINTENANCE);
-    } catch (error) {
-      if (!(error instanceof WriterBusy)) throw error;
+    if (starting === undefined) {
+      try {
+        return await store.maintain(tuning.maintenanceSliceMs, IDLE_MAINTENANCE);
+      } catch (error) {
+        if (!(error instanceof WriterBusy)) throw error;
+      }
     }
     const collected = await store.collect({ budgetMs: tuning.maintenanceSliceMs });
     const compacted = await store.compact({ budgetMs: tuning.maintenanceSliceMs, ...(collected.complete ? IDLE_MAINTENANCE : {}) });
