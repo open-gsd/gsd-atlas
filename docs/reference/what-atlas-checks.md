@@ -228,7 +228,7 @@ A number that Atlas cannot read covers every API only where one side is the runn
 | Compares nothing | Why |
 | --- | --- |
 | `data.version` of `await res.json()`, of a parameter, of a loop variable or of a row, where only another object of the file holds `version` | That name does not hold the running version |
-| `info.env.major`, and a property of an object that a call such as `Object.freeze()` gives back | Only one name is followed |
+| `info.env.major`, and `info().major` where a function gives the object back | Only one name is followed |
 | `pkg.engines.node` of a `pkg` that `require` or `import` gave, or a property of a global or of a name that the file does not declare | The object is from elsewhere |
 | `const { major } = info`, a parameter `{ major }`, `info['major']` | Only a member that is read by its name counts |
 | `info.major` where only another file writes `major` | Atlas reads one file at a time |
