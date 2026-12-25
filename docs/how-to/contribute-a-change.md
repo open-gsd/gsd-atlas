@@ -62,6 +62,8 @@ This guide checks a change before you propose it. It assumes a clone with your e
 
 The change has to clear the same checks in continuous integration: Node 24.16.0 and 26 on Linux and macOS run the build, the tests and the parse-error budget; Node 24.16.0 on Linux runs lint, typecheck, the schema check, the build and a dry run of the release; the grammar rebuild runs on Linux and macOS; continuous integration runs no Windows job (Windows is postponed past the alpha).
 
+A pull request that changes only files under `docs/` and `.planning/`, `README.md` or `GLOSSARY.md` runs one Ubuntu job in place of these, with the tests that read documentation. `node scripts/ci-scope.ts --print-tests` lists them. The check named `Required checks` judges whichever jobs should have run.
+
 ## If `grammar:verify` reports a mismatch
 
 It prints `grammar verify failed for <module> on <platform>`, then the hash expected from `grammar.lock`, the hashes of the first and second rebuild, and the expected and actual hash of the committed `grammar.wasm`. Two rebuilds that differ from each other mean the build is not reproducible here; a rebuild that differs from the lock entry or a committed file that differs from its recorded hash means the grammar or its lock changed. A platform with no entry in `grammar.lock` fails and names the platform; `npm run grammar:build -- --update-platform` records this platform's rebuild hash.
