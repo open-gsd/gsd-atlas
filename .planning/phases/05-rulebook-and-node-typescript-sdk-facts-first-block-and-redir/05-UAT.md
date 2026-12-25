@@ -44,7 +44,7 @@ evidence: "The team reviewed the prohibitions in ten groups with their evidence 
 
 total: 5
 passed: 2
-issues: 1
+issues: 2
 pending: 3
 skipped: 0
 blocked: 0
@@ -62,3 +62,15 @@ blocked: 0
       issue: "before() judges all uncommitted files within 1.5 seconds"
   missing:
     - "Keep what was read in time, and judge an unchanged text once"
+
+- truth: "The look around a shell command costs no more than its time limit"
+  status: failed
+  reason: "With Atlas installed for a developer, each shell command in a large repository started git hash-object over all files. The processes ran on for up to two minutes after the look had given up, 25 at once, and slowed the machine down."
+  severity: major
+  test: 1
+  root_cause: "The deadline of the look rejects it but stops no git process, and the source tree hashes every file for each look and keeps nothing."
+  artifacts:
+    - path: "src/source-tree/"
+      issue: "one hash-object run over every file, with a far longer time limit of its own"
+  missing:
+    - "Stop the git processes with the look, and keep the hashes of unchanged files"
