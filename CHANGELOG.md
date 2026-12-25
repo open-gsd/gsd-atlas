@@ -24,6 +24,7 @@ The first version with rules. Once a person has confirmed the environment profil
 - Shell commands are looked at only in a repository with a confirmed profile. Elsewhere Atlas gives advice before an edit and nothing more.
 - A branch switch costs the code map much less work, and a switch whose file event was lost is noticed.
 - A hook call whose caller went away is recorded, so that `status` can show it.
+- A project that is too large for the memory limit of the code map is always reported as that. On macOS it could be reported as a crash and be tried again.
 
 ### Upgrading
 

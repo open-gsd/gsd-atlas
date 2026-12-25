@@ -6,10 +6,10 @@ current_phase: 6
 current_phase_name: Code Map, codegraph Adapter and Code History
 status: planning
 stopped_at: Phase 5 complete, ready to plan Phase 6
-last_updated: "2026-12-25T22:43:47.778Z"
+last_updated: "2026-12-25T23:37:04.096Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 5 complete, transitioned to Phase 6
-state_head: 4299671051cf8f95acf2ed112799da58d8e7d227
+state_head: 006fc2332f5e0beb61f1335a9682d33a8b678a5b
 progress:
   total_phases: 10
   completed_phases: 2
@@ -205,6 +205,7 @@ Recent decisions affecting current work:
 | 261225-ggd | Notice a branch switch whose event the file watcher lost | 2026-12-25 | 7df58d00 | [261225-ggd-notice-a-branch-switch-whose-event-was-lost](./quick/261225-ggd-notice-a-branch-switch-whose-event-was-lost/) |
 | 261225-et7 | A branch switch is cheap for the code map, and a stop ends a sync | 2026-12-25 | 3da4b9cc | [261225-et7-make-a-branch-switch-cheap-for-the-code-map](./quick/261225-et7-make-a-branch-switch-cheap-for-the-code-map/) |
 | 261225-m7i | The check around shell commands is quiet without a confirmed profile | 2026-12-25 | 42996710 | [261225-m7i-keep-the-check-around-shell-commands-qui](./quick/261225-m7i-keep-the-check-around-shell-commands-qui/) |
+| 261225-o95 | A documentation-only pull request runs one light job instead of the full CI | 2026-12-25 | 9d13558c | [261225-o95-light-ci-for-documentation-only-pull-requests](./quick/261225-o95-light-ci-for-documentation-only-pull-requests/) |
 
 ### Roadmap Evolution
 
