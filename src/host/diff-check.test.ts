@@ -92,7 +92,7 @@ async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(),
 }
 
 /** A fake tree whose working files a test changes as it goes: a text writes a file, null deletes a committed one. */
-async function faked(t: TestContext, committed: Record<string, string>, ignored: readonly string[] = [], rules: Rules = findingsOf) {
+async function faked(t: TestContext, committed: Record<string, string>, ignored: readonly string[] = [], rules: Rules = findingsOf, clock = new FakeClock()) {
   const working: Record<string, string | null> = {};
   const tree = createFakeSourceTree({ committed, working, ignored });
   const asked: string[] = [];
@@ -103,7 +103,7 @@ async function faked(t: TestContext, committed: Record<string, string>, ignored:
       return tree.readBlobs(ids);
     },
   };
-  return { ...(await checking(t, { tree: watched, worktree: '/fake' }, new FakeClock(), rules)), working, asked };
+  return { ...(await checking(t, { tree: watched, worktree: '/fake' }, clock, rules)), working, asked };
 }
 
 const paths = (files: readonly { readonly path: string }[]): string[] => files.map((file) => file.path);
@@ -724,4 +724,180 @@ test('on a real source tree, a command is held to what it wrote in its own workt
   await repo.git(['-C', linked, 'commit', '--quiet', '--no-verify', '-m', 'more', '--', 'src/c.ts']);
   const committed = await world.after('commit');
   assert.deepEqual([committed.breaks, committed.elsewhere], [[], []]);
+});
+
+/** Rules that take `ms` of the test's clock for each text they judge, and the files they were asked about. */
+function slowRules(clock: FakeClock) {
+  const judged: string[] = [];
+  const state = { ms: 20 };
+  const rules: Rules = async (repo, file, content) => {
+    if (file !== null && content !== null) {
+      judged.push(file);
+      await clock.advance(state.ms);
+    }
+    return findingsOf(repo, file, content);
+  };
+  return { rules, judged, state };
+}
+
+/** More uncommitted files than one look can judge, as an install that is not committed leaves them (plan 05-68). */
+const MANY = 400;
+const numbered = (at: number): string => `src/f${String(at).padStart(3, '0')}.ts`;
+/** The first file and the last one: a look judges the first and does not get to the last. */
+const FIRST = numbered(0);
+const LAST = numbered(MANY - 1);
+
+/** `MANY` uncommitted files without a use, except the last one, which has one. */
+async function crowded(t: TestContext) {
+  const clock = new FakeClock();
+  const slow = slowRules(clock);
+  const committed = Object.fromEntries(Array.from({ length: MANY }, (_, at) => [numbered(at), calls(0)]));
+  const world = await faked(t, committed, [], slow.rules, clock);
+  for (let at = 0; at < MANY; at += 1) world.working[numbered(at)] = `${calls(at === MANY - 1 ? 1 : 0)}// changed ${String(at)}\n`;
+  return { ...world, ...slow };
+}
+
+const UNFINISHED = [{ rule_id: RULE, reason: 'look_unfinished' }];
+
+/** Lets what still runs after a deadline run on as far as it would. */
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 100; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+test('with many uncommitted files a break of the first command is told, and nothing is unchecked', async (t) => {
+  const world = await crowded(t);
+  await world.before();
+  assert.ok(world.judged.length > 0 && world.judged.length < MANY, `the look got to some files: ${String(world.judged.length)}`);
+  assert.ok(!world.judged.includes(LAST));
+  world.working['src/new.ts'] = calls(1);
+  const result = await world.after();
+  assert.deepEqual(brokenIn(result.breaks), ['src/new.ts']);
+  assert.deepEqual(result.unchecked, []);
+});
+
+test('with many uncommitted files a command that changes no code says nothing is unchecked', async (t) => {
+  const world = await crowded(t);
+  await world.before();
+  const none = await world.after();
+  assert.deepEqual([none.changes, none.breaks, none.unchecked], [[], [], []]);
+  await world.before('c2');
+  world.working['notes.md'] = 'new\n';
+  const notes = await world.after('c2');
+  assert.deepEqual([paths(notes.changes), notes.breaks, notes.unchecked], [['notes.md'], [], []]);
+});
+
+test('a file that the look did not get to costs that file its check and no other one', async (t) => {
+  const world = await crowded(t);
+  const unreached = numbered(MANY - 2);
+  await world.before();
+  world.working[unreached] = calls(1);
+  const missed = await world.after();
+  assert.deepEqual([missed.breaks, missed.unchecked], [[], UNFINISHED]);
+  await world.before('c2');
+  world.working[FIRST] = calls(1);
+  const told = await world.after('c2');
+  assert.deepEqual([brokenIn(told.breaks), told.unchecked], [[FIRST], []]);
+});
+
+for (const [name, move] of [
+  ['deletes it and writes a new file', { from: null, to: 'src/new.ts' }],
+  ['takes the use out and writes a new file', { from: calls(0), to: 'src/new.ts' }],
+  ['takes the use out and writes a file that was reached', { from: calls(0), to: FIRST }],
+] as const) {
+  test(`a use of a file that the look did not get to is not told as new when the command ${name}`, async (t) => {
+    const world = await crowded(t);
+    await world.before();
+    world.working[LAST] = move.from;
+    world.working[move.to] = calls(1);
+    const result = await world.after();
+    assert.deepEqual(result.breaks, []);
+    assert.deepEqual(result.unchecked, UNFINISHED);
+  });
+}
+
+test('a use moved from a file that was not reached is not told by Stop either', async (t) => {
+  const world = await crowded(t);
+  await world.before();
+  world.working[LAST] = calls(0);
+  world.working['src/new.ts'] = calls(1);
+  world.state.ms = 2_000;
+  await assert.rejects(world.after(), /deadline/);
+  await settle();
+  world.state.ms = 0;
+  // Somebody else writes the file again, so Stop counts only the other one.
+  world.working[LAST] = `${calls(0)}// by somebody else\n`;
+  assert.deepEqual((await world.atStop()).open, []);
+});
+
+test('two commands that overlap take no use of a file that was not reached as their own', async (t) => {
+  const world = await crowded(t);
+  await world.before('first');
+  await world.before('second');
+  world.working[LAST] = null;
+  world.working['src/new.ts'] = calls(1);
+  assert.deepEqual((await world.after('second')).breaks, []);
+  assert.deepEqual((await world.after('first')).breaks, []);
+});
+
+test('after its time is over a look judges no further file', async (t) => {
+  const world = await crowded(t);
+  world.state.ms = 2_000;
+  await world.before().catch(() => undefined);
+  await settle();
+  assert.equal(world.judged.length, 1, 'before a command');
+
+  // What was had of the files is kept: a break the command writes is still told.
+  world.state.ms = 0;
+  world.working['src/new.ts'] = calls(1);
+  assert.deepEqual(brokenIn((await world.after()).breaks), ['src/new.ts']);
+
+  await world.before('c2');
+  for (const file of ['src/one.ts', 'src/two.ts', 'src/three.ts']) world.working[file] = calls(1);
+  world.state.ms = 2_000;
+  const judged = world.judged.length;
+  await assert.rejects(world.after('c2'), /deadline/);
+  await settle();
+  assert.equal(world.judged.length, judged + 1, 'after a command');
+});
+
+test('a file with the content of a committed one is not judged before a command', async (t) => {
+  const clock = new FakeClock();
+  const slow = slowRules(clock);
+  const world = await faked(t, { 'src/a.ts': calls(1) }, [], slow.rules, clock);
+  world.working['src/a.ts'] = null;
+  world.working['src/b.ts'] = calls(1);
+  await world.before();
+  assert.deepEqual(slow.judged, []);
+  world.working['src/b.ts'] = null;
+  world.working['src/c.ts'] = calls(1);
+  assert.deepEqual((await world.after()).breaks, []);
+});
+
+test('the files the session changed are judged first', async (t) => {
+  const world = await crowded(t);
+  const [edited, run] = [numbered(MANY - 3), numbered(MANY - 2)];
+  await world.letThrough([{ path: edited, text: `${calls(0)}// edited\n` }]);
+  await world.before();
+  assert.equal(world.judged[0], edited);
+  world.working[run] = `${calls(0)}// by the command\n`;
+  await world.after();
+  world.judged.length = 0;
+  await world.before('c2');
+  assert.deepEqual(new Set(world.judged.slice(0, 2)), new Set([edited, run]));
+});
+
+test('of the other files the one that was changed last is judged first', async (t) => {
+  const repo = await createTempGitRepo({ runner: setupRunner, files: { 'src/a.ts': calls(0) } });
+  t.after(() => repo.cleanup());
+  const worktree = fs.realpathSync.native(repo.dir);
+  for (const [file, seconds] of [['src/old.ts', 1_000], ['src/new.ts', 3_000], ['src/middle.ts', 2_000]] as const) {
+    fs.writeFileSync(path.join(worktree, file), `// ${file}\n`);
+    fs.utimesSync(path.join(worktree, file), seconds, seconds);
+  }
+  const slow = slowRules(new FakeClock());
+  slow.state.ms = 0;
+  const tree = createSourceTree({ runner: setupRunner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  const world = await checking(t, { tree, worktree }, new FakeClock(), slow.rules);
+  await world.before();
+  assert.deepEqual(slow.judged, ['src/new.ts', 'src/middle.ts', 'src/old.ts']);
 });
