@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { setImmediate as immediate } from 'node:timers/promises';
 import { HEADERS_TIMEOUT_MS, HOOK_MAX_BODY_BYTES, HOOK_ROUTE_PREFIX, REQUEST_TIMEOUT_MS } from './defaults.ts';
 import { readToken, tokensEqual } from './tokens.ts';
 
@@ -50,6 +51,21 @@ const ROUTE = /^([a-z0-9-]+)\/([a-z0-9-]+)$/;
  * finished and holds no error.
  */
 const dropped = new WeakSet<http.ServerResponse>();
+
+/**
+ * Let the event loop read what has already reached the host before a call is answered, the end or the reset of its
+ * connection too: after a host was stopped or blocked, a call and its caller's end wait side by side. A write to a
+ * caller that has gone can succeed, and after an answer nothing more is read from its connection, so a caller that was
+ * not heard by then counts as answered. It takes two immediates. An answer is mostly ready while the loop is reading,
+ * and the first one runs before it reads again; the second runs after it has.
+ *
+ * What cannot be known: a caller that goes so close to its answer that its end or reset has not reached the host by
+ * then, or that goes after this and before it has read the answer. Both can count as answered.
+ */
+async function readWhatHasArrived(): Promise<void> {
+  await immediate();
+  await immediate();
+}
 
 /**
  * No connection is kept open after an answer. When the host has been blocked for longer than Node's keep-alive timeout,
@@ -152,8 +168,8 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
     if (match === null) return refuse(incoming, response, 404);
     accept();
     const body = await readBody(incoming, HOOK_MAX_BODY_BYTES, requestMs);
-    if (body === undefined) return send(response, 413);
-    const reply = await handle(match[1] ?? '', match[2] ?? '', body);
+    const reply = body === undefined ? { status: 413, body: '' } : await handle(match[1] ?? '', match[2] ?? '', body);
+    await readWhatHasArrived();
     send(response, reply.status, reply.body);
   }
 
@@ -175,10 +191,11 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
       );
       const work = route(incoming, response, () => {
         accepted = true;
-      }).catch(() => {
+      }).catch(async () => {
         // The cause is not sent back: it can name local paths.
-        if (response.headersSent || incoming.socket.destroyed) response.destroy();
-        else send(response, 500);
+        if (response.headersSent || incoming.socket.destroyed) return void response.destroy();
+        if (accepted) await readWhatHasArrived();
+        send(response, 500);
       });
       const pending = Promise.all([work, answered]);
       working.add(pending);
