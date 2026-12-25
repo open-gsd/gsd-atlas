@@ -5,8 +5,10 @@ import { IndexerError } from '../indexer/index.ts';
 import { FakeClock } from '../test-kit/index.ts';
 import { DEFAULT_TENANT_TUNING } from './index.ts';
 import type { Tenant } from './index.ts';
+import type { FactStore, Reader } from '../fact-store/index.ts';
 import {
   buildOk,
+  captureStore,
   countingClock,
   eventually,
   find,
@@ -33,6 +35,47 @@ const reconciling = (reply: { readonly degraded?: readonly string[] }): boolean 
 /** Wait until the scripted Indexer has been asked to start. */
 const started = (scripted: ReturnType<typeof scriptedIndexers>) =>
   eventually(() => scripted.made[0]?.starts.length === 1, 'the start-up Indexer to be started');
+
+/** A call that, once armed, has done its read and then stays open until it is released. */
+function hold() {
+  let armed = false;
+  let entered = (): void => {};
+  let release = (): void => {};
+  const inside = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    inside,
+    arm: () => {
+      armed = true;
+    },
+    release: () => release(),
+    async after<T>(work: Promise<T>): Promise<T> {
+      const value = await work;
+      if (armed) {
+        entered();
+        await gate;
+      }
+      return value;
+    },
+  };
+}
+
+/** `reader` with every read held by `held`: what it read is from before whatever happens while it is held. */
+const heldReader = (reader: Reader, held: ReturnType<typeof hold>): Reader =>
+  new Proxy(reader, {
+    get(target, key, receiver) {
+      const member: unknown = Reflect.get(target, key, receiver);
+      if (typeof member !== 'function') return member;
+      return (...args: unknown[]): unknown => {
+        const result: unknown = Reflect.apply(member, target, args);
+        return result instanceof Promise ? held.after(result) : result;
+      };
+    },
+  });
 
 describe('start-up Reconcile deadline', () => {
   it('reconciling: the first request waits for the approved deadline, then is answered degraded; the code stays until start settles', async (t) => {
@@ -69,6 +112,49 @@ describe('start-up Reconcile deadline', () => {
     const third = await tenant.handle(find('helper', repo.dir), repo.dir);
     assert.equal(third.ok, true);
     assert.equal(reconciling(third), false, 'reconciling ends with the start-up');
+  });
+
+  it('a question that read the store while start was pending says reconciling, though start settles before it returns', async (t) => {
+    const { repo, open } = await indexedWorld(t);
+    const fake = new FakeClock(1_000_000);
+    const clock = countingClock(fake);
+    const scripted = scriptedIndexers();
+    const held = hold();
+    const capture = captureStore((store): FactStore => ({ ...store, at: (worktree) => heldReader(store.at(worktree), held) }));
+    const tenant = await open({ clock, indexerFactory: scripted.factory, openStore: capture.open });
+    await started(scripted);
+
+    held.arm();
+    const asked = tenant.handle(find('helper', repo.dir), repo.dir);
+    await settle();
+    await fake.advance(DEADLINE);
+    await within(held.inside, 'the query to read the store');
+    scripted.releaseStart();
+    await eventually(async () => (await tenant.status()).startup === 'ready', 'start-up to be ready');
+    held.release();
+
+    const answer = await within(asked, 'the held answer');
+    assert.equal(answer.ok, true, JSON.stringify(answer.diagnostics));
+    assert.ok(reconciling(answer), 'what was read before the start-up ended may lag the working tree');
+  });
+
+  it('a status that read the store while start was pending says pending, though start settles before it returns', async (t) => {
+    const { open } = await indexedWorld(t);
+    const scripted = scriptedIndexers();
+    const held = hold();
+    const capture = captureStore((store): FactStore => ({ ...store, status: () => held.after(store.status()) }));
+    const tenant = await open({ indexerFactory: scripted.factory, openStore: capture.open });
+    await started(scripted);
+
+    held.arm();
+    const asked = tenant.status();
+    await within(held.inside, 'the store to be read');
+    scripted.releaseStart();
+    await settle();
+    held.release();
+
+    assert.equal((await within(asked, 'the held status')).startup, 'pending', 'the counts beside it are from before the end');
+    assert.equal((await tenant.status()).startup, 'ready');
   });
 
   it('start finishing first answers without reconciling and cancels the deadline timer', async (t) => {

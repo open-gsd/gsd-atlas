@@ -722,6 +722,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   if (opening.writerLeaseHeld) beginIndexing(opening.worktrees.map((entry) => entry.worktree));
 
   async function snapshot(): Promise<TenantStatus> {
+    // As in `handle`: counts read while the start-up was pending are reported as pending, though it may have settled since.
+    const startingBefore = starting !== undefined;
     const storeStatus = await store.status();
     return {
       storeId: identity.storeId,
@@ -731,7 +733,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       indexer: indexer?.status() ?? null,
       governor: governor.status(),
       metrics: metrics.status(),
-      startup: starting !== undefined ? 'pending' : startAttempted ? 'ready' : 'none',
+      startup: startingBefore || starting !== undefined ? 'pending' : startAttempted ? 'ready' : 'none',
       idle: { lastRoundAt: idleLastRoundAt, rounds: idleRounds, failedSteps: idleFailedSteps },
       ...(startError === undefined ? {} : { startError }),
     };
@@ -900,6 +902,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       const started = clock.now();
       idle.touch();
       await startupGate();
+      // Read before the query too: the start-up may settle while the query still holds what it read before that.
+      const startingBefore = starting !== undefined;
       let answered: Envelope;
       try {
         answered = await query.ask({ ...request, worktree });
@@ -919,7 +923,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       }
       // Until the start-up Reconcile settles, an answer may lag the working tree: say so (D-02).
       const lagging =
-        answered.ok && starting !== undefined && !(answered.degraded ?? []).includes('reconciling')
+        answered.ok && (startingBefore || starting !== undefined) && !(answered.degraded ?? []).includes('reconciling')
           ? { ...answered, degraded: [...(answered.degraded ?? []), 'reconciling' as const] }
           : answered;
       const envelope = explained(lagging, worktree);
