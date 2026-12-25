@@ -536,7 +536,12 @@ interface Told {
   readonly elsewhere?: readonly { readonly path: string }[];
   readonly degraded?: readonly string[];
   readonly unchecked?: readonly { readonly rule_id: string; readonly reason: string }[];
+  readonly advice?: readonly { readonly rule: { readonly id: string }; readonly path?: string }[];
+  readonly context?: unknown;
 }
+
+/** What a verdict says beside its kind and what was degraded. */
+const saidBy = (told: Told): string[] => Object.keys(told).filter((key) => ['advice', 'unchecked', 'elsewhere', 'context'].includes(key));
 
 interface DiffWorldOptions {
   readonly confirm?: boolean;
@@ -712,37 +717,35 @@ test('a break written after the last command does not hold the session', async (
   assert.deepEqual([stop.kind, elsewhereOf(stop)], ['proceed', ['src/b.ts']]);
 });
 
-for (const confirm of [true, false]) {
-  test(`an edit that Atlas let pass is not foreign at Stop (${confirm ? 'confirmed' : 'unconfirmed'} profile)`, async (t) => {
-    const world = await diffWorld(t, { confirm });
-    const one = `${PLAIN}// one\n`;
-    assert.equal((await world.edit('e1', 'src/a.ts', one)).kind, 'proceed');
-    world.write('src/a.ts', one);
-    assert.equal((await world.edit('e2', 'src/new.ts', PLAIN)).kind, 'proceed');
-    world.write('src/new.ts', PLAIN);
-    assert.equal((await world.edit('e3', 'notes.md', 'more notes\n')).kind, 'proceed');
-    world.write('notes.md', 'more notes\n');
-    await world.command('c1', () => undefined);
-    const changes = [
-      { path: 'src/b.ts', operation: 'edit', edits: [{ old_text: 'bye', new_text: 'ciao' }] },
-      { path: 'src/a.ts', operation: 'move', to: 'src/moved.ts' },
-      { path: 'src/c.ts', operation: 'delete' },
-    ];
-    assert.equal((await world.change('e4', changes)).kind, 'proceed');
-    world.write('src/b.ts', PLAIN.replace('bye', 'ciao'));
-    fs.renameSync(path.join(world.root, 'src/a.ts'), path.join(world.root, 'src/moved.ts'));
-    fs.rmSync(path.join(world.root, 'src/c.ts'));
-    const stop = await world.stop('s1');
-    // Confirming wrote the profile, which this session did not.
-    assert.deepEqual(
-      elsewhereOf(stop).filter((file) => !file.startsWith('okf/')),
-      [],
-    );
-    assert.equal(stop.kind, 'proceed');
-    world.write('src/b.ts', `${PLAIN}// by a test run\n`);
-    assert.deepEqual(elsewhereOf(await world.stop('s2')), ['src/b.ts']);
-  });
-}
+test('an edit that Atlas let pass is not foreign at Stop (confirmed profile)', async (t) => {
+  const world = await diffWorld(t);
+  const one = `${PLAIN}// one\n`;
+  assert.equal((await world.edit('e1', 'src/a.ts', one)).kind, 'proceed');
+  world.write('src/a.ts', one);
+  assert.equal((await world.edit('e2', 'src/new.ts', PLAIN)).kind, 'proceed');
+  world.write('src/new.ts', PLAIN);
+  assert.equal((await world.edit('e3', 'notes.md', 'more notes\n')).kind, 'proceed');
+  world.write('notes.md', 'more notes\n');
+  await world.command('c1', () => undefined);
+  const changes = [
+    { path: 'src/b.ts', operation: 'edit', edits: [{ old_text: 'bye', new_text: 'ciao' }] },
+    { path: 'src/a.ts', operation: 'move', to: 'src/moved.ts' },
+    { path: 'src/c.ts', operation: 'delete' },
+  ];
+  assert.equal((await world.change('e4', changes)).kind, 'proceed');
+  world.write('src/b.ts', PLAIN.replace('bye', 'ciao'));
+  fs.renameSync(path.join(world.root, 'src/a.ts'), path.join(world.root, 'src/moved.ts'));
+  fs.rmSync(path.join(world.root, 'src/c.ts'));
+  const stop = await world.stop('s1');
+  // Confirming wrote the profile, which this session did not.
+  assert.deepEqual(
+    elsewhereOf(stop).filter((file) => !file.startsWith('okf/')),
+    [],
+  );
+  assert.equal(stop.kind, 'proceed');
+  world.write('src/b.ts', `${PLAIN}// by a test run\n`);
+  assert.deepEqual(elsewhereOf(await world.stop('s2')), ['src/b.ts']);
+});
 
 test('a denied edit is not the session\'s own', async (t) => {
   const world = await diffWorld(t);
@@ -1199,6 +1202,203 @@ test('the look before a command judges first what the session changed, from one 
   await tell('c3', 'before_action');
   assert.notEqual(looks[0], look);
 });
+
+/** A Guide over a fake source tree that records what the tree, the rules and the clock's timer are asked. */
+function countedGuide(t: TestContext, profile: ProfileReading) {
+  const state = makeTempDir();
+  t.after(() => state.cleanup());
+  const working: Record<string, string> = {};
+  const fake = createFakeSourceTree({ committed: { 'src/a.ts': '// a\n' }, working });
+  const asked = { tree: [] as string[], findings: [] as (string | null)[], timers: [] as number[] };
+  const tree = Object.fromEntries(
+    Object.entries(fake).map(([name, method]) => [
+      name,
+      (...args: unknown[]): unknown => {
+        asked.tree.push(name);
+        const result = (method as (...given: unknown[]) => unknown)(...args);
+        return name === 'during' ? tree : result;
+      },
+    ]),
+  ) as unknown as Resolved['tree'];
+  const repo = { tree, worktree: '/fake', identity: { storeId: 's', rootCommit: null } } as unknown as Resolved;
+  const rule = { id: 'atlas/experimental-api', title: 'x', source: 's' };
+  const guide = composeGuide({
+    stateDir: state.path,
+    clock: {
+      ...systemClock,
+      after: (ms, run) => {
+        asked.timers.push(ms);
+        return systemClock.after(ms, run);
+      },
+    },
+    cwd: '/fake',
+    query: () => Promise.reject(new Error('unused')),
+    resolveRepo: () => Promise.resolve(repo),
+    freshness: () => Promise.resolve('fresh'),
+    readProfile: () => Promise.resolve(profile),
+    rulebook: {
+      judgeEvent: () => Promise.resolve(undefined),
+      findingsOf: (_repo, file, content) => {
+        asked.findings.push(file);
+        const findings = content?.includes('BANNED') === true ? [{ rule, approved_way: { text: 'no' }, facts: [], target: file, key: 'k' }] : [];
+        return Promise.resolve({ findings, unchecked: [] } as never);
+      },
+    },
+  });
+  t.after(() => guide.close());
+  const session = { surface: 'claude-code', session_id: 's1', caller: 'agent', worktree: '/fake' };
+  const tell = async (id: string, kind: string, action?: string): Promise<Told> => {
+    const args = { id, kind, ...(action === undefined ? {} : { action }), session };
+    return (await guide.tell({ protocol: PROTOCOL_VERSION, kind: 'tell', args }, { origin: 'hook', allowBuild: false })).data as Told;
+  };
+  /** A command that writes a rule break between its two events, and the Stop after it. */
+  const run = async (): Promise<Told[]> => {
+    const before = await tell('c1', 'before_action', 'command');
+    working['src/a.ts'] = 'BANNED\n';
+    return [before, await tell('c1', 'after_action', 'command'), await tell('s1', 'stop')];
+  };
+  return { asked, run };
+}
+
+for (const reason of ['no_concept', 'no_current_human_verification', 'edited_after_confirmation', 'unreadable']) {
+  test(`without a confirmed profile (${reason}) a command and Stop are not looked at`, async (t) => {
+    const made = countedGuide(t, { status: 'unconfirmed', advising_only: true, reason } as unknown as ProfileReading);
+    const told = await made.run();
+    assert.deepEqual(made.asked, { tree: [], findings: [], timers: [] });
+    for (const verdict of told) {
+      assert.deepEqual([verdict.kind, saidBy(verdict)], ['proceed', []], JSON.stringify(verdict));
+      assert.ok(verdict.degraded?.includes('profile_unconfirmed'), JSON.stringify(verdict));
+    }
+  });
+}
+
+test('under a confirmed profile a command and Stop are looked at', async (t) => {
+  const made = countedGuide(t, { status: 'confirmed', advising_only: false, profile: {} } as unknown as ProfileReading);
+  const [, after, stop] = await made.run();
+  assert.ok(made.asked.tree.length > 0 && made.asked.findings.length > 0 && made.asked.timers.length > 0, JSON.stringify(made.asked));
+  assert.deepEqual([after?.kind, stop?.kind], ['redirect', 'redirect']);
+});
+
+test('without a confirmed profile an edit is still advised, and the command and Stop after it are silent', async (t) => {
+  const world = await diffWorld(t, { confirm: false });
+  const edit = await world.edit('e1', 'src/a.ts', used(1));
+  assert.equal(edit.kind, 'proceed', JSON.stringify(edit));
+  assert.deepEqual(
+    edit.advice?.map((each) => [each.rule.id, each.path]),
+    [['atlas/experimental-api', 'src/a.ts']],
+  );
+  for (const told of [await world.command('c1', () => world.write('src/a.ts', used(1))), await world.stop('s1')]) {
+    assert.deepEqual([told.kind, saidBy(told)], ['proceed', []], JSON.stringify(told));
+  }
+});
+
+/** What a verdict names outside `okf/`, where the confirmation that a person wrote may be named. */
+const namedElsewhere = (told: Told): string[] => elsewhereOf(told).filter((file) => !file.startsWith('okf/'));
+
+test('edits that Atlas let pass while nothing was confirmed are not foreign after the confirmation', async (t) => {
+  const world = await diffWorld(t, { confirm: false });
+  const one = `${PLAIN}// one\n`;
+  assert.equal((await world.edit('e1', 'src/a.ts', one)).kind, 'proceed');
+  world.write('src/a.ts', one);
+  assert.equal((await world.edit('e2', 'src/new.ts', PLAIN)).kind, 'proceed');
+  world.write('src/new.ts', PLAIN);
+  assert.equal((await world.edit('e3', 'notes.md', 'more notes\n')).kind, 'proceed');
+  world.write('notes.md', 'more notes\n');
+  const changes = [
+    { path: 'src/b.ts', operation: 'edit', edits: [{ old_text: 'bye', new_text: 'ciao' }] },
+    { path: 'src/a.ts', operation: 'move', to: 'src/moved.ts' },
+    { path: 'src/c.ts', operation: 'delete' },
+  ];
+  assert.equal((await world.change('e4', changes)).kind, 'proceed');
+  world.write('src/b.ts', PLAIN.replace('bye', 'ciao'));
+  fs.renameSync(path.join(world.root, 'src/a.ts'), path.join(world.root, 'src/moved.ts'));
+  fs.rmSync(path.join(world.root, 'src/c.ts'));
+  await confirmIn(world.root);
+  world.write('src/other.ts', PLAIN);
+  const stop = await world.stop('s1');
+  assert.deepEqual([stop.kind, namedElsewhere(stop)], ['proceed', ['src/other.ts']]);
+});
+
+test('what a command wrote while nothing was confirmed is not held or named after the confirmation', async (t) => {
+  const world = await diffWorld(t, { confirm: false });
+  await world.command('c1', () => world.write('src/a.ts', used(1)));
+  await confirmIn(world.root);
+  const after = await world.command('c2', () => world.write('src/b.ts', used(1)));
+  assert.deepEqual([after.kind, after.path, namedElsewhere(after)], ['redirect', 'src/b.ts', []], JSON.stringify(after));
+  assert.ok(!after.unchecked?.some((each) => each.reason === 'look_unfinished'), 'an earlier command adds no line');
+  const stop = await world.stop('s1');
+  assert.deepEqual([stop.kind, stop.path, namedElsewhere(stop)], ['redirect', 'src/b.ts', []], JSON.stringify(stop));
+  assert.ok(![after, stop].some((told) => JSON.stringify(told).includes('src/a.ts')), JSON.stringify([after, stop]));
+});
+
+/** The reasons of what a verdict lists as not checked, each once. */
+const reasonsOf = (told: Told): string[] => [...new Set((told.unchecked ?? []).map((each) => each.reason))];
+
+test('a confirmation between the two events of a command names nothing, and the next command is checked', async (t) => {
+  const world = await diffWorld(t, { confirm: false });
+  const event = (kind: string) => ({ id: 'c1', kind, action: 'command', session: sessionIn(world.root) });
+  await world.tell(event('before_action'));
+  world.write('src/a.ts', used(1));
+  await confirmIn(world.root);
+  const after = await world.tell(event('after_action'));
+  assert.deepEqual([after.kind, saidBy(after), reasonsOf(after)], ['proceed', ['context', 'unchecked'], ['look_unfinished']], JSON.stringify(after));
+  assert.ok(!JSON.stringify(after).includes('src/a.ts'), JSON.stringify(after));
+  const next = await world.command('c2', () => world.write('src/b.ts', used(1)));
+  assert.deepEqual([next.kind, next.path], ['redirect', 'src/b.ts'], JSON.stringify(next));
+  assert.ok(!reasonsOf(next).includes('look_unfinished'), JSON.stringify(next));
+});
+
+test('of two commands that run while the profile is confirmed, neither calls a file another\'s', async (t) => {
+  const world = await diffWorld(t, { confirm: false });
+  const event = (id: string, kind: string, agent: string) => ({ id, kind, action: 'command', session: { ...sessionIn(world.root), agent_id: agent } });
+  await world.tell(event('c1', 'before_action', 'one'));
+  await world.tell(event('c2', 'before_action', 'two'));
+  await confirmIn(world.root);
+  await world.tell(event('c1', 'after_action', 'one'));
+  world.write('src/b.ts', used(1));
+  const second = await world.tell(event('c2', 'after_action', 'two'));
+  assert.deepEqual([second.kind, namedElsewhere(second), reasonsOf(second)], ['proceed', [], ['look_unfinished']], JSON.stringify(second));
+});
+
+test('what a command wrote whose profile was lost while it ran is not named after a new confirmation', async (t) => {
+  const world = await diffWorld(t);
+  const event = (kind: string) => ({ id: 'c1', kind, action: 'command', session: sessionIn(world.root) });
+  await world.tell(event('before_action'));
+  world.write('src/a.ts', used(1));
+  fs.rmSync(path.join(world.root, 'okf/atlas/environment-profile.md'));
+  await world.tell(event('after_action'));
+  await confirmIn(world.root);
+  const stop = await world.stop('s1');
+  assert.deepEqual([stop.kind, namedElsewhere(stop)], ['proceed', []], JSON.stringify(stop));
+});
+
+test('an event after anything but a command leaves no note', async (t) => {
+  const world = await diffWorld(t, { confirm: false });
+  await world.tell({ id: 'e1', kind: 'after_action', action: 'edit', session: sessionIn(world.root) });
+  await confirmIn(world.root);
+  world.write('src/other.ts', PLAIN);
+  const stop = await world.stop('s1');
+  assert.deepEqual(namedElsewhere(stop), ['src/other.ts'], JSON.stringify(stop));
+});
+
+for (const held of [false, true]) {
+  test(`an open break is kept while the profile is gone${held ? ', and the hold before it too' : ''}`, async (t) => {
+    const world = await diffWorld(t);
+    assert.equal((await world.command('c1', () => world.write('src/a.ts', used(1)))).kind, 'redirect');
+    if (held) assert.equal((await world.stop('s0')).kind, 'redirect');
+    fs.rmSync(path.join(world.root, 'okf/atlas/environment-profile.md'));
+    for (const told of [await world.command('c2', () => world.write('src/b.ts', used(1))), await world.stop('s1')]) {
+      assert.deepEqual([told.kind, saidBy(told)], ['proceed', []], JSON.stringify(told));
+    }
+    await confirmIn(world.root);
+    const stop = await world.stop('s2');
+    assert.deepEqual(
+      [stop.kind, stop.escalation?.because, stop.path],
+      [held ? 'escalate' : 'redirect', held ? 'still_open_at_stop' : undefined, 'src/a.ts'],
+      JSON.stringify(stop),
+    );
+  });
+}
 
 test('a command that repairs one rule file is held to the other rules, which were loaded all along', async (t) => {
   const banned = (title: string, specifier: string): string => governed(title, `{ kind: banned_import, specifier: ${specifier} }`, 'Use the team module.');

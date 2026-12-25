@@ -354,8 +354,8 @@ Every answer of a `code_` tool, of `atlas_status` and of `lang_list`, an error a
 | `memory_budget` | The compiler worker was stopped, or not started, because of the memory budget; answers come from the grammar tier. |
 | `compiler_fallback` | A compiler other than the project's own did the resolving, for example the bundled 6.0.3 because the project has none or has 7.x. The answer also carries an `info` diagnostic with the same code that names the case. |
 | `needs_approval` | A tier exists but its command is not approved for this repository. A command that was denied at run time also leaves a `warning` diagnostic with the same code. |
-| `profile_unconfirmed` | No person has confirmed the environment profile, so every finding only advises. `atlas_tell` reports it; an intent tool shows the same state in `data.profile`. |
-| `no_rules` | No rule applies, or none exists yet, so nothing can block. `atlas_tell` reports it, and so does `atlas_how` or `atlas_impact` with no symbol. |
+| `profile_unconfirmed` | No person has confirmed the environment profile, so every finding only advises. `atlas_tell` reports it, also for an event after a command and at Stop, where nothing is looked at without a confirmed profile; an intent tool shows the same state in `data.profile`. |
+| `no_rules` | No rule applies, or none exists yet, so nothing can block. `atlas_tell` reports it, and so does `atlas_how` or `atlas_impact` with no symbol. `atlas_tell` also reports it for an event after a command and at Stop without a confirmed profile, since nothing is looked at there. |
 | `not_built` | The request is one the schema names, but the part that answers it is not built yet. `atlas_history`, `atlas_plan` and `atlas_review` report it, and so does `atlas_tell` for a `grilling_answer`, `decision` or `external_event`. |
 
 When the Host cannot answer, the result is the fixed text `gsd-atlas: the Host could not answer this request. Try again; if it keeps failing, run `gsd-atlas health` in the repository.` with `isError: true`.

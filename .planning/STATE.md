@@ -6,10 +6,10 @@ current_phase: 6
 current_phase_name: Code Map, codegraph Adapter and Code History
 status: planning
 stopped_at: Phase 5 complete, ready to plan Phase 6
-last_updated: "2026-12-25T20:57:37.023Z"
+last_updated: "2026-12-25T22:43:47.778Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 5 complete, transitioned to Phase 6
-state_head: 76ea790d52941f87bcaf562d0fc828751d99177d
+state_head: 4299671051cf8f95acf2ed112799da58d8e7d227
 progress:
   total_phases: 10
   completed_phases: 2
@@ -169,7 +169,6 @@ Recent decisions affecting current work:
 
 ### Pending Todos
 
-- [2026-12-25] [host/hooks] Check around shell commands only in projects with a confirmed profile (decided, do it before the next install) — [todo file](.planning/todos/pending/2026-12-25-check-around-shell-commands-only-with-a-confirmed-profile.md)
 - [2026-12-25] [rulebook] Questions for the team after Phase 5 — [todo file](.planning/todos/pending/2026-12-25-questions-for-the-team-after-phase-5.md)
 - [2026-12-25] [rulebook] Known gaps of the Node rules after Phase 5 — [todo file](.planning/todos/pending/2026-12-25-gaps-of-the-node-rules-after-phase-5.md)
 - [2026-12-25] [host] Host and code map: work left after Phase 5 — [todo file](.planning/todos/pending/2026-12-25-host-and-code-map-after-phase-5.md)
@@ -205,6 +204,7 @@ Recent decisions affecting current work:
 | 261225-096 | Record a hook call whose caller had gone when a stopped or blocked host answers it | 2026-12-25 | bab7f772 | [261225-096-record-every-hook-call-whose-caller-went](./quick/261225-096-record-every-hook-call-whose-caller-went/) |
 | 261225-ggd | Notice a branch switch whose event the file watcher lost | 2026-12-25 | 7df58d00 | [261225-ggd-notice-a-branch-switch-whose-event-was-lost](./quick/261225-ggd-notice-a-branch-switch-whose-event-was-lost/) |
 | 261225-et7 | A branch switch is cheap for the code map, and a stop ends a sync | 2026-12-25 | 3da4b9cc | [261225-et7-make-a-branch-switch-cheap-for-the-code-map](./quick/261225-et7-make-a-branch-switch-cheap-for-the-code-map/) |
+| 261225-m7i | The check around shell commands is quiet without a confirmed profile | 2026-12-25 | 42996710 | [261225-m7i-keep-the-check-around-shell-commands-qui](./quick/261225-m7i-keep-the-check-around-shell-commands-qui/) |
 
 ### Roadmap Evolution
 

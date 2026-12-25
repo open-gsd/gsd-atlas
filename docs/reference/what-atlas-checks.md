@@ -6,7 +6,7 @@ What gsd-atlas checks in a change in this release, when it checks it, and what i
 
 | Condition | Effect |
 | --- | --- |
-| No person has confirmed the [environment profile](cli.md#gsd-atlas-profile) | Every finding is advice. Nothing blocks. |
+| No person has confirmed the [environment profile](cli.md#gsd-atlas-profile) | Every finding is advice. Nothing blocks. Nothing is looked at around a shell command or at Stop. |
 | A confirmed and committed profile is changed and not confirmed again | The committed profile stays in force until a person confirms the change. |
 | The change adds a use that a rule forbids | The finding blocks. |
 | The use was in a changed file before the change | The finding is advice. Uses are counted for each rule and API over all files of the change. |
@@ -241,6 +241,10 @@ An experimental or deprecated API and a static `import` of a member by name are 
 
 The column "Linter rules" is about `required_lint_rule`. The other rules are judged at every moment.
 
+Until a person has confirmed the environment profile, nothing is looked at before or after a shell command or at Stop, and nothing is said there. An edit is judged all the same and gets advice. The check starts with the first command that begins after the confirmation. A command that began before it and ends under a confirmed profile lists the rules as not checked (`look_unfinished`), and nothing it wrote holds the session. The same happens when one command itself brings a confirmed profile back, as a `git switch` or a `git stash pop` can. Until the first check after the confirmation, no changed file is named as not from this session, whoever changed it. Where the check after a command did not finish and noted nothing of what that command left, and commands then ran without a confirmed profile, nothing is counted for that command: the rules are listed as `look_unfinished`. What was written while nothing was looked at is left to commit and CI.
+
+When no confirmed profile is left, the check ends, and breaks that are still open count again after a new confirmation. Where one command takes the confirmed profile away and a later one brings it back, this check does not see what was written in between, and commit and CI still judge it. A profile that is confirmed and committed stays in force while its file is changed or removed, so there the check goes on. It also goes on while git cannot read the committed profile; after commands ran unwatched, no changed file is named during that time.
+
 | Moment | Claude Code | Codex | What happens with a new break | Linter rules |
 | --- | --- | --- | --- | --- |
 | Before an edit | `PreToolUse` on `Write`, `Edit`, `MultiEdit` and Xcode's write tools | `PreToolUse` on `apply_patch`, `Edit` and `Write` | The edit is refused, with the approved way, the rule and the facts. | Not run (`full_lane_only`) |
@@ -267,7 +271,7 @@ The column "Linter rules" is about `required_lint_rule`. The other rules are jud
 | Cursor | No hooks are installed. |
 | After a shell command and at Stop | A break that one command writes and commits is found at commit or in CI only. A use that a command writes to another file while it puts away an uncommitted file with `git stash push -u` counts as moved there, and is not told as new. Files that git ignores or the index excludes are not looked at. A change in the shared rule folder is not found. A check after a command or at Stop that passes its time limit reports the rules as unchecked (`look_unfinished`). After a command, Stop or the next check finishes it, counting the files that are still as the command left them. |
 | Before a shell command | Atlas notes every file and then reads the uncommitted ones for as long as its time limit lets it: those the session changed first, then those written last. While the host runs, it keeps what it found in a file, so a file that has not changed is not read through the rules again, and after a few commands every uncommitted file is known. A command that changes an uncommitted file that was not reached has that file's rules unchecked (`look_unfinished`), and no use in another file is then told as new for that command, since it may have come from that file. When the files themselves could not be listed and hashed in time, every rule is unchecked, and what the command wrote is left to commit and CI; see [a large repository](#a-large-repository). |
-| At Stop | A file that the session's hooks did not see change is named as not from this session and holds nothing. |
+| At Stop | A file that the session's hooks did not see change is named as not from this session and holds nothing. After commands ran without a confirmed profile, no changed file is named until the first check under a confirmed one, whoever changed it. |
 | Every moment | Submodules are not judged. A symlink is judged only where the edit hook sees a write or an edit through it to a file inside the worktree: the file it points at is judged. Through a link that leaves the worktree, the change is unchecked with `parse_failed`. |
 | At commit | `git commit --no-verify` skips the hook. A check that cannot be made lets the commit through with a warning. |
 | The first edit after a resident host starts | It is judged without the TypeScript marks, which are not read yet. An edit that arrives while the grammars load holds only the protected files; every other rule of its code files is unchecked with `sdk_facts_missing`. |
@@ -309,7 +313,7 @@ A rule that cannot be decided is reported as unchecked with one of these reasons
 | `shared_rules_unreadable` | The shared rule folder is missing or holds a file that cannot be read. | The folder or the file repaired |
 | `user_config_ignored` | The person's `config.json` can not be read or is not valid, so a shared rule folder it may name is unknown. | A valid [user configuration](cli.md#environment-and-user-configuration) |
 | `rule_unreadable` | A rule file of the repository cannot be read, and `gsd-atlas status` names it. Or the profile of the working tree is not confirmed and git could not read the committed one, so no rule counts as decided. | The file repaired, or the check run again once git answers |
-| `look_unfinished` | The check after a shell command or at Stop passed its time limit or failed. Or the check before the command could not list and hash the files in time, or did not reach an uncommitted file that the command then changed. | A later check, the commit hook or CI |
+| `look_unfinished` | The check after a shell command or at Stop passed its time limit or failed. Or the check before the command could not list and hash the files in time, or did not reach an uncommitted file that the command then changed. Or the command began without a confirmed profile and ended under one. Or the check after an earlier command did not finish and noted nothing of what that command left, and commands then ran without a confirmed profile. | A later check, the commit hook or CI. For the last two causes, only the commit hook or CI |
 
 ## The linter
 

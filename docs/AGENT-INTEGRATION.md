@@ -115,9 +115,9 @@ A hook that cannot reach the Guide allows the action: Atlas being down must neve
 |-------|--------------|--------------|
 | SessionStart | command: `gsd-atlas hook session-start` | Starts or joins the resident host and adds the Guide's context, including where the profile stands |
 | PreToolUse on Write, Edit, MultiEdit and Xcode's write tools | `http`, to the host on loopback | Sends the proposed change to the Guide and returns the verdict. It never grants permission, so the person's own permission settings still apply |
-| PreToolUse on Bash | `http` | Notes the state of the files before the command. It refuses nothing |
-| PostToolUse and PostToolUseFailure on Bash | `http` | Tells the agent what the command's changes break. It undoes nothing |
-| Stop | `http` | Holds the session once while breaks are open |
+| PreToolUse on Bash | `http` | Notes the state of the files before the command. It refuses nothing. Only under a confirmed environment profile |
+| PostToolUse and PostToolUseFailure on Bash | `http` | Tells the agent what the command's changes break. It undoes nothing. Only under a confirmed environment profile |
+| Stop | `http` | Holds the session once while breaks are open. Only under a confirmed environment profile |
 | PreCompact | command: `gsd-atlas hook pre-compact` | Adds the Guide's context to the compaction instructions |
 
 The `http` hook starts no process for each call. It sends a token that works only for hooks, to a port chosen for each user. CI measures and reports the round trip of the PreToolUse and SessionStart hooks; the numbers gate nothing.

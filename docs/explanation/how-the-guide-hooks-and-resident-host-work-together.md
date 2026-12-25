@@ -14,13 +14,15 @@ For the same reason, the hooks of Claude Code alone do not keep the host running
 
 ## When does Atlas block, and when does it only advise?
 
-Atlas blocks a rule break once a person has confirmed the environment profile of the repository. Until then every finding only advises. Atlas proposes the profile from the project's files, and a proposal read from files can have gaps or can contradict itself, so the record on rules proposes that a repository's first session never blocks ([the Rulebook and the rule lifecycle](../adr/32-rulebook-and-rule-lifecycle.md)).
+Atlas blocks a rule break once a person has confirmed the environment profile of the repository. Until then an edit only gets advice, and nothing is looked at around a shell command or at Stop. Atlas proposes the profile from the project's files, and a proposal read from files can have gaps or can contradict itself, so the record on rules proposes that a repository's first session never blocks ([the Rulebook and the rule lifecycle](../adr/32-rulebook-and-rule-lifecycle.md)).
 
 A confirmed profile is not the only condition. The break has to be new and proven, and the rule has to name an approved way. [About how Atlas decides what to block](how-atlas-decides-what-to-block.md) discusses why.
 
 ## Why is a shell command not refused before it runs?
 
 An edit says what the file will hold. A shell command does not: Atlas cannot tell from its words what it will write. So the hooks note the state of the files before a command, report the breaks it wrote after it, and hold the session once at Stop while one is still open. A break that one command both writes and commits is left to the check at commit and in CI.
+
+The hooks do this only under a confirmed profile. They are installed for the user, so they run in every project. Where nobody confirmed a profile, the look could only advise and would still cost time.
 
 ## Why does the hook never say "allow"?
 

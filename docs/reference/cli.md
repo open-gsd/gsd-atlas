@@ -312,7 +312,7 @@ gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   
     - `sources_failed`: one `{ source, reason }` for each source of rules or of facts that failed, those of `facts.failed` among them.
   - `surfaces`: `claude_code` and `codex`, each `{ last_seen }`: the time a hook call of that agent host was last noted, in any repository, or `null` when none ever was. A time is noted at most once a minute. The member is absent where the host has no session ledger it can read. `null` does not say why: the hooks may not be installed, may not have run yet or, in Codex, may not be trusted.
   - `counts`: what the rules did in the repository in the window of `--since`. It holds `recording`, `reason` (why nothing is recorded: `disabled`, `no_state_folder`, `closed`, `open_failed` or `queue_full`), `verdicts`, `findings` and `unchecked`. The member is absent where the host keeps no state.
-    - `verdicts`: the number of verdicts by moment, then by kind (`proceed`, `redirect`, `escalate`). The moments are `before_edit` (an edit judged before it is made), `after_command` (the check after a shell command), `stop`, `commit` (the commit hook, run by a person), `ci` (a check against a base, run by a person) and `asked` (any other check).
+    - `verdicts`: the number of verdicts by moment, then by kind (`proceed`, `redirect`, `escalate`). The moments are `before_edit` (an edit judged before it is made), `after_command` (the check after a shell command), `stop`, `commit` (the commit hook, run by a person), `ci` (a check against a base, run by a person) and `asked` (any other check). `after_command` and `stop` count only events under a confirmed profile, or from a time when the committed profile could not be read.
     - `findings`: by rule family, then by outcome. The families are `api_availability`, `experimental_api`, `deprecated_api`, `required_reason_api`, `protected_files`, `unreviewed_approval`, `authored` (any rule of the repository) and `shared` (any rule of the shared folder). No id or title of a hand-written rule is recorded.
     - The outcomes are `followed_first_time` (an edit passed the family's rules with no redirect before it), `followed_after_redirect` (an edit passed them after a redirect), `reached_commit` (a break found at commit), `advice_committed_unchanged` (a commit went ahead with advice), `person_allowed` (a person allowed a use) and `rule_lowered` (a person lowered a rule).
     - `unchecked`: the number of times a rule could not be checked, by reason code. The check after a shell command and at Stop count the rules for the files they looked at; one that did not finish adds none.
@@ -420,7 +420,7 @@ Where the `~/.claude` folder exists and `claude` is selected, `init` adds seven 
 | `SessionStart` | none | `command` | `gsd-atlas hook session-start`, by absolute path | 5 s |
 | `PreCompact` | none | `command` | `gsd-atlas hook pre-compact`, by absolute path | 5 s |
 
-A shell command is never refused before it runs. The calls after it report the rule breaks it wrote, and `Stop` holds a session once while a break the session made is still open.
+A shell command is never refused before it runs. The calls after it report the rule breaks it wrote, and `Stop` holds a session once while a break the session made is still open. Both happen only under a confirmed environment profile, or while git cannot read the committed one; see [When a change is checked](what-atlas-checks.md#when-a-change-is-checked).
 
 No entry sets `onFailure`, so a hook that fails or gets no answer does not stop an edit, a command or the end of a session. A second run changes nothing. Run `init` again when gsd-atlas has moved, or when the [registered Node path](#the-registered-node-path) no longer leads to a supported Node.
 
@@ -500,6 +500,8 @@ The command an agent's hook runs, not one to type. `hook session-start` answers 
   | `stop` | `decision` `block` with a `reason`, to hold the session, or a `systemMessage`, or nothing. |
   | `session-start` | The session context, as `hookSpecificOutput.additionalContext`. |
   | `pre-compact` | The session context, as `systemMessage`, which Codex shows to the person. |
+
+  `post-tool-use` and `stop` print nothing for a repository without a confirmed environment profile, where [nothing is looked at](what-atlas-checks.md#when-a-change-is-checked). While git cannot read the committed profile, the look is made and they may list rules as not checked.
 
 - `session-start` prints one JSON object whose `hookSpecificOutput.additionalContext` holds the profile status, the open findings and checklist items and the intent tool names. `pre-compact` prints the same context as plain text.
 - When the host can not be reached, does not answer in time or answers with something unreadable, the text of `session-start` and `pre-compact` says that Atlas is unreachable, that nothing is checked and that edits are not blocked. The other `hook codex` events then print nothing, so Codex goes on. The outage is recorded in `outage.log` in the host directory, and the next session context says that Atlas was unreachable.

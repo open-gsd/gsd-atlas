@@ -327,12 +327,18 @@ test('a shell edit of the profile does not end enforcement', async (t) => {
   denies(await made.edit(RULE_FILE, OLD_WAY, NEW_WAY), PROTECTED, DRAFT);
 });
 
-test('before the profile is confirmed an edit of a rule passes with advice', async (t) => {
+test('before the profile is confirmed an edit of a rule passes with advice, and a command and Stop say nothing', async (t) => {
   const made = await world(t, { confirm: false });
   const edit = await made.edit(RULE_FILE, OLD_WAY, NEW_WAY);
   passes(edit);
   assert.ok(edit.additionalContext?.includes('advising only'), JSON.stringify(edit));
   const after = await made.command(() => made.put(RULE_FILE, APPROVED.replace(OLD_WAY, NEW_WAY)));
-  assert.equal(after.kind, 'proceed', JSON.stringify(after));
-  assert.deepEqual(after.advice?.map((broken) => [broken.rule.id, broken.path]), [[PROTECTED, RULE_FILE]]);
+  for (const told of [after, await made.stop()]) {
+    assert.equal(told.kind, 'proceed', JSON.stringify(told));
+    assert.deepEqual(
+      Object.keys(told).filter((key) => ['advice', 'unchecked', 'elsewhere', 'context'].includes(key)),
+      [],
+      JSON.stringify(told),
+    );
+  }
 });

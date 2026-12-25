@@ -238,6 +238,38 @@ describe('the client maps how a worker ended (TSM-05)', () => {
     assert.equal(runner.workers.length, 2);
   });
 
+  /** A project compiler that writes `line` to stderr and then ends as V8's FatalOOM does (Windows has no SIGTRAP to send). */
+  async function failureAfterTrap(line: string): Promise<ResolverFailure | undefined> {
+    const code = [
+      `const ts = require(${JSON.stringify(path.join(bundledCompilerDir(), 'lib', 'typescript.js'))});`,
+      "const fs = require('node:fs');",
+      `const patched = () => { fs.writeSync(2, ${JSON.stringify(`\n#\n# ${line}\n#\n`)}); process.kill(process.pid, process.platform === 'win32' ? 'SIGKILL' : 'SIGTRAP'); };`,
+      "module.exports = new Proxy(ts, { get: (target, name) => (name === 'createProgram' ? patched : target[name]) });",
+      '',
+    ].join('\n');
+    const project = writeProject({
+      ...FIXTURE,
+      'node_modules/typescript/package.json': JSON.stringify({ name: 'typescript', version: '6.0.2', main: './lib/typescript.js' }),
+      'node_modules/typescript/lib/typescript.js': code,
+    });
+    cleanups.push(() => project.cleanup());
+    const facts = factsFor({ source: 'project', version: '6.0.2', dir: 'node_modules/typescript', case: 'project-6' });
+    const resolver = resolverFor(project.dir, countingRunner(), {}, facts);
+    return (await readOnce(resolver, 'ctx-1', facts)).failure;
+  }
+
+  for (const text of ['Fatal JavaScript out of memory: GC during deserialization', 'Fatal process out of memory: Zone']) {
+    it(`V8's "${text}" is memory_budget, though the process ends with SIGTRAP`, async () => {
+      const failure = await failureAfterTrap(text);
+      assert.equal(failure?.degradedCode, 'memory_budget', String(failure?.message));
+    });
+  }
+
+  it('a SIGTRAP with no out-of-memory text is resolver_failed: a failed V8 check ends that way too', async () => {
+    const failure = await failureAfterTrap('Check failed: value->IsSmi().');
+    assert.equal(failure?.degradedCode, 'resolver_failed', String(failure?.message));
+  });
+
   it('no orphan after a kill: a worker killed from outside is gone, and so is the one a read replaces', async () => {
     const project = writeProject(FIXTURE);
     cleanups.push(() => project.cleanup());
