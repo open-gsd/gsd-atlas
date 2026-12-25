@@ -2237,3 +2237,114 @@ test('a number that cannot be read covers every API only beside the running vers
     ],
   ], TURN);
 });
+
+/** The ways to load a module that D-63 reads, each using `widgets.spin` so that only the way differs. */
+const CREATED = "import { createRequire } from 'node:module';\n";
+const SPINS: readonly string[] = [
+  `${CREATED}const require = createRequire(import.meta.url);\nrequire('widgets').spin();`,
+  "import module from 'node:module';\nconst req = module.createRequire(__filename);\nconst { spin } = req('widgets');\nspin();",
+  "import { createRequire as make } from 'module';\nmake(import.meta.url)('widgets').spin();",
+  "import * as m from 'node:module';\nconst load = m.createRequire(import.meta.url);\nconst w = load('widgets');\nw.spin();",
+  "const { createRequire } = require('node:module');\nconst req = createRequire(__filename);\nreq('widgets').spin();",
+  "const { createRequire } = await import('node:module');\nconst req = createRequire(import.meta.url) as NodeRequire;\nreq('widgets').spin();",
+  "import('widgets').then((w) => w.spin());",
+  "import('widgets').then(({ spin }) => spin());",
+  "import('widgets').then(async function (w) { w.spin(); });",
+  "import('widgets').then((w: any) => w.spin());",
+  "const p = import('widgets');\n(await p).spin();",
+  "const p = import('widgets');\nconst w = await p;\nw.spin();",
+  "const p = import('widgets');\np.then((w) => w.spin());",
+  "const [a, w] = await Promise.all([import('x'), import('widgets')]);\nw.spin();",
+  "const [, { spin }] = await Promise.all([import('x'), import('widgets')]);\nspin();",
+  "Promise.all([import('x'), import('widgets')]).then(([a, w]) => w.spin());",
+  "const [r] = await Promise.allSettled([import('widgets')]);\nr.value.spin();",
+  "const [r] = await Promise.allSettled([import('widgets')]);\nconst w = r.value;\nw.spin();",
+  "const [{ value: w }] = await Promise.allSettled([import('widgets')]);\nw.spin();",
+  "import('widgets').finally(done).then((w) => w.spin());",
+  "const w = await import('widgets').finally(done);\nw.spin();",
+  // A catch protects what stands before it, not what is read after the await.
+  "const w = await import('widgets').catch(() => null);\nw.spin();",
+  "const p = import('widgets');\np.catch(report);\n(await p).spin();",
+];
+
+test('how a module is loaded does not decide whether its APIs are judged (D-63)', async () => {
+  const apis = { 'node:widgets': api(), [SPIN]: api({ added: NEW }), 'node:widgets#turn': api(), 'node:module': api(), 'node:module#createRequire': api() };
+  const keys = async (code: string) => {
+    const { breaks, advice } = await judged(apis, [added(`${code}\n`)]);
+    return { breaks: breaks.map(({ key }) => key), advice: advice.map(({ key }) => key) };
+  };
+  for (const code of SPINS) assert.deepEqual(await keys(code), { breaks: [SPIN], advice: [] }, code);
+
+  // What excuses or weakens a finding of `await import()` does the same here.
+  const major = "const major = Number(process.versions.node.split('.')[0]);\n";
+  for (const [code, said] of [
+    ["import('widgets').then((w) => { if (w.spin) w.spin(); });", NOTHING],
+    ["import('widgets').then((w) => { if (!w.spin) return; w.spin(); });", NOTHING],
+    [`${major}if (major >= 24) import('widgets').then((w) => w.spin());`, NOTHING],
+    [`${major}if (major < 24) process.exit(1);\nimport('widgets').then((w) => w.spin());`, { breaks: [], advice: [SPIN] }],
+    ["export function need(w) { if (!w.spin) throw new Error(); }\nimport('widgets').then((w) => { if (w.spin) log(); });\nimport('widgets').then((w) => w.spin());", { breaks: [], advice: [SPIN] }],
+    // A load whose failure is caught.
+    ["import('widgets').then((w) => w.spin()).catch(() => {});", { breaks: [], advice: [SPIN] }],
+    ["import('widgets').then((w) => w.spin(), () => {});", { breaks: [], advice: [SPIN] }],
+    ["const p = import('widgets').catch(fail);\np.then((w) => w.spin());", { breaks: [], advice: [SPIN] }],
+    ["const { spin } = await import('widgets').catch(() => ({}));\nspin?.();", { breaks: [], advice: [SPIN] }],
+    ["(await import('widgets').catch(fail)).spin();", { breaks: [], advice: [SPIN] }],
+    ["const [w] = await Promise.all([import('widgets')]).catch(fail);\nw.spin();", { breaks: [SPIN], advice: [] }],
+    ["Promise.all([import('widgets')]).then(([w]) => w.spin()).catch(fail);", { breaks: [], advice: [SPIN] }],
+    // Another promise's catch protects no load.
+    ["import('widgets').then((w) => w.turn());\nwidgets().catch(fail);", NOTHING],
+  ] as const) {
+    assert.deepEqual(await keys(code), said, code);
+  }
+
+  // No load: a `createRequire` of the file's own or of another module, another promise, and another `require`.
+  for (const code of [
+    "const createRequire = () => load;\nconst require = createRequire();\nrequire('widgets').spin();",
+    "import { createRequire } from './own.js';\nconst require = createRequire(import.meta.url);\nrequire('widgets').spin();",
+    "import { createRequire } from 'acme';\nconst req = createRequire(import.meta.url);\nreq('widgets').spin();",
+    `${CREATED}let req = createRequire(import.meta.url);\nreq = other;\nreq('widgets').spin();`,
+    `${CREATED}const req = createRequire(import.meta.url);\nfunction f(req) { req('widgets').spin(); }`,
+    "other().then((w) => w.spin());",
+    "function f(require) { require('widgets').spin(); }",
+    "import(name).then((w) => w.spin());",
+    "const Promise = mine;\nconst [w] = await Promise.all([import('widgets')]);\nw.spin();",
+  ]) {
+    assert.deepEqual(await keys(code), { breaks: [], advice: [] }, code);
+  }
+
+  // A file that already had such a use has it on both sides.
+  for (const code of [SPINS[0] ?? '', SPINS[6] ?? '', SPINS[13] ?? '']) {
+    const { breaks, advice } = await judged(apis, [{ path: 'src/x.ts', before: `${code}\n`, after: `${code}\nlog();\n` }]);
+    assert.deepEqual([breaks.map(short), advice.map(({ key }) => key)], [[], [SPIN]], code);
+  }
+});
+
+test('a whole load that is not awaited is judged as an awaited one is (D-58, D-63)', async () => {
+  const beta = api({ stability: '1' });
+  const apis = { 'node:gears': beta, 'node:gears#calm': api(), 'node:module': api(), 'node:module#createRequire': api() };
+  const module = [`experimental-api node:gears ${ANY_WAY}`];
+  for (const code of [
+    "import('gears').then((g) => g.calm());",
+    "import('gears').then(({ calm }) => calm());",
+    "const p = import('gears');\n(await p).calm();",
+    `${CREATED}createRequire(import.meta.url)('gears').calm();`,
+    `${CREATED}const require = createRequire(import.meta.url);\nconst g = require('gears');\ng.calm();`,
+    "const [g] = await Promise.all([import('gears')]);\ng.calm();",
+  ]) {
+    assert.deepEqual(await told(apis, `${code}\n`), NOTHING, code);
+  }
+  for (const code of [
+    "import('gears');",
+    "export const load = () => import('gears');",
+    "import('gears').then(run);",
+    "import('gears').then((g) => run(g));",
+    "const p = import('gears');\nrun(p);",
+    "const p = import('gears');\n(await p).calm();\nrun(p);",
+    "export const p = import('gears');\n(await p).calm();",
+    "await Promise.all([import('gears')]);",
+    "import('gears').catch(() => null);",
+    `${CREATED}createRequire(import.meta.url)('gears');`,
+  ]) {
+    assert.deepEqual((await told(apis, `${code}\n`)).breaks, module, code);
+  }
+});

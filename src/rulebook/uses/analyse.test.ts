@@ -107,13 +107,44 @@ test('a specifier that is not a literal proves nothing', async () => {
   );
 });
 
-test('a literal import() that is not awaited names the module and no member of it', async () => {
+test('a literal import() whose promise is handed on names the module and no member of it', async () => {
   await check(
     [
       ["import('node:widgets');", [['node:widgets', 'deferred_import']]],
-      ["import('widgets').then((w) => w.spin());", [['node:widgets', 'deferred_import']]],
+      ["export const load = () => import('widgets');", [['node:widgets', 'deferred_import']]],
+      ["import('widgets').then(run);", [['node:widgets', 'deferred_import']]],
+      ["import('widgets').then(() => other.spin());", [['node:widgets', 'deferred_import']]],
+      ["const p = import('widgets');\nrun(p);", [['node:widgets', 'deferred_import']]],
+      ["await Promise.all([import('widgets')]);", [['node:widgets', 'deferred_import']]],
+      ["other().then((w) => w.spin());", []],
+      ["const name = 'widgets';\nimport(name).then((w) => w.spin());", []],
     ],
     EVERY,
+  );
+});
+
+test('what an import() that is not awaited, or createRequire, loads is read as any load is (D-63)', async () => {
+  const spin: Expected[number] = ['node:widgets#spin', 'member'];
+  const loaded: Expected[number] = ['node:widgets', 'dynamic_import'];
+  await check(
+    [
+      ["import('widgets').then((w) => w.spin());", [loaded, spin]],
+      ["import('widgets').then(function (w) { w.spin(); });", [loaded, spin]],
+      ["import('widgets').then(w => w.spin());", [loaded, spin]],
+      ["import('widgets').then(({ spin }) => spin());", [['node:widgets#spin', 'dynamic_import']]],
+      ["import('widgets').catch(fail).finally(done).then((w) => w.spin());", [loaded, spin]],
+      ["const p = import('widgets');\n(await p).spin();", [['node:widgets#spin', 'dynamic_import']]],
+      ["const p = import('widgets');\nconst w = await p;\nw.spin();", [loaded, spin]],
+      ["const p = import('widgets').catch(fail);\np.then((w) => w.spin());", [loaded, spin]],
+      ["const [a, w] = await Promise.all([other(), import('widgets')]);\nw.spin();", [loaded, spin]],
+      ["const [, { spin }] = await Promise.all([other(), import('widgets')]);", [['node:widgets#spin', 'dynamic_import']]],
+      ["Promise.all([other(), import('widgets')]).then(([a, w]) => w.spin());", [loaded, spin]],
+      ["const [r] = await Promise.allSettled([import('widgets')]);\nr.value.spin();", [spin]],
+      ["const [{ value: w }] = await Promise.allSettled([import('widgets')]);\nw.spin();", [loaded, spin]],
+      ["import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nrequire('widgets').spin();", [['node:module#createRequire', 'named_import'], ['node:module#createRequire', 'member'], ['global#import.meta.url', 'member'], ['node:widgets#spin', 'require']]],
+      ["import { createRequire as make } from 'module';\nmake(x)('widgets').spin();", [['node:module#createRequire', 'named_import'], ['node:module#createRequire', 'member'], ['node:widgets#spin', 'require']]],
+    ],
+    ['.mjs', '.mts'],
   );
 });
 
