@@ -199,6 +199,14 @@ const GUARDS = `
 
 (assignment_expression right: (_) @gives.value)
 
+; A property that an assignment or a shorthand writes, which may then hold the running version.
+(assignment_expression left: (member_expression property: (property_identifier) @kept.name) right: (_) @kept.value)
+
+(object (shorthand_property_identifier) @kept.short)
+
+; An object that a property is given holds what is written in it, and is not that itself.
+(pair value: (object) @bag.value)
+
 ; A call that is a statement, which may end the program.
 (expression_statement (call_expression function: (_) @stop.callee)) @stop.node
 

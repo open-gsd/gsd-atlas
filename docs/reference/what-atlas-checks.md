@@ -212,7 +212,7 @@ The cost: in a file that reads the version, a comparison of something else with 
 
 A result is tested when the call stands in a condition, is negated or compared, is returned by a function, is exported, or is kept in a name that is then tested. A number that is handed to a call without the running version is not read, so `check(22)` compares nothing by itself. A `length`, and another entry of `process.versions`, such as `modules` or `bun`, is no Node version, and what it is compared with does not count.
 
-A number is high enough when the newest version that the comparison names has the API, and so has every newer version of the range. A comparison of the major alone names its whole line, so `22` covers what came in 22.3. With an open side the bound is what is left: `> 21`, `<= 21` and `< 22` all name 22, and so does `'>=18 <22'`. A comparison for being equal, a `case`, and a range of `semver.satisfies` without `<` or `>`, such as `'^22.13.0'`, let only those versions through, so they cover what those versions have.
+A number is high enough when the newest version that the comparison names has the API, and so has every newer version of the range. A comparison of the major alone names its whole line, so `22` covers what came in 22.3. With an open side the bound is what is left: `> 21`, `<= 21` and `< 22` all name 22, and so does `'>=18 <22'`. A range of `semver.satisfies` with `<` or `>` is also weighed as the range that it is, since the file may run where it holds: `'>=22 <27'` covers `spin`, though 27 is no release, and not `turn`, which 22 and 23 lack. `'>=20 <27'` and `'<27'` cover neither. A comparison for being equal, a `case`, and a range of `semver.satisfies` without `<` or `>`, such as `'^22.13.0'`, let only those versions through, so they cover what those versions have.
 
 `major >= 22` does not cover an API that Node 23 got only in a later release, because 23.0 lacks it: for an API that came in 22.12.0 and 23.4.0, it stays a break.
 
@@ -220,7 +220,14 @@ For an API that Node removed, a number above the lowest version of the range and
 
 A lower number changes nothing: `if (major >= 20)` leaves `spin` a break. A number above the newest line that Node has released, such as the status in `res.status !== 200`, is no Node version and covers nothing.
 
-A number that Atlas cannot read covers every API only where one side is the running version itself: what the file reads it from, a name that is declared from it, or a function of the file that gives it back. So `major < MIN`, where `MIN` is imported, covers every API, and so does `if (!atLeast(process.versions.node, MIN)) fail();`. `manifest.version !== cache.version` compares nothing, and neither does a property of an object that holds the version, such as `info.major < MIN`.
+A number that Atlas cannot read covers every API only where one side is the running version itself: what the file reads it from, a name that is declared from it, or a function of the file that gives it back. So `major < MIN`, where `MIN` is imported, covers every API, and so does `if (!atLeast(process.versions.node, MIN)) fail();`. A property is read as the version by its name, where the same file writes the running version, or a part of it, into a property of that name, in an object, a class or an assignment, as in `const info = { major: Number(process.versions.node.split('.')[0]) }; if (info.major < MIN) fail();`. The object that is read must be `this`, or a name that the file declares and did not load from a module.
+
+| Compares nothing | Why |
+| --- | --- |
+| `manifest.version !== cache.version` where the file writes no `version` | No property of that name holds the running version |
+| `pkg.engines.node` of a `pkg` that `require` or `import` gave, or a property of a global or of a name that the file does not declare | The object is from elsewhere |
+| `const { major } = info`, a parameter `{ major }`, `info['major']` | Objects are not followed further than the name of the property |
+| `info.major` where only another file writes `major` | Atlas reads one file at a time |
 
 ### What no question excuses
 

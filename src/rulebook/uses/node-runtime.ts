@@ -119,6 +119,7 @@ export const NODE_RUNTIME: Runtime = {
   compares: (key) => /^semver#(gte?|lte?|eq|neq|cmp|compare|satisfies|gtr|ltr|outside)$/.test(semverKey(key)),
   reshapes: (key) => /^semver[#/]/.test(key),
   named,
+  through: (text) => validRange(text.replace(/\.$/, '')) ?? undefined,
   newestFirst: (a, b) => compare(startOf(b), startOf(a)) || compare(minVersion(b)?.version ?? '0.0.0', minVersion(a)?.version ?? '0.0.0'),
   exits: (key) => key === `${PROCESS}#exit`,
   asserts: (text, key) => ASSERTS.test(text) || ASSERT_KEY.test(key() ?? ''),

@@ -297,8 +297,8 @@ test('a comparison of the version names the newest version it says, on whichever
     ['22 <= major', '22'],
     ["process.version < 'v22.3'", '22.3'],
     ["process.version > 'v22.3.0'", '22.3.1'],
-    ["semver.satisfies(process.version, '>=18 <22')", '22'],
-    ["semver.satisfies(process.version, '<=21')", '22'],
+    ["semver.satisfies(process.version, '>=18 <22')", '22 18.0.0 <22.0.0-0'],
+    ["semver.satisfies(process.version, '<=21')", '22 <22.0.0-0'],
     ["semver.satisfies(process.version, '^18.0.0 || ^22.12.0')", '18.0.0 <19.0.0-0||>=22.12.0 <23.0.0-0'],
     ["semver.cmp(process.version, '>=', '22.1.0')", '22.1.0'],
     ["atLeast(process.versions.node, 22)", '22'],
@@ -685,7 +685,9 @@ test('a property that the file writes the running version into is read as the ve
     ['class Env { version = process.version; check() { if (this.version < MIN) x(); } }\nwidgets.spin();', ['compared ?']],
     ['class Env { constructor() { this.version = process.version; } check() { if (this.version < MIN) x(); } }\nwidgets.spin();', ['compared ?']],
     [`${MAJOR}export const info = { env: { major } };\nif (info.env.major < MIN) x();\nwidgets.spin();`, ['compared ?']],
-    // A name that nothing is written into, and an object that the file got from elsewhere.
+    // A name that nothing is written into, an object that holds the version and is not it, and an object that the file got
+    // from elsewhere.
+    [`${MAJOR}export const info = { env: { major } };\nif (info.env < MIN) x();\nwidgets.spin();`, [null]],
     ['console.log(process.version);\nif (row.major < limit) x();\nwidgets.spin();', [null]],
     [`import other from './other.ts';\n${MAJOR}log({ major });\nif (other.major < MIN) x();\nwidgets.spin();`, [null]],
     [`const pkg = require('./package.json');\n${MAJOR}log({ major });\nif (pkg.engines.major < MIN) x();\nwidgets.spin();`, [null]],
