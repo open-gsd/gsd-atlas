@@ -96,6 +96,7 @@ const GIZMO: Sdk = {
     return `${String(from)}${to === Infinity ? '' : `<${String(to)}`}`;
   },
   startOf: (range) => range.split('<')[0] as string,
+  lineOf: Number,
   compare: (a, b) => Number(a) - Number(b),
   shared: (key) => key.startsWith('world.'),
   sharedWords: () => '{way} Elsewhere this is only advice.',
@@ -589,6 +590,18 @@ const CASES: readonly Case[] = [
     uses: 'module',
     takes: ['spin'],
     says: ['break module: load', 'pass', 'pass'],
+  },
+  {
+    name: 'compared with the newest line that the facts need',
+    facts: { module: MODULE, spin: LATER },
+    compared: [6],
+    says: ['advice spin: whole', 'pass', 'pass'],
+  },
+  {
+    name: 'compared with a number above the newest line, which is no version of the SDK',
+    facts: { module: MODULE, spin: LATER },
+    compared: [7],
+    says: ['break spin: whole', 'pass', 'pass'],
   },
 ];
 
