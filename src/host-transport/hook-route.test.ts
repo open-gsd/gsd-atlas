@@ -279,23 +279,71 @@ describe('hook route: a call its caller gave up', () => {
     );
   });
 
-  it('a caller that reset its connection the moment before, so that the answer is written to nobody, is reported', async () => {
+  // In one turn of the event loop: without reading first, the route writes before it can have heard that the caller left.
+  for (const [left, leave] of [
+    ['reset', (socket: net.Socket) => void socket.resetAndDestroy()],
+    ['closed', (socket: net.Socket) => void socket.destroy()],
+  ] as const) {
+    it(`a caller that ${left} its connection the moment before, so that the answer is written to nobody, is reported`, async () => {
+      let unanswered = 0;
+      let caller: net.Socket | undefined;
+      const handle = async (): Promise<{ status: number; body: string }> => {
+        assert.ok(caller !== undefined);
+        leave(caller);
+        return { status: 200, body: '{}' };
+      };
+      await withRoute(
+        handle,
+        async ({ port, token, route }) => {
+          // The body follows the `100 Continue`, so that `caller` is set before the handler can run.
+          caller = await begin(port, token, { sent: '', declared: 2 });
+          caller.write('{}');
+          await until(() => unanswered > 0);
+          await within(3_000, 'close', route.close());
+          assert.equal(unanswered, 1);
+        },
+        { onUnanswered: () => (unanswered += 1) },
+      );
+    });
+  }
+
+  it('a caller that gave up is reported also when the handler fails', async () => {
     let unanswered = 0;
     let caller: net.Socket | undefined;
-    // In one turn of the event loop: the route writes before it can have heard that the connection was reset.
-    const handle = async (): Promise<{ status: number; body: string }> => {
-      caller?.resetAndDestroy();
-      return { status: 200, body: '{}' };
+    const handle = async (): Promise<never> => {
+      caller?.destroy();
+      throw new Error('the handler failed');
     };
     await withRoute(
       handle,
       async ({ port, token, route }) => {
-        // The body follows the `100 Continue`, so that `caller` is set before the handler can run.
         caller = await begin(port, token, { sent: '', declared: 2 });
         caller.write('{}');
         await until(() => unanswered > 0);
         await within(3_000, 'close', route.close());
         assert.equal(unanswered, 1);
+      },
+      { onUnanswered: () => (unanswered += 1) },
+    );
+  });
+
+  it('a caller that reads its answer and then resets its connection is answered', async () => {
+    let unanswered = 0;
+    await withRecorder(
+      async ({ port, token, route }) => {
+        const socket = await begin(port, token, { sent: '', declared: 2 });
+        const read = new Promise<void>((resolve) =>
+          socket.on('data', (chunk: Buffer) => {
+            if (chunk.toString('utf8').includes('HTTP/1.1 200')) resolve();
+          }),
+        );
+        socket.write('{}');
+        await within(3_000, 'the answer', read);
+        socket.resetAndDestroy();
+        // The route has to see the reset before it closes, or closing would be why nothing was reported.
+        await sleep(200);
+        await within(3_000, 'close', route.close());
+        assert.equal(unanswered, 0);
       },
       { onUnanswered: () => (unanswered += 1) },
     );
