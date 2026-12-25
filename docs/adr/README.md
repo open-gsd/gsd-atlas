@@ -54,6 +54,7 @@ Records written after the MVP gate. Each is numbered after its proposal issue an
 | [37-self-improvement-and-autonomy](37-self-improvement-and-autonomy.md) | The Improver proposes; a person approves every change by default; higher autonomy levels are recorded and reversible | Proposed |
 | [38-multi-agent-coordination](38-multi-agent-coordination.md) | Intents and leases on the Code Map and Memory's event log; conflicts reach agents through the Guide | Proposed |
 | [39-deployments](39-deployments.md) | Solo, Docker Compose and Kubernetes as compositions of the same modules; a Mac runner for Apple work | Proposed |
+| [55-measure-wrong-blocks-by-replay](55-measure-wrong-blocks-by-replay.md) | Replay past commits under today's rules and let two blind readers judge a sample of the blocks; a measure, never a gate | Proposed |
 
 ## Ratification log
 Phase 1 ratification (FND-09): one issue per ADR in open-gsd/gsd-atlas, each file renamed to `<issue#>-<slug>.md` and moved from Proposed to Accepted. Every issue in the log is closed: the issues of the earlier records and of the last two were closed as completed on 2026-10-18, after the pull request that numbered the last two.

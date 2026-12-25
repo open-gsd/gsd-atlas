@@ -206,6 +206,10 @@ Recent decisions affecting current work:
 | 261225-ggd | Notice a branch switch whose event the file watcher lost | 2026-12-25 | 7df58d00 | [261225-ggd-notice-a-branch-switch-whose-event-was-lost](./quick/261225-ggd-notice-a-branch-switch-whose-event-was-lost/) |
 | 261225-et7 | A branch switch is cheap for the code map, and a stop ends a sync | 2026-12-25 | 3da4b9cc | [261225-et7-make-a-branch-switch-cheap-for-the-code-map](./quick/261225-et7-make-a-branch-switch-cheap-for-the-code-map/) |
 
+### Roadmap Evolution
+
+- Phase 8 edited: requirements, success_criteria (MEAS-04 and criterion 6: measure wrong blocks by replaying past commits, ADR 55)
+
 ## Deferred Items
 
 Items acknowledged and deferred at milestone close, most recent first:
