@@ -676,6 +676,16 @@ test('a use inside broken code is marked', async () => {
   }
 });
 
+test('broken code whose links would go in a circle is still answered', async () => {
+  // A wrapper whose missing part has no width stands where what it wraps does.
+  for (const code of ['const { a = 1 = b;', '({ a = 1 = b);']) {
+    const analysis = await read(`${NS}ns.spin();\n${code}`);
+    assert.equal('unchecked' in analysis ? analysis.unchecked : undefined, 'parse_failed', code);
+    const spin = analysis.uses?.find((use) => use.key === 'node:widgets#spin');
+    assert.equal(spin?.in_error, false, code);
+  }
+});
+
 test('what cannot be read says why', async () => {
   assert.deepEqual(await read(''), { uses: [] });
   assert.deepEqual(await read(' '.repeat(2_097_152)), { uses: [] });
@@ -715,6 +725,7 @@ test('a long chain and a deep nest are read as fast as any code', async () => {
     [`ns${'.a'.repeat(30_000)};`, 'a member chain'],
     [`ns${'!.a'.repeat(30_000)};`, 'a chain of assertions'],
     [`${'('.repeat(30_000)}ns${')'.repeat(30_000)}.a;`, 'nested parentheses'],
+    [`function f(${'{a:'.repeat(20_000)}b${'}'.repeat(20_000)}) {}\nns.a;`, 'a deep pattern'],
   ] as const;
   const started = performance.now();
   for (const [code, shape] of shapes) assert.equal((await usesOf(`${NS}${code}`)).length, 2, shape);
@@ -734,18 +745,29 @@ test('a use in a large file of many scopes is still found', async () => {
 
 test('work that grows with the square of a file is bounded, and the file is then not read', async () => {
   const numbered = (count: number, line: (at: number) => string): string => Array.from({ length: count }, (_, at) => line(at)).join('');
+  // Each shape is about twice over the bound, and small enough to be read without it: the answer alone shows the bound.
+  // No time is measured, which would say more about the machine than about the code.
   const shapes = [
     // The chain is copied for each use of the name bound to it.
-    [`const a = require('widgets')${'.b'.repeat(30_000)};\n${'a.c;\n'.repeat(30_000)}`, 'many uses of a long chain'],
+    [`const a = require('widgets')${'.b'.repeat(6_000)};\n${'a.c;\n'.repeat(6_000)}`, 'many uses of a long chain'],
     // The path into a pattern is copied at each level.
     [`const ${'{a:'.repeat(9_000)}b${'}'.repeat(9_000)} = require('widgets');`, 'a deep pattern'],
     // Each scope on the way to the file's own remembers each name.
-    [`${'{'.repeat(20_000)}${numbered(20_000, (at) => `n${String(at)}.x;`)}${'}'.repeat(20_000)}`, 'many names far down'],
+    [`${'{'.repeat(10_000)}${numbered(3_000, (at) => `n${String(at)}.x;`)}${'}'.repeat(10_000)}`, 'many names far down'],
   ] as const;
-  for (const [code, shape] of shapes) {
-    const before = process.cpuUsage();
-    assert.deepEqual(await read(code), { unchecked: 'parse_failed' }, shape);
-    assert.ok(process.cpuUsage(before).user < 15_000_000, shape);
+  for (const [code, shape] of shapes) assert.deepEqual(await read(code), { unchecked: 'parse_failed' }, shape);
+});
+
+test('what an object pattern holds is told to that pattern and to no other', async () => {
+  const members = async (pattern: string): Promise<unknown> => (await usesOf(`${NS}const { ${pattern} } = ns;`))[0]?.members;
+  const spin = ['node:widgets#spin'];
+  // A rest takes more than the names shown, also before a comment.
+  for (const open of ['spin, ...rest', 'spin, ...rest /* why */', 'spin, ...rest // why\n', 'spin, [name]: turn']) {
+    assert.equal(await members(open), undefined, open);
+  }
+  // A rest or a computed name further in says nothing of the pattern around it.
+  for (const closed of ['spin: { ...rest }', 'spin: { [name]: turn }', 'spin: [...rest]', 'spin = (...rest) => rest', 'spin = ({ ...rest }) => rest']) {
+    assert.deepEqual(await members(closed), spin, closed);
   }
 });
 

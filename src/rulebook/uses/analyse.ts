@@ -20,7 +20,7 @@ import type { Span } from '../../facts/index.ts';
 import { GRAMMAR_LIMITS } from '../../grammar-engine/index.ts';
 import type { Capture, GrammarEngine, GrammarRunResult, LoadedGrammar } from '../../grammar-engine/index.ts';
 import { readManifest, readModuleInputs } from '../../lang/index.ts';
-import { bindingsOf, innermost, intervalOf, nodeOf, position } from './bindings.ts';
+import { bindingsOf, innermost, intervalOf, nodeOf, position, smallerPart } from './bindings.ts';
 import type { Bindings, Interval, Target } from './bindings.ts';
 import { conditionsOf, guardOf } from './guards.ts';
 import type { Conditions, Expressions, Guard } from './guards.ts';
@@ -365,7 +365,11 @@ function syntaxOf(matches: readonly Match[], loading: boolean, typed: boolean): 
   const declarators: { name: Capture; value: Capture }[] = [];
   /** Where each `?.` of a member starts. */
   const optionals: number[] = [];
-  const entries: { readonly pattern: string; readonly name: string; readonly value: Capture; readonly defaulted: boolean }[] = [];
+  const destructured: (Interval & { readonly node: string })[] = [];
+  /** What object patterns hold, by the node of the value. `from` is where each begins. */
+  const entries = new Map<string, { readonly from: Span; readonly name: string; readonly value: Capture; readonly defaulted: boolean }>();
+  /** Where stands what makes a pattern take more than the names it shows. */
+  const more: Span[] = [];
   const regions: Interval[] = [];
   const unread = new Set<string>();
   const targets: string[] = [];
@@ -453,8 +457,8 @@ function syntaxOf(matches: readonly Match[], loading: boolean, typed: boolean): 
     const wrap = match.get('wrap.node');
     if (wrap !== undefined) {
       const inner = match.get('wrap.inner') as Capture;
-      // A comment beside the value is a named node too.
-      if (!inner.text.startsWith('/*') && !inner.text.startsWith('//')) wraps.set(at(wrap), at(inner));
+      // A comment beside the value is a named node too. `unwrap` follows these links.
+      if (!inner.text.startsWith('/*') && !inner.text.startsWith('//') && smallerPart(intervalOf(inner.span), intervalOf(wrap.span))) wraps.set(at(wrap), at(inner));
       continue;
     }
     const value = match.get('declarator.value');
@@ -462,21 +466,27 @@ function syntaxOf(matches: readonly Match[], loading: boolean, typed: boolean): 
       declarators.push({ name: match.get('declarator.name') as Capture, value });
       continue;
     }
-    const rest = match.get('open.pattern');
-    if (rest !== undefined) {
-      open.add(at(rest));
+    const object = match.get('destructured.node');
+    if (object !== undefined) {
+      destructured.push({ node: at(object), ...intervalOf(object.span) });
       continue;
     }
-    const pattern = match.get('entry.pattern');
-    if (pattern !== undefined) {
-      const shorthand = match.get('entry.name');
-      const key = shorthand ?? (match.get('entry.key') as Capture);
+    const rest = match.get('open.rest');
+    if (rest !== undefined) {
+      more.push(rest.span);
+      continue;
+    }
+    const shorthand = match.get('entry.name');
+    const key = shorthand ?? match.get('entry.key');
+    if (key !== undefined) {
       // `[name]:` is computed, so it proves no property.
       if (key.text !== '' && !key.text.startsWith('[')) {
         const value = shorthand ?? (match.get('entry.value') as Capture);
-        entries.push({ pattern: at(pattern), name: unquote(key.text), value, defaulted: match.has('entry.defaulted') });
+        const hasDefault = match.has('entry.defaulted');
+        // A shorthand with a default is matched twice: the match that says so stands.
+        if (hasDefault || !entries.has(at(value))) entries.set(at(value), { from: key.span, name: unquote(key.text), value, defaulted: hasDefault });
       } else {
-        open.add(at(pattern));
+        more.push(key.span);
       }
       continue;
     }
@@ -553,7 +563,8 @@ function syntaxOf(matches: readonly Match[], loading: boolean, typed: boolean): 
   // A computed member ends with no literal name, so it is none that can be followed.
   for (const { member, object } of objects) {
     const name = ending.get(endOf(member));
-    if (name === undefined || name === '') continue;
+    // A chain of members, and of the calls that take a promise on, is walked from object to object.
+    if (name === undefined || name === '' || !smallerPart(intervalOf(object.span), intervalOf(member.span))) continue;
     members.set(at(member), { object: at(object), name, span: member.span, optional: takenOptionally(member, object) });
   }
 
@@ -602,9 +613,20 @@ function syntaxOf(matches: readonly Match[], loading: boolean, typed: boolean): 
     made.push({ node, span });
   }
 
+  // What a pattern holds stands in no other pattern between the two, so the closest one around it is its own.
+  const around = innermost(destructured);
+  const holding = (span: Span) => around(position(span.startLine, span.startColumn));
+  for (const span of more) {
+    const pattern = holding(span);
+    if (pattern !== undefined) open.add(pattern.node);
+  }
   const patterns = new Map<string, Entry[]>();
-  for (const { pattern, name, value, defaulted } of entries) {
+  for (const { from, name, value, defaulted } of entries.values()) {
+    const holder = holding(from);
     const bound = defaults.get(at(value)) ?? value;
+    // A pattern's value may be a pattern, which is then walked into.
+    if (holder === undefined || !smallerPart(intervalOf(bound.span), holder)) continue;
+    const pattern = holder.node;
     const local = /^[{[]/.test(bound.text) || bound.text === '' ? null : bound;
     const list = patterns.get(pattern) ?? [];
     patterns.set(pattern, list);

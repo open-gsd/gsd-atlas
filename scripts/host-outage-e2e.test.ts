@@ -302,11 +302,15 @@ test('an edit hook that a paused host never answered shows in status and in the 
   const world = await makeWorld(t);
   await world.sessionStart();
   await world.build();
+  // On a loaded machine the session start above can pass its time bound, and then records an outage itself. What is
+  // already recorded is set aside, so that only what the edit calls add is judged.
+  const before = outageLog(world);
+  const earlier = (await world.guide()).outages;
   assert.equal(await world.editHook(), 200);
   const pid = await world.host();
   assert.ok(pid !== undefined, 'the host this test launched is serving');
   assert.equal((await world.guide()).host.pid, pid, 'status names the same process');
-  assert.equal(outageLog(world), '', 'an answered call records nothing');
+  assert.equal(outageLog(world), before, 'an answered call records nothing');
 
   // A hung host, as Claude Code meets it: the call is sent, the hook's time bound passes, and the edit goes ahead.
   try {
@@ -318,21 +322,22 @@ test('an edit hook that a paused host never answered shows in status and in the 
   }
 
   let waiting = (await world.guide()).outages;
-  for (const deadline = Date.now() + 10_000; waiting.pending.count === 0 && Date.now() < deadline; ) {
+  for (const deadline = Date.now() + 10_000; waiting.pending.count === earlier.pending.count && Date.now() < deadline; ) {
     await sleep(100);
     waiting = (await world.guide()).outages;
   }
-  assert.partialDeepStrictEqual(waiting, { count: 0, pending: { count: 1, last_reason: 'timeout' } });
+  const unanswered = earlier.pending.count + 1;
+  assert.partialDeepStrictEqual(waiting, { count: earlier.count, pending: { count: unanswered, last_reason: 'timeout' } });
   // One line, which holds nothing of what the call sent.
-  const [line, ...more] = outageLog(world).trimEnd().split('\n');
+  const [line, ...more] = outageLog(world).slice(before.length).trimEnd().split('\n');
   assert.deepEqual(more, []);
   const recorded = JSON.parse(line ?? '') as Record<string, unknown>;
   assert.deepEqual([Object.keys(recorded), recorded['surface'], recorded['reason']], [['at', 'surface', 'reason'], 'hook', 'timeout']);
 
-  assert.match(await world.sessionStart(), /Atlas was unreachable 1 time \(last: timeout, /);
+  assert.match(await world.sessionStart(), new RegExp(`Atlas was unreachable ${String(unanswered)} times? \\(last: timeout, `));
   const told = await world.guide();
   assert.equal(told.host.pid, pid, 'the host that hung is the one that says so');
-  assert.partialDeepStrictEqual(told.outages, { count: 1, last_reason: 'timeout', pending: { count: 0 } });
+  assert.partialDeepStrictEqual(told.outages, { count: earlier.count + unanswered, last_reason: 'timeout', pending: { count: 0 } });
 });
 
 test('a session start whose client gave up is told nothing, so the outage waits for the next one', { skip: SKIP }, async (t) => {

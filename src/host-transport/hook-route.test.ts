@@ -247,6 +247,54 @@ async function until(done: () => boolean): Promise<void> {
   for (let tries = 0; tries < 150 && !done(); tries += 1) await sleep(20);
 }
 
+/** Resolves once everything sent over loopback before this call has arrived: a new connection is made after it. */
+async function loopbackDelivered(): Promise<void> {
+  const server = net.createServer((socket) => socket.destroy());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve, reject) => {
+    const socket = net.connect((server.address() as net.AddressInfo).port, '127.0.0.1', () => {
+      socket.destroy();
+      resolve();
+    });
+    socket.on('error', reject);
+  });
+  server.close();
+}
+
+/**
+ * How many calls are reported as unanswered for one call that `handle` answers. It gets the caller's end of the
+ * connection and the route's.
+ */
+async function unansweredWhen(handle: (caller: net.Socket, connection: net.Socket) => ReturnType<ServeHookRouteOptions['handle']>): Promise<number> {
+  let unanswered = 0;
+  let caller: net.Socket | undefined;
+  let connection: net.Socket | undefined;
+  const started = (message: unknown): void => {
+    connection = (message as { socket: net.Socket }).socket;
+  };
+  diagnostics.subscribe('http.server.request.start', started);
+  try {
+    await withRoute(
+      async () => {
+        assert.ok(caller !== undefined && connection !== undefined);
+        return handle(caller, connection);
+      },
+      async ({ port, token, route }) => {
+        // The body follows the `100 Continue`, so that `caller` is set before the handler can run.
+        caller = await begin(port, token, { sent: '', declared: 2 });
+        caller.write('{}');
+        await until(() => unanswered > 0);
+        await within(3_000, 'close', route.close());
+        caller.destroy();
+      },
+      { onUnanswered: () => (unanswered += 1) },
+    );
+  } finally {
+    diagnostics.unsubscribe('http.server.request.start', started);
+  }
+  return unanswered;
+}
+
 describe('hook route: a call its caller gave up', () => {
   it('a caller that gives up while the handler works is reported, once for each such call', async () => {
     let arrived = 0;
@@ -279,66 +327,82 @@ describe('hook route: a call its caller gave up', () => {
     );
   });
 
-  it('a caller that reset its connection the moment before, so that the answer is written to nobody, is reported', async () => {
-    let unanswered = 0;
-    let caller: net.Socket | undefined;
-    // In one turn of the event loop: the route writes before it can have heard that the connection was reset.
-    const handle = async (): Promise<{ status: number; body: string }> => {
-      caller?.resetAndDestroy();
-      return { status: 200, body: '{}' };
-    };
-    await withRoute(
-      handle,
-      async ({ port, token, route }) => {
-        // The body follows the `100 Continue`, so that `caller` is set before the handler can run.
-        caller = await begin(port, token, { sent: '', declared: 2 });
-        caller.write('{}');
-        await until(() => unanswered > 0);
-        await within(3_000, 'close', route.close());
-        assert.equal(unanswered, 1);
-      },
-      { onUnanswered: () => (unanswered += 1) },
+  // The order of a host that was stopped: what the caller did last waits, unread, when the answer is ready.
+  it('a caller whose end waits unread when the answer is ready is reported', async () => {
+    assert.equal(
+      await unansweredWhen(async (caller, connection) => {
+        connection.pause();
+        caller.destroy();
+        await loopbackDelivered();
+        connection.resume();
+        return { status: 200, body: '{}' };
+      }),
+      1,
+    );
+  });
+
+  it('a caller whose end waits unread is reported also when the handler fails', async () => {
+    assert.equal(
+      await unansweredWhen(async (caller, connection) => {
+        connection.pause();
+        caller.destroy();
+        await loopbackDelivered();
+        connection.resume();
+        throw new Error('the handler failed');
+      }),
+      1,
+    );
+  });
+
+  // The connection stays unread, so the route writes to a reset connection that it has not heard from. Node 24 then
+  // calls the response finished, and only the error the connection holds shows that the answer went nowhere.
+  it('a caller that reset its connection, so that the answer is written to nobody, is reported', async () => {
+    assert.equal(
+      await unansweredWhen(async (caller, connection) => {
+        connection.pause();
+        caller.resetAndDestroy();
+        await loopbackDelivered();
+        return { status: 200, body: '{}' };
+      }),
+      1,
     );
   });
 
   it('an answer written while the connection of a caller that has gone is being closed is reported', async () => {
-    let unanswered = 0;
-    let connection: net.Socket | undefined;
-    const started = (message: unknown): void => {
-      connection = (message as { socket: net.Socket }).socket;
-    };
-    let caller: net.Socket | undefined;
-    const handle: ServeHookRouteOptions['handle'] = async () => {
-      const socket = connection;
-      assert.ok(socket !== undefined);
-      // Node drops what is written at this moment, and reports no error for it.
-      const closing = new Promise<void>((resolve) => {
-        const destroy = socket.destroy.bind(socket);
-        socket.destroy = (error) => {
-          resolve();
-          return destroy(error);
-        };
-      });
-      caller?.destroy();
-      await closing;
-      return { status: 200, body: '' };
-    };
-    diagnostics.subscribe('http.server.request.start', started);
-    try {
-      await withRoute(
-        handle,
-        async ({ port, token, route }) => {
-          caller = await begin(port, token, { sent: '', declared: 2 });
-          caller.write('{}');
-          await until(() => unanswered > 0);
-          await within(3_000, 'close', route.close());
-          assert.equal(unanswered, 1);
+    assert.equal(
+      await unansweredWhen(async (_caller, connection) => ({
+        status: 200,
+        // Read as the answer is written: the connection is then destroyed and not yet closed. Node 24 drops what is
+        // written to it, with no error.
+        get body(): string {
+          connection.destroy();
+          return '{}';
         },
-        { onUnanswered: () => (unanswered += 1) },
-      );
-    } finally {
-      diagnostics.unsubscribe('http.server.request.start', started);
-    }
+      })),
+      1,
+    );
+  });
+
+  it('a caller that reads its answer and then resets its connection is answered', async () => {
+    let unanswered = 0;
+    await withRecorder(
+      async ({ port, token, route }) => {
+        const socket = await begin(port, token, { sent: '', declared: 2 });
+        const read = new Promise<void>((resolve) =>
+          socket.on('data', (chunk: Buffer) => {
+            if (chunk.toString('utf8').includes('HTTP/1.1 200')) resolve();
+          }),
+        );
+        socket.write('{}');
+        await within(3_000, 'the answer', read);
+        socket.resetAndDestroy();
+        // The route has to see the reset before it closes, or closing would be why nothing was reported.
+        await sleep(200);
+        await within(3_000, 'close', route.close());
+        assert.equal(unanswered, 0);
+      },
+      { onUnanswered: () => (unanswered += 1) },
+    );
   });
 
   it('a caller that gives up in the middle of its body is reported once', async () => {
