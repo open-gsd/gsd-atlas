@@ -454,13 +454,15 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       inTime(expired);
       return findingsIn(repo, file, text);
     };
-    const dirty = new Set(state.dirty);
     const paths: string[] = [];
     const changes: FileChange[] = [];
     const looked: { readonly was: Counts; readonly is: FileFindings & { readonly findings: readonly FoundUse[] }; readonly looks: readonly Look[] }[] = [];
     let decides: FileFindings['decides'];
     // What was not counted before the command in a file that it changed: a use may have moved from there to another.
     const movable: Look[] = [];
+    const dirty = new Set(state.dirty);
+    // What files that are now as HEAD has them hold, where the record had something else.
+    const arrived = new Set(every.flatMap((file) => (dirty.has(file) ? [] : (state.hashes.get(file) ?? []))));
     for (const file of differing) {
       const entry = entryOf(file);
       const clean = entry?.breaks === null && entry.hash !== null ? texts.get(entry.hash) : undefined;
@@ -475,6 +477,8 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       // A file that is gone is not dirty where HEAD never had it, and what it held uncommitted may have moved.
       const uncommitted = after === null && entry !== undefined && (entry.breaks !== null || Object.hasOwn(record, unreachedKey(file)));
       if (!dirty.has(file) && !uncommitted) continue;
+      // Uncommitted content that the command committed under another path went there, so no use moved from here.
+      if (uncommitted && arrived.has(entry.hash ?? '')) continue;
       let was: Counts | null;
       // A use that the rules could not tell of in either text is not counted: what the file had or has of it is not known.
       // A text that is judged now, a clean file's or none at all, is unknown only as the rules are today.

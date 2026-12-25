@@ -915,3 +915,84 @@ test('of the other files the one that was changed last is judged first', async (
   await world.before();
   assert.deepEqual(slow.judged, ['src/new.ts', 'src/middle.ts', 'src/old.ts']);
 });
+
+/** A real repository with a use in the uncommitted `src/u.ts`, and what a command does to it. */
+async function onDisk(t: TestContext, files: Record<string, string> = {}, clock = new FakeClock(), rules: Rules = findingsOf) {
+  const repo = await createTempGitRepo({ runner: setupRunner, files: { 'src/a.ts': calls(0), ...files } });
+  t.after(() => repo.cleanup());
+  const worktree = fs.realpathSync.native(repo.dir);
+  const tree = createSourceTree({ runner: setupRunner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  const write = (file: string, text: string): void => fs.writeFileSync(path.join(worktree, file), text);
+  const git = (...args: string[]) => repo.git(args);
+  return {
+    ...(await checking(t, { tree, worktree }, clock, rules)),
+    worktree,
+    write,
+    git,
+    remove: (file: string) => fs.rmSync(path.join(worktree, file)),
+    move: (from: string, to: string) => fs.renameSync(path.join(worktree, from), path.join(worktree, to)),
+    commit: (...of: string[]) => git('commit', '--quiet', '--no-verify', '-m', 'kept', '--', ...of),
+  };
+}
+
+const HELD = `${calls(1)}// held\n`;
+
+for (const [name, tracked, committedPaths] of [
+  ['git never had', false, ['src/v.ts']],
+  ['was tracked, and the commit takes it away', true, ['src/u.ts', 'src/v.ts']],
+  ['was tracked, and HEAD keeps the old text of', true, ['src/v.ts']],
+] as const) {
+  test(`a use written beside a committed rename of an uncommitted file that ${name} is told`, async (t) => {
+    const world = await onDisk(t, tracked ? { 'src/u.ts': calls(0) } : {});
+    world.write('src/u.ts', HELD);
+    await world.before();
+    world.move('src/u.ts', 'src/v.ts');
+    await world.git('add', 'src/v.ts');
+    await world.commit(...committedPaths);
+    world.write('src/w.ts', calls(1));
+    const result = await world.after();
+    assert.deepEqual([brokenIn(result.breaks), result.unchecked], [['src/w.ts'], []]);
+  });
+}
+
+test('a committed rename of an uncommitted file alone tells nothing', async (t) => {
+  const world = await onDisk(t);
+  world.write('src/u.ts', HELD);
+  await world.before();
+  world.move('src/u.ts', 'src/v.ts');
+  await world.git('add', 'src/v.ts');
+  await world.commit('src/v.ts');
+  const result = await world.after();
+  assert.deepEqual([result.breaks, result.unchecked], [[], []]);
+});
+
+test('a use moved out of a removed uncommitted file is not new, though a file of the same content is committed', async (t) => {
+  const world = await onDisk(t);
+  world.write('src/u.ts', HELD);
+  world.write('src/t.ts', HELD);
+  await world.before();
+  await world.git('add', 'src/t.ts');
+  await world.commit('src/t.ts');
+  world.remove('src/u.ts');
+  world.write('src/w.ts', calls(1));
+  assert.deepEqual((await world.after()).breaks, []);
+});
+
+test('a use written beside a committed rename of a file that was not reached is told', async (t) => {
+  const clock = new FakeClock();
+  const slow = slowRules(clock);
+  const world = await onDisk(t, {}, clock, slow.rules);
+  world.write('src/u.ts', HELD);
+  world.write('src/last.ts', '// written last, so judged first\n');
+  fs.utimesSync(path.join(world.worktree, 'src/u.ts'), 1_000, 1_000);
+  slow.state.ms = DIFF_CHECK_DEADLINE_MS * 0.9;
+  await world.before();
+  assert.deepEqual(slow.judged, ['src/last.ts']);
+  slow.state.ms = 0;
+  world.move('src/u.ts', 'src/v.ts');
+  await world.git('add', 'src/v.ts');
+  await world.commit('src/v.ts');
+  world.write('src/w.ts', calls(1));
+  const result = await world.after();
+  assert.deepEqual([brokenIn(result.breaks), result.unchecked], [['src/w.ts'], []]);
+});
