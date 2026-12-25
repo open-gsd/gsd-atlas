@@ -261,3 +261,20 @@ Read on 2026-12-25 by the orchestrator, by its summary and the code that it repl
 | Ways a version travels | A shorthand property, a destructured object, a parameter and an assignment to a list lost the version | fixed: the value is no longer followed | 40ab3d6e |
 | Decisions beside the policy | The Guide worked out availability, and the marks worked out what may be named | fixed | ce2fc054 |
 | A version from another file | `import { major } from './env.js'` and an imported `isSupported(process.versions.node)` say no version of Node in the file | left: a name such as `nodeMajor`, or a number in the file, is enough | none |
+
+# Gap closure 05-67, independent review
+
+Run on 2026-12-25 on 58043904 with about 280 shapes on both trees, and again on 24c077a0 with about 100 more.
+
+| Finding | What happened | Disposition | Commit |
+|---|---|---|---|
+| Critical: `import()` in a type | `x as import('m').T` was judged as a load | fixed | b30b66f1 |
+| Critical: a caught load with a name | `.catch` was lost once the module was bound to a name | fixed | b30b66f1 |
+| Critical: `Promise.allSettled` | Its loads did not count as caught | fixed | b30b66f1 |
+| A promise that is handed on | A missing module blocked though the code that gets it may take the failure | fixed: advice | b30b66f1 |
+| A spread in a list | Later entries were paired by position | fixed | b30b66f1 |
+| Property versions | A property of the same name counted on data from elsewhere | fixed for other names; a name that is given other data later still counts | 7b356c03 |
+| `.catch` on a list | It covered calls that load nothing | fixed | 7b356c03 |
+| An outdated test | `facts.test.ts` expected a break where D-62 says advice; the full suite found it | fixed | 34ebbe9e |
+| A whole experimental module that is handed on | It blocks, also where only a stable member is used in the end | left: that is D-58, the same for every way of loading | none |
+| Two sentences | The page and ADR 32 said something else than the code | fixed | da85ae93 |

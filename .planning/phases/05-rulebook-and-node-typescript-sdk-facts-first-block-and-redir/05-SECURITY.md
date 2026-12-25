@@ -193,6 +193,9 @@ created: "2026-12-23"
 | T-05-158 | Tampering | a decision that changes for one SDK or one surface and not for the others | medium | mitigate | One table runs every branch of the policy over two SDKs, and the Guide, the status and an allow ask the policy. (05-64, 05-65) | closed |
 | T-05-159 | Denial of Service | correct code that is refused with a false date | high | mitigate | Every section and every key with two headings was compared over eight releases; only `fs.constants` took a date of another module, and it is put right. (05-66) | closed |
 | T-05-160 | Elevation of Privilege | a comparison of something else with a number that could be a version | medium | accept | As D-61: only in files that read the running version or name it, only for APIs that this version has, and the use is still told. (05-66) | closed |
+| T-05-161 | Elevation of Privilege | an API that is loaded in a form that Atlas does not read | medium | mitigate | `createRequire`, a promise of `import()`, `.then` and the lists of `Promise` are read; the page names what is left. (05-67) | closed |
+| T-05-162 | Elevation of Privilege | an experimental API that passes as advice because a newer line calls it stable | low | accept | As D-62: the use is told with the line since which it is stable, and an API that the newest line calls experimental is never an approved way. (05-67) | closed |
+| T-05-163 | Denial of Service | correct code that is refused because more loads are read | medium | mitigate | Two repositories were compared before and after, and a reviewer tried about 380 shapes; types, caught loads and promises that are handed on are held by tests. (05-67) | closed |
 
 *Status: open · closed · open — below high threshold (non-blocking)*
 *Severity: critical > high > medium > low — only open threats at or above workflow.security_block_on count toward threats_open*
@@ -221,6 +224,7 @@ created: "2026-12-23"
 | R-05-15 | T-05-155 | The file must hold the exact name and a computed test, and the use is still told. | the Open GSD team, as D-59 | 2026-12-24 |
 | R-05-16 | T-05-156 | A use in a file that compares the version with a high enough number is told and not refused. | the Open GSD team, as D-61 | 2026-12-24 |
 | R-05-17 | T-05-160 | Such a use is told and not refused, and numbers above the newest line of Node count for nothing. | the Open GSD team, as D-61 | 2026-12-25 |
+| R-05-18 | T-05-162 | Such an API works on the lines of the project and is stable later; the use is told. | the Open GSD team, as D-62 | 2026-12-25 |
 
 *Accepted risks do not resurface in future audit runs.*
 
@@ -254,6 +258,7 @@ Below the blocking threshold, and known:
 | 2026-12-24 | 148 | 148 | 0 | orchestrator, at 013f472; T-05-145 to T-05-147 read by the orchestrator and tried on real documents |
 | 2026-12-24 | 159 | 159 | 0 | orchestrator, at df16ecde; T-05-148 to T-05-158 looked at in the three independent reviews of plans 05-62 to 05-65 and after their fixes |
 | 2026-12-25 | 161 | 161 | 0 | orchestrator, at a82cd0ef; T-05-159 and T-05-160 by the summary of plan 05-66 and the full suite; the ninth verification tries them on real documents |
+| 2026-12-25 | 164 | 164 | 0 | orchestrator, at da85ae93; T-05-161 to T-05-163 by the summary of plan 05-67, an independent review with a second look, and the full suite |
 
 The first audit counted T-05-101 as closed. The code review then showed a way around it, which f0ece7d closes. After the fixes only the open items and the weak points of the audit were looked at again, not the whole register.
 

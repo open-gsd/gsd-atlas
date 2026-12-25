@@ -131,3 +131,7 @@ Their requirements are PROF-06, RULE-01 and RULE-05, which the map above lists. 
 ### Gap plan 05-66
 
 Its requirements are SDK-01, PROF-06, RULE-01 and RULE-05, which the map above lists. Its three tasks have an automated command, and each was run. New cases stand in `src/sdk/node/parse.test.ts`, `src/rulebook/judge.test.ts`, `src/rulebook/uses/guards.test.ts` and `src/rulebook/families/policy.test.ts`. The comparison of all rows and verdicts before and after is run by hand.
+
+### Gap plan 05-67
+
+Its requirements are PROF-06, RULE-01 and RULE-05, which the map above lists. Its three tasks have an automated command, and each was run. New cases stand in `src/rulebook/families/policy.test.ts`, `src/rulebook/judge.test.ts`, `src/rulebook/uses/analyse.test.ts`, `src/rulebook/uses/guards.test.ts`, `src/host/rulebook.test.ts` and `src/host/facts.test.ts`. The comparison of two repositories and of the documents of Node before and after is run by hand.
