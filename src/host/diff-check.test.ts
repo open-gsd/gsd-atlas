@@ -9,6 +9,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
+import { createRealRunner, resolveExecutable } from '../command-runner/index.ts';
 import { openLedger } from '../guide/index.ts';
 import type { JudgedBreak, Ledger } from '../guide/index.ts';
 import { createFakeSourceTree, createSourceTree } from '../source-tree/index.ts';
@@ -995,4 +996,122 @@ test('a use written beside a committed rename of a file that was not reached is 
   world.write('src/w.ts', calls(1));
   const result = await world.after();
   assert.deepEqual([brokenIn(result.breaks), result.unchecked], [['src/w.ts'], []]);
+});
+
+/** The processes that are still there one second after `pids` were to be ended. */
+async function left(pids: readonly number[]): Promise<readonly number[]> {
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const until = Date.now() + 1_000;
+  while (pids.some(alive) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10));
+  return pids.filter(alive);
+}
+
+/**
+ * A repository read through a `git` that stands in front of the real one. While a subcommand is stalled, its runs write
+ * down their process ids and never end of their own.
+ */
+async function stalledGit(t: TestContext, files: Record<string, string>) {
+  const repo = await createTempGitRepo({ runner: setupRunner, files });
+  const bin = makeTempDir();
+  const found = resolveExecutable('git', { platform: process.platform, env: process.env });
+  assert.ok(found.ok);
+  const written = path.join(bin.path, 'pids');
+  const stalled = path.join(bin.path, 'stalled');
+  const script = [
+    '#!/bin/sh',
+    `if [ -f '${stalled}' ]; then`,
+    `  read sub < '${stalled}'`,
+    `  for arg in "$@"; do if [ "$arg" = "$sub" ]; then echo $$ >> '${written}'; exec sleep 30; fi; done`,
+    'fi',
+    `exec '${found.path}' "$@"`,
+  ];
+  fs.writeFileSync(path.join(bin.path, 'git'), `${script.join('\n')}\n`, { mode: 0o755 });
+  const pids = (): number[] => (fs.existsSync(written) ? fs.readFileSync(written, 'utf8').split('\n').filter(Boolean).map(Number) : []);
+  t.after(() => {
+    for (const pid of pids()) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Gone, as it is meant to be.
+      }
+    }
+    bin.cleanup();
+    repo.cleanup();
+  });
+  const runner = createRealRunner({ env: { ...process.env, PATH: `${bin.path}${path.delimiter}${process.env['PATH'] ?? ''}` } });
+  const tree = createSourceTree({ runner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  const clock = new FakeClock();
+  const world = await checking(t, { tree, worktree: fs.realpathSync.native(repo.dir) }, clock);
+  return {
+    ...world,
+    repo,
+    pids,
+    stall(sub: string | null): void {
+      if (sub === null) fs.rmSync(stalled, { force: true });
+      else fs.writeFileSync(stalled, `${sub}\n`);
+      fs.rmSync(written, { force: true });
+    },
+    /** Lets `looks` pass their deadline once `starts` stalled runs of git are under way, and gives their process ids. */
+    async late(looks: () => readonly Promise<unknown>[], starts = 1): Promise<readonly number[]> {
+      let ended = false;
+      const failing = looks().map((look) =>
+        assert.rejects(
+          look.finally(() => {
+            ended = true;
+          }),
+          /deadline/,
+        ),
+      );
+      while (!ended && pids().length < starts) await new Promise((resolve) => setTimeout(resolve, 10));
+      await clock.advance(DIFF_CHECK_DEADLINE_MS);
+      await Promise.all(failing);
+      return pids();
+    },
+  };
+}
+
+/** The stand-in for git is a shell script. */
+const NEEDS_SHELL = { skip: process.platform === 'win32' && 'the stand-in for git is a shell script' };
+
+for (const sub of ['hash-object', 'ls-files', 'worktree', 'ls-tree']) {
+  test(`a look that passes its time leaves no git process of ${sub}: before a command, after it and at Stop`, NEEDS_SHELL, async (t) => {
+    const world = await stalledGit(t, { 'src/a.ts': calls(0) });
+    const change = (times: number): void => world.repo.write('src/a.ts', calls(times));
+
+    world.stall(sub);
+    const before = await world.late(() => [world.before('late')]);
+    assert.ok(before.length > 0, 'the look got as far as the stalled git');
+    assert.deepEqual(await left(before), [], 'before a command');
+
+    world.stall(null);
+    await world.before();
+    change(1);
+    world.stall(sub);
+    const after = await world.late(() => [world.after()]);
+    assert.ok(after.length > 0);
+    assert.deepEqual(await left(after), [], 'after a command');
+
+    const stop = await world.late(() => [world.atStop()]);
+    assert.ok(stop.length > 0);
+    assert.deepEqual(await left(stop), [], 'at Stop');
+
+    // With git answering again, the look that was not finished is.
+    world.stall(null);
+    assert.deepEqual(brokenIn((await world.atStop()).open), ['src/a.ts']);
+  });
+}
+
+test('twenty looks at once in one repository leave no git process', NEEDS_SHELL, async (t) => {
+  const world = await stalledGit(t, { 'src/a.ts': calls(0) });
+  world.stall('hash-object');
+  const pids = await world.late(() => Array.from({ length: 20 }, (_, at) => world.before(`c${String(at)}`)), 20);
+  assert.equal(pids.length, 20);
+  assert.deepEqual(await left(pids), []);
 });
