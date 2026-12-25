@@ -2262,12 +2262,13 @@ test('a range with a lower end, and a version in a property, make advice of what
         `${NS}${UNREAD}const info = { major: Number(process.versions.node.split('.')[0]) };\nif (info.major < MIN) process.exit(1);`,
         `${NS}${UNREAD}class Env { version = process.version; check() { if (this.version < MIN) process.exit(1); } }`,
         `${SEMVER}import pkg from './package.json';\nconst info = { node: process.versions.node };\nif (!semver.satisfies(info.node, pkg.engines.node)) process.exit(1);`,
-        `${NS}${UNREAD}${MAJOR}function check(env) { if (env.major < MIN) process.exit(1); }\ncheck({ major });`,
       ],
     ],
     [
       'break spin turn; advice ',
       [
+        // A parameter is not what the file writes the version into: only one name is followed.
+        `${NS}${UNREAD}${MAJOR}function check(env) { if (env.major < MIN) process.exit(1); }\ncheck({ major });`,
         `${NS}console.log(process.version);\nif (manifest.version !== cache.version) rebuild();`,
         `${NS}console.log(process.version);\nif (res.status !== expected) rebuild();`,
         `${NS}console.log(process.version);\nif (row.major < limit) rebuild();`,
@@ -2335,7 +2336,7 @@ test('how a module is loaded does not decide whether its APIs are judged (D-63)'
     ["import('widgets').catch(fail).then(({ spin }) => spin());", { breaks: [], advice: [SPIN] }],
     ["const { spin } = await import('widgets').catch(() => ({}));\nspin?.();", { breaks: [], advice: [SPIN] }],
     ["(await import('widgets').catch(fail)).spin();", { breaks: [], advice: [SPIN] }],
-    ["const [w] = await Promise.all([import('widgets')]).catch(fail);\nw.spin();", { breaks: [SPIN], advice: [] }],
+    ["const [w] = await Promise.all([import('widgets')]).catch(fail);\nw.spin();", { breaks: [], advice: [SPIN] }],
     ["Promise.all([import('widgets')]).then(([w]) => w.spin()).catch(fail);", { breaks: [], advice: [SPIN] }],
     // Another promise's catch protects no load.
     ["import('widgets').then((w) => w.turn());\nwidgets().catch(fail);", NOTHING],
@@ -2490,4 +2491,22 @@ test('after a spread in the list of Promise.all, positions say nothing (D-63)', 
     assert.deepEqual(await toldKeys(code), { breaks: [], advice: [] }, code);
   }
   assert.deepEqual(await toldKeys("const [w] = await Promise.all([import('widgets'), ...tasks]);\nw.spin();"), { breaks: [SPIN], advice: [] });
+});
+
+test('a catch on a Promise.all list excuses the loads that stand in the list and nothing else (D-63)', async () => {
+  for (const code of [
+    "const [w] = await Promise.all([import('widgets')]).catch(() => [null]);\nw?.spin();",
+    "const p = import('widgets');\nPromise.all([p]).then(([w]) => w.spin()).catch(fail);",
+    "Promise.all([import('widgets')]).then(([w]) => w.spin(), fail);",
+  ]) {
+    assert.deepEqual(await toldKeys(code), { breaks: [], advice: [SPIN] }, code);
+  }
+  const NAMED = "import * as other from 'node:widgets';\nawait import('./x.js');\n";
+  for (const code of [
+    'await Promise.all([other.spin(), b()]).catch(() => {});',
+    'Promise.all(other.spin().map(f)).catch(() => {});',
+    "await Promise.all([import('./y.js'), other.spin()]).catch(() => {});",
+  ]) {
+    assert.deepEqual(await toldKeys(`${NAMED}${code}`), { breaks: [SPIN], advice: [] }, code);
+  }
 });

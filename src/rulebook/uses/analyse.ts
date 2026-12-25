@@ -984,6 +984,13 @@ function promiseLoads(syntax: Syntax, bindings: Bindings) {
   for (const list of syntax.lists.values()) {
     if ((list.kind === 'allSettled' || (list.kind === 'any' && list.elements.length > 1)) && ofPromise(list)) mark(list);
   }
+  /** The chains whose failures the file takes: of a `.catch`, and of a `.then` with a second function. */
+  const catching = [...chains].filter(([call, { name }]) => name === 'catch' || (name === 'then' && syntax.seconds.has(call)));
+  // On a list, that takes the failures of the loads that stand in it, and of nothing else.
+  for (const [, { object }] of catching) {
+    const list = ofPromise(syntax.lists.get(rootOf(object)));
+    if (list !== undefined) mark(list);
+  }
 
   const taken = new Set<string>();
   const declarators: Declarator[] = [];
@@ -1081,12 +1088,12 @@ function promiseLoads(syntax: Syntax, bindings: Bindings) {
   const loading = (node: string): boolean => {
     const root = rootOf(node);
     const name = names.get(root);
-    return dynamics.has(root) || syntax.lists.has(root) || (name !== undefined && kept.has(declarationOf(name) as object));
+    return dynamics.has(root) || (name !== undefined && kept.has(declarationOf(name) as object));
   };
   const caught: Interval[] = [];
-  for (const [call, { object, name, span }] of chains) {
+  for (const [call, { object, name, span }] of catching) {
     const second = name === 'then' ? syntax.seconds.get(call) : undefined;
-    if ((name !== 'catch' && second === undefined) || !loading(object)) continue;
+    if (!loading(object)) continue;
     const { start, end } = intervalOf(span);
     caught.push({ start, end: second === undefined ? end : intervalOf(second.span).start });
   }

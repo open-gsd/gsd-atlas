@@ -204,6 +204,15 @@ const GUARDS = `
 
 (object (shorthand_property_identifier) @kept.short)
 
+; What holds such a property: an object that is written, or a class, whose own \`this\` it is.
+(object) @object.node
+
+(class_body) @class.body
+
+(class_declaration name: (_) @class.name body: (_) @class.named)
+
+(this) @this.node
+
 ; An object that a property is given holds what is written in it, and is not that itself.
 (pair value: (object) @bag.value)
 

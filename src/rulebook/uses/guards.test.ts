@@ -684,7 +684,23 @@ test('a property that the file writes the running version into is read as the ve
     [`${MAJOR}const info = {};\ninfo.major = major;\n${COMPARED}`, ['compared ?']],
     ['class Env { version = process.version; check() { if (this.version < MIN) x(); } }\nwidgets.spin();', ['compared ?']],
     ['class Env { constructor() { this.version = process.version; } check() { if (this.version < MIN) x(); } }\nwidgets.spin();', ['compared ?']],
-    [`${MAJOR}export const info = { env: { major } };\nif (info.env.major < MIN) x();\nwidgets.spin();`, ['compared ?']],
+    [`let info;\ninfo = { node: process.version };\nif (info.node < MIN) x();\nwidgets.spin();`, ['compared ?']],
+    [`${MAJOR}const info = ({ major });\n${COMPARED}`, ['compared ?']],
+    ['class Env { static version = process.version; }\nif (Env.version < MIN) x();\nwidgets.spin();', ['compared ?']],
+    // One name is followed, and no further.
+    [`${MAJOR}export const info = { env: { major } };\nif (info.env.major < MIN) x();\nwidgets.spin();`, [null]],
+    // A property of the same name that another object of the file holds says nothing of this one.
+    ['const meta = { version: process.version };\nconst data = await res.json();\nif (data.version !== mine) x();\nwidgets.spin();', [null]],
+    ['const meta = { node: process.version };\nconst cached = JSON.parse(read());\nif (cached.node !== key) x();\nwidgets.spin();', [null]],
+    ['const meta = { version: process.version };\nfunction f(doc, rev) { if (doc.version !== rev) x(); }\nwidgets.spin();', [null]],
+    ['const meta = { version: process.version };\nfor (const entry of entries) { if (entry.version !== expected) x(); }\nwidgets.spin();', [null]],
+    ['const meta = { version: process.version };\nconst row = db.get();\nif (row.version < SCHEMA) x();\nwidgets.spin();', [null]],
+    ['const meta = { node: process.version };\nfunction f(meta) { if (meta.node !== other) x(); }\nwidgets.spin();', [null]],
+    ['const meta = { version: process.version };\nclass S { check(v) { if (this.version !== v) x(); } }\nwidgets.spin();', [null]],
+    ['const version = process.version;\nlog({ version });\nconst api = getApi();\nif (api.version !== API) x();\nwidgets.spin();', [null]],
+    ['const meta = { version: process.version };\nif (getApi().version !== API) x();\nwidgets.spin();', [null]],
+    ['info.runtime = process.version;\nconst x = y();\nif (x.runtime === want) z();\nwidgets.spin();', [null]],
+    ['function make() { const out = {}; out.node = process.version; return out; }\nconst got = make2();\nif (got.node < MIN) x();\nwidgets.spin();', [null]],
     // A name that nothing is written into, an object that holds the version and is not it, and an object that the file got
     // from elsewhere.
     [`${MAJOR}export const info = { env: { major } };\nif (info.env < MIN) x();\nwidgets.spin();`, [null]],

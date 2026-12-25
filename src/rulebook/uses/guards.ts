@@ -224,8 +224,13 @@ function syntaxOfTests(matches: readonly Match[]) {
   const literals = new Map<string, string>();
   /** The values of properties, with their names, and of assignments. */
   const gives: { readonly name?: string; readonly value: string }[] = [];
-  /** The values that an assignment or a shorthand writes into a property, with its name. */
-  const kept: { readonly name: string; readonly value: string }[] = [];
+  /** The values that an assignment or a shorthand writes into a property, with its name; `at`: where an assignment's ends. */
+  const kept: { readonly name: string; readonly value: string; readonly at?: number }[] = [];
+  /** The objects and the class bodies that are written, the names of the declared classes, and every `this`. */
+  const written: string[] = [];
+  const classes: string[] = [];
+  const classNames: { readonly name: string; readonly span: Span; readonly body: string }[] = [];
+  const selves = new Set<string>();
   /** The values of the `case` clauses. */
   const cases: string[] = [];
   /** The values that only hold what is written in them: an object, a list or a template. */
@@ -310,8 +315,12 @@ function syntaxOfTests(matches: readonly Match[]) {
       else if (name === 'await.inner') awaits.set(of('await.node'), node);
       else if (name === 'case.value') cases.push(node);
       else if (name === 'gives.value') gives.push({ ...(match.has('gives.name') ? { name: other('gives.name').text } : {}), value: node });
-      else if (name === 'kept.value') kept.push({ name: other('kept.name').text, value: node });
+      else if (name === 'kept.value') kept.push({ name: other('kept.name').text, value: node, at: intervalOf(other('kept.name').span).end });
       else if (name === 'kept.short') kept.push({ name: capture.text, value: node });
+      else if (name === 'object.node') written.push(node);
+      else if (name === 'class.body') classes.push(node);
+      else if (name === 'class.named') classNames.push({ ...other('class.name'), name: other('class.name').text, body: node });
+      else if (name === 'this.node') selves.add(node);
       else if (name === 'stop.node') stops.push({ node, callee: of('stop.callee') });
       else if (name === 'fill.target') fills.push(node);
       else if (name === 'last.close') lasts.set(of('last.statement'), intervalOf(capture.span).end);
@@ -364,7 +373,7 @@ function syntaxOfTests(matches: readonly Match[]) {
     nots, typeofs, binaries, texts, operatorTokens, followers, ifs, ternaries, loops, tries, catches, elses, exits, leaving,
     blocks, holders, barriers, optionals, endings, tokens, identifiers, passed, bindings, declared, leafNames, invokes,
     arguments_, stops, fills, lasts, bags, objects, named, said, strings, held, literals, gives, kept, cases,
-    functions, returned, awaits, exported, fractions,
+    functions, returned, awaits, exported, fractions, written, classes, classNames, selves,
   }; // prettier-ignore
 }
 
@@ -609,27 +618,34 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
   /** The names that hold the version, known by their declaration. */
   const spelled = new Set<string>();
   const declarations = new Set<unknown>();
-  /** The names of the properties that the file writes the version into (D-61). */
-  const properties = new Set<string>();
+  /** The properties that the file writes the version into, by what holds them: a declaration, or `this` (D-61). */
+  const properties = new Map<unknown, Set<string>>();
+  const propertyNames = new Set<string>();
+  /** A name that the file declares and did not load from a module, by its declaration. */
+  const holderOf = (name: string, span: Span): unknown => {
+    const declaration = declarationOf(name, span);
+    // A name that nothing declares is given back as itself.
+    return typeof declaration === 'string' || expressions.resolve(name, span) ? undefined : declaration;
+  };
+  /** What an expression holds properties as: `this`, or the one name that it is. */
+  const holderAt = (node: string): unknown => {
+    const at = unwrap(node);
+    if (tests.selves.has(at)) return 'this';
+    const name = tests.identifiers.get(at);
+    return name === undefined ? undefined : holderOf(name, spanOfNode(at));
+  };
   /** What the member that ends at a place is taken of. */
   let takenFrom: ReadonlyMap<number, string> | undefined;
-  /** Whether a word names such a property, of an object that the file did not get from a module. */
+  const ownerAt = (end: number): string | undefined => {
+    takenFrom ??= new Map([...objects].map(([member, object]) => [intervalOfNode(member).end, object]));
+    return takenFrom.get(end);
+  };
+  /** Whether a word reads such a property of what holds it. Only that one name is followed. */
   const readsProperty = (index: number): boolean => {
     const { text, span } = tokens[index] as Word;
-    if (!properties.has(text) || tests.strings.has(nodeOf(span))) return false;
-    takenFrom ??= new Map([...objects].map(([member, object]) => [intervalOfNode(member).end, object]));
-    let object = takenFrom.get(intervalOf(span).end);
-    if (object === undefined) return false;
-    object = unwrap(object);
-    for (let depth = 0, outer = objects.get(object); depth < MAX_PARENTS && outer !== undefined; depth += 1, outer = objects.get(object)) {
-      object = unwrap(outer);
-    }
-    const root = tests.identifiers.get(object);
-    // `this` is the file's own. A name that no declaration here gives, or that a module gives, is from elsewhere.
-    if (root === undefined) return true;
-    const where = spanOfNode(object);
-    // A name that nothing declares is given back as itself.
-    return typeof declarationOf(root, where) !== 'string' && !expressions.resolve(root, where);
+    if (!propertyNames.has(text) || tests.strings.has(nodeOf(span))) return false;
+    const object = ownerAt(intervalOf(span).end);
+    return object !== undefined && properties.get(holderAt(object))?.has(text) === true;
   };
   const holdsVersion = (index: number): boolean => {
     const { name, text, span } = tokens[index] as Word;
@@ -675,8 +691,39 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
   // In file order, and once more for what is used above where it is declared.
   for (const { give } of [...sources, ...sources]) give();
   // Then what is written into a property, and once more for the names that are taken from one.
-  if (reading) for (const { name, value } of [...tests.gives, ...tests.kept]) if (name !== undefined && holds(value)) properties.add(name);
+  if (reading) writeProperties();
   if (properties.size > 0) for (const { give } of sources) give();
+
+  /** Note each property that the version is written into, under what holds it. */
+  function writeProperties(): void {
+    /** What an object that is given to a name, or a class body, holds properties as. */
+    const owners = new Map<string, unknown[]>();
+    for (const { pattern, value } of tests.bindings) {
+      const holder = holderAt(pattern);
+      if (holder !== undefined) owners.set(unwrap(value), [holder]);
+    }
+    for (const body of tests.classes) owners.set(body, ['this']);
+    for (const { name, span, body } of tests.classNames) owners.get(body)?.push(holderOf(name, span));
+    const around = innermost([...tests.written, ...tests.classes].map((node) => ({ node, ...intervalOfNode(node) })));
+    const write = (holder: unknown, name: string): void => {
+      if (holder === undefined) return;
+      let names = properties.get(holder);
+      if (names === undefined) properties.set(holder, (names = new Set()));
+      names.add(name);
+      propertyNames.add(name);
+    };
+    // A property of an object or of a class, then one that an assignment writes.
+    for (const { name, value, at } of [...tests.gives.map((each) => ({ ...each, at: undefined })), ...tests.kept]) {
+      if (name === undefined || !holds(value)) continue;
+      if (at === undefined) {
+        const owner = around(intervalOfNode(value).start);
+        for (const holder of owner === undefined ? [] : (owners.get(owner.node) ?? [])) write(holder, name);
+      } else {
+        const object = ownerAt(at);
+        if (object !== undefined) write(holderAt(object), name);
+      }
+    }
+  }
 
   // A number that is not whole is no major, where the file reads none as a number with places.
   const literals = new Map(tests.literals);
