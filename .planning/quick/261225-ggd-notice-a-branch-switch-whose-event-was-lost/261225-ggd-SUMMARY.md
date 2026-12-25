@@ -17,25 +17,27 @@ itself had nothing to repair a lost event with.
 
 ## What changed
 
-- `src/indexer/parcel-source.ts`: every batch of the git directory's watch reads the HEAD files and the names of the
-  linked worktrees and reports what differs from the last look. The first look is taken before the watch starts, and
-  another follows each renewal of the `worktrees/` watch.
-  - A HEAD that is missing or empty keeps the text last read. Its own event, if one arrives at that moment, is
-    delivered as before.
+- `src/indexer/parcel-source.ts`: every batch of the git directory's watch reads the HEAD files and the linked
+  worktrees and adds what differs from the last look to what the events said. The first look is taken before the watch
+  starts, and another follows each renewal of the `worktrees/` watch.
+  - An event that arrives is always passed on, as before. Each change is delivered once per batch.
+  - A HEAD that is missing or empty keeps the text last read.
   - A HEAD seen for the first time is reported, so a new worktree's HEAD is not missed when it appears before the
     renewal ends.
-  - On a watcher error the look is taken too: the problem already covers the HEADs, and a worktree added unseen still
-    renews the `worktrees/` watch.
+  - A linked worktree's `gitdir` text is part of the look, so a move, or a removal and an add elsewhere under the same
+    name, gives a `worktrees` report.
+  - A HEAD that is a symlink (`core.preferSymlinkRefs`) is read as its target. No link is followed, only a regular file
+    is read, at most 4096 bytes of it, and a FIFO does not block.
+  - On a watcher error the look is taken before the problem is reported, and what it found is reported too.
+- `src/indexer/git-dir.ts`: the bounded read is now `readShortFile`, shared with the `.git` file's reader.
 - `src/indexer/indexer.ts`: `attach` of a worktree arms the same timer as `start`.
-- Tests: `src/indexer/parcel-source.test.ts` (scripted watcher) and `src/indexer/freshness.test.ts` (test clock). The
-  new ones failed on the old code, except the one that pins the unchanged delivery of an unreadable HEAD's own event.
-  The test that failed in CI is unchanged.
+- Tests: `src/indexer/parcel-source.test.ts` (scripted watcher, real git for the symlink HEAD) and
+  `src/indexer/freshness.test.ts` (test clock). The test that failed in CI is unchanged.
 
 ## Behaviour that differs
 
-- A HEAD event for a HEAD whose text did not change is no longer passed on.
-- A HEAD that is unreadable when its own event arrives can be reported a second time at a later look. The second
-  report only costs one more Reconcile.
+- A change found by a look can be reported again by its own event in a later batch. The second report costs one more
+  look by the Indexer.
 
 ## Limits
 
@@ -44,6 +46,8 @@ itself had nothing to repair a lost event with.
 - A lost change is noticed only when some other batch of the git directory's watch arrives. Without one, the regular
   check repairs the covered worktrees.
 - The regular check does not bring the list of worktrees up to date.
-- A HEAD switched away and back between two looks is not reported. So is a linked worktree removed and added again
-  under the same name with the same HEAD, when its events are lost.
+- When its events are lost, a HEAD switched away and back between two looks is not reported, and neither is a linked
+  worktree removed and added again at the same directory with the same HEAD.
+- Each batch reads two small files per linked worktree. With 300 linked worktrees a batch took about 9 ms on the
+  development machine.
 - The lost event was not reproduced on Linux, and nothing was run on Linux or Windows.
