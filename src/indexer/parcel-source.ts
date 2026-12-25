@@ -83,6 +83,41 @@ const isGitOrPackageDir = (segment: string): boolean => segment === '.git' || se
 /** The message of a watcher error that says events were lost, as opposed to a watcher that failed. */
 const OVERFLOW = /overflow|dropped|lost|buffer/i;
 
+/** The HEAD files of a repository and the names of its linked worktrees, as last seen. */
+interface GitLook {
+  /** By git directory name (`''`: the main worktree): the last text that could be read, while the name is listed. */
+  readonly heads: ReadonlyMap<string, string>;
+  /** The names whose HEAD could be read at this look. */
+  readonly read: ReadonlySet<string>;
+  /** The names under `worktrees/`, joined. */
+  readonly linked: string;
+}
+
+/** Look at the git directory. A HEAD that cannot be read now keeps the text `before` had for it. */
+function lookAtGit(commonDir: string, before?: GitLook): GitLook {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(path.join(commonDir, 'worktrees')).sort();
+  } catch {
+    // no linked worktree
+  }
+  const heads = new Map<string, string>();
+  const read = new Set<string>();
+  for (const name of ['', ...names]) {
+    let text = '';
+    try {
+      text = fs.readFileSync(path.join(commonDir, ...(name === '' ? [] : ['worktrees', name]), 'HEAD'), 'utf8');
+    } catch {
+      // missing, or being replaced
+    }
+    // An empty HEAD is one that is still being written.
+    if (text !== '') read.add(name);
+    const last = text !== '' ? text : before?.heads.get(name);
+    if (last !== undefined) heads.set(name, last);
+  }
+  return { heads, read, linked: names.join('/') };
+}
+
 export function createParcelEventSource(options: ParcelEventSourceOptions = {}): EventSource {
   let mode: WatchMode = 'native';
   let loaded: Promise<WatcherApi> | undefined;
@@ -198,9 +233,9 @@ export function createParcelEventSource(options: ParcelEventSourceOptions = {}):
        * A subscription on `worktrees/` itself starts from a recursive scan of what exists, so it covers the directory the
        * first subscription missed. It is replaced on every worktrees event. The old one is dropped BEFORE the new one is
        * opened because @parcel/watcher shares one watcher per directory and ignore list: subscribing again while the old
-       * subscription is alive would hand back the same watcher and its stale tree instead of scanning. The few milliseconds
-       * without it can only lose a linked worktree's HEAD event, and the worktrees event that started the renewal is what
-       * makes the Indexer Reconcile that worktree. A duplicate event is harmless, since every event only means "look again".
+       * subscription is alive would hand back the same watcher and its stale tree instead of scanning. What changes in the
+       * few milliseconds without it is found by another look once the new one is open. A duplicate event is harmless, since
+       * every event only means "look again".
        * Renewals do not queue up: events that arrive during one cost a single further renewal.
        */
       const worktreesDir = path.join(commonDir, 'worktrees');
@@ -227,6 +262,10 @@ export function createParcelEventSource(options: ParcelEventSourceOptions = {}):
             renewAgain = false;
             try {
               await renewNested();
+              if (!open) return;
+              const changes = changesSinceLastLook();
+              for (const change of changes) guarded(handler, change);
+              if (changes.some((change) => change.kind === 'worktrees')) renewAgain = true;
             } catch {
               // Say that the watch is in doubt so the Indexer reconciles.
               if (open) guarded(handler, { kind: 'problem', problem: 'error' });
@@ -237,21 +276,50 @@ export function createParcelEventSource(options: ParcelEventSourceOptions = {}):
         });
       };
 
+      /**
+       * @parcel/watcher can lose an event that arrives while it hands over an earlier batch (its issues 265 and 272). The
+       * lost change is on disk by the time that batch arrives, so every batch is also a reason to look. A HEAD is reported
+       * when its text differs from the last one read, a new one included. The first look is taken before the watch starts,
+       * so a change made while it starts differs from it too.
+       */
+      let known = lookAtGit(commonDir);
+      const changesSinceLastLook = (): GitSourceEvent[] => {
+        const now = lookAtGit(commonDir, known);
+        const changes: GitSourceEvent[] = [];
+        for (const [gitDirName, head] of now.heads) {
+          if (known.heads.get(gitDirName) !== head) changes.push({ kind: 'head', gitDirName });
+        }
+        if (now.linked !== known.linked) changes.push({ kind: 'worktrees' });
+        known = now;
+        return changes;
+      };
+
       const onEvents = (error: Error | null, events: readonly WatcherEvent[]): void => {
         if (!open) return;
         if (error !== null) {
           guarded(handler, { kind: 'problem', problem: problemOf(error) });
+          // The problem makes the Indexer Reconcile every covered HEAD; a new worktree still needs its watch.
+          if (changesSinceLastLook().some((change) => change.kind === 'worktrees')) {
+            guarded(handler, { kind: 'worktrees' });
+            renew();
+          }
           return;
         }
         const delivered = new Set<string>();
+        const deliver = (change: GitSourceEvent): void => {
+          const key = JSON.stringify(change);
+          if (delivered.has(key)) return;
+          delivered.add(key);
+          guarded(handler, change);
+        };
+        const changes = changesSinceLastLook();
         for (const event of events) {
           const mapped = gitEventOf(relative(event.path));
-          if (mapped === null) continue;
-          const key = JSON.stringify(mapped);
-          if (delivered.has(key)) continue;
-          delivered.add(key);
-          guarded(handler, mapped);
+          // The text decides for a HEAD that could be read; for one that could not, the event does.
+          if (mapped === null || (mapped.kind === 'head' && known.read.has(mapped.gitDirName))) continue;
+          deliver(mapped);
         }
+        for (const change of changes) deliver(change);
         if (delivered.has(JSON.stringify({ kind: 'worktrees' }))) renew();
       };
 
