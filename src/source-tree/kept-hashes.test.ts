@@ -9,6 +9,7 @@ import { createTempGitRepo } from '../test-kit/index.ts';
 import type { TempGitRepo, TempGitRepoOptions } from '../test-kit/index.ts';
 import { createKeptHashes, createSourceTree } from './index.ts';
 import type { KeptHashes, SnapshotResult, SourceTree } from './index.ts';
+import { stampOf } from './real.ts';
 
 const setupRunner = createRealRunner({ decide: allowAll });
 
@@ -109,6 +110,44 @@ describe('a hash kept from one look to the next (plan 05-69)', () => {
     assert.deepEqual(await agrees(made, kept), ['a.ts']);
     assert.deepEqual(await agrees(made, kept), ['a.ts']);
     assert.equal(kept.size, 0);
+  });
+
+  const STAMPS: ReadonlyArray<readonly [string, bigint, bigint, boolean]> = [
+    ['FAT counts in 2 s and copies the modification time', 1_700_000_002_000_000_000n, 1_700_000_002_000_000_000n, true],
+    ['exFAT counts in 10 ms and copies the modification time', 1_700_000_001_230_000_000n, 1_700_000_001_230_000_000n, true],
+    ['a new file on APFS or ext4 has equal times that are not whole', 1_700_000_001_233_999_967n, 1_700_000_001_233_999_967n, false],
+    ['a whole modification time was set on a file with a change time of its own', 1_700_000_000_000_000_000n, 1_700_000_001_233_999_967n, false],
+    ['two whole times differ', 1_700_000_000_000_000_000n, 1_700_000_002_000_000_000n, false],
+  ];
+
+  for (const [name, mtimeNs, ctimeNs, unsure] of STAMPS) {
+    it(`${unsure ? 'is not' : 'is'} kept when ${name}`, () => {
+      const stats = { size: 6n, mtimeNs, ctimeNs, ino: 7n, dev: 1n } as fs.BigIntStats;
+      assert.equal(stampOf(stats, 1_800_000_000_000).unsure, unsure);
+    });
+  }
+
+  it('stays when a branch or a remote is configured, as by a push -u or a checkout --track', async (t) => {
+    const made = await world(t, { files: { 'a.ts': 'a\n' } });
+    const kept = later();
+    await made.look(kept);
+    await made.repo.git(['config', 'remote.origin.url', 'https://example.invalid/r.git']);
+    await made.repo.git(['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
+    await made.repo.git(['config', 'branch.main.remote', 'origin']);
+    await made.repo.git(['config', 'branch.a=b.merge', 'refs/heads/a=b']);
+    assert.deepEqual(await agrees(made, kept), []);
+    await made.repo.git(['checkout', '-b', 'topic', '--track', 'main']);
+    assert.deepEqual(await agrees(made, kept), []);
+  });
+
+  it('is worked out again when a line of a value with line breaks, which looks like a branch setting, changes', async (t) => {
+    const made = await world(t, { files: { 'a.ts': 'a\n' } });
+    await made.repo.git(['config', 'filter.upper.clean', 'cat\nbranch.x.remote=one']);
+    const kept = later();
+    await made.look(kept);
+    assert.deepEqual(await agrees(made, kept), []);
+    await made.repo.git(['config', 'filter.upper.clean', 'cat\nbranch.x.remote=two']);
+    assert.deepEqual(await agrees(made, kept), ['a.ts']);
   });
 
   const CRLF = 'one\r\ntwo\r\n';

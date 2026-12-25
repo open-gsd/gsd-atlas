@@ -186,41 +186,52 @@ const NOBODY: Readonly<Record<string, string>> = {
 };
 const WHO_AND_WHEN = /^GIT_(?:AUTHOR|COMMITTER)_IDENT=/;
 const OUTSIDE_ATTRIBUTES = /^GIT_ATTR_(?:SYSTEM|GLOBAL)=(.+)$/;
+const BRANCH_OR_REMOTE = /^(?:branch|remote)\./;
 
-/** What the file system told of one file, and whether it changed too shortly before to be kept. */
+/** The step exFAT counts its times in; FAT's step of two seconds is a multiple of it. */
+const COPIED_TIME_STEP_NS = 10_000_000n;
+
+/** What the file system told of one file, and whether it cannot be relied on to show a later change. */
 interface Stamp {
   readonly text: string;
   readonly size: number;
-  readonly fresh: boolean;
+  readonly unsure: boolean;
 }
 
-/** Every change of a file's content moves its change time, which no program can set back; a new file has a new inode. */
-function stampOf(st: fs.BigIntStats, readAt: number): Stamp {
+/**
+ * Every change of a file's content moves its change time, which no program can set back; a new file has a new inode.
+ * Not so on FAT and exFAT, where the change time is a copy of the modification time, which a program can set back: a
+ * stamp with equal times that are whole steps of those clocks says nothing and is unsure, as is one of a file changed
+ * just now. Equal times that are not whole, as of a new file on APFS or ext4, are sure.
+ */
+export function stampOf(st: fs.BigIntStats, readAt: number): Stamp {
+  const changedNow = st.ctimeNs >= BigInt(Math.floor(readAt - RACY_MS)) * 1_000_000n;
+  const copied = st.ctimeNs === st.mtimeNs && st.ctimeNs % COPIED_TIME_STEP_NS === 0n;
   return {
     text: `${String(st.size)} ${String(st.mtimeNs)} ${String(st.ctimeNs)} ${String(st.ino)} ${String(st.dev)}`,
     size: Number(st.size),
-    fresh: st.ctimeNs >= BigInt(Math.floor(readAt - RACY_MS)) * 1_000_000n,
+    unsure: changedNow || copied,
   };
 }
 
 /** The stamp of the file at `target`, or the empty one when there is none. */
-function stampAt(target: string, readAt: number, stat: typeof fs.statSync | typeof fs.lstatSync): { readonly text: string; readonly fresh: boolean } {
+function stampAt(target: string, readAt: number, stat: typeof fs.statSync | typeof fs.lstatSync): { readonly text: string; readonly unsure: boolean } {
   try {
     return stampOf(stat(target, { bigint: true }) as fs.BigIntStats, readAt);
   } catch {
-    return { text: '', fresh: false };
+    return { text: '', unsure: false };
   }
 }
 
 /** The stamps of the `.gitattributes` of every directory above a path: what changes them voids only what is below. */
-function attributeStamps(worktree: string, readAt: number): (rel: string) => { readonly text: string; readonly fresh: boolean } {
-  const known = new Map<string, { readonly text: string; readonly fresh: boolean }>();
-  const of = (dir: string): { readonly text: string; readonly fresh: boolean } => {
+function attributeStamps(worktree: string, readAt: number): (rel: string) => { readonly text: string; readonly unsure: boolean } {
+  const known = new Map<string, { readonly text: string; readonly unsure: boolean }>();
+  const of = (dir: string): { readonly text: string; readonly unsure: boolean } => {
     let found = known.get(dir);
     if (found === undefined) {
-      const above = dir === '' ? { text: '', fresh: false } : of(dir.slice(0, Math.max(dir.lastIndexOf('/'), 0)));
+      const above = dir === '' ? { text: '', unsure: false } : of(dir.slice(0, Math.max(dir.lastIndexOf('/'), 0)));
       const own = stampAt(path.join(worktree, dir, '.gitattributes'), readAt, fs.lstatSync);
-      found = own.text === '' ? above : { text: `${above.text}${dir}:${own.text};`, fresh: above.fresh || own.fresh };
+      found = own.text === '' ? above : { text: `${above.text}${dir}:${own.text};`, unsure: above.unsure || own.unsure };
       known.set(dir, found);
     }
     return found;
@@ -294,31 +305,48 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
   const bases = new Map<string, Promise<string | null>>();
 
   /**
-   * What the hash of a file depends on besides the file and the `.gitattributes` above it: git's whole configuration,
+   * The lines of `git var -l` without the `branch.*` and `remote.*` settings, which cannot change a hash and which a
+   * `push -u` or `checkout --track` writes. That listing gives a value with a line break as several lines, any of which
+   * can look like a setting, so lines are only left out when there are as many setting lines as there are setting names,
+   * that is, when no value has a line break. Otherwise every line stays.
+   */
+  function hashSettings(lines: readonly string[], names: string): readonly string[] {
+    const settings = lines.filter((line) => !line.startsWith('GIT_'));
+    if (settings.length !== names.split('\n').length - 1) return lines;
+    return lines.filter((line) => !BRANCH_OR_REMOTE.test(line));
+  }
+
+  /**
+   * What the hash of a file depends on besides the file and the `.gitattributes` above it: git's configuration,
    * included files and all, and the attribute files outside the worktree. Null when that cannot be told, and then
    * nothing is kept: a git older than 2.42 does not say where those files are, attributes read from a tree are not in
-   * any file, and a file among them that changed just now could change again unseen.
+   * any file, and a file among them whose stamp is unsure could change again unseen.
    */
   async function basisOf(worktree: string, readAt: number): Promise<string | null> {
     const gitDir = ownGitDir(worktree);
     if (gitDir === null || (env?.['GIT_ATTR_SOURCE'] ?? process.env['GIT_ATTR_SOURCE']) !== undefined) return null;
     let listed: string;
+    let names: string;
     try {
-      listed = await gitText(spec(['var', '-l'], worktree, { env: { ...env, ...NOBODY }, timeoutMs: GIT_TIMEOUT_MS }), 'var -l');
+      [listed, names] = await Promise.all([
+        gitText(spec(['var', '-l'], worktree, { env: { ...env, ...NOBODY }, timeoutMs: GIT_TIMEOUT_MS }), 'var -l'),
+        gitText(spec(['config', '--name-only', '--get-regexp', '.'], worktree, { timeoutMs: GIT_TIMEOUT_MS }), 'config --name-only'),
+      ]);
     } catch (error) {
       inTime();
       if (error instanceof SourceTreeError) return null;
       throw error;
     }
-    const lines = listed.split('\n').filter((line) => !WHO_AND_WHEN.test(line));
+    // The last line break ends the listing; it is not a line of its own.
+    const lines = listed.replace(/\n$/, '').split('\n').filter((line) => !WHO_AND_WHEN.test(line));
     const outside = lines.flatMap((line) => OUTSIDE_ATTRIBUTES.exec(line)?.[1] ?? []);
     if (outside.length === 0 || lines.some((line) => line.startsWith('attr.tree='))) return null;
     const files = [...outside, path.join(gitDir, 'info', 'attributes'), path.join(commonGitDir(gitDir), 'info', 'attributes')];
     const stamps = files.map((file) => stampAt(path.resolve(worktree, file), readAt, fs.statSync));
-    if (stamps.some((stamp) => stamp.fresh)) return null;
+    if (stamps.some((stamp) => stamp.unsure)) return null;
     // A digest: the configuration can hold credentials, and nothing here needs to read it again.
     return createHash('sha256')
-      .update(JSON.stringify([gitDir, lines, stamps.map((stamp) => stamp.text)]))
+      .update(JSON.stringify([gitDir, hashSettings(lines, names), stamps.map((stamp) => stamp.text)]))
       .digest('hex');
   }
 
@@ -589,7 +617,7 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
       for (const [rel, hash] of await hashBatch(worktree, batch.filter(missing), filterNames)) {
         found.set(rel, hash);
         const above = attributes(rel);
-        if (!stamped(rel).fresh && !above.fresh) hashes.set(rel, stamped(rel).text, above.text, hash);
+        if (!stamped(rel).unsure && !above.unsure) hashes.set(rel, stamped(rel).text, above.text, hash);
       }
     }
     return new Map(hashable.map((rel) => [rel, found.get(rel) as string]));

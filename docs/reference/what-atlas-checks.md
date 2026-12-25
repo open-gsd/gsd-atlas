@@ -276,11 +276,13 @@ The column "Linter rules" is about `required_lint_rule`. The other rules are jud
 The check after a shell command compares the files before it with the files after it, and each of these looks has 1.5 seconds. A look lists the files git knows, reads from the file system when each last changed, and has git hash those whose hash it does not have. The running host keeps the hashes in memory, so a file that has not changed is not read again. No git process of a look runs on after the look has ended or its time is over.
 
 - The first looks after the host starts have every file to hash. A look that runs out of time reports `look_unfinished`, keeps what it has hashed, and the next one goes on from there. After a few commands the looks are complete. What a command changed before then is left to commit and CI.
-- The same happens after a change to git's configuration or to an attribute file outside the worktree, since either can change every hash. A change to a `.gitattributes` voids the hashes below its folder, and a command that rewrites many files, such as a branch switch, voids theirs.
+- The same happens after a change to git's configuration or to an attribute file outside the worktree, since either can change every hash. A change to a `branch.*` or `remote.*` setting, as by `git push -u`, keeps them, unless some value in the configuration has a line break. A change to a `.gitattributes` voids the hashes below its folder, and a command that rewrites many files, such as a branch switch, voids theirs.
 - A file that changed in the last few seconds before it was read is read again by the next look.
 - Listing the files and reading when they changed takes longer the more files there are. Where that alone takes more than the time limit, no look is complete, and what a command writes is checked at commit and in CI only.
-- One file that takes longer to hash than the time limit keeps every look unfinished.
-- Nothing is kept with git older than 2.42, or where git reads attributes from a commit (`attr.tree` or `GIT_ATTR_SOURCE`). Every look then hashes every file.
+- One file that takes longer to read and hash than the time a look has keeps every look unfinished.
+- Nothing is kept with git older than 2.42, or where git reads attributes from a commit (`attr.tree` or `GIT_ATTR_SOURCE`). Every look then hashes every file, so in a large repository the check after a shell command does not finish there.
+- No hash is kept of a file whose change time is the same as its modification time and a whole multiple of 10 ms. That is every file on FAT32 and exFAT, where the change time is only a copy that `touch -r` or `cp -p` can set back, and also newly written files where the file system counts in coarser steps, as HFS+ does in whole seconds. A large repository there has the same limit.
+- A file that a running program writes through a memory map can look unchanged until that program closes it.
 - The host keeps the hashes of 250,000 files at most. A worktree that no command has run in for an hour is forgotten, and so is everything when the host stops.
 
 ## Unchecked rules
