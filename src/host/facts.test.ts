@@ -16,7 +16,7 @@ import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
-import type { Verdict } from '../guide/index.ts';
+import type { Verdict, VerdictBreak } from '../guide/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import type { CheckResult } from './check.ts';
@@ -637,7 +637,10 @@ test('a host that does not stay sets no recheck', async (t) => {
   assert.deepEqual(site.urls, []);
 });
 
-/** The invented module as each line's document has it: line 24 marks one function, and line 25 has one more. */
+/**
+ * The invented module as each line's document has it. `frobnicate` is experimental from line 24 on and `settle` up to
+ * it, so line 25 calls only `settle` stable, and line 25 has one function more.
+ */
 function widgetsOf(release: string): string {
   const line = release.split('.', 1)[0];
   const method = (name: string, stability: number, added: string): object => ({
@@ -647,7 +650,11 @@ function widgetsOf(release: string): string {
     stability,
     meta: { added: [added] },
   });
-  const methods = [method('frobnicate', line === '24' ? 1 : 2, 'v20.3.0'), ...(line === '25' ? [method('lately', 2, 'v25.1.0')] : [])];
+  const methods = [
+    method('frobnicate', line === '22' ? 2 : 1, 'v20.3.0'),
+    method('settle', line === '25' ? 2 : 1, 'v20.3.0'),
+    ...(line === '25' ? [method('lately', 2, 'v25.1.0')] : []),
+  ];
   return JSON.stringify({ ...DOCUMENT, modules: [{ type: 'module', name: 'widgets', textRaw: 'Widgets', methods }] });
 }
 
@@ -658,15 +665,18 @@ async function promises(world: World, range: string): Promise<void> {
   await world.repo.commitAll(`promise ${range}`);
 }
 
-const NEW_USES = "import { frobnicate, lately } from 'node:widgets';\nexport const greeting = frobnicate() + lately();\n";
+const NEW_USES = "import { frobnicate, lately, settle } from 'node:widgets';\nexport const greeting = frobnicate() + lately() + settle();\n";
 
-/** What a verdict says: each break with its statements and their sources, and the rules that lack facts. */
+/** What a verdict says: each break and each advice with its statements and their sources, and the rules that lack facts. */
 function saidBy(verdict: Verdict, unchecked: readonly { readonly rule_id: string; readonly reason: string }[]) {
   const breaks = verdict.kind === 'proceed' ? [] : [verdict, ...(verdict.more_breaks ?? [])];
-  return {
-    breaks: breaks
+  const said = (found: readonly VerdictBreak[]) =>
+    found
       .map(({ rule, facts }) => ({ rule: rule.id, facts: facts.map(({ statement, citation }) => [statement, citation.url]) }))
-      .sort((a, b) => a.rule.localeCompare(b.rule)),
+      .sort((a, b) => a.rule.localeCompare(b.rule));
+  return {
+    breaks: said(breaks),
+    advice: said(verdict.advice ?? []),
     missing: unchecked.filter(({ reason }) => reason === 'sdk_facts_missing'),
   };
 }
@@ -704,6 +714,13 @@ test('machines with other Node lines say the same of a closed range, in an edit 
   assert.match(String(first?.breaks[0]?.facts[0]?.[0]), /widgets#lately.*missing in 24\.x/);
   assert.match(String(first?.breaks[1]?.facts[0]?.[0]), /widgets#frobnicate/);
   assert.equal(first?.breaks[1]?.facts[0]?.[1], urlOf('24.1.0'));
+  // What a newer line calls stable is advice that says since which line (D-62).
+  assert.deepEqual(first?.advice.map(({ rule }) => rule), ['atlas/experimental-api']);
+  const [level, stable] = first?.advice[0]?.facts ?? [];
+  assert.match(String(level?.[0]), /widgets#settle/);
+  assert.equal(level?.[1], urlOf('24.1.0'));
+  assert.match(String(stable?.[0]), /25 on, .*widgets#settle is stable/);
+  assert.equal(stable?.[1], urlOf('25.2.0'));
   for (const other of others) assert.deepEqual(other, first);
 });
 
