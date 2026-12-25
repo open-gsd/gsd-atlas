@@ -2240,6 +2240,46 @@ test('a number that cannot be read covers every API only beside the running vers
   ], TURN);
 });
 
+test('a range with a lower end, and a version in a property, make advice of what they cover and of nothing else (D-61)', async () => {
+  const lines = [20, 21, 22, 23, 24, 25, 26];
+  const apis = { [SPIN]: api({ added: ['22.0.0'] }), 'node:widgets#turn': api({ added: ['24.0.0'] }) };
+  const asked: Asked = { engines: '>=20', facts: factsOf(apis, { ready: lines, needed: lines }) };
+  const said = async (code: string) => {
+    const { breaks, advice } = await judged(apis, [added(`${code}\nwidgets.spin();\nwidgets.turn();\n`)], asked);
+    const names = (findings: readonly Finding[]) => findings.map(({ key }) => key.split('#')[1]).join(' ');
+    return `break ${names(breaks)}; advice ${names(advice)}`;
+  };
+  const SEMVER = `${NS}import semver from 'semver';\n`;
+  const range = (text: string) => `${SEMVER}if (!semver.satisfies(process.version, '${text}')) process.exit(1);`;
+  const MAJOR = "const major = Number(process.versions.node.split('.')[0]);\n";
+  const UNREAD = "import { MIN } from './env.ts';\n";
+  const table: readonly (readonly [string, readonly string[]])[] = [
+    ['break turn; advice spin', [range('>=22 <27'), range('>=22 <=26'), range('>=22.0.0 <30')]],
+    ['break spin turn; advice ', [range('>=20 <27'), range('<27')]],
+    [
+      'break ; advice spin turn',
+      [
+        `${NS}${UNREAD}const info = { major: Number(process.versions.node.split('.')[0]) };\nif (info.major < MIN) process.exit(1);`,
+        `${NS}${UNREAD}class Env { version = process.version; check() { if (this.version < MIN) process.exit(1); } }`,
+        `${SEMVER}import pkg from './package.json';\nconst info = { node: process.versions.node };\nif (!semver.satisfies(info.node, pkg.engines.node)) process.exit(1);`,
+        `${NS}${UNREAD}${MAJOR}function check(env) { if (env.major < MIN) process.exit(1); }\ncheck({ major });`,
+      ],
+    ],
+    [
+      'break spin turn; advice ',
+      [
+        `${NS}console.log(process.version);\nif (manifest.version !== cache.version) rebuild();`,
+        `${NS}console.log(process.version);\nif (res.status !== expected) rebuild();`,
+        `${NS}console.log(process.version);\nif (row.major < limit) rebuild();`,
+        `${NS}import manifest from './package.json';\nlog({ version: process.version });\nif (manifest.version !== cached) rebuild();`,
+      ],
+    ],
+  ];
+  for (const [expected, codes] of table) {
+    for (const code of codes) assert.equal(await said(code), expected, code);
+  }
+});
+
 /** The ways to load a module that D-63 reads, each using `widgets.spin` so that only the way differs. */
 const CREATED = "import { createRequire } from 'node:module';\n";
 const SPINS: readonly string[] = [
