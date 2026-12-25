@@ -544,6 +544,33 @@ Raised by the project owner during the work, not as a question with options: the
 
 **Decision:** One comparison with a high enough number is enough for advice
 
+### An API that is experimental on an older line and stable on a newer one
+
+| Option | Selected |
+|--------|----------|
+| Advice when the newest line calls it stable | ✓ |
+| Follow the pages of the project's own lines strictly |  |
+
+**Decision:** Advice, as a general rule for every SDK
+
+### Loads that Atlas does not see
+
+| Option | Selected |
+|--------|----------|
+| Judge `createRequire`, un-awaited `import()` and `import().then()` now | ✓ |
+| Name the limit on the page and do it later |  |
+
+**Decision:** They are judged in this phase
+
+### Two checks of the version that block since plan 05-66
+
+| Option | Selected |
+|--------|----------|
+| Fix both before the phase ends | ✓ |
+| Leave them as limits |  |
+
+**Decision:** Both are fixed, followed by the full suite and a new verification
+
 ---
 
 ## To-dos reviewed
