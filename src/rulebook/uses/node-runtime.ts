@@ -101,6 +101,8 @@ export const NODE_RUNTIME: Runtime = {
   versionsOf,
   bothRanges: guardedRange,
   versionWord: /^versions?$/,
+  // `nodeMajor`, `NODE_VERSION`, `minNodeVersion`: the value often comes from another file.
+  versionName: /node_?(js_?)?(major|version)/i,
   readsVersion({ text, span, name }, member, below, expressions) {
     // Of `versions`, only `node` is the running version; the whole of it holds that one.
     const holdsNode = (entry: string | undefined): boolean => entry === undefined || entry === 'node';

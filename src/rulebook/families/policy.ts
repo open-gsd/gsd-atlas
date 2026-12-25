@@ -131,17 +131,20 @@ function wayElsewhere(sdk: Sdk, api: ApiFacts, facts: FactsPort, context: Contex
 /**
  * Whether what the file compares with is high enough for `api` (D-61): the versions that one comparison lets through have
  * the API. For an API that was removed, where the target still has versions with it, the number may instead be above the
- * lowest version of the target and not above the removal. A number that cannot be read covers every API.
+ * lowest version of the target and not above the removal. A number that cannot be read covers every API, and one above
+ * the newest line that the facts need, which is the newest that was released, covers none.
  */
-function comparedEnough(sdk: Sdk, api: ApiFacts, versions: NonNullable<ApiUse['versions']>, target: string): boolean {
+function comparedEnough(sdk: Sdk, api: ApiFacts, versions: NonNullable<ApiUse['versions']>, target: string, { needed }: FactsPort): boolean {
+  const newest = needed.at(-1) ?? Infinity;
   const removal = [...api.removed].sort(sdk.compare).at(-1);
   const keptBack = removal !== undefined && sdk.over({ added: api.removed, removed: [] }, target).state === 'absent';
   return versions.some((range) => {
     if (range === null) return true;
+    const number = sdk.startOf(range);
+    if (sdk.lineOf(number) > newest) return false;
     // A version above all that the target allows is judged by itself.
     if (sdk.over(api, sdk.narrowed(target, range) ?? range).state !== 'absent') return true;
     if (!keptBack) return false;
-    const number = sdk.startOf(range);
     return sdk.compare(number, sdk.startOf(target)) > 0 && sdk.compare(number, removal) <= 0;
   });
 }
@@ -158,7 +161,7 @@ function compared(sdk: Sdk, use: ApiUse, api: ApiFacts, facts: FactsPort, target
   if (answers === undefined) byFacts.set(facts, (answers = new Map()));
   const asked = `${sdk.platform}\n${target}\n${key}`;
   let answer = answers.get(asked);
-  if (answer === undefined) answers.set(asked, (answer = comparedEnough(sdk, api, versions, target)));
+  if (answer === undefined) answers.set(asked, (answer = comparedEnough(sdk, api, versions, target, facts)));
   return answer;
 }
 
