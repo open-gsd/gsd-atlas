@@ -90,14 +90,21 @@ const REFS = `
 
 (assignment_expression left: (object_pattern) @declarator.name right: (_) @declarator.value)
 
-(object_pattern (shorthand_property_identifier_pattern) @entry.name) @entry.pattern
+; An object pattern and what it holds are matched apart, and joined by where they stand: a pattern that looked for them
+; among its children would stay open all the way down a deep one.
+(object_pattern) @destructured.node
 
-(object_pattern (object_assignment_pattern left: (shorthand_property_identifier_pattern) @entry.name) @entry.defaulted) @entry.pattern
+; One with a default is matched by this pattern and by the next.
+(shorthand_property_identifier_pattern) @entry.name
 
-(object_pattern (pair_pattern key: (_) @entry.key value: (_) @entry.value)) @entry.pattern
+(object_assignment_pattern left: (shorthand_property_identifier_pattern) @entry.name) @entry.defaulted
 
-; A pattern with a rest takes more than the names it shows.
-(object_pattern (rest_pattern)) @open.pattern
+(pair_pattern key: (_) @entry.key value: (_) @entry.value)
+
+; A pattern with a rest takes more than the names it shows. Only the rest of an object pattern stands before a brace.
+((rest_pattern) @open.rest . "}")
+
+((rest_pattern) @open.rest . (comment)+ . "}")
 
 (assignment_pattern left: (_) @default.left) @default.node
 
