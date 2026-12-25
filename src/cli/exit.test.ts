@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_OK, EXIT_USAGE, exitCodeFor } from './exit.ts';
+import {
+  EXIT_FAILURE,
+  EXIT_LEASE_HELD,
+  EXIT_NOTHING_CHECKED,
+  EXIT_OK,
+  EXIT_RULE_BREAK,
+  EXIT_USAGE,
+  brokenOffExit,
+  checkExitCode,
+  exitCodeFor,
+  isCommitHookCheck,
+} from './exit.ts';
 import type { ExitInput } from './exit.ts';
 
 const failed = (...codes: string[]): ExitInput => ({ ok: false, diagnostics: codes.map((code) => ({ code })) });
@@ -81,5 +92,61 @@ describe('exitCodeFor: one assertion per diagnostic code the Host and Query emit
     assert.equal(exitCodeFor({ ok: false }), EXIT_FAILURE);
     assert.equal(exitCodeFor({ ok: false, diagnostics: [] }), EXIT_FAILURE);
     assert.equal(exitCodeFor({ ok: true }), EXIT_OK);
+  });
+});
+
+describe('the exit codes of check', () => {
+  const found = (outcome: string, kind: string, enforcing = true) => ({ outcome, enforcing, verdict: { kind } });
+  const ci = { commitHook: false };
+  const hook = { commitHook: true };
+
+  it('are 4 for a rule break and 5 when no rule that applies could be checked', () => {
+    assert.equal(EXIT_RULE_BREAK, 4);
+    assert.equal(EXIT_NOTHING_CHECKED, 5);
+  });
+
+  it('give 4 for a redirect and an escalation, in the commit hook too', () => {
+    for (const kind of ['redirect', 'escalate']) {
+      assert.equal(checkExitCode(found('checked', kind), ci), EXIT_RULE_BREAK);
+      assert.equal(checkExitCode(found('checked', kind), hook), EXIT_RULE_BREAK);
+    }
+  });
+
+  it('give 5 for nothing checked where rules are enforced, and 0 in the commit hook', () => {
+    assert.equal(checkExitCode(found('nothing_checked', 'proceed'), ci), EXIT_NOTHING_CHECKED);
+    assert.equal(checkExitCode(found('nothing_checked', 'proceed'), hook), EXIT_OK);
+  });
+
+  it('give 0 for a clean check, for no rule that applies and where nothing is enforced', () => {
+    assert.equal(checkExitCode(found('checked', 'proceed'), ci), EXIT_OK);
+    assert.equal(checkExitCode(found('no_rule_applies', 'proceed'), ci), EXIT_OK);
+    assert.equal(checkExitCode(found('nothing_checked', 'proceed', false), ci), EXIT_OK);
+  });
+});
+
+describe('a check that ended without its own exit code', () => {
+  it('is known as a commit hook check however its words are ordered', () => {
+    for (const argv of [
+      ['check', '--staged', '--commit-hook'],
+      ['--cwd', 'check-me', 'check', '--commit-hook', '--staged'],
+      ['check', '--commit-hook', '--no-such-flag'],
+    ]) {
+      assert.equal(isCommitHookCheck(argv), true, argv.join(' '));
+    }
+    for (const argv of [['check', '--staged'], ['find', 'check', '--commit-hook'], ['rules', '--commit-hook'], ['hook', 'stop'], []]) {
+      assert.equal(isCommitHookCheck(argv), false, argv.join(' '));
+    }
+  });
+
+  it('lets a commit go ahead with a warning, unless a code was decided', () => {
+    const argv = ['check', '--staged', '--commit-hook'];
+    assert.equal(brokenOffExit(argv).code, EXIT_OK);
+    assert.match(brokenOffExit(argv).warning ?? '', /was not checked/);
+    assert.deepEqual(brokenOffExit(argv, EXIT_RULE_BREAK), { code: EXIT_RULE_BREAK, warning: null });
+    assert.deepEqual(brokenOffExit(argv, EXIT_USAGE), { code: EXIT_USAGE, warning: null });
+  });
+
+  it('is a failure for every other command line', () => {
+    assert.deepEqual(brokenOffExit(['check', '--staged']), { code: EXIT_FAILURE, warning: null });
   });
 });

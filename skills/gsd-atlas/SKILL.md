@@ -53,12 +53,14 @@ If the answer is marked `not_built`, nothing was added to memory, so also write 
 - `atlas_how`: how is this to be done here?
 - `atlas_impact`: what does a change to these files or symbols affect?
 - `atlas_history`: what happened to this, and why?
-- `atlas_check`: does this proposed work hold up?
+- `atlas_check`: does what was changed follow the rules?
 - `atlas_plan`: what must a plan for this request cover?
 - `atlas_review`: what needs attention in this change?
 - `atlas_tell`: tell Atlas what happened or what was decided. The six questions above record nothing durable.
 
-`atlas_history`, `atlas_check`, `atlas_plan` and `atlas_review` are not built yet and answer `not_built`. That is no answer, so read the code or ask the person.
+Before a commit, ask `atlas_check`: it judges what changed, as the commit hook and CI do. A `redirect` from it is as binding as one from a hook, and asking is not counted.
+
+`atlas_history`, `atlas_plan` and `atlas_review` are not built yet and answer `not_built`. That is no answer, so read the code or ask the person.
 
 The `code_find`, `code_refs`, `code_context`, `code_impact` and `code_explain` lookups still work, as do `atlas_status` and `lang_list`. Give `kind: adr` to `code_find` or `code_refs` to find an ADR or the comments that cite it. `code_explain` says where a fact came from. `not_indexed` means these lookups have no index: report it and read the files.
 

@@ -9,6 +9,8 @@
  * So every spec built here switches all of that off, command-line and environment config taking precedence
  * over every config file:
  *   - `-c core.fsmonitor=false`, `-c core.hooksPath=<null device>`, `-c core.quotepath=off` (paths come back verbatim);
+ *     the one exception is `rev-parse --git-path hooks` ({@link gitHooksPathSpec}), which asks where the hooks are and
+ *     so cannot override the answer; `rev-parse` runs no hook;
  *   - for every configured filter driver whose name the environment channel can carry byte for byte,
  *     `clean`, `smudge` and `process` emptied and `required=false`, carried on the `GIT_CONFIG_COUNT` /
  *     `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` environment channel. A driver whose name the channel cannot
@@ -145,17 +147,32 @@ function callerEnv(env: Readonly<Record<string, string>> | undefined): Record<st
   return out;
 }
 
+/** The one read that goes without the hooks-path override: with it, git would answer with the null device. */
+const HOOKS_PATH_READ: readonly string[] = ['rev-parse', '--git-path', 'hooks'];
+
+const isHooksPathRead = (sub: readonly string[]): boolean => sub.length === HOOKS_PATH_READ.length && sub.every((token, i) => token === HOOKS_PATH_READ[i]);
+
 /**
  * Builds a git CommandSpec. The caller chose `sub`; whether it may run is `decide`'s call, not this function's.
+ * Exactly `rev-parse --git-path hooks` is built by {@link gitHooksPathSpec}, without the hooks-path override.
  * Every filter driver in `filterNames` is neutralised through the environment config channel (git 2.31 and
  * newer), because a `-c filter.<name>.clean=` pair cannot carry an `=` in the name. `git status` stays denied
  * by `decide`: it runs clean filters to compare working files with the index.
  */
 export function gitSpec(sub: readonly string[], opts: GitSpecOptions): CommandSpec {
+  return isHooksPathRead(sub) ? gitHooksPathSpec(opts) : buildSpec(sub, opts, override(`core.hooksPath=${NULL_DEVICE}`));
+}
+
+/** `git rev-parse --git-path hooks`: the one spec without the `core.hooksPath` override, so git says where the hooks are. */
+export function gitHooksPathSpec(opts: GitSpecOptions): CommandSpec {
+  return buildSpec(HOOKS_PATH_READ, opts, []);
+}
+
+function buildSpec(sub: readonly string[], opts: GitSpecOptions, hooksOverride: readonly string[]): CommandSpec {
   const args = [
     '-C', opts.worktree,
     ...override('core.fsmonitor=false'),
-    ...override(`core.hooksPath=${NULL_DEVICE}`),
+    ...hooksOverride,
     ...override('core.quotepath=off'),
     ...sub,
   ];

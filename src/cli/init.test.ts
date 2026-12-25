@@ -1809,6 +1809,32 @@ describe('gsd-atlas init and the skills of Codex', () => {
     assert.ok(!fs.existsSync(path.join(rig.home, '.agents')));
   });
 
+  it('codex gets its hooks before its skills, and no other host gets a hooks.json', { skip: process.platform === 'win32' }, async () => {
+    const rig = makeRig();
+    seed(rig, '.codex/config.toml', 'model = "o3"\n');
+    fs.mkdirSync(path.join(rig.home, '.cursor'));
+    const hooks = path.join(rig.home, '.codex', 'hooks.json');
+    const claude = claudeInstall(rig);
+
+    const cursor = await rig.run(['init', '--agent', 'cursor'], { claude });
+    assert.equal(cursor.code, 0);
+    assert.ok(!fs.existsSync(hooks));
+
+    const done = await rig.run(['init'], { claude });
+
+    assert.equal(done.code, 0);
+    assert.deepEqual(
+      done.envelope().data.files.filter((each) => each.agent === 'codex').map((each) => [each.file, each.action]),
+      [hooks, ...SKILL_NAMES.map((name) => path.join(skillsOf(rig), name, 'SKILL.md'))].map((file) => [file, 'created']),
+    );
+    const written = JSON.parse(fs.readFileSync(hooks, 'utf8')) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
+    assert.equal(written.hooks['Stop']?.[0]?.hooks[0]?.command, `'${NODE}' '${claude.cliEntry}' hook codex stop`);
+
+    const removed = await rig.run(['init', '--remove'], { claude });
+    assert.equal(removed.code, 0);
+    assert.ok(!fs.existsSync(hooks));
+  });
+
   it('codex not detected or refused: no skills are written', async () => {
     const absent = makeRig();
     const none = await absent.run(['init', '--agent', 'codex']);

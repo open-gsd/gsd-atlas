@@ -30,6 +30,8 @@ const STORE_DIR_ENV = 'GSD_ATLAS_STORE_DIR';
 export interface LoadedUserConfig {
   readonly config: UserConfig;
   readonly diagnostics: readonly Diagnostic[];
+  /** The file was there and was ignored whole, so what it names, the shared rules folder for one, is not known. */
+  readonly ignored?: true;
 }
 
 const absolutePath = z
@@ -73,6 +75,8 @@ export const USER_CONFIG_SCHEMA = z.strictObject({
   providers: z.strictObject({ disabled: z.array(z.string()).optional() }).optional(),
   // The port the resident host serves agent hooks on. Below 1024 a port needs privileges the host does not have.
   host: z.strictObject({ hookPort: z.int().min(1024).max(65535).optional() }).optional(),
+  // D-24: the folder of the rules a person shares over their repositories. Only this file names it, never a repository.
+  rules: z.strictObject({ sharedDir: absolutePath.optional() }).optional(),
 });
 
 /** The one place a hook port is chosen: the resident host listens on it and `init` writes it into the agent's settings. */
@@ -102,7 +106,11 @@ export function readBounded(file: string): BoundedRead {
 }
 
 const ignored = (why: string): Diagnostic =>
-  diagnostic('user_config_ignored', 'warning', `The user configuration file was ignored: ${why}. Defaults are in effect.`);
+  diagnostic(
+    'user_config_ignored',
+    'warning',
+    `The user configuration file was ignored: ${why}. Defaults are in effect, but the project's ESLint run and the download of Node's data are off until the file is repaired.`,
+  );
 
 /** The first problem of a refused file, in one sentence that quotes no file content. */
 function problemOf(error: z.ZodError): string {
@@ -159,13 +167,15 @@ export function loadUserConfig(userDir: string, env: Readonly<Record<string, str
       else diagnostics.push(ignored(problemOf(parsed.error)));
     }
   }
+  // Every diagnostic so far is about the file as a whole.
+  const refused = diagnostics.length > 0;
 
   const fromEnv = env[STORE_DIR_ENV];
   if (fromEnv !== undefined && fromEnv !== '') {
     if (path.isAbsolute(fromEnv)) config = { ...config, store: { ...config.store, dir: fromEnv } };
     else diagnostics.push(diagnostic('user_config_ignored', 'warning', `${STORE_DIR_ENV} must be an absolute path and was ignored.`));
   }
-  return { config, diagnostics };
+  return { config, diagnostics, ...(refused ? { ignored: true as const } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------

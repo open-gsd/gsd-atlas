@@ -9,11 +9,11 @@ The package has two bins, declared in `package.json`. In a built clone they are:
 | `gsd-atlas` | `dist/bin/gsd-atlas.js` | The command line described on this page. |
 | `gsd-atlas-mcp` | `dist/bin/gsd-atlas-mcp.js` | The stdio MCP server, described in the MCP reference (`docs/reference/mcp.md`). |
 
-A command is answered by the resident host: one background process for each user, which also serves the Atlas MCP servers and Claude Code's hooks. A command starts it when none runs, and it goes on running after the command has ended; see [how long a host runs](#gsd-atlas-status). It is no system service, and nothing starts it at login. The exceptions are `init`, `allow`, `lang list` and `lang test`, which do their work in the command's own process and start no host. So does `health` when no host can be reached; its answer then carries the `host_unreachable` warning.
+A command is answered by the resident host: one background process for each user, which also serves the Atlas MCP servers and the hooks of Claude Code and Codex. A command starts it when none runs, and it goes on running after the command has ended; see [how long a host runs](#gsd-atlas-status). It is no system service, and nothing starts it at login. The exceptions are `init`, `allow`, `lang list` and `lang test`, which do their work in the command's own process and start no host. So does `health` when no host can be reached; its answer then carries the `host_unreachable` warning.
 
 ## Output contract
 
-- stdout carries exactly one JSON envelope, printed as the Host returned it, followed by a newline. `--version` and `--help` print text instead. `allow`, `bug`, `diagnostics` and `profile confirm` print nothing on stdout when they stop before they ask the Host, or when the person declines a question. `profile` prints a report instead of an envelope unless `--json` is given; with `--json` it prints two envelopes, one per line (see [gsd-atlas profile](#gsd-atlas-profile)).
+- stdout carries exactly one JSON envelope with the values the Host returned, followed by a newline. Control and hidden characters inside it are written as JSON escapes, so the value that a JSON reader gets is unchanged. `--version` and `--help` print text instead, and `git-hook install` prints text, with an envelope only when the request failed. `allow`, `bug`, `diagnostics`, `profile confirm`, `rules allow`, `rules lower`, `rules approve` and `rules refresh` print nothing on stdout when they stop before they ask the Host, or when the person declines a question. `profile` prints a report instead of an envelope unless `--json` is given; with `--json` it prints two envelopes, one per line (see [gsd-atlas profile](#gsd-atlas-profile)). `rules`, `rules refresh` and `check` also print a report unless `--json` is given; with `--json` each prints one envelope. `check --commit-hook` prints no envelope for a run it could not judge, only its warning on stderr (see [gsd-atlas check](#gsd-atlas-check)).
 - stderr carries one line per diagnostic whose severity is `error` or `warning`, in the form `gsd-atlas: <severity> <code>: <message>`. A `busy` answer appends ` (retry after <n> ms)`. Each entry of the envelope's `hints` is written as `gsd-atlas: hint: <sentence>`. An `info` diagnostic gets no stderr line, except the `diagnostics_*` notes of `diagnostics`.
 - A usage error prints `gsd-atlas: <reason>` and the usage text to stderr and nothing to stdout.
 - `init` prints its own envelope, with schema `gsd-atlas.init/1`. Its `data` is always present, even when a host is refused.
@@ -25,10 +25,12 @@ A command is answered by the resident host: one background process for each user
 
 | Code | Meaning | Diagnostic codes that select it |
 | --- | --- | --- |
-| 0 | The envelope is `ok`. | none |
-| 1 | Usage error, invalid arguments, or a `lang test` target that is neither a module folder nor a known module id. | the CLI's own usage errors; `invalid_args`; `module_not_found`; `profile_needs_terminal` |
-| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `ledger_unavailable`, `host_unreachable`, `bad_request`, `not_permitted`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, and an envelope with `ok: false` and no code above. `allow`, `bug`, `diagnostics` and `profile confirm` add exit statuses of their own (see their sections). |
+| 0 | The envelope is `ok`. For `check`, also: no rule break was found (see [the exit codes of `check`](#exit-codes-of-check)). | none |
+| 1 | Usage error, invalid arguments, or a `lang test` target that is neither a module folder nor a known module id. | the CLI's own usage errors; `invalid_args`; `module_not_found`; `profile_needs_terminal`; `rules_needs_terminal` |
+| 2 | Any other failure. | `not_indexed`, `not_a_repo`, `bad_cursor`, `output_too_large`, `commit_not_found`, `git_failed`, `history_unavailable`, `store_unavailable`, `schema_too_new`, `timeout`, `unknown_worktree`, `ledger_unavailable`, `host_unreachable`, `bad_request`, `not_permitted`, `tenant_closed`, `unavailable`, `internal_error`, `config_refused`, `launch_command_invalid`, `invalid_handle`, `stale_handle`, `answer_not_found`, `no_recent_answer`, `git_hook_failed`, `git_hook_reply_unreadable`, `git_hook_unavailable`, and an envelope with `ok: false` and no code above. `allow`, `bug`, `diagnostics` and `profile confirm` add exit statuses of their own (see their sections). `rules refresh` also exits 2 when its envelope is `ok` and a source failed. |
 | 3 | Another process holds the writer lease, or the host is busy. | `lease_held`, `busy`; for `allow` only, `config_invalid` |
+| 4 | `check` only: the change breaks a rule. | none: the result of the check decides it |
+| 5 | `check` only: rules apply to the change and none of them could be checked. | none: the result of the check decides it |
 
 Precedence when an envelope carries several codes: usage (1), then lease held or busy (3, even when other errors ride along), then any other failure (2), then ok (0). A not-ok envelope without a diagnostic list exits 2.
 
@@ -42,7 +44,7 @@ Options are parsed strictly: an option that is not in the table for the command 
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm` | The repository or worktree to use. |
+| `--repo` | directory | `find`, `refs`, `context`, `impact`, `explain`, `history`, `ask`, `health`, `build`, `maintain`, `status`, `rate`, `allow`, `diagnostics`, `bug`, `profile`, `profile confirm`, `rules`, `rules allow`, `rules lower`, `rules approve`, `rules refresh`, `check`, `git-hook install` | The repository or worktree to use. |
 | `--cwd` | directory | the same commands | A directory inside the worktree. Used when `--repo` is not given. On the code tools, results nearer to it rank first. `health` accepts `--cwd` and ignores it. |
 
 A relative `--repo` or `--cwd` resolves against the process working directory. When neither is given, the process working directory is used. The directory must exist and be inside a git repository whose `git worktree list` has an entry that contains it (checked after resolving links); otherwise the answer is `not_a_repo`.
@@ -111,8 +113,26 @@ Accepted by `rate`, `allow`, `diagnostics` and `bug`. The rating names and value
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--json` | none | `profile`, `status` | `profile`: print the two envelopes of the Host instead of the report. `status`: leave out the text lines about the resident host. |
+| `--json` | none | `profile`, `status`, `rules`, `rules refresh`, `check` | `profile`: print the two envelopes of the Host instead of the report. `status`: leave out the text lines about the resident host. `rules`, `rules refresh`, `check`: print the envelope of the Host instead of the report. |
 | `--set` | `<field>=<value>` | `profile confirm` | Repeatable. Confirm this value instead of the proposed one (see [gsd-atlas profile confirm](#gsd-atlas-profile-confirm)). |
+
+### Rules
+
+| Option | Value | Commands | Meaning |
+| --- | --- | --- | --- |
+| `--reason` | text | `rules allow`, `rules lower` | Why the exception or the lowered rule is needed. Without it the command asks. |
+| `--in` | folder or file | `rules allow` | The exception holds only there. Written from the repository's root, with forward slashes and without `..`. Default: the whole repository. |
+| `--until` | `YYYY-MM-DD` | `rules allow` | The last day the exception holds. A day that has passed is refused. Default: no last day. |
+
+### Check
+
+| Option | Value | Commands | Meaning |
+| --- | --- | --- | --- |
+| `--staged` | none | `check` | Judge what is staged against `HEAD`. Not with `--base`. |
+| `--base` | commit | `check` | Judge what `HEAD` adds to its merge base with this commit. Not with `--staged`. |
+| `--rules-dir` | directory | `check` | For this run, use this folder as the shared rules folder, in place of `rules.sharedDir` of the user configuration. A relative value resolves against the process working directory. A value that is not a folder that can be read is a usage error (exit 1) before any request, with `--commit-hook` too. Nothing is fetched. |
+| `--commit-hook` | none | `check` | The exit codes of a git commit hook (see [the exit codes of `check`](#exit-codes-of-check)). Needs `--staged`. |
+| `--older` | none | `check` | List the breaks that were in the changed files before the change, not only their number. |
 
 ### Module roots
 
@@ -276,15 +296,36 @@ gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   
 - Options: `--repo`, `--cwd`, `--since`, `--json`.
 - Result schema: `gsd-atlas.status/1`.
 - `data.range`: `since` and `until` in milliseconds since the epoch.
-- `data.report`: `answers` (`total`, `ok`, `byTool`, `truncated`, `latency`), `degraded` (code to count), `freshness`, `indexHealth` (`files`, `errorFiles`, `staleFiles`, `sizeBytes`, `at`), `tokens` (`estimatedTotal`, `byTool`, `label`). Hour and day buckets that overlap the window are included whole. Histograms give `count`, `p50UpperBoundMs`, `p95UpperBoundMs`, `overflow` and per-bucket counts; the percentiles are bucket upper bounds. Token figures are estimates (characters divided by four) and are labelled `estimate`.
+- `data.report`: `answers` (`total`, `ok`, `byTool`, `truncated`, `latency`), `degraded` (code to count), `freshness`, `indexHealth` (`files`, `errorFiles`, `staleFiles`, `sizeBytes`, `at`), `tokens` (`estimatedTotal`, `byTool`, `label`). Hour and day buckets that overlap the window are included whole. Histograms give `count`, `p50UpperBoundMs`, `p95UpperBoundMs`, `overflow` and per-bucket counts; the percentiles are bucket upper bounds. Token figures are estimates (characters divided by four) and are labelled `estimate`. `rules` holds the `verdicts`, `findings` and `unchecked` of [`data.guide.counts`](#gsd-atlas-status), with `shadow` (`agreed`, `disagreed`) and `grilling` (`lookup`, `question`), which nothing records yet.
 - `data.tenant`: `storeId`, `location` (`dir`, `kind`), `leader`, `store`, `indexer`, `governor`, `metrics`, `startup`, `idle`.
 - `data.guide`: what the resident host says about the profile and about itself. It is absent where no resident host answers, as on Windows, which is not supported yet.
   - `profile` (`unconfirmed`, `confirmed` or `changed`), `advising_only` (true until a person confirms the profile) and `difference` (when `changed`, one `{ field, confirmed, proposed }` per field a new confirmation would change). The profile is `changed` only when a value of the profile differs: an edit to a file it is read from that changes no value, such as a new `description` in `package.json`, leaves it `confirmed`. `field` can also be `typescript_declared` or `types_node_declared`, the ranges `package.json` declares for `typescript` and `@types/node`.
+  - `pending`: present while the profile file in the worktree waits for a person and the committed profile applies. It is `no_concept` (the file is gone), `unreadable` (it does not read as a profile), `no_current_human_verification` (no person's confirmation is recorded in it) or `edited_after_confirmation`.
+  - `rules`: the rules of the repository. It is present when `profile` is `confirmed` or `changed`. When it is `unconfirmed`, it is present only if a rule file cannot be read, and then `enforced` and `advice` are 0, `facts` is absent and every list but `unreadable` is empty. Paths and ids are repository text with control characters taken out.
+    - `enforced`: how many rules can block, the built-in ones included. `advice`: how many only advise.
+    - `facts`: where Node's data for the rules stands. `state` is `ready` (the data the profile's Node range needs is here), `building` (it is being downloaded), `missing` (it is not here and no download runs) or `off` (`providers.disabled` holds `nodejs-api-data`). `read_at` is the time the oldest document the range needs was read, or `null` when one is lacking. `failed` holds one `{ source, reason }` for each thing the host's last download could not get.
+    - `unreadable`: one `{ path, problem }` for each rule file that cannot be read. A file of the shared folder has its full path.
+    - `pending`: the files with a change that waits for approval, while the committed version applies.
+    - `drafts`: the proposals that wait for a person.
+    - `review`: the ids of the exceptions whose recorded fact changed. They hold until a person decides. The host lists those that its own checks have found, so after a restart the list is empty until a change is checked.
+    - `ended`: the ids of the exceptions whose last day has passed.
+    - `sources_failed`: one `{ source, reason }` for each source of rules or of facts that failed, those of `facts.failed` among them.
+  - `surfaces`: `claude_code` and `codex`, each `{ last_seen }`: the time a hook call of that agent host was last noted, in any repository, or `null` when none ever was. A time is noted at most once a minute. The member is absent where the host has no session ledger it can read. `null` does not say why: the hooks may not be installed, may not have run yet or, in Codex, may not be trusted.
+  - `counts`: what the rules did in the repository in the window of `--since`. It holds `recording`, `reason` (why nothing is recorded: `disabled`, `no_state_folder`, `closed`, `open_failed` or `queue_full`), `verdicts`, `findings` and `unchecked`. The member is absent where the host keeps no state.
+    - `verdicts`: the number of verdicts by moment, then by kind (`proceed`, `redirect`, `escalate`). The moments are `before_edit` (an edit judged before it is made), `after_command` (the check after a shell command), `stop`, `commit` (the commit hook, run by a person), `ci` (a check against a base, run by a person) and `asked` (any other check).
+    - `findings`: by rule family, then by outcome. The families are `api_availability`, `experimental_api`, `deprecated_api`, `required_reason_api`, `protected_files`, `unreviewed_approval`, `authored` (any rule of the repository) and `shared` (any rule of the shared folder). No id or title of a hand-written rule is recorded.
+    - The outcomes are `followed_first_time` (an edit passed the family's rules with no redirect before it), `followed_after_redirect` (an edit passed them after a redirect), `reached_commit` (a break found at commit), `advice_committed_unchanged` (a commit went ahead with advice), `person_allowed` (a person allowed a use) and `rule_lowered` (a person lowered a rule).
+    - `unchecked`: the number of times a rule could not be checked, by reason code. The check after a shell command and at Stop count the rules for the files they looked at; one that did not finish adds none.
+    - An event that is delivered again, and a commit check of the same base and files, is counted once. A break that was corrected with a shell command is not counted as followed. The counts are kept on this machine, in `guide/metrics/<store id>.db` below the state folder, and `status` creates no such file.
   - `host`: `transport`, `pid`, `started_at` and `previous`: `null` when no host before it is known, else its `started_at` and `exit`, which is `{ at, reason }` (`idle`, `signal` or `drain`) or `none_recorded` when it ended without saying so.
   - `hook_port`: `listening`, `in_use` or `off`.
   - `hook_refusals`: the calls to the hook port that this host refused since it started: `token_rejected` (no token, or not the current one), `token_unreadable` (the token file held no token), `malformed` (the call was not an edit it could read) and `last_at`, the time of the last one or `null`. Claude Code goes on with an edit whose hook call was refused, so that edit was not checked. A call refused for its token is answered with a status that is not 2xx, which Claude Code counts as a failed hook and reports to the person with a `hook failed` notice ([hooks](https://code.claude.com/docs/en/hooks)). A `malformed` call is answered with an empty success, so no notice is shown. The session context does not name refused calls; these counts do. Only counts are kept, never what a call sent.
   - `outages`: `count`, `last_reason`, `last_at` and `since`, the start of the latest window with no host. `count` is the number this host has told a session about, and starts again at 0 with each host. An outage counts as told once the answer that names it has been sent to the client. When the client has gone before that, for example a `SessionStart` hook whose 3 seconds were over, the outage goes on waiting and the next session start is told. The other three describe the last outage told, which is kept in `last-outage.json` in the host directory and so outlives a restart. `pending` holds the same four keys for the outages no session has been told of yet: they wait in the outage log, and `status` reads them there without taking them. A host that ends between sending an answer and noting it leaves its outages waiting, so a session can be told of them again.
-- Without `--json`, stderr also carries one line each for the profile, the host and the outages, one for refused hook calls when there were any, and, last, `outages no session has been told of yet: ...` when some wait. The outages line of a host that has told none names the last one an earlier host told. stdout is the same envelope either way.
+- Without `--json`, stderr also carries lines for these, in this order: the profile, the rules, the rule counts, the host, each agent host, refused hook calls when there were any, the outages and, last, `outages no session has been told of yet: ...` when some wait. The outages line of a host that has told none names the last one an earlier host told. stdout is the same envelope either way.
+  - The profile line ends `; a change to it waits for a person (<pending>), and the committed one applies` when `pending` is present.
+  - The rule lines give `<n> enforced, <m> advice only` and the state of Node's facts, then name each unreadable file and each list that has entries.
+  - The count lines are `rule verdicts: ...` by moment, `rules followed: <n> at once, <n> after a redirect; breaks that reached a commit: <n>`, `a person overruled a rule: <n> (uses allowed <n>, rules lowered <n>)`, `advice committed unchanged: <n>` and `rules not checked: ...` by reason. With nothing counted there is one line, `rule counts: none yet`. Where nothing is recorded, a line reads `rule counts: not recording (<reason>)`.
+  - The agent hosts are one line each, `Claude Code: last seen <time>` and `Codex: last seen <time>`. Where `last_seen` is `null` they read `Claude Code: not seen yet` and `Codex: not seen yet; it runs a new hook only after it is trusted with /hooks`.
 - When hook calls were refused, run [`gsd-atlas init`](#gsd-atlas-init). It writes the current token into Claude Code's settings, which hold an old one after the cache folder was cleared or a damaged token file was replaced. The counts stay until the host ends, so compare `last_at` with the time you ran it.
 - A repository with no index answers `not_indexed` and exits 2. It is an error answer, so `data` is `null`, and the object described under `data.guide` is in the envelope's optional `guide` field instead. The same text lines follow the reason on stderr, and a `hook_port_in_use` warning is added when another program holds the hook port. Asking creates no index and writes nothing to the repository.
 - Claude Code's `PreToolUse` hook is an `http` hook: while no host runs, it fails open and Atlas logs nothing. Claude Code counts a failed connection, like any answer that is not 2xx, as a failed hook: it goes on with the edit and shows a `hook failed` notice in the terminal ([hooks](https://code.claude.com/docs/en/hooks); seen on 2026-12-23 with Claude Code 2.1.357 and a stopped host). The notice is for the person: in that check the agent did not mention it when asked to edit. Atlas tells the agent at the next session start or compaction. For that, the next host reads the record its predecessor left and adds an outage: `host_died` when no exit was recorded, `host_stopped` when the predecessor stopped by itself (idle, or a signal) after answering a session. A drain (an upgrade, or `init` after a port change) adds none. The hooks send nothing when a session ends, so an idle stop is reported even if the session was already closed.
@@ -320,16 +361,16 @@ gsd-atlas init [--agent claude|cursor|codex|xcode-claude] [--dry-run] [--remove]
 ```
 
 - Options: `--agent`, `--dry-run`, `--remove`, `--hook-port`, `--rotate-hook-token`. Takes no arguments. `--remove` takes neither `--hook-port` nor `--rotate-hook-token`.
-- Result schema: `gsd-atlas.init/1`. `data`: `dryRun`, `hosts[]` and `files[]`. `hosts[]` has one entry per selected agent for its MCP entry, each with `agent`, `file`, `action` and, when there is one, `reason`. `files[]` has one entry for each other file that `init` handles (Claude Code's hooks, hook port and skills, and Codex's skills), with `agent`, `file`, `action`, `change` (what the action does) and, when there is one, `reason`.
+- Result schema: `gsd-atlas.init/1`. `data`: `dryRun`, `hosts[]` and `files[]`. `hosts[]` has one entry per selected agent for its MCP entry, each with `agent`, `file`, `action` and, when there is one, `reason`. `files[]` has one entry for each other file that `init` handles (Claude Code's hooks, hook port and skills, and Codex's hooks and skills), with `agent`, `file`, `action`, `change` (what the action does) and, when there is one, `reason`.
 - Actions: `created`, `updated`, `unchanged`, `removed`, `skipped`, `refused`.
-- It edits user-scope files under the home directory and starts no program. The command it registers is an absolute path of the Node executable that runs `init`, with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. [Which Node path](#the-registered-node-path) is registered is described below. The host files in the table below hold the MCP entry. Claude Code also gets [hooks](#hooks-for-claude-code), and Claude Code and Codex get [skills](#skills-for-claude-code-and-codex).
+- It edits user-scope files under the home directory, and Codex's `config.toml` and `hooks.json` in the folder `CODEX_HOME` names when that is set. It starts no program. The command it registers is an absolute path of the Node executable that runs `init`, with the absolute path of the `gsd-atlas-mcp` file as its argument, under the entry name `gsd-atlas`. The only argument is that file: the entry never carries `--allow-build`. [Which Node path](#the-registered-node-path) is registered is described below. The host files in the table below hold the MCP entry. [Claude Code](#hooks-for-claude-code) and [Codex](#hooks-for-codex) also get hooks, and both get [skills](#skills-for-claude-code-and-codex).
 - The first time it changes an existing file it saves the original beside it as `<file>.gsd-atlas-backup`. A write replaces the file atomically and keeps its byte-order mark, line endings and permission bits.
 
 | Agent | File | Detected when | `init` creates the file | Entry |
 | --- | --- | --- | --- | --- |
 | `claude` | `~/.claude.json` | the file or the `~/.claude` folder exists | no | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
 | `cursor` | `~/.cursor/mcp.json` | the file or the `~/.cursor` folder exists | yes | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
-| `codex` | `~/.codex/config.toml` | the file or the `~/.codex` folder exists | yes | table `[mcp_servers.gsd-atlas]` with `command` and `args` |
+| `codex` | `config.toml` in `$CODEX_HOME`, else in `~/.codex` | the file or that folder exists | yes | table `[mcp_servers.gsd-atlas]` with `command` and `args` |
 | `xcode-claude` | `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig/.claude.json` | the `ClaudeAgentConfig` folder exists | yes | `mcpServers["gsd-atlas"]` with `type`, `command`, `args` |
 
 Skipped reasons: `not_detected` (neither the file nor the folder exists); `config_not_found` (only the folder exists and the host creates its own file; a manual command is printed on stderr); `not_registered` (with `--remove`, there is no file to take the entry out of).
@@ -342,7 +383,8 @@ Refusal reasons (action `refused`, diagnostic `config_refused`, exit 2, file lef
 - the file is not valid JSON, its top-level value is not an object, or `mcpServers` is not an object;
 - a Codex table that cannot be edited safely as text (the message names the line and says to edit it by hand);
 - `config_in_use`: the operating system refused to replace the file, because another process holds it open or its folder is not writable; nothing was changed;
-- `config_changed_during_init`: the file changed while `init` was running; nothing was written.
+- `config_changed_during_init`: the file changed while `init` was running; nothing was written;
+- `settings_in_repository`: the Codex `config.toml` is, itself or through a symbolic link, in the `.codex` folder of a git repository.
 
 `launch_command_invalid` (exit 2, no hosts listed) is reported when the Node executable or the server entry is not an absolute path.
 
@@ -366,19 +408,25 @@ An entry holds two paths, the Node path and the path of the `gsd-atlas-mcp` file
 
 #### Hooks for Claude Code
 
-Where the `~/.claude` folder exists and `claude` is selected, `init` adds three entries to `~/.claude/settings.json` and keeps every other entry, including other tools' hooks:
+Where the `~/.claude` folder exists and `claude` is selected, `init` adds seven entries to `~/.claude/settings.json` and keeps every other entry, including other tools' hooks:
 
 | Event | Matcher | Type | What it calls | Timeout |
 | --- | --- | --- | --- | --- |
-| `PreToolUse` | `Write\|Edit\|MultiEdit` | `http` | `http://127.0.0.1:<port>/hooks/claude-code/pre-tool-use` on the resident host | 2 s |
+| `PreToolUse` | `Write\|Edit\|MultiEdit\|Bash` | `http` | `http://127.0.0.1:<port>/hooks/claude-code/pre-tool-use` on the resident host | 2 s |
+| `PreToolUse` | `mcp__.*__Xcode(Write\|Update\|MV\|RM)`, the write tools of Xcode's MCP server | `http` | the same address | 2 s |
+| `PostToolUse` | `Bash` | `http` | `.../hooks/claude-code/post-tool-use` | 5 s |
+| `PostToolUseFailure` | `Bash` | `http` | `.../hooks/claude-code/post-tool-use-failure` | 5 s |
+| `Stop` | none | `http` | `.../hooks/claude-code/stop` | 5 s |
 | `SessionStart` | none | `command` | `gsd-atlas hook session-start`, by absolute path | 5 s |
 | `PreCompact` | none | `command` | `gsd-atlas hook pre-compact`, by absolute path | 5 s |
 
-No entry sets `onFailure`, so a hook that fails or gets no answer does not stop an edit. A second run changes nothing. Run `init` again when gsd-atlas has moved, or when the [registered Node path](#the-registered-node-path) no longer leads to a supported Node.
+A shell command is never refused before it runs. The calls after it report the rule breaks it wrote, and `Stop` holds a session once while a break the session made is still open.
+
+No entry sets `onFailure`, so a hook that fails or gets no answer does not stop an edit, a command or the end of a session. A second run changes nothing. Run `init` again when gsd-atlas has moved, or when the [registered Node path](#the-registered-node-path) no longer leads to a supported Node.
 
 A session that has Atlas's hooks and no Atlas MCP server does not keep the resident host running. After 30 minutes without a request, and with no other Atlas MCP server connected, the host ends, and that session's edits are not checked until something starts a host again: the next session start or compaction, a `gsd-atlas` command, or a tool call of an Atlas MCP server. `status` and the next session then report `host_stopped`.
 
-- **Token.** The `PreToolUse` entry holds a token that reaches only the hook route: it gives no access to the index or to commands. Because the token is written into `settings.json`, `init` takes the group's and other users' permissions off that file and keeps no backup of a copy that holds Atlas's hooks. Do not publish or sync the file without removing the token. `--rotate-hook-token` replaces it; a running host accepts the new one and refuses the old one at once.
+- **Token.** Each `http` entry holds a token that reaches only the hook routes: it gives no access to the index or to commands. Because the token is written into `settings.json`, `init` takes the group's and other users' permissions off that file and keeps no backup of a copy that holds Atlas's hooks. Do not publish or sync the file without removing the token. `--rotate-hook-token` replaces it; a running host accepts the new one and refuses the old one at once. When the settings are then refused, the file keeps the old token and its hooks are rejected until `init` is run again, and the refusal says so. Where `settings.json` itself is inside a git repository, such as a home folder or `~/.claude` kept in git, `init` warns on stderr that the token may be committed.
 - **Port.** Each user gets a port of their own, saved as `host.hookPort` in the [configuration file](#environment-and-user-configuration). A new port is chosen at random from 20000 to 32767. A random port is harder to guess, not secret: while the host runs, another account on the same computer can find the port, and once the host stops it can listen there, receive the token and the proposed edits, and answer as Atlas. Such an answer can deny an edit, give the agent text to read, and may approve an edit without the usual prompt. This risk is accepted for the alpha; take it into account on a computer you share.
 - **A changed port.** The host reads the port when it starts, so `init` asks a running host to stop after it changes the port. `init` starts no host for this. Until a session starts, a compaction or a `gsd-atlas` command starts one again, edits are not checked.
 - **Same environment.** The terminal that runs `init` and Claude Code must agree on `GSD_ATLAS_USER_DIR` and `XDG_CACHE_HOME`, or the hooks find another configuration or another token.
@@ -386,11 +434,40 @@ A session that has Atlas's hooks and no Atlas MCP server does not keep the resid
 
 `init` checks these files before it writes anything of Claude Code. When one is refused, nothing of Claude Code is changed, its host entry reports `skipped` with `another_claude_file_refused`, and the run exits 2:
 
-- `settings.json` that is not valid JSON, or whose `hooks` or one of its three events has another shape;
+- `settings.json` that is not valid JSON, or whose `hooks` or one of the six events above has another shape;
 - `settings_in_repository`: a symbolic link leads `settings.json` into a git repository, where the token could be committed;
 - a `config.json` that Atlas cannot read, or a `GSD_ATLAS_USER_DIR` that is not an absolute path;
 - `no_free_hook_port`: no free port was found; give one with `--hook-port`;
 - `hook.token` in the host folder that does not hold a token.
+
+#### Hooks for Codex
+
+Where the Codex folder exists and `codex` is selected, `init` adds five entries to `hooks.json` in that folder and keeps every other entry and key. The folder is the one `CODEX_HOME` names, else `~/.codex`. An empty `CODEX_HOME` counts as unset. Nothing is written to a repository.
+
+| Event | Matcher | Command, run with the [registered Node path](#the-registered-node-path) and the `gsd-atlas` file by absolute path | Timeout |
+| --- | --- | --- | --- |
+| `PreToolUse` | `apply_patch\|Edit\|Write\|Bash` | `gsd-atlas hook codex pre-tool-use` | 5 s |
+| `PostToolUse` | `Bash` | `gsd-atlas hook codex post-tool-use` | 10 s |
+| `Stop` | none | `gsd-atlas hook codex stop` | 10 s |
+| `SessionStart` | none | `gsd-atlas hook codex session-start` | 10 s |
+| `PreCompact` | none | `gsd-atlas hook codex pre-compact` | 10 s |
+
+Every entry is a `command` hook. None holds a token or a port. What each command answers is under [gsd-atlas hook](#gsd-atlas-hook).
+
+- **Trust.** Codex runs none of these entries before a person trusts them with `/hooks` in Codex. It records trust for the exact entry, so a changed entry, for example after gsd-atlas has moved, waits to be trusted again ([Codex hooks](https://learn.chatgpt.com/docs/hooks), read 2026-12-23). `init` writes no trust record. After an install that is not a dry run it prints `gsd-atlas: init codex: open Codex, run /hooks and trust the Atlas entries; they do nothing before that`. [`status`](#gsd-atlas-status) shows whether a Codex hook call was ever seen.
+- **Hooks in `config.toml`.** When `config.toml` in the same folder declares hooks of its own, `init` also prints that Codex applies both those and `hooks.json`. The trust records under `[hooks.state]` are not hooks.
+- **`CODEX_HOME` moves the hooks and the MCP entry.** Both go by that folder; Codex's [skills](#skills-for-claude-code-and-codex) stay where they are. With `CODEX_HOME` set, `--remove` also takes out an MCP entry that is in `~/.codex/config.toml`, where earlier versions wrote it, and `hosts[]` then has a second `codex` entry for that file.
+- **Dry run.** `--dry-run` prints on stderr the text `hooks.json` would hold, when it would change.
+- **Removing.** `--remove` takes out every entry whose command runs `hook codex <event>` of a `gsd-atlas` file, whatever path it was installed from. Everything else in the file stays. A file that holds nothing else is deleted, unless it existed before `init` first changed it (its `hooks.json.gsd-atlas-backup` says so) or is a symbolic link.
+- **No folder.** Without the folder no hooks are written. When `CODEX_HOME` names it, stderr says so.
+- **Windows is not supported.** `init` there writes no hooks and reports `hooks.json` as `skipped` with `unsupported_platform`.
+
+`init` checks `hooks.json` before it writes anything of Codex. When it is refused, nothing of Codex is changed, its host entry reports `skipped` with `another_codex_file_refused`, and the run exits 2:
+
+- a `CODEX_HOME` that is not an absolute path;
+- `hooks.json` that is not a regular file, cannot be read, contains a NUL byte or is not valid UTF-8;
+- `hooks.json` that is not a JSON object, or whose `hooks` or one of the five events above has another shape;
+- `hooks_in_repository`: `hooks.json` is, itself or through a symbolic link, in the `.codex` folder of a git repository. The person's own `~/.codex` is not one, also when the home folder is a repository.
 
 #### Skills for Claude Code and Codex
 
@@ -401,21 +478,31 @@ A session that has Atlas's hooks and no Atlas MCP server does not keep the resid
 | `claude` | `~/.claude/skills/` | `claude` is selected and the `~/.claude` folder exists |
 | `codex` | `~/.agents/skills/` | `codex` is selected and Codex is detected |
 
-`~/.agents/skills` is the user skill folder that OpenAI's [Codex documentation](https://developers.openai.com/codex/skills) names (read 2026-12-22). Other agents that read that folder see the two skills too. A refusal of a host's own file stops that host's skills (and Claude Code's hooks) too. No hooks are installed for Codex.
+`~/.agents/skills` is the user skill folder that OpenAI's [Codex documentation](https://developers.openai.com/codex/skills) names (read 2026-12-22). Other agents that read that folder see the two skills too. A refusal of a host's own file stops that host's hooks and skills too.
 
 #### Removing
 
-`init --remove` takes the `gsd-atlas` entry out of each selected host's file (in a Codex file, the table and its sub-tables), takes Atlas's three hook entries out of `~/.claude/settings.json`, deletes the two skill folders of each selected host and takes `host.hookPort` out of the configuration file, so a later install chooses a new port. A running host is asked to stop. Every other entry stays. It can be combined with `--agent` and `--dry-run`.
+`init --remove` takes the `gsd-atlas` entry out of each selected host's file (in a Codex file, the table and its sub-tables), takes Atlas's hook entries out of `~/.claude/settings.json` and out of Codex's [`hooks.json`](#hooks-for-codex), deletes the two skill folders of each selected host and takes `host.hookPort` out of the configuration file, so a later install chooses a new port. A running host is asked to stop. Every other entry stays. It can be combined with `--agent` and `--dry-run`.
 
 After a registration that is not a dry run and has no refusal, `init` prints `gsd-atlas: to index <repo>, run `gsd-atlas build` inside it` on stderr when a git repository is found above the working directory and has no index.
 
 ### gsd-atlas hook
 
-The command an agent's hook runs, not one to type. `hook session-start` answers Claude Code's SessionStart hook and `hook pre-compact` its PreCompact hook. Neither takes an option. [`init`](#hooks-for-claude-code) registers them.
+The command an agent's hook runs, not one to type. `hook session-start` answers Claude Code's SessionStart hook and `hook pre-compact` its PreCompact hook. `hook codex <event>` answers [Codex's hooks](#hooks-for-codex), where `<event>` is `pre-tool-use`, `post-tool-use`, `stop`, `session-start` or `pre-compact`. None takes an option. `init` registers them.
 
-- It reads the hook payload as JSON on standard input, starts the resident host when none serves, and waits at most 3 seconds.
+- It reads the hook payload as JSON on standard input, starts the resident host when none serves, and waits at most 3 seconds. A payload of a Claude Code hook may be 1 MiB, one of a Codex hook 8 MiB.
+- `hook codex` prints at most one JSON object:
+
+  | Event | What it prints |
+  | --- | --- |
+  | `pre-tool-use` | For a patch that breaks a rule, `hookSpecificOutput.permissionDecision` `deny` with the reason. For a patch that passes, `additionalContext` or nothing. For a shell command that applies no patch, nothing. It never allows. |
+  | `post-tool-use` | The rule breaks the command wrote, as `hookSpecificOutput.additionalContext`, or nothing. It sets no decision. |
+  | `stop` | `decision` `block` with a `reason`, to hold the session, or a `systemMessage`, or nothing. |
+  | `session-start` | The session context, as `hookSpecificOutput.additionalContext`. |
+  | `pre-compact` | The session context, as `systemMessage`, which Codex shows to the person. |
+
 - `session-start` prints one JSON object whose `hookSpecificOutput.additionalContext` holds the profile status, the open findings and checklist items and the intent tool names. `pre-compact` prints the same context as plain text.
-- When the host can not be reached, does not answer in time or answers with something unreadable, the text says that Atlas is unreachable, that nothing is checked and that edits are not blocked. The outage is recorded in `outage.log` in the host directory, and the next session context says that Atlas was unreachable.
+- When the host can not be reached, does not answer in time or answers with something unreadable, the text of `session-start` and `pre-compact` says that Atlas is unreachable, that nothing is checked and that edits are not blocked. The other `hook codex` events then print nothing, so Codex goes on. The outage is recorded in `outage.log` in the host directory, and the next session context says that Atlas was unreachable.
 - A host that died or stopped between hook calls is recorded by the next host instead. A `PreToolUse` call that a hung host did not answer in time is recorded once that host runs again, or shows as `host_died` in the next host's report if the hung host was killed. Some such calls are not recorded (see [gsd-atlas status](#gsd-atlas-status)).
 - It always exits 0. A payload it can not read, or a directory that is not in a git repository, prints nothing on standard output.
 - Its requests carry origin `hook`, which can not confirm a profile or approve a command.
@@ -555,6 +642,223 @@ gsd-atlas profile confirm [--set <field>=<value> ...] [--repo <dir>] [--cwd <dir
 - On success stdout holds the envelope `gsd-atlas.profile-confirm/1`, whose `data` holds `path`, and stderr names the written path.
 - Exit codes: 0 written; 1 usage error, no terminal or an empty id; 2 `not_a_repo`, `bad_request` (a value or an id that is not accepted, an existing file that cannot be read, or a write that failed) or `not_permitted` (the files changed after the preview); 3 `busy`.
 
+### gsd-atlas rules
+
+```
+gsd-atlas rules [--json] [--repo <dir>] [--cwd <dir>]
+```
+
+- Lists the rules that apply to the repository: the built-in ones, those of its own `okf/` folder and those of the shared folder that `rules.sharedDir` of the user configuration names. It writes no file of the repository and needs no terminal.
+- Options: `--repo`, `--cwd`, `--json`.
+- For each rule: its id and title, whether it blocks or only advises (and the lowered rule that makes it advise), its status and scope, the approved way, who approved it and when, and where it comes from. `approved by: nobody since it changed` marks a rule file that was edited after its approval.
+- After the rules, each part that has entries: exceptions, lowered rules, drafts waiting for `rules approve`, files changed since their approval, exceptions whose last day has passed, exceptions to look at because the fact behind them changed, files that could not be read (each with its problem) and sources that failed (each with its reason).
+- Text from rule files is printed quoted. Control characters, and characters that a terminal does not show or that change the order text is read in, are escaped as in JSON.
+- With `--json`, stdout holds the envelope `gsd-atlas.rules/1`, whose `data` holds `rules`, `exceptions`, `lowerings`, `bundle` and `failures`.
+- Exit codes: 0 listed, including when a file or a source could not be read; 1 usage error; 2 `not_a_repo`; 3 `busy`.
+
+### gsd-atlas rules allow
+
+```
+gsd-atlas rules allow <rule> <api> [--reason <text>] [--in <folder or file>] [--until <YYYY-MM-DD>] [--repo <dir>] [--cwd <dir>]
+```
+
+- Writes an exception that lets one API pass one rule, as a file under `okf/atlas/exceptions/`. `<rule>` and `<api>` are written as a finding writes them, for example `atlas/experimental-api` and `'node:<module>#<name>'`. Quote `<api>`: `#` can start a comment in a shell. A module of Node given without `node:` gets it.
+- Atlas's message for a change it has blocked again and again ends with the whole command.
+- Options: `--repo`, `--cwd`, `--reason`, `--in`, `--until`.
+- A shared rule takes no exception from a repository.
+- When the catalog holds the fact behind the use, the file records its hash, and `rules` lists the exception for a second look once that fact changes.
+
+#### How `rules allow`, `rules lower` and `rules approve` write
+
+- Each needs a terminal on standard input, standard output and standard error. Without one it sends no request, writes nothing, prints `gsd-atlas: error rules_needs_terminal: this needs a person to run it at a terminal (standard input, output and error)` on stderr and exits 1. Only a person changes a rule: there is no MCP tool for it, and the Host refuses a change that does not come from this command line.
+- Sequence: the reason, when `--reason` is absent (`rules allow` and `rules lower`); a preview request, which writes nothing; on stderr the path and the whole text of the file, whether it takes the place of a file and which draft is removed; one question for your reviewer id; then a second request that carries the id and the hash of the preview. The Host writes only when the files still give that preview.
+- Who approved the file and when are added at the moment it is written, so the preview does not show them.
+- You type the id: 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `@` and `-`. It is never read from git configuration or the machine. An empty reason or an empty id cancels: nothing is written and the command exits 1.
+- The terminal check is made by this command. It keeps out the ordinary shell of an agent and does not prove that a person typed, so review the changed files in a pull request.
+- On success stdout holds the envelope `gsd-atlas.rules-applied/1`, whose `data` holds `path`, and stderr names the file. When the file already said the same, `data.already` is true and it is not written again. When the file was written and its draft could not be removed, `data.draftLeft` is true and stderr asks you to delete the draft.
+- Exit codes: 0 written; 1 usage error, `invalid_args`, no terminal, or an empty reason or id; 2 `not_a_repo`, `bad_request` or `not_permitted`; 3 `busy`.
+
+A refusal writes nothing. Stderr carries one sentence for it, and `diagnostics[0].subject` of the envelope names the reason:
+
+| Reason | Code | When |
+| --- | --- | --- |
+| `not_a_person` | `not_permitted` | The request did not come from the command line. |
+| `no_preview` | `not_permitted` | No preview was shown before the write. |
+| `stale_preview` | `not_permitted` | The files or the facts changed after the preview. |
+| `business_rule` | `not_permitted` | The exception is for a shared rule. |
+| `protected_rule` | `not_permitted` | The exception or the lowered rule is for `atlas/protected-files`, the rule that keeps an agent from changing rule files. It takes neither. |
+| `invalid_human_id` | `bad_request` | The reviewer id is not of the accepted characters or length. |
+| `missing_reason` | `bad_request` | An exception or a lowered rule has no reason. |
+| `unknown_rule` | `bad_request` | No rule that applies has that id. |
+| `invalid_api` | `bad_request` | `<api>` is not the name of an API. |
+| `invalid_folder` | `bad_request` | `--in` leads out of the repository or is not written as a path from its root. |
+| `invalid_date` | `bad_request` | `--until`, or the last day of the file, is not a date or has passed. |
+| `not_a_builtin_rule` | `bad_request` | `rules lower` was given a shared rule or one of the repository. |
+| `not_a_draft` | `bad_request` | The path is no draft and no rule file under `okf/`. |
+| `nothing_pending` | `bad_request` | Nothing in the file waits for an approval. |
+| `unreadable` | `bad_request` | A file the change reads or would write is missing or does not read as a rule file. |
+| `use_profile_confirm` | `bad_request` | The path is the environment profile: use [`profile confirm`](#gsd-atlas-profile-confirm). |
+| `write_refused` | `bad_request` | The path leads out of the repository or cannot be used. |
+| `write_failed` | `bad_request` | The file could not be written. |
+
+### gsd-atlas rules lower
+
+```
+gsd-atlas rules lower <rule> [--reason <text>] [--repo <dir>] [--cwd <dir>]
+```
+
+- Makes one built-in rule advise instead of block in this repository, as a file under `okf/atlas/lowered/`. A rule of the repository or of the shared folder cannot be lowered.
+- Options: `--repo`, `--cwd`, `--reason`.
+- The terminal, the sequence, the result, the exit codes and the refusals are those of [`rules allow`](#how-rules-allow-rules-lower-and-rules-approve-write).
+
+### gsd-atlas rules approve
+
+```
+gsd-atlas rules approve <path> [--repo <dir>] [--cwd <dir>]
+```
+
+- Approves a proposal under `okf/atlas/drafts/`, or a rule file under `okf/` that was written or edited by hand and waits for an approval. A draft changes nothing until it is approved.
+- `<path>` is written from the repository's root, as `rules` lists it.
+- A draft is written to the same place under `okf/atlas/` without `drafts/`, and the draft is removed. Any other file is approved where it stands.
+- Options: `--repo`, `--cwd`.
+- The terminal, the sequence, the result, the exit codes and the refusals are those of [`rules allow`](#how-rules-allow-rules-lower-and-rules-approve-write).
+
+### gsd-atlas rules refresh
+
+```
+gsd-atlas rules refresh [--json] [--repo <dir>] [--cwd <dir>]
+```
+
+- Reads Node's API data from nodejs.org again for the Node lines from the lowest one the repository declares to the newest, and line 20 too for a repository that starts above it ([which lines are read](what-atlas-checks.md#where-the-facts-come-from)), and waits until that is done. It approves nothing, so it asks for no id.
+- It needs a terminal on standard input and standard error. Without one it sends no request, prints `gsd-atlas: error rules_needs_terminal: …` on stderr and exits 1.
+- To turn the download off, add `nodejs-api-data` to `providers.disabled` in [the user configuration](#environment-and-user-configuration). The command then says so, names the setting and exits 0.
+- Options: `--repo`, `--cwd`, `--json`.
+- The report on stdout counts the sources that were built, kept and failed, then has one line for each failed source with its name and reason. One failure hides no other.
+- The catalog records which parser read each release. After an upgrade of gsd-atlas with a corrected parser, the releases it holds are downloaded and read again, by this command and by the resident host's next recheck. Until a download succeeds, the earlier facts stay in use.
+- A Node line whose data has fewer than half as many rows of a kind (classes, methods, properties, events or instance members) as the line before it is kept and listed as failed, with the reason `fewer_rows_than_line_before`: it can mean that nodejs.org writes a shape this version does not read.
+- With `--json`, stdout holds the envelope `gsd-atlas.rules-refresh/1`, whose `data` holds `built`, `kept`, `failed` (each entry `source` and `reason`) and, when the download is turned off, `off`.
+- Exit codes: 0 no source failed; 1 usage error or no terminal; 2 a source failed, or `not_a_repo`; 3 `busy`.
+
+### gsd-atlas check
+
+```
+gsd-atlas check [--staged | --base <commit>] [--rules-dir <folder>] [--commit-hook] [--older] [--json] [--repo <dir>] [--cwd <dir>]
+```
+
+- Judges a change against the rules that apply to the repository and says the result in its exit code. It needs no terminal, writes nothing to the repository and counts nothing against a session.
+- Options: `--repo`, `--cwd`, `--staged`, `--base`, `--rules-dir`, `--commit-hook`, `--older`, `--json`.
+
+What is compared:
+
+| Words | Judged | Compared with |
+| --- | --- | --- |
+| neither `--staged` nor `--base` | the working tree | `HEAD` |
+| `--staged` | what is staged | `HEAD`; before the first commit every staged file is new |
+| `--base <commit>` | `HEAD` | the merge base of `<commit>` and `HEAD`, or `<commit>` itself when they have no common commit |
+
+- With `--base`, the committed side of the rules and of the environment profile is that of the merge base, not of `HEAD`.
+- With `--staged`, the index is the file that `GIT_INDEX_FILE` names, as git sets it for a commit hook, else that of the worktree. A file that is not in the git directory of the worktree is refused with `invalid_args`.
+- Rules judge code files. Only new breaks count: a break that was in a changed file before the change is counted apart.
+- A check can take longer than the edit hook. When the catalog has no data for a Node line from the lowest one the repository declares to the newest, it first downloads it and waits. Line 20, which is read too for a repository that starts above it, starts no download when it alone is missing. A rule that needs the project's linter runs it, with the repository's own ESLint configuration. `providers.disabled` in [the user configuration](#environment-and-user-configuration) turns the download off with `nodejs-api-data` and the linter with `typescript-eslint`.
+- Without a confirmed [environment profile](#gsd-atlas-profile) nothing is enforced: what is found is advice and no rule break is reported.
+
+The report on stdout has these parts, in this order. A part with nothing to say is left out.
+
+1. Whether rules are enforced. Where they are not, the line names `gsd-atlas profile confirm`. A further line says so when a change to the profile waits for a person and the committed profile applies, and another when the project's files have changed since the profile was confirmed.
+2. The approvals and exceptions in the change: the path, the kind, the state and the typed id, or that there is none.
+3. The breaks, in the text of a block: for each the approved way, the rule, the file and the key, and the facts with their sources and dates. The line on how to ask for an exception follows them.
+4. Advice, which blocks nothing.
+5. The number of older breaks, and with `--older` the breaks themselves.
+6. The rules that could not be checked, each with its reason.
+7. Files that were not read, each with why, and sources that failed.
+8. One summary line: the number of rules checked and not checked and what was found, or that no file changed, that no Atlas rule applies to the files of the change, or that nothing was checked.
+
+- Paths, keys, rule texts and reasons come from the repository. Control and hidden characters in them are escaped as `\u` and four digits, none of them starts a line of the report, and marks that a CI system reads inside a line, such as `##[`, are escaped too. With `--json` the second `#` of such a mark is written as `\u0023`, so the value that a JSON reader gets is unchanged.
+- With `--json`, stdout holds the envelope `gsd-atlas.check/1`, whose `data` holds `outcome` (`checked`, `nothing_checked` or `no_rule_applies`), `verdict` (the [verdict](mcp.md) of the change), `older`, `checked`, `unchecked`, `enforcing`, `compared`, `approvals`, `failures`, when files were not read, `not_read`, and, when a change to the profile waits for a person, `profile_pending`. The exit code is the same as without `--json`.
+
+#### Exit codes of `check`
+
+| Result | Code | With `--commit-hook` |
+| --- | --- | --- |
+| No rule break: every rule was checked, or some were and the others are listed, or no rule applies, or no file changed, or nothing is enforced | 0 | 0. When rules applied and none could be checked, stderr has the warning. |
+| A usage error, such as `--staged` with `--base` | 1 | 1, with the usage text and no warning |
+| The request was refused with `invalid_args` | 1 | 0 with the warning |
+| The check could not be made: the host could not be started or reached, a store failed, `not_a_repo`, or a reply that cannot be read | 2 | 0 with the warning |
+| The host is busy | 3 | 0 with the warning |
+| A rule break | 4 | 4 |
+| Enforced, rules apply to the change and none of them could be checked | 5 | 0 with the warning |
+
+- The warning is one line on stderr, `gsd-atlas: warning: this commit was not checked: <why>`.
+- With `--commit-hook`, a crash of the command ends with 0 and the warning, or with the code already decided, so a break that was found still stops the commit. A failure while Node is still loading the program, such as a module that cannot be loaded, ends with Node's own exit code 1.
+
+### gsd-atlas git-hook install
+
+```
+gsd-atlas git-hook install [--repo <dir>] [--cwd <dir>]
+```
+
+- Installs a git pre-commit hook that runs [`gsd-atlas check --staged --commit-hook`](#gsd-atlas-check), so each commit is judged against the rules. It needs no terminal. There is no tool for it: the Host refuses the request with `not_permitted` when it comes from an agent's server or hook.
+- Options: `--repo`, `--cwd`.
+- It writes a hook only where the repository has none. The script is `pre-commit` in the folder git takes hooks from, which all linked worktrees share. Run again, the command renews its own script, for example after Node or Atlas moved. A script that was edited is left as it is. Deleting the file removes the hook.
+- stdout is text. For an installed hook it has two lines: the path, and how to remove it. Else it says what was found, which file the text belongs in, and the text to add, and nothing is changed. Exit codes: 0 in both cases; 1 usage error; 2 `not_a_repo` or `git_hook_failed`; 3 `busy`.
+- `git commit --no-verify` skips every pre-commit hook, this one too.
+
+When one of these is found, nothing is written. The first that applies is named:
+
+| Found | Condition |
+| --- | --- |
+| husky | a `.husky` folder at the root of the worktree |
+| lefthook | `lefthook`, `.lefthook` or `.config/lefthook` with the ending `.yml`, `.yaml`, `.toml`, `.json` or `.jsonc` |
+| the pre-commit framework | `.pre-commit-config.yaml` at the root of the worktree |
+| a hooks path | `core.hooksPath` is set in any git configuration, or the `hooks` folder of the repository is a link |
+| a pre-commit hook | a `pre-commit` file, folder or link that is not the unchanged script of Atlas |
+
+What the installed script does with a commit:
+
+| When | The commit |
+| --- | --- |
+| The check finds no rule break | goes ahead |
+| The check finds a rule break | stops |
+| Atlas runs and refuses the words the script passes | stops, and the message names `gsd-atlas git-hook install` |
+| Node or Atlas is no longer at the path in the script, Atlas does not start, or the check ends in any other way | goes ahead, with a warning on stderr that says it was not checked |
+
+The check itself lets a commit through with a warning when it cannot judge it (see [the exit codes of `check`](#exit-codes-of-check)).
+
+For a hook that others maintain, the text runs `gsd-atlas` from the path. It stops the commit when the check exits 1 or 4. Where `gsd-atlas` is missing or does not start, the commit goes ahead with a warning. These are the texts for the three hook managers.
+
+husky, in `.husky/pre-commit`:
+
+```sh
+if gsd-atlas --version >/dev/null 2>&1; then gsd-atlas check --staged --commit-hook || case $? in 1|4) exit 1;; *) echo "gsd-atlas broke off, so this commit was not checked" >&2;; esac; else echo "gsd-atlas is missing or does not start here, so this commit was not checked" >&2; fi
+```
+
+lefthook, in its configuration file:
+
+```yaml
+pre-commit:
+  commands:
+    gsd-atlas:
+      run: |-
+        if gsd-atlas --version >/dev/null 2>&1; then gsd-atlas check --staged --commit-hook || case $? in 1|4) exit 1;; *) echo "gsd-atlas broke off, so this commit was not checked" >&2;; esac; else echo "gsd-atlas is missing or does not start here, so this commit was not checked" >&2; fi
+```
+
+the pre-commit framework, an entry of the list under `repos` in `.pre-commit-config.yaml`:
+
+```yaml
+  - repo: local
+    hooks:
+      - id: gsd-atlas
+        name: gsd-atlas
+        language: system
+        entry: >-
+          sh -c 'if gsd-atlas --version >/dev/null 2>&1; then gsd-atlas check --staged --commit-hook || case $? in 1|4) exit 1;; *) echo "gsd-atlas broke off, so this commit was not checked" >&2;; esac; else echo "gsd-atlas is missing or does not start here, so this commit was not checked" >&2; fi'
+        always_run: true
+        pass_filenames: false
+        verbose: true
+```
+
+For a hooks path or an existing hook, the text is the line shown for husky with a comment that says where it belongs. For an existing hook it also has, as a comment, the same line with the absolute paths of Node and Atlas, for a machine where git finds no `gsd-atlas` on the path.
+
 ### gsd-atlas lang list
 
 ```
@@ -634,8 +938,13 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `no_recent_answer` | error | `rate` found no recorded answer to rate. | 2 |
 | `allow_needs_terminal` | error | `allow` was run without a terminal. | 2 |
 | `profile_needs_terminal` | error | `profile confirm` was run without a terminal. | 1 |
-| `bad_request` | error | `profile` or `profile confirm` could not accept a value, an id or the existing profile file, or could not write. | 2 |
-| `not_permitted` | error | `profile confirm` was refused, for example because the files changed after the preview. | 2 |
+| `bad_request` | error | `profile` or `profile confirm` could not accept a value, an id or the existing profile file, or could not write; a `rules` change could not accept a value or a file, or could not write. | 2 |
+| `rules_needs_terminal` | error | `rules allow`, `rules lower`, `rules approve` or `rules refresh` was run without a terminal. | 1 |
+| `rules_reply_unreadable` | error | A `rules` command could not read the Host's answer. | 2 |
+| `not_permitted` | error | `profile confirm` or a `rules` change was refused, for example because the files changed after the preview. | 2 |
+| `git_hook_failed` | error | `git-hook install` could not learn where git takes its hooks from, or could not look at or write them. No hook was installed. | 2 |
+| `git_hook_reply_unreadable` | error | `git-hook install` could not read the Host's answer. | 2 |
+| `git_hook_unavailable` | error | This build of the command cannot tell where it is installed, so `git-hook install` sends nothing. | 2 |
 | `diagnostics_needs_terminal` | error | `diagnostics enable` or `diagnostics types` was run without a terminal. | 2 |
 | `bug_needs_text` | error | `bug` without a terminal was given none of `--what`, `--expected` and `--steps`. | 2 |
 | `raw_not_confirmed` | error | `bug --mode raw` without a terminal and without `--confirm-raw`. | 2 |
@@ -650,7 +959,7 @@ Sample (a `find` answer; the `nonce` differs on every answer, and a `build` or `
 | `atlasignore_unusable` | warning | A `.atlasignore` was not used: it is over 64 KiB in total, is not valid text, or is not a regular file. | 0 |
 | `user_config_ignored` | warning | The user configuration file, or `GSD_ATLAS_STORE_DIR`, was ignored. | 0 |
 
-When the connection to the resident host breaks while a request is under way, a question, `tell`, `status`, `health`, `history` and reading a profile are sent once more. `build`, `maintain`, `rate`, `profile confirm`, `diagnostics` and `bug` are not, because they change something: the text of `host_unreachable` then says that it is not known whether the command was carried out. A host that falls silent is sent nothing again, and no second host is started beside it.
+When the connection to the resident host breaks while a request is under way, a question, `tell`, `status`, `health`, `history` and reading a profile are sent once more. `build`, `maintain`, `rate`, `profile confirm`, `diagnostics`, `bug`, `rules allow`, `rules lower`, `rules approve`, `rules refresh` and `git-hook install` are not, because they change something, and `rules` is not sent again either: the text of `host_unreachable` then says that it is not known whether the command was carried out. A host that falls silent is sent nothing again, and no second host is started beside it.
 
 ## Degraded codes
 
@@ -685,6 +994,7 @@ A degraded answer still carries its data. The `degraded` codes, their order and 
 | Name | Meaning |
 | --- | --- |
 | `GSD_ATLAS_USER_DIR` | The user configuration folder. Default `<home>/.config/gsd-atlas`. |
+| `CODEX_HOME` | Read by `init` only: the folder of Codex's MCP entry and [hooks](#hooks-for-codex). Default `<home>/.codex`. A relative value is refused. |
 | `GSD_ATLAS_STORE_DIR` | Absolute directory under which each repository's store lives, in a folder named by its store id. Wins over `store.dir` in the configuration file. A relative value is ignored with a warning. |
 | `XDG_CACHE_HOME` | Absolute path, used as the cache root. Default `<home>/.cache`. A relative value is ignored. `bug` writes its bundles below it. |
 | `XDG_STATE_HOME` | Absolute path, used as the state root. Default `<home>/.local/state`. The state folder `<state root>/gsd-atlas` holds saved diagnostics reports and the session ledger of `ask` and `tell`. |
@@ -701,9 +1011,12 @@ The configuration file is `<user-dir>/config.json`, read only from there and nev
 | `gc.graceMs` | whole number, 0 or more | How long a retired file version is kept when git does not have its blob. Default 24 hours. |
 | `permissions.allow` | array of `{ repo, executable, argsPrefix?, sha256? }` | Commands the command runner may start beyond its built-in read-only git rule. `repo` is an absolute path. `sha256` binds the entry to one exact command (executable, arguments and working directory); `gsd-atlas allow` writes entries of the form `{ repo, executable, sha256 }`. |
 | `host.hookPort` | whole number from 1024 to 65535 | The port the resident host serves agent hooks on, read when it starts. `gsd-atlas init` writes it; without it the host listens on 46375. |
-| `providers.disabled` | array of strings | Ids of built-in providers to turn off. `typescript` turns off the compiler (precise) tier. An id nobody knows is accepted and has no effect. |
+| `rules.sharedDir` | absolute path | The folder of the rules you share over your repositories, read beside each repository's `okf/` folder (see [gsd-atlas rules](#gsd-atlas-rules)). Only this file names it, never a repository. |
+| `providers.disabled` | array of strings | Ids of built-in providers to turn off. `typescript` turns off the compiler (precise) tier; `nodejs-api-data` turns off the download of Node's API data from nodejs.org; `typescript-eslint` turns off the run of the project's linter. An id nobody knows is accepted and has no effect. |
 
-A file that is larger than the cap, cannot be read, is not valid JSON or has a wrong key or value is ignored whole. Stderr then carries `gsd-atlas: warning user_config_ignored: The user configuration file was ignored: <reason>. Defaults are in effect.`
+A file that is larger than the cap, cannot be read, is not valid JSON or has a wrong key or value is ignored whole. Stderr then carries `gsd-atlas: warning user_config_ignored: The user configuration file was ignored: <reason>. Defaults are in effect, but the project's ESLint run and the download of Node's data are off until the file is repaired.`
+
+Those two are the exception to the defaults, since the file may have turned them off: the file is treated as if `providers.disabled` named `typescript-eslint` and `nodejs-api-data`. Data already in the catalog is still used, and the linter's rules are reported as not checked (`linter_disabled`). A missing file keeps both on. A resident host reads the file when it starts.
 
 ### Where the index lives
 

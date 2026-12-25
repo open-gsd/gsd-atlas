@@ -1,0 +1,376 @@
+/**
+ * The diff check end to end (GUIDE-09; plan 05-30): the payloads Claude Code sends around edits, shell commands and Stop,
+ * posted over the real hook port of a resident host to the addresses that `gsd-atlas init` installs. The test does to
+ * the files what each payload describes, as the agent's tool would.
+ *
+ * The Node API data is synthetic: the module, its functions, the version and the address are invented. Every test has its
+ * own repository, HOME, XDG and user directories and its own free port, and stops its host in cleanup.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+
+import { readVersion, residentHostPaths } from '../src/bin/compose.ts';
+import { serveResidentHost } from '../src/bin/gsd-atlas-host.ts';
+import { HOOK_TIMEOUTS_S, renderClaudeHooks } from '../src/cli/init-hooks.ts';
+import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
+import { catalogFile, defaultCacheRoot, openCatalog } from '../src/fact-store/index.ts';
+import { claudeHookOutputSchema, claudeStopOutputSchema, toTellEvent } from '../src/hook-adapters/index.ts';
+import { PROTOCOL_VERSION, createSocketHostClient } from '../src/host-client/index.ts';
+import type { Envelope, HostClient } from '../src/host-client/index.ts';
+import { readToken } from '../src/host-transport/index.ts';
+import { parseNodeApi } from '../src/sdk/index.ts';
+import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
+import { blockTestDownloads } from './test-helpers/no-downloads.ts';
+
+const FIXTURES = path.resolve(import.meta.dirname, '..', 'src', 'hook-adapters', '__fixtures__', 'claude-code');
+
+const NODE_VERSION = '24.99.0';
+const DOCUMENT = {
+  type: 'module',
+  source: 'doc/api/widgets.md',
+  modules: [
+    {
+      type: 'module',
+      name: 'widgets',
+      textRaw: 'Widgets',
+      methods: [{ type: 'method', name: 'frobnicate', textRaw: '`widgets.frobnicate()`', stability: 1.1, meta: { added: ['v24.0.0'] } }],
+    },
+  ],
+  // An experimental global that is not one of Node's own.
+  classes: [{ type: 'class', name: 'Sprocket', textRaw: 'Class: `Sprocket`', source: 'doc/api/globals.md', stability: 1, meta: { added: ['v24.0.0'] } }],
+};
+
+const PLAIN = "export const farewell = 'bye';\n";
+const BROKEN = "import { frobnicate } from 'node:widgets';\nexport const farewell = frobnicate();\n";
+const GREETING = "export const greeting = 'hi';\n";
+/** What a text says of a change that is in the file already (D-27). */
+const ALREADY_WRITTEN = /This change is already in the file\./;
+/** The first words of an escalation (D-19). */
+const ESCALATION = /Stop this change\./;
+const NOT_OWN = 'Not from this session:';
+const LATER = 'Commit and CI judge these files.';
+
+interface Hook {
+  readonly url: string;
+  readonly headers: Record<string, string>;
+}
+interface Group {
+  readonly matcher?: string;
+  readonly hooks: readonly Hook[];
+}
+
+interface World {
+  readonly repo: string;
+  /** The `hooks` table `init` writes for this host. */
+  readonly installed: Record<string, readonly Group[]>;
+  /** Close the host and serve again from the same directories, as after a restart. */
+  restart(): Promise<void>;
+}
+
+async function freePort(): Promise<number> {
+  const server = net.createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as net.AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+const ask = (client: HostClient, kind: string, args: unknown): Promise<Envelope> => client.handle({ protocol: PROTOCOL_VERSION, kind, args });
+
+const fixture = (made: World, name: string): Record<string, unknown> =>
+  JSON.parse(fs.readFileSync(path.join(FIXTURES, name), 'utf8').replaceAll('/work/demo', made.repo)) as Record<string, unknown>;
+
+/** Claude Code reads a matcher of names and separators as a list, and anything else as an unanchored pattern. */
+const matches = (matcher: string, tool: string): boolean =>
+  /^[\w\-, |]+$/.test(matcher) ? matcher.split(/[|,]/).some((name) => name.trim() === tool) : new RegExp(matcher).test(tool);
+
+/** Post a payload to the entry `init` installed for its event and tool, and give back the body of the answer. */
+async function hook(made: World, payload: Record<string, unknown>): Promise<string> {
+  const event = String(payload['hook_event_name']);
+  const tool = payload['tool_name'];
+  const group = made.installed[event]?.find((each) => each.matcher === undefined || matches(each.matcher, String(tool)));
+  const entry = group?.hooks[0];
+  assert.ok(entry !== undefined, `init installs a hook for ${event} ${String(tool ?? '')}`);
+  const reply = await fetch(entry.url, {
+    method: 'POST',
+    headers: { ...entry.headers, 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(20_000),
+  });
+  assert.equal(reply.status, 200);
+  const body = await reply.text();
+  if (body !== '') (event === 'Stop' ? claudeStopOutputSchema : claudeHookOutputSchema).parse(JSON.parse(body));
+  return body;
+}
+
+let calls = 0;
+/** Each tool call has its own id; with a repeated one the stored verdict answers. */
+const nextId = (): string => `toolu_demo_${String((calls += 1))}`;
+
+/** The PreToolUse of an edit by `tool`, in the session `session`. */
+function beforeEdit(made: World, tool: string, input: Record<string, unknown>, session?: string): Promise<string> {
+  const payload = { ...fixture(made, 'pre-tool-use-write.json'), tool_name: tool, tool_input: input, tool_use_id: nextId() };
+  return hook(made, session === undefined ? payload : { ...payload, session_id: session });
+}
+
+const written = (made: World, file: string, content: string, session?: string): Promise<string> =>
+  beforeEdit(made, 'Write', { file_path: path.join(made.repo, file), content }, session);
+
+/**
+ * The edit hook let the change through. The repository has no TypeScript installed, so the answer may name the rules it
+ * could not check, and says nothing else.
+ */
+function passes(body: string): void {
+  if (body === '') return;
+  const { hookSpecificOutput } = claudeHookOutputSchema.parse(JSON.parse(body));
+  const { additionalContext, ...rest } = hookSpecificOutput;
+  assert.deepEqual(rest, { hookEventName: 'PreToolUse' });
+  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Not checked: /);
+}
+
+const put = (made: World, file: string, content: string): void => fs.writeFileSync(path.join(made.repo, file), content);
+const held = (made: World, file: string): string => fs.readFileSync(path.join(made.repo, file), 'utf8');
+
+/** The two events of one shell command around what it does, and the text the second one gets beside its result. */
+async function command(made: World, run: () => void = () => {}): Promise<string> {
+  const after = fixture(made, 'post-tool-use-bash.json');
+  after['tool_use_id'] = nextId();
+  const { tool_response: _response, ...before } = after;
+  assert.equal(await hook(made, { ...before, hook_event_name: 'PreToolUse' }), '', 'a command is never refused');
+  run();
+  const body = await hook(made, after);
+  if (body === '') return '';
+  return String(claudeHookOutputSchema.parse(JSON.parse(body)).hookSpecificOutput.additionalContext);
+}
+
+async function atStop(made: World): Promise<{ readonly decision?: string; readonly reason?: string; readonly systemMessage?: string }> {
+  const body = await hook(made, fixture(made, 'stop.json'));
+  return body === '' ? {} : claudeStopOutputSchema.parse(JSON.parse(body));
+}
+
+/**
+ * A denied write of another session: its answer says that the grammars and the facts are loaded. It changes no file. Until
+ * they are, a write goes ahead unchecked, so it is asked again.
+ */
+async function loaded(made: World): Promise<void> {
+  let body = '';
+  for (let attempt = 0; attempt < 50 && !body.includes('"permissionDecision":"deny"'); attempt += 1) {
+    body = await written(made, 'src/warm-up.ts', BROKEN, 'session-warm-up');
+  }
+  assert.match(body, /"permissionDecision":"deny"/);
+}
+
+/** A repository with a confirmed profile, the synthetic Node API data in the catalog, and a resident host serving them. */
+async function world(t: TestContext): Promise<World> {
+  const repo = await createTempGitRepo({ runner: createRealRunner({ decide: allowAll }) });
+  repo.write('package.json', `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=24.0.0' } })}\n`);
+  repo.write('src/greet.ts', GREETING);
+  repo.write('src/old.ts', "export const old = 'kept';\n");
+  repo.write('src/gone.ts', "export const gone = 'soon';\n");
+  await repo.commitAll('the project');
+
+  const user = makeTempDir();
+  const home = repo.envOverlay['HOME'] as string;
+  const port = await freePort();
+  fs.writeFileSync(path.join(user.path, 'config.json'), JSON.stringify({ host: { hookPort: port } }));
+  blockTestDownloads(user.path);
+  const env = {
+    ...process.env,
+    ...repo.envOverlay,
+    XDG_STATE_HOME: path.join(home, '.local', 'state'),
+    GSD_ATLAS_USER_DIR: user.path,
+    GSD_ATLAS_STATE_DIR: undefined,
+    GSD_ATLAS_STORE_DIR: undefined,
+  };
+
+  const catalog = await openCatalog({ file: catalogFile(defaultCacheRoot(env, home)) });
+  const parsed = parseNodeApi(DOCUMENT, { version: NODE_VERSION, sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt: '2026-12-23T00:00:00.000Z' });
+  assert.ok(!('error' in parsed), JSON.stringify(parsed));
+  catalog.replaceSdk(parsed.sdk, parsed.symbols);
+  catalog.close();
+
+  const serve = async () => {
+    const started = await serveResidentHost({ env, home, cwd: repo.dir, stderr: { write: () => true }, onStopped: () => {} });
+    assert.ok(started.role === 'serving', `the host serves: ${started.role}`);
+    return started;
+  };
+  let host = await serve();
+  t.after(async () => {
+    await host.stop();
+    user.cleanup();
+    repo.cleanup();
+  });
+
+  const paths = residentHostPaths(env, home);
+  const client = createSocketHostClient({
+    paths,
+    origin: 'cli',
+    build: readVersion(),
+    cwd: repo.dir,
+    launch: () => Promise.reject(new Error('the host is already serving')),
+  });
+  const preview = await ask(client, 'profile_preview', { repo: repo.dir });
+  assert.equal(preview.ok, true, JSON.stringify(preview.diagnostics));
+  const { sha256 } = preview.data as { readonly sha256: string };
+  const confirmed = await ask(client, 'profile_confirm', { repo: repo.dir, sha256, human_id: 'reviewer' });
+  assert.equal(confirmed.ok, true, JSON.stringify(confirmed.diagnostics));
+  // What the confirmation wrote is the project's, not a change of a session.
+  await repo.commitAll('confirm the profile');
+
+  const settings = renderClaudeHooks(null, {
+    port,
+    tokenDelivery: 'literal',
+    token: readToken(paths.hookToken) ?? '',
+    nodePath: process.execPath,
+    cliEntry: '/opt/gsd-atlas/dist/bin/gsd-atlas.js',
+    timeouts: HOOK_TIMEOUTS_S,
+  });
+  assert.equal(settings.kind, 'ok');
+
+  const made: World = {
+    repo: repo.dir,
+    installed: (JSON.parse(settings.kind === 'ok' ? settings.text : '{}') as { hooks: World['installed'] }).hooks,
+    async restart() {
+      await host.stop();
+      host = await serve();
+      await loaded(made);
+    },
+  };
+  // The session's first event, which its command hook tells over the socket.
+  const start = toTellEvent('SessionStart', fixture(made, 'session-start-startup.json'));
+  assert.ok(start !== undefined);
+  assert.equal((await ask(client, 'tell', start)).ok, true);
+  await loaded(made);
+  return made;
+}
+
+test('the same change through a shell escalates', async (t) => {
+  const made = await world(t);
+  assert.match(await written(made, 'src/farewell.ts', BROKEN), /"permissionDecision":"deny"/);
+
+  const told = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  assert.match(told, ALREADY_WRITTEN);
+  assert.match(told, ESCALATION);
+  assert.match(told, /widgets/);
+
+  const first = await atStop(made);
+  assert.equal(first.decision, 'block');
+  assert.match(String(first.reason), ALREADY_WRITTEN);
+
+  const second = await atStop(made);
+  assert.equal(second.decision, undefined, 'the session can end');
+  assert.match(String(second.systemMessage), ESCALATION);
+  // Atlas changes no file.
+  assert.equal(held(made, 'src/farewell.ts'), BROKEN);
+});
+
+test('a shell write of a new break is redirected as written, and a corrected file holds nothing', async (t) => {
+  const made = await world(t);
+  const told = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  assert.match(told, ALREADY_WRITTEN);
+  assert.match(told, /Approved way:/);
+  assert.doesNotMatch(told, ESCALATION);
+
+  // The correction is the agent's own, through an edit that is let through.
+  const file_path = path.join(made.repo, 'src/farewell.ts');
+  passes(await beforeEdit(made, 'Write', { file_path, content: PLAIN }));
+  put(made, 'src/farewell.ts', PLAIN);
+  assert.deepEqual(await atStop(made), {});
+});
+
+test("the agent's own allowed edits are not foreign at Stop", async (t) => {
+  const made = await world(t);
+  passes(await written(made, 'src/farewell.ts', PLAIN));
+  put(made, 'src/farewell.ts', PLAIN);
+  const file_path = path.join(made.repo, 'src/greet.ts');
+  passes(await beforeEdit(made, 'Edit', { file_path, old_string: "'hi'", new_string: "'hello'" }));
+  put(made, 'src/greet.ts', GREETING.replace("'hi'", "'hello'"));
+
+  assert.equal(await command(made), '');
+  assert.deepEqual(await atStop(made), {});
+
+  put(made, 'src/greet.ts', GREETING.replace("'hi'", "'hey'"));
+  assert.deepEqual(await atStop(made), { systemMessage: `${NOT_OWN} src/greet.ts\n${LATER}` });
+});
+
+test('an allowed Xcode write is not foreign at Stop', async (t) => {
+  const made = await world(t);
+  const at = (file: string): string => path.join(made.repo, file);
+
+  passes(await beforeEdit(made, 'mcp__xcode__XcodeWrite', { filePath: at('src/made.ts'), content: PLAIN }));
+  put(made, 'src/made.ts', PLAIN);
+  passes(await beforeEdit(made, 'mcp__xcode__XcodeUpdate', { filePath: at('src/greet.ts'), oldString: "'hi'", newString: "'hello'" }));
+  put(made, 'src/greet.ts', GREETING.replace("'hi'", "'hello'"));
+  passes(await beforeEdit(made, 'mcp__xcode__XcodeMV', { sourcePath: at('src/old.ts'), destinationPath: at('src/moved.ts') }));
+  fs.renameSync(at('src/old.ts'), at('src/moved.ts'));
+  passes(await beforeEdit(made, 'mcp__xcode__XcodeRM', { filePath: at('src/gone.ts') }));
+  fs.rmSync(at('src/gone.ts'));
+
+  assert.equal(await command(made), '');
+  assert.deepEqual(await atStop(made), {});
+
+  put(made, 'src/moved.ts', "export const old = 'changed';\n");
+  assert.deepEqual(await atStop(made), { systemMessage: `${NOT_OWN} src/moved.ts\n${LATER}` });
+});
+
+test('a file changed before the command is named as not from this session', async (t) => {
+  const made = await world(t);
+  put(made, 'src/other.ts', PLAIN);
+  assert.equal(await command(made), `${NOT_OWN} src/other.ts`);
+  // Each file is said once.
+  assert.deepEqual(await atStop(made), {});
+});
+
+test('a break written after the last command does not hold at Stop', async (t) => {
+  const made = await world(t);
+  assert.equal(await command(made), '');
+  put(made, 'src/late.ts', BROKEN);
+
+  assert.deepEqual(await atStop(made), { systemMessage: `${NOT_OWN} src/late.ts\n${LATER}` });
+  assert.deepEqual(await atStop(made), {});
+});
+
+test('Stop still holds after a restart', async (t) => {
+  const made = await world(t);
+  assert.match(await command(made, () => put(made, 'src/farewell.ts', BROKEN)), ALREADY_WRITTEN);
+
+  await made.restart();
+
+  const first = await atStop(made);
+  assert.equal(first.decision, 'block');
+  assert.match(String(first.reason), ALREADY_WRITTEN);
+});
+
+test('a global that browsers have too is told after a command only in a file that loads a Node module', async (t) => {
+  const made = await world(t);
+  const BARE = 'new Sprocket();\n';
+  const NODE = `import 'node:fs';\n${BARE}`;
+
+  // The answer may still name rules that could not be checked, so it is only asked not to name the global.
+  assert.doesNotMatch(await command(made, () => put(made, 'src/page.ts', BARE)), /Sprocket/);
+  assert.deepEqual(await atStop(made), {});
+
+  // The use was counted before, so loading a Node module later makes it no new one.
+  assert.doesNotMatch(await command(made, () => put(made, 'src/page.ts', NODE)), /Sprocket/);
+  assert.deepEqual(await atStop(made), {});
+
+  const told = await command(made, () => put(made, 'src/server.ts', NODE));
+  assert.match(told, ALREADY_WRITTEN);
+  assert.match(told, /global#Sprocket/);
+  const first = await atStop(made);
+  assert.equal(first.decision, 'block');
+  assert.match(String(first.reason), /global#Sprocket/);
+
+  assert.doesNotMatch(await command(made, () => put(made, 'src/server.ts', BARE)), ALREADY_WRITTEN);
+  assert.deepEqual(await atStop(made), {});
+
+  // The edit hook says the same of the same two texts.
+  const advised = await written(made, 'src/view.ts', BARE);
+  assert.doesNotMatch(advised, /permissionDecision/);
+  assert.match(advised, /global#Sprocket in src\/view\.ts: .*browsers have this global too\./);
+  assert.match(await written(made, 'src/worker.ts', NODE), /"permissionDecision":"deny"/);
+});

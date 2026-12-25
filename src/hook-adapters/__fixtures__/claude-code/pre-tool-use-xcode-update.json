@@ -1,0 +1,15 @@
+{
+  "session_id": "session-demo-1",
+  "transcript_path": "/work/demo/.transcripts/session-demo-1.jsonl",
+  "cwd": "/work/demo",
+  "permission_mode": "default",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "mcp__plugin_demo_xcode__XcodeUpdate",
+  "tool_input": {
+    "filePath": "src/greet.ts",
+    "oldString": "export const greeting = 'hi';",
+    "newString": "export const greeting = 'hello';",
+    "replaceAll": true
+  },
+  "tool_use_id": "toolu_demo_xcode_update_1"
+}

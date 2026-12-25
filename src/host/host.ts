@@ -11,9 +11,10 @@
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { compilerWorkerShape, createRealRunner, decide } from '../command-runner/index.ts';
+import { z } from 'zod';
+import { compilerWorkerShape, createRealRunner, decide, eslintWorkerShape } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
-import { SchemaTooNew, findExistingStore, probeStore } from '../fact-store/index.ts';
+import { SchemaTooNew, catalogFile, findExistingStore, probeStore } from '../fact-store/index.ts';
 import type { ResolveStoreLocationInput } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, createAnswerId, diagnostic, failEnvelope, okEnvelope, systemClock } from '../facts/index.ts';
 import type { Envelope, Request } from '../facts/index.ts';
@@ -25,7 +26,9 @@ import { resolveModules } from '../lang/index.ts';
 import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
 import { ERROR_SCHEMA, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
-import type { GuideStatus, GuidedRefusal } from '../query/index.ts';
+import type { GuideStatus, GuidedRefusal, RuleCounts } from '../query/index.ts';
+import { resolveLinterWorkerPath } from '../rulebook/index.ts';
+import type { ProfileReading } from '../rulebook/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { DEFAULT_TENANT_TUNING, FLIGHT_FILE, FLIGHT_PREVIOUS_FILE, createFlightRecorder, createTenant, noRecentEnvelope, notIndexedNoStore } from '../tenant/index.ts';
@@ -37,17 +40,30 @@ import type { BugDeps, BugRepoData, BugWant } from './bug.ts';
 import { HOST_DEFAULTS } from './defaults.ts';
 import { DIAGNOSTICS_KIND, factsFromStatus, handleDiagnostics, platformFactsOf } from './diagnostics.ts';
 import type { DiagnosticsDeps, RepoFacts } from './diagnostics.ts';
+import { NODE_DATA_PROVIDER, createFactsKeeper, factsRange } from './facts.ts';
 import { ASK_KIND, TELL_KIND, composeGuide, statusGuide } from './guide.ts';
 import { HISTORY_KIND, runHistory } from './history.ts';
+import { LINTER_PROVIDER } from './linter.ts';
 import { createTier } from './tiers.ts';
 import type { HistoryDeps } from './history.ts';
 import { createIdleRegistry } from './idle-registry.ts';
 import { LANG_KINDS, handleLang } from './lang.ts';
+import { checkRequest } from './check.ts';
+import type { CheckRequestDeps } from './check.ts';
+import { createProfileReader } from './profile-reading.ts';
+import { GIT_HOOK_KIND, gitHookRequest } from './git-hook.ts';
+import type { GitHookDeps } from './git-hook.ts';
 import { handleProfile, isProfileKind } from './profile.ts';
 import type { ProfileKind } from './profile.ts';
-import { classFor, isAdmissionOnly, isRepoKind, parseRepoArgs, resolveRepository, short } from './route.ts';
+import { DEFAULT_SINCE, classFor, firstProblem, isAdmissionOnly, isRepoKind, parseRepoArgs, parseSince, resolveRepository, short } from './route.ts';
 import type { RepoArgs, RepoKind, Resolved, Selection } from './route.ts';
+import { composeRulebook } from './rulebook.ts';
+import { createRuleSets, rulesRequest } from './rules.ts';
+import type { RulesRequestDeps } from './rules.ts';
+import { CHECK_KIND } from './types.ts';
 import type { Host, HostOptions, RequestContext } from './types.ts';
+import { createVerdictMetrics } from './verdict-metrics.ts';
+import { boundedByStart, loadJudgingGrammars, shareLoads } from './warm.ts';
 
 const ignore = (): void => {};
 
@@ -93,10 +109,14 @@ export interface IndexStateData {
 export function createHost(options: HostOptions): Host {
   const tenants = new Map<string, Promise<Tenant>>();
   const clock = options.clock ?? systemClock;
+  // What the rules did, as counts in a file for each repository under the state folder (MEAS-01). `metrics: false` stops it.
+  const verdictMetrics = createVerdictMetrics({ stateDir: options.stateDir, enabled: options.metrics !== false, clock });
   const config = options.config ?? {};
   const hostCwd = options.cwd ?? options.roots.repoRoot;
   const cacheRoot = options.cacheRoot ?? path.join(options.userDir ?? options.roots.userDir, 'cache');
   let closed = false;
+  // One reader for every answer about the profile, so that they agree and share what was read from HEAD.
+  const profiles = createProfileReader();
 
   // WR-10: a tenant, and a history module host, idle for the approved `host.idleEvictMs` is closed and forgotten.
   // `closing` holds a tenant that is being closed, so a request for the same store waits for its lease to go.
@@ -114,10 +134,11 @@ export function createHost(options: HostOptions): Host {
   const userList = options.userPermissions ?? ((): UserPermissions | undefined => config.permissions);
   const grantedTo = (context: RequestContext): UserPermissions | undefined => permissionsFor(context.origin, context.allowBuild, userList());
   const transport = options.transport ?? (composedContext.origin === 'cli' ? 'in-process' : 'stdio');
-  // The compiler worker is started only through the runner's exact built-in shape (plan 03-19), built here from the running
-  // Node and the package's own worker file. A Host given its own runner was composed with the same shape.
-  const builtinShapes = (): [ReturnType<typeof compilerWorkerShape>] => [
+  // The compiler and linter workers are started only through the runner's exact built-in shapes (plans 03-19 and 05-28),
+  // built here from the running Node and the package's own worker files. A Host given its own runner was composed with them.
+  const builtinShapes = (): ReturnType<typeof compilerWorkerShape>[] => [
     compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() }),
+    eslintWorkerShape({ execPath: process.execPath, workerPath: resolveLinterWorkerPath() }),
   ];
   // Git and the built-in workers: this runner needs no user list.
   const getRunner = (): CommandRunner => (runner ??= createRealRunner({ builtinShapes: builtinShapes() }));
@@ -184,7 +205,10 @@ export function createHost(options: HostOptions): Host {
    * this Host's own table and runner, and a tier the user turned off starts nothing (plan 03-23).
    */
   const knownAdapters: readonly string[] = options.knownAdapters ?? [];
-  const disabledProviders: readonly string[] = config.providers?.disabled ?? [];
+  // A settings file that could not be read may have turned off the project's linter, which runs repository code, or the
+  // download. Both stay off until it is repaired (the Open GSD team's ruling on WR-B7).
+  const disabledProviders: readonly string[] =
+    options.configIgnored === true ? [LINTER_PROVIDER, NODE_DATA_PROVIDER] : (config.providers?.disabled ?? []);
   function tierFor(id: string): PreciseTier | undefined {
     if (!knownAdapters.includes(id)) return undefined;
     const tier = createTier(id, {
@@ -224,7 +248,7 @@ export function createHost(options: HostOptions): Host {
       ...(options.resolverFactory === undefined ? {} : { resolverFactory: options.resolverFactory }),
       ...(options.hostStart === undefined
         ? {}
-        : { guide: (worktree?: string) => guideStatus({ tree: resolved.tree, worktree: worktree ?? resolved.worktree }) }),
+        : { guide: (worktree?: string) => guideStatus({ ...resolved, worktree: worktree ?? resolved.worktree }) }),
       ...(options.version === undefined ? {} : { version: options.version }),
       ...(options.metrics === undefined ? {} : { metrics: options.metrics }),
       ...(options.eventSource === undefined ? {} : { eventSource: options.eventSource }),
@@ -343,7 +367,7 @@ export function createHost(options: HostOptions): Host {
           if (kind === 'rate' && parsed.rate !== undefined && parsed.rate.scope !== 'feature' && parsed.rate.answerId === undefined) {
             return noRecentEnvelope(parsed.rate.scope);
           }
-          return kind === 'status' || kind === 'atlas_status' ? unindexedStatus(kind, resolved) : notIndexedNoStore();
+          return kind === 'status' || kind === 'atlas_status' ? unindexedStatus(kind, resolved, parsed.sinceMs) : notIndexedNoStore();
         }
       } catch (error) {
         return tenantFailure(error);
@@ -381,17 +405,34 @@ export function createHost(options: HostOptions): Host {
     return reply;
   }
 
+  /**
+   * What the rules did in `repo` in the last `sinceMs`. The counts of verdicts are a file of their own (plan 05-38).
+   * Undefined: this Host keeps no state, so it counts nothing and says nothing of counts.
+   */
+  async function countsOf(repo: Resolved, sinceMs: number): Promise<RuleCounts | undefined> {
+    if (options.stateDir === undefined) return undefined;
+    const now = clock.now();
+    const { recording, reason, rules } = await verdictMetrics.report(repo, { since: now - sinceMs, until: now });
+    const { verdicts, findings, unchecked } = rules;
+    return { recording, ...(reason === undefined ? {} : { reason }), verdicts, findings, unchecked };
+  }
+
   /** The resident host's part of a status answer. Only that host records a start to report. */
-  async function guideStatus(repo: Pick<Resolved, 'tree' | 'worktree'>): Promise<GuideStatus | undefined> {
+  async function guideStatus(repo: Resolved, counts?: RuleCounts): Promise<GuideStatus | undefined> {
     const start = options.hostStart;
     if (start === undefined) return undefined;
-    return statusGuide(repo, {
+    // The window of an `atlas_status`, which names none.
+    const counted = counts ?? (await countsOf(repo, parseSince(DEFAULT_SINCE) as number));
+    const shown = await statusGuide(repo, {
       start,
       transport: options.transport ?? 'unix-socket',
       hookPort: options.hookPort?.() ?? 'off',
       hookRefusals: options.hookRefusals?.() ?? { token_rejected: 0, token_unreadable: 0, malformed: 0, last_at: null },
       outages: guide.outageCounts(),
+      readProfile: profiles.read,
+      ...(await guide.statusParts(repo)),
     });
+    return counted === undefined ? shown : { ...shown, counts: counted };
   }
 
   const withHookPortWarning = (reply: Envelope): Envelope =>
@@ -399,9 +440,18 @@ export function createHost(options: HostOptions): Host {
 
   async function statusWithHooks(tenant: Tenant, resolved: Resolved, sinceMs: number): Promise<Envelope> {
     const answered = await tenant.statusEnvelope(sinceMs);
-    const shown = await guideStatus(resolved);
-    const reply =
-      shown === undefined || answered.data === null ? answered : { ...answered, data: { ...(answered.data as object), guide: shown } };
+    const counts = await countsOf(resolved, sinceMs);
+    const shown = await guideStatus(resolved, counts);
+    let reply = answered;
+    if (answered.data !== null && counts !== undefined) {
+      const data = answered.data as { readonly report?: { readonly rules?: object } };
+      const { verdicts, findings, unchecked } = counts;
+      // The panel's own rules part holds the counts too, so a reader of `report` finds them where it looked.
+      const report = data.report?.rules === undefined ? {} : { report: { ...data.report, rules: { ...data.report.rules, verdicts, findings, unchecked } } };
+      reply = { ...answered, data: { ...data, ...report, ...(shown === undefined ? {} : { guide: shown }) } };
+    } else if (answered.data !== null && shown !== undefined) {
+      reply = { ...answered, data: { ...(answered.data as object), guide: shown } };
+    }
     return withHookPortWarning(reply);
   }
 
@@ -409,8 +459,10 @@ export function createHost(options: HostOptions): Host {
    * `status` and `atlas_status` with no index: the same refusal, with the resident host's part beside it, which needs no
    * index to know (PROF-05). Like the refusal itself it opens no tenant and writes nothing.
    */
-  async function unindexedStatus(kind: 'status' | 'atlas_status', resolved: Resolved): Promise<GuidedRefusal> {
-    const shown = await guideStatus(resolved).catch(() => undefined);
+  async function unindexedStatus(kind: 'status' | 'atlas_status', resolved: Resolved, sinceMs: number): Promise<GuidedRefusal> {
+    const shown = await countsOf(resolved, sinceMs)
+      .then((counts) => guideStatus(resolved, counts))
+      .catch(() => undefined);
     const reply: GuidedRefusal = shown === undefined ? notIndexedNoStore() : { ...notIndexedNoStore(), guide: shown };
     return kind === 'status' ? withHookPortWarning(reply) : reply;
   }
@@ -713,9 +765,112 @@ export function createHost(options: HostOptions): Host {
     }
   }
 
+  // Node's data for the rules: who may start a download, and when. Without `options.fetch` nothing is ever requested.
+  const background = options.background === true;
+  const facts = createFactsKeeper({
+    catalog: { file: catalogFile(cacheRoot) },
+    clock,
+    disabled: disabledProviders.includes(NODE_DATA_PROVIDER),
+    fetch: options.fetch,
+    background,
+  });
+
+  // The repository's rules and the shared folder's (D-24), which only the person's own settings name.
+  const rules = createRuleSets({
+    catalog: { file: catalogFile(cacheRoot) },
+    sharedDir: config.rules?.sharedDir,
+    configIgnored: options.configIgnored === true,
+    clock,
+  });
+  /** The rule sets being loaded. */
+  const loading = new Set<Promise<unknown>>();
+
+  /**
+   * The rules of `repo` are loaded, and the facts a confirmed profile needs are built if the catalog lacks them. It
+   * starts the work and does not wait.
+   */
+  function wantFacts(reading: ProfileReading, repo: Resolved): void {
+    const load: Promise<unknown> = rules
+      .forRepository(repo)
+      .catch(ignore)
+      .finally(() => loading.delete(load));
+    loading.add(load);
+    const range = factsRange(reading);
+    if (range !== null) facts.want(range);
+    facts.wantTypes(repo, reading);
+  }
+
+  /** The profile of `repo` as it stands, or with `committed` in place of HEAD. Null: it can not be read. */
+  const readingOf = async (repo: Resolved, committed?: string): Promise<ProfileReading | null> => {
+    try {
+      return await profiles.read(repo, committed);
+    } catch {
+      return null;
+    }
+  };
+
+  /** The range `repo` needs facts for. Null: none, or its profile can not be read. */
+  const factsRangeOf = async (repo: Resolved): Promise<string | null> => {
+    const reading = await readingOf(repo);
+    return reading === null ? null : factsRange(reading);
+  };
+
+  const rulesDeps: RulesRequestDeps = {
+    verdictMetrics,
+    sets: rules,
+    resolve: (selection) => resolveRepository(selection, hostCwd, makeTree),
+    facts,
+    factsRangeOf,
+    held: (job) => held('rules', classFor('allow'), job),
+  };
+
+  // The rules an edit or a write is judged by. The SDK catalog is opened by the first one.
+  // A process that stays loads the judging grammars at its start, and the Rulebook gets those same loads.
+  const engine = background ? shareLoads(options.engine) : options.engine;
+  const rulebook = composeRulebook({
+    engine,
+    roots: options.roots,
+    catalogFile: catalogFile(cacheRoot),
+    clock,
+    typesOf: (repo) => facts.typesOf(repo),
+    ruleSets: rules,
+  });
+
+  // The check of a diff (plan 05-31): the same judgement as an edit's, in the full lane, with the linter.
+  const checkDeps: CheckRequestDeps = {
+    verdictMetrics,
+    rulebook,
+    ruleSets: rules,
+    facts,
+    readingOf,
+    makeTree,
+    runner: getRunner,
+    disabled: disabledProviders,
+    resolve: (selection) => resolveRepository(selection, hostCwd, makeTree),
+    admit: (job) => admitted('check', classFor('allow'), job),
+  };
+
+  // The git pre-commit hook (plan 05-36): a repository and its hooks folder, no tenant and no store.
+  const gitHookDeps: GitHookDeps = {
+    resolve: (selection) => resolveRepository(selection, hostCwd, makeTree),
+    held: (job) => held('git-hook', classFor('allow'), job),
+  };
+
+  let warming: Promise<void> | undefined;
+  /** What the catalog holds, and in a process that stays the grammars and the recheck. One load for every caller. */
+  function warm(): Promise<void> {
+    if (closed) return Promise.resolve();
+    warming ??= Promise.allSettled([facts.warm(), background ? loadJudgingGrammars(engine, options.roots) : undefined]).then(ignore);
+    return warming;
+  }
+
   // `ask` and `tell` (ADR 31): one Guide for every surface. Its ledger is opened by the first of them.
   const guide = composeGuide({
+    // Where nothing is loaded ahead, the first edit loads what it needs and waits for it.
+    rulebook: background ? boundedByStart(rulebook, warm, clock) : rulebook,
+    verdictMetrics,
     stateDir: options.stateDir,
+    diffDeadlineMs: options.diffDeadlineMs,
     clock,
     cwd: hostCwd,
     // The very path a `code_*` request takes, with the powers of whoever asked.
@@ -723,6 +878,10 @@ export function createHost(options: HostOptions): Host {
     resolveRepo: (directory) => resolveRepository({ repo: directory }, hostCwd, makeTree),
     freshness,
     outageLog: options.outageLog,
+    readProfile: profiles.read,
+    onReading: wantFacts,
+    asking: { check: checkDeps, ruleSets: rules, facts },
+    version: options.version ?? '0.0.0',
   });
 
   /** The profile kinds: the repository is resolved as for every other kind; no tenant and no store is needed. */
@@ -731,6 +890,12 @@ export function createHost(options: HostOptions): Host {
       clock,
       version: options.version ?? '0.0.0',
       resolveRepo: (selection: Selection) => resolveRepository(selection, hostCwd, makeTree),
+      readProfile: profiles.read,
+      onConfirmed: (repo: Resolved): void => {
+        void readingOf(repo).then((reading) => {
+          if (reading !== null) wantFacts(reading, repo);
+        });
+      },
     };
     return held('profile', classFor('allow'), () => handleProfile(kind, request, context, deps));
   }
@@ -761,6 +926,11 @@ export function createHost(options: HostOptions): Host {
   async function route(request: Request, context: RequestContext): Promise<Envelope> {
     // Only a person at a terminal may approve, control diagnostics, make a bug bundle or rate.
     const person = context.origin === 'cli';
+    if (request.kind.startsWith('rules_')) return rulesRequest(request, context, rulesDeps);
+    // Open to every origin: a check writes nothing. What only a person may name is refused inside.
+    if (request.kind === CHECK_KIND) return checkRequest(request, context, checkDeps);
+    // Only a person installs a hook; an agent is refused inside, before the arguments are read.
+    if (request.kind === GIT_HOOK_KIND) return gitHookRequest(request, context, gitHookDeps);
     if ((LANG_KINDS as readonly string[]).includes(request.kind)) {
       const approved = await approvalCheck(request, context);
       return handleLang(request, {
@@ -773,7 +943,12 @@ export function createHost(options: HostOptions): Host {
     }
     if (request.kind === HISTORY_KIND) return historyRequest(request);
     // Both are open to every origin: `ask` writes nothing durable and a verdict grants no power.
-    if (request.kind === TELL_KIND) return guide.tell(request, context);
+    if (request.kind === TELL_KIND) {
+      const reply = await guide.tell(request, context);
+      // A rule set read for this event is loaded before the agent goes on, so that judging its next edit starts nothing.
+      await Promise.all(loading);
+      return reply;
+    }
     if (request.kind === ASK_KIND) return guide.ask(request, context);
     // Every origin may preview and read a profile; only a person may confirm one.
     if (isProfileKind(request.kind)) return profileRequest(request.kind, request, context);
@@ -825,6 +1000,8 @@ export function createHost(options: HostOptions): Host {
 
     closeTenant,
 
+    warm,
+
     async close(): Promise<void> {
       closed = true;
       // No idle timer may fire during shutdown (WR-10).
@@ -835,6 +1012,12 @@ export function createHost(options: HostOptions): Host {
       historyModules.clear();
       await Promise.all(modules.map((each) => each.dispose().catch(ignore)));
       await guide.close().catch(ignore);
+      // Writes the counts that are still queued.
+      await verdictMetrics.close().catch(ignore);
+      // Aborts a download that still runs, so that closing never waits for one.
+      await facts.close().catch(ignore);
+      await rulebook.close().catch(ignore);
+      await rules.close().catch(ignore);
     },
   };
 }

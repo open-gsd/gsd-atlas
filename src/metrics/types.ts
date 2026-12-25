@@ -3,12 +3,13 @@ import type { DriverModule, DriverName } from '../sqlite/index.ts';
 import type { Migration } from './migrations.ts';
 
 /**
- * The closed vocabulary of the Metrics module (MET-01, D-17). Metrics stores counters and histograms, and since
- * plan 03-17 the ratings a person gave (a closed value and a random id or a feature name from a closed list):
- * every string that can reach metrics.db is a member of one of the lists below, a bucket label, a UTC hour or
- * day string derived from them, or a random answer or session id that matches its pattern. There is no free-text
- * field in any event type, so a path, a symbol name, a prompt or source text cannot be recorded by accident
- * (privacy prohibition).
+ * The closed vocabulary of the Metrics module (MET-01, D-17). Metrics stores counters and histograms, since plan
+ * 03-17 the ratings a person gave (a closed value and a random id or a feature name from a closed list), and since
+ * plan 05-06 counts of what the rules did (MEAS-01): every string that can reach metrics.db is a member of one of
+ * the lists below, a bucket label, a UTC hour or day string derived from them, or a random answer or session id
+ * that matches its pattern. There is no free-text field in any event type, so a path, a symbol name, a rule id a
+ * person wrote, a prompt or source text cannot be recorded by accident (privacy prohibition). The counts stay on
+ * the person's machine.
  */
 
 /** The MCP tools an answer can come from. */
@@ -37,6 +38,80 @@ export type RatingScope = (typeof RATING_SCOPES)[number];
 /** The three values of a rating. There is no free-text note in this phase. */
 export const RATING_VALUES = ['up', 'meh', 'down'] as const;
 export type RatingValue = (typeof RATING_VALUES)[number];
+
+/**
+ * The moments a verdict is counted at (plan 05-06). The Guide calls the first two `before` and `after`; the host
+ * holds the one mapping.
+ */
+export const VERDICT_MOMENTS = ['before_edit', 'after_command', 'stop', 'commit', 'ci', 'asked'] as const;
+export type VerdictMoment = (typeof VERDICT_MOMENTS)[number];
+
+export const VERDICT_KINDS = ['proceed', 'redirect', 'escalate'] as const;
+export type VerdictKind = (typeof VERDICT_KINDS)[number];
+
+/**
+ * Which kind of rule a finding came from. A family names a built-in check, or says only that a person wrote the rule
+ * (`authored`) or a business shared it (`shared`): the id or title of a hand-written rule is never recorded.
+ */
+export const RULE_FAMILIES = [
+  'api_availability',
+  'experimental_api',
+  'deprecated_api',
+  'required_reason_api',
+  'protected_files',
+  'unreviewed_approval',
+  'authored',
+  'shared',
+] as const;
+export type RuleFamily = (typeof RULE_FAMILIES)[number];
+
+/**
+ * How a finding ended. The last three stay apart (D-22): a person allowed the use, a person lowered the rule, or the
+ * advice was given and the code was committed unchanged.
+ */
+export const FINDING_OUTCOMES = [
+  'followed_first_time',
+  'followed_after_redirect',
+  'reached_commit',
+  'person_allowed',
+  'rule_lowered',
+  'advice_committed_unchanged',
+] as const;
+export type FindingOutcome = (typeof FINDING_OUTCOMES)[number];
+
+/**
+ * Why a rule could not be checked. The Guide publishes the same list as `UNCHECKED_REASONS`; neither module imports
+ * the other, so a test in the host holds the two equal.
+ */
+export const UNCHECKED_CODES = [
+  'sdk_facts_missing',
+  'typescript_facts_missing',
+  'engines_range_missing',
+  'catalog_unavailable',
+  'language_not_supported',
+  'parse_failed',
+  'file_too_large',
+  'full_lane_only',
+  'linter_disabled',
+  'linter_not_installed',
+  'linter_config_error',
+  'linter_config_not_committed',
+  'linter_timeout',
+  'linter_parse_error',
+  'shared_rules_unreadable',
+  'user_config_ignored',
+  'rule_unreadable',
+  'look_unfinished',
+] as const;
+export type UncheckedCode = (typeof UNCHECKED_CODES)[number];
+
+/** What answered a question that came up while grilling: a lookup, or a question put to a person. */
+export const GRILLING_ANSWERS = ['lookup', 'question'] as const;
+export type GrillingAnswer = (typeof GRILLING_ANSWERS)[number];
+
+/** The metric names of the rule counts table. */
+export const RULE_METRICS = ['verdicts', 'findings', 'unchecked', 'shadow', 'grilling'] as const;
+export type RuleMetric = (typeof RULE_METRICS)[number];
 
 /** Latency histogram upper edges in ms (a value equal to an edge counts in that bucket); one overflow bucket follows. */
 export const LATENCY_BUCKETS_MS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000] as const;
@@ -157,11 +232,47 @@ export type RatingEvent =
   | { readonly kind: 'rating'; readonly scope: 'feature'; readonly value: RatingValue; readonly feature: RatingFeature }
   | { readonly kind: 'rating'; readonly scope: 'session'; readonly value: RatingValue; readonly sessionId: string };
 
+/** One verdict. `unchecked` holds one reason for each rule that could not be checked, so a reason may repeat. */
+export interface VerdictEvent {
+  readonly kind: 'verdict';
+  readonly moment: VerdictMoment;
+  readonly verdict: VerdictKind;
+  readonly unchecked: readonly UncheckedCode[];
+}
+
+/** `count` findings of one family that ended the same way. */
+export interface FindingEvent {
+  readonly kind: 'finding';
+  readonly family: RuleFamily;
+  readonly outcome: FindingOutcome;
+  readonly count: number;
+}
+
+/** Whether a shadow back end agreed with the one in use, for one comparison. */
+export interface ShadowEvent {
+  readonly kind: 'shadow';
+  readonly agreed: boolean;
+}
+
+/** How one question of a grilling was answered. */
+export interface GrillingEvent {
+  readonly kind: 'grilling';
+  readonly answered_by: GrillingAnswer;
+}
+
 /**
  * The allow-listed event union. A caller never supplies a time: the recorder stamps each accepted event
  * from the injected Clock, so an `at` key is an unknown key and the event is rejected.
  */
-export type MetricsEvent = AnswerEvent | FreshnessEvent | IndexHealthEvent | RatingEvent;
+export type MetricsEvent =
+  | AnswerEvent
+  | FreshnessEvent
+  | IndexHealthEvent
+  | RatingEvent
+  | VerdictEvent
+  | FindingEvent
+  | ShadowEvent
+  | GrillingEvent;
 export type MetricsEventKind = MetricsEvent['kind'];
 
 export interface MetricsStatus {
@@ -209,7 +320,23 @@ export interface IndexHealthReport {
   readonly at: number;
 }
 
-/** The panel data `gsd-atlas status` prints: Answers, Freshness, Index health and Tokens served. */
+/**
+ * What the rules did in a window (MEAS-01). A moment, verdict, family, outcome or reason with no count is absent.
+ * Rules followed when first written are `followed_first_time`, and wrong-platform API use that reached a commit is
+ * `reached_commit` of the family `api_availability`.
+ */
+export interface RulesReport {
+  /** By moment, then by verdict. */
+  readonly verdicts: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** By rule family, then by outcome. */
+  readonly findings: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** Unchecked rules by reason. */
+  readonly unchecked: Readonly<Record<string, number>>;
+  readonly shadow: { readonly agreed: number; readonly disagreed: number };
+  readonly grilling: Readonly<Record<GrillingAnswer, number>>;
+}
+
+/** The panel data `gsd-atlas status` prints: Answers, Freshness, Index health, Tokens served and Rules. */
 export interface MetricsReport {
   readonly range: MetricsRange;
   readonly answers: {
@@ -228,6 +355,7 @@ export interface MetricsReport {
     readonly byTool: Readonly<Record<string, number>>;
     readonly label: 'estimate';
   };
+  readonly rules: RulesReport;
 }
 
 export interface Metrics {
@@ -237,7 +365,7 @@ export interface Metrics {
   flush(): Promise<void>;
   /** Flushes first, then reads. An empty or unreadable database yields an all-zero report. Never rejects. */
   report(range: MetricsRange): Promise<MetricsReport>;
-  /** Delete every counter and gauge and drop the queue. Keeps the schema and user_version. Never rejects. */
+  /** Delete every counter, gauge and rule count and drop the queue. Keeps the schema and user_version. Never rejects. */
   reset(): Promise<void>;
   /** Merge old hourly rows into daily rows and delete expired days. Idempotent. Never rejects. */
   rollup(): Promise<void>;

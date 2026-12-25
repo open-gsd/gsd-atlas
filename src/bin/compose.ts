@@ -9,12 +9,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { compilerWorkerShape, createRealRunner, hostLauncherShape, launchDetached } from '../command-runner/index.ts';
+import { compilerWorkerShape, createRealRunner, eslintWorkerShape, hostLauncherShape, launchDetached } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
 import { defaultCacheRoot } from '../fact-store/index.ts';
 import { diagnostic, systemClock } from '../facts/index.ts';
 import { createGovernor } from '../governor/index.ts';
 import { createPooledGrammarEngine } from '../grammar-engine/index.ts';
+import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { createInProcessHostClient, createSocketHostClient, hostPaths } from '../host-client/index.ts';
 import type { HostClient, HostPaths, Roots } from '../host-client/index.ts';
 import { createHost, createTierMemory, defaultStateDir, loadUserConfig, permissionsFor } from '../host/index.ts';
@@ -22,6 +23,7 @@ import type { Host, HostOptions, HostOrigin, UserConfig } from '../host/index.ts
 import { createParcelEventSource } from '../indexer/index.ts';
 import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier, TypeScriptTierTuning } from '../precise-resolver/index.ts';
+import { resolveLinterWorkerPath } from '../rulebook/index.ts';
 
 /** The package root: two levels up from src/bin (dev) or dist/bin (published). */
 export const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -62,6 +64,8 @@ export interface ComposeOptions {
   readonly hostStart?: HostOptions['hostStart'];
   /** TEST HOOK. Takes every runner this composition builds and returns the one the Host is to use. Production omits it. */
   readonly wrapRunner?: (built: CommandRunner) => CommandRunner;
+  /** TEST HOOK. Takes the pooled Grammar Engine and returns the one the Host is to use. Production omits it. */
+  readonly wrapEngine?: (built: GrammarEngine) => GrammarEngine;
   /** TEST HOOK. Called with each precise tier the Host builds (the trace script reads its statistics). Production omits it. */
   readonly tierHook?: (tier: PreciseTier) => void;
   /**
@@ -83,6 +87,10 @@ export interface ComposeOptions {
    * that may use them, and reports the socket as its transport. The resident host sets it. Default false.
    */
   readonly resident?: boolean;
+  /** What Node's API data is downloaded through. The entry points pass the process's `fetch`; absent, nothing is. */
+  readonly fetch?: HostOptions['fetch'];
+  /** This process stays, so it loads ahead and rechecks Node's data. Only the resident host sets it. Default false. */
+  readonly background?: boolean;
 }
 
 export interface Composed {
@@ -131,7 +139,8 @@ export function composeHost(options: ComposeOptions): Composed {
 
   // The pooled engine with the approved defaults: its pool size, recycle interval and parse deadline are the
   // constants of 02-CONSTANTS.md, carried by the pool itself.
-  const engine = createPooledGrammarEngine();
+  const pooled = createPooledGrammarEngine();
+  const engine = options.wrapEngine === undefined ? pooled : options.wrapEngine(pooled);
   // Plan 03-27 (D-21): ONE memory budget and worker pool for the whole Host, from the machine's RAM and the approved
   // constants. Every tenant's tier draws on it, so the compiler's memory is bounded machine-wide, not per repository.
   const memory = createTierMemory({ totalMemBytes: options.totalMemBytes ?? os.totalmem() });
@@ -157,6 +166,7 @@ export function composeHost(options: ComposeOptions): Composed {
     cwd: options.cwd,
     userDir: roots.userDir,
     config,
+    ...(loaded.ignored ? { configIgnored: true } : {}),
     origin,
     allowBuild,
     version: readVersion(),
@@ -169,6 +179,8 @@ export function composeHost(options: ComposeOptions): Composed {
     ...(options.tierHook === undefined ? {} : { tierHook: options.tierHook }),
     ...(options.tuning === undefined ? {} : { tuning: options.tuning }),
     ...(options.npmRootsPerRepo === undefined ? {} : { npmRootsPerRepo: options.npmRootsPerRepo }),
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    ...(options.background === undefined ? {} : { background: options.background }),
   });
   const client = createInProcessHostClient({ roots, engine, host });
 
@@ -332,8 +344,12 @@ export function makeRunner(options: RunnerOptions): CommandRunner {
   const user = permissionsFor(options.origin ?? 'cli', options.allowBuild === true, options.permissions);
   return createRealRunner({
     env: options.env,
-    // The one non-git built-in (plan 03-19/03-23): the TypeScript compiler worker, accepted only as this exact shape.
-    builtinShapes: [compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() })],
+    // The non-git built-ins (plans 03-19, 03-23 and 05-28): the compiler and linter workers, each accepted only as its
+    // exact shape.
+    builtinShapes: [
+      compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() }),
+      eslintWorkerShape({ execPath: process.execPath, workerPath: resolveLinterWorkerPath() }),
+    ],
     ...(user === undefined ? {} : { user }),
   });
 }

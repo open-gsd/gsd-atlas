@@ -24,11 +24,28 @@ export type RenderResult =
 /** `file`: the config file exists. `folder`: only the host's folder exists. `unusable`: the file path is not a file. */
 export type Detection = 'file' | 'folder' | 'none' | 'unusable';
 
+type Environment = Readonly<Record<string, string | undefined>>;
+
+export type CodexFolder = { readonly folder: string } | { readonly given: string; readonly refused: string };
+
+/**
+ * The folder Codex keeps the person's own settings in: `CODEX_HOME`, else `~/.codex`. The hooks and the MCP entry both go
+ * by this. A relative `CODEX_HOME` would name a folder of whatever directory init is in.
+ */
+export function codexFolder(env: Environment, home: string): CodexFolder {
+  const given = env['CODEX_HOME'];
+  if (given === undefined || given === '') return { folder: path.join(home, '.codex') };
+  if (!path.isAbsolute(given)) {
+    return { given, refused: `CODEX_HOME must be an absolute path, got "${given}"; set it to one or unset it, then run init again` };
+  }
+  return { folder: given };
+}
+
 export interface Target {
   readonly agent: AgentId;
-  /** The user scope config file under the injected home. */
-  file(home: string): string;
-  detect(home: string): Promise<Detection>;
+  /** The user scope config file under the injected home, or where the environment moves it. */
+  file(home: string, env?: Environment): string;
+  detect(home: string, env?: Environment): Promise<Detection>;
   /** False when the host creates its own file and init must not (it prints a manual command instead). */
   readonly createsFile: boolean;
   /** The new file text for `existing` (null when the file is absent). */
@@ -676,10 +693,17 @@ function removeCodex(existing: UserFile): RenderResult {
   return { kind: 'ok', text: finalNewline && joined !== '' ? `${joined}\n` : joined, changed: true };
 }
 
+/** A refused `CODEX_HOME` is reported before anything is written; the usual place stands for it in that report. */
+const codexSettingsFolder = (home: string, env: Environment): string => {
+  const where = codexFolder(env, home);
+  return 'folder' in where ? where.folder : path.join(home, '.codex');
+};
+const codexConfig = (home: string, env: Environment = {}): string => path.join(codexSettingsFolder(home, env), 'config.toml');
+
 const codex: Target = {
   agent: 'codex',
-  file: (home) => path.join(home, '.codex', 'config.toml'),
-  detect: (home) => detectBy(path.join(home, '.codex', 'config.toml'), [path.join(home, '.codex')]),
+  file: codexConfig,
+  detect: (home, env = {}) => detectBy(codexConfig(home, env), [codexSettingsFolder(home, env)]),
   createsFile: true,
   render: renderCodex,
   remove: removeCodex,

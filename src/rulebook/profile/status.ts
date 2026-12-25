@@ -1,7 +1,7 @@
 /**
- * Where a project's environment profile stands, read from the committed concept (PROF-05 and PROF-07; ADR 32 decision
- * 6, Proposed). Until a person has confirmed it, and whenever the concept was changed since, Atlas advises only.
- * Nothing is written.
+ * Where a project's environment profile stands (PROF-05 and PROF-07; ADR 32 decision 6, Proposed). The concept in the
+ * worktree counts while a person's confirmation of it stands. Otherwise the last committed one does, when it is
+ * confirmed, until a person confirms the change (T-05-64). With neither, Atlas advises only. Nothing is written.
  */
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
@@ -22,16 +22,24 @@ export interface ProfileDifference {
 
 /**
  * `status` and `advising_only` are what the Guide's verdicts carry; the rest says why. `profile` is the confirmed one,
- * which keeps applying while a change waits for a person.
+ * which keeps applying while a change waits for a person. `pending`: the concept in the worktree is not confirmed, for
+ * that reason, and `profile` is the committed one.
  */
 export type ProfileReading =
-  | { readonly status: 'unconfirmed'; readonly advising_only: true; readonly reason: ProfileUnconfirmedReason }
-  | { readonly status: 'confirmed'; readonly advising_only: false; readonly profile: AtlasProfile }
+  | {
+      readonly status: 'unconfirmed';
+      readonly advising_only: true;
+      readonly reason: ProfileUnconfirmedReason;
+      /** The committed profile could not be asked for, so one may be in force. No rule counts as decided. */
+      readonly committed_unread?: true;
+    }
+  | { readonly status: 'confirmed'; readonly advising_only: false; readonly profile: AtlasProfile; readonly pending?: ProfileUnconfirmedReason }
   | {
       readonly status: 'changed';
       readonly advising_only: false;
       readonly reason: 'inputs_changed';
       readonly profile: AtlasProfile;
+      readonly pending?: ProfileUnconfirmedReason;
       /** What confirming again would change, values a person edited included. Never empty. */
       readonly difference: readonly ProfileDifference[];
     };
@@ -112,19 +120,60 @@ function movedFromConfirmed(confirmed: AtlasProfile, proposal: ProfileProposal):
 
 const unconfirmed = (reason: ProfileUnconfirmedReason): ProfileReading => ({ status: 'unconfirmed', advising_only: true, reason });
 
-export async function readProfileStatus(deps: { readonly fs: ProjectFs; readonly root: string }): Promise<ProfileReading> {
-  const read = await deps.fs.readText(conceptPathIn(deps.root));
-  if (read.kind === 'missing') return unconfirmed('no_concept');
-  if (read.kind !== 'ok') return unconfirmed('unreadable');
-  const concept = parseConcept(read.text);
-  if ('error' in concept) return unconfirmed('unreadable');
-  const confirmed = readConfirmed(concept.frontmatter);
-  if (!confirmed.ok) return unconfirmed(confirmed.reason);
+/** The profile the text of a concept holds. */
+function confirmedIn(text: string): Confirmed {
+  const concept = parseConcept(text);
+  return 'error' in concept ? { ok: false, reason: 'unreadable' } : readConfirmed(concept.frontmatter);
+}
+
+async function inWorktree(fs: ProjectFs, root: string): Promise<Confirmed> {
+  try {
+    const read = await fs.readText(conceptPathIn(root));
+    if (read.kind === 'ok') return confirmedIn(read.text);
+    return { ok: false, reason: read.kind === 'missing' ? 'no_concept' : 'unreadable' };
+  } catch {
+    return { ok: false, reason: 'unreadable' };
+  }
+}
+
+interface ProfileSource {
+  readonly fs: ProjectFs;
+  readonly root: string;
+  /**
+   * The text of the concept at `root` in the last commit, or in the commit a check compares with. Null: that commit
+   * holds none. Absent: there is no committed version. It is asked only when the worktree's concept is not confirmed.
+   */
+  readonly committed?: () => Promise<string | null>;
+}
+
+type Unconfirmed = Extract<Confirmed, { readonly ok: false }>;
+
+/** The committed profile, if it is confirmed. `unread`: it could not be asked for, which is not the same as none. */
+async function inCommit({ committed }: ProfileSource): Promise<Exclude<Confirmed, Unconfirmed> | 'unread' | undefined> {
+  try {
+    const text = await committed?.();
+    if (text === undefined || text === null) return undefined;
+    const found = confirmedIn(text);
+    return found.ok ? found : undefined;
+  } catch {
+    return 'unread';
+  }
+}
+
+export async function readProfileStatus(deps: ProfileSource): Promise<ProfileReading> {
+  const current = await inWorktree(deps.fs, deps.root);
+  const confirmed = current.ok ? current : await inCommit(deps);
+  // Only a worktree concept that is not confirmed leaves nothing, and its reason is the one to give.
+  if (confirmed === undefined) return unconfirmed((current as Unconfirmed).reason);
+  if (confirmed === 'unread') return { status: 'unconfirmed', advising_only: true, reason: (current as Unconfirmed).reason, committed_unread: true };
+  const pending = current.ok ? {} : { pending: current.reason };
   const { profile } = confirmed;
-  const proposal = await proposeProfile({ fs: deps.fs, root: deps.root });
+  // A project file that can not be read or compared ends nothing: the confirmed profile stays in force.
+  const proposal = await proposeProfile({ fs: deps.fs, root: deps.root }).catch(() => undefined);
+  if (proposal === undefined) return { status: 'confirmed', advising_only: false, profile, ...pending };
   // Equal inputs mean that nothing moved. Unequal ones may still give the same values: an edit elsewhere in a file.
   if (proposal.inputs_sha256 === confirmed.inputsSha256 || !movedFromConfirmed(profile, proposal)) {
-    return { status: 'confirmed', advising_only: false, profile };
+    return { status: 'confirmed', advising_only: false, profile, ...pending };
   }
-  return { status: 'changed', advising_only: false, reason: 'inputs_changed', profile, difference: profileDifference(profile, proposal) };
+  return { status: 'changed', advising_only: false, reason: 'inputs_changed', profile, ...pending, difference: profileDifference(profile, proposal) };
 }

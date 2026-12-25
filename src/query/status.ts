@@ -8,7 +8,7 @@ import type { DegradedCode, Envelope } from '../facts/index.ts';
 import { okEnvelope } from '../facts/index.ts';
 import { cleanField } from './cite.ts';
 import { ATLAS_STATUS_SCHEMA, errorEnvelope, withDegraded } from './envelope.ts';
-import type { GuideStatus, IndexerStatusLike, PolicyMode, StatusPort } from './types.ts';
+import type { GuideStatus, IndexerStatusLike, PolicyMode, RuleCounts, RuleStatus, StatusPort } from './types.ts';
 
 /**
  * The policy mode until the Policy module lands in Phase 7 (the module does not exist yet). The Host's status port
@@ -84,11 +84,12 @@ type Difference = GuideStatus['difference'][number];
 
 const fieldValue = (value: Difference['confirmed']): string => (value === null ? 'none' : typeof value === 'string' ? value : value.join(', '));
 
-function profileLine({ profile, difference }: GuideStatus): string {
+function profileLine({ profile, difference, pending }: GuideStatus): string {
   if (profile === 'unconfirmed') return 'profile unconfirmed: Atlas is advising only';
-  if (profile === 'confirmed') return 'profile confirmed';
+  const waits = pending === undefined ? '' : `; a change to it waits for a person (${pending}), and the committed one applies`;
+  if (profile === 'confirmed') return `profile confirmed${waits}`;
   const fields = difference.map((each) => `${each.field} ${fieldValue(each.confirmed)} -> ${fieldValue(each.proposed)}`).join('; ');
-  return `profile changed since a person confirmed it, and the confirmed one applies: ${fields}`;
+  return `profile changed since a person confirmed it, and the confirmed one applies: ${fields}${waits}`;
 }
 
 function hostLine({ host, hook_port }: GuideStatus): string {
@@ -134,12 +135,101 @@ function pendingLines({ outages: { pending } }: GuideStatus): string[] {
   return [`outages no session has been told of yet: ${String(count)}, last ${String(last_reason)} at ${String(last_at)}${noHostFrom(since)}`];
 }
 
+type Facts = NonNullable<RuleStatus['facts']>;
+
+function factsLine({ state, read_at, failed }: Facts): string {
+  if (state === 'ready') return `Node facts: ready${read_at === null ? '' : `, read ${read_at.slice(0, 10)}`}`;
+  if (state === 'building') return 'Node facts: being downloaded';
+  if (state === 'off') return 'Node facts: download turned off';
+  if (failed.length === 0) return 'Node facts: missing, none has been downloaded';
+  return `Node facts: missing; ${failed.map(({ source, reason }) => `${source} failed (${reason})`).join(', ')}`;
+}
+
+/** One line for each kind of thing there is some of. */
+const named = (title: string, items: readonly string[]): string[] => (items.length === 0 ? [] : [`${title}: ${items.join(', ')}`]);
+
+/** What is in force and what is broken. A failed source that the facts line names is not named again. */
+function ruleLines({ rules }: GuideStatus): string[] {
+  if (rules === undefined) return [];
+  const { enforced, advice, facts, unreadable, pending, drafts, review, ended, sources_failed } = rules;
+  const said = facts?.state === 'missing' ? facts.failed : [];
+  const others = sources_failed.filter((each) => !said.some(({ source, reason }) => source === each.source && reason === each.reason));
+  return [
+    ...(facts === undefined ? [] : [`rules: ${String(enforced)} enforced, ${String(advice)} advice only`, factsLine(facts)]),
+    ...(unreadable.length === 0 ? [] : [`rule files that cannot be read: ${String(unreadable.length)}`]),
+    ...unreadable.map(({ path, problem }) => `cannot read ${path} (${problem})`),
+    ...named('changes that wait for approval, while the committed version applies', pending),
+    ...named('drafts that wait for approval', drafts),
+    ...named('exceptions to review, because the fact behind them changed', review),
+    ...named('exceptions that ended', ended),
+    ...others.map(({ source, reason }) => `source failed: ${source} (${reason})`),
+  ];
+}
+
+const lastSeen = (at: string | null, never: string): string => (at === null ? never : `last seen ${at}`);
+
+/** Codex runs a new hook only after a person trusts it, so a Codex that was never heard names where that is done. */
+function surfaceLines({ surfaces }: GuideStatus): string[] {
+  if (surfaces === undefined) return [];
+  return [
+    `Claude Code: ${lastSeen(surfaces.claude_code.last_seen, 'not seen yet')}`,
+    `Codex: ${lastSeen(surfaces.codex.last_seen, 'not seen yet; it runs a new hook only after it is trusted with /hooks')}`,
+  ];
+}
+
+/** The moments of a verdict in words, in the order they are said. */
+const MOMENTS: Readonly<Record<string, string>> = {
+  before_edit: 'before an edit',
+  after_command: 'after a command',
+  stop: 'at stop',
+  commit: 'at a commit',
+  ci: 'in CI',
+  asked: 'when asked',
+};
+const KINDS = ['proceed', 'redirect', 'escalate'] as const;
+
 /**
- * The text of `status`'s resident host part: one line each for the profile, the host, any refused hook calls and the
- * outages told, and last, while some wait, one for the outages no session has been told of.
+ * The counts in words: verdicts by moment, rules followed and breaks that reached a commit, then what a person overruled
+ * apart from the advice that was committed unchanged (D-22), and the rules left unchecked by reason.
+ */
+function countLines(counts: RuleCounts | undefined): string[] {
+  if (counts === undefined) return [];
+  const { recording, reason, verdicts, findings, unchecked } = counts;
+  const off = recording ? [] : [`rule counts: not recording (${String(reason)})`];
+  const moments = Object.entries(MOMENTS).flatMap(([moment, words]) => {
+    const kinds = KINDS.flatMap((kind) => {
+      const count = verdicts[moment]?.[kind] ?? 0;
+      return count === 0 ? [] : [`${String(count)} ${kind}`];
+    });
+    return kinds.length === 0 ? [] : [`${words}: ${kinds.join(', ')}`];
+  });
+  if (moments.length === 0 && Object.keys(findings).length === 0 && Object.keys(unchecked).length === 0) {
+    return recording ? ['rule counts: none yet'] : off;
+  }
+  const total = (outcome: string): number => Object.values(findings).reduce((sum, outcomes) => sum + (outcomes[outcome] ?? 0), 0);
+  const allowed = total('person_allowed');
+  const lowered = total('rule_lowered');
+  const reasons = Object.entries(unchecked)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([why, count]) => `${why} ${String(count)}`);
+  return [
+    ...off,
+    ...(moments.length === 0 ? [] : [`rule verdicts: ${moments.join('; ')}`]),
+    `rules followed: ${String(total('followed_first_time'))} at once, ${String(total('followed_after_redirect'))} after a redirect; breaks that reached a commit: ${String(total('reached_commit'))}`,
+    `a person overruled a rule: ${String(allowed + lowered)} (uses allowed ${String(allowed)}, rules lowered ${String(lowered)})`,
+    `advice committed unchanged: ${String(total('advice_committed_unchanged'))}`,
+    `rules not checked: ${reasons.length === 0 ? 'none' : reasons.join(', ')}`,
+  ];
+}
+
+/**
+ * The text of `status`'s resident host part: one line for the profile, the lines of the rules, one for the host and one
+ * for each agent host, any refused hook calls and the outages told, and last, while some wait, one for the outages no
+ * session has been told of.
  */
 export function guideLines(guide: GuideStatus): string[] {
-  return [profileLine(guide), hostLine(guide), ...refusalLines(guide), outageLine(guide), ...pendingLines(guide)];
+  const said = [profileLine(guide), ...ruleLines(guide), ...countLines(guide.counts), hostLine(guide), ...surfaceLines(guide)];
+  return [...said, ...refusalLines(guide), outageLine(guide), ...pendingLines(guide)];
 }
 
 const UNAVAILABLE_MESSAGE ='The index status is not available from this host right now.';

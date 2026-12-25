@@ -45,6 +45,10 @@ export interface UserConfig {
     /** The port the resident host serves agent hooks on. Read it with `hookPortOf`, which knows the default. */
     readonly hookPort?: number;
   };
+  readonly rules?: {
+    /** The absolute folder of the rules the person shares over their repositories (D-24). */
+    readonly sharedDir?: string;
+  };
 }
 
 /** Whether agent hooks reach this process: it serves their port, another program holds it, or it serves no hooks. */
@@ -59,6 +63,9 @@ export type HookRefusals = GuideStatus['hook_refusals'];
  * user's permission list. `hook` is an agent host's hook: it has no more power than `mcp` and never the permission list.
  */
 export type HostOrigin = 'cli' | 'mcp' | 'hook';
+
+/** The request that checks a diff (plan 05-31). Its `rules_dir` and `index_file` are taken from the `cli` origin only. */
+export const CHECK_KIND = 'check';
 
 /** The powers of one request. The client declares them; one resident host serves clients of every origin. */
 export interface RequestContext {
@@ -89,6 +96,8 @@ export interface HostOptions {
   /** The user-level configuration folder; the cache fallback lives under it when `cacheRoot` is not given. */
   readonly userDir?: string;
   readonly config?: UserConfig;
+  /** The user's configuration file was ignored: the shared rules are then not known, not absent. Default false. */
+  readonly configIgnored?: boolean;
   /** The origin of a request that carries no context of its own. Default `cli`. */
   readonly origin?: HostOrigin;
   /** `--allow-build` for a request that carries no context: the user's permission list applies to `mcp` too. Default false. */
@@ -115,6 +124,8 @@ export interface HostOptions {
   readonly transport?: 'unix-socket';
   /** The version of this build, recorded in a new store. */
   readonly version?: string;
+  /** How long one look of the diff check may take, for tests on a busy machine. Default: `DIFF_CHECK_DEADLINE_MS`. */
+  readonly diffDeadlineMs?: number | undefined;
   /** False: record no metrics. Default true. */
   readonly metrics?: boolean;
   /**
@@ -163,6 +174,13 @@ export interface HostOptions {
    */
   readonly history?: { readonly tmpRoot?: string; readonly maxFiles?: number; readonly nonce?: () => string };
   /**
+   * What Node's API data is downloaded through (plan 05-21). The entry points pass the process's `fetch`. Absent: nothing
+   * is ever downloaded, which is what a Host built by a test does.
+   */
+  readonly fetch?: typeof fetch | undefined;
+  /** This process stays: it rechecks Node's data from `warm` on, and once a day. Set by the resident host alone. */
+  readonly background?: boolean;
+  /**
    * Facts for the diagnostics module (SKL-03). `catalogDir`, `io` and `platform` are TEST HOOKS: the folder the catalog is read
    * from (default: the one that ships with the package), the file-system calls the module makes (default: the real ones, so a
    * test can record which paths it touches) and the platform facts (default: this process's). `agentHost` is the agent host the
@@ -192,6 +210,11 @@ export interface Host {
    * including every error, is an envelope; only a bug rejects.
    */
   handle(request: Request, context?: RequestContext): Promise<Envelope>;
+  /**
+   * Load ahead what the first request would wait for, and in a process that stays (`background`) start the recheck of
+   * Node's data. It runs once however many call it, never rejects and never waits for a download.
+   */
+  warm(): Promise<void>;
   /** Close one tenant and forget it; the next request for its repository opens it again. */
   closeTenant(storeId: string): Promise<void>;
   /** Close every tenant. Safe to call twice. */

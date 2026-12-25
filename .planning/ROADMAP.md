@@ -124,7 +124,103 @@ Plans:
   4. Rules are OKF concepts: a handful of exact-fact rule families over the SDK tables, the repository's bundle and a business's shared bundle; the stricter rule wins and a repository rule cannot weaken a business rule; repository configuration that registers an exact-fact source is refused; unreadable OKF files are reported by name and count; an agent's edit to a rule, profile or checklist file is redirected to `apply` as a draft; `apply` refuses approvals sent by an agent, runs one change at a time, lists each source failure separately and marks a vanished source's rules stale; lifecycle writes never reset a signed rule's verification.
   5. No fetched or built SDK content is in the repository or the npm package (a CI check fails if it is); the Fact Store's new typed tables pass conformance on `node:sqlite` and `better-sqlite3`; local Metrics records verdicts, findings followed and overruled and `unchecked` counts with no source text, paths, symbols or prompts, so rules followed when first written and wrong-platform API use reaching a commit can be counted.
 **Research needed at plan time:** MEDIUM-LOW. A short check of the OKF v0.3 concept shapes for rule families and the profile; Node `all.json`, the TypeScript 6 and 7.x lib layouts and typescript-eslint metadata were read during milestone research. The Xcode MCP write-tool matcher in GUIDE-05 is tested here against synthetic payloads and exercised on a Mac in Phase 9.
-**Plans:** TBD
+**Plans:** 67/67 plans executed; 6 gap closure plans added after the first verification, 5 after the second, 1 after the third, 1 after the fourth, 1 after the fifth, 1 after the sixth, 4 after the seventh, 1 after the eighth, 1 after the ninth
+
+Plans:
+**Wave 1**
+- [x] 05-01-PLAN.md — Tracer: a Claude Code `Write` that adds an experimental Node API is denied with the rule, the approved way and a cited fact; the compliant retry passes (wave 1)
+- [x] 05-02-PLAN.md — A check that fails when SDK content is in the repository or the package (wave 1)
+- [x] 05-03-PLAN.md — Git reads for staged files, diffs and the hooks folder in the Source Tree (wave 1)
+- [x] 05-04-PLAN.md — Verdict and event schemas extended once, additively (wave 1)
+- [x] 05-05-PLAN.md — Session ledger remembers repeats, snapshots and open breaks across a restart (wave 1)
+- [x] 05-06-PLAN.md — Closed metrics vocabulary and storage for rule outcomes (wave 1)
+- [x] 05-07-PLAN.md — Which Node versions of an `engines` range lack an API (wave 1)
+- [x] 05-08-PLAN.md — OKF shapes for rules, exceptions and lowered rules, and when an approval is current (wave 1)
+- [x] 05-09-PLAN.md — The project's own typescript-eslint through the Command Runner (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [x] 05-10-PLAN.md — Parser for Node's API documents (wave 2)
+- [x] 05-11-PLAN.md — Catalog tables on both SQLite drivers, and one typed lookup (wave 2)
+- [x] 05-12-PLAN.md — Uses of an API that the code itself proves (wave 2)
+- [x] 05-13-PLAN.md — Facts from the TypeScript library and installed type packages (wave 2)
+- [x] 05-14-PLAN.md — The Guide decides: all breaks at once, two redirects, then an escalation (wave 2)
+- [x] 05-15-PLAN.md — Edits and patches applied to get the resulting file (wave 2)
+- [x] 05-16-PLAN.md — Rule bundle loader that names what it could not read (wave 2)
+- [x] 05-45-PLAN.md — What is not proven never blocks: no profile, no facts, a broken catalog, unparsed code (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [x] 05-17-PLAN.md — Availability guards that Atlas can prove (wave 3)
+- [x] 05-18-PLAN.md — Node data downloaded safely and built into the catalog (wave 3)
+- [x] 05-19-PLAN.md — Claude Code edits judged on the whole resulting file; block text as decided (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [x] 05-20-PLAN.md — All built-in rule families in the judge (wave 4)
+- [x] 05-21-PLAN.md — When Node's data is downloaded, rechecked and left alone (wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [x] 05-22-PLAN.md — Hand-written rules, exceptions and precedence in the judge (wave 5)
+- [x] 05-23-PLAN.md — TypeScript library and `@types` marks in the judge (wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [x] 05-24-PLAN.md — One person-only writer for exceptions, lowered rules and approvals; drafts (wave 6)
+- [x] 05-25-PLAN.md — Repository and shared rule sets loaded in the host (wave 6)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [x] 05-26-PLAN.md — `gsd-atlas rules`, `allow`, `lower`, `approve` and `refresh` (wave 7)
+- [x] 05-27-PLAN.md — Diff check core: shell writes and subagents held, changes by others named (wave 7)
+- [x] 05-28-PLAN.md — The project's linter joins the full lane (wave 7)
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [x] 05-29-PLAN.md — Rule, profile and checklist files protected from agents (wave 8)
+- [x] 05-30-PLAN.md — Diff check through Claude Code's hooks (wave 8)
+- [x] 05-31-PLAN.md — One judgement of a whole diff in the full lane; an ask runs the linter only with the committed ESLint config (wave 8)
+
+**Wave 9** *(blocked on Wave 8 completion)*
+- [x] 05-32-PLAN.md — `gsd-atlas check` for commits and CI, with exit codes (wave 9)
+- [x] 05-33-PLAN.md — CI asks for a person's approval when rules or the profile change (wave 9)
+- [x] 05-34-PLAN.md — Codex adapter: the same block, diff check and Stop (wave 9)
+- [x] 05-35-PLAN.md — `ask how` names the rules, and `ask check` gives the verdict of commit and CI (wave 9)
+
+**Wave 10** *(blocked on Wave 9 completion)*
+- [x] 05-36-PLAN.md — `gsd-atlas git-hook install` (wave 10)
+- [x] 05-46-PLAN.md — Rules, facts and agent hosts in `status`, rules at session start and a one-time notice (wave 10)
+
+**Wave 11** *(blocked on Wave 10 completion)*
+- [x] 05-37-PLAN.md — Codex hooks installed for a person, with the trust step and the reference page (wave 11)
+- [x] 05-38-PLAN.md — Rule outcomes counted from every surface (wave 11)
+- [x] 05-39-PLAN.md — Dated ADR amendments, as proposals (wave 11)
+- [x] 05-40-PLAN.md — gsd-atlas checks its own pull requests in a job that is not required (wave 11)
+- [x] 05-41-PLAN.md — Reference pages: what Atlas checks, and rule files (wave 11)
+
+**Wave 12** *(blocked on Wave 11 completion)*
+- [x] 05-42-PLAN.md — One verdict on every surface; a stubborn agent is handed to a person (wave 12)
+- [x] 05-43-PLAN.md — How-to guides and explanations (wave 12)
+
+**Wave 13** *(blocked on Wave 12 completion)*
+- [x] 05-44-PLAN.md — The whole flow on a fresh clone of gsd-core, the full suite once, and the two steps for a person (wave 13)
+
+**Gap closure** *(after the first verification: 05-47, then 05-48 and 05-49, then 05-50, 05-52 and 05-51; after the second: 05-53, 05-54 and 05-55, then 05-56 and 05-57; after the third: 05-58; after the fourth: 05-59; after the fifth: 05-60; after the sixth: 05-61; after the seventh: 05-62, then 05-63 after its review, then 05-64 for one rule logic, then 05-65 after its review; after the eighth: 05-66; after the ninth, by decisions of the team: 05-67)*
+- [x] 05-47-PLAN.md — Facts for what stands below a property or a method, one key for a module's part, catalogs read again (gap wave 1)
+- [x] 05-48-PLAN.md — Section levels, and facts for modules, objects and globals under each of their names (gap wave 2)
+- [x] 05-49-PLAN.md — A browser global blocks only in Node code; an undocumented line is not a missing API (gap wave 2)
+- [x] 05-50-PLAN.md — JavaScript built-ins as replacements, and both gaps closed on every surface (gap wave 3)
+- [x] 05-52-PLAN.md — One verdict for a range on every machine: levels from its own lines, newer lines fetched (gap wave 4)
+- [x] 05-51-PLAN.md — `ask how` finds an API by each of its names; user pages and proposed ADR amendments (gap wave 5)
+- [x] 05-53-PLAN.md — A finding after a command and at Stop counts when its own facts were there (gap wave 6)
+- [x] 05-54-PLAN.md — Facts for deprecated constructors, removed APIs, `import.meta` and self-named exports (gap wave 6)
+- [x] 05-55-PLAN.md — Uses of `import.meta`, of making an instance, and of a member below a marked API (gap wave 6)
+- [x] 05-56-PLAN.md — An API that Node removed before the range blocks, with its replacement (gap wave 7)
+- [x] 05-57-PLAN.md — Every kind of break through every route as one test; user pages and proposed ADR amendments (gap wave 8)
+- [x] 05-58-PLAN.md — An approved way that works where the module itself is missing (gap wave 9)
+- [x] 05-59-PLAN.md — Every reason at the first refusal, also the level of the module (gap wave 10)
+- [x] 05-60-PLAN.md — The level of the module for a name that only newer documents describe (gap wave 11)
+- [x] 05-61-PLAN.md — The promises API of the inspector, and no block for a type name (gap wave 12)
+- [x] 05-62-PLAN.md — Correct code that asks for an API, names a type or loads a stable class is not refused (gap wave 13)
+- [x] 05-63-PLAN.md — One test in a file makes the other uses of the same API advice (gap wave 14)
+- [x] 05-64-PLAN.md — One rule logic for every SDK, with facts and a description from each (gap wave 15)
+- [x] 05-65-PLAN.md — One comparison of the version makes the uses it covers advice, and each decision is asked of the policy (gap wave 16)
+- [x] 05-66-PLAN.md — Right dates for sections about another module, and comparisons of the version that count however the value got there (gap wave 17)
+- [x] 05-67-PLAN.md — What became stable later is advice, and every usual way of loading a module is judged (gap wave 18)
 
 ### Phase 6: Code Map, codegraph Adapter and Code History
 
@@ -248,7 +344,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 4. Resident Guide, Hook Path and Environment Profile | 29/29 | Complete    | 2026-12-23 |
-| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 0/TBD | Not started | - |
+| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 67/67 | In Progress | - |
 | 6. Code Map, codegraph Adapter and Code History | 0/TBD | Not started | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
 | 8. Grilling and Completeness through gsd-core | 0/TBD | Not started | - |

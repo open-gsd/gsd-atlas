@@ -9,7 +9,8 @@ export interface Migration {
 /**
  * Ordered, ascending, starting at 1. Never edit a shipped migration: add the next version. Version 1 holds
  * counters only (see types.ts): `counters` keyed by (grain, bucket, metric, dim), `gauges` for the latest
- * index-health values and `meta` for the module's own bookkeeping. Version 2 adds `ratings`.
+ * index-health values and `meta` for the module's own bookkeeping. Version 2 adds `ratings`, version 3
+ * `rule_counts`.
  */
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -59,6 +60,25 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    // Plan 05-06 (MEAS-01): counts of what the rules did. `a` and `b` hold members of the closed lists in types.ts,
+    // by metric: moment and verdict, family and outcome, or one member and '-'. They are not checked here, so that a
+    // list can grow without a migration; only the validated events are written.
+    version: 3,
+    up(db) {
+      db.exec(`
+        create table rule_counts (
+          grain  text    not null check (grain in ('hour', 'day')),
+          bucket text    not null,
+          metric text    not null check (metric in ('verdicts', 'findings', 'unchecked', 'shadow', 'grilling')),
+          a      text    not null,
+          b      text    not null,
+          value  integer not null,
+          primary key (grain, bucket, metric, a, b)
+        ) without rowid;
+      `);
+    },
+  },
 ];
 
 export type MigrationOutcome =
@@ -91,6 +111,9 @@ export function migrate(db: Db, migrations: readonly Migration[] = MIGRATIONS): 
   for (const migration of migrations) {
     if (migration.version <= found) continue;
     db.transaction(() => {
+      // Another process may have applied this step since `found` was read. The write lock is held here, so this
+      // reading is final, and applying it twice would leave that process's caller with no Metrics.
+      if (Number(db.pragma('user_version')) >= migration.version) return;
       migration.up(db);
       db.pragma('user_version', migration.version);
     });

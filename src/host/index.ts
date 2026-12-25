@@ -12,6 +12,8 @@ export { HOST_DEFAULTS } from './defaults.ts';
 export { ASK_KIND, TELL_KIND } from './guide.ts';
 export { DIAGNOSTICS_KIND, DIAGNOSTICS_SCHEMA } from './diagnostics.ts';
 export { defaultStateDir, platformFactsOf } from './diagnostics.ts';
+// The id `providers.disabled` takes to turn the download of Node's data off, for the CLI to name.
+export { NODE_DATA_PROVIDER } from './facts.ts';
 export type { DisableData, HistoryData, PreviewData, StatusData, TypeStatus, TypeView, TypesData } from './diagnostics.ts';
 export type { LoadedUserConfig } from './config.ts';
 export { INDEX_STATE_SCHEMA, createHost } from './host.ts';
@@ -25,4 +27,6 @@ export type { TierDeps, TierFactory } from './tiers.ts';
 // The closed lists a rating may name (plan 03-17), for the CLI to check a flag with the Host's own lists.
 export { RATE_SCHEMA, RATING_FEATURES, RATING_SCOPES, RATING_VALUES } from '../tenant/index.ts';
 export type { LangListData } from './lang.ts';
+// Which rules take no exception, for the adapters that say how to ask for one.
+export { takesException } from '../rulebook/index.ts';
 export type { HookPortState, HookRefusals, Host, HostOptions, HostOrigin, RequestContext, UserConfig } from './types.ts';

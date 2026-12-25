@@ -17,7 +17,13 @@ export function stripBom(text: string): string {
  */
 export function parseJsonc(text: string): JsoncResult {
   const errors: ParseError[] = [];
-  const value: unknown = parse(stripBom(text), errors, { allowTrailingComma: true, disallowComments: false });
+  let value: unknown;
+  try {
+    value = parse(stripBom(text), errors, { allowTrailingComma: true, disallowComments: false });
+  } catch {
+    // The parser recurses once for each level, so a text nested deep enough overflows the stack.
+    return { ok: false };
+  }
   return errors.length > 0 ? { ok: false } : { ok: true, value };
 }
 

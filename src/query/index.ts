@@ -7,7 +7,7 @@ export { ERROR_SCHEMA, errorEnvelope, weakestTier } from './envelope.ts';
 export { createQuery } from './query.ts';
 export { BUG_HINT, HEALTH_REASONS, POLICY_OFF, guideLines } from './status.ts';
 export { cleanField } from './cite.ts';
-export { replaceInvisible } from './fence.ts';
+export { fenceText, newNonce, replaceInvisible } from './fence.ts';
 export type { HealthReason, StatusSnapshot } from './status.ts';
 export { TOOLS, TOOL_NAMES, buildRequest } from './tools.ts';
 export type { ToolDefinition, ToolName } from './tools.ts';
@@ -29,6 +29,9 @@ export type {
   QueryConfig,
   QueryDeps,
   RecordedAnswer,
+  RuleSourceFailure,
+  RuleCounts,
+  RuleStatus,
   StatusPort,
   TierActive,
   TierInfo,

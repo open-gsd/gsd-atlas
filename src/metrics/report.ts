@@ -1,6 +1,6 @@
 import type { Db } from '../sqlite/index.ts';
 import { LAG_BUCKETS_MS, LATENCY_BUCKETS_MS, OVERFLOW_LABEL, bucketLabels, dayBucket, hourBucket } from './types.ts';
-import type { HistogramReport, IndexHealthReport, MetricsRange, MetricsReport } from './types.ts';
+import type { HistogramReport, IndexHealthReport, MetricsRange, MetricsReport, RulesReport } from './types.ts';
 
 /** A histogram with every bucket at zero and no percentiles. */
 export function emptyHistogram(edges: readonly number[]): HistogramReport {
@@ -22,6 +22,13 @@ export function emptyReport(range: MetricsRange): MetricsReport {
     freshness: emptyHistogram(LAG_BUCKETS_MS),
     indexHealth: null,
     tokens: { estimatedTotal: 0, byTool: {}, label: 'estimate' },
+    rules: {
+      verdicts: {},
+      findings: {},
+      unchecked: {},
+      shadow: { agreed: 0, disagreed: 0 },
+      grilling: { lookup: 0, question: 0 },
+    },
   };
 }
 
@@ -118,6 +125,52 @@ export function buildReport(db: Db, range: MetricsRange): MetricsReport {
     freshness: histogramReport(LAG_BUCKETS_MS, lag),
     indexHealth: readIndexHealth(db),
     tokens: { estimatedTotal: sum(tokens), byTool: nonZero(tokens), label: 'estimate' },
+    rules: readRules(db, range),
+  };
+}
+
+/** `counts[key]` as a plain object of objects. */
+function nested(counts: ReadonlyMap<string, ReadonlyMap<string, number>>): Record<string, Record<string, number>> {
+  return Object.fromEntries([...counts].map(([key, inner]) => [key, Object.fromEntries(inner)]));
+}
+
+/** What the rules did over `range`, from the same overlapping buckets as the other panels. */
+function readRules(db: Db, range: MetricsRange): RulesReport {
+  const rows = db
+    .prepare(
+      `select metric, a, b, sum(value) as v from rule_counts
+       where (grain = 'hour' and bucket between ? and ?) or (grain = 'day' and bucket between ? and ?)
+       group by metric, a, b`,
+    )
+    .all(hourBucket(range.since), hourBucket(range.until), dayBucket(range.since), dayBucket(range.until));
+
+  const verdicts = new Map<string, Map<string, number>>();
+  const findings = new Map<string, Map<string, number>>();
+  const unchecked = new Map<string, number>();
+  const shadow = new Map<string, number>();
+  const grilling = new Map<string, number>();
+  const addNested = (map: Map<string, Map<string, number>>, outer: string, inner: string, value: number): void => {
+    const counts = map.get(outer) ?? new Map<string, number>();
+    map.set(outer, counts);
+    add(counts, inner, value);
+  };
+  for (const row of rows) {
+    const metric = String(row.metric);
+    const a = String(row.a);
+    const value = Number(row.v);
+    if (metric === 'verdicts') addNested(verdicts, a, String(row.b), value);
+    else if (metric === 'findings') addNested(findings, a, String(row.b), value);
+    else if (metric === 'unchecked') add(unchecked, a, value);
+    else if (metric === 'shadow') add(shadow, a, value);
+    else if (metric === 'grilling') add(grilling, a, value);
+  }
+
+  return {
+    verdicts: nested(verdicts),
+    findings: nested(findings),
+    unchecked: nonZero(unchecked),
+    shadow: { agreed: shadow.get('agreed') ?? 0, disagreed: shadow.get('disagreed') ?? 0 },
+    grilling: { lookup: grilling.get('lookup') ?? 0, question: grilling.get('question') ?? 0 },
   };
 }
 

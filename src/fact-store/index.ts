@@ -3,6 +3,22 @@
  * (fact-store-interface ADR decision 8). There is no fake here: tests run the real store on a temp directory
  * through this interface only. The conformance suite (`contract.ts`) is test code and is not exported.
  */
+export { catalogFile, openCatalog } from './catalog/store.ts';
+export type {
+  Catalog,
+  MemoryLink,
+  RuleApprovedWay,
+  RuleCheckData,
+  RuleClass,
+  RuleFamilyRow,
+  RuleRow,
+  RuleScope,
+  RuleStatus,
+  SdkRecord,
+  SdkSymbolInSdk,
+  SdkSymbolRow,
+  SourceRow,
+} from './catalog/types.ts';
 export { SchemaTooNew, StoreClosed, UnknownWorktree, WriterBusy } from './errors.ts';
 export { createLease } from './lease.ts';
 export type { CreateLeaseOptions, Lease, LeaseInfo } from './lease.ts';
@@ -13,6 +29,7 @@ export { openFactStore } from './open.ts';
 export type { OpenFactStoreOptions, StoreOpenOptions } from './open.ts';
 export { probeStore } from './probe.ts';
 export type { ProbeOptions, StoreProbe } from './probe.ts';
+export { isCorruptionError } from './recovery.ts';
 export { MAX_HANDLE_CHARS, formatHandle, parseHandle } from './provenance.ts';
 export type { Handle, HandleKind } from './provenance.ts';
 export { candidatePaths, resolveSpecifier } from './specifier.ts';

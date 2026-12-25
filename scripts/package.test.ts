@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { makeTempDir } from '../src/test-kit/index.ts';
+import { findSdkContent, type ContentFile } from './sdk-content.ts';
 import { pinTestHookPort } from './test-helpers/hook-port.ts';
 import { McpProcess, stderrOf } from './test-helpers/mcp-process.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
@@ -367,6 +368,36 @@ test('pack contents', async () => {
       `unexpected path in tarball: ${file}`,
     );
   }
+});
+
+// SDK-07: the tarball is unpacked, and what is in it goes through the same detector as the tracked files.
+test('the package holds no SDK content', async () => {
+  const pkg = readPackage();
+  const { tarball, files } = await packOnce();
+  const destination = path.join(scratch.path, 'unpacked');
+  mkdirSync(destination);
+  // A relative archive path: some `tar` programs read the colon of a Windows drive letter as a host name.
+  const untar = await runChild('tar', ['-xzf', path.relative(destination, tarball)], destination);
+  assert.equal(untar.exitCode, 0, `tar failed:\n${untar.stderr}`);
+
+  const unpacked = path.join(destination, 'package');
+  const roots = new Set([...(pkg.files ?? []), 'package.json', 'README.md', 'LICENSE']);
+  for (const name of readdirSync(unpacked)) {
+    assert.ok(roots.has(name), `unexpected top-level entry in the package: ${name}`);
+  }
+  const entries: ContentFile[] = walk(unpacked).map((file) => ({
+    path: path.relative(unpacked, file).split(path.sep).join('/'),
+    size: statSync(file).size,
+    read: () => readFileSync(file),
+  }));
+  assert.deepEqual(entries.map((entry) => entry.path).sort(), [...files].sort(), 'every packed file is checked');
+
+  assert.deepEqual(findSdkContent(entries), []);
+
+  // The check reads content: an invented Node API document under a name that does not give it away is reported.
+  const document = Buffer.from(JSON.stringify({ methods: [{ name: 'frob', stabilityText: 'Invented words.' }] }));
+  const planted: ContentFile = { path: 'dist/planted.txt', size: document.length, read: () => document };
+  assert.deepEqual(findSdkContent([...entries, planted]), [{ path: planted.path, reason: 'node_api_document' }]);
 });
 
 test('installed tarball runs the bins', async () => {

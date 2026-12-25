@@ -19,7 +19,7 @@ export const TELL_TOOL_NAME = 'atlas_tell';
  * The intents a back-end answers; every other one answers `not_built`. The session context is written from this list, and
  * the Host's back-ends are typed by it, so neither can change without the other.
  */
-export const BUILT_INTENTS = ['how', 'impact'] as const satisfies readonly Intent[];
+export const BUILT_INTENTS = ['how', 'impact', 'check'] as const satisfies readonly Intent[];
 export type BuiltIntent = (typeof BUILT_INTENTS)[number];
 
 /** What an agent does before or after which the Guide is told. */
@@ -63,6 +63,37 @@ export const askRequestSchema = z.strictObject({
   worktree: text.optional(),
   /** Names the session that gets the "consulted" mark (ADR 31 decision 2). */
   session: sessionSchema.optional(),
+  /** The commit a `check` compares with. Caller text: whoever reads it must not let git take it for an option. */
+  base: text.optional(),
+  /** A `check` also lists the breaks that are older than the change. */
+  include_older: z.boolean().optional(),
+});
+
+/** One replacement of text that is in the file. An empty `new_text` deletes it. */
+const textEditSchema = z.strictObject({ old_text: text, new_text: z.string(), replace_all: z.boolean().optional() });
+
+/** One part of a patch, as lines. `before` is empty where lines are only added. */
+const hunkSchema = z.strictObject({
+  /** A line that says where the part is, when the lines themselves occur more than once. */
+  context: z.string().optional(),
+  before: z.array(z.string()),
+  after: z.array(z.string()),
+  /** The part sits at the end of the file. */
+  at_end: z.boolean().optional(),
+});
+
+/**
+ * What one action does to one file, so the host can judge the whole file instead of a fragment. A `move` names `to`, and
+ * only an `edit` or a `move` carries `edits` or `hunks`. The host checks that: a refinement would not reach the published
+ * schema.
+ */
+export const fileChangeSchema = z.strictObject({
+  path: text,
+  operation: z.enum(['write', 'edit', 'delete', 'move']),
+  to: text.optional(),
+  content: z.string().optional(),
+  edits: z.array(textEditSchema).optional(),
+  hunks: z.array(hunkSchema).optional(),
 });
 
 const eventFields = {
@@ -70,6 +101,7 @@ const eventFields = {
   id: text,
   paths: z.array(text).optional(),
   proposed_content: z.string().optional(),
+  changes: z.array(fileChangeSchema).optional(),
   session: sessionSchema,
   payload: z.record(z.string(), z.unknown()).optional(),
 };
@@ -96,6 +128,7 @@ export const tellToolInputSchema = z.strictObject({
 
 export type Session = z.infer<typeof sessionSchema>;
 export type AskRequest = z.infer<typeof askRequestSchema>;
+export type FileChangeInput = z.infer<typeof fileChangeSchema>;
 export type TellEvent = z.infer<typeof tellEventSchema>;
 
 /**

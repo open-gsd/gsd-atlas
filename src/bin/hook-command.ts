@@ -1,16 +1,17 @@
 /**
- * The command hooks of Claude Code (GUIDE-12, GUIDE-14, PROF-05; ADR 31 decision 8, Proposed): `gsd-atlas hook
- * session-start` and `gsd-atlas hook pre-compact`. Each reads the hook payload on standard input, tells the resident
- * host, which it starts when none serves, and prints what Claude Code takes for that event. They are here in src/bin
- * because they use the hook adapter, and the CLI adapter may not import another adapter.
+ * The command hooks of Claude Code (GUIDE-12, GUIDE-14, PROF-05) and of Codex (INTG-01, D-33; ADR 31 decision 8,
+ * Proposed). Claude Code has two, `gsd-atlas hook session-start` and `hook pre-compact`. Codex runs command hooks only, so
+ * each of its hooks is one `gsd-atlas hook codex <event>`. Each reads the hook payload on standard input, tells the
+ * resident host, which it starts when none serves, and prints what the agent host takes for that event. They are here in
+ * src/bin because they use the hook adapter, and the CLI adapter may not import another adapter.
  *
  * Their requests carry origin `hook` and never allow-build, so the host gives them no person's powers. Every failure
- * fails open: exit 0, and nothing on standard output that Claude Code could read as a refusal.
+ * fails open: exit 0, and nothing on standard output that the agent host could read as a refusal.
  */
 import { systemClock } from '../facts/index.ts';
 import type { Clock } from '../facts/index.ts';
-import { preCompactOutput, sessionStartOutput, toTellEvent } from '../hook-adapters/index.ts';
-import type { ClaudeCodeEventName, SessionOutputInput } from '../hook-adapters/index.ts';
+import { codexOutput, preCompactOutput, sessionStartOutput, toCodexEvent, toTellEvent } from '../hook-adapters/index.ts';
+import type { ClaudeCodeEventName, CodexEventName, SessionOutputInput } from '../hook-adapters/index.ts';
 import { HOOK_COMMAND_TIMEOUT_MS, PROTOCOL_VERSION, verdictSchema } from '../host-client/index.ts';
 import type { Envelope, TellEvent } from '../host-client/index.ts';
 import { HOOK_MAX_BODY_BYTES, appendOutage } from '../host-transport/index.ts';
@@ -33,26 +34,54 @@ export interface HookCommandDeps {
 }
 
 interface Hook {
-  readonly name: ClaudeCodeEventName;
-  readonly print: (input: SessionOutputInput) => string;
+  /** The event a payload of this hook stands for, or undefined when it can not be read. */
+  readonly read: (payload: unknown) => TellEvent | undefined;
+  /** What is printed for an answer to an event with `action`. An empty text prints nothing. */
+  readonly print: (input: SessionOutputInput, action?: TellEvent['action']) => string;
+  /** The largest payload that is read. */
+  readonly maxBytes: number;
 }
 
+/**
+ * The payload of a Codex command hook holds the output of a command whole, and only the call it is of is sent on. So more
+ * is read than is ever sent, or a long output would leave its command unlooked at.
+ */
+const CODEX_PAYLOAD_MAX_BYTES = 8 * HOOK_MAX_BODY_BYTES;
+
+const claudeHook = (name: ClaudeCodeEventName, print: (input: SessionOutputInput) => string): Hook => ({
+  read: (payload) => toTellEvent(name, payload),
+  print,
+  maxBytes: HOOK_MAX_BODY_BYTES,
+});
+
+const codexHook = (name: CodexEventName): Hook => ({
+  read: (payload) => toCodexEvent(name, payload),
+  print: (input, action) => codexOutput(name, input, action),
+  maxBytes: CODEX_PAYLOAD_MAX_BYTES,
+});
+
+/** The words after `hook`. The first word chooses the group. Codex's words are written into its settings by `init`. */
 const HOOKS: ReadonlyMap<string, Hook> = new Map([
-  ['session-start', { name: 'SessionStart', print: sessionStartOutput }],
-  ['pre-compact', { name: 'PreCompact', print: preCompactOutput }],
+  ['session-start', claudeHook('SessionStart', sessionStartOutput)],
+  ['pre-compact', claudeHook('PreCompact', preCompactOutput)],
+  ['codex pre-tool-use', codexHook('PreToolUse')],
+  ['codex post-tool-use', codexHook('PostToolUse')],
+  ['codex stop', codexHook('Stop')],
+  ['codex session-start', codexHook('SessionStart')],
+  ['codex pre-compact', codexHook('PreCompact')],
 ]);
 
 const TIMED_OUT = Symbol('timed out');
 
 /** The payload on standard input, or undefined when it is not JSON, is too large or can not be read. */
-async function readPayload(stdin: HookCommandDeps['stdin']): Promise<unknown> {
+async function readPayload(stdin: HookCommandDeps['stdin'], maxBytes: number): Promise<unknown> {
   try {
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of stdin) {
       const bytes = Buffer.from(chunk);
       size += bytes.length;
-      if (size > HOOK_MAX_BODY_BYTES) return undefined;
+      if (size > maxBytes) return undefined;
       chunks.push(bytes);
     }
     return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
@@ -80,7 +109,7 @@ export async function runHookCommand(deps: HookCommandDeps): Promise<number> {
   };
   const hook = HOOKS.get(deps.event);
   if (hook === undefined) {
-    note('unknown_hook: the command hooks are "hook session-start" and "hook pre-compact".');
+    note('unknown_hook: the command hooks are "hook session-start", "hook pre-compact" and "hook codex <pre-tool-use | post-tool-use | stop | session-start | pre-compact>".');
     return 0;
   }
 
@@ -90,8 +119,10 @@ export async function runHookCommand(deps: HookCommandDeps): Promise<number> {
   const expired = new Promise<typeof TIMED_OUT>((resolve) => {
     cancel = clock.after(HOOK_COMMAND_TIMEOUT_MS, () => resolve(TIMED_OUT));
   });
+  let event: TellEvent | undefined;
   const print = (input: SessionOutputInput): void => {
-    deps.stdout.write(`${hook.print(input)}\n`);
+    const output = hook.print(input, event?.action);
+    if (output !== '') deps.stdout.write(`${output}\n`);
   };
   /** Say that Atlas is unreachable. `record` is the outage to log, when no client has logged it. */
   const unreachable = (why: string, record?: OutageReason): void => {
@@ -100,8 +131,8 @@ export async function runHookCommand(deps: HookCommandDeps): Promise<number> {
   };
 
   try {
-    const payload = await Promise.race([readPayload(deps.stdin), expired]);
-    const event = payload === TIMED_OUT ? undefined : toTellEvent(hook.name, payload);
+    const payload = await Promise.race([readPayload(deps.stdin, hook.maxBytes), expired]);
+    event = payload === TIMED_OUT ? undefined : hook.read(payload);
     if (event === undefined) {
       note('hook_payload_unreadable: standard input did not hold this hook\'s payload, so nothing was asked.');
       return 0;

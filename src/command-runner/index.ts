@@ -21,8 +21,16 @@ export type {
 } from './spec.ts';
 export { COMMAND_CODES, DEFAULT_MAX_STDERR_BYTES, DEFAULT_MAX_STDOUT_BYTES } from './spec.ts';
 export { allowAll, decide } from './decide.ts';
-export { COMPILER_WORKER_ID, compilerWorkerShape, HOST_LAUNCHER_ID, hostLauncherShape, matchShape } from './builtins.ts';
-export type { CompilerWorkerShapeOptions, HostLauncherShapeOptions } from './builtins.ts';
+export {
+  COMPILER_WORKER_ID,
+  compilerWorkerShape,
+  ESLINT_WORKER_ID,
+  eslintWorkerShape,
+  HOST_LAUNCHER_ID,
+  hostLauncherShape,
+  matchShape,
+} from './builtins.ts';
+export type { CompilerWorkerShapeOptions, EslintWorkerShapeOptions, HostLauncherShapeOptions } from './builtins.ts';
 export { createAsyncQueue } from './async-queue.ts';
 export type { AsyncQueue } from './async-queue.ts';
 export { canonicalCommand, commandHash } from './hash.ts';

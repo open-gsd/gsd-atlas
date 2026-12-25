@@ -29,7 +29,7 @@ export interface McpShimOptions {
 export const SERVER_INSTRUCTIONS = [
   'gsd-atlas answers questions about a repository from a local, cited index of its code.',
   'Ask before editing: atlas_how says how the code you are about to change works, and atlas_impact what a change to it reaches.',
-  'atlas_history, atlas_check, atlas_plan and atlas_review are not built yet and answer not_built.',
+  'atlas_check judges what you changed before it is committed, as the commit hook and CI do. atlas_history, atlas_plan and atlas_review are not built yet and answer not_built.',
   'atlas_tell tells Atlas what happened, such as an edit or a decision, and returns its verdict;',
   'until a person confirms the environment profile, Atlas is advising only.',
   'Direct lookups: code_find locates where a symbol is defined; code_refs lists the places that refer to it;',

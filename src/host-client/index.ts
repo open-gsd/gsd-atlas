@@ -34,11 +34,13 @@ export {
   INDEX_STATE_SCHEMA,
   LANG_LIST_SCHEMA,
   LANG_TEST_SCHEMA,
+  NODE_DATA_PROVIDER,
   RATING_FEATURES,
   RATING_SCOPES,
   RATING_VALUES,
   hookPortOf,
   loadUserConfig,
+  takesException,
   writeHookPortSetting,
 } from '../host/index.ts';
 export type {
@@ -71,6 +73,7 @@ export {
   askRequestSchema,
   buildGuideRequest,
   eventId,
+  fileChangeSchema,
   tellEventSchema,
   verdictSchema,
 } from '../guide/index.ts';
@@ -81,6 +84,7 @@ export type {
   CitedFact,
   EventIdParts,
   EventKind,
+  FileChangeInput,
   GuideTool,
   GuideToolName,
   Intent,

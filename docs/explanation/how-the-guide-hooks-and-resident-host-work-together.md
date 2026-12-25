@@ -6,26 +6,28 @@ The design behind them is still a set of proposals: [the host process model](../
 
 ## Why is there one host for each user?
 
-An agent session, a terminal and a hook could each open the index for itself. The record proposes one host for each user instead. The commands, all the MCP servers and the Claude Code hooks then reach the same Guide and the same writer. They get the same rules and the same profile, whichever way they ask. Apart from session start and compaction, an event that is sent again with the same id in one session gets its first verdict again. A `build` in a terminal also works while agents are open, because it goes through the process that already writes the index.
+An agent session, a terminal and a hook could each open the index for itself. The record proposes one host for each user instead. The commands, all the MCP servers and the hooks of Claude Code and Codex then reach the same Guide and the same writer. They get the same rules and the same profile, whichever way they ask. Apart from session start and compaction, an event that is sent again with the same id in one session gets its first verdict again. A `build` in a terminal also works while agents are open, because it goes through the process that already writes the index.
 
-The host is not a system service, and nothing starts it at login. A client that needs it starts it. A command does, and so does a tool call of an MCP server. Of the three hooks that `gsd-atlas init` installs for Claude Code, two can start it: the one at session start and the one before compaction. The hook before an edit is a request to a port, so it only reaches a host that already runs.
+The host is not a system service, and nothing starts it at login. A client that needs it starts it. A command does, and so does a tool call of an MCP server. The hooks differ. Codex runs each of its hooks as a command, which can start a host. Of the hooks of Claude Code, only the ones at session start and before compaction are commands. Those before and after a tool, and at Stop, are requests to a port, so they reach only a host that already runs.
 
-For the same reason, hooks alone do not keep the host running. It ends after a while with no request and no connected Atlas MCP server, and the edits of a session that has only the hooks then go unchecked until something starts a host again.
+For the same reason, the hooks of Claude Code alone do not keep the host running. It ends after a while with no request and no connected Atlas MCP server, and the edits of a session that has only the hooks then go unchecked until something starts a host again.
 
-## Why does Atlas only advise today?
+## When does Atlas block, and when does it only advise?
 
-The Guide can return a verdict that blocks, and today it never does. There are two separate reasons.
+Atlas blocks a rule break once a person has confirmed the environment profile of the repository. Until then every finding only advises. Atlas proposes the profile from the project's files, and a proposal read from files can have gaps or can contradict itself, so the record on rules proposes that a repository's first session never blocks ([the Rulebook and the rule lifecycle](../adr/32-rulebook-and-rule-lifecycle.md)).
 
-The first is that no rules exist yet, so there is nothing to block with.
+A confirmed profile is not the only condition. The break has to be new and proven, and the rule has to name an approved way. [About how Atlas decides what to block](how-atlas-decides-what-to-block.md) discusses why.
 
-The second is the environment profile. Atlas proposes it from the project's files, and a proposal read from files can have gaps or can contradict itself. The record on rules proposes that every finding only advises until a person has confirmed the profile, so that a repository's first session never blocks ([the Rulebook and the rule lifecycle](../adr/32-rulebook-and-rule-lifecycle.md)). Confirming the profile removes this reason and not the first one, so confirming alone blocks nothing.
+## Why is a shell command not refused before it runs?
+
+An edit says what the file will hold. A shell command does not: Atlas cannot tell from its words what it will write. So the hooks note the state of the files before a command, report the breaks it wrote after it, and hold the session once at Stop while one is still open. A break that one command both writes and commits is left to the check at commit and in CI.
 
 ## Why does the hook never say "allow"?
 
-Claude Code asks a person before some actions, according to that person's own settings. A hook that answers "allow" would skip that question. Atlas is there to add what it knows, not to grant permission, so before an edit a `proceed` verdict either stays silent or, while the profile is unconfirmed, adds one line that says so.
+Claude Code asks a person before some actions, according to that person's own settings. A hook that answers "allow" would skip that question. Atlas is there to add what it knows, not to grant permission, so before an edit a `proceed` verdict either stays silent or only adds context: that the profile is unconfirmed, a piece of advice, or a rule that could not be checked.
 
 ## Why do the hooks fail open?
 
-When a hook cannot reach Atlas, the edit goes ahead. The record proposes this so that an outage of Atlas does not stop a person's work. The record also proposes a check before a commit and in continuous integration as a backstop. Atlas installs neither today.
+When a hook cannot reach Atlas, the edit goes ahead. The record proposes this so that an outage of Atlas does not stop a person's work. Behind the hooks stands a check before a commit and in continuous integration. `init` installs neither: [a person sets them up](../how-to/check-commits-and-pull-requests.md) in each repository. They also run what no edit hook runs, the rules that need the project's linter.
 
 The price is that an edit can go ahead unchecked. So the outage should not be silent. When the hook before an edit cannot connect, Claude Code counts a failed hook and shows the person a notice. Atlas tells the agent at the next session start or compaction. It does not record every case; [`gsd-atlas status`](../reference/cli.md#gsd-atlas-status) lists them.

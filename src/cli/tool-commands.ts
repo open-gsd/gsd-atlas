@@ -63,6 +63,14 @@ export const FLAGS = {
   clear: { type: 'boolean' },
   json: { type: 'boolean' },
   set: { type: 'string', multiple: true },
+  reason: { type: 'string' },
+  in: { type: 'string' },
+  until: { type: 'string' },
+  staged: { type: 'boolean' },
+  base: { type: 'string' },
+  'rules-dir': { type: 'string' },
+  'commit-hook': { type: 'boolean' },
+  older: { type: 'boolean' },
 } as const;
 
 export type FlagName = keyof typeof FLAGS;
@@ -113,10 +121,10 @@ export const HISTORY_TOOLS = ['find', 'refs', 'context', 'impact'] as const;
 const ASK_INTENTS: readonly string[] = GUIDE_TOOLS.flatMap((tool) => (tool.intent === 'tell' ? [] : [tool.intent]));
 
 export interface Command {
-  /** What the user types; `lang list`, `lang test` and `profile confirm` have two words. */
+  /** What the user types; `lang list`, `lang test`, `profile confirm`, `git-hook install` and four `rules` commands have two words. */
   readonly name: string;
-  /** `tool`: an MCP tool's twin. `guide`: a Guide tool's twin. `index`: a Host request with no MCP tool. `history`: a code tool as of a commit. `lang`, `init`, `allow`, `diagnostics`, `bug` and `profile` have their own handlers. */
-  readonly kind: 'tool' | 'guide' | 'index' | 'history' | 'lang' | 'init' | 'allow' | 'diagnostics' | 'bug' | 'profile';
+  /** `tool`: an MCP tool's twin. `guide`: a Guide tool's twin. `index`: a Host request with no MCP tool. `history`: a code tool as of a commit. `lang`, `init`, `allow`, `diagnostics`, `bug`, `profile`, `rules`, `check` and `git-hook` have their own handlers. */
+  readonly kind: 'tool' | 'guide' | 'index' | 'history' | 'lang' | 'init' | 'allow' | 'diagnostics' | 'bug' | 'profile' | 'rules' | 'check' | 'git-hook';
   /** The MCP tool whose schema and request builder this command shares. */
   readonly tool?: ToolName;
   /** The Host request kind an `index` command sends. */
@@ -286,6 +294,69 @@ export const COMMANDS: readonly Command[] = [
       'gsd-atlas profile confirm [--set <field>=<value> ...] [--repo <dir>] [--cwd <dir>]   (for a person at a terminal, an agent cannot confirm a profile: shows what would be written, asks for your id, then writes okf/atlas/environment-profile.md, which is reviewed in a pull request; fields: node_floor, ts_target, ts_lib, rule_packs)',
   },
   {
+    name: 'rules',
+    kind: 'rules',
+    request: 'rules_list',
+    positional: 'none',
+    flags: [...SELECTION, 'json'],
+    usage:
+      'gsd-atlas rules [--json] [--repo <dir>] [--cwd <dir>]   (the rules that apply here, with the approved way, status and approval of each; the exceptions, lowered rules and waiting drafts; every file and source that could not be read; writes nothing)',
+  },
+  {
+    name: 'rules allow',
+    kind: 'rules',
+    request: 'rules_apply',
+    positional: 'none',
+    flags: [...SELECTION, 'reason', 'in', 'until'],
+    usage:
+      'gsd-atlas rules allow <rule> <api> [--reason <text>] [--in <folder or file>] [--until <YYYY-MM-DD>] [--repo <dir>] [--cwd <dir>]   (for a person at a terminal: shows the exception that allows one API, asks for your id, then writes it under okf/atlas/exceptions/; asks for the reason when --reason is absent)',
+  },
+  {
+    name: 'rules lower',
+    kind: 'rules',
+    request: 'rules_apply',
+    positional: 'none',
+    flags: [...SELECTION, 'reason'],
+    usage:
+      'gsd-atlas rules lower <rule> [--reason <text>] [--repo <dir>] [--cwd <dir>]   (for a person at a terminal: makes one built-in rule advise instead of block in this repository)',
+  },
+  {
+    name: 'rules approve',
+    kind: 'rules',
+    request: 'rules_apply',
+    positional: 'none',
+    flags: [...SELECTION],
+    usage:
+      "gsd-atlas rules approve <path> [--repo <dir>] [--cwd <dir>]   (for a person at a terminal: approves a draft under okf/atlas/drafts/, or a rule file that waits for a new approval; the path is written from the repository's root)",
+  },
+  {
+    name: 'rules refresh',
+    kind: 'rules',
+    request: 'rules_refresh',
+    positional: 'none',
+    flags: [...SELECTION, 'json'],
+    usage:
+      "gsd-atlas rules refresh [--json] [--repo <dir>] [--cwd <dir>]   (at a terminal: reads Node's API data from nodejs.org again for the lines this repository declares, waits, and lists every source that failed; the setting providers.disabled turns the download off)",
+  },
+  {
+    name: 'check',
+    kind: 'check',
+    request: 'check',
+    positional: 'none',
+    flags: [...SELECTION, 'staged', 'base', 'rules-dir', 'commit-hook', 'older', 'json'],
+    usage:
+      'gsd-atlas check [--staged | --base <commit>] [--rules-dir <folder>] [--commit-hook] [--older] [--json] [--repo <dir>] [--cwd <dir>]   (judge a change against the rules: what is staged, what differs from the merge base with a commit, or else the working tree against the last commit; exit 4 on a rule break, 5 when no rule that applies could be checked)',
+  },
+  {
+    name: 'git-hook install',
+    kind: 'git-hook',
+    request: 'git_hook_install',
+    positional: 'none',
+    flags: [...SELECTION],
+    usage:
+      'gsd-atlas git-hook install [--repo <dir>] [--cwd <dir>]   (installs a pre-commit hook that judges each commit against the rules, where the repository has no hook and no hook manager; else it prints the text to add and changes nothing)',
+  },
+  {
     name: 'lang list',
     kind: 'lang',
     positional: 'none',
@@ -301,11 +372,19 @@ export const COMMANDS: readonly Command[] = [
   },
 ];
 
+/** A word after `rules` that is none of these stays a positional of `rules`, which takes none. */
+const RULES_SUBCOMMANDS: readonly string[] = ['allow', 'lower', 'approve', 'refresh'];
+
 /** The command the leading positionals name, and the positionals that remain for it; undefined for an unknown one. */
 export function resolveCommand(positionals: readonly string[]): { readonly command: Command; readonly rest: readonly string[] } | undefined {
   const [first, second] = positionals;
   if (first === undefined) return undefined;
-  const words = first === 'lang' || (first === 'profile' && second === 'confirm') ? 2 : 1;
+  const two =
+    first === 'lang' ||
+    (first === 'profile' && second === 'confirm') ||
+    (first === 'git-hook' && second === 'install') ||
+    (first === 'rules' && RULES_SUBCOMMANDS.includes(second ?? ''));
+  const words = two ? 2 : 1;
   const name = words === 2 ? `${first} ${second ?? ''}` : first;
   const command = COMMANDS.find((candidate) => candidate.name === name);
   return command === undefined ? undefined : { command, rest: positionals.slice(words) };

@@ -17,8 +17,13 @@ import type { ClaudeInstall } from './init.ts';
 const NODE = '/opt/node/bin/node';
 const ENTRY = '/opt/gsd-atlas/dist/bin/gsd-atlas.js';
 const TOKEN = 'a'.repeat(64);
-const TIMEOUTS = { PreToolUse: 2, SessionStart: 5, PreCompact: 5 };
-const PRE_URL = 'http://127.0.0.1:21000/hooks/claude-code/pre-tool-use';
+const TIMEOUTS = { PreToolUse: 2, PostToolUse: 5, PostToolUseFailure: 5, Stop: 5, SessionStart: 5, PreCompact: 5 };
+const urlOf = (name: string, port = 21000): string => `http://127.0.0.1:${String(port)}/hooks/claude-code/${name}`;
+const PRE_URL = urlOf('pre-tool-use');
+const EDIT_MATCHER = 'Write|Edit|MultiEdit|Bash';
+const XCODE_MATCHER = 'mcp__.*__Xcode(Write|Update|MV|RM)';
+/** The events Atlas has a hook on. */
+const EVENTS = ['PostToolUse', 'PostToolUseFailure', 'PreCompact', 'PreToolUse', 'SessionStart', 'Stop'];
 
 interface Hook {
   readonly type: string;
@@ -62,7 +67,7 @@ function atlasHooks(settings: Settings): Record<string, Array<{ readonly matcher
   for (const [event, groups] of Object.entries(settings.hooks ?? {})) {
     for (const group of groups) {
       for (const hook of group.hooks ?? []) {
-        const own = hook.url?.includes('/hooks/claude-code/pre-tool-use') === true && hook.headers?.['Authorization'] !== undefined;
+        const own = /\/hooks\/claude-code\/(pre-tool-use|post-tool-use|post-tool-use-failure|stop)$/.test(hook.url ?? '') && hook.headers?.['Authorization'] !== 'Bearer theirs';
         const command = /gsd-atlas\.js' hook (session-start|pre-compact)$/.test(hook.command ?? '');
         if (own || command) (found[event] ??= []).push({ ...(group.matcher === undefined ? {} : { matcher: group.matcher }), hook });
       }
@@ -83,17 +88,84 @@ const FOREIGN = {
 };
 
 describe('renderClaudeHooks', () => {
-  it('renders the three events the Open GSD team chose, with their timeouts', () => {
-    assert.deepEqual(ATLAS_HOOK_EVENTS.map((each) => each.event), ['PreToolUse', 'SessionStart', 'PreCompact']);
+  it('renders the entries of the five events and the Xcode tools, each with a timeout', () => {
+    assert.deepEqual([...new Set(ATLAS_HOOK_EVENTS.map((each) => each.event))].sort(), EVENTS);
     const { settings, changed } = rendered(null);
     assert.equal(changed, true);
+    const http = (name: string, timeout: number) => [{ type: 'http', url: urlOf(name), headers: { Authorization: `Bearer ${TOKEN}` }, timeout }];
     assert.deepEqual(settings, {
       hooks: {
-        PreToolUse: [{ matcher: 'Write|Edit|MultiEdit', hooks: [{ type: 'http', url: PRE_URL, headers: { Authorization: `Bearer ${TOKEN}` }, timeout: 2 }] }],
+        PreToolUse: [
+          { matcher: EDIT_MATCHER, hooks: http('pre-tool-use', 2) },
+          { matcher: XCODE_MATCHER, hooks: http('pre-tool-use', 2) },
+        ],
+        PostToolUse: [{ matcher: 'Bash', hooks: http('post-tool-use', 5) }],
+        PostToolUseFailure: [{ matcher: 'Bash', hooks: http('post-tool-use-failure', 5) }],
+        Stop: [{ hooks: http('stop', 5) }],
         SessionStart: [{ hooks: [{ type: 'command', command: `'${NODE}' '${ENTRY}' hook session-start`, timeout: 5 }] }],
         PreCompact: [{ hooks: [{ type: 'command', command: `'${NODE}' '${ENTRY}' hook pre-compact`, timeout: 5 }] }],
       },
     });
+  });
+
+  it('matches the write tools of Xcode under any server name, and no other tool', () => {
+    // Claude Code reads a matcher of other characters than letters, digits and separators as an unanchored pattern.
+    const matcher = new RegExp(XCODE_MATCHER);
+    for (const tool of ['Write', 'Update', 'MV', 'RM']) assert.match(`mcp__xcode-tools__Xcode${tool}`, matcher);
+    for (const tool of ['mcp__xcode__XcodeRead', 'mcp__xcode__XcodeBuild', 'Write', 'Bash']) assert.doesNotMatch(tool, matcher);
+  });
+
+  it('every installed event is recognised on removal', () => {
+    // Hooks of others on the same events and matchers, one of them on the loopback address under another path.
+    const theirs = (text: string) => ({ type: 'command', command: `echo ${text}` });
+    const elsewhere = { type: 'http', url: 'http://127.0.0.1:21000/hooks/other-tool/stop', headers: { Authorization: `Bearer ${TOKEN}` } };
+    const unknown = { type: 'http', url: urlOf('subagent-stop'), headers: { Authorization: `Bearer ${TOKEN}` } };
+    const others = {
+      hooks: {
+        PreToolUse: [{ matcher: EDIT_MATCHER, hooks: [theirs('pre')] }],
+        PostToolUse: [{ matcher: 'Bash', hooks: [theirs('post'), elsewhere] }],
+        PostToolUseFailure: [{ matcher: 'Bash', hooks: [theirs('failure')] }],
+        Stop: [{ hooks: [theirs('stop'), elsewhere, unknown] }],
+      },
+    };
+    for (const port of [21000, 31999]) {
+      const added = rendered(json(others), { ...values, port });
+      const installed = Object.values(added.settings.hooks ?? {}).flat().flatMap((group) => group.hooks);
+      assert.equal(installed.length, 7 + 7, 'seven of Atlas beside seven of others');
+      const removed = rendered(fileOf(added.text), { remove: true });
+      assert.deepEqual(removed.settings, others);
+    }
+    assert.deepEqual(rendered(fileOf(rendered(null, { ...values, port: 31999 }).text), { remove: true }).settings, {});
+  });
+
+  it('entries of the version before are replaced', () => {
+    // As the version before this one wrote them.
+    const before = `{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:21000/hooks/claude-code/pre-tool-use",
+            "headers": { "Authorization": "Bearer ${TOKEN}" },
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "'${NODE}' '${ENTRY}' hook session-start", "timeout": 5 }] }],
+    "PreCompact": [{ "hooks": [{ "type": "command", "command": "'${NODE}' '${ENTRY}' hook pre-compact", "timeout": 5 }] }]
+  }
+}
+`;
+    const after = rendered(fileOf(before));
+    assert.equal(after.changed, true);
+    assert.deepEqual(after.settings, rendered(null).settings);
+    assert.deepEqual(after.settings.hooks?.['PreToolUse']?.map((group) => group.matcher), [EDIT_MATCHER, XCODE_MATCHER]);
+    assert.equal(rendered(fileOf(after.text)).changed, false);
+    assert.deepEqual(rendered(fileOf(before), { remove: true }).settings, {});
   });
 
   it('names the variable and no token when the person exports the token', () => {
@@ -109,23 +181,25 @@ describe('renderClaudeHooks', () => {
 
     assert.deepEqual(settings['permissions'], FOREIGN.permissions);
     assert.deepEqual(settings['env'], FOREIGN.env);
-    assert.deepEqual(settings.hooks?.['Stop'], FOREIGN.hooks.Stop);
+    assert.deepEqual(settings.hooks?.['Stop']?.[0], FOREIGN.hooks.Stop[0]);
+    assert.deepEqual(settings.hooks?.['Stop']?.length, 2);
     assert.deepEqual(settings.hooks?.['SessionStart']?.[0], FOREIGN.hooks.SessionStart[0]);
     assert.deepEqual(settings.hooks?.['PreToolUse']?.[0], FOREIGN.hooks.PreToolUse[0]);
     assert.deepEqual(settings.hooks?.['SessionStart']?.length, 2);
-    assert.deepEqual(settings.hooks?.['PreToolUse']?.length, 2);
-    assert.deepEqual(Object.keys(atlasHooks(settings)).sort(), ['PreCompact', 'PreToolUse', 'SessionStart']);
+    assert.deepEqual(settings.hooks?.['PreToolUse']?.length, 3);
+    assert.deepEqual(Object.keys(atlasHooks(settings)).sort(), EVENTS);
   });
 
-  it('no Atlas hook sets onFailure', () => {
+  it('no Atlas hook has a key that makes a failed call block', () => {
     const fresh = rendered(null);
     const merged = rendered(json(FOREIGN));
     const byVariable = rendered(json(FOREIGN), { ...values, tokenDelivery: 'env' });
     const rotated = rendered(fileOf(merged.text), { ...values, token: 'b'.repeat(64), port: 22000 });
     for (const { settings } of [fresh, merged, byVariable, rotated]) {
       const found = Object.values(atlasHooks(settings)).flat();
-      assert.equal(found.length, 3);
-      for (const { hook } of found) assert.ok(!Object.hasOwn(hook, 'onFailure'), JSON.stringify(hook));
+      assert.equal(found.length, 7);
+      const harmless = new Set(['type', 'url', 'headers', 'allowedEnvVars', 'timeout', 'command']);
+      for (const { hook } of found) assert.deepEqual(Object.keys(hook).filter((key) => !harmless.has(key)), [], JSON.stringify(hook));
     }
   });
 
@@ -154,10 +228,12 @@ describe('renderClaudeHooks', () => {
 
     const moved = rendered(fileOf(first.text), { ...values, port: 22000, token: 'b'.repeat(64), cliEntry: "/opt/it's here/gsd-atlas.js" });
     assert.equal(moved.changed, true);
-    assert.equal(moved.settings.hooks?.['PreToolUse']?.length, 2);
+    assert.equal(moved.settings.hooks?.['PreToolUse']?.length, 3);
+    assert.equal(moved.settings.hooks?.['Stop']?.length, 2);
     assert.equal(moved.settings.hooks?.['SessionStart']?.length, 2);
     assert.equal(moved.settings.hooks?.['PreCompact']?.length, 1);
-    assert.equal(moved.settings.hooks?.['PreToolUse']?.[1]?.hooks[0]?.url, 'http://127.0.0.1:22000/hooks/claude-code/pre-tool-use');
+    assert.equal(moved.settings.hooks?.['PreToolUse']?.[1]?.hooks[0]?.url, urlOf('pre-tool-use', 22000));
+    assert.equal(moved.settings.hooks?.['Stop']?.[1]?.hooks[0]?.url, urlOf('stop', 22000));
     assert.equal(moved.settings.hooks?.['SessionStart']?.[1]?.hooks[0]?.command, `'${NODE}' '/opt/it'\\''s here/gsd-atlas.js' hook session-start`);
     assert.equal(rendered(fileOf(moved.text), { ...values, port: 22000, token: 'b'.repeat(64), cliEntry: "/opt/it's here/gsd-atlas.js" }).changed, false);
   });
@@ -169,7 +245,8 @@ describe('renderClaudeHooks', () => {
     const again = rendered(json(settings), { ...values, port: 22000 });
     assert.deepEqual(again.settings.hooks?.['PreToolUse']?.map((group) => group.hooks.map((hook) => hook.command ?? hook.url)), [
       ['echo mine'],
-      ['http://127.0.0.1:22000/hooks/claude-code/pre-tool-use'],
+      [urlOf('pre-tool-use', 22000)],
+      [urlOf('pre-tool-use', 22000)],
     ]);
   });
 
@@ -184,7 +261,7 @@ describe('renderClaudeHooks', () => {
     const added = rendered(json(others));
     for (const event of ['PreToolUse', 'SessionStart', 'PreCompact']) {
       assert.deepEqual(added.settings.hooks?.[event]?.[0], others.hooks[event as keyof typeof others.hooks][0]);
-      assert.equal(added.settings.hooks?.[event]?.length, 2);
+      assert.equal(added.settings.hooks?.[event]?.length, event === 'PreToolUse' ? 3 : 2);
     }
     assert.deepEqual(rendered(fileOf(added.text), { remove: true }).settings, others);
   });
@@ -206,7 +283,7 @@ describe('renderClaudeHooks', () => {
   });
 
   it('refuses a file that does not parse, and hooks of another shape', () => {
-    for (const text of ['{ "hooks": ', '[]', '{"hooks": []}', '{"hooks": {"PreToolUse": {}}}']) {
+    for (const text of ['{ "hooks": ', '[]', '{"hooks": []}', '{"hooks": {"PreToolUse": {}}}', '{"hooks": {"Stop": {}}}']) {
       for (const options of [values, { remove: true } as const]) {
         assert.equal(renderClaudeHooks(fileOf(text), options).kind, 'refused', text);
       }
@@ -357,7 +434,7 @@ describe('gsd-atlas init and ~/.claude/settings.json', { skip: process.platform 
     for (const [event, name] of [['SessionStart', 'session-start'], ['PreCompact', 'pre-compact']] as const) {
       assert.deepEqual(hooks[event]?.map((each) => each.hook.command), [`'${stable}' '${ENTRY}' hook ${name}`]);
     }
-    assert.equal(hooks['PreToolUse']?.length, 1);
+    assert.equal(hooks['PreToolUse']?.length, 2);
     assert.ok(!fs.readFileSync(at.settings, 'utf8').includes(older));
     assert.equal((JSON.parse(fs.readFileSync(claudeJson, 'utf8')) as { mcpServers: Record<string, { command: string }> }).mcpServers['gsd-atlas']?.command, stable);
 
@@ -501,5 +578,30 @@ describe('gsd-atlas init and ~/.claude/settings.json', { skip: process.platform 
     assert.ok(!fs.existsSync(at.settings));
     assert.ok(!fs.existsSync(at.userDir));
     assert.ok(!fs.existsSync(at.paths.dir));
+  });
+
+  it('says that the hooks are rejected when the token was replaced and the settings were then refused', { skip: process.getuid?.() === 0 }, async () => {
+    const at = world();
+    await at.run(['init', '--agent', 'claude']);
+    const folder = path.dirname(at.settings);
+    fs.chmodSync(folder, 0o500);
+    // Restored here: the temporary folder is removed before a hook of this test would run.
+    const done = await at.run(['init', '--agent', 'claude', '--rotate-hook-token']).finally(() => fs.chmodSync(folder, 0o700));
+
+    assert.equal(done.code, 2);
+    assert.match(done.stderr, /refused .*settings\.json: .*the hook token was already replaced.*run init again/);
+  });
+
+  it('warns that the token may be committed when the settings are inside a repository themselves', async () => {
+    const at = world();
+    fs.mkdirSync(path.join(at.home, '.git'));
+
+    const done = await at.run(['init', '--agent', 'claude']);
+
+    assert.equal(done.code, 0, done.stderr);
+    assert.ok(done.stderr.includes(`holds the hook token and is inside the repository at ${at.home}`), done.stderr);
+    assert.ok(!done.stderr.includes(tokenIn(path.join(at.paths.dir, HOOK_TOKEN_FILE))));
+    const byVariable = await at.run(['init', '--agent', 'claude'], { tokenDelivery: 'env' });
+    assert.doesNotMatch(byVariable.stderr, /may be committed|inside the repository/);
   });
 });

@@ -156,6 +156,55 @@ export const HISTORY_WORLD: SourceTreeWorld = {
   modes: { 'link.ts': 'symlink', 'tool.sh': 'executable', 'vendor/sub': 'gitlink' },
 };
 
+/**
+ * A world whose index differs from the commit and from the working tree, for the staged reads: a change with a BOM and
+ * CRLF, a deletion, a rename and a name git would quote. The working tree holds other text for the changed file.
+ */
+export const STAGED_WORLD: SourceTreeWorld = {
+  committed: {
+    'kept.ts': 'export const kept = 1;\n',
+    'changed.ts': 'export const before = 1;\n',
+    'deleted.ts': 'export const deleted = 1;\n',
+    'old-name.ts': 'export const renamed = 1;\n',
+  },
+  working: { 'changed.ts': 'export const workingTree = 1;\n', 'untracked.ts': 'export const u = 1;\n' },
+  ignored: [],
+  staged: {
+    'changed.ts': '\uFEFFexport const staged = 1;\r\nexport const more = 2;\r\n',
+    'deleted.ts': null,
+    'old-name.ts': null,
+    'dir/new-name.ts': 'export const renamed = 1;\n',
+    'sp ace "quoted" é.ts': 'export const odd = 1;\n',
+  },
+};
+
+/** The index of {@link STAGED_WORLD}, written out by hand and sorted by code unit. */
+const STAGED_PATHS = ['changed.ts', 'dir/new-name.ts', 'kept.ts', 'sp ace "quoted" é.ts'];
+
+/** The content the index of {@link STAGED_WORLD} holds for `rel`. */
+const stagedContent = (rel: string): string => STAGED_WORLD.staged?.[rel] ?? STAGED_WORLD.committed[rel] ?? '';
+
+/** A history where `main` and `topic` both got commits after they split, and a branch that shares no commit with them. */
+export const BRANCH_WORLD: SourceTreeWorld = {
+  committed: { 'a.ts': 'main 2\n' },
+  working: {},
+  ignored: [],
+  commits: [{ 'a.ts': 'root\n' }, { 'a.ts': 'main 1\n' }, { 'a.ts': 'main 2\n' }],
+  branches: {
+    topic: { from: 1, commits: [{ 'a.ts': 'topic 1\n' }, { 'a.ts': 'topic 2\n' }] },
+    unrelated: { from: null, commits: [{ 'b.ts': 'unrelated\n' }] },
+  },
+};
+
+/** The full ids of the named revisions, each of which must exist. */
+async function idsOfRevisions(tree: SourceTree, revisions: readonly string[]): Promise<string[]> {
+  const ids = await Promise.all(revisions.map((rev) => tree.resolveCommit(rev)));
+  return ids.map((id, i) => {
+    assert.ok(id !== null, revisions[i]);
+    return id;
+  });
+}
+
 /** What a snapshot of {@link CONTRACT_WORLD} must be, derived from the world alone. */
 function expectedFiles(world: SourceTreeWorld): Array<[string, string]> {
   const isIgnored = (rel: string): boolean => world.ignored.some((e) => (e.endsWith('/') ? rel.startsWith(e) : rel === e));
@@ -1271,6 +1320,135 @@ export function defineSourceTreeContract(label: string, make: MakeSourceTree): v
           const first = await tree.identity();
           assert.ok(first.commonDir.length > 0);
           assert.equal((await tree.identity()).commonDir, first.commonDir);
+        }),
+      );
+    });
+
+    describe('mergeBase', () => {
+      it(
+        'on branches that both moved after they split, returns the commit they split from',
+        withTree(BRANCH_WORLD, async ({ tree }) => {
+          const [main = '', topic = '', split = ''] = await idsOfRevisions(tree, ['HEAD', 'topic', 'HEAD~1']);
+          assert.equal(await tree.mergeBase(main, topic), split);
+          assert.equal(await tree.mergeBase(topic, main), split);
+          const { blobs } = await tree.readMany(topic, ['a.ts']);
+          assert.equal(Buffer.from(blobs.get('a.ts') ?? new Uint8Array()).toString('utf8'), 'topic 2\n');
+        }),
+      );
+
+      it(
+        'of a commit and its ancestor is the ancestor, and of a commit and itself the commit',
+        withTree(BRANCH_WORLD, async ({ tree }) => {
+          const [head = '', root = '', topic = '', split = ''] = await idsOfRevisions(tree, ['HEAD', 'HEAD~2', 'topic', 'HEAD~1']);
+          assert.equal(await tree.mergeBase(head, root), root);
+          assert.equal(await tree.mergeBase(split, topic), split);
+          assert.equal(await tree.mergeBase(head, head), head);
+        }),
+      );
+
+      it(
+        'of two unrelated histories is null',
+        withTree(BRANCH_WORLD, async ({ tree }) => {
+          const [head = '', unrelated = ''] = await idsOfRevisions(tree, ['HEAD', 'unrelated']);
+          assert.equal(await tree.mergeBase(head, unrelated), null);
+        }),
+      );
+
+      it(
+        'takes two full commit ids: a name, an option or a short id is refused, and an unknown commit is git_failed',
+        withTree(BRANCH_WORLD, async ({ tree }) => {
+          const [head = ''] = await idsOfRevisions(tree, ['HEAD']);
+          for (const bad of ['', 'HEAD', 'topic', '--all', head.slice(0, 12), `${head}^`]) {
+            await assert.rejects(() => tree.mergeBase(bad, head), { code: 'invalid_argument' }, JSON.stringify(bad));
+            await assert.rejects(() => tree.mergeBase(head, bad), { code: 'invalid_argument' }, JSON.stringify(bad));
+          }
+          await assert.rejects(() => tree.mergeBase(head, '1'.repeat(40)), { code: 'git_failed' });
+        }),
+      );
+    });
+
+    describe('the staged content', () => {
+      it(
+        'lists what is staged, not what is in the working tree',
+        withTree(STAGED_WORLD, async ({ tree, worktree }) => {
+          const listing = await tree.listStaged(worktree);
+          assert.deepEqual([...listing.entries], STAGED_PATHS.map((rel) => [rel, blobId(stagedContent(rel))]));
+          assert.deepEqual(listing.conflicted, []);
+          assert.deepEqual(listing.diagnostics, []);
+          const changed = listing.entries.get('changed.ts') ?? '';
+          const { blobs } = await tree.readBlobs([changed]);
+          assert.deepEqual(Buffer.from(blobs.get(changed) ?? new Uint8Array()), Buffer.from(stagedContent('changed.ts')));
+        }),
+      );
+
+      it(
+        'a staged deletion is absent and a staged rename shows the new path only',
+        withTree(STAGED_WORLD, async ({ tree, worktree }) => {
+          const { entries } = await tree.listStaged(worktree);
+          assert.equal(entries.has('deleted.ts'), false);
+          assert.equal(entries.has('old-name.ts'), false);
+          assert.equal(entries.get('dir/new-name.ts'), blobId('export const renamed = 1;\n'));
+          assert.equal(entries.has('untracked.ts'), false);
+        }),
+      );
+
+      it(
+        'links and submodules of the index are left out with a diagnostic',
+        withTree(HISTORY_WORLD, async ({ tree, worktree }) => {
+          const { entries, diagnostics } = await tree.listStaged(worktree);
+          assert.equal(entries.has('link.ts'), false);
+          assert.equal(entries.has('vendor/sub'), false);
+          assert.equal(entries.get('tool.sh'), blobId(HISTORY_SECOND['tool.sh'] ?? ''));
+          assert.deepEqual(diagnostics.map((d) => `${d.code}:${d.subject ?? ''}`), ['symlink_skipped:link.ts', 'gitlink_skipped:vendor/sub']);
+        }),
+      );
+
+      it(
+        'a repository with nothing in its index has an empty listing',
+        withTree({ committed: {}, working: { 'untracked.ts': 'u\n' }, ignored: [] }, async ({ tree, worktree }) => {
+          const listing = await tree.listStaged(worktree);
+          assert.equal(listing.entries.size, 0);
+          assert.deepEqual(listing.conflicted, []);
+        }),
+      );
+
+      it(
+        'reads blobs by id',
+        withTree(STAGED_WORLD, async ({ tree }) => {
+          const committed = blobId('export const before = 1;\n');
+          const staged = blobId(stagedContent('changed.ts'));
+          const unknown = '1'.repeat(40);
+          const long = '2'.repeat(64);
+          const { blobs, diagnostics } = await tree.readBlobs([committed, staged, unknown, long, committed]);
+          assert.deepEqual([...blobs.keys()].sort(), [committed, staged, unknown, long].sort());
+          assert.equal(Buffer.from(blobs.get(committed) ?? new Uint8Array()).toString('utf8'), 'export const before = 1;\n');
+          assert.deepEqual(Buffer.from(blobs.get(staged) ?? new Uint8Array()), Buffer.from(stagedContent('changed.ts')));
+          assert.equal(blobs.get(unknown), null);
+          assert.equal(blobs.get(long), null);
+          assert.deepEqual(diagnostics, []);
+        }),
+      );
+
+      it(
+        'a blob over the cap is null with source_too_large, and the others are still read',
+        withTree(STAGED_WORLD, async ({ tree }) => {
+          const small = blobId('export const before = 1;\n');
+          const large = blobId(stagedContent('changed.ts'));
+          const cap = Buffer.byteLength('export const before = 1;\n');
+          const { blobs, diagnostics } = await tree.readBlobs([large, small], { maxBlobBytes: cap });
+          assert.equal(blobs.get(large), null);
+          assert.equal(blobs.get(small)?.length, cap);
+          assert.deepEqual(diagnostics.map((d) => `${d.code}:${d.subject ?? ''}`), [`source_too_large:${large}`]);
+        }),
+      );
+
+      it(
+        'an empty list reads nothing, and an id that is not 40 or 64 hex characters is refused',
+        withTree(STAGED_WORLD, async ({ tree }) => {
+          assert.equal((await tree.readBlobs([])).blobs.size, 0);
+          for (const bad of ['', '--batch', 'HEAD', 'HEAD:kept.ts', 'a'.repeat(39), 'A'.repeat(40), `${'a'.repeat(40)}\n`]) {
+            await assert.rejects(() => tree.readBlobs(['1'.repeat(40), bad]), { code: 'invalid_argument' }, JSON.stringify(bad));
+          }
         }),
       );
     });

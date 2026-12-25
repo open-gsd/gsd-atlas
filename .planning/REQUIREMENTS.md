@@ -284,58 +284,58 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | FOUND-03 | Phase 4 | Complete |
 | FOUND-04 | Phase 4 | Complete |
 | FOUND-05 | Phase 6 | Pending |
-| FOUND-06 | Phase 5 | Pending |
+| FOUND-06 | Phase 5 | Gaps Found |
 | FOUND-07 | Phase 4 | Complete |
 | PROF-01 | Phase 4 | Complete |
 | PROF-02 | Phase 9 | Pending |
 | PROF-03 | Phase 4 | Complete |
 | PROF-04 | Phase 4 | Complete |
 | PROF-05 | Phase 4 | Complete |
-| PROF-06 | Phase 5 | Pending |
+| PROF-06 | Phase 5 | Gaps Found |
 | PROF-07 | Phase 4 | Complete |
-| SDK-01 | Phase 5 | Pending |
-| SDK-02 | Phase 5 | Pending |
-| SDK-03 | Phase 5 | Pending |
+| SDK-01 | Phase 5 | Gaps Found |
+| SDK-02 | Phase 5 | Gaps Found |
+| SDK-03 | Phase 5 | Gaps Found |
 | SDK-04 | Phase 9 | Pending |
 | SDK-05 | Phase 9 | Pending |
 | SDK-06 | Phase 9 | Pending |
-| SDK-07 | Phase 5 | Pending |
+| SDK-07 | Phase 5 | Gaps Found |
 | SDK-08 | Phase 9 | Pending |
 | SDK-09 | Phase 9 | Pending |
 | SDK-10 | Phase 10 | Pending |
-| RULE-01 | Phase 5 | Pending |
-| RULE-02 | Phase 5 | Pending |
-| RULE-03 | Phase 5 | Pending |
-| RULE-04 | Phase 5 | Pending |
-| RULE-05 | Phase 5 | Pending |
-| RULE-06 | Phase 5 | Pending |
-| RULE-07 | Phase 5 | Pending |
-| RULE-08 | Phase 5 | Pending |
+| RULE-01 | Phase 5 | Gaps Found |
+| RULE-02 | Phase 5 | Gaps Found |
+| RULE-03 | Phase 5 | Gaps Found |
+| RULE-04 | Phase 5 | Gaps Found |
+| RULE-05 | Phase 5 | Gaps Found |
+| RULE-06 | Phase 5 | Gaps Found |
+| RULE-07 | Phase 5 | Gaps Found |
+| RULE-08 | Phase 5 | Gaps Found |
 | RULE-09 | Phase 10 | Pending |
 | RULE-10 | Phase 10 | Pending |
-| RULE-11 | Phase 5 | Pending |
-| RULE-12 | Phase 5 | Pending |
-| RULE-13 | Phase 5 | Pending |
-| RULE-14 | Phase 5 | Pending |
-| RULE-15 | Phase 5 | Pending |
-| RULE-16 | Phase 5 | Pending |
+| RULE-11 | Phase 5 | Gaps Found |
+| RULE-12 | Phase 5 | Gaps Found |
+| RULE-13 | Phase 5 | Gaps Found |
+| RULE-14 | Phase 5 | Gaps Found |
+| RULE-15 | Phase 5 | Gaps Found |
+| RULE-16 | Phase 5 | Gaps Found |
 | GUIDE-01 | Phase 4 | Complete |
 | GUIDE-02 | Phase 4 | Complete |
 | GUIDE-03 | Phase 4 | Complete |
 | GUIDE-04 | Phase 4 | Complete |
-| GUIDE-05 | Phase 5 | Pending |
-| GUIDE-06 | Phase 5 | Pending |
+| GUIDE-05 | Phase 5 | Gaps Found |
+| GUIDE-06 | Phase 5 | Gaps Found |
 | GUIDE-07 | Phase 4 | Complete |
-| GUIDE-08 | Phase 5 | Pending |
-| GUIDE-09 | Phase 5 | Pending |
+| GUIDE-08 | Phase 5 | Gaps Found |
+| GUIDE-09 | Phase 5 | Gaps Found |
 | GUIDE-10 | Phase 7 | Pending |
 | GUIDE-11 | Phase 4 | Complete |
 | GUIDE-12 | Phase 4 | Complete |
-| GUIDE-13 | Phase 5 | Pending |
+| GUIDE-13 | Phase 5 | Gaps Found |
 | GUIDE-14 | Phase 4 | Complete |
 | GUIDE-15 | Phase 4 | Complete |
 | GUIDE-16 | Phase 4 | Complete |
-| INTG-01 | Phase 5 | Pending |
+| INTG-01 | Phase 5 | Gaps Found |
 | INTG-02 | Phase 6 | Pending |
 | INTG-03 | Phase 6 | Pending |
 | INTG-04 | Phase 8 | Pending |
@@ -394,7 +394,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | COORD-05 | Phase 12 | Pending |
 | COORD-06 | Phase 12 | Pending |
 | COORD-07 | Phase 12 | Pending |
-| COORD-08 | Phase 5 | Pending |
+| COORD-08 | Phase 5 | Gaps Found |
 | COORD-09 | Phase 12 | Pending |
 | DEPL-01 | Phase 13 | Pending |
 | DEPL-02 | Phase 13 | Pending |
@@ -412,7 +412,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | TELE-06 | Phase 11 | Pending |
 | TELE-07 | Phase 11 | Pending |
 | TELE-08 | Phase 11 | Pending |
-| MEAS-01 | Phase 5 | Pending |
+| MEAS-01 | Phase 5 | Gaps Found |
 | MEAS-02 | Phase 8 | Pending |
 | MEAS-03 | Phase 7 | Pending |
 | EVAL-01 | Phase 6 | Pending |

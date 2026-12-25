@@ -6,9 +6,10 @@
  * Output contract: stdout carries exactly one JSON envelope per request (nothing else, and the envelope is printed
  * as the Host returned it), stderr carries the human reasons, one line per error or warning diagnostic.
  * Exit codes (src/cli/exit.ts): 0 ok; 1 usage error, invalid arguments, or a target that is neither a module folder
- * nor a known module id; 2 any other failure; 3 the writer lease is held by another process or the host is busy.
+ * nor a known module id; 2 any other failure; 3 the writer lease is held by another process or the host is busy;
+ * 4 and 5 are `check`'s, a rule break and nothing checked.
  */
-import { createReadStream } from 'node:fs';
+import { createReadStream, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -16,20 +17,23 @@ import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION, guideLines } from
 import type { Envelope, GuideStatus, GuidedRefusal, HostClient, IndexStateData, Request } from '../host-client/index.ts';
 import { runAllow } from './allow.ts';
 import { runBug } from './bug.ts';
+import { runCheckCommand } from './check.ts';
 import { runDiagnostics } from './diagnostics.ts';
-import { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_OK, EXIT_USAGE, exitCodeFor } from './exit.ts';
+import { runGitHookInstall } from './git-hook.ts';
+import { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_NOTHING_CHECKED, EXIT_OK, EXIT_RULE_BREAK, EXIT_USAGE, brokenOffExit, exitCodeFor, isCommitHookCheck } from './exit.ts';
 import { INIT_SCHEMA, runInit } from './init.ts';
 import type { IndexState, InitEnvironment } from './init.ts';
 import { AGENT_IDS } from './init-targets.ts';
 import type { AgentId } from './init-targets.ts';
 import { parseProfileEdits, runProfile, runProfileConfirm } from './profile.ts';
-import { oneLine, printEnvelope, ratedLine } from './text.ts';
+import { runRules, runRulesAllow, runRulesApprove, runRulesLower, runRulesRefresh } from './rules.ts';
+import { jsonLine, oneLine, printEnvelope, ratedLine } from './text.ts';
 import { COMMANDS, FLAGS, inputFromFlags, requestFor, resolveCommand, tellInput, unusedFlag } from './tool-commands.ts';
 import type { Command, FlagValues } from './tool-commands.ts';
 
 export { INIT_SCHEMA };
 
-export { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_OK, EXIT_USAGE, exitCodeFor };
+export { EXIT_FAILURE, EXIT_LEASE_HELD, EXIT_NOTHING_CHECKED, EXIT_OK, EXIT_RULE_BREAK, EXIT_USAGE, brokenOffExit, exitCodeFor, isCommitHookCheck };
 
 export interface CliIo {
   readonly client: HostClient;
@@ -37,15 +41,15 @@ export interface CliIo {
   readonly version: () => string;
   readonly stdout: { write(text: string): unknown };
   readonly stderr: { write(text: string): unknown };
-  /** Home, working directory, platform, environment and MCP launch command for `init`; the bin supplies it. */
+  /** Home, working directory, platform, environment and MCP launch command for `init`, and the paths `git-hook install` sends; the bin supplies it. */
   readonly init?: InitEnvironment;
   /** The working directory relative `--repo` and `--cwd` values are resolved against. Default: this process's. */
   readonly cwd?: string;
-  /** True when standard input and the stream the person reads are a terminal. Only `allow`, `diagnostics`, `bug` and `profile confirm` use one; absent means none. */
+  /** True when standard input and the stream the person reads are a terminal. Only `allow`, `diagnostics`, `bug`, `profile confirm` and the changing `rules` commands use one; absent means none. */
   readonly isTTY?: boolean;
-  /** True when standard output is a terminal. Only `profile confirm` also needs that; absent means it is not. */
+  /** True when standard output is a terminal. Only `profile confirm` and `rules allow`, `lower` and `approve` also need that; absent means it is not. */
   readonly stdoutIsTTY?: boolean;
-  /** Asks one question on the terminal and resolves to the line typed. Only `allow`, `diagnostics`, `bug` and `profile confirm` ask. */
+  /** Asks one question on the terminal and resolves to the line typed. Only `allow`, `diagnostics`, `bug`, `profile confirm` and `rules allow`, `lower` and `approve` ask. */
   readonly prompt?: (question: string) => Promise<string>;
   /** What `tell --event -` reads. Default: this process's standard input. */
   readonly stdin?: AsyncIterable<string | Uint8Array>;
@@ -59,7 +63,7 @@ const USAGE = [
   'History flags (history): --at <revision> (required)  --path <file> (one file of that commit)  --limit <n>  --budget <tokens>. History reads git objects only: it never writes to the index and never contacts a remote.',
   'Root flags (where modules are searched; each one replaces its default):',
   '       --repo-root <dir>  --user-dir <dir>  --builtin-dir <dir>  --npm-root <dir> (repeatable)',
-  'Output: one JSON envelope on stdout (profile prints a report unless --json is given); reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy.',
+  'Output: one JSON envelope on stdout (profile, rules, rules refresh and check print a report unless --json is given; git-hook install prints text); reasons on stderr. Exit codes: 0 ok, 1 usage error, 2 failure, 3 writer lease held or host busy, 4 rule break (check), 5 no rule that applies could be checked (check).',
   '',
 ].join('\n');
 
@@ -200,7 +204,7 @@ async function init(io: CliIo, values: FlagValues): Promise<number> {
     },
     environment,
   );
-  io.stdout.write(`${JSON.stringify(result.envelope)}\n`);
+  io.stdout.write(jsonLine(result.envelope));
   for (const line of result.stderrLines) {
     io.stderr.write(`${line}\n`);
   }
@@ -243,6 +247,78 @@ async function tell(io: CliIo, command: Command, values: FlagValues): Promise<nu
   }
   const input = tellInput(event);
   return input.ok ? send(io, requestFor(command, input.input)) : usageError(io, input.message);
+}
+
+/** The `rules` commands: each takes exactly the arguments named here. */
+const RULES_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
+  rules: [],
+  'rules allow': ['<rule>', '<api>'],
+  'rules lower': ['<rule>'],
+  'rules approve': ['<path>'],
+  'rules refresh': [],
+};
+
+async function rules(io: CliIo, command: Command, rest: readonly string[], values: FlagValues): Promise<number> {
+  const wanted = RULES_ARGUMENTS[command.name] ?? [];
+  if (rest.length !== wanted.length) {
+    return usageError(io, wanted.length === 0 ? `${command.name} takes no arguments, only flags` : `${command.name} takes ${wanted.join(' ')}`);
+  }
+  const base = io.cwd ?? path.resolve('.');
+  const selection = {
+    repo: typeof values.repo === 'string' ? path.resolve(base, values.repo) : undefined,
+    cwd: typeof values.cwd === 'string' ? path.resolve(base, values.cwd) : undefined,
+  };
+  const text = (value: string | boolean | string[] | undefined): string | undefined => (typeof value === 'string' ? value : undefined);
+  const [first = '', second = ''] = rest;
+  switch (command.name) {
+    case 'rules allow':
+      return runRulesAllow(io, { ...selection, rule: first, api: second, reason: text(values.reason), in: text(values.in), until: text(values.until) });
+    case 'rules lower':
+      return runRulesLower(io, { ...selection, rule: first, reason: text(values.reason) });
+    case 'rules approve':
+      return runRulesApprove(io, { ...selection, path: first });
+    case 'rules refresh':
+      return runRulesRefresh(io, { ...selection, json: values.json === true });
+    default:
+      return runRules(io, { ...selection, json: values.json === true });
+  }
+}
+
+function isReadableFolder(folder: string): boolean {
+  try {
+    readdirSync(folder);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `gsd-atlas check`: the flags that exclude each other are refused here, before anything is sent. */
+async function check(io: CliIo, rest: readonly string[], values: FlagValues): Promise<number> {
+  if (rest.length > 0) return usageError(io, 'check takes no arguments, only flags');
+  const { staged, base: from, 'rules-dir': rulesDir } = values;
+  const commitHook = values['commit-hook'] === true;
+  if (staged === true && from !== undefined) return usageError(io, 'check takes either --staged or --base, not both');
+  if (commitHook && staged !== true) return usageError(io, '--commit-hook judges a commit, so it needs --staged');
+  if (from === '') return usageError(io, '--base needs a commit');
+  if (rulesDir === '') return usageError(io, '--rules-dir needs a folder');
+  const workdir = io.cwd ?? path.resolve('.');
+  // Sent on, a folder that is not there would only leave its rules unchecked, and the check could still pass.
+  if (typeof rulesDir === 'string' && !isReadableFolder(path.resolve(workdir, rulesDir))) {
+    return usageError(io, '--rules-dir is not a folder that can be read');
+  }
+  return runCheckCommand(io, {
+    repo: typeof values.repo === 'string' ? path.resolve(workdir, values.repo) : undefined,
+    cwd: typeof values.cwd === 'string' ? path.resolve(workdir, values.cwd) : undefined,
+    staged: staged === true,
+    base: typeof from === 'string' ? from : undefined,
+    rulesDir: typeof rulesDir === 'string' ? rulesDir : undefined,
+    commitHook,
+    older: values.older === true,
+    json: values.json === true,
+    workdir,
+    env: io.init?.env ?? {},
+  });
 }
 
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
@@ -333,6 +409,20 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       }
       const parsed = parseProfileEdits(Array.isArray(values.set) ? values.set : []);
       return parsed.ok ? runProfileConfirm(io, { ...selection, edits: parsed.edits }) : usageError(io, parsed.message);
+    }
+    case 'rules':
+      return rules(io, command, rest, values);
+    case 'check':
+      return check(io, rest, values);
+    case 'git-hook': {
+      if (rest.length > 0) {
+        return usageError(io, `${command.name} takes no arguments, only flags`);
+      }
+      const base = io.cwd ?? path.resolve('.');
+      return runGitHookInstall(io, {
+        repo: typeof values.repo === 'string' ? path.resolve(base, values.repo) : undefined,
+        cwd: typeof values.cwd === 'string' ? path.resolve(base, values.cwd) : undefined,
+      });
     }
     case 'bug': {
       if (rest.length > 0) {

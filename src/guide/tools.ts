@@ -40,7 +40,11 @@ const ABOUT: Readonly<Record<Intent, { readonly title: string; readonly about: s
     about: 'Ask before changing code: name symbols to walk outward to the callers, referrers and importing files that depend on them.',
   },
   history: { title: 'Ask how code came to be', about: `Ask how code and the decisions about it came to be. ${NOT_BUILT}` },
-  check: { title: 'Ask for a change to be checked', about: `Ask whether a change follows the rules. ${NOT_BUILT}` },
+  check: {
+    title: 'Ask for a change to be checked',
+    about:
+      "Ask whether a change follows the rules before it is committed: it compares the working tree with the last commit, or with the merge base with base, and gives the verdict that the commit hook and CI give. For the rules that need the linter it can run the project's ESLint, which runs the repository's ESLint configuration as code, and only while those config files are the ones of the last commit. Asking blocks nothing and is not counted.",
+  },
   plan: { title: 'Ask while planning', about: `Ask what a planned change has to take into account. ${NOT_BUILT}` },
   review: { title: 'Ask while reviewing', about: `Ask what to look at in a change under review. ${NOT_BUILT}` },
 };

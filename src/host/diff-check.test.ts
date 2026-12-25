@@ -1,0 +1,727 @@
+/**
+ * The diff check on a fake and on one real source tree. The rules are stood in for by one invented API, `widgets`: every
+ * call of `widgets.frobnicate` is one use, a text holding `UNREADABLE` is one the rules cannot read, and in a text holding
+ * `PAGE` a use only advises.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+
+import { openLedger } from '../guide/index.ts';
+import type { JudgedBreak, Ledger } from '../guide/index.ts';
+import { createFakeSourceTree, createSourceTree } from '../source-tree/index.ts';
+import type { SourceTree } from '../source-tree/index.ts';
+import { createTempGitRepo, FakeClock, makeTempDir } from '../test-kit/index.ts';
+import { createDiffCheck, DIFF_CHECK_DEADLINE_MS } from './diff-check.ts';
+import type { DiffCheck, DiffRepo, DiffResult, FileFindings } from './diff-check.ts';
+import { setupRunner } from './harness.test.ts';
+
+const RULE = 'atlas/experimental-api';
+const KEY = 'node:widgets#frobnicate';
+const CALL = 'widgets.frobnicate();\n';
+const HEAD = "import widgets from 'node:widgets';\n";
+const calls = (times: number): string => HEAD + CALL.repeat(times);
+/** A text whose uses only advise, as those of a global that browsers have too do where no Node module is loaded (D-54). */
+const PAGE = '// for a browser\n';
+const page = (times: number): string => PAGE + CALL.repeat(times);
+
+const use = (target: string): JudgedBreak => ({
+  rule: {
+    id: RULE,
+    title: 'No experimental API',
+    source: 'a built-in rule of gsd-atlas',
+    status: 'stable',
+    enforced_as: 'exact_fact',
+    applies_to: ['node'],
+    verified_by: 'gsd-atlas',
+  },
+  approved_way: { text: 'call widgets.tidy instead' },
+  facts: [],
+  target,
+  key: KEY,
+});
+
+const findingsOf = (_repo: DiffRepo, file: string | null, content: string | null): Promise<FileFindings> =>
+  Promise.resolve(
+    file === null || content === null || content.includes('UNREADABLE')
+      ? { findings: null, unchecked: [{ rule_id: RULE, reason: 'parse_failed' }] }
+      : {
+          findings: Array.from(content.split(CALL.trim()).slice(1), () => ({ ...use(file), ...(content.includes(PAGE) ? { advice_only: true as const } : {}) })),
+          unchecked: [],
+        },
+  );
+
+async function ledgerIn(t: TestContext): Promise<{ readonly ledger: Ledger; readonly dir: string }> {
+  const dir = makeTempDir();
+  t.after(() => dir.cleanup());
+  const ledger = dir.adopt(await openLedger({ file: path.join(dir.path, 'ledger.db'), clock: new FakeClock() }));
+  return { ledger, dir: dir.path };
+}
+
+type Rules = (repo: DiffRepo, file: string | null, content: string | null) => Promise<FileFindings>;
+
+/** A diff check over `repo` with these rules, and what a test does to and asks of it in the session `s1`. */
+async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(), rules: Rules = findingsOf) {
+  const { ledger, dir } = await ledgerIn(t);
+  const check: DiffCheck<DiffRepo> = createDiffCheck({
+    sourceTree: (at) => at.tree,
+    ledgerOf: () => Promise.resolve(ledger),
+    findingsOf: rules,
+    clock,
+    deadlineMs: DIFF_CHECK_DEADLINE_MS,
+  });
+  const session = { session_id: 's1' };
+  return {
+    check,
+    ledger,
+    dir,
+    before: (id = 'c1') => check.before(repo, session, id),
+    after: (id = 'c1') => check.after(repo, session, id),
+    atStop: () => check.atStop(repo, session),
+    letThrough: (files: readonly { readonly path: string; readonly text: string | null }[]) => check.letThrough(repo, session, files),
+    /** Keeps what a command broke open, as the Guide does. */
+    keep: (result: Pick<DiffResult, 'breaks'>) =>
+      ledger.setOpenBreaks(
+        repo.worktree,
+        's1',
+        result.breaks.map((broken) => ({ rule: broken.rule.id, target: broken.target ?? '', key: broken.key ?? '', baseline: broken.baseline ?? 0 })),
+      ),
+  };
+}
+
+/** A fake tree whose working files a test changes as it goes: a text writes a file, null deletes a committed one. */
+async function faked(t: TestContext, committed: Record<string, string>, ignored: readonly string[] = [], rules: Rules = findingsOf) {
+  const working: Record<string, string | null> = {};
+  const tree = createFakeSourceTree({ committed, working, ignored });
+  const asked: string[] = [];
+  const watched: SourceTree = {
+    ...tree,
+    readBlobs: (ids) => {
+      asked.push(...ids);
+      return tree.readBlobs(ids);
+    },
+  };
+  return { ...(await checking(t, { tree: watched, worktree: '/fake' }, new FakeClock(), rules)), working, asked };
+}
+
+const paths = (files: readonly { readonly path: string }[]): string[] => files.map((file) => file.path);
+const brokenIn = (breaks: readonly JudgedBreak[]): (string | undefined)[] => breaks.map((broken) => broken.target);
+
+test('a clean file changed by the command is one change with its committed text', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  const result = await world.after();
+  assert.deepEqual(result.changes, [{ path: 'src/a.ts', before: calls(0), after: calls(1) }]);
+  assert.deepEqual(brokenIn(result.breaks), ['src/a.ts']);
+  assert.deepEqual([result.breaks[0]?.moment, result.breaks[0]?.baseline], ['after', 0]);
+  assert.deepEqual(result.elsewhere, []);
+});
+
+test('a use that only advises is counted and never told as a break', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = page(1);
+  const written = await world.after();
+  assert.deepEqual(written.breaks, []);
+  world.keep(written);
+  assert.deepEqual((await world.atStop()).open, []);
+
+  // The file now loads a Node module, so the use loses the mark. It was counted before, so it is not new.
+  await world.before('c2');
+  world.working['src/a.ts'] = calls(1);
+  assert.deepEqual((await world.after('c2')).breaks, []);
+
+  await world.before('c3');
+  world.working['src/a.ts'] = calls(2);
+  const more = await world.after('c3');
+  assert.deepEqual(brokenIn(more.breaks), ['src/a.ts']);
+  assert.equal(more.breaks[0]?.baseline, 1);
+});
+
+test('an open break whose use only advises now is resolved', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  world.keep(await world.after());
+  assert.deepEqual(brokenIn((await world.atStop()).open), ['src/a.ts']);
+  world.working['src/a.ts'] = page(1);
+  const now = await world.atStop();
+  assert.deepEqual(now.open, []);
+  assert.deepEqual(
+    now.resolved.map((broken) => broken.target),
+    ['src/a.ts'],
+  );
+});
+
+test('a dirty file is held only to what was added', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  world.working['src/a.ts'] = calls(1);
+  world.working['src/b.ts'] = calls(2);
+  await world.before();
+  world.working['src/a.ts'] = calls(2);
+  world.working['src/b.ts'] = `${calls(2)}// touched\n`;
+  const result = await world.after();
+  assert.deepEqual(brokenIn(result.breaks), ['src/a.ts']);
+  assert.equal(result.breaks[0]?.baseline, 1);
+  assert.deepEqual(
+    result.changes.map(({ before }) => before),
+    [null, null],
+    'the old text of a file that was already changed is not kept',
+  );
+  assert.deepEqual(world.asked, [], 'and it is not read from git');
+});
+
+test('an added use that is gone again holds nothing, though an old one is left', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  world.working['src/a.ts'] = calls(1);
+  await world.before();
+  world.working['src/a.ts'] = calls(2);
+  world.keep(await world.after());
+  assert.deepEqual(brokenIn((await world.atStop()).open), ['src/a.ts']);
+  world.working['src/a.ts'] = `${calls(1)}// corrected\n`;
+  assert.deepEqual((await world.atStop()).open, []);
+});
+
+test('a file changed before the command and left alone is not a change of it', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  world.working['src/b.ts'] = calls(1);
+  await world.before();
+  world.working['src/a.ts'] = `${calls(0)}// mine\n`;
+  const result = await world.after();
+  assert.deepEqual(paths(result.changes), ['src/a.ts']);
+  assert.deepEqual(result.breaks, []);
+  assert.deepEqual(result.elsewhere, [{ path: 'src/b.ts' }]);
+});
+
+test('a new file has no old text, and everything it uses is new', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  await world.before();
+  world.working['src/new.ts'] = calls(1);
+  const result = await world.after();
+  assert.deepEqual(result.changes, [{ path: 'src/new.ts', before: null, after: calls(1) }]);
+  assert.deepEqual(brokenIn(result.breaks), ['src/new.ts']);
+});
+
+test('a deleted file brings no break', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(1) });
+  await world.before();
+  world.working['src/a.ts'] = null;
+  const result = await world.after();
+  assert.deepEqual(result.changes, [{ path: 'src/a.ts', before: calls(1), after: null }]);
+  assert.deepEqual(result.breaks, []);
+});
+
+test('a renamed file with its old break brings none, and one that gains a use brings one', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(1), 'src/c.ts': calls(1) });
+  await world.before();
+  world.working['src/a.ts'] = null;
+  world.working['src/b.ts'] = calls(1);
+  assert.deepEqual((await world.after()).breaks, []);
+
+  await world.before('c2');
+  world.working['src/c.ts'] = null;
+  world.working['src/d.ts'] = calls(2);
+  const moved = await world.after('c2');
+  assert.deepEqual(brokenIn(moved.breaks), ['src/d.ts']);
+  assert.equal(moved.breaks[0]?.baseline, 1, 'the use that moved in is not one the command wrote');
+});
+
+test('a file the rules cannot read, before or after, holds nothing', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  world.working['src/a.ts'] = `${calls(0)}UNREADABLE\n`;
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  world.working['src/b.ts'] = `${calls(1)}UNREADABLE\n`;
+  const result = await world.after();
+  assert.deepEqual(result.breaks, []);
+  assert.deepEqual(paths(result.changes), ['src/a.ts', 'src/b.ts']);
+});
+
+test('without a record nothing is held against the session', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  world.working['src/a.ts'] = calls(1);
+  const result = await world.after('never recorded');
+  assert.deepEqual(result.changes, []);
+  assert.deepEqual(result.breaks, []);
+  assert.deepEqual(result.elsewhere, [{ path: 'src/a.ts' }]);
+});
+
+test('a record is taken once, and two commands that overlap each keep their own', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  await world.before('first');
+  world.working['src/a.ts'] = calls(1);
+  await world.before('second');
+  world.working['src/b.ts'] = calls(1);
+  assert.deepEqual(brokenIn((await world.after('second')).breaks), ['src/b.ts']);
+  assert.deepEqual(brokenIn((await world.after('first')).breaks), ['src/a.ts', 'src/b.ts']);
+  const again = await world.after('first');
+  assert.deepEqual([again.changes, again.breaks], [[], []]);
+});
+
+test('a listing over the deadline before a command leaves a note, and the look after says it did not check', async (t) => {
+  const committed = { 'src/a.ts': calls(0) };
+  const working: Record<string, string> = {};
+  const tree = createFakeSourceTree({ committed, working });
+  let listed = (): void => undefined;
+  const listing = new Promise<void>((resolve) => {
+    listed = resolve;
+  });
+  let held = true;
+  const slow: SourceTree = {
+    ...tree,
+    snapshot: async (worktree) => {
+      if (held) await listing;
+      return tree.snapshot(worktree);
+    },
+  };
+  const clock = new FakeClock();
+  const world = await checking(t, { tree: slow, worktree: '/fake' }, clock);
+  let ended = false;
+  const recording = assert.rejects(
+    world.before().finally(() => {
+      ended = true;
+    }),
+    /deadline/,
+  );
+  // The clock moves only once the deadline is armed.
+  while (clock.pending() === 0 && !ended) await new Promise((resolve) => setImmediate(resolve));
+  await clock.advance(DIFF_CHECK_DEADLINE_MS);
+  await recording;
+  // The listing ends after the command ran: it must not be kept as what was there before.
+  working['src/a.ts'] = calls(1);
+  held = false;
+  listed();
+  for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  const result = await world.after();
+  assert.deepEqual([result.changes, result.breaks, result.elsewhere], [[], [], []], 'the file is not called another\'s');
+  assert.deepEqual(result.unchecked, [{ rule_id: RULE, reason: 'look_unfinished' }]);
+  assert.deepEqual((await world.atStop()).elsewhere, []);
+  assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/ran', 'c1'), []);
+});
+
+/** A world whose listing can be held, so that one look passes its deadline. */
+async function stalling(t: TestContext) {
+  const committed = { 'src/a.ts': calls(0), 'src/b.ts': calls(0) };
+  const working: Record<string, string> = {};
+  const tree = createFakeSourceTree({ committed, working });
+  let held: Promise<void> | undefined;
+  let release = (): void => undefined;
+  const slow: SourceTree = {
+    ...tree,
+    snapshot: async (worktree) => {
+      await held;
+      return tree.snapshot(worktree);
+    },
+  };
+  const clock = new FakeClock();
+  const world = await checking(t, { tree: slow, worktree: '/fake' }, clock);
+  return {
+    ...world,
+    working,
+    /** Runs `look` past its deadline; the listing it waits for ends only afterwards. */
+    async late(look: () => Promise<unknown>): Promise<void> {
+      held = new Promise((resolve) => {
+        release = resolve;
+      });
+      let ended = false;
+      const failing = assert.rejects(
+        look().finally(() => {
+          ended = true;
+        }),
+        /deadline/,
+      );
+      while (clock.pending() === 0 && !ended) await new Promise((resolve) => setImmediate(resolve));
+      await clock.advance(DIFF_CHECK_DEADLINE_MS);
+      await failing;
+      release();
+      held = undefined;
+      for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    },
+  };
+}
+
+test('a look after a command that passes its deadline is finished by Stop', async (t) => {
+  const world = await stalling(t);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  await world.late(() => world.after());
+  // Written by somebody else once the late look had read the files: not the command's.
+  world.working['src/b.ts'] = calls(1);
+  const stop = await world.atStop();
+  assert.deepEqual(brokenIn(stop.open), ['src/a.ts']);
+  assert.equal(stop.open[0]?.moment, 'stop');
+  assert.deepEqual(stop.elsewhere, [{ path: 'src/b.ts' }]);
+  assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/ran', 'c1'), [], 'a finished record is removed');
+});
+
+test('a look after a command that passes its deadline is finished by the next look', async (t) => {
+  const world = await stalling(t);
+  await world.before('c1');
+  world.working['src/a.ts'] = calls(1);
+  await world.late(() => world.after('c1'));
+  await world.before('c2');
+  world.working['src/b.ts'] = `${calls(0)}// the second command\n`;
+  const result = await world.after('c2');
+  assert.deepEqual(brokenIn(result.breaks), ['src/a.ts']);
+  assert.deepEqual(paths(result.changes), ['src/b.ts']);
+  assert.deepEqual(result.elsewhere, []);
+  assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/ran', 'c1'), []);
+});
+
+test('a rule that cannot tell of a file is not counted for it, and the others are', async (t) => {
+  const OTHER = 'atlas/api-availability';
+  const second = (target: string): JudgedBreak => ({ ...use(target), rule: { ...use(target).rule, id: OTHER } });
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  const { ledger } = await ledgerIn(t);
+  let factsMissing = true;
+  const check = createDiffCheck<DiffRepo>({
+    sourceTree: () => createFakeSourceTree({ committed: { 'src/a.ts': calls(0) }, working: world.working }),
+    ledgerOf: () => Promise.resolve(ledger),
+    findingsOf: (_repo, file, content) => {
+      const times = (content ?? '').split(CALL.trim()).length - 1;
+      const of = (each: (target: string) => JudgedBreak) => Array.from({ length: times }, () => each(file ?? ''));
+      const unchecked = factsMissing ? [{ rule_id: OTHER, reason: 'sdk_facts_missing' as const }] : [];
+      return Promise.resolve({ findings: [...of(use), ...(factsMissing ? [] : of(second))], unchecked });
+    },
+    clock: new FakeClock(),
+  });
+  const repo = { tree: createFakeSourceTree({ committed: {}, working: {} }), worktree: '/fake' };
+  const session = { session_id: 's1' };
+  world.working['src/a.ts'] = calls(1);
+  await check.before(repo, session, 'c1');
+  factsMissing = false;
+  world.working['src/a.ts'] = calls(2);
+  const result = await check.after(repo, session, 'c1');
+  assert.deepEqual(
+    result.breaks.map((broken) => broken.rule.id),
+    [RULE],
+    'what the rule without facts counted before is not known, so it holds nothing',
+  );
+  assert.deepEqual(result.unchecked, [{ rule_id: OTHER, reason: 'sdk_facts_missing' }]);
+});
+
+const TWO_SOURCES = 'atlas/deprecated-api';
+const MARKED = 'lib#widget';
+const WIDGET = 'widget();\n';
+
+/**
+ * A rule with facts from two sources under one id: the key of a Node module, which it always finds, and `lib#widget`,
+ * which it finds only while the second source is there. While it is not, the rule is listed as unchecked.
+ */
+function twoSources() {
+  let there = false;
+  const rules: Rules = (_repo, file, content) => {
+    const unchecked = there ? [] : [{ rule_id: TWO_SOURCES, reason: 'typescript_facts_missing' as const }];
+    if (file === null || content === null) return Promise.resolve({ findings: null, unchecked });
+    const of = (call: string, key: string) =>
+      content
+        .split(call.trim())
+        .slice(1)
+        .map(() => ({ ...use(file), rule: { ...use(file).rule, id: TWO_SOURCES }, key }));
+    return Promise.resolve({
+      findings: [...of(CALL, KEY), ...(there ? of(WIDGET, MARKED) : [])],
+      unchecked,
+      decides: (rule, key, missing) => key === KEY || !missing.some((each) => each.rule_id === rule),
+    });
+  };
+  return {
+    rules,
+    second: (present: boolean): void => {
+      there = present;
+    },
+  };
+}
+
+const keysOf = (breaks: readonly { readonly key?: string }[]): (string | undefined)[] => breaks.map((broken) => broken.key);
+
+test('a rule with one source of facts missing is counted for what the other one decides', async (t) => {
+  const source = twoSources();
+  const world = await faked(t, { 'src/a.ts': calls(0) }, [], source.rules);
+
+  await world.before();
+  world.working['src/a.ts'] = calls(1) + WIDGET;
+  const added = await world.after();
+  assert.deepEqual(keysOf(added.breaks), [KEY]);
+  assert.deepEqual(added.unchecked, [{ rule_id: TWO_SOURCES, reason: 'typescript_facts_missing' }]);
+  world.keep(added);
+  assert.deepEqual(keysOf((await world.atStop()).open), [KEY]);
+
+  // The second source comes between the two looks of the next command: what it alone finds was there all along.
+  await world.before('c2');
+  source.second(true);
+  world.working['src/a.ts'] = calls(2) + WIDGET;
+  const more = await world.after('c2');
+  assert.deepEqual(keysOf(more.breaks), [KEY]);
+  world.keep(more);
+
+  source.second(false);
+  world.working['src/a.ts'] = `${calls(0)}// mended\n`;
+  const mended = await world.atStop();
+  assert.deepEqual([mended.open, mended.unread], [[], []]);
+  assert.deepEqual(keysOf(mended.resolved), [KEY]);
+
+  // What only the second source can tell of is neither open nor gone without it.
+  source.second(true);
+  await world.before('c3');
+  world.working['src/a.ts'] = calls(0) + WIDGET;
+  const marked = await world.after('c3');
+  assert.deepEqual(keysOf(marked.breaks), [MARKED]);
+  world.keep(marked);
+  source.second(false);
+  const unseen = await world.atStop();
+  assert.deepEqual([unseen.open, unseen.resolved, keysOf(unseen.unread)], [[], [], [MARKED]]);
+});
+
+test('a use that moves while a source of facts is missing is not new', async (t) => {
+  const source = twoSources();
+  const world = await faked(t, { 'src/a.ts': calls(1), 'src/c.ts': calls(0) }, [], source.rules);
+  // Out of a file that was clean before the command.
+  await world.before();
+  world.working['src/a.ts'] = null;
+  world.working['src/b.ts'] = calls(1);
+  assert.deepEqual((await world.after()).breaks, []);
+
+  // Out of a file that was already changed, whose uses the record holds, into one that is new.
+  world.working['src/c.ts'] = calls(1);
+  await world.before('c2');
+  world.working['src/c.ts'] = null;
+  world.working['src/d.ts'] = calls(1);
+  assert.deepEqual((await world.after('c2')).breaks, []);
+});
+
+test('Stop holds only for an open break that is still in its file', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  world.keep(await world.after());
+  const still = await world.atStop();
+  assert.deepEqual(brokenIn(still.open), ['src/a.ts']);
+  assert.equal(still.open[0]?.moment, 'stop');
+  assert.deepEqual(still.elsewhere, []);
+  world.working['src/a.ts'] = `${calls(0)}// corrected\n`;
+  assert.deepEqual((await world.atStop()).open, []);
+});
+
+test('a break of a bundle that cannot be read is neither gone nor new', async (t) => {
+  const SHARED = 'shared/no-widgets';
+  let readable = true;
+  // As the judge lists a shared folder that cannot be read: under the bundle's name, with no finding of its rules.
+  const rules: Rules = (_repo, file, content) => {
+    const unchecked = readable ? [] : [{ rule_id: 'shared', reason: 'shared_rules_unreadable' as const }];
+    if (file === null || content === null) return Promise.resolve({ findings: null, unchecked });
+    const uses = readable ? content.split(CALL.trim()).slice(1) : [];
+    return Promise.resolve({
+      findings: uses.map(() => ({ ...use(file), rule: { ...use(file).rule, id: SHARED } })),
+      unchecked,
+      decides: (rule, _key, missing) => !missing.some((each) => each.rule_id === rule),
+    });
+  };
+  const world = await faked(t, { 'src/a.ts': calls(0) }, [], rules);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  const added = await world.after();
+  assert.deepEqual(brokenIn(added.breaks), ['src/a.ts']);
+  world.keep(added);
+  assert.deepEqual(brokenIn((await world.atStop()).open), ['src/a.ts']);
+
+  readable = false;
+  const blind = await world.atStop();
+  assert.deepEqual([blind.open.length, blind.unread.length, blind.resolved.length], [0, 1, 0]);
+
+  // The folder is back by the look after the command: what it finds now was there before.
+  await world.before('c2');
+  world.working['src/a.ts'] = `${calls(1)}// touched\n`;
+  readable = true;
+  assert.deepEqual((await world.after('c2')).breaks, []);
+
+  // So it is when the use has moved meanwhile, into a file the look before knew nothing of.
+  readable = false;
+  await world.before('c3');
+  world.working['src/a.ts'] = null;
+  world.working['src/b.ts'] = calls(1);
+  readable = true;
+  assert.deepEqual((await world.after('c3')).breaks, []);
+
+  // A use of a folder that stays unread is still not found, and one that was readable before is new as ever.
+  await world.before('c4');
+  world.working['src/b.ts'] = calls(2);
+  assert.deepEqual(brokenIn((await world.after('c4')).breaks), ['src/b.ts']);
+});
+
+/**
+ * A shared rule as the judge sees it while another file of its folder (`bad`) or its own one (`gone`) is malformed: the
+ * folder is listed, and the rules that loaded are named. A text holding `BROKEN` does not parse for it.
+ */
+function inBundle() {
+  const SHARED = 'shared/no-widgets';
+  const state = { bad: false, gone: false };
+  const rules: Rules = (_repo, file, content) => {
+    const listed = state.bad || state.gone;
+    const unchecked = listed ? [{ rule_id: 'shared', reason: 'shared_rules_unreadable' as const }] : [];
+    const loaded = listed ? { loaded: state.gone ? [] : [SHARED] } : {};
+    if (file === null || content === null) return Promise.resolve({ findings: null, unchecked, ...loaded });
+    const broken = content.includes('BROKEN');
+    const uses = state.gone || broken ? [] : content.split(CALL.trim()).slice(1);
+    return Promise.resolve({
+      findings: uses.map(() => ({ ...use(file), rule: { ...use(file).rule, id: SHARED } })),
+      unchecked: broken ? [...unchecked, { rule_id: SHARED, reason: 'parse_failed' as const }] : unchecked,
+      ...loaded,
+      decides: (rule, _key, missing) => !missing.some((each) => each.rule_id === rule),
+    });
+  };
+  return { rules, state };
+}
+
+test('a rule that stayed loaded beside a malformed rule file is held in every file of a command that repairs it', async (t) => {
+  const { rules, state } = inBundle();
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) }, [], rules);
+  world.working['src/a.ts'] = `${calls(0)}// mine\n`;
+  state.bad = true;
+  await world.before();
+  state.bad = false;
+  world.working['src/a.ts'] = calls(1);
+  world.working['src/b.ts'] = calls(1);
+  world.working['src/new.ts'] = calls(1);
+  assert.deepEqual(brokenIn((await world.after()).breaks), ['src/a.ts', 'src/b.ts', 'src/new.ts']);
+});
+
+test('a mended break of a loaded rule is over, whatever else of its folder is malformed', async (t) => {
+  const { rules, state } = inBundle();
+  const world = await faked(t, { 'src/a.ts': calls(0) }, [], rules);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  world.keep(await world.after());
+  state.bad = true;
+  world.working['src/a.ts'] = `${calls(0)}// mended\n`;
+  const stop = await world.atStop();
+  assert.deepEqual([stop.open, stop.unread, stop.resolved.map((broken) => broken.target)], [[], [], ['src/a.ts']]);
+});
+
+test('a source of facts that arrives while a use moves between files makes it not new, and only then', async (t) => {
+  const source = twoSources();
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/c.ts': calls(0) }, [], source.rules);
+  world.working['src/a.ts'] = calls(0) + WIDGET;
+  await world.before();
+  source.second(true);
+  world.working['src/a.ts'] = null;
+  world.working['src/b.ts'] = calls(0) + WIDGET;
+  assert.deepEqual((await world.after()).breaks, []);
+
+  // The command leaves the changed file alone, so what was not counted in it silences no other.
+  source.second(false);
+  world.working['src/c.ts'] = `${calls(0)}// mine\n`;
+  await world.before('c2');
+  source.second(true);
+  world.working['src/d.ts'] = calls(0) + WIDGET;
+  assert.deepEqual(brokenIn((await world.after('c2')).breaks), ['src/d.ts']);
+});
+
+test('a file that no longer parses silences no new use in another file', async (t) => {
+  const { rules } = inBundle();
+  const world = await faked(t, { 'src/a.ts': calls(0) }, [], rules);
+  world.working['src/a.ts'] = calls(1);
+  await world.before();
+  world.working['src/a.ts'] = `${calls(1)}// BROKEN\n`;
+  world.working['src/b.ts'] = calls(1);
+  assert.deepEqual(brokenIn((await world.after()).breaks), ['src/b.ts']);
+});
+
+test('Stop does not hold for a break somebody else wrote', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = `${calls(0)}// mine\n`;
+  world.keep(await world.after());
+  world.working['src/b.ts'] = calls(1);
+  world.working['src/a.ts'] = calls(1);
+  const stop = await world.atStop();
+  assert.deepEqual(stop.open, []);
+  assert.deepEqual(stop.elsewhere, [{ path: 'src/a.ts' }, { path: 'src/b.ts' }]);
+});
+
+test('a record without its event after holds nothing at Stop', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  const stop = await world.atStop();
+  assert.deepEqual([stop.open, stop.elsewhere], [[], [{ path: 'src/a.ts' }]]);
+});
+
+test('what a command and a let-through edit wrote is the session\'s own until somebody changes it', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'src/b.ts': calls(0), 'src/gone.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = `${calls(0)}// by the command\n`;
+  await world.after();
+  await world.letThrough([
+    { path: 'src/b.ts', text: `${calls(0)}// by an edit\n` },
+    { path: 'src/gone.ts', text: null },
+  ]);
+  world.working['src/b.ts'] = `${calls(0)}// by an edit\n`;
+  world.working['src/gone.ts'] = null;
+  assert.deepEqual((await world.atStop()).elsewhere, []);
+  world.working['src/a.ts'] = `${calls(0)}// by a test run\n`;
+  world.working['src/b.ts'] = `${calls(0)}// by a test run\n`;
+  assert.deepEqual((await world.atStop()).elsewhere, [{ path: 'src/a.ts' }, { path: 'src/b.ts' }]);
+});
+
+test('a change of another program is listed once', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0), 'notes.md': 'old\n' }, ['build/']);
+  world.working['notes.md'] = 'new\n';
+  world.working['build/out.ts'] = calls(1);
+  assert.deepEqual((await world.atStop()).elsewhere, [{ path: 'notes.md' }], 'an ignored file is left out');
+  assert.deepEqual((await world.atStop()).elsewhere, []);
+  await world.before();
+  assert.deepEqual((await world.after()).elsewhere, []);
+  world.working['notes.md'] = 'newer\n';
+  assert.deepEqual((await world.atStop()).elsewhere, [{ path: 'notes.md' }]);
+});
+
+test('no source text is stored', async (t) => {
+  const marker = 'marker-that-only-the-source-holds';
+  const world = await faked(t, { 'src/a.ts': `// ${marker} committed\n` });
+  world.working['src/b.ts'] = `${calls(1)}// ${marker} dirty\n`;
+  await world.before();
+  world.working['src/a.ts'] = `${calls(1)}// ${marker} after\n`;
+  world.keep(await world.after());
+  await world.before('c2');
+  await world.letThrough([{ path: 'src/c.ts', text: `// ${marker} let through\n` }]);
+  await world.atStop();
+  const stored = Buffer.concat(fs.readdirSync(world.dir).map((name) => fs.readFileSync(path.join(world.dir, name))));
+  assert.equal(stored.includes('src/a.ts'), true, 'the ledger was read');
+  assert.equal(stored.includes(marker), false);
+});
+
+test('on a real source tree, a command is held to what it wrote in its own worktree', async (t) => {
+  const runner = setupRunner;
+  const repo = await createTempGitRepo({ runner, files: { 'src/a.ts': calls(0), 'src/b.ts': calls(1), 'src/c.ts': calls(0) } });
+  t.after(() => repo.cleanup());
+  const linked = path.join(path.dirname(repo.dir), 'linked');
+  await repo.git(['worktree', 'add', '--quiet', '-b', 'side', linked]);
+  const write = (file: string, text: string): void => fs.writeFileSync(path.join(linked, file), text);
+  // The linked worktree has a commit of its own: what it holds is clean there.
+  write('src/c.ts', `${calls(0)}// on the side branch\n`);
+  await repo.git(['-C', linked, 'commit', '--quiet', '--no-verify', '-am', 'side']);
+
+  const tree = createSourceTree({ runner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  const world = await checking(t, { tree, worktree: fs.realpathSync.native(linked) });
+  await world.before();
+  write('src/a.ts', calls(1));
+  write('src/new.ts', calls(1));
+  fs.rmSync(path.join(linked, 'src/b.ts'));
+  const result = await world.after();
+  assert.deepEqual(paths(result.changes), ['src/a.ts', 'src/b.ts', 'src/new.ts']);
+  assert.equal(result.changes[0]?.before, calls(0));
+  assert.deepEqual(result.changes[1], { path: 'src/b.ts', before: calls(1), after: null });
+  // One use moved out with the deleted file, so only one of the two that came in is new.
+  assert.equal(result.breaks.length, 2);
+  assert.deepEqual(result.elsewhere, []);
+
+  // A command that commits, or brings commits in, leaves clean files, which commit and CI judge.
+  await world.before('commit');
+  write('src/c.ts', calls(3));
+  await repo.git(['-C', linked, 'commit', '--quiet', '--no-verify', '-m', 'more', '--', 'src/c.ts']);
+  const committed = await world.after('commit');
+  assert.deepEqual([committed.breaks, committed.elsewhere], [[], []]);
+});

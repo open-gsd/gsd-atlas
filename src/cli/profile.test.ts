@@ -179,6 +179,14 @@ describe('gsd-atlas profile', () => {
     assert.ok(!h.stdout.join('').includes('confirmed "'), 'there is no difference section');
   });
 
+  it('says that a change to the profile waits for a person', async () => {
+    const pending = statusReply({ status: 'confirmed', advising_only: false, profile: {}, pending: 'edited_after_confirmation' });
+    const h = harness({ replies: [pending, previewReply()] });
+    assert.equal(await h.run(['profile']), EXIT_OK);
+    const line = '  a change to the profile waits for a person (edited_after_confirmation); the committed profile applies until a person confirms again';
+    assert.ok(linesOf(h.stdout).includes(line), h.stdout.join(''));
+  });
+
   it('passes --repo and --cwd on both requests', async () => {
     const h = harness({ replies: [UNCONFIRMED, previewReply()] });
     assert.equal(await h.run(['profile', '--repo', 'r', '--cwd', 'r/sub']), EXIT_OK);
@@ -202,11 +210,11 @@ describe('gsd-atlas profile', () => {
     for (const part of ['node_floor: "a\\u200bb"', `"${REORDERED_SHOWN}"`, '"\\udb40\\udc41.json"', 'proposed ["\\u00ad"]']) assert.ok(text.includes(part), `${part}\n${text}`);
   });
 
-  it('--json keeps such characters as the host returned them, in JSON that reads back the same', async () => {
+  it('--json escapes such characters as JSON does, so that the value reads back as the host returned it', async () => {
     const reply = previewReply(HOSTILE_DIFFERENCE, HOSTILE);
     const h = harness({ replies: [UNCONFIRMED, reply] });
     assert.equal(await h.run(['profile', '--json']), EXIT_OK);
-    assert.equal(h.stdout.join(''), `${JSON.stringify(UNCONFIRMED)}\n${JSON.stringify(reply)}\n`);
+    assert.doesNotMatch(h.stdout.join(''), HIDDEN);
     assert.deepEqual(JSON.parse(linesOf(h.stdout)[1] ?? ''), reply);
   });
 

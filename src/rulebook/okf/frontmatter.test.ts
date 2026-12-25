@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as rulebook from '../index.ts';
+import { FRONTMATTER_MAX_BYTES } from './frontmatter.ts';
 
 const BODY = '\n# Notes\n\nA paragraph a person wrote.\n';
 
@@ -37,6 +38,14 @@ test('text that is not a concept is an error, never a throw', () => {
   }
 });
 
+test('front matter has a byte limit of its own, which the body does not count toward', () => {
+  const at = (bytes: number): string => `type: T\nnote: ${'a'.repeat(bytes - 'type: T\nnote: \n'.length)}\n`;
+  const largest = `---\n${at(FRONTMATTER_MAX_BYTES)}---\n${'b'.repeat(100_000)}`;
+  assert.equal(parsed(largest).frontmatter['type'], 'T');
+  const over = rulebook.parseConcept(`---\n${at(FRONTMATTER_MAX_BYTES + 1)}---\n`);
+  assert.equal('error' in over && over.error, 'too_large');
+});
+
 test('a human verification is current from the time the concept was generated', () => {
   assert.equal(typeof rulebook.isCurrentHumanVerification, 'function', 'rulebook exports isCurrentHumanVerification');
   const generated = { at: '2026-12-22T12:00:00Z' };
@@ -47,4 +56,29 @@ test('a human verification is current from the time the concept was generated', 
     assert.equal(current(verified), false, JSON.stringify(verified));
   }
   assert.equal(rulebook.isCurrentHumanVerification({ verified: [{ by: 'human:a', at: generated.at }] }), false);
+});
+
+test('one verification written as a mapping is current', () => {
+  const generated = { at: '2026-12-22T12:00:00.000Z' };
+  const current = (verified: unknown): boolean => rulebook.isCurrentHumanVerification({ generated, verified });
+  assert.equal(current({ by: 'human:a', at: '2026-12-22T12:00:00.000Z' }), true, 'at the same instant');
+  assert.equal(current({ by: 'human:a', at: '2026-12-22T13:00:00+01:00' }), true, 'the same instant in another zone');
+  assert.equal(current({ by: 'human:a', at: '2026-12-23T00:00:00Z' }), true, 'after');
+  for (const verified of [null, 'human:a', 1, true, {}, { by: 'human:a' }, { by: 'agent:a', at: generated.at }, { by: 'human:a', at: '2026-12-22T11:59:59.999Z' }, { by: 'human:a', at: 'soon' }]) {
+    assert.equal(current(verified), false, JSON.stringify(verified));
+  }
+  assert.equal(rulebook.isCurrentHumanVerification({ generated: { at: 'soon' }, verified: { by: 'human:a', at: generated.at } }), false);
+});
+
+test('a repeated key is refused', () => {
+  for (const text of ['---\ntype: T\ntype: U\n---\n', '---\ngenerated:\n  at: a\n  at: b\n---\n', '---\nx-team: {a: 1, a: 2}\n---\n']) {
+    assert.deepEqual(rulebook.parseConcept(text), { error: 'invalid_yaml' }, JSON.stringify(text));
+  }
+});
+
+test('an empty file, a file without frontmatter and a file without a body each have one result', () => {
+  assert.deepEqual(rulebook.parseConcept(''), { error: 'no_frontmatter' });
+  assert.deepEqual(rulebook.parseConcept('# Notes\n'), { error: 'no_frontmatter' });
+  assert.equal(parsed('---\ntype: T\n---\n').body, '');
+  assert.equal(parsed('---\ntype: T\n---').body, '');
 });
