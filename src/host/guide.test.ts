@@ -1160,6 +1160,7 @@ test('the look before a command judges first what the session changed, from one 
   const tree = createFakeSourceTree({ committed: { 'src/a.ts': '// a\n', 'src/z.ts': '// z\n' }, working });
   const repo = { tree, worktree: '/fake', identity: { storeId: 's', rootCommit: null } } as unknown as Resolved;
   const judged: string[] = [];
+  const looks: unknown[] = [];
   const guide = composeGuide({
     stateDir: state.path,
     clock: systemClock,
@@ -1170,8 +1171,9 @@ test('the look before a command judges first what the session changed, from one 
     readProfile: () => Promise.resolve({ status: 'confirmed', advising_only: false, profile: {} } as unknown as ProfileReading),
     rulebook: {
       judgeEvent: () => Promise.resolve(undefined),
-      findingsOf: (_repo, file, content) => {
+      findingsOf: (_repo, file, content, _profile, look) => {
         if (file !== null && content !== null) judged.push(file);
+        if (file !== null && content !== null) looks.push(look);
         return Promise.resolve({ findings: [], unchecked: [] });
       },
     },
@@ -1187,8 +1189,15 @@ test('the look before a command judges first what the session changed, from one 
   working['src/z.ts'] = '// by the command\n';
   await tell('c1', 'after_action');
   judged.length = 0;
+  looks.length = 0;
   await tell('c2', 'before_action');
   assert.deepEqual(judged, ['src/z.ts', 'src/a.ts']);
+  // One look for the files of one event, so that the rules are read once for them, and another one for the next event.
+  const [look] = looks;
+  assert.ok(typeof look === 'object' && looks.every((each) => each === look));
+  looks.length = 0;
+  await tell('c3', 'before_action');
+  assert.notEqual(looks[0], look);
 });
 
 test('a command that repairs one rule file is held to the other rules, which were loaded all along', async (t) => {
