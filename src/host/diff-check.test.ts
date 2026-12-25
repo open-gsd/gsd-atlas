@@ -10,10 +10,11 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { createRealRunner, resolveExecutable } from '../command-runner/index.ts';
+import type { CommandRunner } from '../command-runner/index.ts';
 import { openLedger } from '../guide/index.ts';
 import type { JudgedBreak, Ledger } from '../guide/index.ts';
-import { createFakeSourceTree, createSourceTree } from '../source-tree/index.ts';
-import type { SourceTree } from '../source-tree/index.ts';
+import { createFakeSourceTree, createKeptHashes, createSourceTree } from '../source-tree/index.ts';
+import type { KeptHashes, SourceTree } from '../source-tree/index.ts';
 import { createTempGitRepo, FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { createDiffCheck, DIFF_CHECK_DEADLINE_MS } from './diff-check.ts';
 import type { DiffCheck, DiffRepo, DiffResult, FileFindings } from './diff-check.ts';
@@ -64,7 +65,7 @@ async function ledgerIn(t: TestContext): Promise<{ readonly ledger: Ledger; read
 type Rules = (repo: DiffRepo, file: string | null, content: string | null) => Promise<FileFindings>;
 
 /** A diff check over `repo` with these rules, and what a test does to and asks of it in the session `s1`. */
-async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(), rules: Rules = findingsOf) {
+async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(), rules: Rules = findingsOf, hashes?: KeptHashes) {
   const { ledger, dir } = await ledgerIn(t);
   const check: DiffCheck<DiffRepo> = createDiffCheck({
     sourceTree: (at) => at.tree,
@@ -72,6 +73,7 @@ async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(),
     findingsOf: rules,
     clock,
     deadlineMs: DIFF_CHECK_DEADLINE_MS,
+    ...(hashes === undefined ? {} : { hashes }),
   });
   const session = { session_id: 's1' };
   return {
@@ -1117,4 +1119,40 @@ test('twenty looks at once in one repository leave no git process', NEEDS_SHELL,
   const pids = await world.late(() => Array.from({ length: 20 }, (_, at) => world.before(`c${String(at)}`)), 20);
   assert.equal(pids.length, 20);
   assert.deepEqual(await left(pids), []);
+});
+
+test('in a large repository the looks are complete within a few commands, and a break a command writes is told', async (t) => {
+  const FILES = 1_200;
+  const filler = Object.fromEntries(Array.from({ length: FILES }, (_, i) => [`src/more/f${String(i).padStart(4, '0')}.ts`, `export const n = ${String(i)};\n`]));
+  const repo = await createTempGitRepo({ runner: setupRunner, files: { 'src/a.ts': calls(0), ...filler } });
+  t.after(() => repo.cleanup());
+  const clock = new FakeClock();
+  const real = createRealRunner();
+  let asked = 0;
+  // Every file git hashes takes 2 ms of the look's time, so one pass over the tree is longer than a look may take.
+  const runner: CommandRunner = {
+    async run(spec, ctx) {
+      if (spec.args.includes('hash-object')) {
+        const files = String(spec.stdin).split('\n').length - 1;
+        asked += files;
+        await clock.advance(2 * files);
+      }
+      return real.run(spec, ctx);
+    },
+    stream: (spec, ctx) => real.stream(spec, ctx),
+  };
+  const tree = createSourceTree({ runner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  const hashes = createKeptHashes({ now: () => Date.now() + 60_000 });
+  const world = await checking(t, { tree, worktree: repo.dir }, clock, findingsOf, hashes);
+
+  await assert.rejects(world.before('c1'), /deadline/);
+  await world.before('c2');
+  repo.write('src/a.ts', calls(1));
+  assert.deepEqual(brokenIn((await world.after('c2')).breaks), ['src/a.ts']);
+
+  // A command that changes nothing has git hash nothing but the one file that is not committed.
+  await world.before('c3');
+  asked = 0;
+  assert.deepEqual((await world.after('c3')).breaks, []);
+  assert.ok(asked <= 1, `${String(asked)} files hashed`);
 });

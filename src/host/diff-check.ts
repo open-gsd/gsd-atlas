@@ -31,7 +31,7 @@ import type { Clock } from '../facts/index.ts';
 import type { Judged, JudgedBreak, Ledger, OpenBreak, Snapshot } from '../guide/index.ts';
 import { isCodeFile, PROFILE_CONCEPT_PATH, PROTECTED_RULE_ID, protectedFindings } from '../rulebook/index.ts';
 import type { FileChange, Finding } from '../rulebook/index.ts';
-import type { SourceTree } from '../source-tree/index.ts';
+import type { KeptHashes, SourceTree } from '../source-tree/index.ts';
 import { writtenForPerson } from './person-writes.ts';
 
 /** How long one look at the working tree may take before the event goes on without it. */
@@ -132,6 +132,8 @@ export interface DiffCheckDeps<R extends DiffRepo> {
   readonly deadlineMs?: number;
   /** The files that sessions changed, where the host keeps them from one request to the next. */
   readonly changed?: Set<string>;
+  /** The file hashes the host keeps from one request to the next, so that a look reads only what changed. */
+  readonly hashes?: KeptHashes;
 }
 
 type Counts = NonNullable<Snapshot[string]['breaks']>;
@@ -271,11 +273,13 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
 
   /**
    * `work`, or a rejection at the deadline. `expired` tells the work that nothing it finds may be written any more. The
-   * work reads the repository through `at`, whose git processes end with the deadline, and with the work at the latest.
+   * work reads the repository through `at`, whose git processes end with the deadline, and with the work at the latest,
+   * and which hashes only the files whose hash is not kept.
    */
   async function bounded<T>(repo: R, work: (at: R, expired: () => boolean) => Promise<T>): Promise<T> {
     const over = new AbortController();
-    const at: R = { ...repo, tree: deps.sourceTree(repo).during({ signal: over.signal }) };
+    const kept = deps.hashes === undefined ? {} : { kept: deps.hashes };
+    const at: R = { ...repo, tree: deps.sourceTree(repo).during({ signal: over.signal, ...kept }) };
     let cancel = (): void => undefined;
     const late = new Promise<never>((_resolve, reject) => {
       cancel = clock.after(deadlineMs, () => {

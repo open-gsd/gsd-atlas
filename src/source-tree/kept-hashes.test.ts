@@ -169,6 +169,22 @@ describe('a hash kept from one look to the next (plan 05-69)', () => {
     assert.deepEqual(await agrees(made, kept), []);
   });
 
+  it('runs nothing that the configuration it reads names', async (t) => {
+    const made = await world(t, { files: { 'a.ts': 'a\n' } });
+    const ran = path.join(made.repo.envOverlay['HOME'] as string, 'ran');
+    const touch = `touch '${ran.replaceAll('\\', '/')}'`;
+    for (const key of ['pager.var', 'core.pager', 'core.editor', 'sequence.editor', 'core.fsmonitor', 'core.sshCommand', 'alias.var']) {
+      await made.repo.git(['config', key, key === 'alias.var' ? `!${touch}` : touch]);
+    }
+    const kept = later();
+    await made.look(kept);
+    assert.deepEqual(made.hashed(), [['a.ts']]);
+    assert.equal(fs.existsSync(ran), false);
+    // The memory was used, so the listing did run.
+    await made.look(kept);
+    assert.deepEqual(made.hashed(), []);
+  });
+
   it('goes on, in a look that was stopped, from the batches that were finished', async (t) => {
     const FILES = 1200;
     const real = createRealRunner();
