@@ -26,3 +26,20 @@ The Open GSD team measures success by code completeness ("all features delivered
 - The measure "vague points that reached code unresolved" (PRD section 12) is counted from the checklist and Memory.
 
 Sources: PRD sections 4.9 and 12; github.com/mattpocock/skills `grill-with-docs`; the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-23: item IDs and research that isn't told the goal
+
+From BMAD-METHOD 7.3.0 (github.com/bmad-code-org/BMAD-METHOD, MIT), read at the Open GSD team's request: it carries requirement IDs word for word from plan to result, and it researches existing code without saying what will be built. The ideas are used with credit; no text or code is copied. The decisions above stand unedited.
+
+1. **Every checklist item has a permanent ID (extends decision 6).** An item is a feature, an enhancement or something the request says must not happen. Its ID is given when a person approves the checklist, is stored with the item in OKF, and is never reused. A reworded item keeps its ID; an item whose meaning changes gets a new one, and the old one stays on record with a link to it.
+2. **Tests and evidence name the ID.** The builder's or maintainer's tests say which IDs they cover, and each result is recorded against those IDs as passed, failed or not verified. An item that no evidence names is not verified, which counts as not delivered. Atlas checks that the evidence exists and is current; whether a test really proves the behaviour stays with the maintainer's frozen tests.
+3. **Gaps are found in both directions.** The Guide reports items that no test names, and tests that name an ID the checklist doesn't hold. This needs no model. An item a person removes from scope keeps its ID, with the reason.
+4. **IDs are shared, not copied.** Warden of the Gate's proposed ADR 0046 keeps the IDs of a request that already has them, so one ID can follow an item from the request to the merge. Neither project waits for the other.
+5. **Research into existing code isn't told the goal (narrows decision 4).** When an unanswered point turns on how the code works today, and a model has to read code to answer it, the question goes to a session that is asked only that question. It isn't given the request or the planned change, so that it describes the code as it is and not as the plan needs it to be. Facts the Code Map answers directly don't need this.
+6. **Citations are checked at the commit that was read.** Each claim from that session cites a file, a line and a commit. A script confirms that the cited text is there at that commit. A claim that fails is reported as unconfirmed and doesn't settle the point.
+
+**Where point 5 pulls against decision 4.** Decision 4 researches a point because a known request needs it, and it reports pitfalls, which can't be judged without knowing the request. So the work is split: how the code behaves today is researched without the goal, and the Guide, which holds the request, then works out the pitfalls from the confirmed answers. SDK documents, Memory and other sources are still researched with the request in view.
+
+**Measures, none based on time.** Items that reached delivery not verified, or that were neither delivered nor removed by a person; and wrong claims about current behaviour in research, with the goal withheld and with it given. Points 5 and 6 are kept only if withholding the goal does better ([22](22-guide-role-in-the-software-factory.md), amendment of 2026-12-21, point 5).
+
+Sources: BMAD-METHOD 7.3.0 at commit `2047f07` (`docs/reference/ticket-tree.md`, `skills/core-tools/bmad-deep-recon`), read and not run; [31-guide-ask-and-tell](31-guide-ask-and-tell.md); [34-code-map-routing](34-code-map-routing.md); PRD sections 4.9 and 12.
