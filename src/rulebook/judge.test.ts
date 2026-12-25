@@ -2438,6 +2438,40 @@ test('an import() in a type position loads nothing, wherever the type stands (D-
   }
 });
 
+test('an import() of which a member other than of a promise is taken is a type (D-63)', async () => {
+  const apis = { 'node:widgets': api({ stability: '1' }) };
+  const D = "import('widgets').Db";
+  const T = "typeof import('widgets')";
+  // The grammar reads the type arguments of some of these calls as comparisons.
+  for (const code of [
+    `export const s = createContext<{ als: ${D}<string> }>(x);`,
+    `createStore<{ db: ${D} }>(init);`,
+    `getContext<undefined | ${D}<Ctx>>('als');`,
+    `f<{ a: ${D}, b: ${D} }>(x);`,
+    `f<{ a: { b: ${D}<string> } }>(x);`,
+    `f<A & ${D}>(x);`,
+    `f<[A, ${D}]>(x);`,
+    `f<A<B<{ db: ${D} }>>>(x);`,
+    `f<{\n  als: ${D}<Ctx>;\n  db: ${D};\n}>(\n  x,\n);`,
+    `f<{ db: ${T} }>(x);`,
+    `f<undefined | ${T}>(x);`,
+    `f<{ a: ${T}; b: ${T} }, ${T}>(x);`,
+  ]) {
+    assert.deepEqual(await toldKeys(code, apis), { breaks: [], advice: [] }, code);
+  }
+  for (const code of [
+    "import('widgets').then(use);",
+    "import('widgets')?.then(use);",
+    "import('widgets')['then'](use);",
+    "import('widgets').catch(fail);",
+    "import('widgets').finally(done);",
+    "run({ db: import('widgets') });",
+    "run(a | import('widgets'));",
+  ]) {
+    assert.deepEqual(await toldKeys(code, apis), { breaks: ['node:widgets'], advice: [] }, code);
+  }
+});
+
 test('a name that a caught load is bound to is used as a caught load (D-63)', async () => {
   const caught = "const w = await import('widgets').catch(() => null);\n";
   for (const [code, key] of [

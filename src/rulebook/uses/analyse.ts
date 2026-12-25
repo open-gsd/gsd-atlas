@@ -333,8 +333,11 @@ function givenTo(given: Given, match: Match): boolean {
   return false;
 }
 
-/** `loading`: the file names `createRequire`, so that a call by another name than `require` may load. */
-function syntaxOf(matches: readonly Match[], loading: boolean): Syntax {
+/**
+ * `loading`: the file names `createRequire`, so that a call by another name than `require` may load. `typed`: the file is one
+ * of TypeScript, where an `import()` may stand in a type.
+ */
+function syntaxOf(matches: readonly Match[], loading: boolean, typed: boolean): Syntax {
   const wraps = new Map<string, string>();
   const defaults = new Map<string, Capture>();
   const members = new Map<string, Member>();
@@ -552,6 +555,12 @@ function syntaxOf(matches: readonly Match[], loading: boolean): Syntax {
     const name = ending.get(endOf(member));
     if (name === undefined || name === '') continue;
     members.set(at(member), { object: at(object), name, span: member.span, optional: takenOptionally(member, object) });
+  }
+
+  // A promise has `then`, `catch`, `finally` and what every object has. Where another member is taken of the call itself,
+  // the `import()` is in a type and loads nothing, also where the grammar reads the type arguments of a call as comparisons.
+  for (const { object, name } of typed ? members.values() : []) {
+    if (!/^(then|catch|finally)$/.test(name) && !Object.hasOwn(Object.prototype, name)) dynamics.delete(object);
   }
 
   // What takes a promise on is a call of one of three members.
@@ -1423,7 +1432,7 @@ function usesOf(captures: readonly Capture[], input: AnalyseInput, typed: boolea
   };
   const matches = matchesOf(captures);
   const bindings = bindingsOf(captures, environment.spend);
-  const syntax = syntaxOf(matches, environment.loading);
+  const syntax = syntaxOf(matches, environment.loading, typed);
   // `globalThis.name = …` gives the global a value too.
   for (const node of [...syntax.written, ...syntax.tested]) {
     const member = syntax.members.get(node);
