@@ -1078,11 +1078,13 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       closed = true;
       closing ??= (async () => {
         cancelGate?.();
-        // No idle timer may outlive the Tenant, and a round in flight is asked to yield and awaited.
+        // The Indexer is told first: a sync then ends after the piece it is on, also one that runs beside an idle round or
+        // is a step of it. No idle timer may outlive the Tenant, and a round in flight is asked to yield and awaited.
+        const running = indexer;
+        const stopping = running?.stop().catch(ignore);
         await idle.close();
         await leaseWork.catch(ignore);
-        const running = indexer;
-        if (running !== undefined) await running.stop().catch(ignore);
+        await stopping;
         await starting?.catch(ignore);
         // The start-up may have created the Indexer after the stop above looked; it is stopped now.
         if (indexer !== undefined && indexer !== running) await indexer.stop().catch(ignore);

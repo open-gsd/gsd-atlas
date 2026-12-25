@@ -25,6 +25,7 @@ import { SOURCE_TREE_CODES } from '../source-tree/index.ts';
 import type { ExclusionCounts } from '../source-tree/index.ts';
 import { compareCodeUnits, emitOutputsAmong, processBatch, runJob } from './process.ts';
 import type { PathResult, ProcessContext } from './process.ts';
+import { IndexerError } from './types.ts';
 import type { FailedPath, ReconcileOutcome } from './types.ts';
 
 /** The aggregated note a run leaves when it kept emit outputs out of the overlay; counts only, never a path. */
@@ -107,6 +108,11 @@ async function applyTouched(ctx: ProcessContext, worktree: string, overlay: Map<
   }
 }
 
+/** Ends the run between two of its pieces once the Indexer is stopping. */
+function stopIfAsked(ctx: ProcessContext): void {
+  if (ctx.isStopped()) throw new IndexerError('stopped', 'the indexer was stopped');
+}
+
 /** How many files of the worktree's overlay hold a citation gap, from the store. A worktree the store does not know has none. */
 async function citationGapFiles(ctx: ProcessContext, worktree: string): Promise<number> {
   try {
@@ -134,6 +140,7 @@ export async function reconcileWorktree(
   const extensions = ctx.host.extensions();
 
   const snapshot = await runJob(ctx, job, () => ctx.tree.snapshot(worktree));
+  stopIfAsked(ctx);
   // A snapshot lists only files git does not ignore, so these paths need no ignore verdict later.
   ctx.filter.learn(worktree, snapshot.files.keys());
   const source = await runJob(ctx, job, () =>
@@ -151,14 +158,18 @@ export async function reconcileWorktree(
     .map((d) => d.subject as string);
   const isOversize = new Set(oversize);
 
+  stopIfAsked(ctx);
   const { reindex } = await ctx.store.reconcile({ worktree, pathToHash: truth });
   const toIndex = reindex.filter((path) => truth.has(path)).sort(compareCodeUnits);
   const departed = reindex.filter((path) => !truth.has(path) && !isOversize.has(path));
 
   const results: PathResult[] = [];
   for (let from = 0; from < toIndex.length; from += RECONCILE_CHUNK) {
+    stopIfAsked(ctx);
     results.push(...(await processBatch(ctx, writer, worktree, toIndex.slice(from, from + RECONCILE_CHUNK), { job })));
   }
+  // A stopped run writes no overlay: what was committed stays, and the next Reconcile compares the tree with it again.
+  stopIfAsked(ctx);
 
   const overlay = new Map(truth);
   for (const result of results) {

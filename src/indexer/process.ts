@@ -367,9 +367,13 @@ async function attemptBatch(
   // Units of work: files that share a hash form one unit, so the first is parsed and the rest are linked to its
   // facts after it commits. Units start in order of their first path, so the order never depends on arrival order.
   const units: Array<{ readonly first: string; readonly run: () => Promise<void> }> = [];
+  // A path the stop came before is not started. The batch rejects only once the ones already started have finished, so
+  // that nothing is still committing when the writer is given back.
+  let unstarted = false;
   const guarded = async (rel: string, work: () => Promise<Attempt>): Promise<void> => {
     try {
       const attempt = await runJob(ctx, options.job, async () => {
+        if (ctx.isStopped()) return undefined;
         ctx.counters.running += 1;
         const release = await ctx.locks.acquire(keyOf(worktree, rel));
         try {
@@ -379,8 +383,13 @@ async function attemptBatch(
           ctx.counters.running -= 1;
         }
       });
-      settle(rel, attempt);
+      if (attempt === undefined) unstarted = true;
+      else settle(rel, attempt);
     } catch (error) {
+      if (error instanceof IndexerError && error.code === 'stopped') {
+        unstarted = true;
+        return;
+      }
       if (error instanceof IndexerError) throw error;
       settle(rel, failed(rel, codeOf(error)));
     }
@@ -412,6 +421,7 @@ async function attemptBatch(
     units.map((unit) => unit.run),
     IN_FLIGHT_PATHS,
   );
+  if (unstarted) throw new IndexerError('stopped', 'the indexer was stopped');
   return sorted.map((rel) => results.get(rel) ?? failed(rel, 'internal_error'));
 }
 

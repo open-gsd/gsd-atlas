@@ -473,4 +473,25 @@ describe('index-health gauge', () => {
     assert.equal(gauges[0]?.errorFiles, 0);
     assert.ok((gauges[0]?.sizeBytes ?? 0) > 0);
   });
+
+  it('close tells the Indexer to stop before it waits for the idle round in flight', async (t) => {
+    const { repo, open } = await indexedWorld(t);
+    const fake = new FakeClock(1_000_000);
+    const scripted = scriptedIndexers({ start: 'now' });
+    const gate = scripted.gateRefresh();
+    const tenant = await open({ clock: countingClock(fake), indexerFactory: scripted.factory });
+    await eventually(() => scripted.made[0]?.starts.length === 1, 'the start-up Indexer');
+    assert.equal((await tenant.handle(find('helper', repo.dir), repo.dir)).ok, true);
+    await fake.advance(IDLE);
+    await within(gate.entered, 'the idle round to reach its refresh');
+
+    const closing = tenant.close();
+    try {
+      await eventually(() => scripted.made[0]?.stops === 1, 'the Indexer to be told to stop', 2000);
+    } finally {
+      // Released on a failure too, so that a close that waits for the round fails this test instead of hanging it.
+      gate.release();
+    }
+    await within(closing, 'close');
+  });
 });
