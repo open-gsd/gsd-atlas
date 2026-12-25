@@ -185,6 +185,13 @@ interface Chain {
   readonly span: Span;
 }
 
+/** The list that a combinator of `Promise` is given. */
+interface List {
+  readonly kind: 'all' | 'allSettled' | 'any';
+  readonly of: Capture;
+  readonly elements: Capture[];
+}
+
 interface Member {
   readonly object: string;
   readonly name: string;
@@ -222,8 +229,10 @@ interface Syntax {
   /** The first parameter of a function that is written where `.then` takes one, and its second argument, by the call. */
   readonly thenParams: ReadonlyMap<string, Capture>;
   readonly seconds: ReadonlyMap<string, Capture>;
-  /** The lists that `Promise.all` and `Promise.allSettled` are given, by the call. */
-  readonly lists: ReadonlyMap<string, { readonly settled: boolean; readonly of: Capture; readonly elements: Capture[] }>;
+  /** The lists that `Promise.all`, `allSettled` and `any` are given, by the call. */
+  readonly lists: ReadonlyMap<string, List>;
+  /** Where what stands after `typeof` or `<` begins: an `import()` there is a type. */
+  readonly leads: ReadonlySet<number>;
   /** What each array pattern holds, and its commas, which say at which position. */
   readonly slots: ReadonlyMap<string, { readonly elements: Capture[]; readonly commas: number[] }>;
   /** The names that their declaration exports. */
@@ -345,7 +354,8 @@ function syntaxOf(matches: readonly Match[], loading: boolean): Syntax {
   const chains = new Map<string, Chain>();
   const thenParams = new Map<string, Capture>();
   const seconds = new Map<string, Capture>();
-  const lists = new Map<string, { readonly settled: boolean; readonly of: Capture; readonly elements: Capture[] }>();
+  const lists = new Map<string, List>();
+  const leads = new Set<number>();
   const slots = new Map<string, { readonly elements: Capture[]; readonly commas: number[] }>();
   const exported = new Set<string>();
   const awaits: { readonly node: Capture; readonly inner: string }[] = [];
@@ -477,6 +487,11 @@ function syntaxOf(matches: readonly Match[], loading: boolean): Syntax {
       regions.push(intervalOf(region.span));
       continue;
     }
+    const lead = match.get('lead.type');
+    if (lead !== undefined) {
+      leads.add(intervalOf(lead.span).start);
+      continue;
+    }
     const written = match.get('written.node');
     if (written !== undefined) {
       unread.add(at(written));
@@ -555,8 +570,8 @@ function syntaxOf(matches: readonly Match[], loading: boolean): Syntax {
   for (const [end, elements] of given.lists) {
     const call = callEnds.get(end);
     const member = call === undefined ? undefined : members.get(unwrap(calls.get(call.node) as string));
-    const of = member === undefined || !/^(all|allSettled)$/.test(member.name) ? undefined : names.get(unwrap(member.object));
-    if (call !== undefined && member !== undefined && of?.text === 'Promise') lists.set(call.node, { settled: member.name === 'allSettled', of, elements });
+    const of = member === undefined || !/^(all|allSettled|any)$/.test(member.name) ? undefined : names.get(unwrap(member.object));
+    if (call !== undefined && member !== undefined && of?.text === 'Promise') lists.set(call.node, { kind: member.name as List['kind'], of, elements });
   }
   // A literal that another name than `require` is given loads where that name, or a call, is a loader.
   for (const { end, specifier } of loading ? given.literals : []) {
@@ -597,7 +612,7 @@ function syntaxOf(matches: readonly Match[], loading: boolean): Syntax {
   const broken = touching(errors);
   // One literal, not two spread into one: every later step reads these, and an object that was spread is slower to read.
   const loaders = new Set<object>();
-  return { loads, dynamics, awaits, calls, chains, thenParams, seconds, lists, slots, exported, loaders, members, metas, made, names, declarators, patterns, unread, written, tested, handedOn, open, unwrap, ignored, broken };
+  return { loads, dynamics, awaits, calls, chains, thenParams, seconds, lists, leads, slots, exported, loaders, members, metas, made, names, declarators, patterns, unread, written, tested, handedOn, open, unwrap, ignored, broken };
 }
 
 /** What an expression reads: the members it takes, and of what. `through` holds the node of each member. */
@@ -776,6 +791,8 @@ interface Source {
   readonly globalObject: boolean;
   /** The root is a name that was bound to a member of a module, not to the module. */
   readonly member?: boolean;
+  /** The root is a load whose failure is caught, or a name that such a load was bound to. */
+  readonly caught?: boolean;
   /** What taking `members` of it uses. */
   keys(members: readonly string[]): readonly Named[];
 }
@@ -807,7 +824,7 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
     };
   const load = syntax.loads.get(root);
   if (load !== undefined && isLoad(syntax, bindings, load, environment)) {
-    return { load: { ...load, node: root }, name: null, globalObject: false, keys: through(load.specifier, module(load.specifier, [], load.form)) };
+    return { load: { ...load, node: root }, name: null, globalObject: false, caught: load.caught === true, keys: through(load.specifier, module(load.specifier, [], load.form)) };
   }
 
   // Nothing can shadow it, so no binding is looked up.
@@ -824,7 +841,7 @@ function sourceOf(syntax: Syntax, bindings: Bindings, root: string, environment:
   if (target === null) return undefined;
   if (target !== undefined) {
     const member = target.members.some((each) => each !== 'default');
-    return { ...named, member, keys: through(target.specifier, module(target.specifier, target.members, 'member')) };
+    return { ...named, member, caught: target.caught === true, keys: through(target.specifier, module(target.specifier, target.members, 'member')) };
   }
 
   const ofProcess = (members: readonly string[]): readonly Named[] =>
@@ -908,14 +925,49 @@ function promiseLoads(syntax: Syntax, bindings: Bindings) {
     return result;
   };
 
+  /** The `import()` calls whose failure the list they stand in keeps from the file. */
+  const listCaught = new Set<string>();
+  const heldBy = (node: string): Promised | undefined => {
+    const name = names.get(node);
+    return name === undefined || !holding.has(name.text) ? undefined : kept.get(declarationOf(name) as object);
+  };
   const promisedBy = (node: string): Promised | undefined => {
     const { base: current, caught } = baseOf(node);
-    if (dynamics.has(current)) return dynamics.get(current)?.specifier === '' ? undefined : { origin: current, caught };
-    const name = names.get(current);
-    const held = name === undefined || !holding.has(name.text) ? undefined : kept.get(declarationOf(name) as object);
+    if (dynamics.has(current)) {
+      return dynamics.get(current)?.specifier === '' ? undefined : { origin: current, caught: caught || listCaught.has(current) };
+    }
+    const held = heldBy(current);
     if (held === undefined) return undefined;
     read.add(current);
-    return { origin: held.origin, caught: held.caught || caught };
+    return { origin: held.origin, caught: held.caught || caught || listCaught.has(held.origin) };
+  };
+
+  /** Where a chain of any steps begins, kept for each step, so that a long chain is walked once. */
+  const roots = new Map<string, string>();
+  const rootOf = (node: string): string => {
+    const passed: string[] = [];
+    let current = unwrap(node);
+    for (let chain = chains.get(current); chain !== undefined && !roots.has(current); chain = chains.get(current)) {
+      passed.push(current);
+      current = unwrap(chain.object);
+    }
+    const root = roots.get(current) ?? current;
+    for (const each of passed) roots.set(each, root);
+    return root;
+  };
+  /** The list, when the `Promise` it is given to is the language's own. */
+  const ofPromise = (list: List | undefined): List | undefined =>
+    list !== undefined && bindings.declarationOf('Promise', list.of.span) === undefined ? list : undefined;
+  /** The lists whose entries are noted already. */
+  const marked = new Set<List>();
+  const mark = (list: List): void => {
+    if (marked.has(list)) return;
+    marked.add(list);
+    for (const element of list.elements) {
+      const root = rootOf(at(element));
+      const origin = dynamics.has(root) ? root : heldBy(root)?.origin;
+      if (origin !== undefined) listCaught.add(origin);
+    }
   };
 
   for (const { name, value } of syntax.declarators) {
@@ -926,6 +978,18 @@ function promiseLoads(syntax: Syntax, bindings: Bindings) {
     kept.set(declared, promised);
     holding.add(name.text);
     if (!syntax.exported.has(at(name))) read.add(at(name));
+  }
+
+  // `allSettled` rejects never, and `any` only when every entry does.
+  for (const list of syntax.lists.values()) {
+    if ((list.kind === 'allSettled' || (list.kind === 'any' && list.elements.length > 1)) && ofPromise(list)) mark(list);
+  }
+  /** The chains whose failures the file takes: of a `.catch`, and of a `.then` with a second function. */
+  const catching = [...chains].filter(([call, { name }]) => name === 'catch' || (name === 'then' && syntax.seconds.has(call)));
+  // On a list, that takes the failures of the loads that stand in it, and of nothing else.
+  for (const [, { object }] of catching) {
+    const list = ofPromise(syntax.lists.get(rootOf(object)));
+    if (list !== undefined) mark(list);
   }
 
   const taken = new Set<string>();
@@ -940,17 +1004,20 @@ function promiseLoads(syntax: Syntax, bindings: Bindings) {
     taken.add(origin);
   };
 
-  /** The list that `node` waits for, when it is one of `Promise`, and whether a `.catch` stands on it. */
-  const listOf = (node: string) => {
-    const list = syntax.lists.get(baseOf(node).base);
-    return list !== undefined && bindings.declarationOf('Promise', list.of.span) === undefined ? list : undefined;
+  /** The list that `node` waits for, when all of it is what comes: one of `Promise.all` or `Promise.allSettled`. */
+  const listOf = (node: string): List | undefined => {
+    const list = ofPromise(syntax.lists.get(baseOf(node).base));
+    return list?.kind === 'any' ? undefined : list;
   };
   /** The places of settled results, whose `value` is the module. */
   const settled = new Map<object, Promised>();
-  const apart = (pattern: string, list: NonNullable<ReturnType<typeof listOf>>): void => {
+  const apart = (pattern: string, list: List): void => {
     const slot = syntax.slots.get(pattern);
     if (slot === undefined) return;
-    const elements = [...list.elements].sort((a, b) => intervalOf(a.span).start - intervalOf(b.span).start);
+    const all = [...list.elements].sort((a, b) => intervalOf(a.span).start - intervalOf(b.span).start);
+    // After a spread, a position in the list says nothing of the position of what comes.
+    const spread = all.findIndex(({ text }) => text.startsWith('...'));
+    const elements = spread === -1 ? all : all.slice(0, spread);
     const commas = slot.commas.sort((a, b) => a - b);
     let position = 0;
     for (const place of slot.elements.sort((a, b) => intervalOf(a.span).start - intervalOf(b.span).start)) {
@@ -958,7 +1025,7 @@ function promiseLoads(syntax: Syntax, bindings: Bindings) {
       const element = elements[position];
       const promised = element === undefined ? undefined : promisedBy(at(element));
       if (promised === undefined) continue;
-      if (!list.settled) give(place, promised);
+      if (list.kind === 'all') give(place, promised);
       else if (!patterns.has(at(place))) {
         const declared = declarationOf(place);
         if (declared !== undefined) settled.set(declared, promised);
@@ -969,7 +1036,7 @@ function promiseLoads(syntax: Syntax, bindings: Bindings) {
   };
 
   /** The `await` nodes that wait for a list. */
-  const awaited = new Map<string, NonNullable<ReturnType<typeof listOf>>>();
+  const awaited = new Map<string, List>();
   for (const { node, inner } of syntax.awaits) {
     const promised = promisedBy(inner);
     if (promised !== undefined) {
@@ -1018,24 +1085,15 @@ function promiseLoads(syntax: Syntax, bindings: Bindings) {
   const deferred = [...dynamics].filter(([call, { specifier }]) => specifier !== '' && !taken.has(call)).map(([, load]) => load);
 
   /** Whether a chain is one of a promise that stems from an `import()`, through any of its steps. */
-  const roots = new Map<string, boolean>();
   const loading = (node: string): boolean => {
-    const passed: string[] = [];
-    let current = unwrap(node);
-    for (let chain = chains.get(current); chain !== undefined && !roots.has(current); chain = chains.get(current)) {
-      passed.push(current);
-      current = unwrap(chain.object);
-    }
-    const name = names.get(current);
-    const found =
-      roots.get(current) ?? (dynamics.has(current) || syntax.lists.has(current) || (name !== undefined && kept.has(declarationOf(name) as object)));
-    for (const each of passed) roots.set(each, found);
-    return found;
+    const root = rootOf(node);
+    const name = names.get(root);
+    return dynamics.has(root) || (name !== undefined && kept.has(declarationOf(name) as object));
   };
   const caught: Interval[] = [];
-  for (const [call, { object, name, span }] of chains) {
+  for (const [call, { object, name, span }] of catching) {
     const second = name === 'then' ? syntax.seconds.get(call) : undefined;
-    if ((name !== 'catch' && second === undefined) || !loading(object)) continue;
+    if (!loading(object)) continue;
     const { start, end } = intervalOf(span);
     caught.push({ start, end: second === undefined ? end : intervalOf(second.span).start });
   }
@@ -1124,7 +1182,7 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
     if (!syntax.patterns.has(pattern)) {
       // A load gives its name a meaning. Another name for a bound one does not.
       if (load !== null && !/^[{[]/.test(name.text) && name.text !== '') {
-        const target = { specifier: load.specifier, members };
+        const target = { specifier: load.specifier, members, caught: source.caught === true };
         bindings.bind(name.span, target);
         if (members.length === 0) {
           named.set(root, name.text);
@@ -1142,13 +1200,13 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
       // A chain of the expression stands at its member, and a longer one at the value that the pattern takes apart.
       const step = (length: number): Pick<Above, 'span' | 'unsure'> => ({
         span: syntax.members.get(through[length - 1] ?? '')?.span ?? value.span,
-        unsure: from <= length || defaulted.slice(0, Math.max(0, length - members.length)).includes(true),
+        unsure: source.caught === true || from <= length || defaulted.slice(0, Math.max(0, length - members.length)).includes(true),
       });
-      const use = { span: entry.span, expression: entry.local?.text ?? null, unsure: load?.caught === true || missing < names.length };
+      const use = { span: entry.span, expression: entry.local?.text ?? null, unsure: source.caught === true || missing < names.length };
       uses.push(...usedBy(source.keys(names), use, () => aboveOf(source, names, syntax.unwrap(at(value)), step)));
       if (entry.local === null) continue;
       if (load !== null) {
-        bindings.bind(entry.local.span, { specifier: load.specifier, members: names });
+        bindings.bind(entry.local.span, { specifier: load.specifier, members: names, caught: source.caught === true });
         continue;
       }
       // The running version that is taken out of the process by a pattern keeps its meaning.
@@ -1179,10 +1237,10 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
     const from = missingFrom(source, members, (length) => syntax.members.get(through[length] as string)?.optional === true);
     const step = (length: number): Pick<Above, 'span' | 'unsure'> => ({
       span: (syntax.members.get(through[length - 1] as string) as Member).span,
-      unsure: from <= length,
+      unsure: source.caught === true || from <= length,
     });
     // A member that is only written, or read to test it, may be missing: the code gives it its value.
-    const unsure = source.load?.caught === true || from < members.length || syntax.written.has(node) || syntax.tested.has(node);
+    const unsure = source.caught === true ||from < members.length || syntax.written.has(node) || syntax.tested.has(node);
     const use = { span: member.span, expression, unsure };
     uses.push(...usedBy(source.keys(members), use, () => aboveOf(source, members, node, step)));
   }
@@ -1196,8 +1254,9 @@ function expressionUses(syntax: Syntax, bindings: Bindings, environment: Environ
     }
   }
   for (const { specifier, span } of promised.deferred) {
-    // `typeof import('x')` is a type, which loads nothing.
-    if (!syntax.ignored(span)) uses.push({ key: apiKey(specifier, [], environment.isNodeModule), form: 'deferred_import', span, expression: null });
+    // An `import()` in a type loads nothing. Code that a promise is handed to may take its failure, which cannot be seen.
+    if (syntax.ignored(span) || syntax.leads.has(position(span.startLine, span.startColumn))) continue;
+    uses.push({ key: apiKey(specifier, [], environment.isNodeModule), form: 'deferred_import', span, expression: null, unsure: true });
   }
   if (promised.caught.length === 0) return uses;
   const caughtAt = innermost(promised.caught);
@@ -1305,7 +1364,7 @@ function constructUses(syntax: Syntax, bindings: Bindings, environment: Environm
     const global = found.key.startsWith('global#');
     if (!global && (!found.key.startsWith('node:') || found.key === `${moduleOfKey(found.key)}#new`)) continue;
     const expression = source.name === null ? null : [source.name, ...members].join('.');
-    uses.push({ ...found, form: 'construct', span, expression });
+    uses.push({ ...found, form: 'construct', span, expression, unsure: source.caught === true });
   }
   return uses;
 }
