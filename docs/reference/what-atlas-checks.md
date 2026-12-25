@@ -85,8 +85,8 @@ A use is judged when the text of the file alone proves it.
 | A named, default, namespace or bare `import`, `export … from`, and `import x = require()` | A type-only import or export, a type, and a `.d.ts` file |
 | `require` of a literal name, in a file that does not declare its own `require` | `require` or `import()` of a computed name |
 | A call with a literal name of what `createRequire` of `node:module` gives, under any name: `const require = createRequire(import.meta.url); require('widgets')`, `createRequire(__filename)('widgets')` | A function of the file's own or of another module that is called `createRequire`, and a `require` that is given another value later |
-| `await import()` of a literal name, also with `.catch` or `.finally` before the `await` | A promise of `import()` that is handed to other code |
-| A promise of `import()` of a literal name that is awaited later through a name, taken by `.then` with a parameter or a pattern, or one of a list that `Promise.all` or `Promise.allSettled` is given and that is taken apart by position | A second `.then`, what a `.then` gives back, and a list that is kept under one name |
+| `await import()` of a literal name, also with `.catch` or `.finally` before the `await` | The members of a promise of `import()` that is handed to other code |
+| A promise of `import()` of a literal name that is awaited later through a name, taken by `.then` with a parameter or a pattern, or one of a list that `Promise.all` or `Promise.allSettled` is given and that is taken apart by position | A second `.then`, what a `.then` gives back, a list that is kept under one name, and the entries after a spread in a list |
 | Destructuring of a module or of a load, also by assignment, as in `({ spin } = ns)` | A computed member, such as `ns[name]` |
 | A member of a name that an import or a load binds, while nothing shadows it, written as `ns.spin`, `ns['spin']` or a template literal that puts nothing in | A method on a value of unknown type, such as an instance member |
 | A global that the environment has and the file declares nowhere, also as `globalThis.x` or `global.x` | A module or function handed to other code and used there |
@@ -95,7 +95,9 @@ A use is judged when the text of the file alone proves it.
 | Making an instance of a class of Node's or of a global: `new X()`, and `X()` where the name starts with a capital letter | A name bound to another name, such as `const m = import.meta` |
 | A member below a member, such as `process.mainModule.filename`, judged as the nearest API above it, among its first eight members, that Node's data or an installed mark knows | A member of a name that is declared first and assigned later, as `u.format` after `let u; u = require('util')` |
 
-Where the file hands a promise of `import()` on, as in `export const load = () => import('widgets')` or `import('widgets').then(run)`, the module is loaded and its members are not seen. It is judged as `await import()` that is handed on is: a finding about the module, such as an experimental or a missing module, applies.
+A type is not read, so an `import()` in one loads nothing, as in `x as import('widgets').Gear` or `importActual<typeof import('widgets')>()`. An `import()` right after `typeof` or `<` is taken for a type, also where the grammar reads type arguments as comparisons.
+
+Where the file hands a promise of `import()` on, as in `export const load = () => import('widgets')` or `import('widgets').then(run)`, the module is loaded and its members are not seen. The code that gets the promise may take its failure, which Atlas cannot follow, so a finding that the module is missing is advice. The level of an experimental module is judged as for `await import()`.
 
 A member that is only given a value, as in `process.exitCode = 1`, is a use of it too. Only its missing API finding is advice. A file that gives `Buffer`, `setImmediate`, `clearImmediate`, `__dirname`, `__filename` or `global` a value by its name, as in `Buffer = require('safer-buffer').Buffer`, may use its own, so the built-in rules judge no use of that name anywhere in the file. A hand-written rule still does. A value given to any other global changes nothing.
 
@@ -177,7 +179,8 @@ Advice too, without a question:
 | Code around the use | Example |
 | --- | --- |
 | The body of a `try` that has a `catch` | `try { widgets.spin(); } catch { fallback(); }` |
-| A load whose failure is caught: a `.catch` on the promise of `import()`, or a second function that `.then` is given. It covers what stands before it, also the functions that `.then` is given there | `import('widgets').then((w) => w.spin()).catch(fallback)`, `(await import('widgets').catch(fallback)).spin()` |
+| A load whose failure is caught: a `.catch` on the promise of `import()`, or a second function that `.then` is given. It covers what stands before it, also the functions that `.then` is given there, and every use of a name that the load is bound to | `import('widgets').then((w) => w.spin()).catch(fallback)`, `const w = await import('widgets').catch(() => null); w?.spin();` |
+| A load in a list that cannot reject for it: every `import()` in the list of `Promise.allSettled`, or of `Promise.any` with more than one entry. A `.catch` on `Promise.all` or `Promise.any` covers the `import()` calls in its list, and nothing else | `const [w] = await Promise.all([import('widgets')]).catch(() => [null]); w?.spin();` |
 | The code says that the member may be missing: a `?.` after a member that holds it, a default in a pattern, or an assignment to it | `widgets.spin?.fast`, `const { spin = own } = widgets;`, `widgets.spin = own;` |
 
 A `?.` directly after a module, `import.meta` or a global, as in `widgets?.spin`, says nothing of the member.
@@ -220,13 +223,14 @@ For an API that Node removed, a number above the lowest version of the range and
 
 A lower number changes nothing: `if (major >= 20)` leaves `spin` a break. A number above the newest line that Node has released, such as the status in `res.status !== 200`, is no Node version and covers nothing.
 
-A number that Atlas cannot read covers every API only where one side is the running version itself: what the file reads it from, a name that is declared from it, or a function of the file that gives it back. So `major < MIN`, where `MIN` is imported, covers every API, and so does `if (!atLeast(process.versions.node, MIN)) fail();`. A property is read as the version by its name, where the same file writes the running version, or a part of it, into a property of that name, in an object, a class or an assignment, as in `const info = { major: Number(process.versions.node.split('.')[0]) }; if (info.major < MIN) fail();`. The object that is read must be `this`, or a name that the file declares and did not load from a module.
+A number that Atlas cannot read covers every API only where one side is the running version itself: what the file reads it from, a name that is declared from it, or a function of the file that gives it back. So `major < MIN`, where `MIN` is imported, covers every API, and so does `if (!atLeast(process.versions.node, MIN)) fail();`. A property is read as the version only where the name that it is read by holds it: the name that the object literal is given to, the name of a class for its static property, or the name of an assignment, as in `const info = { major: Number(process.versions.node.split('.')[0]) }; if (info.major < MIN) fail();` and `info.major = …`. `this.version` is read where a class of the file holds `version` as a field or writes `this.version`. The name is one that the file declares and did not load from a module.
 
 | Compares nothing | Why |
 | --- | --- |
-| `manifest.version !== cache.version` where the file writes no `version` | No property of that name holds the running version |
+| `data.version` of `await res.json()`, of a parameter, of a loop variable or of a row, where only another object of the file holds `version` | That name does not hold the running version |
+| `info.env.major`, and a property of an object that a call such as `Object.freeze()` gives back | Only one name is followed |
 | `pkg.engines.node` of a `pkg` that `require` or `import` gave, or a property of a global or of a name that the file does not declare | The object is from elsewhere |
-| `const { major } = info`, a parameter `{ major }`, `info['major']` | Objects are not followed further than the name of the property |
+| `const { major } = info`, a parameter `{ major }`, `info['major']` | Only a member that is read by its name counts |
 | `info.major` where only another file writes `major` | Atlas reads one file at a time |
 
 ### What no question excuses
