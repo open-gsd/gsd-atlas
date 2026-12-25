@@ -76,6 +76,8 @@ const PARTS: ReadonlyMap<string, string> = new Map([
  * says of its level and version is that module's.
  */
 const SECTION_MODULES: ReadonlyMap<string, string> = new Map([
+  // Its bare headings, such as a class or an object of constants, say the date of the promises module's.
+  ['fs#promises_api', 'fs/promises'],
   ['inspector#promises_api', 'inspector/promises'],
   ['zlib#iterable_compression', 'zlib/iter'],
 ]);
