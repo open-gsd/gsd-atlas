@@ -3,7 +3,7 @@ status: testing
 phase: 05-rulebook-and-node-typescript-sdk-facts-first-block-and-redir
 source: [05-VERIFICATION.md]
 started: 2026-12-25T01:23:00Z
-updated: 2026-12-25T01:23:00Z
+updated: 2026-12-25T04:57:08Z
 ---
 
 ## Current Test
@@ -19,6 +19,7 @@ awaiting: user response
 ### 1. Live session in Claude Code and Codex with gsd-atlas installed and initialised on a fresh gsd-core clone
 expected: Both agents are stopped before the edit with the approved way, correct themselves, hear about a shell write after it; Stop holds once; status shows both hosts
 result: [pending]
+notes: "Claude Code, 2026-12-25, fresh gsd-core clone: the edit was denied with the approved way, the rule and the source; the agent wrote a draft exception and asked a person. A shell write of util.isArray was told right after the command and corrected. Codex is open. In a repository with many uncommitted code files the shell check did not work, see Gaps."
 
 ### 2. Confirm the profile of gsd-atlas and approve or refuse the draft exception for node:sqlite
 expected: The next pull request's Atlas check lists the new profile and exception first and says what it checked
@@ -27,6 +28,7 @@ result: [pending]
 ### 3. Push the branch, open a pull request and read the atlas-check job
 expected: The job runs check --base, passes while no profile is confirmed, and says nothing is enforced
 result: [pending]
+notes: "Pull request 49: the job ran check --base, passed and said that nothing is enforced. No rule was checked, since Node's data is fetched only for a confirmed profile. The team counts this test only once a confirmed profile makes the job check something."
 
 ### 4. Predict verdicts for some version checks and feature tests from the Guards sections of docs/reference/what-atlas-checks.md
 expected: The prediction matches what Atlas says
@@ -46,3 +48,15 @@ skipped: 0
 blocked: 0
 
 ## Gaps
+
+- truth: "The same change written through a shell command is caught by the diff check after the shell call or at Stop"
+  status: failed
+  reason: "In a project with 384 uncommitted code files (a gsd-core install) the look before every command passes its time limit, so all rules are reported as look_unfinished after every command."
+  severity: major
+  test: 1
+  root_cause: "before() in src/host/diff-check.ts judges every uncommitted code file for each command, keeps nothing between commands and drops the whole record at the deadline."
+  artifacts:
+    - path: "src/host/diff-check.ts"
+      issue: "before() judges all uncommitted files within 1.5 seconds"
+  missing:
+    - "Keep what was read in time, and judge an unchanged text once"
