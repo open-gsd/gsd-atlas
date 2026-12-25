@@ -1418,7 +1418,7 @@ export function createUseAnalyser(options: { readonly engine: GrammarEngine; rea
     return options.engine.load({ ...read.input, queries });
   }
   function loaded({ dir, language }: Reader, ways: Ways): Promise<LoadedGrammar> {
-    const name = `${String(ways.creates)} ${String(ways.imports)} ${dir}`;
+    const name = `${Object.values(ways).join(' ')} ${dir}`;
     let loading = loads.get(name);
     if (loading === undefined) {
       loading = load(dir, language(ways));

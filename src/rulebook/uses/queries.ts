@@ -424,31 +424,30 @@ const CREATED = `
 (arguments . (string) @given.source) @given.arguments
 `;
 
-/**
- * For `import()`: a list may be one that is waited for, a function or a name after a comma takes a failure for
- * `.then`, and a function that `.then` is given names the module.
- */
-const PROMISED = `
-(arguments . (array (_) @list.element)) @list.arguments
-
+/** A function or a name after a comma takes a failure for `.then`, and a function that `.then` is given names the module. */
+const THENS = `
 (arguments "," . [(arrow_function) (function_expression) (identifier) (member_expression) (call_expression)] @second.argument) @second.arguments
 
 (arguments . (arrow_function parameter: (identifier) @first.param)) @first.arguments
+`;
 
-; What takes a list apart by position.
+/** A list may be one that is waited for, and a pattern takes it apart by position. */
+const LISTS = `
+(arguments . (array (_) @list.element)) @list.arguments
+
 (array_pattern (_) @slot.element) @slot.pattern
 
 (array_pattern "," @slot.comma) @slot.pattern
 `;
 
-const PLAIN_PROMISED = `
+const PLAIN_THENS = `
 (arguments . [
     (arrow_function parameters: (formal_parameters . (_) @first.param))
     (function_expression parameters: (formal_parameters . (_) @first.param))
 ]) @first.arguments
 `;
 
-const TYPED_PROMISED = `
+const TYPED_THENS = `
 (arguments . [
     (arrow_function parameters: (formal_parameters . [(required_parameter pattern: (_) @first.param) (optional_parameter pattern: (_) @first.param)]))
     (function_expression parameters: (formal_parameters . [(required_parameter pattern: (_) @first.param) (optional_parameter pattern: (_) @first.param)]))
@@ -461,31 +460,43 @@ export interface UseQueries {
   readonly imports: string;
 }
 
-/** The ways of loading that a text may use, as far as its words say: each asks for queries of its own. */
+/**
+ * The ways of loading that a text may use, as far as its words say. Each asks for queries of its own, so that a file pays
+ * for no more than its words call for. `takes`, `thens` and `lists` are of a file that calls `import()`: something takes a
+ * promise on, `.then` does, and `Promise.all` or `Promise.allSettled` waits for a list.
+ */
 export interface Ways {
   readonly creates: boolean;
-  readonly imports: boolean;
+  readonly takes: boolean;
+  readonly thens: boolean;
+  readonly lists: boolean;
 }
 
-export const waysOf = (content: string): Ways => ({
-  creates: content.includes('createRequire'),
+export function waysOf(content: string): Ways {
   // The call on one line, also with a comment before its bracket: the word at the end of a line of prose is no call.
-  imports: /\bimport[ \t]*(\(|\/\*)/.test(content),
-});
+  const imports = /\bimport[ \t]*(\(|\/\*)/.test(content);
+  return {
+    creates: content.includes('createRequire'),
+    takes: imports && /\.\s*(then|catch|finally)\b/.test(content),
+    thens: imports && /\.\s*then\b/.test(content),
+    lists: imports && /\bPromise\s*\.\s*all/.test(content),
+  };
+}
 
 /** The queries of one language, for the ways that a text may load. */
 export type Language = (ways: Ways) => UseQueries;
 
-const language = (tags: string, refs: string, promised: string, imports: string): Language => {
-  return ({ creates, imports: calls }) => {
-    const more = [creates || calls ? CALLS : '', creates ? CREATED : '', calls ? PROMISED + promised : ''].join('');
+const language = (tags: string, refs: string, thenParameters: string, imports: string): Language => {
+  return ({ creates, takes, thens, lists }) => {
+    const calls = creates || takes || lists ? CALLS : '';
+    const more = [calls, creates ? CREATED : '', thens ? THENS + thenParameters : '', lists ? LISTS : ''].join('');
     return { tags, refs: refs + more + GUARDS, imports };
   };
 };
 
 export const USE_QUERIES: { readonly javascript: Language; readonly typescript: Language } = {
-  javascript: language(TAGS + PLAIN_TAGS, REFS + PLAIN_REFS, PLAIN_PROMISED, IMPORTS),
-  typescript: language(TAGS + TYPED_TAGS, REFS + TYPED_REFS, TYPED_PROMISED, IMPORTS + TYPED_IMPORTS),
+  javascript: language(TAGS + PLAIN_TAGS, REFS + PLAIN_REFS, PLAIN_THENS, IMPORTS),
+  typescript: language(TAGS + TYPED_TAGS, REFS + TYPED_REFS, TYPED_THENS, IMPORTS + TYPED_IMPORTS),
 };
 
 /** The captures of one match, by name. */
