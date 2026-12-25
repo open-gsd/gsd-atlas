@@ -3,6 +3,7 @@
  * (threats T-04-21 to T-04-24 and T-04-52). Every test binds an ephemeral port.
  */
 import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
 import diagnostics from 'node:diagnostics_channel';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -349,34 +350,21 @@ describe('hook route: a call its caller gave up', () => {
     );
   });
 
-  it('an answer written while the connection of a caller that has gone is being closed is reported', async () => {
+  it('an answer written while the connection of a caller that has gone is being closed is reported', async (t) => {
     let unanswered = 0;
     let connection: net.Socket | undefined;
     const started = (message: unknown): void => {
       connection = (message as { socket: net.Socket }).socket;
     };
-    let caller: net.Socket | undefined;
-    const handle: ServeHookRouteOptions['handle'] = async () => {
-      const socket = connection;
-      assert.ok(socket !== undefined);
-      // Node drops what is written at this moment, and reports no error for it.
-      const closing = new Promise<void>((resolve) => {
-        const destroy = socket.destroy.bind(socket);
-        socket.destroy = (error) => {
-          resolve();
-          return destroy(error);
-        };
-      });
-      caller?.destroy();
-      await closing;
-      return { status: 200, body: '' };
-    };
+    // The route reads until its own datagram is back. Closing the connection in the turn that receives it leaves the
+    // connection destroyed and not yet closed when the answer is written: Node 24 drops that, with no error.
+    const create = dgram.createSocket.bind(dgram);
+    t.mock.method(dgram, 'createSocket', () => create('udp4').prependOnceListener('message', () => void connection?.destroy()));
     diagnostics.subscribe('http.server.request.start', started);
     try {
-      await withRoute(
-        handle,
+      await withRecorder(
         async ({ port, token, route }) => {
-          caller = await begin(port, token, { sent: '', declared: 2 });
+          const caller = await begin(port, token, { sent: '', declared: 2 });
           caller.write('{}');
           await until(() => unanswered > 0);
           await within(3_000, 'close', route.close());

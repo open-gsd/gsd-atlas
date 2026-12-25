@@ -5,6 +5,7 @@
  * route reaches only the handler it is given. Every refusal is a non-2xx with an empty body, which a hook host treats
  * as a non-blocking failure, so the agent's action goes on.
  */
+import dgram from 'node:dgram';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -50,6 +51,36 @@ const ROUTE = /^([a-z0-9-]+)\/([a-z0-9-]+)$/;
  * finished and holds no error.
  */
 const dropped = new WeakSet<http.ServerResponse>();
+
+/** The longest an answer waits for the datagram of `readWhatWasSent`, which comes back at once unless it is lost. */
+const LOOPBACK_WAIT_MS = 100;
+
+/**
+ * Read what a caller has already sent before it is answered, the end or the reset of its connection too. A write to a
+ * caller that has gone can succeed, and after an answer the connection is ended and nothing more is read from it, so a
+ * caller that was not heard by then counts as answered. A turn of the event loop is not enough: macOS delivers what is
+ * sent over loopback a little later, from a queue. So a datagram is sent to ourselves and waited for. It comes out of
+ * that queue after all that went in before it, and the turn that receives it reads the connections too. Should it be
+ * lost or not be sendable, the answer goes on what has been read by then.
+ *
+ * What cannot be known: a caller that goes after this and before it has read the answer. The write succeeds, and what
+ * its connection says afterwards is what a caller that did read the answer can say too.
+ */
+async function readWhatWasSent(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const socket = dgram.createSocket('udp4');
+    const done = (): void => {
+      clearTimeout(bound);
+      socket.close();
+      // What became readable together with the datagram has been read before an immediate runs.
+      setImmediate(resolve);
+    };
+    const bound = setTimeout(done, LOOPBACK_WAIT_MS);
+    socket.once('error', done);
+    socket.once('message', done);
+    socket.bind(0, '127.0.0.1', () => socket.send('.', socket.address().port, '127.0.0.1'));
+  });
+}
 
 /**
  * No connection is kept open after an answer. When the host has been blocked for longer than Node's keep-alive timeout,
@@ -152,8 +183,8 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
     if (match === null) return refuse(incoming, response, 404);
     accept();
     const body = await readBody(incoming, HOOK_MAX_BODY_BYTES, requestMs);
-    if (body === undefined) return send(response, 413);
-    const reply = await handle(match[1] ?? '', match[2] ?? '', body);
+    const reply = body === undefined ? { status: 413, body: '' } : await handle(match[1] ?? '', match[2] ?? '', body);
+    await readWhatWasSent();
     send(response, reply.status, reply.body);
   }
 
@@ -175,10 +206,11 @@ export async function serveHookRoute(options: ServeHookRouteOptions): Promise<Ho
       );
       const work = route(incoming, response, () => {
         accepted = true;
-      }).catch(() => {
+      }).catch(async () => {
         // The cause is not sent back: it can name local paths.
-        if (response.headersSent || incoming.socket.destroyed) response.destroy();
-        else send(response, 500);
+        if (response.headersSent || incoming.socket.destroyed) return void response.destroy();
+        if (accepted) await readWhatWasSent();
+        send(response, 500);
       });
       const pending = Promise.all([work, answered]);
       working.add(pending);
