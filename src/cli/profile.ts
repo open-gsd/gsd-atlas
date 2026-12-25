@@ -99,7 +99,9 @@ const CONFLICTS: Readonly<Record<string, string>> = {
 
 const NEEDS_TERMINAL =
   'gsd-atlas: error profile_needs_terminal: confirmation needs a person at a terminal (standard input, output and error)\n';
-const QUESTION = 'Type your reviewer id to confirm (1 to 64 of A-Z a-z 0-9 . _ @ -), or press Enter to cancel: ';
+/** The question for a reviewer id, after a line that says where the id goes. `purpose` is what typing it does. */
+export const idQuestion = (purpose: 'to confirm' | 'to write it'): string =>
+  `The id is written into the file, so it becomes public with the repository.\nType your reviewer id ${purpose}, such as a team or user name (letters, digits and . _ @ -, at most 64 characters), or press Enter to cancel: `;
 
 const shown = (value: string | readonly string[]): string => (typeof value === 'string' ? show(value) : `[${value.map(show).join(', ')}]`);
 
@@ -249,7 +251,7 @@ export async function runProfileConfirm(
   io.stderr.write(`${review.join('\n')}\n`);
   let id = '';
   try {
-    id = (await io.prompt(QUESTION)).trim();
+    id = (await io.prompt(idQuestion('to confirm'))).trim();
   } catch {
     id = '';
   }

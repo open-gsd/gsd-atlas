@@ -257,7 +257,10 @@ describe('gsd-atlas profile confirm', () => {
       { protocol: PROTOCOL_VERSION, kind: 'profile_confirm', args: { sha256: HASH, human_id: 'fixture-reviewer' } },
     ]);
     assert.equal(h.asked.length, 1);
-    assert.match(h.asked[0]?.question ?? '', /id/i);
+    assert.equal(
+      h.asked[0]?.question,
+      'The id is written into the file, so it becomes public with the repository.\nType your reviewer id to confirm, such as a team or user name (letters, digits and . _ @ -, at most 64 characters), or press Enter to cancel: ',
+    );
     const shown = h.asked[0]?.stderrBefore ?? '';
     assert.ok(shown.includes(CONCEPT_TEXT.trimEnd()), 'the concept text is shown before the question');
     assert.ok(shown.includes('@types/node'), 'the conflict is shown before the question');

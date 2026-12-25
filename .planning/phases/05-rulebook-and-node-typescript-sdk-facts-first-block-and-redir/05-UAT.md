@@ -3,23 +3,23 @@ status: testing
 phase: 05-rulebook-and-node-typescript-sdk-facts-first-block-and-redir
 source: [05-VERIFICATION.md]
 started: 2026-12-25T01:23:00Z
-updated: 2026-12-25T04:57:08Z
+updated: 2026-12-25T20:23:04Z
 ---
 
 ## Current Test
 
-number: 1
-name: Live session in Claude Code and Codex with gsd-atlas installed and initialised on a fresh gsd-core clone
+number: 2
+name: Confirm the profile of gsd-atlas and approve or refuse the draft exception for node:sqlite
 expected: |
-  Both agents are stopped before the edit with the approved way, correct themselves, hear about a shell write after it; Stop holds once; status shows both hosts
+  The next pull request's Atlas check lists the new profile and exception first and says what it checked
 awaiting: user response
 
 ## Tests
 
 ### 1. Live session in Claude Code and Codex with gsd-atlas installed and initialised on a fresh gsd-core clone
 expected: Both agents are stopped before the edit with the approved way, correct themselves, hear about a shell write after it; Stop holds once; status shows both hosts
-result: [pending]
-notes: "Claude Code, 2026-12-25, fresh gsd-core clone: the edit was denied with the approved way, the rule and the source; the agent wrote a draft exception and asked a person. A shell write of util.isArray was told right after the command and corrected. Codex is open. In a repository with many uncommitted code files the shell check did not work, see Gaps."
+result: pass
+evidence: "Run on 2026-12-25 with a build of main after pull requests 50, 51 and 52, in a copy of gsd-core. Claude Code: the edit was denied with the approved way (first run), and with 957 uncommitted files in the project a shell write of util.isArray was told right after the command and corrected (second run, after the gaps were fixed). Codex, hooks trusted by a person: the edit with apply_patch was denied, three denials in the counts and no file written; a shell write of util.isArray was told right after the command and corrected. Status shows both hosts. A Stop that holds was not seen live, since both agents had corrected themselves before it; it is covered by automated tests only. Atlas was removed from the machine afterwards."
 
 ### 2. Confirm the profile of gsd-atlas and approve or refuse the draft exception for node:sqlite
 expected: The next pull request's Atlas check lists the new profile and exception first and says what it checked
@@ -43,9 +43,9 @@ evidence: "The team reviewed the prohibitions in ten groups with their evidence 
 ## Summary
 
 total: 5
-passed: 2
+passed: 3
 issues: 0
-pending: 3
+pending: 2
 skipped: 0
 blocked: 0
 

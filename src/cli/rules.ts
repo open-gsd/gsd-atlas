@@ -14,7 +14,7 @@ import { z } from 'zod';
 
 import { NODE_DATA_PROVIDER } from '../host-client/index.ts';
 import { EXIT_FAILURE, EXIT_OK, EXIT_USAGE, exitCodeFor } from './exit.ts';
-import { ask, block, definedOf, warn } from './profile.ts';
+import { ask, block, definedOf, idQuestion, warn } from './profile.ts';
 import type { ProfileIo as TerminalIo, ProfileSelection as Selection } from './profile.ts';
 import { oneLine, printEnvelope, show } from './text.ts';
 
@@ -79,7 +79,6 @@ const REFRESHED = z.looseObject({
 
 const NEEDS_TERMINAL = 'gsd-atlas: error rules_needs_terminal: this needs a person to run it at a terminal (standard input, output and error)\n';
 const REASON_QUESTION = 'Why is this needed? Type the reason, or press Enter to cancel: ';
-const ID_QUESTION = 'Type your reviewer id to write it (1 to 64 of A-Z a-z 0-9 . _ @ -), or press Enter to cancel: ';
 const SETTING = `providers.disabled: ${NODE_DATA_PROVIDER}`;
 
 function unreadable(io: TerminalIo): number {
@@ -216,7 +215,7 @@ async function changeRules(io: TerminalIo, selection: Selection, given: { readon
     ...(removes === undefined ? [] : [`The draft ${show(removes)} is removed.`]),
   ];
   io.stderr.write(`${review.join('\n')}\n`);
-  const id = await typed(io, ID_QUESTION);
+  const id = await typed(io, idQuestion('to write it'));
   if (id === '') return nothing('');
 
   const done = await ask(io, 'rules_apply', { ...args, sha256, human_id: id });
