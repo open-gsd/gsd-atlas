@@ -135,3 +135,7 @@ Its requirements are SDK-01, PROF-06, RULE-01 and RULE-05, which the map above l
 ### Gap plan 05-67
 
 Its requirements are PROF-06, RULE-01 and RULE-05, which the map above lists. Its three tasks have an automated command, and each was run. New cases stand in `src/rulebook/families/policy.test.ts`, `src/rulebook/judge.test.ts`, `src/rulebook/uses/analyse.test.ts`, `src/rulebook/uses/guards.test.ts`, `src/host/rulebook.test.ts` and `src/host/facts.test.ts`. The comparison of two repositories and of the documents of Node before and after is run by hand.
+
+### Gap plans 05-68 and 05-69
+
+Their requirement is GUIDE-09, which the map above lists. Each task has an automated command, and each was run. New cases stand in `src/host/diff-check.test.ts`, `src/host/rulebook.test.ts`, `src/source-tree/kept-hashes.test.ts`, `src/command-runner/real.test.ts` and `scripts/diff-check-e2e.test.ts`. The full suite at 5ced9bbc: 7,214 passed, 0 failed, 2 skipped.

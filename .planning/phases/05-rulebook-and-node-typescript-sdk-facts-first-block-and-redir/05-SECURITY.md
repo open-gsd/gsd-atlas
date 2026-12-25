@@ -196,6 +196,12 @@ created: "2026-12-23"
 | T-05-161 | Elevation of Privilege | an API that is loaded in a form that Atlas does not read | medium | mitigate | `createRequire`, a promise of `import()`, `.then` and the lists of `Promise` are read; the page names what is left. (05-67) | closed |
 | T-05-162 | Elevation of Privilege | an experimental API that passes as advice because a newer line calls it stable | low | accept | As D-62: the use is told with the line since which it is stable, and an API that the newest line calls experimental is never an approved way. (05-67) | closed |
 | T-05-163 | Denial of Service | correct code that is refused because more loads are read | medium | mitigate | Two repositories were compared before and after, and a reviewer tried about 380 shapes; types, caught loads and promises that are handed on are held by tests. (05-67) | closed |
+| T-05-164 | Elevation of Privilege | a check that many uncommitted files turn off | high | mitigate | A look before a command keeps what it could read, and an unchanged text is judged once; tested with 384 uncommitted files | closed |
+| T-05-165 | Repudiation | an old answer that is kept after the rules or the facts changed | medium | mitigate | Each kept answer is tied to the text, the path, the rules, the facts, the range and the day; the review found no stale one | closed |
+| T-05-166 | Information Disclosure | text of files in the memory of the host | low | mitigate | Ids, keys and counts are kept, and no text | closed |
+| T-05-167 | Denial of Service | git processes that outlive the look | high | mitigate | The look's signal ends them; the review found none alive in any way a look can end | closed |
+| T-05-168 | Elevation of Privilege | a change that hides behind a kept hash | high | mitigate | Size, both times, inode and device are compared, a file changed just now is not kept, and neither is one whose change time is a copy, as on FAT; a file that is still open in a memory map is a documented limit | closed |
+| T-05-169 | Denial of Service | kept hashes that grow without limit | low | mitigate | 250,000 files at most, and a worktree without commands for an hour is forgotten | closed |
 
 *Status: open · closed · open — below high threshold (non-blocking)*
 *Severity: critical > high > medium > low — only open threats at or above workflow.security_block_on count toward threats_open*
@@ -259,6 +265,7 @@ Below the blocking threshold, and known:
 | 2026-12-24 | 159 | 159 | 0 | orchestrator, at df16ecde; T-05-148 to T-05-158 looked at in the three independent reviews of plans 05-62 to 05-65 and after their fixes |
 | 2026-12-25 | 161 | 161 | 0 | orchestrator, at a82cd0ef; T-05-159 and T-05-160 by the summary of plan 05-66 and the full suite; the ninth verification tries them on real documents |
 | 2026-12-25 | 164 | 164 | 0 | orchestrator, at da85ae93; T-05-161 to T-05-163 by the summary of plan 05-67, an independent review with a second look, and the full suite |
+| 2026-12-25 | 170 | 170 | 0 | orchestrator, at 5ced9bbc; T-05-164 to T-05-169 by the summaries of plans 05-68 and 05-69, two independent reviews, and the full suite |
 
 The first audit counted T-05-101 as closed. The code review then showed a way around it, which f0ece7d closes. After the fixes only the open items and the weak points of the audit were looked at again, not the whole register.
 
