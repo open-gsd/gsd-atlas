@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { gitSpec, listFilterNames } from '../command-runner/index.ts';
-import type { CommandRunner, CommandSpec, RunContext } from '../command-runner/index.ts';
+import type { CommandResult, CommandRunner, CommandSpec, RunContext } from '../command-runner/index.ts';
 import { diagnostic, isInside } from '../facts/index.ts';
 import type { Diagnostic } from '../facts/index.ts';
 import { exclusionNotes, vetAtlasignore } from './atlasignore.ts';
@@ -39,6 +39,7 @@ import type {
   SourceSetResult,
   SourceTree,
   SourceTreeIdentity,
+  SourceTreeLook,
   StagedListing,
   TreeEntry,
   WorktreeInfo,
@@ -168,15 +169,43 @@ interface SecondStage {
 }
 
 export function createSourceTree(options: SourceTreeOptions): SourceTree {
+  return treeFor(options);
+}
+
+/** The tree of `options`; with `look`, the view of it that {@link SourceTree.during} gives. */
+function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree {
   const { runner, repoDir } = options;
   const env = options.envOverlay;
-  const ctx: RunContext = { repo: repoDir };
+  const ctx: RunContext = { repo: repoDir, ...(look === undefined ? {} : { signal: look.signal }) };
 
   const spec = (sub: readonly string[], worktree: string, extra: Partial<Parameters<typeof gitSpec>[1]> = {}): CommandSpec =>
     gitSpec(sub, { worktree, ...(env === undefined ? {} : { env }), ...extra });
 
-  async function gitText(s: CommandSpec, label: string): Promise<string> {
+  /** Rejects once the look is over: what it would still do is of no use to anybody. */
+  function inTime(): void {
+    if (look?.signal.aborted === true) throw new SourceTreeError('git_failed', 'the look at the working tree is over');
+  }
+
+  /** One git run. A run that the look's end stopped, or did not let start, is never read as an answer of git. */
+  async function run(s: CommandSpec): Promise<CommandResult> {
     const result = await runner.run(s, ctx);
+    if (result.stopped === true) inTime();
+    return result;
+  }
+
+  /** Every configured filter driver, so that a hash call can switch each of them off. */
+  async function filtersOf(worktree: string): Promise<readonly string[]> {
+    inTime();
+    try {
+      return await listFilterNames(runner, worktree, ctx, env, GIT_TIMEOUT_MS);
+    } catch (error) {
+      inTime();
+      throw error;
+    }
+  }
+
+  async function gitText(s: CommandSpec, label: string): Promise<string> {
+    const result = await run(s);
     if (!result.ok) {
       const why = result.denied?.message ?? result.spawnError?.message ?? decoder.decode(result.stderr).trim();
       throw new SourceTreeError('git_failed', `git ${label} failed: ${why || `exit ${String(result.exitCode)}`}`);
@@ -218,7 +247,7 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
     };
 
     // 1. Every configured filter driver, so the hash call can neutralise each of them.
-    const filterNames = await listFilterNames(runner, worktree, ctx, env, GIT_TIMEOUT_MS);
+    const filterNames = await filtersOf(worktree);
 
     // 2. First stage, four listings at once: tracked entries ("<mode> <hash> <stage>\t<path>" separated by NUL; the index
     //    hash is not used, the working-tree content is what gets hashed, so an edited file is reported as edited),
@@ -331,6 +360,7 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
     };
     const hashable: string[] = [];
     for (let at = 0; at < ordered.length; at += LSTAT_BATCH) {
+      inTime();
       const slice = ordered.slice(at, at + LSTAT_BATCH);
       const kinds = await Promise.all(
         slice.map(async (rel): Promise<'ok' | 'bad' | 'missing' | 'symlink' | 'dir' | 'special'> => {
@@ -400,7 +430,7 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
     const hashable = await vetPaths(worktree, [...new Set(paths)].sort(compareCodeUnits), diagnostics);
     if (hashable.length === 0) return { files: new Map(), diagnostics };
     // Filter drivers are enumerated on every call, never cached, so a driver added since the last call is neutralised.
-    const filterNames = await listFilterNames(runner, worktree, ctx, env, GIT_TIMEOUT_MS);
+    const filterNames = await filtersOf(worktree);
     return { files: await hashBatch(worktree, hashable, filterNames), diagnostics };
   }
 
@@ -488,7 +518,7 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
 
   /** Runs an object read where exit 1 (`-e`) or 128 (not found) are answers, not failures. */
   async function probe(s: CommandSpec, label: string): Promise<{ stdout: Uint8Array; found: boolean }> {
-    const result = await runner.run(s, ctx);
+    const result = await run(s);
     if (result.denied !== undefined || result.spawnError !== undefined || result.timedOut || result.truncated) {
       const why = result.denied?.message ?? result.spawnError?.message ?? (result.timedOut ? 'timed out' : 'output exceeded its cap');
       throw new SourceTreeError('git_failed', `git ${label} failed: ${why}`);
@@ -509,9 +539,8 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
       throw new SourceTreeError('invalid_argument', `maxBytes must be a non-negative integer, got ${String(cap)}`);
     }
     // The runner stops git one byte past the cap, so an oversize blob is never buffered whole.
-    const result = await runner.run(
+    const result = await run(
       spec(['cat-file', 'blob', `${commit}:${relPath}`], repoDir, { maxStdoutBytes: cap + 1, timeoutMs: GIT_TIMEOUT_MS }),
-      ctx,
     );
     if (result.denied !== undefined || result.spawnError !== undefined || result.timedOut) {
       const why = result.denied?.message ?? result.spawnError?.message ?? 'timed out';
@@ -537,7 +566,7 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
 
   async function mergeBase(a: string, b: string): Promise<string | null> {
     if (!isObjectId(a) || !isObjectId(b)) throw new SourceTreeError('invalid_argument', 'a merge base is asked of two full commit ids');
-    const result = await runner.run(spec(['merge-base', a, b], repoDir, { timeoutMs: GIT_TIMEOUT_MS }), ctx);
+    const result = await run(spec(['merge-base', a, b], repoDir, { timeoutMs: GIT_TIMEOUT_MS }));
     const answer = decoder.decode(result.stdout).trim();
     // Exit 1 with nothing printed is git's "no common commit".
     if (result.exitCode === 1 && answer === '' && result.denied === undefined && !result.timedOut) return null;
@@ -550,9 +579,8 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
 
   async function listTree(commit: string): Promise<ListTreeResult> {
     assertReadArguments(commit, 'x');
-    const result = await runner.run(
+    const result = await run(
       spec(['ls-tree', '-r', '-z', '--full-tree', commit], repoDir, { maxStdoutBytes: BIG_OUTPUT_BYTES, timeoutMs: GIT_TIMEOUT_MS }),
-      ctx,
     );
     if (result.denied !== undefined || result.spawnError !== undefined || result.timedOut || result.truncated) {
       const why = result.denied?.message ?? result.spawnError?.message ?? 'timed out or output exceeded its cap';
@@ -715,7 +743,7 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
 
   /** Runs one `cat-file` batch where exit 128 means "an object is not here" and anything else not ok is a failure. */
   async function runObjectBatch(s: CommandSpec, label: string, what: string): Promise<Uint8Array> {
-    const result = await runner.run(s, ctx);
+    const result = await run(s);
     if (!result.ok && result.exitCode === 128 && result.denied === undefined && result.spawnError === undefined) {
       // git died on an object it could not read (a shallow or partial clone): nothing is fetched, so say so.
       throw new SourceTreeError(SOURCE_TREE_CODES.commitNotFound, `an object of ${what} is not available in this repository`);
@@ -783,6 +811,7 @@ export function createSourceTree(options: SourceTreeOptions): SourceTree {
   }
 
   return {
+    during: (next) => treeFor(options, next),
     snapshot,
     hashPaths,
     unignoredPaths,

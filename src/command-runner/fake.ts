@@ -7,7 +7,7 @@
  * `starts`. It imports no test-kit and no test runner, so it is production-pure and exported from the index.
  */
 import { decide as defaultDecide } from './decide.ts';
-import { deniedResult, emptyResult } from './spec.ts';
+import { deniedResult, emptyResult, stoppedResult } from './spec.ts';
 import type {
   BuiltinShape,
   CommandResult,
@@ -118,6 +118,8 @@ export function createRecordingRunner(opts: RecordingRunnerOptions = {}): Record
       denials.push(recorded);
       return deniedResult(decision.diagnostic);
     }
+    // As with the real runner, a signal raised before the call starts nothing.
+    if (ctx.signal?.aborted === true) return stoppedResult(spec.executable);
     starts.push(recorded);
     if (opts.delegate !== undefined) return opts.delegate.run(effective, ctx);
     const responded = opts.respond?.(spec, ctx);

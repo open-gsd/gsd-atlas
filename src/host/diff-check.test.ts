@@ -99,6 +99,7 @@ async function faked(t: TestContext, committed: Record<string, string>, ignored:
   const asked: string[] = [];
   const watched: SourceTree = {
     ...tree,
+    during: () => watched,
     readBlobs: (ids) => {
       asked.push(...ids);
       return tree.readBlobs(ids);
@@ -273,6 +274,7 @@ test('a listing over the deadline before a command leaves a note, and the look a
   let held = true;
   const slow: SourceTree = {
     ...tree,
+    during: () => slow,
     snapshot: async (worktree) => {
       if (held) await listing;
       return tree.snapshot(worktree);
@@ -312,6 +314,7 @@ async function stalling(t: TestContext) {
   let release = (): void => undefined;
   const slow: SourceTree = {
     ...tree,
+    during: () => slow,
     snapshot: async (worktree) => {
       await held;
       return tree.snapshot(worktree);

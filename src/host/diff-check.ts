@@ -269,20 +269,25 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     return [...files].sort((a, b) => own(b) - own(a) || (at.get(b) ?? 0) - (at.get(a) ?? 0) || order(a, b));
   }
 
-  /** `work`, or a rejection at the deadline. `expired` tells the work that nothing it finds may be written any more. */
-  async function bounded<T>(work: (expired: () => boolean) => Promise<T>): Promise<T> {
-    let expired = false;
+  /**
+   * `work`, or a rejection at the deadline. `expired` tells the work that nothing it finds may be written any more. The
+   * work reads the repository through `at`, whose git processes end with the deadline, and with the work at the latest.
+   */
+  async function bounded<T>(repo: R, work: (at: R, expired: () => boolean) => Promise<T>): Promise<T> {
+    const over = new AbortController();
+    const at: R = { ...repo, tree: deps.sourceTree(repo).during({ signal: over.signal }) };
     let cancel = (): void => undefined;
     const late = new Promise<never>((_resolve, reject) => {
       cancel = clock.after(deadlineMs, () => {
-        expired = true;
         reject(new Error('the diff check passed its deadline'));
+        over.abort();
       });
     });
     try {
-      return await Promise.race([work(() => expired), late]);
+      return await Promise.race([work(at, () => over.signal.aborted), late]);
     } finally {
       cancel();
+      over.abort();
     }
   }
 
@@ -617,11 +622,11 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       // The record as far as the look got. It is there once the files are known.
       let record: Record<string, Snapshot[string]> | undefined;
       try {
-        await bounded(async (expired) => {
+        await bounded(repo, async (at, expired) => {
           const started = clock.now();
           const ledger = await deps.ledgerOf();
           if (ledger === undefined) return;
-          const state = await stateOf(repo, []);
+          const state = await stateOf(at, []);
           if (expired()) return;
           const made: Record<string, Snapshot[string]> = Object.fromEntries([...state.hashes].map(([file, hash]) => [file, { hash, breaks: null }]));
           const inGit = new Set(state.committed.values());
@@ -638,9 +643,9 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
             }
           }
           record = made;
-          for (const file of await inTurn(repo, id, unread)) {
+          for (const file of await inTurn(at, id, unread)) {
             if (expired() || clock.now() - started >= deadlineMs * (1 - WRITING_SHARE)) break;
-            const found = await findingsIn(repo, file, await textOf(repo, file));
+            const found = await findingsIn(at, file, await textOf(at, file));
             if (expired()) break;
             // Null uses of a changed file: its content is not in git, so it is never counted.
             made[file] = {
@@ -661,7 +666,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     },
 
     after: (repo, session, commandId) =>
-      bounded(async (expired) => {
+      bounded(repo, async (repo, expired) => {
         const ledger = await deps.ledgerOf();
         if (ledger === undefined) return NOTHING;
         const { session_id: id } = session;
@@ -683,7 +688,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       }),
 
     atStop: (repo, session) =>
-      bounded(async (expired) => {
+      bounded(repo, async (repo, expired) => {
         const ledger = await deps.ledgerOf();
         if (ledger === undefined) return NOTHING;
         const { session_id: id } = session;

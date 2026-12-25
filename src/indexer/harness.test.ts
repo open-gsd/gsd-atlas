@@ -70,6 +70,8 @@ export const newLog = (): TreeLog => ({ hashPaths: [], snapshots: 0, unignored: 
 /** Wraps a Source Tree so a test can see which paths were hashed and read. */
 export function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
   return (tree) => ({
+    // The Indexer takes no look; only the diff check does.
+    during: (look) => tree.during(look),
     snapshot: (worktree) => {
       log.snapshots += 1;
       return tree.snapshot(worktree);

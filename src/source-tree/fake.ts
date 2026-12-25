@@ -52,6 +52,9 @@ const FAKE_DIRECTORY_MTIME_MS = 1;
 
 const encoder = new TextEncoder();
 
+/** The members a view for a look keeps as they are: the real tree starts no git for them. */
+const NEEDS_NO_GIT: ReadonlySet<string> = new Set(['during', 'readText', 'listDirectory']);
+
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 function blobId(content: string): string {
@@ -158,7 +161,21 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
   })();
   const atlasignoreHides = (rel: string): boolean => atlas.files.length > 0 && ignoredByRuleFiles(atlas.files, rel);
 
-  return {
+  const tree: SourceTree = {
+    // The fake starts no process, so what is left of the rule is that nothing is answered once the look is over.
+    during: ({ signal }) =>
+      Object.fromEntries(
+        Object.entries(tree).map(([name, method]) => [
+          name,
+          NEEDS_NO_GIT.has(name)
+            ? method
+            : (...args: unknown[]) =>
+                signal.aborted
+                  ? Promise.reject(new SourceTreeError('git_failed', 'the look at the working tree is over'))
+                  : (method as (...given: unknown[]) => unknown)(...args),
+        ]),
+      ) as unknown as SourceTree,
+
     worktrees(): Promise<readonly WorktreeInfo[]> {
       return Promise.resolve(
         world.worktrees ?? [{ path: FAKE_WORKTREE, head: rootCommit, branch: 'main', detached: false, bare: false, locked: false, prunable: false }],
@@ -470,4 +487,5 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
       return Promise.resolve({ rootCommit, storeId, commonDir: `${FAKE_WORKTREE}/.git` });
     },
   };
+  return tree;
 }

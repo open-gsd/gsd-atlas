@@ -1,3 +1,4 @@
+import { diagnostic } from '../facts/index.ts';
 import type { Diagnostic } from '../facts/index.ts';
 
 /** Default stdout cap: 16 MiB. */
@@ -12,6 +13,7 @@ export const COMMAND_CODES = {
   spawnFailed: 'spawn_failed',
   outputCapExceeded: 'output_cap_exceeded',
   timeout: 'timeout',
+  stopped: 'stopped',
 } as const;
 
 /** One chunk of batched stdin. */
@@ -60,6 +62,8 @@ export interface RunContext {
   readonly repo?: string;
   /** Parent environment to inherit for this call; defaults to the runner's own. */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Ends the call when raised: a running child is killed at once, and one raised before the call starts none. */
+  readonly signal?: AbortSignal;
 }
 
 export interface CommandResult {
@@ -74,6 +78,8 @@ export interface CommandResult {
   /** True when stdout or stderr hit its cap. */
   readonly truncated: boolean;
   readonly timedOut: boolean;
+  /** Present when the call's signal ended the run, or was raised before it and nothing was started. */
+  readonly stopped?: true;
   /** Present when the runner refused to start the spec. Nothing was started. */
   readonly denied?: Diagnostic;
   /** Present when the process could not be started or the executable could not be resolved. */
@@ -159,6 +165,14 @@ export function emptyResult(overrides: Partial<CommandResult> = {}): CommandResu
 /** The result of a refused spec: nothing was started. */
 export function deniedResult(denied: Diagnostic): CommandResult {
   return emptyResult({ denied, diagnostics: [denied] });
+}
+
+export const stoppedDiagnostic = (executable: string): Diagnostic =>
+  diagnostic(COMMAND_CODES.stopped, 'error', `${executable} was stopped: its call was ended`, executable);
+
+/** The result of a run whose signal was raised before it: nothing was started. */
+export function stoppedResult(executable: string): CommandResult {
+  return emptyResult({ stopped: true, diagnostics: [stoppedDiagnostic(executable)] });
 }
 
 /** The result of a spec that could not be started (resolution failure or a spawn error). */

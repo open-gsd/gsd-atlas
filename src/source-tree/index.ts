@@ -24,6 +24,7 @@ export type {
   SourceSetResult,
   SourceTree,
   SourceTreeIdentity,
+  SourceTreeLook,
   SourceTreeWorld,
   StagedListing,
   TreeEntry,
