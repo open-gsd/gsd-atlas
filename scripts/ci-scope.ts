@@ -4,7 +4,8 @@
 //   node scripts/ci-scope.ts --base <commit> --head <commit>   writes docs_only=true|false to $GITHUB_OUTPUT
 //   node scripts/ci-scope.ts --print-tests                     prints DOCS_TESTS, one per line
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 /**
@@ -72,4 +73,9 @@ function main(args: string[]): void {
   if (output !== undefined && output !== '') appendFileSync(output, `docs_only=${docsOnly}\n`);
 }
 
-if (import.meta.main) main(process.argv.slice(2));
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  return entry !== undefined && import.meta.url === pathToFileURL(realpathSync(entry)).href;
+}
+
+if (isEntryPoint()) main(process.argv.slice(2));
