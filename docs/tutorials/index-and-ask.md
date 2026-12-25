@@ -38,7 +38,7 @@ npm run build
 The install ends with npm's summary. It may list vulnerabilities; when we replayed this lesson, all of them were in packages that only the build and the tests use. The build prints only npm's two banner lines and then returns to the prompt:
 
 ```
-> @opengsd/gsd-atlas@0.1.0-alpha.0 build
+> @opengsd/gsd-atlas@0.1.0-alpha.1 build
 > tsc -p tsconfig.build.json
 ```
 
@@ -51,7 +51,7 @@ node dist/bin/gsd-atlas.js --version
 The output should be:
 
 ```
-gsd-atlas 0.1.0-alpha.0
+gsd-atlas 0.1.0-alpha.1
 ```
 
 ## Step 3: create a repository to index

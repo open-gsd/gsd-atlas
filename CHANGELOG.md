@@ -4,6 +4,46 @@ All notable changes to `@opengsd/gsd-atlas` are recorded here. The format follow
 
 ## [Unreleased]
 
+## [0.1.0-alpha.1] - 2026-12-25
+
+The first version with rules. Once a person has confirmed the environment profile of a repository, Atlas refuses an edit that breaks a rule and names the approved way.
+
+### Added
+
+- Built-in rules about Node APIs: an API that is newer than the lowest Node version in `engines`, an experimental API and a deprecated API with a replacement. Each finding names the rule, the approved way and the facts it rests on. Only what a change adds blocks; a use that was there before is advice.
+- SDK facts, built on your machine: Node's API data, downloaded from nodejs.org, and the `@deprecated` marks of the TypeScript library and type packages your project has installed. None of it ships in the package.
+- Rules of your own, as files under `okf/` in a repository or in a folder that you share over your repositories. A rule can point at a rule of your own ESLint setup.
+- `gsd-atlas rules`, which lists the rules that apply, and `rules allow`, `rules lower`, `rules approve` and `rules refresh`. Only a person at a terminal can allow a use, lower a rule or approve one.
+- `gsd-atlas check`, which judges a change: the uncommitted one, what is staged (`--staged`) or a branch (`--base <commit>`), for commit hooks and CI. `gsd-atlas git-hook install` sets up the commit hook.
+- The `check` question of the Guide, as `gsd-atlas ask check` and `atlas_check`. `how` now names the rules and the facts.
+- Hooks for Codex, and more hooks for Claude Code: before an edit, around a shell command and at the end of a turn. Codex runs its hooks only after you trust them with `/hooks`.
+- `gsd-atlas status` shows the rules in force, the state of the SDK facts and local counts of verdicts and findings.
+
+### Changed
+
+- Shell commands are looked at only in a repository with a confirmed profile. Elsewhere Atlas gives advice before an edit and nothing more.
+- A branch switch costs the code map much less work, and a switch whose file event was lost is noticed.
+- A hook call whose caller went away is recorded, so that `status` can show it.
+
+### Upgrading
+
+- Run `gsd-atlas init` again to get the new hooks, and start your agent sessions anew.
+- The session ledger, the SDK catalog and the metrics store are upgraded one way: an older gsd-atlas refuses the upgraded files.
+
+### Privacy
+
+- Once a person has confirmed a profile that names a Node range, Atlas downloads Node's API data from nodejs.org. The requests carry nothing about your project. `nodejs-api-data` in `providers.disabled` turns the download off.
+- A check that runs your linter loads the ESLint configuration of the repository as code. An edit hook never does. `typescript-eslint` in `providers.disabled` turns it off.
+- No usage data is sent.
+
+### Known limits
+
+- Methods on a value of unknown type are not judged, and `.tsx` files are not read by the built-in rules.
+- In a large repository with many uncommitted files, a shell command can wait a little more than a second until Atlas knows those files. With git older than 2.42 it does not get to know them.
+- `atlas_history`, `atlas_plan` and `atlas_review` still answer `not_built`, and there are no SDK facts for Apple platforms.
+- Windows is not supported in the alpha.
+- What Atlas checks at which moment, and what it leaves out, is in `docs/reference/what-atlas-checks.md` in the repository.
+
 ## [0.1.0-alpha.0] - 2026-12-23
 
 The first version on npm, an alpha. Install it with `npm install -g @opengsd/gsd-atlas@alpha`.

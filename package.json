@@ -1,6 +1,6 @@
 {
   "name": "@opengsd/gsd-atlas",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "description": "A local, cited code map of a TypeScript or JavaScript repository for coding agents, with a command line and an MCP server.",
   "keywords": [
     "mcp",

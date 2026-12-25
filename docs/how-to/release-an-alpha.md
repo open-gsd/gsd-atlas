@@ -41,26 +41,26 @@ Each release uses the newest versions, on that day, of the packages Atlas relies
 
 ## Date the changelog entry
 
-In `CHANGELOG.md`, set the date in the heading `## [0.1.0-alpha.0] - YYYY-MM-DD` to the day you publish, and merge that to `main`. `release-check` checks that a date is there, not which one, so a wrong date passes.
+In `CHANGELOG.md`, set the date in the heading `## [<version>] - YYYY-MM-DD` to the day you publish, and merge that to `main`. `release-check` checks that a date is there, not which one, so a wrong date passes.
 
 ## Run a dry run
 
 1. Open the Actions tab, choose Release in the left sidebar, and click Run workflow.
-2. Choose the branch `main`, set `channel` to `alpha`, leave `dry_run` ticked (the box "Dry run: run every step but publish nothing"), and set `auth` to `token`.
+2. Choose the branch `main`, set `channel` to `alpha`, leave `dry_run` ticked (the box "Dry run: run every step but publish nothing"), and set `auth` to `oidc`, or to `token` for the first publish of a package.
 3. Approve the run in the `npm-publish` environment when GitHub asks.
-4. Read the log. In the job Verify and pack (`verify`), `release-check` prints `release-check: ok (channel alpha, version 0.1.0-alpha.0, tag alpha)`. In the job Publish to npm (`publish`), the publish step prints the file list of the tarball and names `@opengsd/gsd-atlas@0.1.0-alpha.0`; nothing is sent to the registry.
+4. Read the log. In the job Verify and pack (`verify`), `release-check` prints `release-check: ok (channel alpha, version <version>, tag alpha)`. In the job Publish to npm (`publish`), the publish step prints the file list of the tarball and names `@opengsd/gsd-atlas@<version>`; nothing is sent to the registry.
 5. If a step fails, fix the cause on a branch, merge it to `main` and start again. The message of a failed `release-check` names each broken rule.
 
 ## Publish
 
-1. Run Release again from `main` with `channel` set to `alpha`, `dry_run` unticked and `auth` set to `token`.
+1. Run Release again from `main` with `channel` set to `alpha`, `dry_run` unticked and the same `auth`.
 2. Approve the run in the `npm-publish` environment.
 3. Check the result:
    1. Open `https://www.npmjs.com/package/@opengsd/gsd-atlas`. The page shows the version and a Provenance section that links to the workflow run.
-   2. Run `npm view @opengsd/gsd-atlas dist-tags` and confirm that `alpha` is `0.1.0-alpha.0`.
-   3. Run `npm install -g @opengsd/gsd-atlas@alpha`, then `gsd-atlas --version`, which prints the version `0.1.0-alpha.0`.
+   2. Run `npm view @opengsd/gsd-atlas dist-tags` and confirm that `alpha` is `<version>`.
+   3. Run `npm install -g @opengsd/gsd-atlas@alpha`, then `gsd-atlas --version`, which prints the version `<version>`.
    4. In a project directory, run `npm install @opengsd/gsd-atlas@alpha` and then `npm audit signatures`, which verifies the registry signature and the provenance attestation of the installed package.
-4. Optionally tag the commit by hand, for example `v0.1.0-alpha.0`, and create a GitHub release from the `CHANGELOG.md` entry. The workflow does neither.
+4. Optionally tag the commit by hand, for example `v<version>`, and create a GitHub release from the `CHANGELOG.md` entry. The workflow does neither.
 
 ## Switch later releases to trusted publishing
 
@@ -80,6 +80,6 @@ After the package exists, later releases need no stored token.
 
 ## Undo a mistake
 
-1. Within 72 hours of publishing a new package that nothing depends on, `npm unpublish @opengsd/gsd-atlas@0.1.0-alpha.0` removes the version. The version number cannot be used again.
-2. After that, deprecate the version instead: `npm deprecate @opengsd/gsd-atlas@0.1.0-alpha.0 "<message for installers>"`. The version stays installable and shows the message.
+1. Within 72 hours of publishing a new package that nothing depends on, `npm unpublish @opengsd/gsd-atlas@<version>` removes the version. The version number cannot be used again.
+2. After that, deprecate the version instead: `npm deprecate @opengsd/gsd-atlas@<version> "<message for installers>"`. The version stays installable and shows the message.
 3. Publish a corrected version with the next number.

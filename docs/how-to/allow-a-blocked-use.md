@@ -2,7 +2,7 @@
 
 This guide takes you from a block message to a use that is allowed, by an exception, a lowered rule or an approved draft. It assumes a repository with a [confirmed environment profile](confirm-the-environment-profile.md), and a person at a terminal: an agent cannot do any of the approving steps.
 
-`gsd-atlas` is the command that the npm package installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead. The alpha on npm today, `0.1.0-alpha.0`, is older than the commands of this guide, so [build from a clone](../../README.md#developer-quickstart).
+`gsd-atlas` is the command that the npm package installs; in a clone, type `node /path/to/gsd-atlas/dist/bin/gsd-atlas.js` instead. This guide needs version `0.1.0-alpha.1` or newer.
 
 The examples use an invented package, `widgets-legacy`, and a repository rule that bans it.
 
