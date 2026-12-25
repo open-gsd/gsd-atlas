@@ -28,7 +28,7 @@ Progress is judged by the PRD section 12 measures (completeness against the requ
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 4: Resident Guide, Hook Path and Environment Profile** - Agents ask one resident Guide over MCP, CLI and a Claude Code hook; a person confirms the TypeScript profile as OKF; advising only until then (completed 2026-12-23)
-- [ ] **Phase 5: Rulebook and Node/TypeScript SDK Facts: First Block and Redirect** - A rule-breaking edit on gsd-core is denied with the rule, the approved way and cited facts, with the diff check, pre-commit and CI as the backstop
+- [x] **Phase 5: Rulebook and Node/TypeScript SDK Facts: First Block and Redirect** - A rule-breaking edit on gsd-core is denied with the rule, the approved way and cited facts, with the diff check, pre-commit and CI as the backstop (completed 2026-12-25)
 - [ ] **Phase 6: Code Map, codegraph Adapter and Code History** - Blast radius, affected tests and "when did this change?" with the tier named, codegraph behind Atlas's own adapter, and the alpha-vs-codegraph evidence gathered
 - [ ] **Phase 7: Memory beside MemPalace** - "When was this decided?" answered with a cited source; one palace per repository; verdicts unaffected when MemPalace is absent; linked-projects evidence gathered
 - [ ] **Phase 8: Grilling and Completeness through gsd-core** - Feature requests grilled before work starts and held to a checklist; PRD section 12 measures reported in `status`
@@ -124,7 +124,7 @@ Plans:
   4. Rules are OKF concepts: a handful of exact-fact rule families over the SDK tables, the repository's bundle and a business's shared bundle; the stricter rule wins and a repository rule cannot weaken a business rule; repository configuration that registers an exact-fact source is refused; unreadable OKF files are reported by name and count; an agent's edit to a rule, profile or checklist file is redirected to `apply` as a draft; `apply` refuses approvals sent by an agent, runs one change at a time, lists each source failure separately and marks a vanished source's rules stale; lifecycle writes never reset a signed rule's verification.
   5. No fetched or built SDK content is in the repository or the npm package (a CI check fails if it is); the Fact Store's new typed tables pass conformance on `node:sqlite` and `better-sqlite3`; local Metrics records verdicts, findings followed and overruled and `unchecked` counts with no source text, paths, symbols or prompts, so rules followed when first written and wrong-platform API use reaching a commit can be counted.
 **Research needed at plan time:** MEDIUM-LOW. A short check of the OKF v0.3 concept shapes for rule families and the profile; Node `all.json`, the TypeScript 6 and 7.x lib layouts and typescript-eslint metadata were read during milestone research. The Xcode MCP write-tool matcher in GUIDE-05 is tested here against synthetic payloads and exercised on a Mac in Phase 9.
-**Plans:** 69/69 plans executed; 6 gap closure plans added after the first verification, 5 after the second, 1 after the third, 1 after the fourth, 1 after the fifth, 1 after the sixth, 4 after the seventh, 1 after the eighth, 1 after the ninth, 2 after the live test
+**Plans:** 69/69 plans complete; 6 gap closure plans added after the first verification, 5 after the second, 1 after the third, 1 after the fourth, 1 after the fifth, 1 after the sixth, 4 after the seventh, 1 after the eighth, 1 after the ninth, 2 after the live test
 
 Plans:
 **Wave 1**
@@ -346,7 +346,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 4. Resident Guide, Hook Path and Environment Profile | 29/29 | Complete    | 2026-12-23 |
-| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 69/69 | In Progress | - |
+| 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 69/69 | Complete    | 2026-12-25 |
 | 6. Code Map, codegraph Adapter and Code History | 0/TBD | Not started | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
 | 8. Grilling and Completeness through gsd-core | 0/TBD | Not started | - |

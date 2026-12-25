@@ -2,41 +2,42 @@
 gsd_state_version: "1.0"
 milestone: v0.2
 milestone_name: Guide, Map and Memory
-current_phase: 05
-current_phase_name: "Rulebook and Node/TypeScript SDK Facts: First Block and Redirect"
-status: executing
-stopped_at: Phase 5 context gathered
-last_updated: "2026-12-25T12:13:47.163Z"
-last_activity: 2026-12-23
-last_activity_desc: Phase 05 execution started
-state_head: bab7f772769ad789a07f393d09fe53feaef71585
+current_phase: 6
+current_phase_name: Code Map, codegraph Adapter and Code History
+status: planning
+stopped_at: Phase 5 complete, ready to plan Phase 6
+last_updated: "2026-12-25T20:57:37.023Z"
+last_activity: 2026-12-25
+last_activity_desc: Phase 5 complete, transitioned to Phase 6
+state_head: 76ea790d52941f87bcaf562d0fc828751d99177d
 progress:
   total_phases: 10
-  completed_phases: 1
-  total_plans: 80
-  completed_plans: 75
+  completed_phases: 2
+  total_plans: 98
+  completed_plans: 98
+  percent: 20
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-23)
+See: .planning/PROJECT.md (updated 2026-12-25)
 
 **Core value:** When an agent asks Atlas how to do something in this environment, the answer is the rule it must follow, with the facts and citations behind it, and Atlas holds the agent to it.
-**Current focus:** Phase 05 — Rulebook and Node/TypeScript SDK Facts: First Block and Redirect
+**Current focus:** Phase 6 — Code Map, codegraph Adapter and Code History
 
 ## Current Position
 
-Phase: 05 (Rulebook and Node/TypeScript SDK Facts: First Block and Redirect) — READY TO EXECUTE
-Plan: 1 of 46
-Status: Ready to execute
-Last activity: 2026-12-23 — Phase 05 execution started
+Phase: 6 — Code Map, codegraph Adapter and Code History
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-25 — Phase 5 complete, transitioned to Phase 6
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 95
+- Total plans completed: 164
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -47,6 +48,7 @@ Last activity: 2026-12-23 — Phase 05 execution started
 | 01 | 20 | - | - |
 | 02 | 46 | - | - |
 | 4 | 29 | - | - |
+| 5 | 69 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -167,6 +169,11 @@ Recent decisions affecting current work:
 
 ### Pending Todos
 
+- [2026-12-25] [host/hooks] Check around shell commands only in projects with a confirmed profile (decided, do it before the next install) — [todo file](.planning/todos/pending/2026-12-25-check-around-shell-commands-only-with-a-confirmed-profile.md)
+- [2026-12-25] [rulebook] Questions for the team after Phase 5 — [todo file](.planning/todos/pending/2026-12-25-questions-for-the-team-after-phase-5.md)
+- [2026-12-25] [rulebook] Known gaps of the Node rules after Phase 5 — [todo file](.planning/todos/pending/2026-12-25-gaps-of-the-node-rules-after-phase-5.md)
+- [2026-12-25] [host] Host and code map: work left after Phase 5 — [todo file](.planning/todos/pending/2026-12-25-host-and-code-map-after-phase-5.md)
+- [2026-12-25] [docs] Texts to correct, and what the next release needs — [todo file](.planning/todos/pending/2026-12-25-texts-and-the-next-release-after-phase-5.md)
 - [2026-12-23] [precise-resolver] Move the precise tier to TypeScript 7, right after the alpha — [todo file](.planning/todos/pending/2026-12-23-move-the-precise-tier-to-typescript-7.md)
 - [2026-12-23] [host/hooks] Add an allowed range setting for the hook port — [todo file](.planning/todos/pending/2026-12-22-add-an-allowed-range-setting-for-the-hook-port.md)
 - [2026-10-28] [retrieval/research] Offline embedding retrieval spike (EMB-01 input, outside the Phase 3 gate) — [todo file](.planning/todos/pending/embedding-retrieval-spike.md)
@@ -209,6 +216,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-23T18:51:16.471Z
-Stopped at: Phase 5 context gathered
-Resume file: .planning/phases/05-rulebook-and-node-typescript-sdk-facts-first-block-and-redir/05-CONTEXT.md
+Last session: 2026-12-25T20:57:51.000Z
+Stopped at: Phase 5 complete, ready to plan Phase 6
+Resume file: None
