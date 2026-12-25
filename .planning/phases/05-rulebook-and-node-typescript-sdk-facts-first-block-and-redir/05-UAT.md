@@ -1,18 +1,14 @@
 ---
-status: testing
+status: complete
 phase: 05-rulebook-and-node-typescript-sdk-facts-first-block-and-redir
 source: [05-VERIFICATION.md]
 started: 2026-12-25T01:23:00Z
-updated: 2026-12-25T20:23:04Z
+updated: 2026-12-25T20:40:14.147Z
 ---
 
 ## Current Test
 
-number: 2
-name: Confirm the profile of gsd-atlas and approve or refuse the draft exception for node:sqlite
-expected: |
-  The next pull request's Atlas check lists the new profile and exception first and says what it checked
-awaiting: user response
+[testing complete]
 
 ## Tests
 
@@ -23,11 +19,13 @@ evidence: "Run on 2026-12-25 with a build of main after pull requests 50, 51 and
 
 ### 2. Confirm the profile of gsd-atlas and approve or refuse the draft exception for node:sqlite
 expected: The next pull request's Atlas check lists the new profile and exception first and says what it checked
-result: [pending]
+result: pass
+evidence: "On 2026-12-25 a person confirmed the profile and approved the exception for node:sqlite in src/sqlite at a terminal, both with the id of the team. The Atlas check of pull request 53 lists both files first, then says: Checked 4 rules, 0 not checked: 0 rule breaks. The prompt for the id was misread as a choice of a number; its text was changed in the same pull request."
 
 ### 3. Push the branch, open a pull request and read the atlas-check job
 expected: The job runs check --base, passes while no profile is confirmed, and says nothing is enforced
-result: [pending]
+result: pass
+evidence: "Pull request 53: the job ran check --base with a confirmed profile, fetched the data of Node, checked 4 rules over a change with code and passed. The team accepts the test on that."
 notes: "Pull request 49: the job ran check --base, passed and said that nothing is enforced. No rule was checked, since Node's data is fetched only for a confirmed profile. The team counts this test only once a confirmed profile makes the job check something."
 
 ### 4. Predict verdicts for some version checks and feature tests from the Guards sections of docs/reference/what-atlas-checks.md
@@ -43,9 +41,9 @@ evidence: "The team reviewed the prohibitions in ten groups with their evidence 
 ## Summary
 
 total: 5
-passed: 3
+passed: 5
 issues: 0
-pending: 2
+pending: 0
 skipped: 0
 blocked: 0
 
