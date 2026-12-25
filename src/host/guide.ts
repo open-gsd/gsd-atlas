@@ -802,16 +802,22 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     }
   }
 
+  /** The files that sessions changed: a look before a command judges those first. */
+  const changedBySessions = new Set<string>();
+
   /** The diff check of one request: uses are counted under the profile read for it. */
   function diffCheckFor(reading: ProfileReading, ledgerOf: () => Promise<Ledger | undefined>): DiffCheck<Resolved> | undefined {
     const { rulebook } = options;
     if (rulebook?.findingsOf === undefined) return undefined;
+    // One request is one look at the working tree, so the rules are read once for it.
+    const look = {};
     return createDiffCheck<Resolved>({
       sourceTree: (repo) => repo.tree,
       ledgerOf,
       findingsOf: (repo, file, content) =>
-        rulebook.findingsOf?.(repo, file, content, reading) ?? Promise.resolve({ findings: null, unchecked: [] }),
+        rulebook.findingsOf?.(repo, file, content, reading, look) ?? Promise.resolve({ findings: null, unchecked: [] }),
       clock,
+      changed: changedBySessions,
       ...(options.diffDeadlineMs === undefined ? {} : { deadlineMs: options.diffDeadlineMs }),
     });
   }

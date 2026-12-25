@@ -8,14 +8,15 @@ import type { TestContext } from 'node:test';
 import { createRealRunner } from '../command-runner/index.ts';
 import { openCatalog } from '../fact-store/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
+import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { systemClock } from '../facts/index.ts';
 import type { TellEvent } from '../guide/index.ts';
-import { availabilityOver, createUseAnalyser, emptyRuleSet, judge, readRuleConcept } from '../rulebook/index.ts';
-import type { ActiveRule, ProfileReading } from '../rulebook/index.ts';
+import { availabilityOver, createUseAnalyser, emptyRuleSet, judge, readExceptionConcept, readLoweringConcept, readRuleConcept } from '../rulebook/index.ts';
+import type { ActiveException, ActiveRule, ProfileReading } from '../rulebook/index.ts';
 import { resolveModules } from '../lang/index.ts';
 import { NODE_PARSER_VERSION, parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
-import { makeTempDir } from '../test-kit/index.ts';
+import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { composeRulebook, factsFrom, keptFacts } from './rulebook.ts';
 import { boundedByStart } from './warm.ts';
 import type { Resolved } from './route.ts';
@@ -959,4 +960,183 @@ test('what is experimental on the range and stable in a newer line is advice tha
   assert.deepEqual(own.breaks.flatMap(({ statements }) => statements).length, 1);
   assert.equal(factsFrom(catalog, '>=20.0.0').api('node:widgets#glow')?.later, undefined);
   assert.equal(factsFrom(catalog, null).api('node:widgets#glow')?.later, undefined);
+});
+
+const USES_WIDGET = "import { frobnicate } from 'node:widgets';\nfrobnicate();\n";
+const DAY_MS = 86_400_000;
+
+/** An exception a person approved for the invented function, until the end of `until`. */
+function allowedUntil(until: string): ActiveException {
+  const read = readExceptionConcept(
+    'widgets',
+    `---\ntype: Rule Exception\nx-atlas-exception:\n  rule: atlas/experimental-api\n  api: "node:widgets#frobnicate"\n  until: ${until}\ngenerated: {by: agent:helper, at: '2025-12-01T00:00:00Z'}\nverified: {by: "human:reviewer", at: '2026-01-01T00:00:00Z'}\n---\nUntil the rewrite.\n`,
+  );
+  assert.ok(read.ok, JSON.stringify(read));
+  return { id: 'widgets', scope: 'repository', concept: read.value };
+}
+
+/** Puts the invented module's facts into the catalog, or other facts in their place. */
+async function widgetFacts(catalogFile: string, readAt = '2026-12-23T00:00:00.000Z'): Promise<void> {
+  const parsed = parseNodeApi(WIDGETS, { version: '24.99.0', sourceUrl: 'https://docs.example.invalid/api/widgets.json', readAt });
+  assert.ok(!('error' in parsed), JSON.stringify(parsed));
+  const built = await openCatalog({ file: catalogFile });
+  built.replaceSdk(parsed.sdk, parsed.symbols);
+  built.close();
+}
+
+/** A rulebook whose grammar runs are counted, over rules, types and a day that a test changes. */
+async function counting(t: TestContext, { facts = true, keptAnswers }: { readonly facts?: boolean; readonly keptAnswers?: number } = {}) {
+  const tmp = makeTempDir();
+  t.after(() => tmp.cleanup());
+  const root = fs.realpathSync.native(tmp.path);
+  const catalogFile = path.join(root, 'cache', 'catalog.db');
+  const runs = { count: 0, fail: false };
+  const counted: GrammarEngine = {
+    async load(input) {
+      const grammar = await engine.load(input);
+      return {
+        name: grammar.name,
+        abi: grammar.abi,
+        run: (source) => {
+          runs.count += 1;
+          if (runs.fail) return Promise.reject(new Error('over the deadline'));
+          return grammar.run(source);
+        },
+        dispose: () => grammar.dispose(),
+      };
+    },
+    dispose: () => Promise.resolve(),
+  };
+  const state = { rules: emptyRuleSet(), types: [] as readonly string[], read: 0 };
+  const clock = new FakeClock(Date.parse('2026-12-24T12:00:00Z'));
+  const repo = { tree: createSourceTree({ runner: createRealRunner(), repoDir: root }), worktree: root, repoDir: root, identity: { storeId: 's' } } as unknown as Resolved;
+  const rulebook = composeRulebook({
+    engine: counted,
+    clock,
+    roots: { repoRoot: root, userDir: path.join(root, 'user'), builtinDir: BUILTIN, npmRoots: [] },
+    catalogFile,
+    typesOf: () => state.types,
+    ruleSets: {
+      forRepository: async () => {
+        state.read += 1;
+        return { set: { ...state.rules } } as never;
+      },
+      reviewed: () => {},
+      sharedDir: undefined,
+    },
+    ...(keptAnswers === undefined ? {} : { keptAnswers }),
+  });
+  t.after(() => rulebook.close());
+  if (facts) await widgetFacts(catalogFile);
+  return {
+    runs,
+    state,
+    clock,
+    catalogFile,
+    rulebook,
+    repo,
+    /** The answer for one text, and how many grammar runs it took. */
+    async ask(content = USES_WIDGET, file = 'src/a.js', profile = PROFILE) {
+      const before = runs.count;
+      const found = await rulebook.findingsOf(repo, file, content, profile);
+      return { found, ran: runs.count - before, ids: found.findings?.map(({ rule }) => rule.id) };
+    },
+  };
+}
+
+test('the second look at an unchanged file asks the judge nothing', async (t) => {
+  const made = await counting(t);
+  const first = await made.ask();
+  assert.deepEqual([first.ran, first.ids], [1, ['atlas/experimental-api']]);
+  // No types are installed here. What their facts would say stands in the key, so such an answer is kept too.
+  assert.ok(first.found.unchecked.some(({ reason }) => reason === 'typescript_facts_missing'), JSON.stringify(first.found.unchecked));
+  const second = await made.ask();
+  assert.equal(second.ran, 0);
+  const { decides, ...kept } = second.found;
+  const { decides: decided, ...answered } = first.found;
+  assert.deepEqual(kept, answered);
+  assert.equal(decides?.('atlas/experimental-api', 'node:widgets#frobnicate', []), decided?.('atlas/experimental-api', 'node:widgets#frobnicate', []));
+});
+
+test('a file is judged again when its text, its path or what it is judged by changes', async (t) => {
+  const made = await counting(t);
+  await made.ask();
+  const again = async (what: string, ...asked: Parameters<typeof made.ask>): Promise<readonly (string | undefined)[] | undefined> => {
+    const answer = await made.ask(...asked);
+    assert.equal(answer.ran, 1, what);
+    assert.equal((await made.ask(...asked)).ran, 0, `${what}, once`);
+    return answer.ids;
+  };
+  await again('another text', `${USES_WIDGET}// more\n`);
+  await again('another path', USES_WIDGET, 'src/b.js');
+
+  made.state.rules = { ...emptyRuleSet(), rules: [ruleOf({ enforced: true })] };
+  await again('a changed rule');
+  made.state.rules = { ...made.state.rules, exceptions: [allowedUntil('2026-12-24')] };
+  assert.deepEqual(await again('a new exception'), []);
+  await made.clock.advance(DAY_MS);
+  assert.deepEqual(await again('the day after the exception ends'), ['atlas/experimental-api']);
+  const lowering = readLoweringConcept('quiet', "---\ntype: Rule Lowering\nx-atlas-lowering: {rule: atlas/experimental-api}\ngenerated: {by: agent:helper, at: '2025-12-01T00:00:00Z'}\nverified: {by: \"human:reviewer\", at: '2026-01-01T00:00:00Z'}\n---\nToo much at once.\n");
+  assert.ok(lowering.ok, JSON.stringify(lowering));
+  made.state.rules = { ...made.state.rules, lowerings: [{ id: 'quiet', scope: 'repository', concept: lowering.value }] };
+  assert.deepEqual(await again('a lowered rule'), []);
+
+  await widgetFacts(made.catalogFile, '2026-12-24T00:00:00.000Z');
+  await again('new facts');
+  const sdk = { id: 'typescript:5.0.0', platform: 'typescript', version: '5.0.0', build: null, variant: null, sourceUrl: 'x', readAt: 'x', etag: null, contentSha256: 'x', parser: 1 };
+  const catalog = await openCatalog({ file: made.catalogFile });
+  catalog.replaceSdk(sdk, []);
+  catalog.close();
+  made.state.types = [sdk.id];
+  await again('the marks of the installed types');
+  const declared = { field: 'node_floor', key: 'engines.node', raw: '^24.5.0' };
+  const newer = { ...PROFILE, profile: { evidence: [declared], 'deployment-targets': { node: '24' } } } as unknown as ProfileReading;
+  await again('another range', USES_WIDGET, 'src/a.js', newer);
+});
+
+test('an answer of a judgement that failed or had no facts is not kept', async (t) => {
+  const failing = await counting(t);
+  failing.runs.fail = true;
+  const failed = await failing.ask();
+  assert.ok(failed.found.unchecked.some(({ reason }) => reason === 'parse_failed'), JSON.stringify(failed.found));
+  failing.runs.fail = false;
+  const mended = await failing.ask();
+  assert.deepEqual([mended.ran, mended.ids], [1, ['atlas/experimental-api']]);
+
+  const without = await counting(t, { facts: false });
+  // A rule of the repository keeps the judge reading the text where no built-in rule can.
+  without.state.rules = { ...emptyRuleSet(), rules: [ruleOf({ enforced: true })] };
+  const missing = await without.ask();
+  assert.ok(missing.found.unchecked.some(({ reason }) => reason === 'sdk_facts_missing'), JSON.stringify(missing.found));
+  assert.equal((await without.ask()).ran, 1);
+});
+
+test('the number of kept answers is bounded, and the one that was not asked for longest goes first', async (t) => {
+  const made = await counting(t, { keptAnswers: 2 });
+  await made.ask(USES_WIDGET, 'src/a.js');
+  await made.ask(USES_WIDGET, 'src/b.js');
+  assert.equal((await made.ask(USES_WIDGET, 'src/a.js')).ran, 0);
+  await made.ask(USES_WIDGET, 'src/c.js');
+  assert.equal((await made.ask(USES_WIDGET, 'src/a.js')).ran, 0);
+  assert.equal((await made.ask(USES_WIDGET, 'src/b.js')).ran, 1);
+});
+
+test('the rules are read once for the calls of one look, and again for the next one', async (t) => {
+  const made = await counting(t);
+  const ask = (file: string, look: object) => made.rulebook.findingsOf(made.repo, file, USES_WIDGET, PROFILE, look);
+  const first = {};
+  await ask('src/a.js', first);
+  assert.deepEqual((await ask('src/b.js', first)).findings?.map(({ rule }) => rule.id), ['atlas/experimental-api']);
+  assert.equal(made.state.read, 1);
+  made.state.rules = { ...emptyRuleSet(), exceptions: [allowedUntil('2026-12-31')] };
+  assert.deepEqual((await ask('src/a.js', {})).findings, []);
+  assert.equal(made.state.read, 2);
+});
+
+test('behind the wait for the grammars, the calls of one look keep their look', async (t) => {
+  const made = await counting(t);
+  const bounded = boundedByStart(made.rulebook, () => Promise.resolve(), systemClock);
+  const look = {};
+  for (const file of ['src/a.js', 'src/b.js']) await bounded.findingsOf(made.repo, file, USES_WIDGET, PROFILE, look);
+  assert.equal(made.state.read, 1);
 });
