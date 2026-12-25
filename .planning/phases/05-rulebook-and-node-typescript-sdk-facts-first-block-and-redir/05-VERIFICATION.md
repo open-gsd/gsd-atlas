@@ -134,7 +134,7 @@ The live repeat of both is still open (human check 1).
 | Route, reader, hash and runner tests | `node --test` (4 files) | 97 of 97 | PASS |
 | Full suite | not re-run; `gate-wavegap-20.log` | 7,216 tests, 7,214 pass, 2 skipped, 0 fail | PASS |
 
-Scripts are under `/private/tmp/claude-501/s/550929335753/scratchpad/verify11/scripts/`.
+The scripts were throwaway and are not in the repository.
 
 ### Probe Execution
 
