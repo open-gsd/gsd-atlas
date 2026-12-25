@@ -6,7 +6,8 @@
  * - available in the whole target, unless a proven guard keeps the older versions away (D-07, D-03); a use that the code
  *   may protect in a way Atlas cannot follow, or whose file compares the version with a number high enough for it, is
  *   advice (D-59, D-61);
- * - not experimental, at any sub-level (D-01), but a whole import that takes stable members alone passes (D-58);
+ * - not experimental, at any sub-level (D-01), but a whole import that takes stable members alone passes (D-58), and what
+ *   a newer line than the target's calls stable is advice (D-62);
  * - not deprecated when a replacement is named; without one, and for a legacy API, it is advice (D-05).
  *
  * A replacement is named as the approved way only when an agent may be sent there: it passes the same three tests
@@ -19,7 +20,7 @@
  * blocks only where the file shows a value, and is advice otherwise.
  */
 import type { ApiUse } from '../uses/analyse.ts';
-import type { ApiFacts, Context, Decision, Fact, FactsPort, Family, Found } from './index.ts';
+import type { ApiFacts, Context, Decision, Fact, FactsPort, Family, Found, LaterLine } from './index.ts';
 import type { Marks, Sdk } from './sdk.ts';
 import { fill, policyWords } from './wording.ts';
 
@@ -73,6 +74,9 @@ export function usable(sdk: Sdk, key: string, facts: FactsPort, context: Context
   if (api.gone === true) return false;
   const level = sdk.levelOf(api);
   if (level !== null && level !== 'stable') return false;
+  // Nor to one that the newest line calls experimental, whatever the target's own lines say.
+  const newest = api.later?.[0];
+  if (newest !== undefined && sdk.levelOf(newest) === 'experimental') return false;
   if (experimentalByModule(sdk, key, api, facts)) return false;
   const target = sdk.targetOf(context);
   // Without a target there is no version that could lack it.
@@ -109,7 +113,7 @@ const replacementOf = (sdk: Sdk, api: ApiFacts, facts: FactsPort, context: Conte
   api.replacement !== null && usable(sdk, api.replacement, facts, context) ? api.replacement : null;
 
 /** A sentence about an API, with the document it was read from. */
-function cited(statement: string, { source, version, read_at }: ApiFacts): Fact {
+function cited(statement: string, { source, version, read_at }: Pick<ApiFacts, 'source' | 'version' | 'read_at'>): Fact {
   const day = /^\d{4}-\d{2}-\d{2}/.exec(read_at)?.[0];
   return { statement, citation: { source, url: source, read_at_version: version, ...(day === undefined ? {} : { read_at: day }) } };
 }
@@ -226,17 +230,48 @@ function missingUnchecked(sdk: Sdk, facts: FactsPort, context: Context): ReturnT
   return linesReady(facts) ? null : 'sdk_facts_missing';
 }
 
-/** The finding that `used`, or the module its level comes from, is experimental. */
-function experimentalOf(sdk: Sdk, found: Found['found'], used: string, api: ApiFacts, facts: FactsPort, context: Context): Found {
+/**
+ * Since which line an API is stable that is experimental on the target's lines (D-62), read from the lines above the
+ * target's, the newest first: the oldest that states it stable with no line after it that states another level. A line
+ * that has the API and states no level takes nothing back, as where a document drops the mark of what is stable; a line
+ * without the API ends the run. Null when no line of the run states it stable, or none is held.
+ */
+function stableSince(sdk: Sdk, said: ApiFacts): LaterLine | null {
+  let since: LaterLine | null = null;
+  for (const line of said.later ?? []) {
+    if (line.absent === true) break;
+    const level = sdk.levelOf(line);
+    if (level === 'stable') since = line;
+    else if (level !== null) break;
+  }
+  return since;
+}
+
+/**
+ * The finding that `used`, or the module its level comes from, is experimental. `said` is what answers for the newer
+ * lines, under the name `asked`: the API that is used, or its module. Where they call it stable, it is advice that says
+ * since which line.
+ */
+function experimentalOf(
+  sdk: Sdk,
+  found: Found['found'],
+  used: string,
+  api: ApiFacts,
+  { asked, said }: { readonly asked: string; readonly said: ApiFacts },
+  facts: FactsPort,
+  context: Context,
+): Found {
   const words = policyWords(sdk.nouns);
   const { key, subject } = levelled(sdk, used, api);
   const replacement = replacementOf(sdk, api, facts, context);
   const statement = fill(words.experimentalFact, { subject, stability: String(api.stability), version: api.version });
+  const since = stableSince(sdk, said);
+  const stable = since === null ? [] : [cited(fill(words.stableFact, { subject: asked, line: String(sdk.lineOf(since.version)) }), since)];
   return {
-    found,
+    found: since === null ? found : 'advice',
     key,
     approved_way: { text: replacement === null ? words.anyWay : fill(words.replacement, { replacement }) },
-    facts: [cited(statement, api)],
+    facts: [cited(statement, api), ...stable],
     ...sharedMark(sdk.shared(used)),
   };
 }
@@ -246,7 +281,8 @@ function experimentalOf(sdk: Sdk, found: Found['found'], used: string, api: ApiF
  * the approved way loads the module, following the way would be refused for that level, so it is told at once, whether or
  * not the member has a level of its own, and it is advice where the other finding is. Where availability finds nothing, a
  * member that no line of the target describes has its module's level, which no guard excuses, and so does a name that the
- * facts do not know at all, which is advice where it may be a type.
+ * facts do not know at all, which is advice where it may be a type. A newer line that calls it stable makes it advice
+ * (D-62): by the entry of the member where the member's level is in question, and by the module's where the name has none.
  */
 function onModule(sdk: Sdk, use: ApiUse, facts: FactsPort, context: Context): Found | 'pass' {
   const module = sdk.moduleOf(use.key) ?? use.key;
@@ -259,9 +295,11 @@ function onModule(sdk: Sdk, use: ApiUse, facts: FactsPort, context: Context): Fo
   const lacked = missingUnchecked(sdk, facts, context) === null ? missing(sdk, use, facts, context) : 'pass';
   if (api === null || lacked === 'pass') {
     if (!experimentalByModule(sdk, use.key, api, facts)) return 'pass';
-    return experimentalOf(sdk, api === null && use.maybe_type === true ? 'advice' : 'break', module, loaded, facts, context);
+    const later = api === null ? { asked: module, said: loaded } : { asked: use.key, said: api };
+    return experimentalOf(sdk, api === null && use.maybe_type === true ? 'advice' : 'break', module, loaded, later, facts, context);
   }
-  return wayElsewhere(sdk, api, facts, context) === null ? experimentalOf(sdk, lacked.found, module, loaded, facts, context) : 'pass';
+  const later = { asked: module, said: loaded };
+  return wayElsewhere(sdk, api, facts, context) === null ? experimentalOf(sdk, lacked.found, module, loaded, later, facts, context) : 'pass';
 }
 
 /** Whether all that a file takes of a whole import is stable, so that the level of its module is not what it uses (D-58). */
@@ -275,7 +313,7 @@ function experimental(sdk: Sdk, use: ApiUse, facts: FactsPort, context: Context)
   const api = facts.api(use.key);
   const own =
     api !== null && sdk.levelOf(api) === 'experimental' && !takesStable(sdk, use, facts)
-      ? experimentalOf(sdk, 'break', use.key, api, facts, context)
+      ? experimentalOf(sdk, 'break', use.key, api, { asked: use.key, said: api }, facts, context)
       : null;
   const module = onModule(sdk, use, facts, context);
   if (own === null) return module;

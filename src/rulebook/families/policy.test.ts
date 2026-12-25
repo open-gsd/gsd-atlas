@@ -147,7 +147,7 @@ interface Entry {
   readonly note?: string;
   readonly undated?: true;
   /** What the lines above the target say of the name, newest first, each with its number. Unsaid: no such line is held. */
-  readonly later?: readonly (readonly [number, Level | 'none'])[];
+  readonly later?: readonly (readonly [number, Level | 'none' | 'absent'])[];
 }
 
 interface Case {
@@ -645,8 +645,23 @@ const CASES: readonly Case[] = [
     says: ['pass', 'break spin: any stable', 'pass'],
   },
   {
-    name: 'experimental, and the newest line says nothing of it',
-    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'none'], [7, 'stable']] } },
+    name: 'experimental, and the newest line has no entry of it',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'absent'], [7, 'stable']] } },
+    says: ['pass', 'break spin: any stable', 'pass'],
+  },
+  {
+    name: 'experimental, stated stable in one line and with no level in the newer ones and between',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[9, 'none'], [8, 'stable'], [7, 'none'], [6, 'stable'], [5, 'experimental']] } },
+    says: ['pass', 'advice spin: any stable [stable since 6]', 'pass'],
+  },
+  {
+    name: 'experimental, and no newer line states a level',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'none'], [7, 'none']] } },
+    says: ['pass', 'break spin: any stable', 'pass'],
+  },
+  {
+    name: 'experimental, stated experimental and then with no level',
+    facts: { module: MODULE, spin: { level: 'experimental', later: [[8, 'none'], [7, 'experimental'], [6, 'stable']] } },
     says: ['pass', 'break spin: any stable', 'pass'],
   },
   {
@@ -741,7 +756,14 @@ const factsOf = (written: Written, { facts, builtin, mark, ready = [3, 4, 5, 6],
         ...(undescribed === true ? { undescribed } : {}),
         ...(later === undefined
           ? {}
-          : { later: later.map(([line, said]) => ({ ...read, stability: said === 'none' ? null : written.level[said], version: written.version(line) })) }),
+          : {
+              later: later.map(([line, said]) => ({
+                ...read,
+                stability: said === 'none' || said === 'absent' ? null : written.level[said],
+                version: written.version(line),
+                ...(said === 'absent' ? { absent: true as const } : {}),
+              })),
+            }),
       };
       return [written.key[name as Name], api] as const;
     }),

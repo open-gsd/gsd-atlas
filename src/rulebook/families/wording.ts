@@ -33,6 +33,7 @@ export const policyWords = ({ sdk, target }: Nouns) =>
     heldFact: '{api} is held by something that is missing in {lacking}, so it is missing there too.',
     goneFact: `${sdk} no longer has {api} since {since}. Of what ${target} allows, it is missing in {lacking}.`,
     experimentalFact: `{subject} has stability {stability} (experimental) in ${sdk} {version}.`,
+    stableFact: `From ${sdk} {line} on, {subject} is stable.`,
     deprecatedFact: `{subject} is deprecated in ${sdk} {version}.`,
     legacyFact: `{subject} is marked Legacy in ${sdk} {version}.`,
     noteFact: 'The note on it reads: {note}',
