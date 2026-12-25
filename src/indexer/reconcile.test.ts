@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { MAX_CITATIONS_PER_FILE } from '../facts/index.ts';
 import { createGovernor } from '../governor/index.ts';
@@ -17,6 +19,7 @@ import {
   recordingTree,
   shippedModules,
   spyGovernor,
+  writeFiles,
 } from './harness.test.ts';
 import type { EngineLog, World } from './harness.test.ts';
 
@@ -247,6 +250,62 @@ describe('Reconcile and events: an event that lands while Reconcile is running',
     const after = await world.indexer.reconcile(world.dir);
     assert.equal(after.changed, 0);
   });
+
+  for (const place of ['main', 'linked'] as const) {
+    it(`touched paths (${place} worktree): new, changed, deleted, renamed and ignored files keep their state, and no facts are built to learn it`, async (t) => {
+      const manual = createManualEventSource();
+      const clock = new SpyClock(1000);
+      const engine: EngineLog = { sources: [] };
+      const world = await makeWorld(t, { files: THREE_FILES, source: manual.source, clock, engine: countingEngine(engine) });
+      const root = place === 'main' ? world.dir : await world.addWorktree('side');
+      await world.indexer.start();
+
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let held = false;
+      engine.onRun = async (source) => {
+        if (source.includes('HOLD_ME')) {
+          held = true;
+          await gate;
+        }
+      };
+      writeFiles(root, { 'a.toy': 'fn main {\n}\n# HOLD_ME\n' });
+      const running = world.indexer.reconcile(root);
+      await eventually(async () => held, 'the Reconcile to reach the held parse');
+
+      // While it is held: b is changed, c is renamed to e, d is new, an ignored file appears.
+      writeFiles(root, { 'b.toy': 'fn changed_one {\n}\n', 'd.toy': 'fn new_one {\n}\n', '.gitignore': 'skip.toy\n', 'skip.toy': 'fn ignored_one {\n}\n' });
+      fs.renameSync(path.join(root, 'c.toy'), path.join(root, 'e.toy'));
+      for (const rel of ['b.toy', 'c.toy', 'd.toy', 'e.toy', 'skip.toy']) manual.emit(root, rel);
+      await clock.advance(debounceMs);
+      const reader = world.store.at(root);
+      await eventually(
+        async () => (await reader.find('changed_one')).data.length === 1 && (await reader.find('new_one')).data.length === 1 && (await reader.fileFacts('c.toy')).data === null && (await reader.fileFacts('e.toy')).data !== null,
+        'the events to be indexed',
+      );
+
+      let built = 0;
+      const at = world.store.at.bind(world.store);
+      world.store.at = (worktree) => {
+        const real = at(worktree);
+        return { ...real, fileFacts: (rel) => ((built += 1), real.fileFacts(rel)) };
+      };
+      release();
+      await running;
+      world.store.at = at;
+      assert.equal(built, 0, 'no facts were built to learn a hash');
+
+      const facts = async (rel: string): Promise<string | undefined> => (await reader.fileFacts(rel)).data?.contentHash;
+      assert.equal(await facts('b.toy'), blobId('fn changed_one {\n}\n'));
+      assert.equal(await facts('d.toy'), blobId('fn new_one {\n}\n'));
+      assert.equal(await facts('e.toy'), blobId(THREE_FILES['c.toy']));
+      assert.equal(await facts('c.toy'), undefined);
+      assert.equal(await facts('skip.toy'), undefined);
+      assert.equal((await world.indexer.reconcile(root)).changed, 0, 'the overlay says what the tree holds');
+    });
+  }
 });
 
 describe('Reconcile and builds report comments the bound skipped (plan 03-24, approved 2026-10-18)', () => {

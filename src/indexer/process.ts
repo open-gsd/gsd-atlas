@@ -208,7 +208,7 @@ const sameStamp = (a: Stamp | undefined, b: Stamp | undefined): boolean =>
 /** True when the overlay holds facts for `path`. */
 async function isIndexed(store: FactStore, worktree: string, rel: string): Promise<boolean> {
   try {
-    return (await store.at(worktree).fileFacts(rel)).data !== null;
+    return (await store.hashesAt(worktree, [rel])).has(rel);
   } catch (error) {
     if (error instanceof UnknownWorktree) return false;
     throw error;

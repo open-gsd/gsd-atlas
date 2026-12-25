@@ -44,9 +44,29 @@ import {
   toAnswer,
 } from './snapshot.ts';
 import type { Snapshot } from './snapshot.ts';
+import { UnknownWorktree } from './errors.ts';
+import { assertOpen, readTransaction } from './parts.ts';
 import type { StoreParts } from './parts.ts';
 import { describeFact, parseHandle } from './provenance.ts';
 import type { FactExplanation, ImporterRecord, Reader, WorktreeId } from './types.ts';
+
+/** {@link FactStore.hashesAt}. `CROSS JOIN` keeps the asked paths as the outer loop, so the cost follows their number. */
+export function readHashes(parts: StoreParts, worktree: WorktreeId, paths: readonly string[]): ReadonlyMap<string, string> {
+  assertOpen(parts);
+  return readTransaction(parts, (db) => {
+    if (db.prepare('SELECT 1 AS present FROM overlays WHERE worktree = ? AND dropped = 0').get(worktree) === undefined) {
+      throw new UnknownWorktree(worktree);
+    }
+    const rows = db
+      .prepare(
+        `SELECT o.path AS path, f.hash AS hash FROM json_each(?) j
+         CROSS JOIN overlay_files o ON o.worktree = ? AND o.path = j.value
+         CROSS JOIN files f ON f.id = o.file_id`,
+      )
+      .all(JSON.stringify(paths), worktree);
+    return new Map(rows.map((row) => [str(row.path), str(row.hash)]));
+  });
+}
 
 function rebuildFacts(snap: Snapshot, path: string, fileId: number): FileFacts {
   const file = fileRow(snap, fileId);

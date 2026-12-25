@@ -83,7 +83,7 @@ export interface ReconcileReport extends ReconcileOutcome {
 async function overlayHash(ctx: ProcessContext, worktree: string, result: PathResult, onDisk: string): Promise<string> {
   if (result.outcome !== 'failed') return result.hash ?? onDisk;
   try {
-    return (await ctx.store.at(worktree).fileFacts(result.path)).data?.contentHash ?? onDisk;
+    return (await ctx.store.hashesAt(worktree, [result.path])).get(result.path) ?? onDisk;
   } catch (error) {
     if (error instanceof UnknownWorktree) return onDisk;
     throw error;
@@ -92,15 +92,18 @@ async function overlayHash(ctx: ProcessContext, worktree: string, result: PathRe
 
 /** Let the overlay say what the store holds now for the paths other jobs committed during the run. */
 async function applyTouched(ctx: ProcessContext, worktree: string, overlay: Map<string, string>, touched: ReadonlySet<string>): Promise<void> {
-  const reader = ctx.store.at(worktree);
-  for (const rel of [...touched].sort(compareCodeUnits)) {
-    try {
-      const facts = (await reader.fileFacts(rel)).data;
-      if (facts === null) overlay.delete(rel);
-      else overlay.set(rel, facts.contentHash);
-    } catch (error) {
-      if (!(error instanceof UnknownWorktree)) throw error;
-    }
+  const paths = [...touched];
+  let held: ReadonlyMap<string, string>;
+  try {
+    held = await ctx.store.hashesAt(worktree, paths);
+  } catch (error) {
+    if (error instanceof UnknownWorktree) return;
+    throw error;
+  }
+  for (const rel of paths) {
+    const hash = held.get(rel);
+    if (hash === undefined) overlay.delete(rel);
+    else overlay.set(rel, hash);
   }
 }
 
