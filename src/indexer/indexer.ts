@@ -634,6 +634,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         if (name === undefined) {
           throw new IndexerError('unknown_worktree', `${first} is not a worktree of this repository that can be watched`);
         }
+        // A host that built the index itself never calls `start`, and it needs the regular check just as much.
+        armIdle();
         await watchGitDir(commonDir);
         await cover(first, name);
         await requestReconcile(first, 'indexing', false);

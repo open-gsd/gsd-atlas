@@ -15,8 +15,8 @@ import { createGovernor } from '../governor/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
-import { createIndexer } from './index.ts';
-import { noResolver, setupRunner, shippedModules } from './harness.test.ts';
+import { createIndexer, createManualEventSource } from './index.ts';
+import { eventually, makeWorld, noResolver, setupRunner, shippedModules, SpyClock, THREE_FILES, writeFiles } from './harness.test.ts';
 import { createParcelEventSource } from './parcel-source.ts';
 
 /** `gate.freshnessPrCeilingMs` in .planning/phases/02-grammar-tier-store-and-stdio-host/02-CONSTANTS.md (Approved). */
@@ -94,4 +94,32 @@ describe('IDX-01: a saved file is found within the approved ceiling, with the re
       assert.equal((await reader.find('freshly_saved_one')).watermark.seq, seq, 'identical content moves no watermark');
     },
   );
+});
+
+describe('IDX-03: a host that built the index itself still checks it regularly', () => {
+  /** A delay no other timer of the Indexer has. */
+  const INTERVAL_MS = 777_000;
+
+  it('after a build and an attach, the check finds a change no event reported; one timer, ended by a stop', async (t) => {
+    const clock = new SpyClock(1000);
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      clock,
+      config: { idleReconcileIntervalMs: INTERVAL_MS },
+      source: createManualEventSource().source,
+    });
+    await world.indexer.build(world.dir);
+    await world.indexer.attach(world.dir);
+    assert.equal(clock.liveWith(INTERVAL_MS), 1, 'the attach armed the check');
+
+    writeFiles(world.dir, { 'b.toy': 'fn helper {\n}\nfn unreported {\n}\n' });
+    await clock.advance(INTERVAL_MS);
+    await eventually(async () => (await world.reader.find('unreported')).data.length === 1, 'the regular check to index the change');
+
+    await world.indexer.attach(world.dir);
+    await world.indexer.start();
+    assert.equal(clock.liveWith(INTERVAL_MS), 1, 'one timer, whoever asked for it');
+    await world.indexer.stop();
+    assert.equal(clock.liveWith(INTERVAL_MS), 0);
+  });
 });
