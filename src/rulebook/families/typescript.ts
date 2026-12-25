@@ -9,7 +9,7 @@
 import type { Catalog } from '../../fact-store/index.ts';
 import { kept } from '../kept.ts';
 import type { ApiFacts, Context, FactsPort, Family, TypeFactsPort } from './index.ts';
-import { deprecation, usable } from './policy.ts';
+import { deprecation, usableMarked } from './policy.ts';
 import type { Marks, Sdk } from './sdk.ts';
 import { fill, WORDING } from './wording.ts';
 
@@ -78,13 +78,10 @@ function browsersMay({ source }: ApiFacts, key: string, facts: FactsPort): boole
   return name !== undefined && (BROWSER_LIBRARY.test(source) || facts.api(`global#${name}`) !== null);
 }
 
-/** Whether an agent may be sent to `key`: by the SDK's tests where it documents the key, and else when nothing marks it. */
-function usableInstead(sdk: Sdk, key: string, facts: FactsPort, context: Context): boolean {
+/** The keys that a replacement which a mark names may be listed by: a global is the library's or a type package's. */
+function spellingsOf(key: string): readonly string[] {
   const name = globalName(key);
-  const spellings = name === undefined ? [key] : [`lib#${name}`, `global#${name}`];
-  const documented = spellings.find((each) => facts.api(each) !== null);
-  if (documented !== undefined) return usable(sdk, documented, facts, context);
-  return spellings.every((each) => (facts.types?.deprecated(each) ?? null) === null);
+  return name === undefined ? [key] : [`lib#${name}`, `global#${name}`];
 }
 
 /** The keys under which a use of `key` may be marked. */
@@ -107,7 +104,7 @@ const marksFor = (sdk: Sdk): Marks => ({
   // A mark says deprecated and no other level.
   stated: { deprecated: WORDING.markedFact, legacy: WORDING.markedFact },
   general: { deprecated: WORDING.notMarked, legacy: WORDING.notMarked },
-  usable: (key, facts, context) => usableInstead(sdk, key, facts, context),
+  usable: (key, facts, context) => usableMarked(sdk, spellingsOf(key), facts, context),
   instead: (_use, replacement) => fill(WORDING.replacement, { replacement }),
   shared: (use, { key, api }, facts) => browsersMay(api, key, facts) && sdk.shared(use.key),
 });

@@ -79,6 +79,32 @@ export function usable(sdk: Sdk, key: string, facts: FactsPort, context: Context
   return target === null || (reachedReady(facts) && sdk.over(api, target).state !== 'absent');
 }
 
+/**
+ * Whether an agent may be sent to a replacement that the mark of a declaration names, under the keys that it may be listed
+ * by: by the three tests where the facts hold one of them, and else when nothing marks it.
+ */
+export function usableMarked(sdk: Sdk, spellings: readonly string[], facts: FactsPort, context: Context): boolean {
+  const documented = spellings.find((each) => facts.api(each) !== null);
+  if (documented !== undefined) return usable(sdk, documented, facts, context);
+  return spellings.every((each) => (facts.types?.deprecated(each) ?? null) === null);
+}
+
+/**
+ * Where the target lacks `api`, for a caller that tells of it without judging a use: the versions that lack it, and whether
+ * every version has it. Null where the project says no target or a line is not held, so that nothing can be said.
+ */
+export function inTarget(
+  sdk: Sdk,
+  api: Pick<ApiFacts, 'added' | 'removed'>,
+  facts: FactsPort,
+  context: Context,
+): { readonly lacking: readonly string[]; readonly whole: boolean } | null {
+  const target = sdk.targetOf(context);
+  if (target === null || !linesReady(facts)) return null;
+  const found = sdk.over(api, target);
+  return { lacking: found.state === 'absent' ? found.lacking : [], whole: found.state === 'present' };
+}
+
 const replacementOf = (sdk: Sdk, api: ApiFacts, facts: FactsPort, context: Context): string | null =>
   api.replacement !== null && usable(sdk, api.replacement, facts, context) ? api.replacement : null;
 

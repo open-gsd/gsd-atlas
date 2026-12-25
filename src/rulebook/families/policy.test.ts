@@ -10,8 +10,8 @@ import { test } from 'node:test';
 import type { ApiUse } from '../uses/analyse.ts';
 import type { ApiFacts, Context, FactsPort, Found } from './index.ts';
 import { NODE } from './node.ts';
-import { familiesOf } from './policy.ts';
-import type { Level, Sdk } from './sdk.ts';
+import { deprecation, familiesOf, inTarget, usableMarked } from './policy.ts';
+import type { Level, Marks, Sdk } from './sdk.ts';
 import { fill, policyWords } from './wording.ts';
 
 /**
@@ -158,6 +158,11 @@ interface Case {
   readonly guard?: 'presence' | 'unread' | { readonly from: number };
   /** The versions the file compares with, or a range of them with an end; null is one that cannot be read. */
   readonly compared?: readonly (number | { readonly from: number; readonly below: number } | null)[];
+  /**
+   * A declaration marks the name that is used as deprecated and names a replacement, which a declaration may mark too. The
+   * mark then answers for `atlas/deprecated-api`.
+   */
+  readonly mark?: { readonly replacement: Name; readonly marked?: true };
   /** The members a whole import of the module takes. */
   readonly takes?: readonly Name[];
   /** The use is no static import, or it makes an instance, or its name may be a type. */
@@ -611,9 +616,29 @@ const CASES: readonly Case[] = [
     compared: [7],
     says: ['break spin: whole', 'pass', 'pass'],
   },
+  // A replacement that the mark of a declaration names.
+  { name: 'marked, with a replacement that nothing speaks against', facts: { module: MODULE }, mark: { replacement: 'turn' }, says: ['pass', 'pass', 'break spin: use turn'] },
+  {
+    name: 'marked, with a replacement that is marked too',
+    facts: { module: MODULE },
+    mark: { replacement: 'turn', marked: true },
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+  },
+  {
+    name: 'marked, with a replacement that the facts know, which answer before a mark',
+    facts: { module: MODULE, turn: {} },
+    mark: { replacement: 'turn', marked: true },
+    says: ['pass', 'pass', 'break spin: use turn'],
+  },
+  {
+    name: 'marked, with a replacement that the facts know as missing',
+    facts: { module: MODULE, turn: LATER },
+    mark: { replacement: 'turn' },
+    says: ['pass', 'pass', 'advice spin: not deprecated'],
+  },
 ];
 
-const factsOf = (written: Written, { facts, builtin, ready = [3, 4, 5, 6], needed = [3, 4, 5, 6], reached }: Case): FactsPort => {
+const factsOf = (written: Written, { facts, builtin, mark, ready = [3, 4, 5, 6], needed = [3, 4, 5, 6], reached }: Case): FactsPort => {
   const apis = new Map(
     Object.entries(facts).map(([name, entry]) => {
       const { added = 1, removed = [], level = 'stable', replacement, gone, undescribed, note } = entry;
@@ -634,9 +659,12 @@ const factsOf = (written: Written, { facts, builtin, ready = [3, 4, 5, 6], neede
       return [written.key[name as Name], api] as const;
     }),
   );
+  const marked = mark?.marked === true ? written.key[mark.replacement] : undefined;
   return {
     ready,
     needed,
+    // Of a mark, only whether there is one is read here.
+    types: { sdks: [], deprecated: (key) => (key === marked ? ({} as ApiFacts) : null) },
     ...(reached === undefined ? {} : { reached }),
     api: (key) => apis.get(key) ?? null,
     isNodeModule: () => false,
@@ -703,13 +731,29 @@ function toldAs(written: Written, use: ApiUse, one: Found): string {
   return `${found} ${String(named)}${shared === true ? ' (shared)' : ''}: ${String(way)}${said(one)}${also === undefined ? '' : ` + ${toldAs(written, use, also)}`}`;
 }
 
+/** A mark on the name that is used, as the part for such marks hands it to the policy, under one spelling of a key. */
+function byMark(written: Written, replacement: Name): Marks {
+  const words = policyWords(written.sdk.nouns);
+  const spin: Entry = { level: 'deprecated', replacement };
+  const api = factsOf(written, { name: 'marked', facts: { spin }, says: ['', '', ''] }).api(written.key.spin) as ApiFacts;
+  return {
+    of: (use) => ({ key: use.key, subject: use.key, api }),
+    stated: { deprecated: words.deprecatedFact, legacy: words.legacyFact },
+    general: { deprecated: words.notDeprecated, legacy: words.legacy },
+    usable: (key, facts, context) => usableMarked(written.sdk, [key], facts, context),
+    instead: (_use, name) => fill(words.replacement, { replacement: name }),
+    shared: () => false,
+  };
+}
+
 /** What the three families of one SDK say of one case, and every sentence of a finding. */
 function judged(written: Written, one: Case) {
   const facts = factsOf(written, one);
   const use = useOf(written, one);
   const context: Context = { engines: one.target === null ? null : written.from(one.target?.from ?? 3, one.target?.below) };
   const families = familiesOf(written.sdk);
-  const decisions = families.map((family) => family.decide(use, facts, context));
+  const marks = one.mark === undefined ? undefined : deprecation(written.sdk, byMark(written, one.mark.replacement));
+  const decisions = families.map((family) => (family.id === marks?.id ? marks : family).decide(use, facts, context));
   return {
     says: decisions.map((found) => (found === 'pass' ? 'pass' : toldAs(written, use, found))),
     sentences: decisions.flatMap((found) => (found === 'pass' ? [] : [found.approved_way.text, ...found.facts.map((fact) => fact.statement)])),
@@ -726,6 +770,21 @@ test('the same cases for every SDK', () => {
       assert.deepEqual(says, one.says, at);
       assert.deepEqual(unchecked, [one.unchecked ?? null, null, null], at);
     }
+  }
+});
+
+test('where the target lacks an API, for a caller that only tells of it', () => {
+  for (const written of [NODE_WRITTEN, GIZMO_WRITTEN]) {
+    const { sdk, version } = written;
+    const facts = factsOf(written, { name: 'told', facts: {}, says: ['', '', ''] });
+    const api = { added: [version(4)], removed: [] };
+    const from = (number: number): Context => ({ engines: written.from(number) });
+    assert.deepEqual(inTarget(sdk, api, facts, from(4)), { lacking: [], whole: true });
+    const older = sdk.over(api, written.from(3));
+    assert.equal(older.state, 'absent');
+    assert.deepEqual(inTarget(sdk, api, facts, from(3)), { lacking: older.state === 'absent' ? older.lacking : [], whole: false });
+    assert.equal(inTarget(sdk, api, facts, { engines: null }), null);
+    assert.equal(inTarget(sdk, api, { ...facts, ready: [3] }, from(4)), null);
   }
 });
 
