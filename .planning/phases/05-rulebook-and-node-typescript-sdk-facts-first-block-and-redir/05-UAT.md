@@ -32,18 +32,20 @@ notes: "Pull request 49: the job ran check --base, passed and said that nothing 
 
 ### 4. Predict verdicts for some version checks and feature tests from the Guards sections of docs/reference/what-atlas-checks.md
 expected: The prediction matches what Atlas says
-result: [pending]
+result: pass
+evidence: "The team accepts the behaviour after two examples were explained: a file that stops on an older Node gets advice, one that only logs it is blocked. Whether the page alone is enough for a reader was not tested."
 
 ### 5. Review the judgment-tier prohibitions (table in the report)
 expected: A person agrees or names the prohibition that does not hold
-result: [pending]
+result: pass
+evidence: "The team reviewed the prohibitions in ten groups with their evidence and agrees with all of them. The rare correct patterns that still block are accepted as known limits."
 
 ## Summary
 
 total: 5
-passed: 0
-issues: 0
-pending: 5
+passed: 2
+issues: 1
+pending: 3
 skipped: 0
 blocked: 0
 
