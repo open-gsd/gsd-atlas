@@ -278,3 +278,4 @@ Run on 2026-12-25 on 58043904 with about 280 shapes on both trees, and again on 
 | An outdated test | `facts.test.ts` expected a break where D-62 says advice; the full suite found it | fixed | 34ebbe9e |
 | A whole experimental module that is handed on | It blocks, also where only a stable member is used in the end | left: that is D-58, the same for every way of loading | none |
 | Two sentences | The page and ADR 32 said something else than the code | fixed | da85ae93 |
+| A type in the type arguments of a call | `createContext<{ als: import('m').T }>(x)` was judged as a load; the tenth verification found it | fixed: an `import()` of which a member is taken is a type | 9e21b50e |
