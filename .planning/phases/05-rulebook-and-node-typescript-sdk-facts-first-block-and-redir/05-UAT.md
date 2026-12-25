@@ -44,7 +44,7 @@ evidence: "The team reviewed the prohibitions in ten groups with their evidence 
 
 total: 5
 passed: 2
-issues: 2
+issues: 0
 pending: 3
 skipped: 0
 blocked: 0
@@ -52,8 +52,9 @@ blocked: 0
 ## Gaps
 
 - truth: "The same change written through a shell command is caught by the diff check after the shell call or at Stop"
-  status: failed
+  status: resolved
   reason: "In a project with 384 uncommitted code files (a gsd-core install) the look before every command passes its time limit, so all rules are reported as look_unfinished after every command."
+  resolved_by: "05-68; eleventh verification on a real host"
   severity: major
   test: 1
   root_cause: "before() in src/host/diff-check.ts judges every uncommitted code file for each command, keeps nothing between commands and drops the whole record at the deadline."
@@ -64,8 +65,9 @@ blocked: 0
     - "Keep what was read in time, and judge an unchanged text once"
 
 - truth: "The look around a shell command costs no more than its time limit"
-  status: failed
+  status: resolved
   reason: "With Atlas installed for a developer, each shell command in a large repository started git hash-object over all files. The processes ran on for up to two minutes after the look had given up, 25 at once, and slowed the machine down."
+  resolved_by: "05-69; eleventh verification on a real host"
   severity: major
   test: 1
   root_cause: "The deadline of the look rejects it but stops no git process, and the source tree hashes every file for each look and keeps nothing."
