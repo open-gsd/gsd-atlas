@@ -47,10 +47,31 @@ Git processes for `cat-file` when 5,000 retired files are collected: 5,000 befor
 A stop during a switch back was quick in both versions in most runs, because the old versions were still in the store
 and the switch back was over before the stop.
 
+## After the review
+
+- `reconciling` (`38875ef2`): the Tenant looks at the start-up state before and after the query, and the status snapshot
+  does the same around its store read. Before, the start-up could end while a query held what it had read, and the
+  answer carried no flag. A stop can leave a first build partial, so such an answer could also miss symbols. MCP tools
+  answer through the same method. The edit hook (`freshen`) speaks only for the paths it names and was not changed.
+- Contract (`4629c5f5`): `Indexer` says what `build`, `start`, `attach`, `reconcile` and `stop` do on a stop.
+- Writer slot (`3da4b9cc`): an idle round during a pending start-up could hold the writer slot when the start asked for
+  it. The start failed with `lease_held` and answers stayed old with no flag. The round now takes the route it already
+  takes while an Indexer holds the slot.
+
+A random test of a whole Tenant, closed at random moments and compared with a new index, 10 rounds for each seed:
+
+- Seeds 2014 and 2042 (6 times each) and 3000 to 3029 (3 times each) on `3da4b9cc`: no wrong answer without a flag, no
+  `lease_held` at start, no answer that depended on when the start-up ended. One of the 102 runs did not finish, because
+  a `git add` of the test itself failed; that seed passed in its other runs and in 3 more.
+- Before the fixes, seeds 2014 and 2042 gave answers that were wrong only until the start-up had ended, without a flag
+  (4 in 6 runs). The one incomplete answer the review saw after a stopped first build was not seen again as such.
+- Seed 3021 with a probe: the start failed with `lease_held` in 12 of 100 runs, each time while the idle round held the
+  slot, and in 0 of 100 with the fix. The test uses an idle time of 1 to 20 ms, far shorter than a real one.
+
 ## Checks
 
-- `node --test` over indexer, fact-store, tenant, source-tree, host and `scripts/host-drain.test.ts`: 1903 tests,
-  1902 passed, 1 skipped, 0 failed.
+- `node --test` over indexer, fact-store, tenant, source-tree, host and `scripts/host-drain.test.ts`: 1922 tests,
+  1921 passed, 1 skipped, 0 failed.
 - `npm run lint`, `npm run typecheck`, `npm run schema:check`: passed.
 - The full `npm test` was not run here.
 - Equal to an index built anew: the tests in `src/indexer/stop-sync.test.ts` compare `fileFacts` with a fresh build
@@ -59,6 +80,8 @@ and the switch back was over before the stop.
   References, imports and exports are not in that digest.
 
 ## Limits
+
+- An idle round that began upkeep before a taken-over lease started indexing could still hold the writer slot. Not seen.
 
 - A request in flight is still waited for when a host drains, also a `build` or a `maintain` reconcile that a request
   asked for. A stop ends those only through the Indexer: a lost lease or a closing Tenant.
