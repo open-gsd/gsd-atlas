@@ -38,7 +38,7 @@ evidence: "The team accepts the behaviour after two examples were explained: a f
 ### 5. Review the judgment-tier prohibitions (table in the report)
 expected: A person agrees or names the prohibition that does not hold
 result: pass
-evidence: "The team reviewed the prohibitions in ten groups with their evidence and agrees with all of them. The rare correct patterns that still block are accepted as known limits."
+evidence: "The team reviewed the prohibitions in ten groups with their evidence and agrees with all of them. The rare correct patterns that still block are accepted as known limits. The two prohibitions of plans 05-68 and 05-69 and the read of git's settings with git var -l were reviewed and accepted on 2026-12-25."
 
 ## Summary
 
