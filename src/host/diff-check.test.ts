@@ -468,7 +468,7 @@ test("a command's own note is taken away at its end where that is unwatched too"
   assert.deepEqual(notesOf(world), ['/unwatched']);
 });
 
-test("the session's note is written once", async (t) => {
+test("the session's note is written anew at every unwatched event, so that it says when the last one was", async (t) => {
   const { ledger } = await ledgerIn(t);
   const written: string[] = [];
   const counting: Ledger = {
@@ -483,7 +483,7 @@ test("the session's note is written once", async (t) => {
   await check.unwatched(repo, { session_id: 's1' }, 'c1', 'before');
   await check.unwatched(repo, { session_id: 's1' }, 'c1', 'after');
   await check.unwatched(repo, { session_id: 's1' }, 'c2', 'before');
-  assert.deepEqual(written.filter((id) => id === '/unwatched'), ['/unwatched']);
+  assert.deepEqual(written.filter((id) => id === '/unwatched'), ['/unwatched', '/unwatched', '/unwatched']);
 });
 
 /** A world whose listing can be made to fail, so that a look ends before it has the files. */
@@ -501,8 +501,9 @@ async function failing(t: TestContext) {
     ...world,
     working,
     /** A command whose look after it gets no listing, so that its record stays with nothing noted of what it left. */
-    async unlisted(id: string): Promise<void> {
+    async unlisted(id: string, run: () => void = () => undefined): Promise<void> {
       await world.before(id);
+      run();
       broken = true;
       await assert.rejects(world.after(id), /no listing/);
       broken = false;
@@ -518,6 +519,28 @@ test('an unfinished record with nothing noted counts nothing once commands ran u
   world.working['src/b.ts'] = calls(1);
   const stop = await world.atStop();
   assert.deepEqual([stop.open, stop.elsewhere, stop.unchecked], [[], [], UNFINISHED]);
+});
+
+test('a command that ran after an unwatched one, with the note still there, is held to what it broke', async (t) => {
+  const world = await failing(t);
+  await world.unwatched('c0', 'before');
+  await world.unwatched('c0', 'after');
+  await world.unlisted('c1', () => {
+    world.working['src/a.ts'] = calls(1);
+  });
+  await world.before('c2');
+  assert.deepEqual(brokenIn((await world.after('c2')).breaks), ['src/a.ts']);
+});
+
+test('a command that began unwatched and ends late leaves what a later, checked one broke to be counted', async (t) => {
+  const world = await failing(t);
+  await world.unwatched('long', 'before');
+  await world.before('c1');
+  await world.after('c1');
+  await world.unlisted('c2', () => {
+    world.working['src/a.ts'] = calls(1);
+  });
+  assert.deepEqual(brokenIn((await world.after('long')).breaks), ['src/a.ts']);
 });
 
 test('such a record is not filled in by a look that does not finish either', async (t) => {

@@ -579,15 +579,21 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
   const ranUnwatched = (due: readonly Due[]): boolean => due.some(({ snapshot }) => Object.hasOwn(snapshot, UNWATCHED));
 
   /**
-   * Notes in each record what its changed files are now, the first time a look reads the files after its command. Once
-   * commands ran unwatched, that is too late for an older record: what differs may be theirs, so nothing is noted in it.
+   * Whether commands ran unwatched after the record of `commandId` was put. `due` is oldest first, and the session's note
+   * is put anew at every unwatched event. The notes of single commands do not tell this.
+   */
+  const tooLate = (due: readonly Due[], commandId: string): boolean =>
+    due.findLastIndex((each) => each.commandId === UNWATCHED) > due.findIndex((each) => each.commandId === commandId);
+
+  /**
+   * Notes in each record what its changed files are now, the first time a look reads the files after its command. That
+   * is too late for an older record that commands ran unwatched after: what differs may be theirs, so nothing is noted.
    */
   function noteLeft(ledger: Ledger, repo: R, session: string, due: readonly Due[], state: State, current?: string): void {
     const kept = new Set(ledger.snapshots(repo.worktree, session, RAN).map((each) => each.commandId));
-    const off = ranUnwatched(due);
     for (const { commandId, snapshot } of due) {
       if (!kept.has(commandId) || Object.hasOwn(snapshot, UNREAD) || Object.hasOwn(snapshot, LEFT)) continue;
-      if (off && commandId !== current) continue;
+      if (commandId !== current && tooLate(due, commandId)) continue;
       const left = differingIn(snapshot, state).map((file) => [leftKey(file), { hash: state.hashes.get(file) ?? null, breaks: null }] as const);
       ledger.putSnapshot(repo.worktree, session, commandId, { ...snapshot, ...Object.fromEntries(left), [LEFT]: MARK });
     }
@@ -599,8 +605,8 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
    * without the look before it gives nothing, and the changed files are then noted as the session's, so that none is
    * called another's. So does a note of `UNWATCHED`, and it says that a rule was not checked only where it is the
    * current command's own. Its files are added only once every record is done: added before an older one, a change by
-   * somebody else would count against the session there. While a note is due, an older record with nothing noted of what
-   * its command left counts nothing either, and the rules are said to be unchecked.
+   * somebody else would count against the session there. An older record with nothing noted of what its command left,
+   * that commands ran unwatched after, counts nothing either, and the rules are said to be unchecked.
    */
   async function finish(repo: R, ledger: Ledger, session: string, due: readonly Due[], state: State, expired: () => boolean, current?: string) {
     const known = ledger.knownFiles(repo.worktree, session);
@@ -622,7 +628,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         for (const file of state.dirty) paths.add(file);
         continue;
       }
-      if (off && commandId !== current && !Object.hasOwn(snapshot, LEFT)) {
+      if (commandId !== current && !Object.hasOwn(snapshot, LEFT) && tooLate(due, commandId)) {
         unread = true;
         continue;
       }
@@ -755,9 +761,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       else if (found.some((each) => each.commandId === commandId && Object.hasOwn(each.snapshot, UNWATCHED))) {
         ledger.takeSnapshot(repo.worktree, id, commandId);
       }
-      if (!found.some((each) => each.commandId === UNWATCHED)) {
-        ledger.putSnapshot(repo.worktree, id, UNWATCHED, { ...note, [RAN]: MARK });
-      }
+      ledger.putSnapshot(repo.worktree, id, UNWATCHED, { ...note, [RAN]: MARK });
     },
 
     async letThrough(repo, session, files) {
