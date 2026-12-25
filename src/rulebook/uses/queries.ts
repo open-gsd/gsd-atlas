@@ -454,6 +454,23 @@ const TYPED_THENS = `
 ]) @first.arguments
 `;
 
+/**
+ * Asked of a TypeScript file that calls `import()`: the places of a type that no node of the grammar says is one, as what
+ * stands after `as`. After `typeof` or `<` an `import()` is a type too, also where the grammar reads the type arguments of
+ * a call as comparisons: as a value, a promise there would mean nothing.
+ */
+const TYPED_TYPES = `
+(["as" "satisfies"] . (_) @ignored.type)
+
+(["as" "satisfies"] . (comment)+ . (_) @ignored.type)
+
+[(type_predicate) (asserts)] @ignored.type
+
+(["typeof" "<"] . (_) @lead.type)
+
+(["typeof" "<"] . (comment)+ . (_) @lead.type)
+`;
+
 export interface UseQueries {
   readonly tags: string;
   readonly refs: string;
@@ -462,11 +479,12 @@ export interface UseQueries {
 
 /**
  * The ways of loading that a text may use, as far as its words say. Each asks for queries of its own, so that a file pays
- * for no more than its words call for. `takes`, `thens` and `lists` are of a file that calls `import()`: something takes a
- * promise on, `.then` does, and `Promise.all` or `Promise.allSettled` waits for a list.
+ * for no more than its words call for. `takes`, `thens` and `lists` are of a file that calls `import()`, which `imports`
+ * says: something takes a promise on, `.then` does, and `Promise.all`, `allSettled` or `any` waits for a list.
  */
 export interface Ways {
   readonly creates: boolean;
+  readonly imports: boolean;
   readonly takes: boolean;
   readonly thens: boolean;
   readonly lists: boolean;
@@ -477,26 +495,28 @@ export function waysOf(content: string): Ways {
   const imports = /\bimport[ \t]*(\(|\/\*)/.test(content);
   return {
     creates: content.includes('createRequire'),
+    imports,
     takes: imports && /\.\s*(then|catch|finally)\b/.test(content),
     thens: imports && /\.\s*then\b/.test(content),
-    lists: imports && /\bPromise\s*\.\s*all/.test(content),
+    lists: imports && /\bPromise\s*\.\s*(all|any)/.test(content),
   };
 }
 
 /** The queries of one language, for the ways that a text may load. */
 export type Language = (ways: Ways) => UseQueries;
 
-const language = (tags: string, refs: string, thenParameters: string, imports: string): Language => {
-  return ({ creates, takes, thens, lists }) => {
+const language = (tags: string, refs: string, thenParameters: string, types: string, imports: string): Language => {
+  return (ways) => {
+    const { creates, takes, thens, lists } = ways;
     const calls = creates || takes || lists ? CALLS : '';
-    const more = [calls, creates ? CREATED : '', thens ? THENS + thenParameters : '', lists ? LISTS : ''].join('');
+    const more = [calls, creates ? CREATED : '', thens ? THENS + thenParameters : '', lists ? LISTS : '', ways.imports ? types : ''].join('');
     return { tags, refs: refs + more + GUARDS, imports };
   };
 };
 
 export const USE_QUERIES: { readonly javascript: Language; readonly typescript: Language } = {
-  javascript: language(TAGS + PLAIN_TAGS, REFS + PLAIN_REFS, PLAIN_THENS, IMPORTS),
-  typescript: language(TAGS + TYPED_TAGS, REFS + TYPED_REFS, TYPED_THENS, IMPORTS + TYPED_IMPORTS),
+  javascript: language(TAGS + PLAIN_TAGS, REFS + PLAIN_REFS, PLAIN_THENS, '', IMPORTS),
+  typescript: language(TAGS + TYPED_TAGS, REFS + TYPED_REFS, TYPED_THENS, TYPED_TYPES, IMPORTS + TYPED_IMPORTS),
 };
 
 /** The captures of one match, by name. */

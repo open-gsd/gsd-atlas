@@ -2299,15 +2299,10 @@ const SPINS: readonly string[] = [
   "const [a, w] = await Promise.all([import('x'), import('widgets')]);\nw.spin();",
   "const [, { spin }] = await Promise.all([import('x'), import('widgets')]);\nspin();",
   "Promise.all([import('x'), import('widgets')]).then(([a, w]) => w.spin());",
-  "const [r] = await Promise.allSettled([import('widgets')]);\nr.value.spin();",
-  "const [r] = await Promise.allSettled([import('widgets')]);\nconst w = r.value;\nw.spin();",
-  "const [{ value: w }] = await Promise.allSettled([import('widgets')]);\nw.spin();",
   "import('widgets').finally(done).then((w) => w.spin());",
   "const w = await import('widgets').finally(done);\nw.spin();",
   // A catch protects what stands before it, not what is read after the await.
-  "const w = await import('widgets').catch(() => null);\nw.spin();",
   "const p = import('widgets');\np.catch(report);\n(await p).spin();",
-  "const p = import('widgets').catch(fail);\np.then((w) => w.spin());",
 ];
 
 test('how a module is loaded does not decide whether its APIs are judged (D-63)', async () => {
@@ -2327,7 +2322,10 @@ test('how a module is loaded does not decide whether its APIs are judged (D-63)'
     [`${major}if (major >= 24) import('widgets').then((w) => w.spin());`, { breaks: [], advice: [SPIN] }],
     [`${major}if (major < 24) process.exit(1);\nimport('widgets').then((w) => w.spin());`, { breaks: [], advice: [SPIN] }],
     ["export function need(w) { if (!w.spin) throw new Error(); }\nimport('widgets').then((w) => { if (w.spin) log(); });\nimport('widgets').then((w) => w.spin());", { breaks: [], advice: [SPIN] }],
-    // A load whose failure is caught.
+    // A load whose failure is caught: `allSettled` rejects never.
+    ["const [r] = await Promise.allSettled([import('widgets')]);\nr.value.spin();", { breaks: [], advice: [SPIN] }],
+    ["const [r] = await Promise.allSettled([import('widgets')]);\nconst w = r.value;\nw.spin();", { breaks: [], advice: [SPIN] }],
+    ["const [{ value: w }] = await Promise.allSettled([import('widgets')]);\nw.spin();", { breaks: [], advice: [SPIN] }],
     ["import('widgets').then((w) => w.spin()).catch(() => {});", { breaks: [], advice: [SPIN] }],
     ["import('widgets').then((w) => w.spin(), () => {});", { breaks: [], advice: [SPIN] }],
     ["import('widgets').then((w) => w.spin(), report);", { breaks: [], advice: [SPIN] }],
@@ -2395,4 +2393,101 @@ test('a whole load that is not awaited is judged as an awaited one is (D-58, D-6
   ]) {
     assert.deepEqual((await told(apis, `${code}\n`)).breaks, module, code);
   }
+});
+
+const caughtApis = {
+  'node:widgets': api(),
+  [SPIN]: api({ added: NEW }),
+  'node:widgets#Gear': api({ added: NEW }),
+  'node:gears': api({ added: NEW }),
+};
+const toldKeys = async (code: string, apis: Readonly<Record<string, ApiFacts>> = caughtApis) => {
+  const { breaks, advice } = await judged(apis, [added(`${code}\n`)]);
+  return { breaks: breaks.map(({ key }) => key), advice: advice.map(({ key }) => key) };
+};
+
+test('an import() in a type position loads nothing, wherever the type stands (D-63)', async () => {
+  const apis = { 'node:widgets': api({ stability: '1' }) };
+  const D = "import('widgets').Db";
+  for (const code of [
+    `const db = x as ${D};`,
+    `const db = x as ${D} | undefined;`,
+    `const db = x as Promise<${D}>;`,
+    `const db = x as ${D}[];`,
+    "const db = x as typeof import('widgets');",
+    `const db = x as /* one */ ${D};`,
+    `const db = x satisfies ${D};`,
+    `const f = (x: unknown): x is ${D} => x !== null;`,
+    `function f(x: unknown): asserts x is ${D} {}`,
+    `const m = new Map<string, ${D}>();`,
+    "f<typeof import('widgets')>('widgets');",
+    "const actual = await vi.importActual<typeof import('widgets')>('widgets');",
+    "const actual = await importOriginal<typeof import('widgets') | undefined>();",
+    `f<${D}>(y);`,
+    `let a: ${D};`,
+    `type A<T extends ${D} = ${D}> = T;`,
+    `interface I extends B<${D}> {}`,
+    `class C implements J<${D}> {}`,
+    `function f(): ${D} {}`,
+  ]) {
+    assert.deepEqual(await toldKeys(code, apis), { breaks: [], advice: [] }, code);
+  }
+  for (const code of ["export const load = () => import('widgets');", "const db = x as number;\nrun(import('widgets'));", "if (a < b) run(import('widgets'));"]) {
+    assert.deepEqual(await toldKeys(code, apis), { breaks: ['node:widgets'], advice: [] }, code);
+  }
+});
+
+test('a name that a caught load is bound to is used as a caught load (D-63)', async () => {
+  const caught = "const w = await import('widgets').catch(() => null);\n";
+  for (const [code, key] of [
+    [`${caught}w.spin();`, SPIN],
+    [`${caught}w?.spin();`, SPIN],
+    [`${caught}if (w) new w.Gear();`, 'node:widgets#Gear'],
+    ["import('widgets').catch(() => null).then((w) => { if (w) w.spin(); });", SPIN],
+    ["const p = import('widgets').catch(fail);\np.then((w) => w.spin());", SPIN],
+    ["const { Gear } = await import('widgets').catch(() => ({}));\nnew Gear();", 'node:widgets#Gear'],
+  ] as const) {
+    const said = await toldKeys(code);
+    assert.deepEqual([said.breaks, [...new Set(said.advice)]], [[], [key]], code);
+  }
+  // No catch excuses a level.
+  const level = { 'node:widgets': api(), [SPIN]: api({ stability: '1' }) };
+  assert.deepEqual(await toldKeys(`${caught}w.spin();`, level), { breaks: [SPIN], advice: [] });
+});
+
+test('Promise.allSettled rejects never, and Promise.any only when every entry does (D-63)', async () => {
+  for (const code of [
+    "const [r] = await Promise.allSettled([import('widgets')]);\nif (r.status === 'fulfilled') r.value.spin();",
+    "const [{ value }] = await Promise.allSettled([import('widgets')]);\nvalue?.spin();",
+    "Promise.allSettled([import('widgets')]).then(([r]) => r.value.spin());",
+    "Promise.allSettled([import('widgets').then((w) => w.spin())]);",
+    "Promise.any([import('widgets').then((w) => w.spin()), other()]);",
+  ]) {
+    assert.deepEqual(await toldKeys(code), { breaks: [], advice: [SPIN] }, code);
+  }
+  assert.deepEqual(await toldKeys("Promise.any([import('widgets').then((w) => w.spin())]);"), { breaks: [SPIN], advice: [] });
+  assert.deepEqual(await toldKeys("const all = await Promise.allSettled([import('gears')]);"), { breaks: [], advice: ['node:gears'] });
+});
+
+test('what a load that is handed on lacks is advice, and its level is judged as before (D-63)', async () => {
+  for (const code of [
+    "export const load = () => import('gears');",
+    "let p;\nexport const load = () => (p ??= import('gears'));",
+    "register(import('gears'));",
+    "export function load() { return import('gears'); }",
+  ]) {
+    assert.deepEqual(await toldKeys(code), { breaks: [], advice: ['node:gears'] }, code);
+    assert.deepEqual(await toldKeys(code, { 'node:gears': api({ stability: '1' }) }), { breaks: ['node:gears'], advice: [] }, code);
+  }
+  assert.deepEqual(await toldKeys("await import('gears');"), { breaks: ['node:gears'], advice: [] });
+});
+
+test('after a spread in the list of Promise.all, positions say nothing (D-63)', async () => {
+  for (const code of [
+    "const [a, w] = await Promise.all([...tasks, import('widgets')]);\nw.spin();",
+    "Promise.all([...tasks, import('widgets')]).then(([a, w]) => w.spin());",
+  ]) {
+    assert.deepEqual(await toldKeys(code), { breaks: [], advice: [] }, code);
+  }
+  assert.deepEqual(await toldKeys("const [w] = await Promise.all([import('widgets'), ...tasks]);\nw.spin();"), { breaks: [SPIN], advice: [] });
 });

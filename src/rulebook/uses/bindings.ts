@@ -70,6 +70,8 @@ export function innermost<T extends Interval>(intervals: readonly T[], onParent?
 export interface Target {
   readonly specifier: string;
   readonly members: readonly string[];
+  /** The load that gave it is one whose failure the file takes, so that its uses may not be reached. */
+  readonly caught?: boolean;
 }
 
 export interface Bindings {
