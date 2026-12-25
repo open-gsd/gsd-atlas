@@ -802,6 +802,9 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     }
   }
 
+  /** The files that sessions changed: a look before a command judges those first. */
+  const changedBySessions = new Set<string>();
+
   /** The diff check of one request: uses are counted under the profile read for it. */
   function diffCheckFor(reading: ProfileReading, ledgerOf: () => Promise<Ledger | undefined>): DiffCheck<Resolved> | undefined {
     const { rulebook } = options;
@@ -812,6 +815,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       findingsOf: (repo, file, content) =>
         rulebook.findingsOf?.(repo, file, content, reading) ?? Promise.resolve({ findings: null, unchecked: [] }),
       clock,
+      changed: changedBySessions,
       ...(options.diffDeadlineMs === undefined ? {} : { deadlineMs: options.diffDeadlineMs }),
     });
   }

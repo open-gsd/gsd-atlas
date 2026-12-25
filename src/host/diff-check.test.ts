@@ -873,6 +873,20 @@ test('a file with the content of a committed one is not judged before a command'
   assert.deepEqual((await world.after()).breaks, []);
 });
 
+test('an uncommitted file that a command renames keeps its old uses', async (t) => {
+  const world = await faked(t, { 'src/a.ts': calls(0) });
+  world.working['src/new.ts'] = calls(1);
+  await world.before();
+  delete world.working['src/new.ts'];
+  world.working['src/renamed.ts'] = calls(1);
+  assert.deepEqual((await world.after()).breaks, []);
+
+  await world.before('c2');
+  delete world.working['src/renamed.ts'];
+  world.working['src/again.ts'] = calls(2);
+  assert.deepEqual(brokenIn((await world.after('c2')).breaks), ['src/again.ts']);
+});
+
 test('the files the session changed are judged first', async (t) => {
   const world = await crowded(t);
   const [edited, run] = [numbered(MANY - 3), numbered(MANY - 2)];

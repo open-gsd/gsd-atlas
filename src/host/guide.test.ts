@@ -1153,6 +1153,44 @@ test('while the committed profile can not be read, a look after the change prove
   assert.deepEqual([held.kind, held.path], ['redirect', 'src/b.ts']);
 });
 
+test('the look before a command judges first what the session changed, from one event to the next', async (t) => {
+  const state = makeTempDir();
+  t.after(() => state.cleanup());
+  const working: Record<string, string> = { 'src/a.ts': '// somebody else\n' };
+  const tree = createFakeSourceTree({ committed: { 'src/a.ts': '// a\n', 'src/z.ts': '// z\n' }, working });
+  const repo = { tree, worktree: '/fake', identity: { storeId: 's', rootCommit: null } } as unknown as Resolved;
+  const judged: string[] = [];
+  const guide = composeGuide({
+    stateDir: state.path,
+    clock: systemClock,
+    cwd: '/fake',
+    query: () => Promise.reject(new Error('unused')),
+    resolveRepo: () => Promise.resolve(repo),
+    freshness: () => Promise.resolve('fresh'),
+    readProfile: () => Promise.resolve({ status: 'confirmed', advising_only: false, profile: {} } as unknown as ProfileReading),
+    rulebook: {
+      judgeEvent: () => Promise.resolve(undefined),
+      findingsOf: (_repo, file, content) => {
+        if (file !== null && content !== null) judged.push(file);
+        return Promise.resolve({ findings: [], unchecked: [] });
+      },
+    },
+  });
+  t.after(() => guide.close());
+  const session = { surface: 'claude-code', session_id: 's1', caller: 'agent', worktree: '/fake' };
+  const tell = async (id: string, kind: string): Promise<void> => {
+    const args = { id, kind, action: 'command', session };
+    const reply = await guide.tell({ protocol: PROTOCOL_VERSION, kind: 'tell', args }, { origin: 'hook', allowBuild: false });
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  };
+  await tell('c1', 'before_action');
+  working['src/z.ts'] = '// by the command\n';
+  await tell('c1', 'after_action');
+  judged.length = 0;
+  await tell('c2', 'before_action');
+  assert.deepEqual(judged, ['src/z.ts', 'src/a.ts']);
+});
+
 test('a command that repairs one rule file is held to the other rules, which were loaded all along', async (t) => {
   const banned = (title: string, specifier: string): string => governed(title, `{ kind: banned_import, specifier: ${specifier} }`, 'Use the team module.');
   const world = await diffWorld(t, {
