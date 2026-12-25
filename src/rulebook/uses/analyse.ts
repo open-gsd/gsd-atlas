@@ -20,7 +20,7 @@ import type { Span } from '../../facts/index.ts';
 import { GRAMMAR_LIMITS } from '../../grammar-engine/index.ts';
 import type { Capture, GrammarEngine, GrammarRunResult, LoadedGrammar } from '../../grammar-engine/index.ts';
 import { readManifest, readModuleInputs } from '../../lang/index.ts';
-import { bindingsOf, innermost, intervalOf, nodeOf, position } from './bindings.ts';
+import { bindingsOf, innermost, intervalOf, nodeOf, position, smallerPart } from './bindings.ts';
 import type { Bindings, Interval, Target } from './bindings.ts';
 import { conditionsOf, guardOf } from './guards.ts';
 import type { Conditions, Expressions, Guard } from './guards.ts';
@@ -457,8 +457,8 @@ function syntaxOf(matches: readonly Match[], loading: boolean, typed: boolean): 
     const wrap = match.get('wrap.node');
     if (wrap !== undefined) {
       const inner = match.get('wrap.inner') as Capture;
-      // A comment beside the value is a named node too.
-      if (!inner.text.startsWith('/*') && !inner.text.startsWith('//')) wraps.set(at(wrap), at(inner));
+      // A comment beside the value is a named node too. `unwrap` follows these links.
+      if (!inner.text.startsWith('/*') && !inner.text.startsWith('//') && smallerPart(intervalOf(inner.span), intervalOf(wrap.span))) wraps.set(at(wrap), at(inner));
       continue;
     }
     const value = match.get('declarator.value');
@@ -563,7 +563,8 @@ function syntaxOf(matches: readonly Match[], loading: boolean, typed: boolean): 
   // A computed member ends with no literal name, so it is none that can be followed.
   for (const { member, object } of objects) {
     const name = ending.get(endOf(member));
-    if (name === undefined || name === '') continue;
+    // A chain of members, and of the calls that take a promise on, is walked from object to object.
+    if (name === undefined || name === '' || !smallerPart(intervalOf(object.span), intervalOf(member.span))) continue;
     members.set(at(member), { object: at(object), name, span: member.span, optional: takenOptionally(member, object) });
   }
 
@@ -614,16 +615,18 @@ function syntaxOf(matches: readonly Match[], loading: boolean, typed: boolean): 
 
   // What a pattern holds stands in no other pattern between the two, so the closest one around it is its own.
   const around = innermost(destructured);
-  const holding = (span: Span): string | undefined => around(position(span.startLine, span.startColumn))?.node;
+  const holding = (span: Span) => around(position(span.startLine, span.startColumn));
   for (const span of more) {
     const pattern = holding(span);
-    if (pattern !== undefined) open.add(pattern);
+    if (pattern !== undefined) open.add(pattern.node);
   }
   const patterns = new Map<string, Entry[]>();
   for (const { from, name, value, defaulted } of entries.values()) {
-    const pattern = holding(from);
-    if (pattern === undefined) continue;
+    const holder = holding(from);
     const bound = defaults.get(at(value)) ?? value;
+    // A pattern's value may be a pattern, which is then walked into.
+    if (holder === undefined || !smallerPart(intervalOf(bound.span), holder)) continue;
+    const pattern = holder.node;
     const local = /^[{[]/.test(bound.text) || bound.text === '' ? null : bound;
     const list = patterns.get(pattern) ?? [];
     patterns.set(pattern, list);

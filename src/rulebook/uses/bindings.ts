@@ -28,6 +28,15 @@ export const intervalOf = (span: Span): Interval => ({
 });
 
 /**
+ * Whether `part` is a smaller part of `whole`. A walk that follows links from node to node ends only where no link leads
+ * back, so every such link is noted only where this holds. A node that the parser made up has no width: in broken code,
+ * what stands around it then has the very span of what it holds.
+ */
+export function smallerPart(part: Interval, whole: Interval): boolean {
+  return part.start >= whole.start && part.end <= whole.end && (part.start !== whole.start || part.end !== whole.end);
+}
+
+/**
  * Which of `intervals` closest around a place holds it. They are the spans of syntax nodes, so two of them nest or lie
  * apart. `onParent` is told each one's closest holder. A lookup is a binary search, however deep the nesting.
  */

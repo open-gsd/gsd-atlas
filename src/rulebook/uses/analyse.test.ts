@@ -676,6 +676,16 @@ test('a use inside broken code is marked', async () => {
   }
 });
 
+test('broken code whose links would go in a circle is still answered', async () => {
+  // A wrapper whose missing part has no width stands where what it wraps does.
+  for (const code of ['const { a = 1 = b;', '({ a = 1 = b);']) {
+    const analysis = await read(`${NS}ns.spin();\n${code}`);
+    assert.equal('unchecked' in analysis ? analysis.unchecked : undefined, 'parse_failed', code);
+    const spin = analysis.uses?.find((use) => use.key === 'node:widgets#spin');
+    assert.equal(spin?.in_error, false, code);
+  }
+});
+
 test('what cannot be read says why', async () => {
   assert.deepEqual(await read(''), { uses: [] });
   assert.deepEqual(await read(' '.repeat(2_097_152)), { uses: [] });

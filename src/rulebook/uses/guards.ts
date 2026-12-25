@@ -19,7 +19,7 @@
  */
 import type { Span } from '../../facts/index.ts';
 import type { ApiUse } from './analyse.ts';
-import { innermost, intervalOf, nodeOf, position } from './bindings.ts';
+import { innermost, intervalOf, nodeOf, position, smallerPart } from './bindings.ts';
 import type { Interval, Target } from './bindings.ts';
 import type { Match } from './queries.ts';
 
@@ -278,10 +278,13 @@ function syntaxOfTests(matches: readonly Match[]) {
       const node = nodeOf(capture.span);
       const other = (of: string): { readonly span: Span; readonly text: string } => match.get(of) as { span: Span; text: string };
       const of = (part_: string): string => nodeOf(other(part_).span);
-      if (name === 'not.node') nots.set(node, of('not.argument'));
-      else if (name === 'typeof.node') typeofs.set(node, of('typeof.argument'));
+      // The tests are walked side by side, down to what is no test: a side is linked only where it is a smaller part.
+      const inward = (part_: string): boolean => smallerPart(intervalOf(other(part_).span), intervalOf(capture.span));
+      if (name === 'not.node') {
+        if (inward('not.argument')) nots.set(node, of('not.argument'));
+      } else if (name === 'typeof.node') typeofs.set(node, of('typeof.argument'));
       else if (name === 'binary.node') {
-        binaries.set(node, of('binary.left'));
+        if (inward('binary.left')) binaries.set(node, of('binary.left'));
         texts.set(node, capture.text);
       } else if (name === 'call.node') {
         texts.set(node, capture.text);
@@ -312,7 +315,9 @@ function syntaxOfTests(matches: readonly Match[]) {
         if (!/^[\s(]*\{/.test(capture.text)) returned.push({ node, ...(match.has('function.node') ? { arrow: of('function.node') } : {}) });
       }
       else if (name === 'exported.name') exported.add(node);
-      else if (name === 'await.inner') awaits.set(of('await.node'), node);
+      else if (name === 'await.inner') {
+        if (smallerPart(intervalOf(capture.span), intervalOf(other('await.node').span))) awaits.set(of('await.node'), node);
+      }
       else if (name === 'case.value') cases.push(node);
       else if (name === 'gives.value') gives.push({ ...(match.has('gives.name') ? { name: other('gives.name').text } : {}), value: node });
       else if (name === 'kept.value') kept.push({ name: other('kept.name').text, value: node, at: intervalOf(other('kept.name').span).end });
@@ -433,7 +438,8 @@ function operatorOf(tests: Tests, node: string, left: string): Operator | undefi
   if (token === undefined || token.start >= intervalOfNode(node).end) return undefined;
   // A token further in belongs to another node: its right side does not end where this one does.
   const right = lastPart(tests, node, token.end);
-  return right === undefined ? undefined : { op: token.text, left, right };
+  // It ends where the node does, so it is a smaller part of it unless the two are one.
+  return right === undefined || right === node ? undefined : { op: token.text, left, right };
 }
 
 const TYPE_TEST = /(===|!==|==|!=)\s*(['"])(function|undefined)\2$/;
