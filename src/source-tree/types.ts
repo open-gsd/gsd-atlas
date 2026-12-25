@@ -1,4 +1,5 @@
 import type { Diagnostic } from '../facts/index.ts';
+import type { KeptHashes } from './kept-hashes.ts';
 
 /** Diagnostic codes a snapshot reports for paths it could not hash. */
 export const SOURCE_TREE_CODES = {
@@ -225,6 +226,8 @@ export interface SourceTreeIdentity {
 export interface SourceTreeLook {
   /** Raised when the look is over, at its deadline or at its end. */
   readonly signal: AbortSignal;
+  /** The hashes to use again and to add to. Without it every listed file is hashed, as ever. */
+  readonly kept?: KeptHashes;
 }
 
 /**
