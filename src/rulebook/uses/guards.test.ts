@@ -303,6 +303,8 @@ test('a comparison of the version names the newest version it says, on whichever
     ["semver.cmp(process.version, '>=', '22.1.0')", '22.1.0'],
     ["atLeast(process.versions.node, 22)", '22'],
     ["atLeast(process.versions.node, '22.3.0', options)", '22.3.0'],
+    // A version that is written as text compares, whichever way the other side came to the call.
+    ["atLeast(other.version, '22.0.0')", '22.0.0'],
     ["process.version.startsWith('v22.')", '22'],
     ['[18, 22].includes(major)', '22 18'],
     // Nothing is named, so nothing is compared.
@@ -314,7 +316,6 @@ test('a comparison of the version names the newest version it says, on whichever
     ['process.versions.node !== undefined', null],
     ['process.versions.bun >= 1', null],
     ['process.versions.modules >= 127', null],
-    ["atLeast(other.version, '22.0.0')", null],
     ['send({ node: process.version }, 22)', null],
     // A number that cannot be read.
     ['major < MIN', '?'],

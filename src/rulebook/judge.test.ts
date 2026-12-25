@@ -1862,12 +1862,16 @@ test('a string is a question about a member only with its module, or as the one 
  * `spin` came in 22.0.0, `dent` in 22.13.0 and 23.4.0, and `old` was removed in 23.0.0. The range is `>=20`.
  * What each text gives for them is compared with what is wanted, all at once.
  */
-async function versionTable(groups: readonly (readonly [expected: string, codes: readonly string[]])[]): Promise<void> {
+async function versionTable(
+  groups: readonly (readonly [expected: string, codes: readonly string[]])[],
+  more: Readonly<Record<string, ApiFacts>> = {},
+): Promise<void> {
   const lines = [20, 21, 22, 23, 24];
   const apis = {
     [SPIN]: api({ added: ['22.0.0'] }),
     'node:widgets#dent': api({ added: ['23.4.0', '22.13.0'] }),
     'node:widgets#old': api({ added: ['10.0.0'], removed: ['23.0.0'] }),
+    ...more,
   };
   const asked: Asked = { engines: '>=20', facts: factsOf(apis, { ready: lines, needed: lines }) };
   const got: Record<string, string> = {};
@@ -2155,4 +2159,81 @@ test('a call whose result is not used compares a version that is written as text
       ],
     ],
   ]);
+});
+
+/** `turn` came in 24.0.0, above every number that the next two tables compare with. */
+const TURN = { 'node:widgets#turn': api({ added: ['24.0.0'] }) };
+
+test('the ways a version travels', async () => {
+  const PARTS = "const [major, minor] = process.versions.node.split('.').map(Number);\n";
+  const STOP = 'if (major < 22) process.exit(1);';
+  const BOTH = '\nwidgets.spin();\nwidgets.turn();';
+  const moved = (code: string): string => `${NS}${code}${BOTH}`;
+  await versionTable([
+    [
+      'break turn; advice spin',
+      [
+        // A shorthand property, and a destructuring with and without a new name.
+        `${PARTS}const node = { major, minor };\nif (node.major < 22) process.exit(1);`,
+        `${PARTS}const node = { major, minor };\nconst { major: m } = node;\nif (m < 22) process.exit(1);`,
+        `function v() { ${PARTS}return { major, minor }; }\nconst { major } = v();\n${STOP}`,
+        `${PARTS}const o = { major: minor };\nconst { major: m } = o;\nif (m < 22) process.exit(1);`,
+        // A parameter, a parameter with a default, and an assignment to a list.
+        `function check(v) { if (v < 22) process.exit(1); }\ncheck(Number(process.versions.node.split('.')[0]));`,
+        `export function check(version = process.versions.node) { if (parseInt(version, 10) < 22) throw new Error(); }\ncheck();`,
+        `function read({ nodeVersion = process.version }) { if (Number(nodeVersion.slice(1).split('.')[0]) < 22) process.exit(1); }\nread({});`,
+        `let major, minor;\n[major, minor] = process.versions.node.split('.').map(Number);\n${STOP}`,
+        `(function (v) { if (parseInt(v, 10) < 22) process.exit(1); })(process.versions.node);`,
+        `Promise.resolve(process.versions.node).then((v) => { if (parseInt(v) < 22) process.exit(1); });`,
+        // A class field, a map, what holds it, and what reduces or writes it.
+        `class Env { major = Number(process.versions.node.split('.')[0]); check() { if (this.major < 22) process.exit(1); } }\nnew Env().check();`,
+        `${MAJOR}const env = new Map([['major', major]]);\nif (env.get('major') < 22) process.exit(1);`,
+        `const env = Object.fromEntries([['major', process.versions.node]]);\nif (parseInt(env.major, 10) < 22) process.exit(1);`,
+        `${MAJOR}const sum = [major].reduce((a, b) => a + b, 0);\nif (sum < 22) process.exit(1);`,
+        'const v = read`${process.versions.node}`;\nif (v < 22) process.exit(1);',
+        `const [major] = process.versions.node.split('.').map(Number);\n${STOP}`,
+        `${MAJOR}if (![18, 22].includes(major)) process.exit(1);`,
+        `${MAJOR}export const lts = new Set([18, 22]).has(info.major);`,
+        // What a call is given: a version as text, of a value that came some way.
+        `const info = { node: process.versions.node };\nif (!atLeast(info.node, '22.0.0')) process.exit(1);`,
+        `${SEMVER}const info = { node: process.versions.node };\nif (!semver.satisfies(info.node, '>=22')) process.exit(1);`,
+        `const NODE = process.versions.node;\nif (!atLeast('22.0.0')) process.exit(1);`,
+        // From another file: a name says that it is Node's version.
+        `import { nodeMajor } from './env.ts';\nif (nodeMajor < 22) process.exit(1);`,
+        `import { NODE_VERSION } from './env.ts';\nif (NODE_VERSION < 'v22') process.exit(1);`,
+        `import { nodeVersion } from './env.ts';\nif (nodeVersion.major < 22) process.exit(1);`,
+        `${SEMVER}import { nodeVersion } from './env.ts';\nif (semver.lt(nodeVersion, '22.0.0')) process.exit(1);`,
+      ].map(moved),
+    ],
+    [
+      // Comparisons that say nothing of a Node major the project could run on.
+      'break spin turn; advice ',
+      [
+        'if (count < 22) x();',
+        ...[
+          'if (res.status !== 200) x();',
+          'if (ua.length > 22) x();',
+          'const n = list.length;\nif (n > 22) x();',
+          "if (process.versions.modules !== '22') x();",
+          "const { versions } = process;\nif (versions.modules !== '22') x();",
+          'const abi = process.versions.modules;\nif (abi > 22) x();',
+          'if (retries > 60) x();',
+          'if (major >= 20) x();',
+          'if (major >= 25) x();',
+          '',
+        ].map((compared) => `${MAJOR}${compared}`),
+      ].map(moved),
+    ],
+  ], TURN);
+});
+
+test('a number that cannot be read covers every API only beside the running version', async () => {
+  const BOTH = '\nwidgets.spin();\nwidgets.turn();';
+  await versionTable([
+    ['break ; advice spin turn', [`${NS}${MIN}${MAJOR}if (major < MIN) process.exit(1);`, `${NS}${MIN}if (!atLeast(process.versions.node, MIN)) process.exit(1);`].map((code) => `${code}${BOTH}`)],
+    [
+      'break spin turn; advice ',
+      [`${NS}${MAJOR}if (manifest.version !== cache.version) rebuild();`, `${NS}${MIN}import { nodeMajor } from './env.ts';\nif (nodeMajor < MIN) x();`].map((code) => `${code}${BOTH}`),
+    ],
+  ], TURN);
 });

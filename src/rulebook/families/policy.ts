@@ -79,6 +79,32 @@ export function usable(sdk: Sdk, key: string, facts: FactsPort, context: Context
   return target === null || (reachedReady(facts) && sdk.over(api, target).state !== 'absent');
 }
 
+/**
+ * Whether an agent may be sent to a replacement that the mark of a declaration names, under the keys that it may be listed
+ * by: by the three tests where the facts hold one of them, and else when nothing marks it.
+ */
+export function usableMarked(sdk: Sdk, spellings: readonly string[], facts: FactsPort, context: Context): boolean {
+  const documented = spellings.find((each) => facts.api(each) !== null);
+  if (documented !== undefined) return usable(sdk, documented, facts, context);
+  return spellings.every((each) => (facts.types?.deprecated(each) ?? null) === null);
+}
+
+/**
+ * Where the target lacks `api`, for a caller that tells of it without judging a use: the versions that lack it, and whether
+ * every version has it. Null where the project says no target or a line is not held, so that nothing can be said.
+ */
+export function inTarget(
+  sdk: Sdk,
+  api: Pick<ApiFacts, 'added' | 'removed'>,
+  facts: FactsPort,
+  context: Context,
+): { readonly lacking: readonly string[]; readonly whole: boolean } | null {
+  const target = sdk.targetOf(context);
+  if (target === null || !linesReady(facts)) return null;
+  const found = sdk.over(api, target);
+  return { lacking: found.state === 'absent' ? found.lacking : [], whole: found.state === 'present' };
+}
+
 const replacementOf = (sdk: Sdk, api: ApiFacts, facts: FactsPort, context: Context): string | null =>
   api.replacement !== null && usable(sdk, api.replacement, facts, context) ? api.replacement : null;
 
@@ -131,17 +157,20 @@ function wayElsewhere(sdk: Sdk, api: ApiFacts, facts: FactsPort, context: Contex
 /**
  * Whether what the file compares with is high enough for `api` (D-61): the versions that one comparison lets through have
  * the API. For an API that was removed, where the target still has versions with it, the number may instead be above the
- * lowest version of the target and not above the removal. A number that cannot be read covers every API.
+ * lowest version of the target and not above the removal. A number that cannot be read covers every API, and one above
+ * the newest line that the facts need, which is the newest that was released, covers none.
  */
-function comparedEnough(sdk: Sdk, api: ApiFacts, versions: NonNullable<ApiUse['versions']>, target: string): boolean {
+function comparedEnough(sdk: Sdk, api: ApiFacts, versions: NonNullable<ApiUse['versions']>, target: string, { needed }: FactsPort): boolean {
+  const newest = needed.at(-1) ?? Infinity;
   const removal = [...api.removed].sort(sdk.compare).at(-1);
   const keptBack = removal !== undefined && sdk.over({ added: api.removed, removed: [] }, target).state === 'absent';
   return versions.some((range) => {
     if (range === null) return true;
+    const number = sdk.startOf(range);
+    if (sdk.lineOf(number) > newest) return false;
     // A version above all that the target allows is judged by itself.
     if (sdk.over(api, sdk.narrowed(target, range) ?? range).state !== 'absent') return true;
     if (!keptBack) return false;
-    const number = sdk.startOf(range);
     return sdk.compare(number, sdk.startOf(target)) > 0 && sdk.compare(number, removal) <= 0;
   });
 }
@@ -158,7 +187,7 @@ function compared(sdk: Sdk, use: ApiUse, api: ApiFacts, facts: FactsPort, target
   if (answers === undefined) byFacts.set(facts, (answers = new Map()));
   const asked = `${sdk.platform}\n${target}\n${key}`;
   let answer = answers.get(asked);
-  if (answer === undefined) answers.set(asked, (answer = comparedEnough(sdk, api, versions, target)));
+  if (answer === undefined) answers.set(asked, (answer = comparedEnough(sdk, api, versions, target, facts)));
   return answer;
 }
 

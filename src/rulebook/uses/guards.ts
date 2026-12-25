@@ -9,8 +9,8 @@
  * what holds it, is there (D-59): Atlas does not work out which question reaches which use. A question is matched to its
  * API through the bindings of the file. A test by a computed name asks for the members whose exact name a string of the
  * file says. A call that is a test asks by a string where it is given the module too, or is a plain function given that
- * one name. A `try` that catches makes advice too. A comparison of the running version names no API: what the file
- * compares it with, anywhere, is put on each use, and the policy says whether that covers the API (D-61).
+ * one name. A `try` that catches makes advice too. A comparison of the running version names no API: what a file that
+ * reads the version compares with, anywhere, is put on each use, and the policy says whether that covers the API (D-61).
  *
  * Every construct of the file is read once, and leaves behind the parts of the file it guards. A use is then looked up in
  * them by where it stands, so deep nesting is not walked again for each use. A proven part never reaches into a function
@@ -94,6 +94,8 @@ export interface Runtime {
   readsVersion(word: Word, member: string | undefined, below: string | undefined, expressions: Expressions): boolean;
   /** A call that only turns the version into another form of it, as `split` or `Number` does, and compares nothing. */
   readonly converts: RegExp;
+  /** A name that says by itself that it holds the runtime's version, wherever its value came from. */
+  readonly versionName: RegExp;
   /** Whether a call of `key` compares versions that it is given, so that one Atlas cannot tell is unread. */
   compares(key: string): boolean;
   /** Whether a call of `key` makes another form of the version that it is given. */
@@ -218,8 +220,8 @@ function syntaxOfTests(matches: readonly Match[]) {
   const leafNames: { readonly name: string; readonly span: Span; readonly at: number }[] = [];
   /** The strings and numbers, by their node. */
   const literals = new Map<string, string>();
-  /** What gives a property a value: by its name, by an assignment to a member, or as a method. */
-  const gives: { readonly name?: string; readonly value?: string; readonly from: Interval }[] = [];
+  /** The values of properties, with their names, and of assignments. */
+  const gives: { readonly name?: string; readonly value: string }[] = [];
   /** The values of the `case` clauses. */
   const cases: string[] = [];
   /** The values that only hold what is written in them: an object, a list or a template. */
@@ -303,12 +305,7 @@ function syntaxOfTests(matches: readonly Match[]) {
       else if (name === 'exported.name') exported.add(node);
       else if (name === 'await.inner') awaits.set(of('await.node'), node);
       else if (name === 'case.value') cases.push(node);
-      else if (name === 'gives.method') gives.push({ name: other('gives.name').text, from: intervalOf(capture.span) });
-      else if (name === 'gives.value') {
-        const owner = match.get('gives.assignment');
-        const from = intervalOf((owner ?? capture).span);
-        gives.push({ ...(owner === undefined ? { name: other('gives.name').text } : {}), value: node, from });
-      }
+      else if (name === 'gives.value') gives.push({ ...(match.has('gives.name') ? { name: other('gives.name').text } : {}), value: node });
       else if (name === 'stop.node') stops.push({ node, callee: of('stop.callee') });
       else if (name === 'fill.target') fills.push(node);
       else if (name === 'last.close') lasts.set(of('last.statement'), intervalOf(capture.span).end);
@@ -461,8 +458,11 @@ function holdsOne(places: readonly number[], { start, end }: Interval): boolean 
 const REVERSED: Readonly<Record<string, string>> = { '<': '>', '<=': '>=', '>': '<', '>=': '<=', '==': '==', '===': '===', '!=': '!=', '!==': '!==' };
 /** How deep a number is followed through the names it is declared from. */
 const MAX_NAMED = 3;
-/** The most versions of a file that are kept. A newer one covers all that an older one does, so the newest are. */
-const MAX_VERSIONS = 16;
+/**
+ * The most versions of a file that are kept, the newest ones. A major has two digits, so there is room for every one in
+ * each form, and the policy still finds those of the released lines behind the larger numbers of a file.
+ */
+const MAX_VERSIONS = 256;
 
 /** The literal strings and numbers in the order of the file, for what a list written in it holds. */
 function literalsIn(literals: ReadonlyMap<string, string>): (at: Interval) => string[] {
@@ -479,8 +479,6 @@ function literalsIn(literals: ReadonlyMap<string, string>): (at: Interval) => st
 
 /** An operator as `semver.cmp` takes it. */
 const OPERATOR_TEXT = /^[<>=!]*$/;
-/** Stands for what has no name, as `this`, which the properties of the classes and objects of the file are read of. */
-const THIS = Symbol('this');
 
 /** What the tests of the file are, as the comparisons of the version read them. */
 interface Read {
@@ -504,7 +502,7 @@ function testedCalls(tests: Tests, { operators, comparisons, truths, values }: R
     ...[...operators.values(), ...comparisons.values()].flatMap(({ left, right }) => [left, right]),
     // What a callback gives back is its own matter.
     ...tests.returned.flatMap(({ node, arrow }) => (arrow !== undefined && passed.has(arrow) ? [] : [node])),
-    ...tests.gives.flatMap(({ name, value }) => (name === 'skip' && value !== undefined ? [value] : [])),
+    ...tests.gives.flatMap(({ name, value }) => (name === 'skip' ? [value] : [])),
     // Another file may test what is exported.
     ...tests.bindings.flatMap(({ pattern, value }) => (tests.exported.has(pattern) ? [value] : [])),
   ];
@@ -530,88 +528,97 @@ function testedCalls(tests: Tests, { operators, comparisons, truths, values }: R
 }
 
 /**
- * What the file compares the running version with, wherever it does (D-61): by an operator with the version, or a part of
- * it, on one side, by a `case` of a `switch` on it, or by a call whose result is tested and that is given it and a version
- * or range. The version travels by binding only: a name, a function of the file, or a property of an object that the file
- * declares and that holds it. Null stands for a number that cannot be read.
+ * The versions that the file compares with, where it compares the running version at all (D-61): those that are written
+ * in a comparison of a file that reads the running version, or that says by a name that it compares Node's. The value is
+ * not followed to the comparison. Null stands for a number that cannot be read, which only a comparison of the running
+ * version has: of what the file reads there, of a name declared from it, or of a function of the file that gives it back.
  */
 function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime: Runtime): readonly (string | null)[] {
   const { tokens, bags, functions, objects } = tests;
-  if (!tokens.some(({ text }) => runtime.versionWord.test(text))) return [];
+  const saysNode = tokens.some(({ text }) => runtime.versionName.test(text));
+  if (!saysNode && !tokens.some(({ text }) => runtime.versionWord.test(text))) return [];
   const { unwrap, apiOf, declarationOf } = expressions;
   const starting = (at: number): number => firstFrom(tokens.length, (index) => (tokens[index] as Word).at, at);
 
   /** What is taken of what ends at a place: the name, and where that member ends. */
   const takenAt = new Map<number, { readonly name: string; readonly end: number }>();
-  /** The member that ends at a place. */
-  const memberAt = new Map<number, string>();
   for (const [member, object] of objects) {
     const { end } = intervalOfNode(member);
     const from = intervalOfNode(object).end;
     const token = tokens[starting(from)];
-    memberAt.set(end, member);
     if (token !== undefined && token.at < end) takenAt.set(from, { name: token.text, end });
   }
-  const direct: (boolean | undefined)[] = [];
-  const readsDirectly = (index: number): boolean => {
+  /** A word, what is taken of it, and what is taken of that. */
+  const chainAt = (index: number) => {
     const word = tokens[index] as Word;
     const member = takenAt.get(intervalOf(word.span).end);
-    const below = member === undefined ? undefined : takenAt.get(member.end)?.name;
-    return (direct[index] ??= runtime.readsVersion(word, member?.name, below, expressions));
+    return { word, member: member?.name, below: member === undefined ? undefined : takenAt.get(member.end)?.name };
   };
-
-  /** The declaration that the first name in `node` means, as `a` of `a.b`, `new a()` and `a()`. */
-  function declarationIn(node: string): unknown {
-    const { start, end } = intervalOfNode(unwrap(node));
-    for (let index = starting(start), seen = 0; seen < MAX_PARENTS; index += 1, seen += 1) {
-      const word = tokens[index];
-      if (word === undefined || word.at >= end) break;
-      if (word.name) return declarationOf(word.text, word.span);
-    }
-    return THIS;
-  }
-  /** The declaration that each name got its value from. */
-  const madeBy = new Map<unknown, unknown>();
-  for (const [declaration, [first]] of read.values as ReadonlyMap<unknown, readonly [string]>) madeBy.set(declaration, declarationIn(first));
-  /** The names that the member at `node` is taken of. */
-  function ownersOf(node: string): unknown[] {
-    let root = node;
-    for (let step = 0; step < MAX_PARENTS && objects.has(root); step += 1) root = unwrap(objects.get(root) as string);
-    const declaration = declarationIn(root);
-    return [declaration, madeBy.get(declaration)];
-  }
-
-  /** The names that hold the version, known by their declaration, and the properties that do, by what has them. */
-  const spelled = new Set<string>();
-  const declarations = new Set<unknown>();
-  const properties = new Map<unknown, Set<string>>();
-  function reads({ start, end }: Interval): boolean {
-    let index = starting(start);
-    for (let seen = 0; seen < MAX_MENTIONS; seen += 1, index += 1) {
+  const readsRunning = (index: number): boolean => {
+    const { word, member, below } = chainAt(index);
+    return runtime.readsVersion(word, member, below, expressions);
+  };
+  const direct: (boolean | undefined)[] = [];
+  const readsDirectly = (index: number): boolean => (direct[index] ??= readsRunning(index));
+  /** Whether a word reads another entry of what holds the running version: without its last name it reads the version. */
+  const readsOther = (index: number): boolean => {
+    const { word, member, below } = chainAt(index);
+    return member !== undefined && !readsDirectly(index) && runtime.readsVersion(word, below === undefined ? undefined : member, undefined, expressions);
+  };
+  /** Whether a word of `node` passes `test`. */
+  function mentions(node: string, test: (index: number) => boolean): boolean {
+    const { start, end } = intervalOfNode(node);
+    for (let index = starting(start), seen = 0; seen < MAX_MENTIONS; index += 1, seen += 1) {
       const word = tokens[index];
       if (word === undefined || word.at >= end) return false;
-      const { name, text, span } = word;
-      if (readsDirectly(index)) return true;
-      if (name) {
-        if (spelled.has(text) && declarations.has(declarationOf(text, span))) return true;
-      } else if (properties.size > 0) {
-        const member = memberAt.get(intervalOf(span).end);
-        if (member !== undefined && ownersOf(member).some((owner) => properties.get(owner)?.has(text) === true)) return true;
-      }
+      if (test(index)) return true;
     }
     return false;
   }
+
+  /** The operators that compare, and each `case` with what its `switch` is given. */
+  const pairs: Operator[] = [];
+  for (const [node, operator] of read.comparisons) {
+    const text = tests.texts.get(node) ?? '';
+    if (REVERSED[operator.op] !== undefined && !NOTHING_TEST.test(text) && !REVERSED_NOTHING_TEST.test(text)) pairs.push(operator);
+  }
+  const switchAt = innermost([...tests.loops.keys()].map((node) => ({ node, ...intervalOfNode(node) })));
+  for (const value of tests.cases) {
+    const owner = switchAt(intervalOfNode(value).start);
+    if (owner !== undefined) pairs.push({ op: '===', left: tests.loops.get(owner.node) as string, right: value });
+  }
+  const reading = tokens.some((_, index) => readsDirectly(index));
+  if (!reading && !saysNode) return [];
+  const tested = testedCalls(tests, read, expressions);
+  if (!reading) {
+    const saidByName = (index: number): boolean => {
+      const { text, span } = tokens[index] as Word;
+      return runtime.versionName.test(text) && !tests.strings.has(nodeOf(span));
+    };
+    const namesNode = (node: string): boolean => mentions(node, saidByName);
+    const calls = [...tests.invokes].filter(([node, { text }]) => tested.has(node) || LIST_QUESTION.test(text));
+    if (!pairs.some(({ left, right }) => namesNode(left) || namesNode(right)) && !calls.some(([node]) => namesNode(node))) return [];
+  }
+
+  /** The names that hold the version, known by their declaration. */
+  const spelled = new Set<string>();
+  const declarations = new Set<unknown>();
+  const holdsVersion = (index: number): boolean => {
+    const { name, text, span } = tokens[index] as Word;
+    return readsDirectly(index) || (name && spelled.has(text) && declarations.has(declarationOf(text, span)));
+  };
+  const reads = (node: string): boolean => mentions(node, holdsVersion);
   const holdsName = ({ name, span }: Written): void => {
     spelled.add(name);
     declarations.add(declarationOf(name, span));
   };
   const starts = (index: number): number => intervalOfNode((tests.returned[index] as { node: string }).node).start;
-  /** Whether a function gives the version back. An object that it gives back has it in a property. */
+  /** Whether a function gives the version back. What only holds it, as an object does, is not the version. */
   const returned = (from: Interval): boolean => {
     let index = firstFrom(tests.returned.length, starts, from.start);
     for (let seen = 0; seen < MAX_MENTIONS && index < tests.returned.length && starts(index) < from.end; seen += 1, index += 1) {
       const { node } = tests.returned[index] as { node: string };
-      if (!bags.has(unwrap(node)) && reads(intervalOfNode(node))) return true;
+      if (!bags.has(unwrap(node)) && reads(node)) return true;
     }
     return false;
   };
@@ -622,61 +629,18 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
     if (bags.has(value)) return false;
     if (functions.has(at)) return returned(intervalOfNode(at));
     const call = tests.invokes.get(at);
-    if (call === undefined) return reads(intervalOfNode(value));
+    if (call === undefined) return reads(value);
     // A call that is given more than the version makes something else of it.
     const given = tests.arguments_.get(intervalOfNode(at).end) ?? [];
-    const reshaped = given.length <= 1 || runtime.converts.test(call.text) || reads(intervalOfNode(call.callee));
-    return (reshaped || runtime.reshapes(apiOf(unwrap(call.callee))?.key ?? '')) && reads(intervalOfNode(value));
+    const reshaped = given.length <= 1 || runtime.converts.test(call.text) || reads(call.callee);
+    return (reshaped || runtime.reshapes(apiOf(unwrap(call.callee))?.key ?? '')) && reads(value);
   };
-
-  // What may own a property that is written inside it: a name that is declared or given a value around it.
-  const owners = [
-    ...tests.bindings.flatMap(({ pattern, value }) => {
-      const name = tests.identifiers.get(pattern);
-      return name === undefined ? [] : [{ declaration: declarationOf(name, spanOfNode(pattern)), ...intervalOfNode(value) }];
-    }),
-    ...tests.declared.map(({ name, span, from }) => ({ declaration: declarationOf(name, span), ...from })),
-  ];
-  const declaredAt = innermost(tests.declared.map(({ from }) => from));
-  const above = new Map<object, (typeof owners)[number] | undefined>();
-  const ownerAt = innermost(owners, (each, parent) => above.set(each, parent));
-  const around = (at: number): unknown[] => {
-    const found: unknown[] = [];
-    for (let owner = ownerAt(at); owner !== undefined && found.length < MAX_PARENTS; owner = above.get(owner)) found.push(owner.declaration);
-    return found;
-  };
-  const has = (declaration: unknown, property: string): void => {
-    const known = properties.get(declaration);
-    if (known === undefined) properties.set(declaration, new Set([property]));
-    else known.add(property);
-  };
-  /** An assignment to a member writes the property that is its last name, of what it is taken of. */
-  const assignTo = (from: Interval, value: string): void => {
-    const token = tokens[starting(intervalOfNode(value).start) - 1];
-    if (token === undefined || token.at <= from.start || token.name) return;
-    const member = memberAt.get(intervalOf(token.span).end);
-    if (member === undefined) return;
-    const [declaration] = ownersOf(member);
-    has(declaration, token.text);
-    if (declaration === THIS) for (const each of around(from.start)) has(each, token.text);
-  };
-
   const sources = [
     ...tests.declared.map((each) => ({ start: each.from.start, give: () => void (returned(each.from) && holdsName(each)) })),
     ...tests.bindings.map(({ pattern, value }) => ({
       start: intervalOfNode(pattern).start,
       give: () => {
         if (holds(value)) for (const each of namesIn(tests, pattern)) holdsName(each);
-      },
-    })),
-    ...tests.gives.map(({ name, value, from }) => ({
-      start: from.start,
-      give: () => {
-        if (value === undefined ? !returned(from) : bags.has(value) || !(functions.has(unwrap(value)) ? returned(from) : reads(intervalOfNode(value)))) return;
-        if (name === undefined) return assignTo(from, value as string);
-        for (const each of around(from.start)) has(each, name);
-        // A method, and a field of a class that is declared, are read of `this`.
-        if (value === undefined || declaredAt(from.start) !== undefined) has(THIS, name);
       },
     })),
   ].sort((a, b) => a.start - b.start);
@@ -715,81 +679,82 @@ function comparedIn(tests: Tests, read: Read, expressions: Expressions, runtime:
     const [value] = read.values.get(declarationOf(name, spanOfNode(at))) ?? [];
     return value === undefined ? undefined : textOf(value, depth + 1);
   }
-  /** The lists that a call was already compared with. */
-  const listed = new Set<readonly string[]>();
 
   const found = new Set<string | null>();
-  /** Whether a node is the running version or a part of it. Its type is not, and nor is a length. */
-  const version = (node: string): boolean => {
-    const at = unwrap(node);
-    const length = objects.has(at) && takenAt.get(intervalOfNode(objects.get(at) as string).end)?.name === 'length';
-    return !length && !tests.typeofs.has(at) && reads(intervalOfNode(node));
-  };
-  /** Weigh the other side of a comparison. What is no version cannot be read, and beside an operator needs a digit. */
-  function weigh(texts: readonly string[] | null, how?: string, version_ = false): void {
-    if (texts === null) found.add(null);
-    else {
-      for (const text of texts) {
-        const range = version_ || /\d/.test(text) ? runtime.named(text, how) : null;
-        if (range !== null) found.add(range ?? null);
-      }
+  /**
+   * Weigh what is compared with. What is no version needs a digit beside an operator. Only against the running version
+   * does what cannot be read cover every API: elsewhere it is not known to be a comparison of versions.
+   */
+  function weigh(texts: readonly string[] | null, running: boolean, how?: string, written = false): void {
+    if (texts === null) {
+      if (running) found.add(null);
+      return;
+    }
+    for (const text of texts) {
+      const range = written || /\d/.test(text) ? runtime.named(text, how) : null;
+      if (typeof range === 'string' || (running && range === undefined)) found.add(range ?? null);
     }
   }
-  for (const [node, { op, left, right }] of read.comparisons) {
-    const text = tests.texts.get(node) ?? '';
-    const reversed = REVERSED[op];
-    if (reversed === undefined || NOTHING_TEST.test(text) || REVERSED_NOTHING_TEST.test(text)) continue;
+  /** A length, or another entry of what holds the version: a number of another kind, also through one name. */
+  const otherKind = (node: string): boolean => {
+    let at = unwrap(node);
+    const name = tests.identifiers.get(at);
+    if (name !== undefined) at = unwrap(read.values.get(declarationOf(name, spanOfNode(at)))?.[0] ?? at);
+    const length = objects.has(at) && takenAt.get(intervalOfNode(objects.get(at) as string).end)?.name === 'length';
+    return length || (mentions(at, readsOther) && !mentions(at, readsDirectly));
+  };
+  /** Whether a node is the running version or a part of it. Its type is not. */
+  const version = (node: string): boolean => !tests.typeofs.has(unwrap(node)) && !otherKind(node) && reads(node);
+  for (const { op, left, right } of pairs) {
     const [onLeft, onRight] = [version(left), version(right)];
     if (onLeft && onRight) found.add(null);
-    else if (onLeft) weigh(numbersOf(right), op);
-    else if (onRight) weigh(numbersOf(left), reversed);
+    else {
+      if (!otherKind(left)) weigh(numbersOf(right), onLeft, op);
+      if (!otherKind(right)) weigh(numbersOf(left), onRight, REVERSED[op]);
+    }
   }
-  const switchAt = innermost([...tests.loops.keys()].map((node) => ({ node, ...intervalOfNode(node) })));
-  for (const value of tests.cases) {
-    const owner = switchAt(intervalOfNode(value).start);
-    if (owner !== undefined && version(tests.loops.get(owner.node) as string)) weigh(numbersOf(value), '===');
-  }
-  const tested = testedCalls(tests, read, expressions);
+
+  /** The lists that a call was already compared with. */
+  const listed = new Set<readonly string[]>();
+  const weighList = (node: string): void => {
+    const numbers = numbersOf(node) ?? [];
+    if (listed.has(numbers)) return;
+    listed.add(numbers);
+    weigh(numbers, false);
+  };
   for (const [node, { callee, text }] of tests.invokes) {
     if (runtime.converts.test(text)) continue;
     const given = (tests.arguments_.get(intervalOfNode(node).end) ?? []).slice(0, MAX_PARENTS);
     const bag = (each: string): boolean => bags.has(each) || functions.has(unwrap(each));
     const takes = (each: string): boolean => !bag(each) && version(each);
-    const receiver = reads(intervalOfNode(callee));
-    if (!receiver && !given.some(takes)) continue;
+    const beside = given.some(takes);
+    const involved = beside || reads(callee);
+    const used = tested.has(node);
+    const list = objects.get(unwrap(callee));
     const key = apiOf(unwrap(callee))?.key;
-    if (!tested.has(node)) {
-      // Where no result is used, only the version beside one that is written as text is a comparison.
-      if (!given.some(takes)) continue;
-      for (const each of given) {
-        const written = textOf(each);
-        const range = written === undefined || !/\d/.test(written) ? undefined : runtime.named(written);
-        if (typeof range === 'string') found.add(range);
-      }
-    } else if (key !== undefined && runtime.compares(key)) {
+    if (key !== undefined && runtime.compares(key)) {
       // The versions that are compared; an operator stands between them, and what stands after them is an option.
       const sides = given.filter((each) => !OPERATOR_TEXT.test(tests.literals.get(unwrap(each)) ?? '?')).slice(0, 2);
       const others = sides.filter((each) => !takes(each));
-      if (sides.length === 2 && others.length === 0) found.add(null);
-      for (const each of others) weigh(numbersOf(each), key.includes('satisfies') ? 'satisfies' : undefined, true);
-    } else {
-      // Any other call with the version and one more argument compares the two, so that one it cannot read covers all.
-      // With more, or with none, it compares only with a version that is written out, also in a list that it is asked of.
+      if (used && sides.length === 2 && others.length === 0) found.add(null);
+      for (const each of others) weigh(numbersOf(each), used && beside, key.includes('satisfies') ? 'satisfies' : undefined, true);
+      continue;
+    }
+    if (involved && used) {
+      // With one more argument the call compares the two, so that one it cannot read covers all.
       const others = given.filter((each) => !takes(each));
-      const two = (given.length === 2 && others.length === 1) || (receiver && given.length > 0 && text.endsWith('.localeCompare'));
+      const two = (given.length === 2 && others.length === 1) || (given.length > 0 && text.endsWith('.localeCompare'));
       const [other] = others;
       if (two && other !== undefined && !bag(other) && numbersOf(other) === null) found.add(null);
-      const list = objects.get(unwrap(callee));
-      for (const each of [...others, ...(list === undefined ? [] : [list])]) {
-        const numbers = numbersOf(each) ?? [];
-        if (listed.has(numbers)) continue;
-        listed.add(numbers);
-        for (const written of numbers) {
-          const range = runtime.named(written);
-          if (typeof range === 'string') found.add(range);
-        }
+      others.forEach(weighList);
+    } else if (beside || used) {
+      // A version that is written as text compares, whatever else the call is given.
+      for (const each of given) {
+        const written = textOf(each);
+        if (written !== undefined) weigh([written], false);
       }
     }
+    if (list !== undefined && ((involved && used) || LIST_QUESTION.test(text))) weighList(list);
   }
   if (found.has(null)) return [null];
   return (Array.from(found) as string[]).sort((a, b) => runtime.newestFirst(a, b)).slice(0, MAX_VERSIONS);
@@ -924,7 +889,7 @@ export function conditionsOf(
   for (const kept of [...tests.bindings, ...tests.returned.map(({ node }) => ({ value: node })), ...tests.gives]) {
     let negated = false;
     let joined = false;
-    let at = kept.value === undefined ? undefined : unwrap(kept.value);
+    let at: string | undefined = unwrap(kept.value);
     while (at !== undefined) {
       const not = tests.nots.get(at);
       const operator = operators.get(at);

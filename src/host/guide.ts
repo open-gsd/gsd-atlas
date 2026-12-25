@@ -44,10 +44,10 @@ import {
   SINCE_EVER,
   applicableRules,
   approvalOf,
-  availabilityOver,
   builtinFamilies,
   familiesOf,
   foldKey,
+  inTarget,
   isCodeFile,
   isProtectedPath,
   linesReady,
@@ -593,7 +593,6 @@ function rulesOf(
     const catalog = await openCatalog({ file: ruleSets.catalogFile }).catch(() => undefined);
     try {
       const facts = catalog === undefined ? undefined : factsFrom(catalog, engines);
-      const complete = facts !== undefined && linesReady(facts);
       for (const family of code ? familiesOf(NODE) : []) {
         const reason = uncheckedBy(family, facts, { engines });
         if (reason !== null) unchecked.push({ rule_id: family.id, reason });
@@ -611,8 +610,8 @@ function rulesOf(
           if (keys.has(key)) continue;
           keys.add(key);
           const api = facts.api(key) as ApiFacts;
-          const found = engines === null || !complete ? undefined : availabilityOver({ added: api.added, removed: api.removed, engines });
-          const lacking = found?.state === 'absent' ? found.lacking : [];
+          const found = inTarget(NODE, api, facts, { engines });
+          const lacking = found?.lacking ?? [];
           const use = useOf(key);
           const change: FileChange[] = use === null ? [] : [{ path: file, before: null, after: use }];
           const judged =
@@ -622,13 +621,13 @@ function rulesOf(
           const findings = [...(judged?.breaks ?? []), ...(judged?.advice ?? [])];
           const way = findings.find((each) => each.rule.id !== PROTECTED_RULE_ID)?.approved_way;
           // Without a range it can not be said that every version has the API; where an agent may be sent, the policy says.
-          const sendable = found?.state === 'present' && usable(NODE, key, facts, { engines });
+          const sendable = found?.whole === true && usable(NODE, key, facts, { engines });
           const facted = [...new Map(findings.flatMap((each) => each.facts).map((fact) => [fact.statement, fact])).values()];
           apis.push({
             api: cleanField(key),
             ...(lacking.length === 0 ? {} : { lacking }),
             approved_way: way ?? (sendable && judged !== undefined ? { text: USABLE } : null),
-            facts: facted.length > 0 ? facted : [stated(key, api, lacking, found?.state === 'present')],
+            facts: facted.length > 0 ? facted : [stated(key, api, lacking, found?.whole === true)],
           });
         }
       }

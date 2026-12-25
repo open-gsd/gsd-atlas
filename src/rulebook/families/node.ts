@@ -79,6 +79,7 @@ export const NODE: Sdk = {
   over: ({ added, removed }, engines) => availabilityOver({ added, removed, engines }),
   narrowed: guardedRange,
   startOf,
+  lineOf: (version) => Number(version.split('.', 1)[0]),
   compare: (a, b) => compare(a, b),
   shared,
   // `import.meta` is no global of a browser, so it has words of its own.

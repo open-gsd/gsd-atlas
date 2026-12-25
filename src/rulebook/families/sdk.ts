@@ -43,6 +43,8 @@ export interface Sdk {
   readonly narrowed: (target: string, range: string) => string | null;
   /** The lowest version that a target, or a range that the file compares with, names. */
   readonly startOf: (range: string) => string;
+  /** The release line that a version is of, as `FactsPort.needed` numbers them. */
+  readonly lineOf: (version: string) => number;
   /** The order of two versions, as a sort takes it. */
   readonly compare: (a: string, b: string) => number;
   /** Whether another platform has the name too, so that it blocks only in a file that loads a module of the SDK (D-54). */

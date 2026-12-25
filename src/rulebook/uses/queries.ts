@@ -184,7 +184,7 @@ const GUARDS = `
 
 (unary_expression operator: "-" argument: (number)) @number.node
 
-; What the running version may pass through: a function and what it gives back.
+; A function and what it gives back.
 
 (function_expression) @function.node
 
@@ -194,12 +194,10 @@ const GUARDS = `
 
 (switch_case value: (_) @case.value)
 
-; What gives a property a value, which may be the running version.
+; The value of a property or of an assignment, which may ask whether a member is there.
 (pair key: (property_identifier) @gives.name value: (_) @gives.value)
 
-(assignment_expression right: (_) @gives.value) @gives.assignment
-
-(method_definition name: (property_identifier) @gives.name) @gives.method
+(assignment_expression right: (_) @gives.value)
 
 ; A call that is a statement, which may end the program.
 (expression_statement (call_expression function: (_) @stop.callee)) @stop.node

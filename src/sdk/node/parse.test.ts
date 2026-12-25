@@ -410,6 +410,30 @@ test('a module in a section has the date and the level of the section', () => {
   );
 });
 
+test('a member that two sections head keeps each its own date', () => {
+  // The module name is Node's own; every member is invented.
+  const cogs = (extra: Entry = {}): Entry => property('`cogs` Type: {Object}', extra);
+  const promises = section('Promises API', {
+    name: 'promises_api',
+    ...added('v19.0.0'),
+    classes: [klass('Class: `Ratchet`')],
+    properties: [cogs(added('v22.6.0'))],
+  });
+  const common = section('Common objects', { name: 'common_objects', properties: [cogs()] });
+  for (const modules of [
+    [promises, common],
+    [common, promises],
+  ]) {
+    const rows = rowsOf({ modules: [page('fs', { stability: 2, modules })] });
+    assert.deepEqual(rowAt(rows, 'node:fs#cogs').added, []);
+    assert.deepEqual(rowAt(rows, 'node:fs/promises#cogs').added, ['22.6.0']);
+    assert.deepEqual(rowAt(rows, 'node:fs/promises').added, ['19.0.0']);
+    // A bare class of the section is of the section's module too.
+    assert.ok(rows.has('node:fs/promises#Ratchet'));
+    assert.equal(rows.get('node:fs#Ratchet'), undefined);
+  }
+});
+
 test('the strict names have the facts of the strict functions', () => {
   const pairs = [
     ['equal', 'strictEqual'],

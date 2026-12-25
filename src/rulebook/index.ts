@@ -65,7 +65,7 @@ export type { Availability } from './node-range.ts';
 export { withTypeFacts } from './families/typescript.ts';
 export { uncheckedBy } from './families/index.ts';
 export { NODE } from './families/node.ts';
-export { allHeld, familiesOf, linesReady, usable } from './families/policy.ts';
+export { allHeld, familiesOf, inTarget, linesReady, usable } from './families/policy.ts';
 export { isCurrentHumanVerification, parseConcept, renderConcept } from './okf/frontmatter.ts';
 export type { Concept, ConceptError } from './okf/frontmatter.ts';
 export { buildProfileConcept, PROFILE_CONCEPT_PATH, PROFILE_CONCEPT_TYPE } from './profile/concept.ts';

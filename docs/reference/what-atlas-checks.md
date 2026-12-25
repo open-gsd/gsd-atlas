@@ -37,7 +37,7 @@ A new use of a member of `import.meta` blocks when Node's data calls the member 
 
 | Rule | Blocks | Advice only | Where it runs |
 | --- | --- | --- | --- |
-| `atlas/api-availability` | A use of a Node API that some version in the confirmed `engines` range lacks, also of an API that Node removed before the lowest version of the range or in it. For a removed API the approved way names what Node names instead, when that is a usable replacement in the sense of `atlas/deprecated-api`. | A use that no form under [Guards](#guards) proves, where the file [asks whether the API is there](#one-question-makes-the-other-uses-advice), [compares the Node version](#tests-of-the-node-version) with a number that is high enough for it, catches around it, or [writes it as one that may be missing](#one-question-makes-the-other-uses-advice) | Every moment below |
+| `atlas/api-availability` | A use of a Node API that some version in the confirmed `engines` range lacks, also of an API that Node removed before the lowest version of the range or in it. For a removed API the approved way names what Node names instead, when that is a usable replacement in the sense of `atlas/deprecated-api`. | A use that no form under [Guards](#guards) proves, where the file [asks whether the API is there](#one-question-makes-the-other-uses-advice), [compares the Node version](#tests-of-the-node-version) and compares with a number that is high enough for it, catches around it, or [writes it as one that may be missing](#one-question-makes-the-other-uses-advice) | Every moment below |
 | `atlas/experimental-api` | A use of an API that Node gives stability level 1, any sub-level. No guard excuses it. A member of a module that [no line of the range describes](#where-the-facts-come-from) has the level of its module, and so does a name of the module that no document has an entry for; the finding names the module. In a TypeScript file such a name may be a type, so its import, or its export from the module, blocks only where the file uses the name as a value, and is advice otherwise. A name that has an entry is judged alike in every file, and so is `import * as`, except for an [import that only types use](#imports-that-only-types-use). The [import of a whole module for its stable members](#a-whole-module-for-its-stable-members) passes. Where `atlas/api-availability` finds something for a member of a module and its approved way loads that module, and Node gives the module this level, the finding on the module comes with it, so both are told at once. | That finding on the module, where the one about availability is advice | Every moment below |
 | `atlas/deprecated-api` | A use of an API that Node marks as deprecated (stability 0), or that the installed TypeScript library or type packages mark `@deprecated` where Node's data has no entry for it, when a usable replacement is named. For a mark in Node's data, a usable replacement is a Node API or a JavaScript built-in, such as `Array.isArray`, that every version in the `engines` range has and that Node does not mark as experimental, deprecated or Legacy. | The same when no usable replacement is named; a Legacy API (stability 3) | Every moment below |
 | `atlas/required-reason-api` | Nothing | Nothing | The rule is listed for Apple platforms. No Apple facts are built, so it decides nothing. |
@@ -166,27 +166,33 @@ A `?.` directly after a module, `import.meta` or a global, as in `widgets?.spin`
 
 ### Tests of the Node version
 
-A test of the running version names no API. The three published forms narrow the range. Beyond them, where a file compares the running version anywhere with a number that is high enough for an API, a use of it that no guard proves is advice. It does not matter where the comparison stands, which way it points or what its branch does. In the example `spin` came in Node 22.0.0 and `turn` in 24.0.0, and the range is `>=20`.
+A test of the running version names no API. The three published forms narrow the range. Beyond them, where a file compares the Node version at all, and compares anything with a number that is high enough for an API, a use of it that no guard proves is advice. Atlas does not follow the version to the comparison, and it does not matter where the comparison stands, which way it points or what its branch does. In the example `spin` came in Node 22.0.0 and `turn` in 24.0.0, and the range is `>=20`.
 
 ```js
 import * as widgets from 'node:widgets';
-const major = Number(process.versions.node.split('.')[0]);
-function check() { if (major < 22) process.exit(1); }
-check();
+const info = { major: Number(process.versions.node.split('.')[0]) };
+function check({ major }) { if (major < 22) process.exit(1); }
+check(info);
 widgets.spin(); // advice: 22 has spin
 widgets.turn(); // blocks: 22 lacks turn
 ```
 
-| A comparison is | Example |
+The cost: in a file that reads the version, a comparison of something else with a number such as 22, as in `if (students.length === 0 || age < 22)`, makes the uses that it covers advice too.
+
+| A file compares the Node version where | Example |
 | --- | --- |
-| `<`, `<=`, `>`, `>=`, `==`, `===`, `!=` or `!==` with the running version, or a part of it, on one side, or a `case` of a `switch` on it | `if (major < 22) fail();`, `process.version >= 'v22'` |
-| A call whose result is tested and that is given the running version and a version or range written as text or number | `if (!semver.satisfies(process.version, '>=22')) …`, `assert(atLeast(process.versions.node, 22));` |
-| A call, tested or not, that is given the running version and a version written as text, there or in a constant of the file | `assertNode(process.version, '22.0.0');` |
-| A tested call that is given the running version and one more argument that Atlas cannot read | `if (compareVersions(process.versions.node, MIN) < 0) …` |
+| It reads the running version, `process.version` or `process.versions.node`, also destructured or imported | `const { node } = process.versions;` |
+| Or a comparison in it has a name that says it is Node's version, with `nodeMajor`, `nodeVersion`, `NODE_VERSION` or the like in it | `import { nodeMajor } from './env.js'; if (nodeMajor < 22) fail();` |
 
-A result is tested when the call stands in a condition, is negated or compared, is returned by a function, is exported, or is kept in a name that is then tested. Without that, only a version written as text counts: `send(process.version, 30);`, `Buffer.alloc(32, process.version)` and `checkNode(process.version, pkg.engines.node);` compare nothing.
+| In such a file a comparison is | Example |
+| --- | --- |
+| `<`, `<=`, `>`, `>=`, `==`, `===`, `!=` or `!==` with a number, or with a version or range written as text, there or in a constant of the file; also a `case` of a `switch` | `if (m < 22) fail();` |
+| A list of numbers that is asked with `includes` or `has` | `if (![22, 24].includes(m)) fail();` |
+| A call of `semver` that compares | `semver.lt(found, '22.0.0')` |
+| A call that is given a version as text, with its result tested or with the running version beside it | `if (!atLeast(info.node, '22.0.0')) fail();` |
+| A call whose result is tested and that is given the running version and a number | `assert(atLeast(process.versions.node, 22));` |
 
-The running version is `process.version` or `process.versions.node`. Another entry of `process.versions`, such as `modules` or `bun`, is not it. It may come through a name or a pattern, as `const { versions } = process;`, through `split`, `slice`, `replace`, `Number`, `parseInt`, `semver.major` and the like, through a function of the file, or through a property of an object that the file declares and that holds it. A property of another object with the same name is not it: after `res.json({ version: process.version })`, `manifest.version !== cache.version` compares nothing. A `length` is not the version either.
+A result is tested when the call stands in a condition, is negated or compared, is returned by a function, is exported, or is kept in a name that is then tested. A number that is handed to a call without the running version is not read, so `check(22)` compares nothing by itself. A `length`, and another entry of `process.versions`, such as `modules` or `bun`, is no Node version, and what it is compared with does not count.
 
 A number is high enough when the newest version that the comparison names has the API, and so has every newer version of the range. A comparison of the major alone names its whole line, so `22` covers what came in 22.3. With an open side the bound is what is left: `> 21`, `<= 21` and `< 22` all name 22, and so does `'>=18 <22'`. A comparison for being equal, a `case`, and a range of `semver.satisfies` without `<` or `>`, such as `'^22.13.0'`, let only those versions through, so they cover what those versions have.
 
@@ -194,11 +200,13 @@ A number is high enough when the newest version that the comparison names has th
 
 For an API that Node removed, a number above the lowest version of the range and not above the removal covers it too, as `if (major < 22)` before an API that was removed in 23.
 
-A lower number changes nothing: `if (major >= 20)` leaves `spin` a break. A number over 99, such as the status in `res.status !== 200`, is no Node version and compares nothing. A number that Atlas cannot read covers every API, as with `major < MIN` where `MIN` is imported, or `semver.satisfies(process.version, pkg.engines.node)` in a condition.
+A lower number changes nothing: `if (major >= 20)` leaves `spin` a break. A number above the newest line that Node has released, such as the status in `res.status !== 200`, is no Node version and covers nothing.
+
+A number that Atlas cannot read covers every API only where one side is the running version itself: what the file reads it from, a name that is declared from it, or a function of the file that gives it back. So `major < MIN`, where `MIN` is imported, covers every API, and so does `if (!atLeast(process.versions.node, MIN)) fail();`. `manifest.version !== cache.version` compares nothing, and neither does a property of an object that holds the version, such as `info.major < MIN`.
 
 ### What no question excuses
 
-An experimental or deprecated API and a static `import` of a member by name are judged as in a file without any test. So is a module that is missing as a whole, unless the file compares the version with a number that is high enough for it and loads it, as in `if (major >= 24) require('node:gears');`.
+An experimental or deprecated API and a static `import` of a member by name are judged as in a file without any test. So is a module that is missing as a whole, unless the file [compares the Node version](#tests-of-the-node-version) with a number that is high enough for it and loads it, as in `if (major >= 24) require('node:gears');`.
 
 ## When a change is checked
 
