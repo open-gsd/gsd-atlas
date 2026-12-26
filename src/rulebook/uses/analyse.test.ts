@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 
 import { createGrammarEngine } from '../../grammar-engine/index.ts';
+import { assertLinearGrowth } from '../../test-kit/index.ts';
 import { createUseAnalyser } from './analyse.ts';
 import type { Analysis, ApiUse, UseAnalyser } from './analyse.ts';
 
@@ -719,17 +720,18 @@ test('files read at the same time do not affect each other', async () => {
 });
 
 test('a long chain and a deep nest are read as fast as any code', async () => {
-  // A pattern that stays open all the way down costs the square of the depth: many seconds at these sizes, not a moment.
-  // The sizes keep the tree under 65,535 levels, past which the parsing library's own queries slow down.
+  // A pattern that stays open all the way down costs the square of the depth. Each shape is compared with itself at a
+  // quarter of the depth, so that the speed of the machine does not matter and one bad shape cannot hide among the rest.
+  // The larger depth keeps the tree under 65,535 levels, past which the parsing library's own queries slow down.
   const shapes = [
-    [`ns${'.a'.repeat(30_000)};`, 'a member chain'],
-    [`ns${'!.a'.repeat(30_000)};`, 'a chain of assertions'],
-    [`${'('.repeat(30_000)}ns${')'.repeat(30_000)}.a;`, 'nested parentheses'],
-    [`function f(${'{a:'.repeat(20_000)}b${'}'.repeat(20_000)}) {}\nns.a;`, 'a deep pattern'],
+    [(deep: number) => `ns${'.a'.repeat(deep)};`, 'a member chain', 6_000],
+    [(deep: number) => `ns${'!.a'.repeat(deep)};`, 'a chain of assertions', 6_000],
+    [(deep: number) => `${'('.repeat(deep)}ns${')'.repeat(deep)}.a;`, 'nested parentheses', 12_000],
+    [(deep: number) => `function f(${'{a:'.repeat(deep)}b${'}'.repeat(deep)}) {}\nns.a;`, 'a deep pattern', 4_500],
   ] as const;
-  const started = performance.now();
-  for (const [code, shape] of shapes) assert.equal((await usesOf(`${NS}${code}`)).length, 2, shape);
-  assert.ok(performance.now() - started < 8_000);
+  for (const [code, shape, size] of shapes) {
+    await assertLinearGrowth(shape, size, async (deep) => assert.equal((await usesOf(`${NS}${code(deep)}`)).length, 2, shape));
+  }
   const commented = `${NS}(/* why */ ns).spin();\n(ns /* why */).spin();`;
   await check([[commented, [['node:widgets', 'module_import'], member('spin'), member('spin')]]], EVERY);
 });
