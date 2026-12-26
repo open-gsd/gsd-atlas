@@ -85,3 +85,21 @@ The judgement this needs exists. `runCheck` (`src/host/check.ts`) turns two list
 One built-in rule, this repository, up to 30 blocks, both sheets filled in, one report. Only then is the rest built. The roadmap has the work in Phase 8 (MEAS-04), beside the other measures and the draft of the new evaluation. Phase 11 (the Improver) reads the reports as evidence.
 
 Sources: issue 55; PRD sections 4.7, 12 and 13; `src/host/check.ts`, `src/host/rulebook.ts`.
+
+## Amendment 2026-12-25: what "wrong" means, and a check on what both readers agree on (Proposed)
+
+The author of [issue 55](https://github.com/open-gsd/gsd-atlas/issues/55#issuecomment-8081780372) answered the first open question from one run on shell-command guards. Two readers of the same model gave the same answer on 121 of 124 blocks, and no record shows that a person checked the ones they agreed on. For one guard they called 25 of 30 blocks wrong; 7 of those were blocks that the guard makes on purpose, where the command was harmless. The Open GSD team took up both suggestions that came with it. Neither has been tried yet.
+
+1. **The answers are defined on each sheet, above the first block** (decision 5). There are four:
+   - **right:** the rule did what it was written to do, and the code has the problem that the rule is there to prevent;
+   - **as written, but harmless:** the rule did what it was written to do, and that problem cannot occur in this code;
+   - **wrong:** the rule did not do what it was written to do, because it misread the code or rests on a fact that does not hold;
+   - **cannot tell.**
+
+   The reasons "not that API", "guarded by a version check" and "the fact is wrong" belong to **wrong**. "The range does not matter there" belongs to **as written, but harmless**. "Other" can go with either.
+2. **The report gives two shares** (decision 7): the blocks that are wrong, and those together with the harmless ones. Each has its interval and its number per 1,000 commits. The first says how often a rule misfires, the second how often it stops an agent for nothing. A rule with a high first number needs a repair; one with only a high second number is stricter than it has to be.
+3. **Two agent sessions are enough to start with** (decision 6, open question 1). The report names the model of each, and says so when both are the same.
+4. **A person also reads blocks on which both agent sessions agreed** (decisions 5 and 6): 5 for each rule, drawn at random with the seed of the sample, or all of them when there are fewer. The third sheet holds them mixed with the differences. It shows no reader's answer and does not say which block is which.
+5. **What the person answers counts for that block.** The report says for each rule how many of the agreed blocks the person read and how many they answered differently. The blocks the person did not read keep the readers' answer, so a difference there is a reason to doubt the share, and the report says that beside it. Five blocks can show that the readers share a mistake; they cannot show that they share none.
+
+The first step stays as it is: one built-in rule, this repository, up to 30 blocks. Open questions 2 and 3 stay open.
