@@ -51,6 +51,14 @@ describe('start passes over a worktree that is gone', () => {
     fs.rmSync(gone, { recursive: true, force: true });
     await world.indexer.start({ worktrees: [gone, world.dir] });
     assert.equal(await namesIn(world, world.dir, 'helper'), 1);
+    assert.deepEqual(world.indexer.status().unwatched, [gone]);
+
+    // A build attaches it, and from then on it is watched.
+    await world.repo.git(['worktree', 'prune']);
+    await world.repo.git(['worktree', 'add', '--detach', gone, 'HEAD']);
+    await world.indexer.build(gone);
+    await world.indexer.attach(gone);
+    assert.deepEqual(world.indexer.status().unwatched, []);
   });
 
   it('deleted between the listing and its turn: the others are covered and reconciled', async (t) => {
@@ -70,6 +78,66 @@ describe('start passes over a worktree that is gone', () => {
     gone = await world.addWorktree('gone');
     await world.indexer.start({ worktrees: [gone, world.dir] });
     assert.equal(await namesIn(world, world.dir, 'helper'), 1);
+    assert.deepEqual(world.indexer.status().unwatched, [gone]);
+    assert.equal(manual.subscriptions(), 1, 'the subscription of the one that is gone is closed');
+  });
+
+  it('pruned later, its overlay is dropped as that of any removed worktree', async (t) => {
+    const manual = createManualEventSource();
+    const world = await makeWorld(t, { files: THREE_FILES });
+    const gone = await world.addWorktree('gone');
+    await world.indexer.build(gone);
+    await world.indexer.stop();
+    fs.rmSync(gone, { recursive: true, force: true });
+
+    const next = world.another({ source: manual.source });
+    await next.start({ worktrees: [gone, world.dir] });
+    assert.equal(await namesIn(world, gone, 'helper'), 1, 'kept while git lists it');
+    await world.repo.git(['worktree', 'prune']);
+    manual.emitWorktrees();
+    await eventually(async () => (await namesIn(world, gone, 'helper')) === null, 'the overlay to be dropped');
+  });
+
+  it('a subscription that fails while git cannot be asked leaves the start to Reconcile alone', async (t) => {
+    const manual = createManualEventSource();
+    let broken = false;
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      wrapTree: (tree) => ({
+        ...tree,
+        worktrees: () => {
+          if (!broken) return tree.worktrees();
+          broken = false;
+          return Promise.reject(new Error('git cannot be asked'));
+        },
+      }),
+      source: {
+        ...manual.source,
+        subscribe: () => {
+          broken = true;
+          return Promise.reject(new Error('no watch'));
+        },
+      },
+    });
+    await world.indexer.start({ worktrees: [world.dir] });
+    assert.equal(world.indexer.status().watchMode, 'reconcile-only');
+    assert.equal(await namesIn(world, world.dir, 'helper'), 1);
+  });
+
+  it('a Reconcile that fails while git cannot be asked reports its own error', async (t) => {
+    let broken = false;
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      wrapTree: (tree) => ({
+        ...tree,
+        worktrees: () => (broken ? Promise.reject(new Error('git cannot be asked')) : tree.worktrees()),
+        snapshot: () => {
+          broken = true;
+          return Promise.reject(new Error('the snapshot failed'));
+        },
+      }),
+    });
+    await assert.rejects(world.indexer.start({ worktrees: [world.dir] }), /the snapshot failed/);
   });
 });
 
