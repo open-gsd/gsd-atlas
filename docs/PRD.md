@@ -119,6 +119,7 @@ Before an agent starts a request, Atlas must be able to answer what is affected:
 
 The graph must also:
 
+- never let an incomplete list look complete: it finds at least the files that a plain text search finds for the same name, or says that places may be missing **[A]**. **[R]** On eight cases from gsd-core the alpha named 26 of 34 files that use a name and did not mark the gap, while agents with text search named all 34 ([ADR 60](adr/60-check-the-code-map-against-past-commits.md));
 - stay current as files change, on every branch and worktree, cheaply enough to run all day;
 - be precise for Swift on a Mac with Xcode, using the compiler's index through sourcekit-lsp/IndexStoreDB. Use a parser-based graph where a build isn't possible (Linux CI, unbuildable code) and say which tier answered. Answer 4: "yes". **[R]** neither codegraph nor Memtrace models Apple SDK symbols.
 
@@ -361,7 +362,7 @@ The Open GSD team answered the first round of 12 questions on 2026-12-21. "Answe
 
 ### 14.2 Still open
 
-1. **Alpha indexer vs codegraph:** "Evaluate". The alpha's indexer and codegraph run side by side on gsd-core and Coincert, and Atlas keeps whichever answers each kind of question better (§11).
+1. **Alpha indexer vs codegraph:** "Evaluate". The alpha's indexer and codegraph run side by side on gsd-core and Coincert, and Atlas keeps whichever answers each kind of question better (§11). [ADR 60](adr/60-check-the-code-map-against-past-commits.md) proposes two references beside the compiler: the files that import a name, and what past commits really changed together.
 2. **Linked projects:** "i'm not sure linking them will be useful or not, need to evaluate as we go." The question is what linking gsd-atlas and gsd-core would give you: shared decisions, shared rules, cross-repo blast radius, or search only.
 3. **Server store for teams:** "needs to be evaluated and researched based on docker-ized deployment." Per-repository SQLite, or a server database, in the Docker Compose and Kubernetes deployments.
 

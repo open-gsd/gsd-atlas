@@ -16,3 +16,4 @@ export type {
   TempGitRepo,
   TempGitRepoOptions,
 } from './git-repo.ts';
+export { assertLinearGrowth, GROWTH_LINE } from './growth.ts';

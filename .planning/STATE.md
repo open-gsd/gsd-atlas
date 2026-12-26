@@ -6,10 +6,10 @@ current_phase: 6
 current_phase_name: Code Map, codegraph Adapter and Code History
 status: planning
 stopped_at: Phase 5 complete, ready to plan Phase 6
-last_updated: "2026-12-26T02:05:37.120Z"
+last_updated: "2026-12-26T04:18:24.267Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 5 complete, transitioned to Phase 6
-state_head: 9fd347af81f62c7f47615408723216f37b48ff85
+state_head: b5f2c2c364e9cc32ca0cbccad91bdacb02b8ee5f
 progress:
   total_phases: 10
   completed_phases: 2
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-12-25)
 Phase: 6 — Code Map, codegraph Adapter and Code History
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-25 — Phase 5 complete, transitioned to Phase 6
+Last activity: 2026-12-25 — Completed quick task 261225-u6p: is Atlas ready to run beside gsd-core development
 
 ## Performance Metrics
 
@@ -207,11 +207,14 @@ Recent decisions affecting current work:
 | 261225-m7i | The check around shell commands is quiet without a confirmed profile | 2026-12-25 | 42996710 | [261225-m7i-keep-the-check-around-shell-commands-qui](./quick/261225-m7i-keep-the-check-around-shell-commands-qui/) |
 | 261225-o95 | A documentation-only pull request runs one light job instead of the full CI | 2026-12-25 | 9d13558c | [261225-o95-light-ci-for-documentation-only-pull-requests](./quick/261225-o95-light-ci-for-documentation-only-pull-requests/) |
 | 12 | README: the setup of the published alpha in its own section | 2026-12-25 | 9fd347af | — |
+| 261225-u6p | Is Atlas ready to run beside gsd-core development: no-go for init (four edits at once time out, a deleted worktree stops indexing), command line usable in one worktree | 2026-12-25 | b5f2c2c3 | [261225-u6p-investigate-whether-atlas-is-ready-to-ru](./quick/261225-u6p-investigate-whether-atlas-is-ready-to-ru/) |
 
 ### Roadmap Evolution
 
+- Phase 6 edited: requirements, success_criteria (MAP-14 to MAP-18 and criteria 6 and 7: a working set of worktrees and compiler answers stored once, ADR 65)
 - Phase 8 edited: requirements, success_criteria (MEAS-04 and criterion 6: measure wrong blocks by replaying past commits, ADR 55)
 - Phase 8 edited: edited fields: success_criteria (6), after the ADR 55 amendment of 2026-12-25
+- Phase 6 edited: requirements and evaluation item (EVAL-05 and the commit walk of HIST-04: check touch against past commits, ADR 60; then MAP-19 and a second reference for EVAL-01, after the cases published in issue 60)
 
 ## Deferred Items
 
