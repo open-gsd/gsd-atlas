@@ -696,6 +696,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       for (const [root] of targets) {
         // In turn, as `attach` is: a failure must not uncover what an attach is covering.
         await inTurn(async () => {
+          // A sync that ran before this turn may have dropped it.
+          if (!covered.has(root)) return;
           try {
             await requestReconcile(root, 'indexing', false);
             passedOver.delete(root);
