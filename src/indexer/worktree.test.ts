@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { UnknownWorktree } from '../fact-store/index.ts';
+import type { SourceTree } from '../source-tree/index.ts';
 import { makeTempDir, realPath } from '../test-kit/index.ts';
 import { DEFAULT_INDEXER_CONFIG, createManualEventSource, gitDirNameOf, isInside } from './index.ts';
 import {
@@ -96,6 +97,141 @@ describe('start passes over a worktree that is gone', () => {
     await world.repo.git(['worktree', 'prune']);
     manual.emitWorktrees();
     await eventually(async () => (await namesIn(world, gone, 'helper')) === null, 'the overlay to be dropped');
+  });
+
+  /** Holds the next snapshot of `worktree` once it is taken, so that what is written afterwards is not in it. */
+  function heldSnapshot(worktree: () => string) {
+    let armed = false;
+    let entered = (): void => {};
+    let release = (): void => {};
+    const taken = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return {
+      taken,
+      release: () => release(),
+      arm: () => {
+        armed = true;
+      },
+      wrapTree: (tree: SourceTree): SourceTree => ({
+        ...tree,
+        snapshot: async (root) => {
+          const snapshot = await tree.snapshot(root);
+          if (armed && root === worktree()) {
+            armed = false;
+            entered();
+            await gate;
+          }
+          return snapshot;
+        },
+      }),
+    };
+  }
+
+  it('a returned worktree is reconciled anew, not by a run that began before its watch', async (t) => {
+    let gone = '';
+    const manual = createManualEventSource();
+    const held = heldSnapshot(() => gone);
+    const world = await makeWorld(t, { files: THREE_FILES, source: manual.source, wrapTree: held.wrapTree });
+    gone = await world.addWorktree('gone');
+    fs.renameSync(gone, `${gone}.moved`);
+    await world.indexer.start({ worktrees: [gone, world.dir] });
+    fs.renameSync(`${gone}.moved`, gone);
+
+    held.arm();
+    const earlier = world.indexer.reconcile(gone);
+    await held.taken;
+    writeFiles(gone, { 'new.toy': 'fn arrived {\n}\n' });
+    manual.emitWorktrees();
+    await eventually(async () => manual.subscriptions() === 2, 'the watch of the returned worktree');
+    held.release();
+    await earlier;
+    await eventually(async () => world.indexer.status().unwatched.length === 0, 'it to be covered');
+    assert.equal(await namesIn(world, gone, 'arrived'), 1);
+  });
+
+  it('an attached worktree is reconciled anew, not by a run that began before its watch', async (t) => {
+    let other = '';
+    const held = heldSnapshot(() => other);
+    const manual = createManualEventSource();
+    const world = await makeWorld(t, { files: THREE_FILES, source: manual.source, wrapTree: held.wrapTree });
+    other = await world.addWorktree('other');
+
+    held.arm();
+    const earlier = world.indexer.reconcile(other);
+    await held.taken;
+    writeFiles(other, { 'new.toy': 'fn arrived {\n}\n' });
+    const attached = world.indexer.attach(other);
+    await eventually(async () => manual.subscriptions() === 1, 'the watch');
+    held.release();
+    await Promise.all([earlier, attached]);
+    assert.equal(await namesIn(world, other, 'arrived'), 1);
+  });
+
+  it('a build attaching while a retry fails leaves the worktree covered, with no subscription left behind', async (t) => {
+    let gone = '';
+    let holding = false;
+    let open = (): void => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let failed = (): void => {};
+    const retryFailed = new Promise<void>((resolve) => {
+      failed = resolve;
+    });
+    let opening = (): void => {};
+    const attachOpening = new Promise<void>((resolve) => {
+      opening = resolve;
+    });
+    const manual = createManualEventSource();
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      source: {
+        ...manual.source,
+        subscribe: async (root, handler) => {
+          if (holding && root === gone) {
+            opening();
+            await opened;
+          }
+          return manual.source.subscribe(root, handler);
+        },
+      },
+      // Only a retry can reconcile the worktree while its attach is still opening the watch.
+      wrapTree: (tree) => ({
+        ...tree,
+        snapshot: (root) => {
+          if (!holding || root !== gone) return tree.snapshot(root);
+          failed();
+          return Promise.reject(new Error('the snapshot failed'));
+        },
+      }),
+    });
+    gone = await world.addWorktree('gone');
+    fs.renameSync(gone, `${gone}.moved`);
+    await world.indexer.start({ worktrees: [gone, world.dir] });
+    fs.renameSync(`${gone}.moved`, gone);
+
+    holding = true;
+    const attached = world.indexer.attach(gone);
+    await attachOpening;
+    manual.emitWorktrees();
+    // A retry that waits for the attach does not fail here: it is given a moment to show that it does not wait.
+    await Promise.race([retryFailed, new Promise((resolve) => setTimeout(resolve, 3000))]);
+    await new Promise((resolve) => setImmediate(resolve));
+    holding = false;
+    open();
+    await attached;
+    await idle(world);
+
+    assert.deepEqual(world.indexer.status().unwatched, []);
+    writeFiles(gone, { 'new.toy': 'fn arrived {\n}\n' });
+    manual.emitHead(gone);
+    await eventually(async () => (await namesIn(world, gone, 'arrived')) === 1, 'the covered worktree to hear of its HEAD');
+    await world.indexer.stop();
+    assert.equal(manual.subscriptions(), 0);
   });
 
   it('a subscription that fails while git cannot be asked leaves the start to Reconcile alone', async (t) => {

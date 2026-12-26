@@ -121,4 +121,21 @@ describe('Host: a worktree the start-up passed over', () => {
     const host = await restarted(world);
     assert.deepEqual((await host.status()).indexer?.unwatched, [away]);
   });
+
+  it('is forgotten once pruned, so that a new worktree there is not indexed until it is built', async (t) => {
+    const { world, away } = await twoBuilt(t);
+    fs.rmSync(away, { recursive: true, force: true });
+    const host = await restarted(world);
+    await world.repo.git(['worktree', 'prune']);
+    world.manual.emitWorktrees();
+    await eventually(async () => (await host.status()).indexer?.unwatched.length === 0, 'the pruned root to be forgotten');
+
+    await world.repo.git(['worktree', 'add', '--detach', away, 'HEAD']);
+    world.manual.emitWorktrees();
+    const reply = await host.ask('code_find', { name: 'helper', repo: away });
+    assert.deepEqual(
+      reply.diagnostics.map((each) => each.code),
+      ['not_indexed'],
+    );
+  });
 });
