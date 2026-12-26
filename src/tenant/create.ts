@@ -13,7 +13,7 @@ import { IDLE_MAINTENANCE, StoreClosed, UnknownWorktree, WriterBusy, openFactSto
 import type { FactStore, MaintenanceResult, ResolveResult, Resolver } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, createAnswerId, createSessionId, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Diagnostic, Envelope, ProjectContextProvider, Request } from '../facts/index.ts';
-import { DEFAULT_INDEXER_CONFIG, IndexerError, createIndexer, createModuleHost } from '../indexer/index.ts';
+import { DEFAULT_INDEXER_CONFIG, IndexerError, createIndexer, createModuleHost, eligibleWorktrees } from '../indexer/index.ts';
 import type { BuildResult, Indexer, IndexerNotice, ModuleHost } from '../indexer/index.ts';
 import { readGrammarVersion, resolveModules } from '../lang/index.ts';
 import { createNoopMetrics, openMetrics } from '../metrics/index.ts';
@@ -265,6 +265,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   let indexer: Indexer | undefined;
   let closing: Promise<void> | undefined;
   let startError: string | undefined;
+  /** The worktrees a build has read and watched since a start that failed. */
+  const builtSince = new Set<string>();
 
   /** The Indexer of this tenant, created on first need. Never after close, never without the writer lease (STO-08). */
   function getIndexer(): Indexer {
@@ -530,20 +532,18 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   }
 
   /**
-   * Start the Indexer for `indexed`, the worktrees the store already indexes (the ones git still lists). Only a
-   * writer-lease holder calls this (STO-08), and never twice at once.
+   * Start the Indexer for `indexed`, the worktrees the store already indexes; it passes over those that are gone. Only
+   * a writer-lease holder calls this (STO-08), and never twice at once.
    */
   function beginIndexing(indexed: readonly string[]): void {
     if (closed || starting !== undefined || indexed.length === 0) return;
     startError = undefined;
+    builtSince.clear();
+    startAttempted = true;
     const work = (async () => {
-      const listed = new Set((await tree.worktrees()).filter((entry) => !entry.bare).map((entry) => entry.path));
-      const targets = indexed.filter((worktree) => listed.has(worktree));
-      if (targets.length === 0 || closed) return;
-      startAttempted = true;
-      await getIndexer().start({ worktrees: targets });
+      await getIndexer().start({ worktrees: indexed });
       // The start-up Reconcile is done and the project has been described: start the compiler worker in the background.
-      warmStart(targets);
+      warmStart(indexed);
     })();
     const mine: Promise<void> = work
       .catch((error: unknown) => {
@@ -692,8 +692,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       if (indexer !== undefined) {
         const listed = await tree
           .worktrees()
-          .then((entries) => new Set(entries.filter((entry) => !entry.bare).map((entry) => entry.path)))
-          .catch(() => new Set<string>());
+          .then((entries) => eligibleWorktrees(entries, identity.commonDir))
+          .catch(() => new Map<string, string>());
         for (const entry of (await store.status()).worktrees) {
           if (!listed.has(entry.worktree)) continue;
           if (shouldYield()) return;
@@ -745,7 +745,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       indexer: indexer?.status() ?? null,
       governor: governor.status(),
       metrics: metrics.status(),
-      startup: startingBefore || starting !== undefined ? 'pending' : startAttempted ? 'ready' : 'none',
+      startup: startingBefore || starting !== undefined ? 'pending' : startError !== undefined ? 'failed' : startAttempted ? 'ready' : 'none',
       idle: { lastRoundAt: idleLastRoundAt, rounds: idleRounds, failedSteps: idleFailedSteps },
       ...(startError === undefined ? {} : { startError }),
     };
@@ -932,10 +932,13 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       throw error;
     }
     // Until the start-up Reconcile settles, an answer may lag the working tree: say so (D-02).
-    const lagging =
-      answered.ok && (startingBefore || starting !== undefined) && !(answered.degraded ?? []).includes('reconciling')
-        ? { ...answered, degraded: [...(answered.degraded ?? []), 'reconciling' as const] }
-        : answered;
+    let lagging = answered;
+    const mark = (code: DegradedCode): void => {
+      if (lagging.ok && !(lagging.degraded ?? []).includes(code)) lagging = { ...lagging, degraded: [...(lagging.degraded ?? []), code] };
+    };
+    if (startingBefore || starting !== undefined) mark('reconciling');
+    // After a start that failed nothing watches the worktree, so what the store holds may be behind.
+    if (startError !== undefined && !builtSince.has(worktree)) mark('stale');
     const envelope = explained(lagging, worktree);
     const elapsed = clock.now() - started;
     // The last failure of the precise tier, for `tierInfo`: an answer that resolves either names one or clears it.
@@ -980,6 +983,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         const ix = getIndexer();
         const result = await ix.build(worktree);
         await ix.attach(worktree);
+        builtSince.add(worktree);
         // Plan 03-29: the compiler is asked about every reference site before the build returns, so the first question is a
         // cache hit. A pass that cannot finish in its bound leaves the build successful, with a note.
         const timedOut = await buildPass(worktree);

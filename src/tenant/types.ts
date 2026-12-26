@@ -203,9 +203,10 @@ export interface TenantStatus {
   readonly startError?: string;
   /**
    * The start-up Reconcile: `pending` while an Indexer started for the worktrees the store already indexes has not
-   * finished (answers carry `reconciling`), `ready` once it settled, `none` when nothing was started.
+   * finished (answers carry `reconciling`), `ready` once it finished, `failed` when it did not (`startError` says why, and
+   * answers carry `stale`), `none` when nothing was started.
    */
-  readonly startup: 'pending' | 'ready' | 'none';
+  readonly startup: 'pending' | 'ready' | 'failed' | 'none';
   /**
    * Idle maintenance (STO-10): `rounds` finished rounds (one that yielded to a request is not finished), when the
    * last one ended, and `failedSteps` steps that failed and were swallowed so the later steps could still run.

@@ -21,6 +21,7 @@ export { createPathFilter } from './ignore.ts';
 export type { PathFilter } from './ignore.ts';
 export { createIndexer } from './indexer.ts';
 export { createModuleHost } from './modules.ts';
+export { eligibleWorktrees } from './worktrees.ts';
 export type { ExtractOutcome, ModuleHost, ModuleHostOptions } from './modules.ts';
 export { createParcelEventSource } from './parcel-source.ts';
 export type { ParcelEventSourceOptions } from './parcel-source.ts';

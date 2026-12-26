@@ -205,6 +205,11 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     return listed;
   }
 
+  /** Whether `root` can be covered now: git is asked again. */
+  async function isEligible(root: string): Promise<boolean> {
+    return eligibleWorktrees(await listWorktrees(), await commonDirOf()).has(root);
+  }
+
   /** The worktree Source Tree lists under `id`. A build asks git again so the ref it records is current. */
   async function resolveWorktree(id: string, refresh: boolean): Promise<WorktreeInfo> {
     const cached = refresh ? undefined : worktrees.get(id);
@@ -418,7 +423,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     try {
       unsubscribe = await activeSource.subscribe(worktree, fileHandler(worktree, true));
     } catch {
-      degraded = true;
+      // A worktree that is gone says nothing about how the others are watched.
+      if (await isEligible(worktree)) degraded = true;
       return;
     }
     if (stopped) {
@@ -609,19 +615,22 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         coverAll = true;
         targets.push(...eligible);
       } else {
+        // One that is gone, or may not be watched, is passed over: it must not keep the others from starting.
         for (const root of options.worktrees) {
           const name = eligible.get(root);
-          if (name === undefined) {
-            throw new IndexerError('unknown_worktree', `${root} is not a worktree of this repository that can be watched`);
-          }
-          targets.push([root, name]);
+          if (name !== undefined) targets.push([root, name]);
         }
       }
       armIdle();
       // Every subscription first, so an edit made while the first Reconcile runs is not missed.
       await watchGitDir(await commonDirOf());
       for (const [root, name] of targets) await cover(root, name);
-      for (const [root] of targets) await requestReconcile(root, 'indexing', false).catch(unlessStopped);
+      for (const [root] of targets) {
+        await requestReconcile(root, 'indexing', false).catch(async (error: unknown) => {
+          // Deleted since the listing: the others still get their turn.
+          if (await isEligible(root)) unlessStopped(error);
+        });
+      }
     },
 
     async reconcile(worktree?: string): Promise<ReconcileOutcome> {

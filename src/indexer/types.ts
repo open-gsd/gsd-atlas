@@ -187,6 +187,7 @@ export interface StartOptions {
   /**
    * The worktree roots to cover. Absent: every worktree of the repository, and a worktree added later is covered
    * too. Named: only these (a worktree removed later is still dropped); nothing else is indexed without a build.
+   * A named one that is gone, or may not be watched, is passed over and the others are covered.
    */
   readonly worktrees?: readonly string[];
 }
