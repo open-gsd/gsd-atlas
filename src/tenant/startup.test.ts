@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { TestContext } from 'node:test';
-import { IndexerError } from '../indexer/index.ts';
-import { FakeClock } from '../test-kit/index.ts';
+import { DEFAULT_INDEXER_CONFIG, IndexerError } from '../indexer/index.ts';
+import { FakeClock, realPath } from '../test-kit/index.ts';
 import { DEFAULT_TENANT_TUNING } from './index.ts';
 import type { Tenant } from './index.ts';
 import type { FactStore, Reader } from '../fact-store/index.ts';
@@ -274,5 +276,42 @@ describe('start-up Reconcile deadline', () => {
     await within(tenant.close(), 'close');
     await within(pending, 'the waiting answer');
     assert.equal(clock.active(), 0, 'no deadline, metrics or idle timer survives close');
+  });
+});
+
+describe('start-up with a worktree git cannot read', () => {
+  const stale = (reply: { readonly degraded?: readonly string[] }): boolean => reply.degraded?.includes('stale') ?? false;
+
+  it('says stale for that one only, and watches it again at an idle tick once it is repaired', async (t) => {
+    const { repo, tmp, open } = await makeTenantWorld(t);
+    const where = path.join(tmp.path, 'wt-other');
+    await repo.git(['worktree', 'add', '-b', 'other', where]);
+    const other = realPath(where);
+    const first = await open();
+    for (const root of [repo.dir, other]) assert.equal((await first.build(root)).ok, true);
+    await first.close();
+
+    const index = path.join(repo.dir, '.git', 'worktrees', 'wt-other', 'index');
+    const kept = fs.readFileSync(index);
+    fs.writeFileSync(index, 'not an index\n');
+    for (const root of [repo.dir, other]) fs.writeFileSync(path.join(root, 'new.toy'), 'fn arrived {\n}\n');
+
+    const clock = new FakeClock(1_000_000);
+    const tenant = await open({ clock });
+    await eventually(async () => (await tenant.status()).startup !== 'pending', 'the start-up to settle');
+    assert.equal((await tenant.status()).startup, 'ready');
+
+    const healthy = await tenant.handle(find('arrived', repo.dir), repo.dir);
+    assert.match(JSON.stringify(healthy.data), /new\.toy/);
+    assert.equal(stale(healthy), false);
+    assert.equal(stale(await tenant.handle(find('helper', other), other)), true, 'nothing watches it');
+
+    fs.writeFileSync(index, kept);
+    await clock.advance(DEFAULT_INDEXER_CONFIG.idleReconcileIntervalMs);
+    await eventually(async () => {
+      const reply = await tenant.handle(find('arrived', other), other);
+      return JSON.stringify(reply.data).includes('new.toy') && !stale(reply);
+    }, 'the worktree to be watched again');
+    assert.deepEqual((await tenant.status()).indexer?.unwatched, []);
   });
 });

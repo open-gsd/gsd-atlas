@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import type { TestContext } from 'node:test';
 import { UnknownWorktree } from '../fact-store/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { makeTempDir, realPath } from '../test-kit/index.ts';
@@ -52,7 +53,7 @@ describe('start passes over a worktree that is gone', () => {
     fs.rmSync(gone, { recursive: true, force: true });
     await world.indexer.start({ worktrees: [gone, world.dir] });
     assert.equal(await namesIn(world, world.dir, 'helper'), 1);
-    assert.deepEqual(world.indexer.status().unwatched, [gone]);
+    assert.deepEqual(world.indexer.status().unwatched, [{ worktree: gone, code: 'gone' }]);
 
     // A build attaches it, and from then on it is watched.
     await world.repo.git(['worktree', 'prune']);
@@ -79,7 +80,7 @@ describe('start passes over a worktree that is gone', () => {
     gone = await world.addWorktree('gone');
     await world.indexer.start({ worktrees: [gone, world.dir] });
     assert.equal(await namesIn(world, world.dir, 'helper'), 1);
-    assert.deepEqual(world.indexer.status().unwatched, [gone]);
+    assert.deepEqual(world.indexer.status().unwatched, [{ worktree: gone, code: 'gone' }]);
     assert.equal(manual.subscriptions(), 1, 'the subscription of the one that is gone is closed');
   });
 
@@ -274,6 +275,142 @@ describe('start passes over a worktree that is gone', () => {
       }),
     });
     await assert.rejects(world.indexer.start({ worktrees: [world.dir] }), /the snapshot failed/);
+  });
+});
+
+/** Overwrite the git index of a linked worktree, so that git cannot read it; the returned call puts it back. */
+async function damageIndex(world: World, worktree: string): Promise<() => void> {
+  const common = await commonDirOf(world);
+  const file = path.join(common, 'worktrees', gitDirNameOf(worktree, common) as string, 'index');
+  const kept = fs.readFileSync(file);
+  fs.writeFileSync(file, 'not an index\n');
+  return () => fs.writeFileSync(file, kept);
+}
+
+describe('start gives each worktree its own first Reconcile', () => {
+  /** Three linked worktrees, built, each with a file added while no Indexer watched. */
+  async function threeBuilt(t: TestContext) {
+    const manual = createManualEventSource();
+    const world = await makeWorld(t, { files: THREE_FILES });
+    const roots = [await world.addWorktree('one'), await world.addWorktree('two'), await world.addWorktree('three')];
+    for (const root of roots) await world.indexer.build(root);
+    await world.indexer.stop();
+    for (const root of roots) writeFiles(root, { 'new.toy': 'fn arrived {\n}\n' });
+    return { world, manual, roots, next: world.another({ source: manual.source }) };
+  }
+
+  for (const [position, at] of [['first', 0], ['middle', 1], ['last', 2]] as const) {
+    it(`a damaged git index in the ${position} one keeps no other from its turn`, async (t) => {
+      const { world, manual, roots, next } = await threeBuilt(t);
+      const bad = roots[at] as string;
+      await damageIndex(world, bad);
+
+      await next.start({ worktrees: roots });
+
+      for (const root of roots) if (root !== bad) assert.equal(await namesIn(world, root, 'arrived'), 1, root);
+      assert.deepEqual(next.status().unwatched, [{ worktree: bad, code: 'git_failed' }]);
+      assert.equal(manual.subscriptions(), 2, 'the healthy ones are watched');
+    });
+  }
+
+  it('rejects with the first error when every worktree failed, and keeps them all to be tried again', async (t) => {
+    const { world, manual, roots, next } = await threeBuilt(t);
+    for (const root of roots) await damageIndex(world, root);
+
+    await assert.rejects(next.start({ worktrees: roots }), { code: 'git_failed' });
+
+    assert.deepEqual(
+      next.status().unwatched,
+      [...roots].sort().map((worktree) => ({ worktree, code: 'git_failed' })),
+    );
+    assert.equal(manual.subscriptions(), 0);
+  });
+
+  it('a retry that fails keeps the root named, with the reason it has then', async (t) => {
+    const { world, manual, roots, next } = await threeBuilt(t);
+    const bad = roots[0] as string;
+    const repair = await damageIndex(world, bad);
+    await next.start({ worktrees: roots });
+
+    // Attached by hand, it is watched though its Reconcile fails; the retry takes the watch away again.
+    await assert.rejects(next.attach(bad), { code: 'git_failed' });
+    assert.equal(manual.subscriptions(), 3);
+    manual.emitWorktrees();
+    await eventually(async () => manual.subscriptions() === 2, 'the retry to fail');
+    assert.deepEqual(next.status().unwatched, [{ worktree: bad, code: 'git_failed' }]);
+
+    fs.renameSync(bad, `${bad}.moved`);
+    manual.emitWorktrees();
+    await eventually(async () => next.status().unwatched[0]?.code === 'gone', 'the reason to follow');
+    fs.renameSync(`${bad}.moved`, bad);
+    repair();
+    manual.emitWorktrees();
+    await eventually(async () => next.status().unwatched.length === 0, 'it to be covered');
+    assert.equal(await namesIn(world, bad, 'arrived'), 1);
+    assert.equal(manual.subscriptions(), 3);
+  });
+
+  it('a new worktree that cannot be reconciled keeps no other new one from its turn', async (t) => {
+    const manual = createManualEventSource();
+    let bad = '';
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      source: manual.source,
+      wrapTree: (tree) => ({
+        ...tree,
+        snapshot: (root) => (root === bad ? Promise.reject(new Error('the snapshot failed')) : tree.snapshot(root)),
+      }),
+    });
+    await world.indexer.start();
+
+    bad = await world.addWorktree('a-bad');
+    const good = await world.addWorktree('b-good');
+    manual.emitWorktrees();
+    await eventually(async () => (await namesIn(world, good, 'helper')) === 1, 'the one after it to be indexed');
+    await idle(world);
+    assert.deepEqual(world.indexer.status().unwatched, [{ worktree: bad, code: 'internal_error' }]);
+    assert.equal(manual.subscriptions(), 2);
+  });
+
+  it('a writer lease held elsewhere still rejects the start, and names no worktree', async (t) => {
+    const { world, roots, next } = await threeBuilt(t);
+    const other = world.store.writer();
+    t.after(() => other.release());
+
+    await assert.rejects(next.start({ worktrees: roots }), { code: 'lease_held' });
+    assert.deepEqual(next.status().unwatched, []);
+  });
+
+  it('an Indexer stopped during the first Reconcile, as on a lost lease, names no worktree', async (t) => {
+    let holding = false;
+    let entered = (): void => {};
+    let release = (): void => {};
+    const inside = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      wrapTree: (tree) => ({
+        ...tree,
+        snapshot: async (root) => {
+          if (holding) {
+            entered();
+            await gate;
+          }
+          return tree.snapshot(root);
+        },
+      }),
+    });
+    holding = true;
+    const started = world.indexer.start({ worktrees: [world.dir] });
+    await inside;
+    const stopped = world.indexer.stop();
+    release();
+    await Promise.all([started, stopped]);
+    assert.deepEqual(world.indexer.status().unwatched, []);
   });
 });
 
