@@ -537,7 +537,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       if (name === undefined || stopped) continue;
       try {
         await cover(root, name);
-        await requestReconcile(root, 'indexing', false);
+        // A run that began before the watch opened may have missed an edit.
+        await requestReconcile(root, 'indexing', true);
         passedOver.delete(root);
       } catch {
         // The next look tries it again.
@@ -576,6 +577,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         for (const key of [...failures.keys()]) if (failures.get(key)?.worktree === root) failures.delete(key);
         try {
           await takeWriter().dropOverlay(root);
+          // Nothing of it is left: a worktree added there later is a new one, and waits for a build.
+          passedOver.delete(root);
         } catch (error) {
           if (!(error instanceof IndexerError)) throw error;
         }
@@ -685,9 +688,15 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         // A host that built the index itself never calls `start`, and it needs the regular check just as much.
         armIdle();
         await watchGitDir(commonDir);
-        await cover(first, name);
-        await requestReconcile(first, 'indexing', false).catch(unlessStopped);
-        passedOver.delete(first);
+        // In turn with the changes to the worktree set: a retry that fails meanwhile must not uncover what is opening.
+        const attached = syncTail.then(async () => {
+          await cover(first, name);
+          // A run that began before the watch opened may have missed an edit.
+          await requestReconcile(first, 'indexing', true).catch(unlessStopped);
+          passedOver.delete(first);
+        });
+        syncTail = attached.catch(ignore);
+        await track(attached);
         return;
       }
       activeSource ??= first;

@@ -182,7 +182,8 @@ export interface IndexerStatus {
   readonly lastReconcile: LastReconcile | null;
   /**
    * The roots that were to be covered and are not, sorted: gone, or not to be watched, when their turn came. Each is
-   * covered once it is eligible again, looked for when the worktree set changes and at each idle tick.
+   * covered once it is eligible again, looked for when the worktree set changes and at each idle tick. One git no longer
+   * lists leaves at the next change of the set, with its overlay.
    */
   readonly unwatched: readonly string[];
 }
