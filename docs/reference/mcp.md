@@ -345,7 +345,7 @@ Every answer of a `code_` tool, of `atlas_status` and of `lang_list`, an error a
 | `fresh_timeout` | The paths named with `fresh` were not all stored within the wait (2000 ms), or no way to index them was available; the answer comes from the store. |
 | `precise_base_commit` | Reserved: nothing in this build reports it. |
 | `precise_unavailable` | The precise tier is off, or no `tsconfig.json` covers a TypeScript file in the answer. The answer also carries an `info` diagnostic with the same code that says which. |
-| `stale` | Some files are marked stale and are served from their still-valid facts, or a citation has no source text because its line could not be trusted, or the worktree is not watched (watching could not start, or the folder was gone at the time), so the index may lack later changes. |
+| `stale` | Some files are marked stale and are served from their still-valid facts, or a citation has no source text because its line could not be trusted, or the worktree is not watched (watching could not start, or the folder was gone or could not be read at the time), so the index may lack later changes. |
 | `follower` | The answer came from a process that does not hold the writer lease. |
 | `cache_unavailable` | A reader without the lease computed its result without the cache. |
 | `reconciling` | The index is catching up with the working tree after start-up. |

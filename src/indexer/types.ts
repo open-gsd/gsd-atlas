@@ -181,11 +181,18 @@ export interface IndexerStatus {
   /** The last completed Reconcile, or null before any. */
   readonly lastReconcile: LastReconcile | null;
   /**
-   * The roots that were to be covered and are not, sorted: gone, or not to be watched, when their turn came. Each is
-   * covered once it is eligible again, looked for when the worktree set changes and at each idle tick. One git no longer
-   * lists leaves at the next change of the set, with its overlay.
+   * The roots that were to be covered and are not, sorted by root: gone, or not to be watched, when their turn came, or
+   * their first Reconcile failed. Each is tried again when the worktree set changes and at each idle tick, and leaves once
+   * a Reconcile of it succeeded. One git no longer lists leaves at the next change of the set, with its overlay.
    */
-  readonly unwatched: readonly string[];
+  readonly unwatched: readonly UnwatchedWorktree[];
+}
+
+/** A root the Indexer was to cover and does not, and why. */
+export interface UnwatchedWorktree {
+  readonly worktree: string;
+  /** `gone` for a root that is not eligible, else the code of the error its Reconcile failed with (such as `git_failed`). */
+  readonly code: string;
 }
 
 /** Options of {@link Indexer.start}. */
@@ -193,7 +200,7 @@ export interface StartOptions {
   /**
    * The worktree roots to cover. Absent: every worktree of the repository, and a worktree added later is covered
    * too. Named: only these (a worktree removed later is still dropped); nothing else is indexed without a build.
-   * A named one that is gone, or may not be watched, is passed over and the others are covered.
+   * One that is gone, may not be watched or cannot be reconciled is passed over and the others are covered.
    */
   readonly worktrees?: readonly string[];
 }
@@ -224,7 +231,8 @@ export interface Indexer {
    * directory, Reconcile each worktree at the `indexing` priority, and arm the idle timer. Resolves when the
    * start-up Reconcile has completed, and also when `stop()` ends it early: resolving does not say the store is up to
    * date, and the next start finishes the work. Rejects with `IndexerError` when the writer slot is held
-   * (`lease_held`), or when called after `stop()` (`stopped`).
+   * (`lease_held`), or when called after `stop()` (`stopped`); with the first error when the Reconcile of every
+   * worktree failed, and when git cannot list the worktrees.
    */
   start(options?: StartOptions): Promise<void>;
   /**
