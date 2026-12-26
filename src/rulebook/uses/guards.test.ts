@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 
 import { createGrammarEngine } from '../../grammar-engine/index.ts';
+import { assertLinearGrowth } from '../../test-kit/index.ts';
 import { availabilityOver } from '../node-range.ts';
 import type { Availability } from '../node-range.ts';
 import { createUseAnalyser } from './analyse.ts';
@@ -512,20 +513,18 @@ test('a shadowed name in the test does not guard', async () => {
 
 test('deeply nested tests are read as fast as any code', async () => {
   // A pattern that waits for a part behind a deep one, and a list that is walked for every node, both cost the square
-  // of the depth: many seconds at these sizes, not a moment.
-  const deep = 20_000;
+  // of the depth. Each shape is compared with itself at a quarter of the depth, so that the speed of the machine does not
+  // matter and one bad shape cannot hide among the rest.
   const shapes = [
-    [`widgets.spin${' && widgets.spin'.repeat(deep)};`, 'an && chain'],
-    [`${'('.repeat(deep)}x${' ? y : z)'.repeat(deep)}; widgets.spin();`, 'conditionals nested in the test'],
-    [`${'x ? y : '.repeat(deep)}widgets.spin();`, 'conditionals nested in the alternative'],
-    [`${'x ? '.repeat(deep)}widgets.spin()${' : y'.repeat(deep)};`, 'conditionals nested in the consequence'],
-    [`${'if (widgets.spin) { '.repeat(deep)}widgets.spin();${' }'.repeat(deep)}`, 'nested if blocks'],
+    [(deep: number) => `widgets.spin${' && widgets.spin'.repeat(deep)};`, 'an && chain'],
+    [(deep: number) => `${'('.repeat(deep)}x${' ? y : z)'.repeat(deep)}; widgets.spin();`, 'conditionals nested in the test'],
+    [(deep: number) => `${'x ? y : '.repeat(deep)}widgets.spin();`, 'conditionals nested in the alternative'],
+    [(deep: number) => `${'x ? '.repeat(deep)}widgets.spin()${' : y'.repeat(deep)};`, 'conditionals nested in the consequence'],
+    [(deep: number) => `${'if (widgets.spin) { '.repeat(deep)}widgets.spin();${' }'.repeat(deep)}`, 'nested if blocks'],
   ] as const;
-  // Processor time, so that other work on the machine does not count.
-  const started = process.cpuUsage();
-  for (const [code, shape] of shapes) assert.ok((await guards(`${NS}${code}`)).length > 0, shape);
-  const { user, system } = process.cpuUsage(started);
-  assert.ok((user + system) / 1000 < 12_000);
+  for (const [code, shape] of shapes) {
+    await assertLinearGrowth(shape, 4_000,async (deep) => assert.ok((await guards(`${NS}${code(deep)}`)).length > 0, shape));
+  }
 });
 
 /** One case that the form does not cover, for each published form. */
@@ -791,15 +790,17 @@ test('what a test runner is chosen by is a question like any other', async () =>
 test('a long test is read once, however many calls follow it', async () => {
   // Each name has many words, so the test is about thousands of things, and each call is one more place that it touches.
   const word = (i: number): string => Array.from({ length: 8 }, (_, part) => `W${String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26), 97 + part)}`).join('');
-  const long = Array.from({ length: 190 }, (_, i) => word(i)).join(' || ');
-  const calls = (name: string): string => `${name}();\n`.repeat(16_000);
-  const chosen = `const t = (${long}) ? a : b;\n${calls('t')}widgets.spin();`;
-  const checked = `function c() {\n${`if (${long}) throw 1;\n`.repeat(8)}}\n${calls('c')}widgets.spin();`;
-  // Processor time, so that other work on the machine does not count.
-  const started = process.cpuUsage();
-  for (const code of [chosen, checked]) assert.deepEqual(await guards(`${NS}${code}`), [null]);
-  const { user, system } = process.cpuUsage(started);
-  assert.ok((user + system) / 1000 < 8_000, `${String((user + system) / 1000)} ms`);
+  // The cost to fear is the test's length times the number of calls, so both grow with the size: 380 names at 16,000
+  // calls. Fewer names, and reading them again at each call hides behind the cost of the calls.
+  const long = (calls: number): string => Array.from({ length: Math.ceil((calls * 19) / 800) }, (_, i) => word(i)).join(' || ');
+  const many = (name: string, calls: number): string => `${name}();\n`.repeat(calls);
+  const shapes = [
+    [(calls: number) => `const t = (${long(calls)}) ? a : b;\n${many('t', calls)}widgets.spin();`, 'a long test that chooses a name'],
+    [(calls: number) => `function c() {\n${`if (${long(calls)}) throw 1;\n`.repeat(8)}}\n${many('c', calls)}widgets.spin();`, 'long tests in a function'],
+  ] as const;
+  for (const [code, shape] of shapes) {
+    await assertLinearGrowth(shape, 4_000, async (calls) => assert.deepEqual(await guards(`${NS}${code(calls)}`), [null], shape));
+  }
 });
 
 test('an ordinary large file with many tests is read, and its missing API still blocks', async () => {
