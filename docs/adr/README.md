@@ -56,6 +56,7 @@ Records written after the MVP gate. Each is numbered after its proposal issue an
 | [39-deployments](39-deployments.md) | Solo, Docker Compose and Kubernetes as compositions of the same modules; a Mac runner for Apple work | Proposed |
 | [55-measure-wrong-blocks-by-replay](55-measure-wrong-blocks-by-replay.md) | Replay past commits under today's rules and let two blind readers judge a sample of the blocks; a measure, never a gate | Proposed |
 | [60-check-the-code-map-against-past-commits](60-check-the-code-map-against-past-commits.md) | Past commits as the answer key for "what else must change?", put to both graph back-ends, co-change and a text search; evidence, never a gate | Proposed |
+| [65-working-set-of-worktrees](65-working-set-of-worktrees.md) | Effort follows use: a worktree is awake while requests name it, asleep otherwise, and forgotten by comparing with git; compiler answers stored once come later | Proposed |
 
 ## Ratification log
 Phase 1 ratification (FND-09): one issue per ADR in open-gsd/gsd-atlas, each file renamed to `<issue#>-<slug>.md` and moved from Proposed to Accepted. Every issue in the log is closed: the issues of the earlier records and of the last two were closed as completed on 2026-10-18, after the pull request that numbered the last two.

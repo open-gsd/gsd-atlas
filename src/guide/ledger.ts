@@ -114,6 +114,8 @@ export interface Ledger {
     holding: string,
     commandId?: string,
   ): ReadonlyArray<{ readonly commandId: string; readonly snapshot: Snapshot }>;
+  /** The commands whose snapshot `snapshots` would give for `holding`, without reading one. */
+  snapshotIds(repository: string, sessionId: string, holding: string): readonly string[];
   /** The command's snapshot, removed as it is read; undefined when there is none that can be read. */
   takeSnapshot(repository: string, sessionId: string, commandId: string): Snapshot | undefined;
   openBreaks(repository: string, sessionId: string): readonly OpenBreak[];
@@ -259,6 +261,7 @@ export async function openLedger(options: LedgerOptions): Promise<Ledger> {
     `SELECT command_id, snapshot FROM snapshots WHERE repository = ? AND session_id = ? AND (command_id = ? OR instr(snapshot, ?) > 0)
       ORDER BY stored_seq`,
   );
+  const listSnapshotIds = db.prepare('SELECT command_id FROM snapshots WHERE repository = ? AND session_id = ? AND instr(snapshot, ?) > 0 ORDER BY stored_seq');
   const dropSnapshot = db.prepare('DELETE FROM snapshots WHERE repository = ? AND session_id = ? AND command_id = ?');
   const readBreaks = db.prepare('SELECT breaks FROM open_breaks WHERE repository = ? AND session_id = ?');
   const writeBreaks = db.prepare(
@@ -316,6 +319,8 @@ export async function openLedger(options: LedgerOptions): Promise<Ledger> {
         const snapshot = parseStored(snapshotSchema, row.snapshot);
         return snapshot === undefined ? [] : [{ commandId: String(row.command_id), snapshot }];
       }),
+    snapshotIds: (repository, sessionId, holding) =>
+      listSnapshotIds.all(repository, sessionId, `${JSON.stringify(holding)}:`).map((row) => String(row.command_id)),
     takeSnapshot(repository, sessionId, commandId) {
       return db.transaction(() => {
         const text = readSnapshot.get(repository, sessionId, commandId)?.snapshot;

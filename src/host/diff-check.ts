@@ -590,7 +590,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
    * is too late for an older record that commands ran unwatched after: what differs may be theirs, so nothing is noted.
    */
   function noteLeft(ledger: Ledger, repo: R, session: string, due: readonly Due[], state: State, current?: string): void {
-    const kept = new Set(ledger.snapshots(repo.worktree, session, RAN).map((each) => each.commandId));
+    const kept = new Set(ledger.snapshotIds(repo.worktree, session, RAN));
     for (const { commandId, snapshot } of due) {
       if (!kept.has(commandId) || Object.hasOwn(snapshot, UNREAD) || Object.hasOwn(snapshot, LEFT)) continue;
       if (commandId !== current && tooLate(due, commandId)) continue;
@@ -653,7 +653,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     return { changes, breaks: eachOnce(breaks, identityOf), paths, unchecked };
   }
 
-  /** The records to finish: of the command that was just looked at, and of those no look has finished. */
+  /** The records to finish, oldest first: of the command that was just looked at, and of those no look has finished. */
   const dueIn = (ledger: Ledger, repo: R, session: string, current?: string): readonly Due[] =>
     ledger.snapshots(repo.worktree, session, RAN, current);
 
@@ -716,9 +716,13 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         if (ledger === undefined) return NOTHING;
         const { session_id: id } = session;
         // Marked before anything slow, so that a look that does not finish leaves the record to be finished.
-        const own = ledger.snapshots(repo.worktree, id, RAN, commandId).find((each) => each.commandId === commandId);
-        if (own !== undefined) ledger.putSnapshot(repo.worktree, id, commandId, { ...own.snapshot, [RAN]: MARK });
-        const due = dueIn(ledger, repo, id, commandId);
+        const found = dueIn(ledger, repo, id, commandId);
+        const own = found.find((each) => each.commandId === commandId);
+        const marked = own === undefined ? [] : [{ commandId, snapshot: { ...own.snapshot, [RAN]: MARK } }];
+        for (const { snapshot } of marked) ledger.putSnapshot(repo.worktree, id, commandId, snapshot);
+        // As the ledger gives them now, without reading them again: each lists every file of the tree. The marked one is
+        // the newest.
+        const due = [...found.filter((each) => each !== own), ...marked];
         const state = await stateOf(repo, due.flatMap(({ snapshot }) => filesOf(snapshot)));
         noteLeft(ledger, repo, id, due, state, commandId);
         const { changes, breaks, paths, unchecked } = await finish(repo, ledger, id, due, state, expired, commandId);
