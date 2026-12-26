@@ -240,7 +240,7 @@ describe('start-up Reconcile deadline', () => {
     assert.equal(clock.armed.includes(DEADLINE), false);
   });
 
-  it('a start that rejects is swallowed with its code and reconciling does not stick', async (t) => {
+  it('a start that rejects is told: its answers may be out of date, and status says it failed', async (t) => {
     const { repo, open } = await indexedWorld(t);
     const clock = countingClock(new FakeClock(1_000_000));
     const scripted = scriptedIndexers();
@@ -252,9 +252,15 @@ describe('start-up Reconcile deadline', () => {
     const answer = await within(pending, 'the answer');
     assert.equal(answer.ok, true, 'the answer is served from the store');
     assert.equal(reconciling(answer), false);
+    assert.ok(answer.degraded?.includes('stale'), 'nothing watches the worktree, so the answer may be behind');
     const status = await tenant.status();
-    assert.equal(status.startup, 'ready');
+    assert.equal(status.startup, 'failed');
     assert.equal(status.startError, 'lease_held');
+    assert.ok((await tenant.handle(find('helper', repo.dir), repo.dir)).degraded?.includes('stale'), 'and so may the next one');
+
+    // A build reads the worktree and watches it from then on.
+    await buildOk(tenant, repo);
+    assert.equal((await tenant.handle(find('helper', repo.dir), repo.dir)).degraded?.includes('stale') ?? false, false);
   });
 
   it('close while the start-up is pending and an answer waits leaves no timer', async (t) => {

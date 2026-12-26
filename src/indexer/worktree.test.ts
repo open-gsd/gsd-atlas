@@ -44,6 +44,35 @@ async function namesIn(world: World, worktree: string, name: string): Promise<nu
   }
 }
 
+describe('start passes over a worktree that is gone', () => {
+  it('deleted before the listing: the others are covered and reconciled', async (t) => {
+    const world = await makeWorld(t, { files: THREE_FILES });
+    const gone = await world.addWorktree('gone');
+    fs.rmSync(gone, { recursive: true, force: true });
+    await world.indexer.start({ worktrees: [gone, world.dir] });
+    assert.equal(await namesIn(world, world.dir, 'helper'), 1);
+  });
+
+  it('deleted between the listing and its turn: the others are covered and reconciled', async (t) => {
+    let gone = '';
+    const manual = createManualEventSource();
+    // The git directory is subscribed after the listing and before any worktree is.
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      source: {
+        ...manual.source,
+        subscribeGit: (dir, handler) => {
+          fs.rmSync(gone, { recursive: true, force: true });
+          return manual.source.subscribeGit(dir, handler);
+        },
+      },
+    });
+    gone = await world.addWorktree('gone');
+    await world.indexer.start({ worktrees: [gone, world.dir] });
+    assert.equal(await namesIn(world, world.dir, 'helper'), 1);
+  });
+});
+
 describe('git directory names: the .git of a worktree leads into the common git directory or nowhere', () => {
   it('names the main worktree with the empty name and a linked worktree with its directory under worktrees', async (t) => {
     const world = await makeWorld(t, { files: THREE_FILES });
@@ -212,11 +241,10 @@ describe('Indexer worktrees: every worktree is covered by one leader over one sh
 
     assert.equal(manual.subscriptions(), 1, 'only the main worktree root is watched');
     assert.equal(await namesIn(world, hostile, 'helper'), null);
-    await assert.rejects(
-      world.indexer.start({ worktrees: [hostile] }),
-      (error: unknown) => (error as { code?: string }).code === 'unknown_worktree',
-    );
+    // Named, it is passed over as well.
+    await world.indexer.start({ worktrees: [hostile] });
     assert.equal(manual.subscriptions(), 1);
+    assert.equal(await namesIn(world, hostile, 'helper'), null);
   });
 
   it('a problem of the git watch reconciles every covered worktree and is counted', async (t) => {
