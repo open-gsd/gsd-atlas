@@ -6,10 +6,10 @@ current_phase: 6
 current_phase_name: Code Map, codegraph Adapter and Code History
 status: planning
 stopped_at: Phase 5 complete, ready to plan Phase 6
-last_updated: "2026-12-26T02:05:37.120Z"
+last_updated: "2026-12-26T02:32:10.578Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 5 complete, transitioned to Phase 6
-state_head: 9fd347af81f62c7f47615408723216f37b48ff85
+state_head: d6e47704895ad8ae8b6c56f38a8c1dffd3f6e944
 progress:
   total_phases: 10
   completed_phases: 2
@@ -212,6 +212,7 @@ Recent decisions affecting current work:
 
 - Phase 8 edited: requirements, success_criteria (MEAS-04 and criterion 6: measure wrong blocks by replaying past commits, ADR 55)
 - Phase 8 edited: edited fields: success_criteria (6), after the ADR 55 amendment of 2026-12-25
+- Phase 6 edited: requirements and evaluation item (EVAL-05 and the commit walk of HIST-04: check touch against past commits, ADR 60)
 
 ## Deferred Items
 

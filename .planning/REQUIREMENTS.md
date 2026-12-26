@@ -112,7 +112,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **HIST-01**: "When did this change?" for a file or symbol returns the commits with their messages cited, following the symbol's current span. [PRD 4.5]
 - [ ] **HIST-02**: "What changed since commit X or session Y?" returns the changed files and symbols. [PRD 4.5]
 - [ ] **HIST-03**: "When did this rule change?" for an Atlas rule or the profile returns the history of its OKF file and lifecycle keys. [FEATURES 4.5]
-- [ ] **HIST-04**: History is derived from git through Source Tree and cached per commit, with no separate history store; `git log` and `git diff-tree` run only through the Command Runner allowlist with `--no-ext-diff` and `--no-textconv`. [ADR 34 d10; SUMMARY Phase 6]
+- [ ] **HIST-04**: History is derived from git through Source Tree and cached per commit, with no separate history store; `git log` and `git diff-tree` run only through the Command Runner allowlist with `--no-ext-diff` and `--no-textconv`; the walk over past commits (each one that is not a merge, with the blobs before and after) is written once there, and the commit cases (EVAL-05) and Replay (MEAS-04) read it. [ADR 34 d10; ADR 55; ADR 60; SUMMARY Phase 6]
 - [ ] **HIST-05**: When Memory holds them, history answers link to the decisions and activity that explain the change. [PRD 4.5]
 
 ### Memory (MEM)
@@ -202,6 +202,7 @@ These run the evaluations and record the evidence for the Open GSD team's decisi
 - [ ] **EVAL-02**: Run the evaluation of linked projects (PRD 14.2 item 2) and record the evidence for the team's decision: instrument whether cross-repository questions are asked, and spike the smallest option (search-only fan-out across the gsd-atlas and gsd-core palaces from a user-level workspace declaration), measured by memory questions answered with a cited source; shared decisions, shared rules and cross-repository blast radius are described for the team, not built. [PRD 4.6, 14.2; SUMMARY Phase 7]
 - [ ] **EVAL-03**: Run the evaluation of the server store for teams (PRD 14.2 item 3) and record the evidence for the team's decision: compare per-repository SQLite on block storage, a server database as a second Fact Store implementation, and the hybrid (server database only for leases and the session ledger) in the Docker Compose and Kubernetes deployments, against criteria the team chooses. [PRD 9, 14.2; ADR 39 d6; SUMMARY Phase 13]
 - [ ] **EVAL-04**: A new evaluation is designed with the Open GSD team around what it wants Atlas to do (make an agent follow the environment's rules while building a real feature, on gsd-core and on the private Apple validation app) before any gate is added; until the team agrees what a gate tests, no phase adds one. [PRD 13]
+- [ ] **EVAL-05**: Run the commit cases (ADR 60) and record the evidence beside EVAL-01's: past commits of gsd-core and of this repository, up to a recorded commit of each, show the change to one file and ask which other existing files have to change with it; a person reads the keys of the first twenty cases before any number is reported; `touch` over the alpha back-end, `touch` over codegraph, co-change alone and a text search answer the same cases, none able to see the commit or any later one; one written rule, the same for both back-ends, turns a `touch` into a ranked list of files; the report gives for each answerer the share of the key among the first 5, 10 and 20 with 95% intervals, tests apart, the files named that were not in the commit, how often one found more than another and what could not be answered; no model takes part, nothing from the repository is run, the user's working tree is not touched and no number is a gate; the co-change answerer does not deliver COCH-01. [ADR 60; PRD 4.4, 4.5, 14.2]
 
 ## Future Requirements
 
@@ -421,10 +422,11 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | EVAL-02 | Phase 7 | Pending |
 | EVAL-03 | Phase 13 | Pending |
 | EVAL-04 | Phase 8 | Pending |
+| EVAL-05 | Phase 6 | Pending |
 
 **Coverage:**
-- v0.2 requirements: 141 total
-- Mapped to phases: 141
+- v0.2 requirements: 142 total
+- Mapped to phases: 142
 - Unmapped: 0
 
 ## Definition of Done
