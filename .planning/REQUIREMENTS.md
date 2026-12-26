@@ -111,13 +111,14 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **MAP-16**: A new or forgotten worktree of a repository somebody has built is indexed at the first request that names it, also when the store holds no other worktree; until that is done the answer says so instead of `not_indexed`. A repository nobody has built still answers `not_indexed`. [ADR 65 section 3; its open question 2 (first question, or only on `build`) is put to the team before this is planned]
 - [ ] **MAP-17**: A file event below another worktree's root (a worktree nested in the main checkout) is dropped by its path before git is asked, so writing files there starts no git process for the outer worktree. [ADR 65 section 4]
 - [ ] **MAP-18**: Compiler answers are stored once per content: the answers of one file form a set with a hash, a snapshot points at sets, and equal sets are stored once whichever tree they came from. A worktree that differs by one line adds only the sets that differ, its answers are the same as before, and the Fact Store and Precise Resolver interfaces do not change. Planned after the store's growth per worktree has been measured with MAP-14 to MAP-17 in place. [ADR 65 section 5 step 1]
+- [ ] **MAP-19**: A list of references or callers holds every file that a text search finds using the name, or says that places may be missing. That covers a name taken out of a variable that holds a module, a member read from such a variable, and a `require` whose path is computed; each has a test, and a way of taking a name that is not followed is told in the answer instead of left out. [PRD 4.4; ADR 60 d9; trial of 2026-12-25]
 
 ### Code History (HIST)
 
 - [ ] **HIST-01**: "When did this change?" for a file or symbol returns the commits with their messages cited, following the symbol's current span. [PRD 4.5]
 - [ ] **HIST-02**: "What changed since commit X or session Y?" returns the changed files and symbols. [PRD 4.5]
 - [ ] **HIST-03**: "When did this rule change?" for an Atlas rule or the profile returns the history of its OKF file and lifecycle keys. [FEATURES 4.5]
-- [ ] **HIST-04**: History is derived from git through Source Tree and cached per commit, with no separate history store; `git log` and `git diff-tree` run only through the Command Runner allowlist with `--no-ext-diff` and `--no-textconv`. [ADR 34 d10; SUMMARY Phase 6]
+- [ ] **HIST-04**: History is derived from git through Source Tree and cached per commit, with no separate history store; `git log` and `git diff-tree` run only through the Command Runner allowlist with `--no-ext-diff` and `--no-textconv`; the walk over past commits (each one that is not a merge, with the blobs before and after) is written once there, and the commit cases (EVAL-05) and Replay (MEAS-04) read it. [ADR 34 d10; ADR 55; ADR 60; SUMMARY Phase 6]
 - [ ] **HIST-05**: When Memory holds them, history answers link to the decisions and activity that explain the change. [PRD 4.5]
 
 ### Memory (MEM)
@@ -203,10 +204,11 @@ Note for planning: gsd-core's own `mempalace` capability already writes a wing p
 
 These run the evaluations and record the evidence for the Open GSD team's decision. None of them makes the decision.
 
-- [ ] **EVAL-01**: Run the evaluation of the alpha indexer against codegraph (PRD 14.2 item 1) and record the evidence for the team's decision: the shadow comparison on gsd-core at a recorded commit, by question kind, against the TypeScript compiler tier as reference, reporting agreement, gaps, freshness catch-up in events, database size and peak memory per worktree, and whether codegraph's `sync` works on a database seeded from a sibling worktree; the Swift and Objective-C half runs on the private Apple validation app on a Mac with only the outcome reported here. The routing table is not changed until the team decides. [PRD 6.4, 14.2; ADR 34; SUMMARY Phases 6, 9]
+- [ ] **EVAL-01**: Run the evaluation of the alpha indexer against codegraph (PRD 14.2 item 1) and record the evidence for the team's decision: the shadow comparison on gsd-core at a recorded commit, by question kind, against the TypeScript compiler tier and, for "who uses this name?", the files that import the name as read from their import and `require` lines (ADR 60 decision 9) as references, reporting agreement, gaps, freshness catch-up in events, database size and peak memory per worktree, and whether codegraph's `sync` works on a database seeded from a sibling worktree; the Swift and Objective-C half runs on the private Apple validation app on a Mac with only the outcome reported here. The routing table is not changed until the team decides. [PRD 6.4, 14.2; ADR 34; SUMMARY Phases 6, 9]
 - [ ] **EVAL-02**: Run the evaluation of linked projects (PRD 14.2 item 2) and record the evidence for the team's decision: instrument whether cross-repository questions are asked, and spike the smallest option (search-only fan-out across the gsd-atlas and gsd-core palaces from a user-level workspace declaration), measured by memory questions answered with a cited source; shared decisions, shared rules and cross-repository blast radius are described for the team, not built. [PRD 4.6, 14.2; SUMMARY Phase 7]
 - [ ] **EVAL-03**: Run the evaluation of the server store for teams (PRD 14.2 item 3) and record the evidence for the team's decision: compare per-repository SQLite on block storage, a server database as a second Fact Store implementation, and the hybrid (server database only for leases and the session ledger) in the Docker Compose and Kubernetes deployments, against criteria the team chooses. [PRD 9, 14.2; ADR 39 d6; SUMMARY Phase 13]
 - [ ] **EVAL-04**: A new evaluation is designed with the Open GSD team around what it wants Atlas to do (make an agent follow the environment's rules while building a real feature, on gsd-core and on the private Apple validation app) before any gate is added; until the team agrees what a gate tests, no phase adds one. [PRD 13]
+- [ ] **EVAL-05**: Run the commit cases (ADR 60) and record the evidence beside EVAL-01's: first the eight published commits of issue 60 reproduce their author's lists; then past commits of gsd-core and of this repository, up to a recorded commit of each, show the change to the code file with the most changed lines that is no test and ask which other existing files have to change with it; a person reads the keys of the first twenty cases, and the files taken out as generated, before any number is reported; `touch` over the alpha back-end, `touch` over codegraph, co-change alone and a text search answer the same cases, none able to see the commit or any later one; one written rule, the same for both back-ends, turns a `touch` into a ranked list of files; the report gives for each answerer the share of the key's code files, apart from its documents and data, among the first 5, 10 and 20 with 95% intervals, tests apart, the files named that were not in the commit, how often one found more than another and what could not be answered; no model takes part, nothing from the repository is run, the user's working tree is not touched and no number is a gate; the co-change answerer does not deliver COCH-01. [ADR 60; PRD 4.4, 4.5, 14.2]
 
 ## Future Requirements
 
@@ -372,6 +374,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | MAP-16 | Phase 6 | Pending |
 | MAP-17 | Phase 6 | Pending |
 | MAP-18 | Phase 6 | Pending |
+| MAP-19 | Phase 6 | Pending |
 | HIST-01 | Phase 6 | Pending |
 | HIST-02 | Phase 6 | Pending |
 | HIST-03 | Phase 6 | Pending |
@@ -437,10 +440,11 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | EVAL-02 | Phase 7 | Pending |
 | EVAL-03 | Phase 13 | Pending |
 | EVAL-04 | Phase 8 | Pending |
+| EVAL-05 | Phase 6 | Pending |
 
 **Coverage:**
-- v0.2 requirements: 146 total
-- Mapped to phases: 146
+- v0.2 requirements: 148 total
+- Mapped to phases: 148
 - Unmapped: 0
 
 ## Definition of Done
