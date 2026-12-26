@@ -6,10 +6,10 @@ current_phase: 6
 current_phase_name: Code Map, codegraph Adapter and Code History
 status: planning
 stopped_at: Phase 5 complete, ready to plan Phase 6
-last_updated: "2026-12-26T04:18:24.267Z"
-last_activity: 2026-12-25
+last_updated: "2026-12-26T05:32:50.382Z"
+last_activity: 2026-12-26
 last_activity_desc: Phase 5 complete, transitioned to Phase 6
-state_head: b5f2c2c364e9cc32ca0cbccad91bdacb02b8ee5f
+state_head: ffa73d8a6e9939c93204181c86dbf04b5e808d56
 progress:
   total_phases: 10
   completed_phases: 2
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-12-25)
 Phase: 6 — Code Map, codegraph Adapter and Code History
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-25 — Completed quick task 261225-u6p: is Atlas ready to run beside gsd-core development
+Last activity: 2026-12-26 — Quick task 261225-wjd: the two faults of the trial beside gsd-core
 
 ## Performance Metrics
 
@@ -208,6 +208,7 @@ Recent decisions affecting current work:
 | 261225-o95 | A documentation-only pull request runs one light job instead of the full CI | 2026-12-25 | 9d13558c | [261225-o95-light-ci-for-documentation-only-pull-requests](./quick/261225-o95-light-ci-for-documentation-only-pull-requests/) |
 | 12 | README: the setup of the published alpha in its own section | 2026-12-25 | 9fd347af | — |
 | 261225-u6p | Is Atlas ready to run beside gsd-core development: no-go for init (four edits at once time out, a deleted worktree stops indexing), command line usable in one worktree | 2026-12-25 | b5f2c2c3 | [261225-u6p-investigate-whether-atlas-is-ready-to-ru](./quick/261225-u6p-investigate-whether-atlas-is-ready-to-ru/) |
+| 261225-wjd | Simultaneous hooks no longer wait for each other, and a deleted worktree no longer stops the others | 2026-12-26 | c92af2dc | [261225-wjd-fix-the-edit-hooks-that-wait-for-each-ot](./quick/261225-wjd-fix-the-edit-hooks-that-wait-for-each-ot/) |
 
 ### Roadmap Evolution
 
