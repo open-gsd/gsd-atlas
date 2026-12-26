@@ -236,6 +236,41 @@ describe('Tenant idle round', () => {
     assert.equal(status.idle.lastRoundAt, fake.now());
   });
 
+  it('a refresh gets the slots its own jobs need, though there is only one', async (t) => {
+    const { open } = await indexedWorld(t);
+    const fake = new FakeClock(1_000_000);
+    const scripted = scriptedIndexers({ start: 'now' });
+    let pieces = 0;
+    let letGo = (): void => {};
+    const end = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    const tenant = await open({
+      clock: fake,
+      governor: createGovernor({ clock: fake, concurrency: 1 }),
+      indexerFactory: (deps) =>
+        Object.assign(scripted.factory(deps), {
+          // As the real Indexer does it: every piece of a refresh is a job of its own.
+          async refresh() {
+            const piece = deps.governor.run({ tenant: deps.tenant, class: 'maintenance', cost: 1 }, async () => {
+              pieces += 1;
+            });
+            await Promise.race([piece, end]);
+            return { processed: 1 };
+          },
+        }),
+    });
+    await eventually(() => scripted.made[0]?.starts.length === 1, 'the start-up Indexer');
+    try {
+      await tenant.handle(find('helper', 'unused'), (await tenant.status()).store.worktrees[0]?.worktree ?? '');
+      await fake.advance(IDLE);
+      await eventually(() => pieces === 1, 'the job of the refresh to get a slot');
+      await eventually(async () => (await tenant.status()).idle.rounds === 1, 'the idle round to finish');
+    } finally {
+      letGo();
+    }
+  });
+
   it('follower round: no store.maintain and no Indexer.refresh, but the rollup and the gauge still happen', async (t) => {
     const { repo, open } = await makeTenantWorld(t);
     const leader = await open();
