@@ -8,7 +8,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -19,7 +18,7 @@ import { readToken, sayHello } from '../src/host-transport/index.ts';
 import type { HostPaths } from '../src/host-transport/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import { pollUntil } from './test-helpers/child-lines.ts';
-import { pinTestHookPort } from './test-helpers/hook-port.ts';
+import { claimHookPort, pinTestHookPort } from './test-helpers/hook-port.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -60,14 +59,6 @@ interface World {
 }
 
 const payload = (repo: string, fixture: string): string => fs.readFileSync(path.join(FIXTURES, fixture), 'utf8').replaceAll('/work/demo', repo);
-
-async function freePort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as net.AddressInfo;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
-}
 
 async function makeWorld(t: TestContext): Promise<World> {
   const tmp = makeTempDir();
@@ -179,7 +170,7 @@ test('rotation reaches a running host', { skip: SKIP }, async (t) => {
   assert.equal(await world.host(), pid);
 
   // A new port: the host that listens on the old one is drained, and the next one listens where the settings say.
-  const port = await freePort();
+  const port = claimHookPort();
   const moved = await world.init('--hook-port', String(port));
   assert.equal(moved.code, 0, moved.stderr);
   await world.hostGone();
