@@ -6,10 +6,10 @@ current_phase: 6
 current_phase_name: Code Map, codegraph Adapter and Code History
 status: planning
 stopped_at: Phase 5 complete, ready to plan Phase 6
-last_updated: "2026-12-26T05:32:50.382Z"
+last_updated: "2026-12-26T05:51:14.119Z"
 last_activity: 2026-12-26
 last_activity_desc: Phase 5 complete, transitioned to Phase 6
-state_head: ffa73d8a6e9939c93204181c86dbf04b5e808d56
+state_head: e4d5adef2744d73c28aa4373c78c867d25b70499
 progress:
   total_phases: 10
   completed_phases: 2
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-12-25)
 Phase: 6 — Code Map, codegraph Adapter and Code History
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-26 — Quick task 261225-wjd: the two faults of the trial beside gsd-core
+Last activity: 2026-12-26 — Quick task 261226-0sl: one damaged worktree no longer holds up the others
 
 ## Performance Metrics
 
@@ -209,6 +209,7 @@ Recent decisions affecting current work:
 | 12 | README: the setup of the published alpha in its own section | 2026-12-25 | 9fd347af | — |
 | 261225-u6p | Is Atlas ready to run beside gsd-core development: no-go for init (four edits at once time out, a deleted worktree stops indexing), command line usable in one worktree | 2026-12-25 | b5f2c2c3 | [261225-u6p-investigate-whether-atlas-is-ready-to-ru](./quick/261225-u6p-investigate-whether-atlas-is-ready-to-ru/) |
 | 261225-wjd | Simultaneous hooks no longer wait for each other, and a deleted worktree no longer stops the others | 2026-12-26 | c92af2dc | [261225-wjd-fix-the-edit-hooks-that-wait-for-each-ot](./quick/261225-wjd-fix-the-edit-hooks-that-wait-for-each-ot/) |
+| 261226-0sl | One damaged worktree no longer holds up the others at the start, and status says why one is not watched | 2026-12-26 | e4d5adef | [261226-0sl-one-damaged-worktree-no-longer-holds-up](./quick/261226-0sl-one-damaged-worktree-no-longer-holds-up/) |
 
 ### Roadmap Evolution
 

@@ -14,7 +14,7 @@ import { makeWorld, writeFiles } from './harness.test.ts';
 import type { World } from './harness.test.ts';
 
 interface Status {
-  readonly tenant: { readonly startup: string; readonly startError?: string; readonly indexer: { readonly unwatched: readonly string[] } | null };
+  readonly tenant: { readonly startup: string; readonly startError?: string; readonly indexer: { readonly unwatched: readonly { readonly worktree: string; readonly code: string }[] } | null };
 }
 
 /** Poll until `check` holds; the work behind it runs on real I/O. */
@@ -119,7 +119,7 @@ describe('Host: a worktree the start-up passed over', () => {
     await world.host.close();
     fs.rmSync(away, { recursive: true, force: true });
     const host = await restarted(world);
-    assert.deepEqual((await host.status()).indexer?.unwatched, [away]);
+    assert.deepEqual((await host.status()).indexer?.unwatched, [{ worktree: away, code: 'gone' }]);
   });
 
   it('is forgotten once pruned, so that a new worktree there is not indexed until it is built', async (t) => {

@@ -292,7 +292,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   }
 
   /** Whether the Indexer was to cover `worktree` and does not. */
-  const unwatched = (worktree: string): boolean => indexer?.status().unwatched.includes(worktree) === true;
+  const unwatched = (worktree: string): boolean => indexer?.status().unwatched.some((each) => each.worktree === worktree) === true;
 
   /** Who holds the writer lease, when the store can say (`lease.json`); never throws. */
   const holderName = async (): Promise<LeaseHolderName | undefined> => {

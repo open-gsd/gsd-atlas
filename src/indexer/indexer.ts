@@ -63,6 +63,9 @@ const codeOf = (error: unknown): string => {
   return typeof code === 'string' && code !== '' ? code : 'internal_error';
 };
 
+/** Whether `error` is about the Indexer itself, stopped or without the writer lease, and not about one worktree. */
+const isAboutTheIndexer = (error: unknown): boolean => error instanceof IndexerError && error.code !== 'unknown_worktree';
+
 /** One worktree's Reconcile bookkeeping: the run in progress, and the one run waiting to follow it. */
 interface ReconcileSlot {
   current?: Promise<ReconcileOutcome>;
@@ -131,8 +134,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
   const counters: ProcessCounters = { batched: 0, running: 0 };
   /** The worktrees `start` and `attach` cover, by root. */
   const covered = new Map<string, Covered>();
-  /** The roots that were to be covered and could not be: gone, or not to be watched, when their turn came. */
-  const passedOver = new Set<string>();
+  /** The roots that were to be covered and could not be, each with why: `gone`, or the code of its Reconcile's error. */
+  const passedOver = new Map<string, string>();
   const slots = new Map<string, ReconcileSlot>();
   /** For each worktree with a Reconcile running: the paths other jobs committed since it began. */
   const touchedPaths = new Map<string, Set<string>>();
@@ -529,22 +532,43 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     if (entry?.unsubscribe !== undefined) await closeLate(entry.unsubscribe);
   }
 
+  /** Pass `root` over after its Reconcile failed: `gone` when it is not eligible now. When git cannot say, it is there. */
+  async function passOver(root: string, error: unknown): Promise<void> {
+    const there = await isEligible(root).catch(() => true);
+    passedOver.set(root, there ? codeOf(error) : 'gone');
+    await uncover(root);
+  }
+
   /** Cover and Reconcile each passed-over root that is eligible again. It stays passed over until that succeeded. */
   async function coverReturned(listed: readonly WorktreeInfo[]): Promise<void> {
     const eligible = eligibleWorktrees(listed, await commonDirOf());
-    for (const root of [...passedOver].sort(compareCodeUnits)) {
+    for (const root of [...passedOver.keys()].sort(compareCodeUnits)) {
+      if (stopped) return;
       const name = eligible.get(root);
-      if (name === undefined || stopped) continue;
+      if (name === undefined) {
+        passedOver.set(root, 'gone');
+        continue;
+      }
       try {
         await cover(root, name);
         // A run that began before the watch opened may have missed an edit.
         await requestReconcile(root, 'indexing', true);
         passedOver.delete(root);
-      } catch {
+      } catch (error) {
         // The next look tries it again.
-        await uncover(root);
+        await passOver(root, error);
       }
     }
+  }
+
+  /**
+   * Run `work` in turn with the changes to the worktree set, so that none of them uncovers a root another is covering.
+   * Its failure is the caller's, and what is queued behind it still runs. `work` must not wait for `start` or `attach`.
+   */
+  function inTurn(work: () => Promise<void>): Promise<void> {
+    const done = syncTail.then(work);
+    syncTail = done.catch(ignore);
+    return track(done);
   }
 
   /** Look for the passed-over roots, after the changes to the worktree set that are under way. */
@@ -565,12 +589,17 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     await syncWorktrees({
       listed,
       commonDir,
-      covered: [...covered.keys(), ...[...passedOver].filter((root) => !listedRoots.has(root))],
+      covered: [...covered.keys(), ...[...passedOver.keys()].filter((root) => !listedRoots.has(root))],
       addNew: coverAll,
       subscribe: async (root, gitDirName) => {
+        // A passed-over root had its turn above.
+        if (passedOver.has(root)) return;
         await cover(root, gitDirName);
-        await requestReconcile(root, 'indexing', false);
-        passedOver.delete(root);
+        await requestReconcile(root, 'indexing', false).catch(async (error: unknown) => {
+          if (isAboutTheIndexer(error)) throw error;
+          // The new ones after it still get their turn.
+          await passOver(root, error);
+        });
       },
       unsubscribe: uncover,
       drop: async (root) => {
@@ -618,7 +647,9 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       watchMode: degraded || activeSource === undefined ? 'reconcile-only' : activeSource.watchMode(),
       reconciling: [...slots.values()].some((slot) => slot.current !== undefined),
       lastReconcile,
-      unwatched: [...passedOver].sort(compareCodeUnits),
+      unwatched: [...passedOver]
+        .map(([worktree, code]) => ({ worktree, code }))
+        .sort((a, b) => compareCodeUnits(a.worktree, b.worktree)),
     };
   }
 
@@ -654,19 +685,27 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         for (const root of options.worktrees) {
           const name = eligible.get(root);
           if (name !== undefined) targets.push([root, name]);
-          else passedOver.add(root);
+          else passedOver.set(root, 'gone');
         }
       }
       armIdle();
       // Every subscription first, so an edit made while the first Reconcile runs is not missed.
       await watchGitDir(await commonDirOf());
       for (const [root, name] of targets) await cover(root, name);
+      // The error of one worktree never keeps another from its turn.
       for (const [root] of targets) {
-        await requestReconcile(root, 'indexing', false).catch(async (error: unknown) => {
-          // Deleted since the listing: the others still get their turn. When git cannot say, the error stands.
-          if (await isEligible(root).catch(() => true)) return unlessStopped(error);
-          passedOver.add(root);
-          await uncover(root);
+        // In turn, as `attach` is: a failure must not uncover what an attach is covering.
+        await inTurn(async () => {
+          // A sync that ran before this turn may have dropped it.
+          if (!covered.has(root)) return;
+          try {
+            await requestReconcile(root, 'indexing', false);
+            passedOver.delete(root);
+          } catch (error) {
+            if (stopped) return;
+            if (isAboutTheIndexer(error)) throw error;
+            await passOver(root, error);
+          }
         });
       }
     },
@@ -689,14 +728,12 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         armIdle();
         await watchGitDir(commonDir);
         // In turn with the changes to the worktree set: a retry that fails meanwhile must not uncover what is opening.
-        const attached = syncTail.then(async () => {
+        await inTurn(async () => {
           await cover(first, name);
           // A run that began before the watch opened may have missed an edit.
           await requestReconcile(first, 'indexing', true).catch(unlessStopped);
           passedOver.delete(first);
         });
-        syncTail = attached.catch(ignore);
-        await track(attached);
         return;
       }
       activeSource ??= first;

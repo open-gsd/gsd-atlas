@@ -44,5 +44,6 @@ export type {
   ReconcileOutcome,
   RefreshOutcome,
   StartOptions,
+  UnwatchedWorktree,
   WatchProblemRecord,
 } from './types.ts';
