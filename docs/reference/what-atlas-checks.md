@@ -260,7 +260,7 @@ When no confirmed profile is left, the check ends, and breaks that are still ope
 | Where | Not checked |
 | --- | --- |
 | Every agent hook | A hook that cannot reach the resident host, or gets no answer in time, lets the action go on. The next session is told about the outage. |
-| Claude Code and Codex | The hooks were not tried in live Claude Code or Codex sessions. |
+| Claude Code and Codex | The hooks were tried in a few live Claude Code and Codex sessions on one Mac. A `Stop` that holds a session was seen in automated tests only. |
 | Claude Code, before an edit | A hook payload over 1 MiB is not judged. |
 | Claude Code, Xcode's write tools | They were tested with made-up payloads only. |
 | Codex, installation | Codex runs no hook before a person trusts it with `/hooks`, and asks again after an entry changes. |

@@ -4,14 +4,7 @@ This guide sets up the same check in two places: a git pre-commit hook on each d
 
 Have both. `git commit --no-verify` skips the hook, and the check in CI is what still catches such a commit.
 
-`gsd-atlas` is the command that the npm package installs. The alpha on npm today, `0.1.0-alpha.0`, is older than the commands of this guide, so [build from a clone](../../README.md#developer-quickstart) and put a file named `gsd-atlas` on your path, with this content:
-
-```text
-#!/bin/sh
-exec node /path/to/gsd-atlas/dist/bin/gsd-atlas.js "$@"
-```
-
-Make it executable with `chmod +x`.
+`gsd-atlas` is the command that the npm package installs. This guide needs version `0.1.0-alpha.1` or newer.
 
 ## Install the commit hook
 
@@ -118,11 +111,11 @@ In any CI system, the job needs:
 1. The whole git history, or at least the commit that the change is compared with.
 2. Node 24.16 or newer.
 3. The dependencies of your repository, installed. A rule that needs your linter runs the ESLint that is installed there.
-4. A build of `gsd-atlas` from a clone.
+4. `gsd-atlas`, installed from npm at a version that you choose.
 5. One step that runs the check against the base commit and fails on any code other than 0:
 
    ```sh
-   node /path/to/gsd-atlas/dist/bin/gsd-atlas.js check --base "$BASE_SHA"
+   gsd-atlas check --base "$BASE_SHA"
    ```
 
 The committed rules are those of the base. A rule change or an exception that the pull request adds counts only when it carries an approval, and the report lists each approval for the reviewer.
@@ -131,7 +124,7 @@ A fresh runner holds no data about Node, so after the profile is confirmed the c
 
 ## A GitHub Actions workflow
 
-There is no published action, and none is needed. This example builds `gsd-atlas` at a commit that you choose. Replace `<full commit id of gsd-atlas>`, and install your dependencies the way your other jobs do:
+There is no published action, and none is needed. This example installs `gsd-atlas` from npm at a fixed version. Install your dependencies the way your other jobs do:
 
 ```yaml
 name: atlas
@@ -156,19 +149,12 @@ jobs:
           node-version: '24.16.0'
       - name: Install the dependencies of this repository
         run: npm ci --ignore-scripts
-      - name: Build gsd-atlas
-        env:
-          ATLAS_COMMIT: '<full commit id of gsd-atlas>'
-        run: |
-          git clone --no-checkout https://github.com/open-gsd/gsd-atlas "$RUNNER_TEMP/gsd-atlas"
-          git -C "$RUNNER_TEMP/gsd-atlas" checkout --detach "$ATLAS_COMMIT"
-          cd "$RUNNER_TEMP/gsd-atlas"
-          npm ci --ignore-scripts
-          npm run build
+      - name: Install gsd-atlas
+        run: npm install -g --ignore-scripts @opengsd/gsd-atlas@0.1.0-alpha.1
       - name: Check the change
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: node "$RUNNER_TEMP/gsd-atlas/dist/bin/gsd-atlas.js" check --base "$BASE_SHA"
+        run: gsd-atlas check --base "$BASE_SHA"
 ```
 
 The check loads your ESLint configuration, which is code of the pull request. Keep the trigger `pull_request`, not `pull_request_target`, and the read-only token.
@@ -196,7 +182,7 @@ At commit time the hook reads the folder named by `rules.sharedDir` in your user
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git clone --depth 1 https://github.com/your-org/shared-rules "$RUNNER_TEMP/shared-rules"
-          node "$RUNNER_TEMP/gsd-atlas/dist/bin/gsd-atlas.js" check --base "$BASE_SHA" --rules-dir "$RUNNER_TEMP/shared-rules"
+          gsd-atlas check --base "$BASE_SHA" --rules-dir "$RUNNER_TEMP/shared-rules"
 ```
 
 A `--rules-dir` that is not a folder that can be read, such as a mistyped path inside the clone, fails the step with exit code 1.

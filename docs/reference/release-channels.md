@@ -18,7 +18,7 @@ A channel is a version shape and an npm dist-tag with the same name. A channel h
 - `npm publish` itself refuses a prerelease version when no `--tag` is given ("You must specify a tag using --tag when publishing a prerelease version"), so a missing tag cannot put a prerelease on `latest`.
 - A version number, once published, can never be used again, even after an unpublish.
 
-The first version on npm is `0.1.0-alpha.0`. The alpha promises no date for a stable release.
+The first version on npm was `0.1.0-alpha.0`. The alpha promises no date for a stable release.
 
 ## The release workflow
 

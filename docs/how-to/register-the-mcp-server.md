@@ -100,7 +100,7 @@ When either path no longer works, run `init` again, from the new location or wit
 - Where the `~/.claude` folder exists: the two skills and the [hooks for Claude Code](../reference/cli.md#hooks-for-claude-code).
 - Where Codex is detected: the two skills in `~/.agents/skills`, and the [hooks for Codex](../reference/cli.md#hooks-for-codex) in `hooks.json` under `$CODEX_HOME`, or under `~/.codex` when that is not set. The MCP entry goes into `config.toml` of the same folder.
 
-`init --remove` takes all of it out again. See [`gsd-atlas init`](../reference/cli.md#gsd-atlas-init). The alpha on npm today, `0.1.0-alpha.0`, sets up less than this; [build from a clone](../../README.md#developer-quickstart) for all of it.
+`init --remove` takes all of it out again. See [`gsd-atlas init`](../reference/cli.md#gsd-atlas-init). Version `0.1.0-alpha.0` sets up less than this.
 
 ## Trust the hooks in Codex
 
