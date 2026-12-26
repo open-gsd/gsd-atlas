@@ -4,6 +4,10 @@ All notable changes to `@opengsd/gsd-atlas` are recorded here. The format follow
 
 ## [Unreleased]
 
+### Fixed
+
+- A look at the files around a shell command read the record of each earlier look that had run out of time three times, so in a large repository one such look made the next ones slower. Each record is now read once.
+
 ## [0.1.0-alpha.1] - 2026-12-25
 
 The first version with rules. Once a person has confirmed the environment profile of a repository, Atlas refuses an edit that breaks a rule and names the approved way.
