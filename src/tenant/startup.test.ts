@@ -314,4 +314,28 @@ describe('start-up with a worktree git cannot read', () => {
     }, 'the worktree to be watched again');
     assert.deepEqual((await tenant.status()).indexer?.unwatched, []);
   });
+
+  it('clears all of it with the retry when the only worktree could not be read', async (t) => {
+    const { repo, open } = await indexedWorld(t);
+    const index = path.join(repo.dir, '.git', 'index');
+    const kept = fs.readFileSync(index);
+    fs.writeFileSync(index, 'not an index\n');
+    fs.writeFileSync(path.join(repo.dir, 'new.toy'), 'fn arrived {\n}\n');
+
+    const clock = new FakeClock(1_000_000);
+    const tenant = await open({ clock });
+    await eventually(async () => (await tenant.status()).startup !== 'pending', 'the start-up to settle');
+    assert.equal(stale(await tenant.handle(find('helper', repo.dir), repo.dir)), true, 'nothing watches it');
+    assert.deepEqual((await tenant.status()).indexer?.unwatched, [{ worktree: repo.dir, code: 'git_failed' }]);
+
+    fs.writeFileSync(index, kept);
+    await clock.advance(DEFAULT_INDEXER_CONFIG.idleReconcileIntervalMs);
+    await eventually(async () => (await tenant.status()).indexer?.unwatched.length === 0, 'the retry to succeed');
+    const reply = await tenant.handle(find('arrived', repo.dir), repo.dir);
+    assert.match(JSON.stringify(reply.data), /new\.toy/);
+    assert.equal(stale(reply), false);
+    const status = await tenant.status();
+    assert.equal(status.startup, 'ready');
+    assert.equal(status.startError, undefined);
+  });
 });

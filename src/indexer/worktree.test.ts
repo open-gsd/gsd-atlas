@@ -261,7 +261,7 @@ describe('start passes over a worktree that is gone', () => {
     assert.equal(await namesIn(world, world.dir, 'helper'), 1);
   });
 
-  it('a Reconcile that fails while git cannot be asked reports its own error', async (t) => {
+  it('a Reconcile that fails while git cannot be asked is named with its own error', async (t) => {
     let broken = false;
     const world = await makeWorld(t, {
       files: THREE_FILES,
@@ -274,7 +274,9 @@ describe('start passes over a worktree that is gone', () => {
         },
       }),
     });
-    await assert.rejects(world.indexer.start({ worktrees: [world.dir] }), /the snapshot failed/);
+    await world.indexer.start({ worktrees: [world.dir] });
+    // A plain error has no code of its own; that git cannot be asked does not turn it into `gone`.
+    assert.deepEqual(world.indexer.status().unwatched, [{ worktree: world.dir, code: 'internal_error' }]);
   });
 });
 
@@ -313,11 +315,11 @@ describe('start gives each worktree its own first Reconcile', () => {
     });
   }
 
-  it('rejects with the first error when every worktree failed, and keeps them all to be tried again', async (t) => {
+  it('resolves when every worktree failed, and names them all to be tried again', async (t) => {
     const { world, manual, roots, next } = await threeBuilt(t);
     for (const root of roots) await damageIndex(world, root);
 
-    await assert.rejects(next.start({ worktrees: roots }), { code: 'git_failed' });
+    await next.start({ worktrees: roots });
 
     assert.deepEqual(
       next.status().unwatched,
@@ -379,6 +381,68 @@ describe('start gives each worktree its own first Reconcile', () => {
 
     await assert.rejects(next.start({ worktrees: roots }), { code: 'lease_held' });
     assert.deepEqual(next.status().unwatched, []);
+
+    // The turns that follow are not held up by the one that rejected.
+    other.release();
+    await next.attach(roots[0] as string);
+    assert.equal(await namesIn(world, roots[0] as string, 'arrived'), 1);
+  });
+
+  it('a build attaching while the turn of start fails leaves the worktree watched', async (t) => {
+    let failing = false;
+    let attaching = false;
+    let entered = (): void => {};
+    let release = (): void => {};
+    let listed = (): void => {};
+    const inside = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const attachListed = new Promise<void>((resolve) => {
+      listed = resolve;
+    });
+    const manual = createManualEventSource();
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      source: manual.source,
+      wrapTree: (tree) => ({
+        ...tree,
+        worktrees: async () => {
+          const found = await tree.worktrees();
+          if (attaching) listed();
+          return found;
+        },
+        // Only the first Reconcile of `start` fails.
+        snapshot: async (root) => {
+          if (!failing) return tree.snapshot(root);
+          failing = false;
+          entered();
+          await gate;
+          throw new Error('the snapshot failed');
+        },
+      }),
+    });
+    const other = await world.addWorktree('other');
+
+    failing = true;
+    const started = world.indexer.start({ worktrees: [other] });
+    await inside;
+    attaching = true;
+    const attached = world.indexer.attach(other);
+    await attachListed;
+    // Past its listing, the attach asks for no more I/O before it has asked for its Reconcile.
+    await new Promise((resolve) => setImmediate(resolve));
+    release();
+    await Promise.all([started, attached]);
+
+    assert.deepEqual(world.indexer.status().unwatched, []);
+    assert.equal(manual.subscriptions(), 1, 'it is watched');
+    writeFiles(other, { 'new.toy': 'fn arrived {\n}\n' });
+    manual.emit(other, 'new.toy');
+    await world.clock.advance(debounceMs);
+    await eventually(async () => (await namesIn(world, other, 'arrived')) === 1, 'the change to be indexed');
   });
 
   it('an Indexer stopped during the first Reconcile, as on a lost lease, names no worktree', async (t) => {
