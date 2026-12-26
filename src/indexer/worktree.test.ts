@@ -374,6 +374,95 @@ describe('start gives each worktree its own first Reconcile', () => {
     assert.equal(manual.subscriptions(), 2);
   });
 
+  /**
+   * A `start` of two built worktrees, `one` and `two`, held in the turn of `one` while a change of the worktree set is
+   * reported: the sync for it runs before the turn of `two`. `finish` lets both go on and waits for the start.
+   */
+  async function heldBetweenTurns(t: TestContext, unsubscribing: (two: string) => void = () => {}) {
+    let one = '';
+    let two = '';
+    let holding = false;
+    let entered = (): void => {};
+    let release = (): void => {};
+    const inside = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const manual = createManualEventSource();
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      wrapTree: (tree) => ({
+        ...tree,
+        snapshot: async (root) => {
+          if (holding && root === one) {
+            holding = false;
+            entered();
+            await gate;
+          }
+          return tree.snapshot(root);
+        },
+      }),
+    });
+    one = await world.addWorktree('one');
+    two = await world.addWorktree('two');
+    for (const root of [one, two]) await world.indexer.build(root);
+    await world.indexer.stop();
+    const next = world.another({
+      source: {
+        ...manual.source,
+        subscribe: async (root, handler) => {
+          const unsubscribe = await manual.source.subscribe(root, handler);
+          return async () => {
+            if (root === two) unsubscribing(two);
+            await unsubscribe();
+          };
+        },
+      },
+    });
+
+    holding = true;
+    const started = next.start({ worktrees: [one, two] });
+    await inside;
+    const finish = async (): Promise<void> => {
+      release();
+      await started;
+    };
+    return { world, manual, next, one, two, finish };
+  }
+
+  it('a root the sync dropped before its turn, and that is back, is left as not built', async (t) => {
+    const { world, manual, next, two, finish } = await heldBetweenTurns(t, (root) => fs.renameSync(`${root}.moved`, root));
+    // Away when the sync looks, and back before its turn comes.
+    fs.renameSync(two, `${two}.moved`);
+    manual.emitWorktrees();
+    await finish();
+
+    assert.equal(await namesIn(world, two, 'helper'), null);
+    assert.deepEqual(next.status().unwatched, []);
+    assert.equal(manual.subscriptions(), 1);
+
+    await next.build(two);
+    await next.attach(two);
+    assert.equal(manual.subscriptions(), 2);
+  });
+
+  it('a root the sync dropped before its turn, and that was removed, is not named', async (t) => {
+    const { world, manual, next, one, two, finish } = await heldBetweenTurns(t);
+    await world.repo.git(['worktree', 'remove', '--force', two]);
+    manual.emitWorktrees();
+    await finish();
+    assert.deepEqual(next.status().unwatched, []);
+
+    await world.repo.git(['worktree', 'add', '--detach', two, 'HEAD']);
+    manual.emitWorktrees();
+    // An attach takes its turn after the sync, so the sync is over when it resolves.
+    await next.attach(one);
+    assert.equal(await namesIn(world, two, 'helper'), null, 'it waits for a build');
+    assert.equal(manual.subscriptions(), 1);
+  });
+
   it('a writer lease held elsewhere still rejects the start, and names no worktree', async (t) => {
     const { world, roots, next } = await threeBuilt(t);
     const other = world.store.writer();
