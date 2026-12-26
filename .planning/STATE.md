@@ -212,7 +212,7 @@ Recent decisions affecting current work:
 
 - Phase 8 edited: requirements, success_criteria (MEAS-04 and criterion 6: measure wrong blocks by replaying past commits, ADR 55)
 - Phase 8 edited: edited fields: success_criteria (6), after the ADR 55 amendment of 2026-12-25
-- Phase 6 edited: requirements and evaluation item (EVAL-05 and the commit walk of HIST-04: check touch against past commits, ADR 60)
+- Phase 6 edited: requirements and evaluation item (EVAL-05 and the commit walk of HIST-04: check touch against past commits, ADR 60; then MAP-19 and a second reference for EVAL-01, after the cases published in issue 60)
 
 ## Deferred Items
 
