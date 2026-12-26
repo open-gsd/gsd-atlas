@@ -31,6 +31,10 @@ files:
 - A fresh clone can say "Not from this session" about a file with mixed line endings that nobody changed.
 - Advice is not told after a shell command, only breaks.
 
+**Worktrees**
+
+- When git's index of a worktree is damaged while Atlas already watches it, this is not told reliably: a changed file whose event was missed is named nowhere, `unwatched` stays empty, and by reading the code the answers carry no `stale`. The idle Reconcile ignores the error (`armIdle` in `src/indexer/indexer.ts`). Proved in the review of quick task 261226-0sl; it can be planned with the worktree work of Phase 6 (ADR 65).
+
 **Other**
 
 - "Exceptions to review" is kept in memory only and is gone after a restart. The counts for shadow and grilling have no producer. `lookup()` has no caller in production.
