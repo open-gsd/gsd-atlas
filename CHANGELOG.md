@@ -7,7 +7,7 @@ All notable changes to `@opengsd/gsd-atlas` are recorded here. The format follow
 ### Fixed
 
 - With four or more edit hooks or questions at the same moment, each waited two seconds and then went on with files that were not up to date, because each held one of the places that the work it waited for needed. A request now takes its place after it has waited.
-- A worktree folder deleted without git, while Atlas was not running, stopped Atlas from watching and updating every worktree of the repository, with nothing in the answers to say so. The others now start. When watching cannot start for another reason, `gsd-atlas status` says `startup: failed` and code answers carry `stale`.
+- A worktree folder deleted without git, while Atlas was not running, stopped Atlas from watching and updating every worktree of the repository, with nothing in the answers to say so. The others now start. A folder that was missing then is watched once it is back, and until then its answers carry `stale` and `gsd-atlas status` names it under `unwatched`. When watching cannot start for another reason, `status` says `startup: failed`, and code and `atlas_status` answers carry `stale`.
 - A look at the files around a shell command read the record of each earlier look that had run out of time three times, so in a large repository one such look made the next ones slower. Each record is now read once.
 
 ## [0.1.0-alpha.1] - 2026-12-25

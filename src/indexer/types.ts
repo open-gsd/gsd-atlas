@@ -180,6 +180,11 @@ export interface IndexerStatus {
   readonly reconciling: boolean;
   /** The last completed Reconcile, or null before any. */
   readonly lastReconcile: LastReconcile | null;
+  /**
+   * The roots that were to be covered and are not, sorted: gone, or not to be watched, when their turn came. Each is
+   * covered once it is eligible again, looked for when the worktree set changes and at each idle tick.
+   */
+  readonly unwatched: readonly string[];
 }
 
 /** Options of {@link Indexer.start}. */

@@ -291,6 +291,9 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     return indexer;
   }
 
+  /** Whether the Indexer was to cover `worktree` and does not. */
+  const unwatched = (worktree: string): boolean => indexer?.status().unwatched.includes(worktree) === true;
+
   /** Who holds the writer lease, when the store can say (`lease.json`); never throws. */
   const holderName = async (): Promise<LeaseHolderName | undefined> => {
     try {
@@ -913,6 +916,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     read: () => Promise<Envelope>,
     started: number,
     startingBefore: boolean,
+    unwatchedBefore: boolean,
   ): Promise<Envelope> {
     let answered: Envelope;
     try {
@@ -938,7 +942,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     };
     if (startingBefore || starting !== undefined) mark('reconciling');
     // After a start that failed nothing watches the worktree, so what the store holds may be behind.
-    if (startError !== undefined && !builtSince.has(worktree)) mark('stale');
+    // The same for a worktree the Indexer passed over; before the read too, as it may be covered meanwhile.
+    if ((startError !== undefined && !builtSince.has(worktree)) || unwatchedBefore || unwatched(worktree)) mark('stale');
     const envelope = explained(lagging, worktree);
     const elapsed = clock.now() - started;
     // The last failure of the precise tier, for `tierInfo`: an answer that resolves either names one or clears it.
@@ -972,8 +977,9 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       await startupGate();
       // Read before the query too: the start-up may settle while the query still holds what it read before that.
       const startingBefore = starting !== undefined;
+      const unwatchedBefore = unwatched(worktree);
       const read = await query.ready({ ...request, worktree }).catch((error: unknown) => () => Promise.reject(error as Error));
-      return turn(() => answer(request, worktree, read, started, startingBefore));
+      return turn(() => answer(request, worktree, read, started, startingBefore, unwatchedBefore));
     },
 
     async build(worktree: string): Promise<Envelope> {
