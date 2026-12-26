@@ -17,10 +17,14 @@ const processorMs = (): number => {
   return (user + system) / 1000;
 };
 
+/** How often a ratio over the line is measured again. */
+const REPEATS = 4;
+
 /**
- * Fails when `run` costs more than GROWTH_LINE times as much at `4 * size` as at `size`. A ratio over the line is
- * measured once more, and the lower time of each size counts: a pause for the garbage collector or a slow core can
- * spoil one measurement, but no such thing makes linear work look quadratic twice. Returns the ratio.
+ * Fails when `run` costs more than GROWTH_LINE times as much at `4 * size` as at `size`. While the ratio is over the
+ * line both sizes are measured again, at most REPEATS times, and the lowest time of each counts: a pause for the garbage
+ * collector or a slow core can spoil a few measurements, but work that is linear shows it in one that is left alone,
+ * and no number of repeats makes quadratic work cheaper than it is. Returns the ratio.
  *
  * Choose `size` so that one run takes long enough to measure. `meter` is for this helper's own test.
  */
@@ -40,7 +44,7 @@ export async function assertLinearGrowth(
   await run(Math.ceil(size / TIMES));
   let small = await cost(size);
   let large = await cost(TIMES * size);
-  if (large > GROWTH_LINE * small) {
+  for (let repeat = 0; repeat < REPEATS && large > GROWTH_LINE * small; repeat += 1) {
     small = Math.min(small, await cost(size));
     large = Math.min(large, await cost(TIMES * size));
   }

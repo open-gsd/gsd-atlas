@@ -523,7 +523,7 @@ test('deeply nested tests are read as fast as any code', async () => {
     [(deep: number) => `${'if (widgets.spin) { '.repeat(deep)}widgets.spin();${' }'.repeat(deep)}`, 'nested if blocks'],
   ] as const;
   for (const [code, shape] of shapes) {
-    await assertLinearGrowth(shape, 4_000,async (deep) => assert.ok((await guards(`${NS}${code(deep)}`)).length > 0, shape));
+    await assertLinearGrowth(shape, 4_000, async (deep) => assert.ok((await guards(`${NS}${code(deep)}`)).length > 0, shape));
   }
 });
 
