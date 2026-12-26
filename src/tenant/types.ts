@@ -203,9 +203,10 @@ export interface TenantStatus {
   readonly startError?: string;
   /**
    * The start-up Reconcile: `pending` while an Indexer started for the worktrees the store already indexes has not
-   * finished (answers carry `reconciling`), `ready` once it settled, `none` when nothing was started.
+   * finished (answers carry `reconciling`), `ready` once it finished, `failed` when it did not (`startError` says why, and
+   * answers carry `stale`), `none` when nothing was started.
    */
-  readonly startup: 'pending' | 'ready' | 'none';
+  readonly startup: 'pending' | 'ready' | 'failed' | 'none';
   /**
    * Idle maintenance (STO-10): `rounds` finished rounds (one that yielded to a request is not finished), when the
    * last one ended, and `failedSteps` steps that failed and were swallowed so the later steps could still run.
@@ -228,11 +229,17 @@ export interface ExplainSummary {
   readonly cache?: string;
 }
 
+/** Runs `work` when it is its turn, or answers for it without running it. */
+export type Turn = (work: () => Promise<Envelope>) => Promise<Envelope>;
+
 export interface Tenant {
   readonly storeId: string;
   readonly location: StoreLocation;
-  /** Answer a code request (`code_find`, `code_refs`, `code_context`, `code_impact`, `atlas_status`) for `worktree`. */
-  handle(request: Request, worktree: string): Promise<Envelope>;
+  /**
+   * Answer a code request (`code_find`, `code_refs`, `code_context`, `code_impact`, `atlas_status`) for `worktree`. What
+   * the request waits for happens first; `turn` then runs the part that works (the Host: in a Governor slot).
+   */
+  handle(request: Request, worktree: string, turn?: Turn): Promise<Envelope>;
   /** Index `worktree` and then watch it (D-11). `lease_held` on a follower. */
   build(worktree: string): Promise<Envelope>;
   /**

@@ -144,79 +144,86 @@ async function prepare<I extends CommonInput>(
 export function createQuery(deps: QueryDeps): Query {
   const config: QueryConfig = resolveQueryConfig(deps.config);
 
-  return {
-    async ask(request: Request): Promise<Envelope> {
-      if (request.protocol !== PROTOCOL_VERSION) {
-        return errorEnvelope(
+  /**
+   * Everything a request waits for (its fresh paths) happens here, and what comes back reads the store. A caller that
+   * holds a Governor slot takes it only for that second part.
+   */
+  async function ready(request: Request): Promise<() => Promise<Envelope>> {
+    const done = (envelope: Envelope) => () => Promise.resolve(envelope);
+    if (request.protocol !== PROTOCOL_VERSION) {
+      return done(
+        errorEnvelope(
           'unsupported_protocol',
           `protocol ${say(String(request.protocol))} is not supported; this host speaks protocol ${String(PROTOCOL_VERSION)}`,
-        );
-      }
+        ),
+      );
+    }
 
-      switch (request.kind) {
-        case 'code_find': {
-          const ready = await prepare(deps, config, request, 'code_find', codeFindSchema, (input, worktree) => ({
-            worktree,
-            name: input.name,
-            kind: input.kind,
-            mode: input.mode ?? 'auto',
-            cwd: input.cwd,
-          }));
-          if ('error' in ready) return ready.error;
-          // `kind: adr` is not a symbol kind: it asks where an ADR is (plan 03-28).
-          return ready.input.kind === ADR_KIND ? runAdrFind(ready.ctx, ready.input) : runFind(ready.ctx, ready.input);
-        }
-        case 'code_refs': {
-          const ready = await prepare(deps, config, request, 'code_refs', codeRefsSchema, (input, worktree) => ({
-            worktree,
-            name: input.name,
-            kind: input.kind,
-            mode: 'refs',
-            path: input.path,
-            cwd: input.cwd,
-          }));
-          if ('error' in ready) return ready.error;
-          return ready.input.kind === ADR_KIND ? runAdrRefs(ready.ctx, ready.input) : runRefs(ready.ctx, ready.input);
-        }
-        case 'code_context': {
-          const ready = await prepare(deps, config, request, 'code_context', codeContextSchema, (input, worktree) => ({
-            worktree,
-            name: input.name,
-            mode: 'context',
-            path: input.path,
-            cwd: input.cwd,
-          }));
-          return 'error' in ready ? ready.error : runContext(ready.ctx, ready.input);
-        }
-        case 'code_impact': {
-          const ready = await prepare(deps, config, request, 'code_impact', codeImpactSchema, (input, worktree) => ({
-            worktree,
-            name: input.name,
-            // The depth changes which items exist, so a cursor belongs to the depth it was issued at.
-            mode: `impact-${String(Math.min(input.depth ?? config.impactDefaultDepth, config.impactMaxDepth))}`,
-            path: input.path,
-            cwd: input.cwd,
-          }));
-          return 'error' in ready ? ready.error : runImpact(ready.ctx, ready.input);
-        }
-        case 'code_explain': {
-          // Explain reads what is stored: it has no cursor and takes no fresh paths, so its mode is part of no ranking.
-          const ready = await prepare(deps, config, request, 'code_explain', codeExplainSchema, (_input, worktree) => ({
-            worktree,
-            name: '',
-            mode: 'explain',
-          }));
-          return 'error' in ready ? ready.error : runExplain(ready.ctx, ready.input);
-        }
-        case 'atlas_status': {
-          // Status reports state: it has no budget, cursor or fresh paths, so only its own arguments are checked.
-          const parsed = repoOnlySchema.safeParse(argsObject(request.args));
-          if (!parsed.success) return invalidArgs(parsed.error);
-          return runStatus(deps.status, request.worktree ?? parsed.data.repo);
-        }
-        default:
-          return errorEnvelope('unknown_kind', `request kind ${say(JSON.stringify(request.kind))} is not known to this host`);
+    switch (request.kind) {
+      case 'code_find': {
+        const ready = await prepare(deps, config, request, 'code_find', codeFindSchema, (input, worktree) => ({
+          worktree,
+          name: input.name,
+          kind: input.kind,
+          mode: input.mode ?? 'auto',
+          cwd: input.cwd,
+        }));
+        if ('error' in ready) return done(ready.error);
+        // `kind: adr` is not a symbol kind: it asks where an ADR is (plan 03-28).
+        return () => (ready.input.kind === ADR_KIND ? runAdrFind(ready.ctx, ready.input) : runFind(ready.ctx, ready.input));
       }
-    },
-  };
+      case 'code_refs': {
+        const ready = await prepare(deps, config, request, 'code_refs', codeRefsSchema, (input, worktree) => ({
+          worktree,
+          name: input.name,
+          kind: input.kind,
+          mode: 'refs',
+          path: input.path,
+          cwd: input.cwd,
+        }));
+        if ('error' in ready) return done(ready.error);
+        return () => (ready.input.kind === ADR_KIND ? runAdrRefs(ready.ctx, ready.input) : runRefs(ready.ctx, ready.input));
+      }
+      case 'code_context': {
+        const ready = await prepare(deps, config, request, 'code_context', codeContextSchema, (input, worktree) => ({
+          worktree,
+          name: input.name,
+          mode: 'context',
+          path: input.path,
+          cwd: input.cwd,
+        }));
+        return 'error' in ready ? done(ready.error) : () => runContext(ready.ctx, ready.input);
+      }
+      case 'code_impact': {
+        const ready = await prepare(deps, config, request, 'code_impact', codeImpactSchema, (input, worktree) => ({
+          worktree,
+          name: input.name,
+          // The depth changes which items exist, so a cursor belongs to the depth it was issued at.
+          mode: `impact-${String(Math.min(input.depth ?? config.impactDefaultDepth, config.impactMaxDepth))}`,
+          path: input.path,
+          cwd: input.cwd,
+        }));
+        return 'error' in ready ? done(ready.error) : () => runImpact(ready.ctx, ready.input);
+      }
+      case 'code_explain': {
+        // Explain reads what is stored: it has no cursor and takes no fresh paths, so its mode is part of no ranking.
+        const ready = await prepare(deps, config, request, 'code_explain', codeExplainSchema, (_input, worktree) => ({
+          worktree,
+          name: '',
+          mode: 'explain',
+        }));
+        return 'error' in ready ? done(ready.error) : () => runExplain(ready.ctx, ready.input);
+      }
+      case 'atlas_status': {
+        // Status reports state: it has no budget, cursor or fresh paths, so only its own arguments are checked.
+        const parsed = repoOnlySchema.safeParse(argsObject(request.args));
+        if (!parsed.success) return done(invalidArgs(parsed.error));
+        return () => runStatus(deps.status, request.worktree ?? parsed.data.repo);
+      }
+      default:
+        return done(errorEnvelope('unknown_kind', `request kind ${say(JSON.stringify(request.kind))} is not known to this host`));
+    }
+}
+
+  return { ready, ask: async (request) => (await ready(request))() };
 }

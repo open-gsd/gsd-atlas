@@ -13,7 +13,7 @@ import { IDLE_MAINTENANCE, StoreClosed, UnknownWorktree, WriterBusy, openFactSto
 import type { FactStore, MaintenanceResult, ResolveResult, Resolver } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, createAnswerId, createSessionId, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Diagnostic, Envelope, ProjectContextProvider, Request } from '../facts/index.ts';
-import { DEFAULT_INDEXER_CONFIG, IndexerError, createIndexer, createModuleHost } from '../indexer/index.ts';
+import { DEFAULT_INDEXER_CONFIG, IndexerError, createIndexer, createModuleHost, eligibleWorktrees } from '../indexer/index.ts';
 import type { BuildResult, Indexer, IndexerNotice, ModuleHost } from '../indexer/index.ts';
 import { readGrammarVersion, resolveModules } from '../lang/index.ts';
 import { createNoopMetrics, openMetrics } from '../metrics/index.ts';
@@ -38,7 +38,7 @@ import { createOutputFilter, createTenantProjectProvider, preciseAdapterIds } fr
 import type { ProjectProvider } from './project.ts';
 import { createStatusPort } from './status-port.ts';
 import { BUILD_SCHEMA, MAINTAIN_SCHEMA, STATUS_SCHEMA } from './types.ts';
-import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, TaskReport, Tenant, TenantDeps, TenantStatus, TenantTuning } from './types.ts';
+import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, TaskReport, Tenant, TenantDeps, TenantStatus, TenantTuning, Turn } from './types.ts';
 
 /** The part of a `code_explain` fact explanation that `explainSummary` reads. */
 interface ExplanationShape {
@@ -265,6 +265,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   let indexer: Indexer | undefined;
   let closing: Promise<void> | undefined;
   let startError: string | undefined;
+  /** The worktrees a build has read and watched since a start that failed. */
+  const builtSince = new Set<string>();
 
   /** The Indexer of this tenant, created on first need. Never after close, never without the writer lease (STO-08). */
   function getIndexer(): Indexer {
@@ -288,6 +290,9 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     }
     return indexer;
   }
+
+  /** Whether the Indexer was to cover `worktree` and does not. */
+  const unwatched = (worktree: string): boolean => indexer?.status().unwatched.includes(worktree) === true;
 
   /** Who holds the writer lease, when the store can say (`lease.json`); never throws. */
   const holderName = async (): Promise<LeaseHolderName | undefined> => {
@@ -382,8 +387,12 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       if (!status.worktrees.some((entry) => entry.worktree === worktree)) {
         return { complete: true, stalePaths: [], invalid: [] };
       }
-      if (leaseLost || !status.writerLeaseHeld) return followerFresh.ensureFresh(worktree, paths, waitMs);
-      return getIndexer().ensureFresh(worktree, paths, waitMs);
+      if (!leaseLost && status.writerLeaseHeld) return getIndexer().ensureFresh(worktree, paths, waitMs);
+      // A follower parses in this very call, so the call is work and takes a slot. The Indexer's jobs take their own.
+      const parsed = await governor.run({ tenant: identity.storeId, class: 'fresh', cost: 1 }, () =>
+        followerFresh.ensureFresh(worktree, paths, waitMs),
+      );
+      return parsed.kind === 'ok' ? parsed.value : { complete: false, stalePaths: paths, invalid: [] };
     },
   };
 
@@ -526,20 +535,18 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   }
 
   /**
-   * Start the Indexer for `indexed`, the worktrees the store already indexes (the ones git still lists). Only a
-   * writer-lease holder calls this (STO-08), and never twice at once.
+   * Start the Indexer for `indexed`, the worktrees the store already indexes; it passes over those that are gone. Only
+   * a writer-lease holder calls this (STO-08), and never twice at once.
    */
   function beginIndexing(indexed: readonly string[]): void {
     if (closed || starting !== undefined || indexed.length === 0) return;
     startError = undefined;
+    builtSince.clear();
+    startAttempted = true;
     const work = (async () => {
-      const listed = new Set((await tree.worktrees()).filter((entry) => !entry.bare).map((entry) => entry.path));
-      const targets = indexed.filter((worktree) => listed.has(worktree));
-      if (targets.length === 0 || closed) return;
-      startAttempted = true;
-      await getIndexer().start({ worktrees: targets });
+      await getIndexer().start({ worktrees: indexed });
       // The start-up Reconcile is done and the project has been described: start the compiler worker in the background.
-      warmStart(targets);
+      warmStart(indexed);
     })();
     const mine: Promise<void> = work
       .catch((error: unknown) => {
@@ -688,13 +695,18 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       if (indexer !== undefined) {
         const listed = await tree
           .worktrees()
-          .then((entries) => new Set(entries.filter((entry) => !entry.bare).map((entry) => entry.path)))
-          .catch(() => new Set<string>());
+          .then((entries) => eligibleWorktrees(entries, identity.commonDir))
+          .catch(() => new Map<string, string>());
         for (const entry of (await store.status()).worktrees) {
           if (!listed.has(entry.worktree)) continue;
           if (shouldYield()) return;
-          const step = await attempt(() => getIndexer().refresh(entry.worktree));
-          if (step.kind === 'busy') return;
+          // A refresh waits for jobs of its own, so it only takes a turn to be let in and holds no slot meanwhile.
+          if ((await attempt(() => Promise.resolve())).kind === 'busy') return;
+          await getIndexer()
+            .refresh(entry.worktree)
+            .catch(() => {
+              idleFailedSteps += 1;
+            });
         }
       }
     }
@@ -736,7 +748,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       indexer: indexer?.status() ?? null,
       governor: governor.status(),
       metrics: metrics.status(),
-      startup: startingBefore || starting !== undefined ? 'pending' : startAttempted ? 'ready' : 'none',
+      startup: startingBefore || starting !== undefined ? 'pending' : startError !== undefined ? 'failed' : startAttempted ? 'ready' : 'none',
       idle: { lastRoundAt: idleLastRoundAt, rounds: idleRounds, failedSteps: idleFailedSteps },
       ...(startError === undefined ? {} : { startError }),
     };
@@ -897,58 +909,77 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     }
   }
 
+  /** The part of a code request that works: read the store, then stamp and record the answer. */
+  async function answer(
+    request: Request,
+    worktree: string,
+    read: () => Promise<Envelope>,
+    started: number,
+    startingBefore: boolean,
+    unwatchedBefore: boolean,
+  ): Promise<Envelope> {
+    let answered: Envelope;
+    try {
+      answered = await read();
+    } catch (error) {
+      // The store closed itself (a failed recovery, plan 02-31): an answer, not an internal error.
+      if (error instanceof StoreClosed) {
+        idle.touch();
+        return storeUnavailableEnvelope();
+      }
+      // Plan 03-32: anything else is a bug in atlas. The Host turns it into an `internal_error` envelope; the recorder keeps an
+      // event for it (the tool, the arguments and the code, never the message) so `status` can point at `gsd-atlas bug`.
+      recording(() => {
+        const event = flightFailure(request, clock.now() - started, createAnswerId());
+        if (event !== null) appendFlight(event);
+      });
+      throw error;
+    }
+    // Until the start-up Reconcile settles, an answer may lag the working tree: say so (D-02).
+    let lagging = answered;
+    const mark = (code: DegradedCode): void => {
+      if (lagging.ok && !(lagging.degraded ?? []).includes(code)) lagging = { ...lagging, degraded: [...(lagging.degraded ?? []), code] };
+    };
+    if (startingBefore || starting !== undefined) mark('reconciling');
+    // After a start that failed nothing watches the worktree, so what the store holds may be behind.
+    // The same for a worktree the Indexer passed over; before the read too, as it may be covered meanwhile.
+    if ((startError !== undefined && !builtSince.has(worktree)) || unwatchedBefore || unwatched(worktree)) mark('stale');
+    const envelope = explained(lagging, worktree);
+    const elapsed = clock.now() - started;
+    // The last failure of the precise tier, for `tierInfo`: an answer that resolves either names one or clears it.
+    if (envelope.ok && RESOLVING_KINDS.has(request.kind)) {
+      preciseFailure = FAILURE_CODES.find((code) => (envelope.degraded ?? []).includes(code));
+    }
+    // The answer id is added once the answer exists (D-16); it holds no content. The same id goes to the recorder.
+    const id = isAnsweredKind(request.kind) ? createAnswerId() : undefined;
+    const stamped = id === undefined ? envelope : { ...envelope, answer_id: id };
+    recording(() => {
+      const event = answerEvent(request.kind, envelope, elapsed);
+      if (event !== null) metrics.record(event);
+    });
+    recording(() => {
+      if (id === undefined) return;
+      const event = flightAnswer(request, envelope, elapsed, id);
+      if (event !== null) appendFlight(event);
+    });
+    idle.touch();
+    return stamped;
+  }
+
   return {
     storeId: identity.storeId,
     location,
 
-    async handle(request: Request, worktree: string): Promise<Envelope> {
+    async handle(request: Request, worktree: string, turn: Turn = (work) => work()): Promise<Envelope> {
       const started = clock.now();
       idle.touch();
+      // Both waits are for jobs of the Indexer, which need slots: they come before the turn.
       await startupGate();
       // Read before the query too: the start-up may settle while the query still holds what it read before that.
       const startingBefore = starting !== undefined;
-      let answered: Envelope;
-      try {
-        answered = await query.ask({ ...request, worktree });
-      } catch (error) {
-        // The store closed itself (a failed recovery, plan 02-31): an answer, not an internal error.
-        if (error instanceof StoreClosed) {
-          idle.touch();
-          return storeUnavailableEnvelope();
-        }
-        // Plan 03-32: anything else is a bug in atlas. The Host turns it into an `internal_error` envelope; the recorder keeps an
-        // event for it (the tool, the arguments and the code, never the message) so `status` can point at `gsd-atlas bug`.
-        recording(() => {
-          const event = flightFailure(request, clock.now() - started, createAnswerId());
-          if (event !== null) appendFlight(event);
-        });
-        throw error;
-      }
-      // Until the start-up Reconcile settles, an answer may lag the working tree: say so (D-02).
-      const lagging =
-        answered.ok && (startingBefore || starting !== undefined) && !(answered.degraded ?? []).includes('reconciling')
-          ? { ...answered, degraded: [...(answered.degraded ?? []), 'reconciling' as const] }
-          : answered;
-      const envelope = explained(lagging, worktree);
-      const elapsed = clock.now() - started;
-      // The last failure of the precise tier, for `tierInfo`: an answer that resolves either names one or clears it.
-      if (envelope.ok && RESOLVING_KINDS.has(request.kind)) {
-        preciseFailure = FAILURE_CODES.find((code) => (envelope.degraded ?? []).includes(code));
-      }
-      // The answer id is added once the answer exists (D-16); it holds no content. The same id goes to the recorder.
-      const id = isAnsweredKind(request.kind) ? createAnswerId() : undefined;
-      const stamped = id === undefined ? envelope : { ...envelope, answer_id: id };
-      recording(() => {
-        const event = answerEvent(request.kind, envelope, elapsed);
-        if (event !== null) metrics.record(event);
-      });
-      recording(() => {
-        if (id === undefined) return;
-        const event = flightAnswer(request, envelope, elapsed, id);
-        if (event !== null) appendFlight(event);
-      });
-      idle.touch();
-      return stamped;
+      const unwatchedBefore = unwatched(worktree);
+      const read = await query.ready({ ...request, worktree }).catch((error: unknown) => () => Promise.reject(error as Error));
+      return turn(() => answer(request, worktree, read, started, startingBefore, unwatchedBefore));
     },
 
     async build(worktree: string): Promise<Envelope> {
@@ -958,6 +989,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         const ix = getIndexer();
         const result = await ix.build(worktree);
         await ix.attach(worktree);
+        builtSince.add(worktree);
         // Plan 03-29: the compiler is asked about every reference site before the build returns, so the first question is a
         // cache hit. A pass that cannot finish in its bound leaves the build successful, with a note.
         const timedOut = await buildPass(worktree);

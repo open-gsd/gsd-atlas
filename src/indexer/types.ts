@@ -180,6 +180,12 @@ export interface IndexerStatus {
   readonly reconciling: boolean;
   /** The last completed Reconcile, or null before any. */
   readonly lastReconcile: LastReconcile | null;
+  /**
+   * The roots that were to be covered and are not, sorted: gone, or not to be watched, when their turn came. Each is
+   * covered once it is eligible again, looked for when the worktree set changes and at each idle tick. One git no longer
+   * lists leaves at the next change of the set, with its overlay.
+   */
+  readonly unwatched: readonly string[];
 }
 
 /** Options of {@link Indexer.start}. */
@@ -187,6 +193,7 @@ export interface StartOptions {
   /**
    * The worktree roots to cover. Absent: every worktree of the repository, and a worktree added later is covered
    * too. Named: only these (a worktree removed later is still dropped); nothing else is indexed without a build.
+   * A named one that is gone, or may not be watched, is passed over and the others are covered.
    */
   readonly worktrees?: readonly string[];
 }

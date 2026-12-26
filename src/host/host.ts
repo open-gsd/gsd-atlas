@@ -274,7 +274,11 @@ export function createHost(options: HostOptions): Host {
   const busy = (retryAfter: number): Envelope =>
     errorEnvelope('busy', `The host is busy. Try again in ${String(retryAfter)} milliseconds.`, { retry_after: retryAfter });
 
-  /** Run `work` in a Governor slot of `cls`; a busy answer ends the request without running it (HST-03). */
+  /**
+   * Run `work` in a Governor slot of `cls`; a busy answer ends the request without running it (HST-03). Whoever waits
+   * for Indexer work holds no slot meanwhile, because that work needs one: `work` must not wait for any. What does wait
+   * goes through `admitted`, or does its waiting first.
+   */
   async function held(tenant: string, cls: JobClass, work: () => Promise<Envelope>): Promise<Envelope> {
     const outcome = await getGovernor().run({ tenant, class: cls, cost: 1 }, work);
     if (outcome.kind === 'ok') return outcome.value;
@@ -283,9 +287,9 @@ export function createHost(options: HostOptions): Host {
   }
 
   /**
-   * Wait for a turn in the Governor class without holding the slot while the work runs. A build or a maintenance
-   * task is scheduled in pieces by the Indexer in this same class; holding a slot for the whole request as well
-   * would let a few builds starve their own pieces of slots.
+   * Wait for a turn in the Governor class without holding the slot while the work runs, for work that waits for the
+   * Indexer: a build, a maintenance task, bringing paths up to date. The Indexer schedules that in pieces, each a job
+   * of its own; holding a slot for the whole request as well would leave a few requests starving their own pieces.
    */
   async function admitted(tenant: string, cls: JobClass, work: () => Promise<Envelope>): Promise<Envelope> {
     const outcome = await getGovernor().run({ tenant, class: cls, cost: 1 }, () => Promise.resolve());
@@ -382,6 +386,7 @@ export function createHost(options: HostOptions): Host {
     }
 
     const cls = classFor(kind);
+    const inSlot = (work: () => Promise<Envelope>): Promise<Envelope> => held(tenant.storeId, cls, work);
     const run = (): Promise<Envelope> => {
       switch (kind) {
         case 'build':
@@ -389,15 +394,16 @@ export function createHost(options: HostOptions): Host {
         case 'maintain':
           return tenant.maintain(parsed.task, { worktree: resolved.worktree, full: parsed.full, commands: commandGate(context, resolved.repoDir) });
         case 'status':
-          return statusWithHooks(tenant, resolved, parsed.sinceMs);
+          return inSlot(() => statusWithHooks(tenant, resolved, parsed.sinceMs));
         case 'rate':
           // The arguments were checked with the rest; a missing `rate` here would be a bug in `parseRepoArgs`.
-          return parsed.rate === undefined ? Promise.resolve(errorEnvelope('invalid_args', 'rate: scope and value are required.')) : tenant.rate(parsed.rate);
+          return inSlot(async () => (parsed.rate === undefined ? errorEnvelope('invalid_args', 'rate: scope and value are required.') : tenant.rate(parsed.rate)));
         default:
-          return tenant.handle(forwarded(request, kind), resolved.worktree);
+          // A question may wait for its fresh paths or for the start-up, so the Tenant takes the slot after that.
+          return tenant.handle(forwarded(request, kind), resolved.worktree, inSlot);
       }
     };
-    const reply = await (isAdmissionOnly(kind) ? admitted(tenant.storeId, cls, run) : held(tenant.storeId, cls, run));
+    const reply = await (isAdmissionOnly(kind) ? admitted(tenant.storeId, cls, run) : run());
     // A tenant whose store closed itself (after a failed recovery) can only answer `store_unavailable` from now on.
     // It is closed and forgotten so the next request retries with a fresh one; the registry holds the close back
     // until every request still running on this tenant, this one included, has ended.
@@ -754,7 +760,7 @@ export function createHost(options: HostOptions): Host {
       if (!(await hasIndex(resolved))) return 'fresh';
       const tenant = await tenantFor(resolved);
       let state: 'fresh' | 'stale' = 'stale';
-      await held(tenant.storeId, classFor('code_find'), async () => {
+      await admitted(tenant.storeId, classFor('code_find'), async () => {
         state = await tenant.freshen(resolved.worktree, paths);
         return okEnvelope(INDEX_STATE_SCHEMA, null);
       });
