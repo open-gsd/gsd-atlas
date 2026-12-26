@@ -379,6 +379,23 @@ test('a look after a command that passes its deadline is finished by the next lo
   assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/ran', 'c1'), []);
 });
 
+test('a look reads each record of a command once, however many it has to finish', async (t) => {
+  const world = await stalling(t);
+  const late = ['c1', 'c2', 'c3'];
+  for (const id of late) {
+    await world.before(id);
+    world.working[`src/${id}.ts`] = calls(1);
+    await world.late(() => world.after(id));
+  }
+  await world.before('c4');
+  // A record lists every file of the tree. Read again and again, a few of them take so much of the next look's time that
+  // it does not finish either.
+  const reads = t.mock.method(world.ledger, 'snapshots').mock;
+  const result = await world.after('c4');
+  assert.deepEqual(brokenIn(result.breaks).sort(), ['src/c1.ts', 'src/c2.ts', 'src/c3.ts']);
+  assert.deepEqual(reads.calls.flatMap(({ result: read }) => (read ?? []).map((each) => each.commandId)), [...late, 'c4']);
+});
+
 test('the note of unwatched commands asks the source tree nothing and is kept once', async (t) => {
   const untouchable = new Proxy({} as SourceTree, {
     get: (_target, name) => () => {

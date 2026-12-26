@@ -347,6 +347,16 @@ test('a snapshot is taken once', async (t) => {
   assert.equal(two.takeSnapshot('/repo', 's1', 'never put'), undefined);
 });
 
+test('the snapshots that hold a key are named in the order they were stored', async (t) => {
+  const ledger = await setup(t).open();
+  const ran = { ...snapshot, '/ran': { hash: null, breaks: null } };
+  ledger.putSnapshot('/repo', 's1', 'c2', ran);
+  ledger.putSnapshot('/repo', 's1', 'c1', ran);
+  ledger.putSnapshot('/repo', 's1', 'c3', snapshot);
+  ledger.putSnapshot('/repo', 's2', 'c4', ran);
+  assert.deepEqual(ledger.snapshotIds('/repo', 's1', '/ran'), ['c2', 'c1']);
+});
+
 test('a session holds at most 32 snapshots, and the oldest goes first', async (t) => {
   const ledger = await setup(t).open();
   ledger.putSnapshot('/repo', 's2', 'c1', snapshot);

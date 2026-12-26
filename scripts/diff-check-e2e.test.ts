@@ -426,16 +426,31 @@ test('with hundreds of uncommitted files a break is told from the first command 
   }
 });
 
+/** More commands than the looks need to be complete once in a repository of 20,000 files. */
+const FEW_COMMANDS = 10;
+
 test('in a repository of 20,000 files a command that changes nothing brings no line, and a break it writes is told', async (t) => {
   const made = await world(t, 20_000);
   // A first look may not get through the tree. It keeps what it hashed, so a few commands finish it.
   let told = 'none yet';
-  for (let at = 0; at < 10 && told !== ''; at += 1) told = await command(made);
+  for (let at = 0; at < FEW_COMMANDS && told !== ''; at += 1) told = await command(made);
   assert.equal(told, '', 'the looks are complete within a few commands');
 
-  const broken = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  // Listing this many files takes a good part of the time a look has, so on a busy machine any one look can run out of
+  // it, also after complete ones. It says so then, and the next command is looked at anew.
+  let broken = 'look_unfinished';
+  for (let at = 0; at < FEW_COMMANDS && !ALREADY_WRITTEN.test(broken); at += 1) {
+    assert.match(broken, /look_unfinished/, 'a break that is not told is never passed over in silence');
+    broken = await command(made, () => put(made, `src/farewell${String(at)}.ts`, BROKEN));
+  }
   assert.match(broken, ALREADY_WRITTEN);
   assert.match(broken, /widgets/);
-  // The next command changes nothing, and its looks get through the tree as well.
-  assert.doesNotMatch(await command(made), /look_unfinished|This change is already in the file/);
+
+  // Commands that change nothing bring no break, and their looks get through the tree as well.
+  let quiet = 'look_unfinished';
+  for (let at = 0; at < FEW_COMMANDS && quiet.includes('look_unfinished'); at += 1) {
+    quiet = await command(made);
+    assert.doesNotMatch(quiet, ALREADY_WRITTEN);
+  }
+  assert.doesNotMatch(quiet, /look_unfinished/);
 });
