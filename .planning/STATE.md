@@ -211,6 +211,7 @@ Recent decisions affecting current work:
 
 ### Roadmap Evolution
 
+- Phase 6 edited: requirements, success_criteria (MAP-14 to MAP-18 and criteria 6 and 7: a working set of worktrees and compiler answers stored once, ADR 65)
 - Phase 8 edited: requirements, success_criteria (MEAS-04 and criterion 6: measure wrong blocks by replaying past commits, ADR 55)
 - Phase 8 edited: edited fields: success_criteria (6), after the ADR 55 amendment of 2026-12-25
 

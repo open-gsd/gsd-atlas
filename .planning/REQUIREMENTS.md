@@ -106,6 +106,11 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **MAP-11**: Swift and Objective-C questions are answered by codegraph's parser tier wherever no Mac build is available, and the answer says so. [PRD 4.4, 6.3]
 - [ ] **MAP-12**: On a Mac with Xcode, the precise Swift tier (sourcekit-lsp and IndexStoreDB, started through the Command Runner) answers references and call hierarchy labelled with its tier and build watermark, and falls back to the parser tier, saying so, when its index is stale or missing. [PRD 4.4, answer 4; ADR 34 d6, d7; Pitfall 10]
 - [ ] **MAP-13**: Before each Atlas release, and before any out-of-sequence update for a needed fix, the next codegraph version is checked against the team's definition of breakage ("this feature went away" or "this feature was completely rewritten"), with re-index cost and node-id stability recorded beside it; problems found go upstream as feedback. [PRD 3.3, 6.3; Pitfall 5]
+- [ ] **MAP-14**: Effort follows use. A host start wakes no worktree; a worktree a request names is awake (watched and reconciled regularly), so MAP-08's one watcher is one per awake worktree. A compiler starts only when a question needs one, or for the worktree of the request that started the host. After a configured time without a request a worktree sleeps and keeps only its file list; its next request reconciles first, and answers say `reconciling` until that is done. `status` lists each known worktree with its state and the reason, and one worktree's failure stops no other. A codegraph database is built, synced and deleted by the same rule. [ADR 65 section 1; ADR 34]
+- [ ] **MAP-15**: At each start and in idle time Atlas forgets worktrees by comparing its store with git, needing no event: one git no longer lists, at once; one git lists whose folder is gone, after the grace period (`lifecycle.grace`), unless it is locked; one whose folder exists but has had no request for a configured longer time, to be indexed again at its next request. When git cannot be asked, nothing changes. Atlas never deletes, prunes or unlocks a worktree. [ADR 65 section 2; ADR 11]
+- [ ] **MAP-16**: A new or forgotten worktree of a repository somebody has built is indexed at the first request that names it, also when the store holds no other worktree; until that is done the answer says so instead of `not_indexed`. A repository nobody has built still answers `not_indexed`. [ADR 65 section 3; its open question 2 (first question, or only on `build`) is put to the team before this is planned]
+- [ ] **MAP-17**: A file event below another worktree's root (a worktree nested in the main checkout) is dropped by its path before git is asked, so writing files there starts no git process for the outer worktree. [ADR 65 section 4]
+- [ ] **MAP-18**: Compiler answers are stored once per content: the answers of one file form a set with a hash, a snapshot points at sets, and equal sets are stored once whichever tree they came from. A worktree that differs by one line adds only the sets that differ, its answers are the same as before, and the Fact Store and Precise Resolver interfaces do not change. Planned after the store's growth per worktree has been measured with MAP-14 to MAP-17 in place. [ADR 65 section 5 step 1]
 
 ### Code History (HIST)
 
@@ -238,6 +243,12 @@ Acknowledged and deferred past v0.2. Not in the current roadmap.
 - **LANG-01**: More SDK providers and languages through the same provider seam (PRD 9 item 3).
 - **WIN-01**: Windows as a blocking CI platform (postponed past the initial alpha, decision 2026-10-18).
 
+### Compilers and Very Large Repositories
+
+- **CMPT-01**: Compute compiler answers once: reuse a file's stored set without asking the compiler when nothing that could change it has changed (the file, the files it can reach through imports, global declarations, the configuration). Built only if measurement after MAP-18 shows that the time matters, and compared with the compiler's own answers first, because a missed input gives a wrong answer that looks certain (ADR 65 section 5 step 2).
+- **SCAL-01**: Very large repositories, bounded by project: the grammar tier covers the repository and the compiler loads only the projects a question touches. It starts with measurements at 20,000 and 200,000 files on a repository the team chooses (ADR 65 open question 3); no evaluation item covers these sizes (EVAL-01 runs on gsd-core, EVAL-03 compares team stores), and the numbers are never a gate (ADR 65 section 6).
+- **POOL-01**: Several compilers: each reserves what its project needs, by its last measured size, instead of the whole memory budget, and the one to end is chosen by weighing last use against the time to build it again. Not designed further before SCAL-01's numbers exist (ADR 65 section 6).
+
 ## Out of Scope
 
 Explicitly excluded, with the reason.
@@ -356,6 +367,11 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | MAP-11 | Phase 9 | Pending |
 | MAP-12 | Phase 10 | Pending |
 | MAP-13 | Phase 6 | Pending |
+| MAP-14 | Phase 6 | Pending |
+| MAP-15 | Phase 6 | Pending |
+| MAP-16 | Phase 6 | Pending |
+| MAP-17 | Phase 6 | Pending |
+| MAP-18 | Phase 6 | Pending |
 | HIST-01 | Phase 6 | Pending |
 | HIST-02 | Phase 6 | Pending |
 | HIST-03 | Phase 6 | Pending |
@@ -423,8 +439,8 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | EVAL-04 | Phase 8 | Pending |
 
 **Coverage:**
-- v0.2 requirements: 141 total
-- Mapped to phases: 141
+- v0.2 requirements: 146 total
+- Mapped to phases: 146
 - Unmapped: 0
 
 ## Definition of Done
