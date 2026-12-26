@@ -331,4 +331,6 @@ export interface QueryDeps {
 export interface Query {
   /** Answer one request. Every outcome, including every error, is an envelope; only a bug rejects. */
   ask(request: Request): Promise<Envelope>;
+  /** `ask` in two parts: the waiting (the fresh paths) now, the reading when the returned function is called. */
+  ready(request: Request): Promise<() => Promise<Envelope>>;
 }

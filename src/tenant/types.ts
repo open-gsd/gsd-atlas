@@ -228,11 +228,17 @@ export interface ExplainSummary {
   readonly cache?: string;
 }
 
+/** Runs `work` when it is its turn, or answers for it without running it. */
+export type Turn = (work: () => Promise<Envelope>) => Promise<Envelope>;
+
 export interface Tenant {
   readonly storeId: string;
   readonly location: StoreLocation;
-  /** Answer a code request (`code_find`, `code_refs`, `code_context`, `code_impact`, `atlas_status`) for `worktree`. */
-  handle(request: Request, worktree: string): Promise<Envelope>;
+  /**
+   * Answer a code request (`code_find`, `code_refs`, `code_context`, `code_impact`, `atlas_status`) for `worktree`. What
+   * the request waits for happens first; `turn` then runs the part that works (the Host: in a Governor slot).
+   */
+  handle(request: Request, worktree: string, turn?: Turn): Promise<Envelope>;
   /** Index `worktree` and then watch it (D-11). `lease_held` on a follower. */
   build(worktree: string): Promise<Envelope>;
   /**

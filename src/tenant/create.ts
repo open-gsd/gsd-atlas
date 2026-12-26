@@ -38,7 +38,7 @@ import { createOutputFilter, createTenantProjectProvider, preciseAdapterIds } fr
 import type { ProjectProvider } from './project.ts';
 import { createStatusPort } from './status-port.ts';
 import { BUILD_SCHEMA, MAINTAIN_SCHEMA, STATUS_SCHEMA } from './types.ts';
-import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, TaskReport, Tenant, TenantDeps, TenantStatus, TenantTuning } from './types.ts';
+import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, TaskReport, Tenant, TenantDeps, TenantStatus, TenantTuning, Turn } from './types.ts';
 
 /** The part of a `code_explain` fact explanation that `explainSummary` reads. */
 interface ExplanationShape {
@@ -382,8 +382,12 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       if (!status.worktrees.some((entry) => entry.worktree === worktree)) {
         return { complete: true, stalePaths: [], invalid: [] };
       }
-      if (leaseLost || !status.writerLeaseHeld) return followerFresh.ensureFresh(worktree, paths, waitMs);
-      return getIndexer().ensureFresh(worktree, paths, waitMs);
+      if (!leaseLost && status.writerLeaseHeld) return getIndexer().ensureFresh(worktree, paths, waitMs);
+      // A follower parses in this very call, so the call is work and takes a slot. The Indexer's jobs take their own.
+      const parsed = await governor.run({ tenant: identity.storeId, class: 'fresh', cost: 1 }, () =>
+        followerFresh.ensureFresh(worktree, paths, waitMs),
+      );
+      return parsed.kind === 'ok' ? parsed.value : { complete: false, stalePaths: paths, invalid: [] };
     },
   };
 
@@ -693,8 +697,13 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         for (const entry of (await store.status()).worktrees) {
           if (!listed.has(entry.worktree)) continue;
           if (shouldYield()) return;
-          const step = await attempt(() => getIndexer().refresh(entry.worktree));
-          if (step.kind === 'busy') return;
+          // A refresh waits for jobs of its own, so it only takes a turn to be let in and holds no slot meanwhile.
+          if ((await attempt(() => Promise.resolve())).kind === 'busy') return;
+          await getIndexer()
+            .refresh(entry.worktree)
+            .catch(() => {
+              idleFailedSteps += 1;
+            });
         }
       }
     }
@@ -897,58 +906,71 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     }
   }
 
+  /** The part of a code request that works: read the store, then stamp and record the answer. */
+  async function answer(
+    request: Request,
+    worktree: string,
+    read: () => Promise<Envelope>,
+    started: number,
+    startingBefore: boolean,
+  ): Promise<Envelope> {
+    let answered: Envelope;
+    try {
+      answered = await read();
+    } catch (error) {
+      // The store closed itself (a failed recovery, plan 02-31): an answer, not an internal error.
+      if (error instanceof StoreClosed) {
+        idle.touch();
+        return storeUnavailableEnvelope();
+      }
+      // Plan 03-32: anything else is a bug in atlas. The Host turns it into an `internal_error` envelope; the recorder keeps an
+      // event for it (the tool, the arguments and the code, never the message) so `status` can point at `gsd-atlas bug`.
+      recording(() => {
+        const event = flightFailure(request, clock.now() - started, createAnswerId());
+        if (event !== null) appendFlight(event);
+      });
+      throw error;
+    }
+    // Until the start-up Reconcile settles, an answer may lag the working tree: say so (D-02).
+    const lagging =
+      answered.ok && (startingBefore || starting !== undefined) && !(answered.degraded ?? []).includes('reconciling')
+        ? { ...answered, degraded: [...(answered.degraded ?? []), 'reconciling' as const] }
+        : answered;
+    const envelope = explained(lagging, worktree);
+    const elapsed = clock.now() - started;
+    // The last failure of the precise tier, for `tierInfo`: an answer that resolves either names one or clears it.
+    if (envelope.ok && RESOLVING_KINDS.has(request.kind)) {
+      preciseFailure = FAILURE_CODES.find((code) => (envelope.degraded ?? []).includes(code));
+    }
+    // The answer id is added once the answer exists (D-16); it holds no content. The same id goes to the recorder.
+    const id = isAnsweredKind(request.kind) ? createAnswerId() : undefined;
+    const stamped = id === undefined ? envelope : { ...envelope, answer_id: id };
+    recording(() => {
+      const event = answerEvent(request.kind, envelope, elapsed);
+      if (event !== null) metrics.record(event);
+    });
+    recording(() => {
+      if (id === undefined) return;
+      const event = flightAnswer(request, envelope, elapsed, id);
+      if (event !== null) appendFlight(event);
+    });
+    idle.touch();
+    return stamped;
+  }
+
   return {
     storeId: identity.storeId,
     location,
 
-    async handle(request: Request, worktree: string): Promise<Envelope> {
+    async handle(request: Request, worktree: string, turn: Turn = (work) => work()): Promise<Envelope> {
       const started = clock.now();
       idle.touch();
+      // Both waits are for jobs of the Indexer, which need slots: they come before the turn.
       await startupGate();
       // Read before the query too: the start-up may settle while the query still holds what it read before that.
       const startingBefore = starting !== undefined;
-      let answered: Envelope;
-      try {
-        answered = await query.ask({ ...request, worktree });
-      } catch (error) {
-        // The store closed itself (a failed recovery, plan 02-31): an answer, not an internal error.
-        if (error instanceof StoreClosed) {
-          idle.touch();
-          return storeUnavailableEnvelope();
-        }
-        // Plan 03-32: anything else is a bug in atlas. The Host turns it into an `internal_error` envelope; the recorder keeps an
-        // event for it (the tool, the arguments and the code, never the message) so `status` can point at `gsd-atlas bug`.
-        recording(() => {
-          const event = flightFailure(request, clock.now() - started, createAnswerId());
-          if (event !== null) appendFlight(event);
-        });
-        throw error;
-      }
-      // Until the start-up Reconcile settles, an answer may lag the working tree: say so (D-02).
-      const lagging =
-        answered.ok && (startingBefore || starting !== undefined) && !(answered.degraded ?? []).includes('reconciling')
-          ? { ...answered, degraded: [...(answered.degraded ?? []), 'reconciling' as const] }
-          : answered;
-      const envelope = explained(lagging, worktree);
-      const elapsed = clock.now() - started;
-      // The last failure of the precise tier, for `tierInfo`: an answer that resolves either names one or clears it.
-      if (envelope.ok && RESOLVING_KINDS.has(request.kind)) {
-        preciseFailure = FAILURE_CODES.find((code) => (envelope.degraded ?? []).includes(code));
-      }
-      // The answer id is added once the answer exists (D-16); it holds no content. The same id goes to the recorder.
-      const id = isAnsweredKind(request.kind) ? createAnswerId() : undefined;
-      const stamped = id === undefined ? envelope : { ...envelope, answer_id: id };
-      recording(() => {
-        const event = answerEvent(request.kind, envelope, elapsed);
-        if (event !== null) metrics.record(event);
-      });
-      recording(() => {
-        if (id === undefined) return;
-        const event = flightAnswer(request, envelope, elapsed, id);
-        if (event !== null) appendFlight(event);
-      });
-      idle.touch();
-      return stamped;
+      const read = await query.ready({ ...request, worktree }).catch((error: unknown) => () => Promise.reject(error as Error));
+      return turn(() => answer(request, worktree, read, started, startingBefore));
     },
 
     async build(worktree: string): Promise<Envelope> {
