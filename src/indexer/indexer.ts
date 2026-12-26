@@ -561,6 +561,16 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     }
   }
 
+  /**
+   * Run `work` in turn with the changes to the worktree set, so that none of them uncovers a root another is covering.
+   * Its failure is the caller's, and what is queued behind it still runs. `work` must not wait for `start` or `attach`.
+   */
+  function inTurn(work: () => Promise<void>): Promise<void> {
+    const done = syncTail.then(work);
+    syncTail = done.catch(ignore);
+    return track(done);
+  }
+
   /** Look for the passed-over roots, after the changes to the worktree set that are under way. */
   function scheduleReturn(): void {
     if (stopped || passedOver.size === 0) return;
@@ -683,23 +693,19 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       await watchGitDir(await commonDirOf());
       for (const [root, name] of targets) await cover(root, name);
       // The error of one worktree never keeps another from its turn.
-      let reconciled = false;
-      let failed: { readonly error: unknown } | undefined;
       for (const [root] of targets) {
-        try {
-          await requestReconcile(root, 'indexing', false);
-          passedOver.delete(root);
-          reconciled = true;
-        } catch (error) {
-          if (stopped) return;
-          if (isAboutTheIndexer(error)) throw error;
-          await passOver(root, error);
-          // One that was deleted since the listing is gone, which is no failure of the start.
-          if (passedOver.get(root) !== 'gone') failed ??= { error };
-        }
+        // In turn, as `attach` is: a failure must not uncover what an attach is covering.
+        await inTurn(async () => {
+          try {
+            await requestReconcile(root, 'indexing', false);
+            passedOver.delete(root);
+          } catch (error) {
+            if (stopped) return;
+            if (isAboutTheIndexer(error)) throw error;
+            await passOver(root, error);
+          }
+        });
       }
-      // Nothing could be reconciled: the start failed. Each one is still tried again.
-      if (!reconciled && failed !== undefined) throw failed.error;
     },
 
     async reconcile(worktree?: string): Promise<ReconcileOutcome> {
@@ -720,14 +726,12 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         armIdle();
         await watchGitDir(commonDir);
         // In turn with the changes to the worktree set: a retry that fails meanwhile must not uncover what is opening.
-        const attached = syncTail.then(async () => {
+        await inTurn(async () => {
           await cover(first, name);
           // A run that began before the watch opened may have missed an edit.
           await requestReconcile(first, 'indexing', true).catch(unlessStopped);
           passedOver.delete(first);
         });
-        syncTail = attached.catch(ignore);
-        await track(attached);
         return;
       }
       activeSource ??= first;

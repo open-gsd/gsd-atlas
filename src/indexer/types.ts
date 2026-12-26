@@ -231,8 +231,8 @@ export interface Indexer {
    * directory, Reconcile each worktree at the `indexing` priority, and arm the idle timer. Resolves when the
    * start-up Reconcile has completed, and also when `stop()` ends it early: resolving does not say the store is up to
    * date, and the next start finishes the work. Rejects with `IndexerError` when the writer slot is held
-   * (`lease_held`), or when called after `stop()` (`stopped`); with the first error when the Reconcile of every
-   * worktree failed, and when git cannot list the worktrees.
+   * (`lease_held`), or when called after `stop()` (`stopped`), and with git's error when the worktrees cannot be
+   * listed. A worktree whose Reconcile fails does not reject it, even when all do: `status().unwatched` names each one.
    */
   start(options?: StartOptions): Promise<void>;
   /**
