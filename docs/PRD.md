@@ -31,6 +31,7 @@ When an agent asks, Atlas is the warden: its answer is the rule the agent must f
 - "Any AI Agent uses it, gsd-core is just the builder we support if they want it, they can use atlas standalone, but our focus is to enable gsd-core."
 - **[I]** Atlas works standalone with any agent that speaks MCP or runs skills and hooks (Claude Code, Codex, Cursor, Xcode's built-in agents). gsd-core is the first-class integration and the one whose needs set priorities.
 - People use it too. They set the environment, write or approve rules, approve Atlas's own changes, and ask the memory questions such as "when did this change?" and "when was this decided?".
+- **[A]** Atlas is a tool that agents use, whatever way they are organised: one agent, a fixed sequence, several side by side, or a writer with a reviewer. It gives them no work and doesn't choose the arrangement ([ADR 22](adr/22-guide-role-in-the-software-factory.md), amendment of 2026-12-27).
 
 ## 3. Principles
 
@@ -105,6 +106,8 @@ When an agent asks, Atlas is the warden: its answer is the rule the agent must f
      - Answer 7: "block and redirect to appropriate path, always. does not differ". The default is the same for solo and enterprise use.
   4. **Checks after the fact** (lint and build) catch what slipped through, and the result goes to memory.
 - Atlas is the enforcer for what it was asked. Warden and gsd-core may enforce on their own as well. Atlas publishes its rules and verdicts so they can reuse them, and doesn't require them to.
+- **An answer that may be incomplete or old says so beside the data [A].** An empty answer says whether nothing exists or Atlas couldn't look everywhere. **[R]** In one benchmark, agents recovered from 81% of temporary tool errors that said so, and from 28% of those that returned plausible wrong data (§15).
+- **When Atlas hands a repeated break to a person, it says what repeated [A]:** the same change again, another way, or another agent ([ADR 31](adr/31-guide-ask-and-tell.md), amendment of 2026-12-27).
 
 ### 4.4 Code graph (the map)
 
@@ -158,6 +161,7 @@ These are taken from Memtrace's ideas, not its code:
 - "User configurable, must approve everything to allow self resolution as with varying levels of autonomy granted."
   - **Default:** a person approves every change.
   - **Higher levels** let Atlas apply chosen kinds of change itself, for example refreshing facts from a canonical source. Every change it makes is recorded in memory and can be reversed.
+- **What a person sees before approving [A]:** proposals come as one short list, and each shows its effect on past changes where Atlas can tell. A long run of approvals isn't by itself a reason to suggest more autonomy; Atlas also shows how those changes turned out ([ADR 37](adr/37-self-improvement-and-autonomy.md), amendment of 2026-12-27).
 - Stable rules and business rules never change without a person. **[A]**
 
 ### 4.8 Other Memtrace features, in the team's order
@@ -165,6 +169,7 @@ These are taken from Memtrace's ideas, not its code:
 Answer 10: "multi-agent coordination is focus, code review second, and fingerprint last." Answer 1: "I want to add memtrace features that are missing, if they can be done using codegraph + atlas features then that is what I want."
 
 1. **Coordination across agents:** intents, leases and conflict warnings when several agents work in one repository. It is built on codegraph's blast radius (who touches what) plus Atlas's own state, with MemPalace's event log as the shared record [R].
+   - It keeps agents that already run side by side from changing the same code. It doesn't direct them, and it doesn't recommend running more of them **[A]**. **[R]** On 300 repository tasks, groups of agents did no better than one agent for any of the four models tested (§15).
 2. **Code review:** Atlas's rules and graph applied to a change or pull request. **[I]** This overlaps Warden; Atlas would supply verdicts and Warden would act on them.
 3. **Style fingerprint:** a description of how this repository writes code, served to agents so new code matches.
 
@@ -186,6 +191,7 @@ Before a feature request is built, Atlas grills it for vagueness, in the style o
   - When gsd-core's planner (or another planner) is in use, Atlas sends its questions back to the planner, which asks the person.
   - When an agent or person talks to Atlas directly, Atlas runs the grilling itself.
 - **Unanswered questions get researched.** Where no answer comes, Atlas researches the point (code graph, memory, canonical sources) and reports the pitfalls and the issues that need resolution. It doesn't silently guess.
+- **Grilling ends when no point is open [A]:** each was answered, researched with its pitfalls reported, or removed by a person. A round that settles nothing goes to research and isn't asked again. Sources that disagree are both shown ([ADR 36](adr/36-spec-grilling-and-completeness.md), amendment of 2026-12-27).
 - **What settles goes into OKF.** Answers and decisions become OKF concepts, such as Decisions and glossary terms, linked to the request.
 - **The request becomes a checklist.** Its list of features and enhancements is what completeness (§12) is checked against when the work is delivered.
 
@@ -365,6 +371,7 @@ The Open GSD team answered the first round of 12 questions on 2026-12-21. "Answe
 1. **Alpha indexer vs codegraph:** "Evaluate". The alpha's indexer and codegraph run side by side on gsd-core and Coincert, and Atlas keeps whichever answers each kind of question better (§11). [ADR 60](adr/60-check-the-code-map-against-past-commits.md) proposes two references beside the compiler: the files that import a name, and what past commits really changed together.
 2. **Linked projects:** "i'm not sure linking them will be useful or not, need to evaluate as we go." The question is what linking gsd-atlas and gsd-core would give you: shared decisions, shared rules, cross-repo blast radius, or search only.
 3. **Server store for teams:** "needs to be evaluated and researched based on docker-ized deployment." Per-repository SQLite, or a server database, in the Docker Compose and Kubernetes deployments.
+4. **Which tools agents are offered by default.** The MCP server lists 14 tools. Three answer that they aren't built yet, and the older `code_` tools overlap the newer ones that ask by intent. [ADR 31](adr/31-guide-ask-and-tell.md) (amendment of 2026-12-27) proposes listing a tool only once it can answer, and leaving out an older tool once the newer one gives everything it gives.
 
 ## 15. Sources (checked 2026-12-21)
 
@@ -378,3 +385,6 @@ The Open GSD team answered the first round of 12 questions on 2026-12-21. "Answe
   - Apple Newsroom, "Xcode 26.3 unlocks the power of agentic coding" (2026-02-03).
 - Open source: swift.org website repository LICENSE (Apache-2.0); TypeScript-Website LICENSE (CC BY 4.0); nodejs.org/api/all.json.
 - Open Knowledge Format v0.3 (Apache-2.0), as cited in gsd-atlas ADR 23 (background only).
+- Agent design patterns (read 2026-12-27; details and limits in [ADR 22](adr/22-guide-role-in-the-software-factory.md), amendment of 2026-12-27):
+  - Google Cloud, "Choose a design pattern for your agentic AI system", docs.cloud.google.com/architecture/choose-design-pattern-agentic-ai-system (reviewed 2026-11-13; no measurements);
+  - tool failures: arXiv 2606.05806; one agent against several: arXiv 2612.28759 (both preprints).

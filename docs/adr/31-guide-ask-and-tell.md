@@ -79,3 +79,18 @@ The Open GSD team decided that the check around shell commands stays quiet in a 
 7. **The built-in rules for the protected files.** This also narrows point 8 of the amendment of 2026-12-23 in [32](32-rulebook-and-rule-lifecycle.md): without a confirmed profile they advise before an edit and in an asked check, and after a shell command they now say nothing.
 
 Sources: [PRD](../PRD.md) sections 4.3 and 4.9; the Open GSD team's decision of 2026-12-25; `src/host/guide.ts`, `src/host/diff-check.ts`.
+
+## Amendment 2026-12-27: answers that look right, repeats, and the tools that are listed (Proposed)
+
+From Google Cloud's guide to agent design patterns and the evidence listed in [22](22-guide-role-in-the-software-factory.md), amendment of 2026-12-27. Nothing here changes a verdict. The decisions above stand unedited.
+
+1. **A gap is stated beside the data (extends decision 10).** An agent carries a wrong result that looks whole into every later step, and recovers from it far less often than from an error. Where Atlas knows that a list may be incomplete or old, the list itself says so, in one sentence next to its items. `degraded` keeps the code for programs. This applies to every intent, as PRD section 4.4 already asks of the code graph.
+2. **Nothing found is not the same as nothing there.** An empty answer says which of the two it is: Atlas looked everywhere it covers and there is none, or there are places it could not look, with the reason.
+3. **A repeat says what repeated (extends decision 6).** Redirects are counted for each session, rule and file, and the agents of one session share the count. Two cases therefore look alike: an agent that sends the same change again, and one that tries another way or is a different agent. For each redirect the ledger also notes whether the change is the same as the last one, and which agent sent it where the host says. The escalation text names the case, so that a planner or a person knows whether the agent is stuck or the approved way doesn't fit.
+4. **The rule for escalating stays as it is.** The notes of point 3 show how often two agents of one session use up each other's tries. Whether to count for each agent is the Open GSD team's decision, taken from those counts.
+5. **A tool that can't answer yet isn't listed (narrows decision 11).** `atlas_history`, `atlas_plan` and `atlas_review` are offered to agents today and answer `not_built`. Google's guide warns that an agent can get worse as its tools grow in number, and [OpenAI's guide](https://openai.com/business/guides-and-resources/a-practical-guide-to-building-ai-agents/) says that overlap between tools matters as well as their number. Neither gives a measurement. An intent's tool is listed once a back-end answers it. `not_built` stays in the schema for callers that ask anyway.
+6. **Two tools for one question is a question for the team.** The server lists 14 tools, and the descriptions of the older `code_` tools name the intent tool that asks the same thing. The proposal is to leave a `code_` tool out of the default list once its intent tool gives everything it gives, and to keep it on the command line. Until then nothing is removed.
+
+**Measures, none based on time.** Answers later found incomplete that didn't say so; escalations by case (same change, another way, another agent); and calls that ask a `code_` tool and its intent tool the same question in one session.
+
+Sources: [22](22-guide-role-in-the-software-factory.md), amendment of 2026-12-27; `docs/reference/mcp.md` and `src/guide/ledger.ts` at c01f3b8; [PRD](../PRD.md) sections 4.3 and 4.4.

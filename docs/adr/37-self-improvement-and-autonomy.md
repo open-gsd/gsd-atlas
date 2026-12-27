@@ -33,3 +33,16 @@ Atlas reviews its own activity and improves. On autonomy the Open GSD team said:
 - The Improver is small; if it turns into a scheduler that only calls other modules, the deletion test is run again.
 
 Sources: PRD sections 3, 4.7 and 12; the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-27: what a person sees before they approve (Proposed)
+
+From Google Cloud's guide to agent design patterns and the evidence in [22](22-guide-role-in-the-software-factory.md), amendment of 2026-12-27. A person's approval is the default here, so it matters whether the person is still looking. People approved almost every one-step prompt in the data cited there, and turned down far more whole plans. The decisions above stand unedited.
+
+1. **Proposals come as one list, not one prompt each.** A review ends in a short list that a person goes through in one sitting, and each proposal is approved or refused on its own.
+2. **A proposal shows its effect, not only its argument.** Beside the evidence, a proposed rule change shows which past changes it would newly block and which it would let through, where the replay of [55](55-measure-wrong-blocks-by-replay.md) can tell. Where it can't, the proposal says so.
+3. **Always approving is not, by itself, a reason for more autonomy (extends decision 5).** The Improver may point out that a kind of change is always approved. It then also shows how many of those changes were later reverted or overruled, and how many are too recent to tell. A person sets the level; Atlas never raises it.
+4. **An approval covers what was shown.** When a proposal changes after it was shown, it is shown again.
+
+**Measure, not based on time.** Approved proposals that were later reverted or overruled, by kind of change.
+
+Sources: [22](22-guide-role-in-the-software-factory.md), amendment of 2026-12-27; [32](32-rulebook-and-rule-lifecycle.md); [PRD](../PRD.md) sections 4.7 and 12.
