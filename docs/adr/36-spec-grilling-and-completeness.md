@@ -43,3 +43,16 @@ From BMAD-METHOD 7.3.0 (github.com/bmad-code-org/BMAD-METHOD, MIT), read at the 
 **Measures, none based on time.** Items that reached delivery not verified, or that were neither delivered nor removed by a person; and wrong claims about current behaviour in research, with the goal withheld and with it given. Points 5 and 6 are kept only if withholding the goal does better ([22](22-guide-role-in-the-software-factory.md), amendment of 2026-12-21, point 5).
 
 Sources: BMAD-METHOD 7.3.0 at commit `2047f07` (`docs/reference/ticket-tree.md`, `skills/core-tools/bmad-deep-recon`), read and not run; [31-guide-ask-and-tell](31-guide-ask-and-tell.md); [34-code-map-routing](34-code-map-routing.md); PRD sections 4.9 and 12.
+
+## Amendment 2026-12-27: how grilling ends, and answers that disagree (Proposed)
+
+From Google Cloud's guide to agent design patterns ([22](22-guide-role-in-the-software-factory.md), amendment of 2026-12-27). Grilling is a loop, and the guide's first warning about loops is an end that isn't defined. The decisions above stand unedited.
+
+1. **Grilling ends when no point is open.** A point is closed in one of three ways: a person answered it, it was researched and its pitfalls were reported (decision 4), or a person removed it from scope. There is no limit on the number of rounds.
+2. **A round that settles nothing isn't asked again.** Its open points go to research at once, so the same questions never come back unchanged. What research can't settle is listed as an issue that needs resolution, and grilling still ends.
+3. **An agent saying it is satisfied ends nothing.** The end is read from the points, not from a model's opinion of the plan.
+4. **Answers that disagree are shown, not merged.** Research may be done by several sessions side by side, or find two sources that differ. The Guide shows both with their sources. An exact fact from a canonical source settles it where there is one (PRD section 8); otherwise the person decides. No model blends them into one answer.
+
+**Measures, none based on time.** Points still open when work started, and points where the sources disagreed and nobody was told.
+
+Sources: [22](22-guide-role-in-the-software-factory.md), amendment of 2026-12-27; [PRD](../PRD.md) section 4.9.
