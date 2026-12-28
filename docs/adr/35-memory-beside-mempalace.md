@@ -31,3 +31,19 @@ Agents ignore PRDs and ADRs kept as files. The Open GSD team wants shared memory
 - If MemPalace becomes a problem, its small core (action log, timeline, verbatim records, search, capture hooks) is rebuilt behind the same port.
 
 Sources: PRD sections 4.5, 4.6 and 6.3; the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-28: how far memory has read, what is superseded, and where links live (Proposed)
+
+From a [video on layered, current data for agents](../research/video-medallion-real-time-data.md) and the measurements listed there. Memory isn't built yet, so this adds to what it should do. The decisions above stand unedited.
+
+1. **`recall` says how far it has read.** Records arrive by different ways and not at once: session hooks, GitHub events and Atlas's own queued writes (decision 6). For each of them an answer names the last thing taken in, and says whether writes are still queued or a source couldn't be read. This is what Memory gives the Guide so that it can state a gap beside the data ([31](31-guide-ask-and-tell.md), amendment of 2026-12-27, points 1 and 2).
+2. **"No decision found" names what it covers.** When a source is behind or unread, the answer says that a decision may exist there. It isn't given as "never decided".
+3. **A superseded record is shown as superseded.** `recall` puts the date and the state (in force, or superseded by which record) on every decision it returns, from the valid-from and valid-to of decision 3. The one in force comes first. Older ones are left out unless the question is about history, and the answer says how many there are. In one benchmark, two open models given the current version followed by undated older ones answered 32.7% and 68.4% right, and 98.3% and 95.7% with dates.
+4. **A link's lasting copy lives with the record (changes decision 4).** Decision 4 keeps the links in the Fact Store. As built, their table is in the catalog, which is a cache that may be deleted and built again ([7](7-fact-store-interface.md), amendment of 2026-12-23, point 5). A link that a person or an agent made can't be built again from source. So `link` writes it to the repository's palace as a record of its own, with who made it and when. The table in the catalog is a copy for quick lookup, and deleting the catalog loses no link.
+5. **Verbatim records stay the source.** Anything made from them, such as a link table, a summary or a count, can be built again from them and isn't recorded as evidence of its own.
+
+**Open.** Whether MemPalace's tools can hold a link as a record that `recall` finds by its target, or whether Atlas needs a small file of its own for links that is not a cache.
+
+**Measures, none based on time.** Answers of "not found" where the record existed or arrived later; and links lost or no longer resolving after a rebuild.
+
+Sources: the research note linked above; [7](7-fact-store-interface.md), amendment of 2026-12-23; [PRD](../PRD.md) section 4.6.

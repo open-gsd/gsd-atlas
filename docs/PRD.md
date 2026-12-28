@@ -147,6 +147,7 @@ These are taken from Memtrace's ideas, not its code:
   - **Atlas keeps:** the links between MemPalace's records and its own code, rule and decision facts. So "when was this decided?" can lead from a symbol to the decision and the activity behind it.
 - **Capture:** MemPalace's own hooks in Claude Code, Codex and Cursor (session end and before compaction). Atlas adds GitHub events (issues, triage, pull requests, reviews) and explicit "record this decision" calls, written into MemPalace over MCP. **[I]**
 - **Search:** MemPalace's keyword plus vector search, with an embedded local model, so there is no per-use cost.
+- **An answer from memory says how far it has read [A].** It names the last thing taken in from each source, so "no decision found" isn't mistaken for "never decided". A superseded decision is shown as superseded, with its date. Links between records and code are kept with the records, not only in a cache ([ADR 35](adr/35-memory-beside-mempalace.md), amendment of 2026-12-28). **[R]** In one benchmark, two open models given the current version of a fact followed by undated older ones answered 32.7% and 68.4% right, and 98.3% and 95.7% with dates (§15).
 - **Scope:** "Not shared across repos by default, can link 'similar projects' like we would probably link gsd-atlas and gsd-core together possibly, I'm not sure on the use case there." Memory is per repository by default, with **one MemPalace palace per repository**. Answer 3: "per repository for mempalace. a large team could blow up a single one quickly."
   - Linking projects stays open. Answer 6: "i'm not sure linking them will be useful or not, need to evaluate as we go."
 - **Decisions as OKF:** a decision recorded in memory can be promoted to an OKF Decision concept after a person approves it. That way PRDs and ADRs become something Atlas checks against, not files agents ignore.
@@ -162,6 +163,7 @@ These are taken from Memtrace's ideas, not its code:
   - **Default:** a person approves every change.
   - **Higher levels** let Atlas apply chosen kinds of change itself, for example refreshing facts from a canonical source. Every change it makes is recorded in memory and can be reversed.
 - **What a person sees before approving [A]:** proposals come as one short list, and each shows its effect on past changes where Atlas can tell. A long run of approvals isn't by itself a reason to suggest more autonomy; Atlas also shows how those changes turned out ([ADR 37](adr/37-self-improvement-and-autonomy.md), amendment of 2026-12-27).
+- **A late outcome counts as new [A].** When a change is reverted or a finding dismissed after Atlas reviewed it, the next review reads it again ([ADR 37](adr/37-self-improvement-and-autonomy.md), amendment of 2026-12-28).
 - Stable rules and business rules never change without a person. **[A]**
 
 ### 4.8 Other Memtrace features, in the team's order
@@ -388,3 +390,6 @@ The Open GSD team answered the first round of 12 questions on 2026-12-21. "Answe
 - Agent design patterns (read 2026-12-27; details and limits in [ADR 22](adr/22-guide-role-in-the-software-factory.md), amendment of 2026-12-27):
   - Google Cloud, "Choose a design pattern for your agentic AI system", docs.cloud.google.com/architecture/choose-design-pattern-agentic-ai-system (reviewed 2026-11-13; no measurements);
   - tool failures: arXiv 2606.05806; one agent against several: arXiv 2612.28759 (both preprints).
+- Layered, current data for agents (read 2026-12-28; details and limits in the [research note](research/video-medallion-real-time-data.md)):
+  - IBM Technology, "How Does Medallion Architecture Deliver Real-Time Data to AI Agents?", youtube.com/watch?v=AM5A4yig7UY (no measurements);
+  - current and outdated facts side by side: arXiv 2611.19752 (preprint).
