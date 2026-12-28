@@ -46,3 +46,15 @@ From Google Cloud's guide to agent design patterns and the evidence in [22](22-g
 **Measure, not based on time.** Approved proposals that were later reverted or overruled, by kind of change.
 
 Sources: [22](22-guide-role-in-the-software-factory.md), amendment of 2026-12-27; [32](32-rulebook-and-rule-lifecycle.md); [PRD](../PRD.md) sections 4.7 and 12.
+
+## Amendment 2026-12-28: a late outcome counts as new (Proposed)
+
+From the same [research note](../research/video-medallion-real-time-data.md) as the amendment of 2026-12-28 to [35](35-memory-beside-mempalace.md). The decisions above stand unedited.
+
+1. **`review(since)` reads what changed since then, not only what happened since then (narrows decision 1).** A verdict, a rule change or a finding is read again when its outcome was added or changed after `since`: a change was reverted, a finding was dismissed, a person overruled a rule. How old the first record is makes no difference. Otherwise a revert that comes after the review of its change is never seen.
+2. **The outcome is written to the record it belongs to,** with its own date. The count that goes with an offer of more autonomy (amendment of 2026-12-27, point 3) then stays right for older changes too.
+3. **The Improver reads records, not its own proposals.** An earlier proposal can stop a duplicate. It isn't evidence for a new one.
+
+**Measure, not based on time.** Proposals that rested on an outcome recorded after its change had been reviewed.
+
+Sources: [35](35-memory-beside-mempalace.md); [PRD](../PRD.md) section 4.7.

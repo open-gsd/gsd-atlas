@@ -161,3 +161,5 @@ Dated amendment sections appended to Accepted ADRs, one line per amendment. The 
 - Amendment 2026-12-27: spec-grilling-and-completeness - how grilling ends, and answers that disagree
 - Amendment 2026-12-27: self-improvement-and-autonomy - what a person sees before they approve
 - Amendment 2026-12-27: multi-agent-coordination - keeping agents apart, not directing them
+- Amendment 2026-12-28: memory-beside-mempalace - how far memory has read, what is superseded, and where links live
+- Amendment 2026-12-28: self-improvement-and-autonomy - a late outcome counts as new
