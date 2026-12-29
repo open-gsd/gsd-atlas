@@ -8,7 +8,7 @@
 
 An agent or gsd-core's planner asks Atlas what a change touches and when code changed. It gets the blast radius, affected tests, SDK uses and git history, with the back-end and tier behind each part named. codegraph is reached only through Atlas's own adapter, beside the alpha back-end, and the evidence for comparing the two is gathered for the team. The worktree work of ADR 65 comes first.
 
-The owner added three things to this phase: ASD-STE100 for all text that agents read, the move to TypeScript 7, and a range setting for the hook port. None of them has a requirement ID yet (see open items).
+The owner added three things to this phase: ASD-STE100 for all text that agents read, the move to TypeScript 7, and a range setting for the hook port. They are FOUND-08, MAP-20 and FOUND-09.
 
 </domain>
 
@@ -72,7 +72,7 @@ No choice was handed over as "you decide". These points were not discussed and a
 
 An ADR changes only by a dated amendment at its end, and its status line stays with the team.
 
-1. **Requirements.** STE100, TypeScript 7 and the port range have no requirement ID and are not in the roadmap entry of Phase 6. Add them through GSD before planning, or coverage checks cannot see them.
+1. **Requirements.** STE100, TypeScript 7 and the port range were added on 2026-12-29 as FOUND-08, MAP-20 and FOUND-09, with success criteria 8 to 10 in the roadmap.
 2. **ADR 65** needs an amendment for D-02 to D-05. The records it would change (11, 13, 34) follow by its own list. D-02 reverses the earlier planning decision D-11 that ADR 65 names.
 3. **ADR 60** needs an amendment for D-19 and D-20.
 4. **MAP-05** says that codegraph's update check and usage tracking stay off unless the person opted in. The install command of D-06 is the only step that downloads anything for codegraph.
@@ -91,7 +91,7 @@ An ADR changes only by a dated amendment at its end, and its status line stays w
 
 ### Scope
 - `.planning/ROADMAP.md`, Phase 6 — goal, success criteria, evaluation items, research note
-- `.planning/REQUIREMENTS.md` — FOUND-05, MAP-01 to MAP-10, MAP-13 to MAP-19, HIST-01 to HIST-04, INTG-02, INTG-03, EVAL-01, EVAL-05
+- `.planning/REQUIREMENTS.md` — FOUND-05, FOUND-08, FOUND-09, MAP-01 to MAP-10, MAP-13 to MAP-20, HIST-01 to HIST-04, INTG-02, INTG-03, EVAL-01, EVAL-05
 - `docs/PRD.md` sections 4.4, 4.5, 6, 9, 11 and 14.2 — code map, history, upstreams, evaluation
 
 ### Design records (all Proposed)
