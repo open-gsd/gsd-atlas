@@ -5,11 +5,11 @@ milestone_name: Guide, Map and Memory
 current_phase: 6
 current_phase_name: Code Map, codegraph Adapter and Code History
 status: planning
-stopped_at: Phase 5 complete, ready to plan Phase 6
-last_updated: "2026-12-26T05:51:14.119Z"
+stopped_at: Phase 6 context gathered
+last_updated: "2026-12-29T23:33:55.084Z"
 last_activity: 2026-12-26
 last_activity_desc: Phase 5 complete, transitioned to Phase 6
-state_head: e4d5adef2744d73c28aa4373c78c867d25b70499
+state_head: 3244e782149f044f0a86f06cbc2946925ad6f2df
 progress:
   total_phases: 10
   completed_phases: 2
@@ -228,6 +228,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-25T20:57:51.000Z
-Stopped at: Phase 5 complete, ready to plan Phase 6
-Resume file: None
+Last session: 2026-12-29T23:33:54.375Z
+Stopped at: Phase 6 context gathered
+Resume file: .planning/phases/06-code-map-codegraph-adapter-and-code-history/06-CONTEXT.md
