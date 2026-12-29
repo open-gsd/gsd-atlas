@@ -43,7 +43,7 @@ Records written after the MVP gate. Each is numbered after its proposal issue an
 | ADR | Decision | Status |
 |-----|----------|--------|
 | [22-guide-role-in-the-software-factory](22-guide-role-in-the-software-factory.md) | Atlas is the guide in a three-role software factory, in tandem with a builder and Warden of the Gate, never pinned | Proposed |
-| [23-governed-rules-as-okf-concepts](23-governed-rules-as-okf-concepts.md) | Governed rules and decisions are Open Knowledge Format concepts; enforcement follows the settled sign-off split (amendment 2026-12-21) | Proposed |
+| [23-governed-rules-as-okf-concepts](23-governed-rules-as-okf-concepts.md) | Governed rules and decisions are Open Knowledge Format concepts; enforcement follows the proposed sign-off split (amendment 2026-12-21) | Proposed |
 | [30-atlas-module-map](30-atlas-module-map.md) | Seven product modules (Guide, Rulebook, SDK Catalog, Code Map, Memory, Improver, Coordination) and the seams where two adapters really vary | Proposed |
 | [31-guide-ask-and-tell](31-guide-ask-and-tell.md) | The Guide's `ask` and `tell`; a block always carries the rule, the approved way and the facts; repeated redirects escalate; hooks fail open | Proposed |
 | [32-rulebook-and-rule-lifecycle](32-rulebook-and-rule-lifecycle.md) | The Rulebook's `judge` and `apply`; the source sets the sign-off class; exact facts enforced at once, prose rules after sign-off | Proposed |
@@ -89,7 +89,7 @@ MVP gate pass (2026-10-18): host-process-model (issue 16, opened for it) and use
 - `../SDK-PROVIDERS.md` (normalized result paragraph) has the same token ending mid-sentence. Its lost clause cannot be recovered from any source, so the file is left unchanged and flagged for the user.
 
 ### Amendment log
-Dated amendment sections appended to Accepted ADRs, one line per amendment. The original text is never edited.
+Dated amendment sections appended to ADRs, one line per amendment. The original text is never edited.
 
 - Amendment 2026-10-15: language-modules - ProjectModel seam (FND-10, D-16)
 - Amendment 2026-10-15: fact-store-interface - Read-triggered cache write and SQLite-access wording (FND-10, D-16)
@@ -163,3 +163,6 @@ Dated amendment sections appended to Accepted ADRs, one line per amendment. The 
 - Amendment 2026-12-27: multi-agent-coordination - keeping agents apart, not directing them
 - Amendment 2026-12-28: memory-beside-mempalace - how far memory has read, what is superseded, and where links live
 - Amendment 2026-12-28: self-improvement-and-autonomy - a late outcome counts as new
+- Amendment 2026-12-29: governed-rules-as-okf-concepts - a person approves every authored rule
+- Amendment 2026-12-29: rulebook-and-rule-lifecycle - a person approves every authored rule
+- Amendment 2026-12-29: spec-grilling-and-completeness - a change is held for the items it names

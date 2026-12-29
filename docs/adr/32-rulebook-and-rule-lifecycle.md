@@ -123,3 +123,13 @@ The Open GSD team made four decisions that the earlier text does not name (D-53 
 12. **Two tests of the version** (two cases under D-61). A range of `semver.satisfies` is weighed as the range as well as by the newest version it names. A property is the running version only where it is read by the name whose object literal, class or assignment holds the version, or by `this` for what a class holds. That one name is followed and no further.
 
 Sources: [PRD](../PRD.md) section 4.2; the Open GSD team's phase 5 decisions D-53, D-54, D-55, D-56, D-59, D-60, D-61, D-62 and D-63 in `05-CONTEXT.md`; `src/rulebook/`, `src/host/rulebook.ts`, `src/host/diff-check.ts`.
+
+## Amendment 2026-12-29: a person approves every authored rule (Proposed)
+
+This record says two things about authored rules (a repository's OKF rules, a business's bundle, compliance packs). Decision 3 enforces them "under the configured autonomy level; by default a person approves every change", which reads as if a higher level could do without the person. Decision 10 says that only a person can make one stable, and so do [37](37-self-improvement-and-autonomy.md) and PRD section 4.7.
+
+1. **Decision 10 holds.** An authored rule becomes stable, or changes, only through a person, at every autonomy level. A compliance pack's owner role still limits who that person may be.
+2. **The levels are about facts.** A higher level lets Atlas refresh exact facts from a canonical source by itself. It never makes a rule that a person or an agent wrote stable.
+3. **"Settled" in decision 3 means answered.** The four points are the Open GSD team's answers of 2026-12-21, and proposals like the rest of this record.
+
+Sources: [PRD](../PRD.md) sections 3 and 4.7; [37-self-improvement-and-autonomy](37-self-improvement-and-autonomy.md), decision 5.

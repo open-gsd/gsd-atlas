@@ -3,7 +3,7 @@
 - **Status:** Draft for the Open GSD team's review. Atlas is alpha. Nothing in this document, the old PRD or any ADR is settled.
 - **Date:** 2026-12-21
 - **Replaces:** the 0.1.0 PRD (2026-10-15). The old PRD and the ADRs were read as background only.
-- **Changes:** this draft is updated through pull requests as the open questions in §14 are settled.
+- **Changes:** this draft is updated through pull requests as the open questions in §14 are answered.
 - **How to read it:** Lines quoted in "double quotes" are the Open GSD team's own words, from its interview on 2026-12-21. **[I]** marks my interpretation of them, **[A]** marks an assumption I made, and **[R]** marks a research finding with its source in §15. Every open choice is collected in §14.
 
 ---
@@ -353,7 +353,7 @@ The old registered evaluation is dropped. A new one is designed with the Open GS
 
 The Open GSD team answered the first round of 12 questions on 2026-12-21. "Answer N" elsewhere in this document refers to these numbers, and the team's words are quoted where each answer is folded in.
 
-### 14.1 Settled in the first round
+### 14.1 Answered in the first round
 
 | # | Question | Answer | Where |
 |---|---|---|---|
