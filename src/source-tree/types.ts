@@ -33,6 +33,8 @@ export const SOURCE_TREE_CODES = {
   excludedByAtlasignore: 'index_excluded_by_atlasignore',
   /** Index exclusions: a `.atlasignore` was not used (too large in total, not valid text, or not a regular file). One pathless warning. */
   atlasignoreUnusable: 'atlasignore_unusable',
+  /** A look was to keep file hashes and could not: git does not tell what they depend on. One pathless info note. */
+  hashesNotKept: 'hashes_not_kept',
 } as const;
 
 /** Thrown for failures that make a result untrustworthy (a failed git command, a hash batch that does not line up). */
@@ -69,7 +71,8 @@ export interface SnapshotResult {
   /**
    * One entry per path that was skipped, with a {@link SOURCE_TREE_CODES} code and the path as subject; then, without a
    * subject, at most the three exclusion notes (`index_excluded_by_defaults`, `index_excluded_by_atlasignore` when their
-   * count is above zero, `atlasignore_unusable` when a `.atlasignore` could not be used), in that order.
+   * count is above zero, `atlasignore_unusable` when a `.atlasignore` could not be used), in that order. A look that
+   * was to keep hashes and could not ends the list with `hashes_not_kept`.
    */
   readonly diagnostics: Diagnostic[];
   /** The files the built-in defaults and `.atlasignore` left out of `files`. */

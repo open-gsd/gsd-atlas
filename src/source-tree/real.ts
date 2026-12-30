@@ -187,6 +187,29 @@ const NOBODY: Readonly<Record<string, string>> = {
 const WHO_AND_WHEN = /^GIT_(?:AUTHOR|COMMITTER)_IDENT=/;
 const OUTSIDE_ATTRIBUTES = /^GIT_ATTR_(?:SYSTEM|GLOBAL)=(.+)$/;
 const BRANCH_OR_REMOTE = /^(?:branch|remote)\./;
+/** Every attribute by which git converts a file before it hashes it; the answer of a macro such as `binary` shows here. */
+const CONVERSION_ATTRIBUTES = ['crlf', 'eol', 'filter', 'ident', 'text', 'working-tree-encoding'] as const;
+const LINGUIST_ATTRIBUTES = ['linguist-generated', 'linguist-vendored'] as const;
+
+/** What the kept hashes of a worktree hold under, for one look. */
+interface Basis {
+  readonly digest: string;
+  /**
+   * Whether the digest holds the stamps of the system's and the user's attribute files. It does with git 2.42 and newer,
+   * the first whose `var -l` names them (`GIT_ATTR_SYSTEM`, `GIT_ATTR_GLOBAL`). With an older git each kept hash is held
+   * under what `check-attr` says of its path instead.
+   */
+  readonly outsideStamped: boolean;
+}
+
+/** `untold`: git could not be asked what a hash depends on. Null: what it said does not allow keeping. */
+type Told<T> = T | 'untold' | null;
+
+/** The kept hashes of one worktree, and whether the attribute files outside it are part of what they hold under. */
+type Memory = Told<{ readonly hashes: WorktreeHashes; readonly outsideStamped: boolean }>;
+
+/** The attribute side of the key of one kept hash. */
+type AttributeKey = (rel: string) => { readonly text: string; readonly unsure: boolean };
 
 /** The step exFAT counts its times in; FAT's step of two seconds is a multiple of it. */
 const COPIED_TIME_STEP_NS = 10_000_000n;
@@ -224,7 +247,7 @@ function stampAt(target: string, readAt: number, stat: typeof fs.statSync | type
 }
 
 /** The stamps of the `.gitattributes` of every directory above a path: what changes them voids only what is below. */
-function attributeStamps(worktree: string, readAt: number): (rel: string) => { readonly text: string; readonly unsure: boolean } {
+function attributeStamps(worktree: string, readAt: number): AttributeKey {
   const known = new Map<string, { readonly text: string; readonly unsure: boolean }>();
   const of = (dir: string): { readonly text: string; readonly unsure: boolean } => {
     let found = known.get(dir);
@@ -302,7 +325,7 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     TRACKED_EXCLUDES.length === 0 ? Promise.resolve('') : listing(worktree, ['--cached', '--ignored', ...TRACKED_EXCLUDES], 'ls-files --ignored');
 
   /** Asked once for each worktree of one look. */
-  const bases = new Map<string, Promise<string | null>>();
+  const bases = new Map<string, Promise<Told<Basis>>>();
 
   /**
    * The lines of `git var -l` without the `branch.*` and `remote.*` settings, which cannot change a hash and which a
@@ -318,11 +341,11 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
 
   /**
    * What the hash of a file depends on besides the file and the `.gitattributes` above it: git's configuration,
-   * included files and all, and the attribute files outside the worktree. Null when that cannot be told, and then
-   * nothing is kept: a git older than 2.42 does not say where those files are, attributes read from a tree are not in
-   * any file, and a file among them whose stamp is unsure could change again unseen.
+   * included files and all, and the attribute files outside the worktree. Without them nothing is kept: attributes read
+   * from a tree are not in any file, and a file among them whose stamp is unsure could change again unseen. A git older
+   * than 2.42 does not say where the system's and the user's files are; see {@link Basis.outsideStamped}.
    */
-  async function basisOf(worktree: string, readAt: number): Promise<string | null> {
+  async function basisOf(worktree: string, readAt: number): Promise<Told<Basis>> {
     const gitDir = ownGitDir(worktree);
     if (gitDir === null || (env?.['GIT_ATTR_SOURCE'] ?? process.env['GIT_ATTR_SOURCE']) !== undefined) return null;
     let listed: string;
@@ -334,24 +357,26 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
       ]);
     } catch (error) {
       inTime();
-      if (error instanceof SourceTreeError) return null;
+      if (error instanceof SourceTreeError) return 'untold';
       throw error;
     }
     // The last line break ends the listing; it is not a line of its own.
     const lines = listed.replace(/\n$/, '').split('\n').filter((line) => !WHO_AND_WHEN.test(line));
     const outside = lines.flatMap((line) => OUTSIDE_ATTRIBUTES.exec(line)?.[1] ?? []);
-    if (outside.length === 0 || lines.some((line) => line.startsWith('attr.tree='))) return null;
+    if (lines.some((line) => line.startsWith('attr.tree='))) return null;
     const files = [...outside, path.join(gitDir, 'info', 'attributes'), path.join(commonGitDir(gitDir), 'info', 'attributes')];
     const stamps = files.map((file) => stampAt(path.resolve(worktree, file), readAt, fs.statSync));
     if (stamps.some((stamp) => stamp.unsure)) return null;
+    const outsideStamped = outside.length > 0;
     // A digest: the configuration can hold credentials, and nothing here needs to read it again.
-    return createHash('sha256')
-      .update(JSON.stringify([gitDir, hashSettings(lines, names), stamps.map((stamp) => stamp.text)]))
+    const digest = createHash('sha256')
+      .update(JSON.stringify([gitDir, outsideStamped, hashSettings(lines, names), stamps.map((stamp) => stamp.text)]))
       .digest('hex');
+    return { digest, outsideStamped };
   }
 
   /** The kept hashes of `worktree` for this look, or null when this look keeps none. */
-  async function memoryOf(worktree: string, readAt: number): Promise<WorktreeHashes | null> {
+  async function memoryOf(worktree: string, readAt: number): Promise<Memory> {
     const kept = look?.kept;
     if (kept === undefined) return null;
     let asked = bases.get(worktree);
@@ -360,7 +385,8 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
       bases.set(worktree, asked);
     }
     const basis = await asked;
-    return basis === null ? null : kept.of(path.resolve(worktree), basis);
+    if (basis === null || basis === 'untold') return basis;
+    return { hashes: kept.of(path.resolve(worktree), basis.digest), outsideStamped: basis.outsideStamped };
   }
 
   /**
@@ -384,7 +410,7 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
 
   async function snapshot(worktree: string): Promise<SnapshotResult> {
     const diagnostics: Diagnostic[] = [];
-    const skip = (code: string, severity: Diagnostic['severity'], message: string, subject: string): void => {
+    const skip = (code: string, severity: Diagnostic['severity'], message: string, subject: string | undefined): void => {
       diagnostics.push(diagnostic(code, severity, message, subject));
     };
 
@@ -399,7 +425,7 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     //    untracked files git does not ignore with the built-in defaults left out (a nested repository shows up as
     //    "dir/"), the tracked paths the tracked defaults remove, and untracked files without the defaults (only to count
     //    what the defaults removed).
-    const [trackedText, untrackedText, droppedText, plainText, hashes] = await Promise.all([
+    const [trackedText, untrackedText, droppedText, plainText, memory] = await Promise.all([
       listing(worktree, ['-s'], 'ls-files -s'),
       listing(worktree, ['--others', '--exclude-standard', ...ALL_EXCLUDES], 'ls-files --others'),
       droppedByTrackedDefaults(worktree),
@@ -458,15 +484,16 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     }
 
     // 5. Keep only what can be hashed safely: skip, with a diagnostic, instead of failing the batch.
-    const seen = hashes === null ? undefined : new Map<string, Stamp>();
+    const seen = look?.kept === undefined ? undefined : new Map<string, Stamp>();
     const hashable = await vetPaths(worktree, [...candidates].sort(compareCodeUnits), diagnostics, seen && { readAt, stamps: seen });
-    hashes?.prune(hashable);
 
     // 6. One batched hash over everything that is left; a look that keeps hashes asks only for what it does not have.
-    const files =
-      hashes === null || seen === undefined ? await hashBatch(worktree, hashable, filterNames) : await hashMissing(worktree, hashable, filterNames, hashes, seen, readAt);
+    const { files, untold } = await hashAll(worktree, hashable, filterNames, memory, seen, readAt);
     const excluded = { byDefaults, byAtlasignore };
     diagnostics.push(...exclusionNotes(excluded, unusable));
+    if (untold) {
+      skip(SOURCE_TREE_CODES.hashesNotKept, 'info', 'git does not tell what the hash of a file depends on, so every file was hashed again', undefined);
+    }
     return { files, diagnostics, excluded };
   }
 
@@ -582,6 +609,53 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
   }
 
   /**
+   * The hashes of `hashable`: from the kept ones where this look may use them, else in one batch. `untold` says that the
+   * look was to keep hashes and could not, because git does not tell what they depend on.
+   */
+  async function hashAll(
+    worktree: string,
+    hashable: readonly string[],
+    filterNames: readonly string[],
+    memory: Memory,
+    seen: ReadonlyMap<string, Stamp> | undefined,
+    readAt: number,
+  ): Promise<{ readonly files: Map<string, string>; readonly untold: boolean }> {
+    if (memory !== null && memory !== 'untold' && seen !== undefined) {
+      memory.hashes.prune(hashable);
+      const attributes = await attributeKeys(worktree, hashable, memory.outsideStamped, readAt);
+      if (attributes !== 'untold') return { files: await hashMissing(worktree, hashable, filterNames, memory.hashes, seen, attributes), untold: false };
+      return { files: await hashBatch(worktree, hashable, filterNames), untold: true };
+    }
+    return { files: await hashBatch(worktree, hashable, filterNames), untold: memory === 'untold' };
+  }
+
+  /**
+   * The attribute side of each path's key: the stamps of the `.gitattributes` above it, and where the attribute files
+   * outside the worktree are not stamped, what `check-attr` says git converts the path by, which every one of them shows in.
+   */
+  async function attributeKeys(worktree: string, paths: readonly string[], outsideStamped: boolean, readAt: number): Promise<AttributeKey | 'untold'> {
+    const stamped = attributeStamps(worktree, readAt);
+    if (outsideStamped || paths.length === 0) return stamped;
+    let fields: readonly string[];
+    try {
+      fields = await attributeFields(worktree, paths, CONVERSION_ATTRIBUTES);
+    } catch (error) {
+      inTime();
+      if (error instanceof SourceTreeError) return 'untold';
+      throw error;
+    }
+    const perPath = CONVERSION_ATTRIBUTES.length * 3;
+    const said = new Map<string, string>();
+    for (let at = 0; at < fields.length; at += perPath) {
+      said.set(fields[at] as string, JSON.stringify(CONVERSION_ATTRIBUTES.map((_name, index) => fields[at + index * 3 + 2])));
+    }
+    return (rel) => {
+      const above = stamped(rel);
+      return { text: `${above.text}|${said.get(rel) ?? ''}`, unsure: above.unsure };
+    };
+  }
+
+  /**
    * The hashes of `hashable`, worked out only where none is kept that still holds. What is left is asked of git in
    * batches, the small files first, and each batch that comes back is kept: a look that ends before it has them all
    * leaves the next one that much less to do.
@@ -592,9 +666,8 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     filterNames: readonly string[],
     hashes: WorktreeHashes,
     seen: ReadonlyMap<string, Stamp>,
-    readAt: number,
+    attributes: AttributeKey,
   ): Promise<Map<string, string>> {
-    const attributes = attributeStamps(worktree, readAt);
     const found = new Map<string, string>();
     const stamped = (rel: string): Stamp => seen.get(rel) as Stamp;
     const missing = (rel: string): boolean => {
@@ -631,19 +704,16 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     if (hashable.length === 0) return { files: new Map(), diagnostics };
     // Filter drivers are enumerated on every call, never cached, so a driver added since the last call is neutralised.
     const filterNames = await filtersOf(worktree);
-    const hashes = await memoryOf(worktree, readAt);
-    const files =
-      hashes === null || seen === undefined ? await hashBatch(worktree, hashable, filterNames) : await hashMissing(worktree, hashable, filterNames, hashes, seen, readAt);
+    const { files } = await hashAll(worktree, hashable, filterNames, await memoryOf(worktree, readAt), seen, readAt);
     return { files, diagnostics };
   }
 
   /**
    * One `git check-attr -z --stdin` run for every path. With `-z` the input is NUL-separated and the output is
-   * `<path> NUL <attribute> NUL <value> NUL` per path and attribute, so no name can be misread. A value of
-   * `set` or `true` turns the attribute on; `unset`, `unspecified`, `false` and anything else leave it off.
+   * `<path> NUL <attribute> NUL <value> NUL` per path and attribute, so no name can be misread. Gives those fields,
+   * path by path in the order asked.
    */
-  async function checkAttr(worktree: string, paths: readonly string[]): Promise<Map<string, PathAttributes>> {
-    const attributes = ['linguist-generated', 'linguist-vendored'] as const;
+  async function attributeFields(worktree: string, paths: readonly string[], attributes: readonly string[]): Promise<readonly string[]> {
     const out = await gitText(
       spec(['check-attr', '-z', '--stdin', ...attributes], worktree, {
         stdin: paths.map((p) => `${p}\0`).join(''),
@@ -657,6 +727,12 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     if (fields.length !== paths.length * attributes.length * 3) {
       throw new SourceTreeError('git_failed', `git check-attr returned ${String(fields.length / 3)} records for ${String(paths.length * attributes.length)} expected`);
     }
+    return fields;
+  }
+
+  /** The linguist attributes: a value of `set` or `true` turns one on; `unset`, `unspecified`, `false` and anything else leave it off. */
+  async function checkAttr(worktree: string, paths: readonly string[]): Promise<Map<string, PathAttributes>> {
+    const fields = await attributeFields(worktree, paths, LINGUIST_ATTRIBUTES);
     const found = new Map<string, { generated: boolean; vendored: boolean }>();
     for (let at = 0; at < fields.length; at += 3) {
       const rel = fields[at] as string;

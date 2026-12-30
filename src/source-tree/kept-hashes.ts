@@ -2,8 +2,9 @@
  * The hashes a look at a working tree keeps for the next one (plan 05-69), so that a file that has not changed is not
  * read again. They live in the memory of one process. A hash is held under three things that all have to be the same
  * for it to count: the basis of its worktree (git's configuration and the attribute files outside the worktree), the
- * stamp of the file as the file system told it, and the stamps of the `.gitattributes` above it. Source Tree works those
- * out; this module only holds what they name. It holds no text of any file, and no more than its limits say.
+ * stamp of the file as the file system told it, and the stamps of the `.gitattributes` above it. A git older than 2.42
+ * does not say where the outside files are, and what git says it converts the path by stands in their place. Source Tree
+ * works those out; this module only holds what they name. It holds no text of any file, and no more than its limits say.
  */
 
 /** The hashes of this many files at most, of every worktree together. */
