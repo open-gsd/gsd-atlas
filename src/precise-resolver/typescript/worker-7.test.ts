@@ -196,6 +196,15 @@ describe('TypeScript 7 updates', () => {
     assert.equal(snapshots().length, 2);
     assert.ok(snapshots().includes(second as number), 'the snapshot of b is the one it was');
     assert.ok(!snapshots().includes(first as number), 'the old snapshot of a is disposed');
+
+    // The same for the project opened later: the one opened first hears nothing of an edit it has no part in.
+    const [keptA] = snapshots().filter((id) => id !== second);
+    write('b/src/helper.cts', `// edited\n${HELPER}`);
+    side.update(['b/src/helper.cts'], []);
+    assert.equal(targetsAt(side, inA, 'a/tsconfig.json')[0]?.row, 1);
+    assert.equal(targetsAt(side, inB, 'b/tsconfig.json')[0]?.row, 1);
+    assert.ok(snapshots().includes(keptA as number), 'the snapshot of a is the one it was');
+    assert.equal(side.status().reads, 1);
   });
 
   it('a removed config is reported unreadable and its snapshot is disposed', () => {

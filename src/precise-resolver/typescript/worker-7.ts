@@ -46,7 +46,7 @@ interface FileInfo {
 /** What an `update` told a held program, as absolute file names, applied at its next question. */
 interface Dirty {
   readonly changed: Set<string>;
-  /** Paths no held program had: any of them may be a new file. */
+  /** Paths that may be new files to this program. */
   readonly created: Set<string>;
   readonly deleted: Set<string>;
 }
@@ -182,10 +182,12 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
   };
 
   /**
-   * Notes `changed` and `removed` for the held programs. A path is noted for the programs that hold it; one that no program
-   * holds may be a new file, which any of them may now include or import. Nothing is read or rebuilt here.
+   * Notes `changed` and `removed` for the held programs. A program that holds a changed path reads it again. A path that is
+   * new (`added`), or that no program holds, may be a new file to each of the others, which may now include or import it.
+   * A new path is told also when some program holds it: that one may have been opened after the file was written. An edit of
+   * a file that was there before concerns only the programs that hold it. Nothing is read or rebuilt here.
    */
-  const note = (open: Open, changed: readonly string[], removed: readonly string[]): void => {
+  const note = (open: Open, changed: readonly string[], removed: readonly string[], added: ReadonlySet<string>): void => {
     for (const [config, held] of [...open.projects]) {
       // A changed config may mean other options or other files: that project is opened again when it is next asked.
       if (changed.includes(config) || removed.includes(config)) {
@@ -198,11 +200,11 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
     const dirtyOf = (held: Held): Dirty => (held.dirty ??= { changed: new Set<string>(), created: new Set<string>(), deleted: new Set<string>() });
     for (const rel of changed) {
       const file = `${rootPosix}/${rel}`;
-      const holders = all.filter((held) => holds(held, file));
-      for (const held of holders.length > 0 ? holders : all) {
+      const holders = new Set(all.filter((held) => holds(held, file)));
+      for (const held of holders.size === 0 || added.has(rel) ? all : holders) {
         const dirty = dirtyOf(held);
         dirty.deleted.delete(file);
-        (holders.length > 0 ? dirty.changed : dirty.created).add(file);
+        (holders.has(held) ? dirty.changed : dirty.created).add(file);
       }
     }
     for (const rel of removed) {
@@ -346,9 +348,9 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
         }
         return { answered };
       }),
-    update(changed, removed) {
+    update(changed, removed, added = []) {
       try {
-        if (current !== undefined) note(current, changed, removed);
+        if (current !== undefined) note(current, changed, removed, new Set(added));
       } catch {
         // The program may have ended: the next question starts a new one over the files as they are.
         shut();

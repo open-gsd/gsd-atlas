@@ -47,8 +47,8 @@ export interface CompilerBackend {
   resolve(config: string, sites: readonly Site[], answer: (site: Site, targets: Target[]) => void): BackendFailure | undefined;
   /** Calls `found` for each relation of the declarations in `files`, and counts the files that had one. */
   relations(config: string, files: readonly string[], found: (relation: FoundRelation) => void): { readonly answered: number } | BackendFailure;
-  /** Repo-relative paths that changed or left since the last request. */
-  update(changed: readonly string[], removed: readonly string[]): void;
+  /** Repo-relative paths that changed or left since the last request. `added` are those of `changed` that are new. */
+  update(changed: readonly string[], removed: readonly string[], added?: readonly string[]): void;
   /** The programs held and, where the side can tell, the source files read since the last call. */
   status(): { readonly programs: number; readonly reads?: number };
   close(): void;
@@ -591,7 +591,7 @@ async function handle(line: string): Promise<void> {
           fail(message.id, 'not_initialized', 'the worker has not been initialized');
           return;
         }
-        backend.update(message.changed, message.removed);
+        backend.update(message.changed, message.removed, message.added);
         send({ t: 'done', id: message.id, asked: 0, answered: 0, ...status(backend) });
         return;
       case 'ping':

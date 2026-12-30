@@ -677,7 +677,9 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
     removed.sort();
     const size = limits.sitesPerRequest;
     for (let at = 0; at < Math.max(changed.length, removed.length); at += size) {
-      await ask(candidate, (id) => ({ t: 'update', id, changed: changed.slice(at, at + size), removed: removed.slice(at, at + size) }), {
+      const part = changed.slice(at, at + size);
+      const added = part.filter((filePath) => next.has(filePath) && !seen.has(filePath));
+      await ask(candidate, (id) => ({ t: 'update', id, changed: part, removed: removed.slice(at, at + size), ...(added.length > 0 ? { added } : {}) }), {
         kind: 'edge',
         onItem: () => {},
         maxItems: 0,
