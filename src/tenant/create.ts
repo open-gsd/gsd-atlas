@@ -304,6 +304,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   const waking = new Map<string, Promise<void>>();
   /** The worktrees whose first index is in progress (D-02). */
   const indexingFirst = new Set<string>();
+  /** How many builds and maintenance requests run now. */
+  let working = 0;
   /** The worktrees a build has just read and watched: the Working Set learns of it, and nothing more is done. */
   const watching = new Set<string>();
   /** The worktrees asked about in this process: what it wakes when it gains the writer lease. */
@@ -644,6 +646,16 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     return passed;
   }
 
+  /**
+   * Whether other work runs: the start-up, a wake or a first index, a build or a maintenance request, or a sync or a
+   * queued or running job of the Indexer. Idle work neither starts nor goes on beside it.
+   */
+  function idleBusy(): boolean {
+    if (starting !== undefined || waking.size > 0 || working > 0) return true;
+    const now = indexer?.status();
+    return now !== undefined && (now.reconciling || now.queued > 0 || now.running > 0);
+  }
+
   let cancelSleepCheck: (() => void) | undefined;
   /** The check in flight, if any: `close` waits for it. */
   let sleepCheck: Promise<void> | undefined;
@@ -653,6 +665,11 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     if (closed || cancelSleepCheck !== undefined) return;
     cancelSleepCheck = clock.after(SLEEP_CHECK_MS, () => {
       cancelSleepCheck = undefined;
+      // A look is idle work too: beside other work it is put off by the same time.
+      if (idleBusy()) {
+        checkForSleepLater();
+        return;
+      }
       sleepCheck = workingSet
         .tidy()
         .catch(ignore)
@@ -875,8 +892,9 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   /**
    * One idle round (STO-10): on the lease holder the store upkeep in slices until complete, then a refresh of each
    * awake worktree; on every process the metrics rollup and the index-health gauge. It checks
-   * `shouldYield` before every step and stops quietly when a request has arrived. The full compaction the store
-   * upkeep requests when due is the one step a `shouldYield` cannot interrupt once it has started.
+   * `shouldYield` before every step and stops quietly when a request has arrived or other work has begun. It does not
+   * start beside other work at all (`idleBusy`). The full compaction the store upkeep requests when due is the one step
+   * a `shouldYield` cannot interrupt once it has started.
    */
   async function idleRound(shouldYield: () => boolean): Promise<void> {
     if (closed) return;
@@ -923,6 +941,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     clock,
     idleAfterMs: tuning.idleAfterMs,
     run: idleRound,
+    busy: idleBusy,
     onError() {
       idleFailedSteps += 1;
     },
@@ -1202,6 +1221,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
 
     async build(worktree: string): Promise<Envelope> {
       idle.touch();
+      working += 1;
       // Nothing of this worktree is ended while it is built.
       const release = await workingSet.hold(worktree);
       try {
@@ -1229,6 +1249,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       } catch (error) {
         return failure(error);
       } finally {
+        working -= 1;
         release();
         idle.touch();
       }
@@ -1237,6 +1258,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     async maintain(task: MaintainTask, options: MaintainOptions): Promise<Envelope> {
       const tasks: readonly SingleTask[] = task === 'all' ? ALL_TASKS : [task];
       idle.touch();
+      working += 1;
       const release = await workingSet.hold(options.worktree);
       try {
         // Only `resolve` while nothing can answer it (no precise tier is active) needs neither the writer nor an overlay.
@@ -1254,6 +1276,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       } catch (error) {
         return failure(error);
       } finally {
+        working -= 1;
         release();
         idle.touch();
       }

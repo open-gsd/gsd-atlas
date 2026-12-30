@@ -171,7 +171,7 @@ describe('start-up Reconcile deadline', () => {
     assert.equal((await tenant.status()).startup, 'ready');
   });
 
-  it('an idle round while start is pending leaves the writer slot to the Indexer', async (t) => {
+  it('no idle round starts while start is pending, so the writer slot is left to the Indexer', async (t) => {
     const { repo, open } = await indexedWorld(t);
     const fake = new FakeClock(1_000_000);
     const clock = countingClock(fake);
@@ -191,22 +191,20 @@ describe('start-up Reconcile deadline', () => {
     }));
     const tenant = await open({ clock, indexerFactory: scripted.factory, openStore: capture.open });
     await started(scripted);
-    const round = async (number: number): Promise<void> => {
-      const asked = tenant.handle(find('helper', repo.dir), repo.dir);
-      await settle();
-      await fake.advance(DEADLINE);
-      await within(asked, 'the answer');
-      await fake.advance(DEFAULT_TENANT_TUNING.idleAfterMs);
-      await eventually(async () => (await tenant.status()).idle.rounds === number, 'the idle round to finish');
-    };
-
-    await round(1);
+    const asked = tenant.handle(find('helper', repo.dir), repo.dir);
+    await settle();
+    await fake.advance(DEADLINE);
+    await within(asked, 'the answer');
+    await fake.advance(DEFAULT_TENANT_TUNING.idleAfterMs);
+    assert.ok(clock.activeDelays().includes(DEFAULT_TENANT_TUNING.idleAfterMs), 'the round is asked for again, not started');
+    await settle(20);
     assert.equal(slotTaken, 0, 'store.maintain takes the writer slot, which the start-up Indexer is about to take');
-    assert.ok(collected > 0, 'the upkeep still ran');
+    assert.equal(collected, 0, 'no upkeep beside the start-up');
 
     scripted.releaseStart();
     await eventually(async () => (await tenant.status()).startup === 'ready', 'start-up to be ready');
-    await round(2);
+    await fake.advance(DEFAULT_TENANT_TUNING.idleAfterMs);
+    await eventually(async () => (await tenant.status()).idle.rounds === 1, 'the idle round to finish');
     assert.ok(slotTaken > 0, 'a settled start-up no longer holds the round back');
   });
 

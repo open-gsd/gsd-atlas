@@ -641,7 +641,7 @@ describe('idle work waits for other work (MAP-14)', () => {
     // A timer that found other work is armed again at once; one that started its step is not armed until the step ends.
     assert.deepEqual(waiting(clock), [IDLE, LOOK], 'the round and the look are both asked for again, after the same times');
     await settle(20);
-    assert.deepEqual(steps, [], 'neither a look at the worktrees nor upkeep starts');
+    assert.deepEqual([...steps], [], 'neither a look at the worktrees nor upkeep starts');
     assert.deepEqual(scripted.made[0]?.refreshes, []);
     assert.equal(rec.calls.includes('rollup'), false);
 
@@ -659,7 +659,7 @@ describe('idle work waits for other work (MAP-14)', () => {
       await fake.advance(IDLE);
       assert.ok(waiting(clock).includes(IDLE), `no round started beside ${JSON.stringify(status)}`);
       await settle(20);
-      assert.deepEqual(steps, [], JSON.stringify(status));
+      assert.deepEqual([...steps], [], JSON.stringify(status));
     }
     sync.status = {};
     await fake.advance(IDLE);
@@ -750,7 +750,7 @@ describe('idle work waits for other work (MAP-14)', () => {
       await fake.advance(IDLE);
       assert.ok(waiting(clock).includes(IDLE), 'no round started beside the wake');
       await settle(20);
-      assert.deepEqual(steps, [], 'no round starts while the wake is under way');
+      assert.deepEqual([...steps], [], 'no round starts while the wake is under way');
       assert.equal(await rounds(), 0);
 
       attach.pass();
@@ -781,7 +781,7 @@ describe('idle work waits for other work (MAP-14)', () => {
       await fake.advance(IDLE);
       assert.ok(waiting(clock).includes(IDLE), 'no round started beside the build');
       await settle(20);
-      assert.deepEqual(steps, []);
+      assert.deepEqual([...steps], []);
       assert.equal(rec.calls.includes('rollup'), false);
     } finally {
       gate.pass();
@@ -801,7 +801,7 @@ describe('idle work waits for other work (MAP-14)', () => {
     const lookTwice = async (): Promise<void> => {
       for (let turn = 0; turn < 2; turn += 1) {
         const seen = looks();
-        made.deps.onUnlisted?.();
+        made.deps.onUnlisted?.(repo.dir);
         await eventually(() => looks() > seen, 'a look at the worktrees');
       }
     };
@@ -835,7 +835,7 @@ describe('idle work waits for other work (MAP-14)', () => {
         await settle(20);
         await fake.advance(DEFAULT_TENANT_TUNING.worktreeSleepAfterMs + 1);
         await lookTwice();
-        assert.deepEqual(detached, [], `${name} holds the worktree`);
+        assert.deepEqual([...detached], [], `${name} holds the worktree`);
       } finally {
         await within(end(), name);
       }
