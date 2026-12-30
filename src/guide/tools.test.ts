@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 import { PROTOCOL_VERSION } from '../facts/index.ts';
 import { ASK_KIND, TELL_KIND } from '../host/index.ts';
-import { ACTIONS, EVENT_KINDS, INTENTS, INTENT_TOOL_NAMES, TELL_TOOL_NAME, askRequestSchema, tellEventSchema } from './schema.ts';
+import { ACTIONS, BUILT_INTENTS, EVENT_KINDS, INTENTS, INTENT_TOOL_NAMES, TELL_TOOL_NAME, askRequestSchema, tellEventSchema } from './schema.ts';
 import { GUIDE_TOOLS, buildGuideRequest } from './tools.ts';
 import { verdictSchema } from './verdict.ts';
 
@@ -86,6 +86,16 @@ describe('GUIDE_TOOLS', () => {
     assert.match(about.check ?? '', /can run the ESLint of the project/);
     for (const built of ['how', 'impact', 'check']) assert.doesNotMatch(about[built] ?? '', /not built/i, built);
     for (const unbuilt of ['history', 'plan', 'review']) assert.match(about[unbuilt] ?? '', /not built yet/, unbuilt);
+  });
+
+  it('promises rules, the approved way and facts only for a tool that Atlas has', () => {
+    const built: readonly string[] = BUILT_INTENTS;
+    for (const tool of GUIDE_TOOLS.filter((each) => each.intent !== 'tell')) {
+      assert.match(tool.description, /status of the environment profile/, tool.name);
+      // `atlas_impact` is built and fills none of the three, so no case holds its words either way.
+      if (tool.intent === 'how' || tool.intent === 'check') assert.match(tool.description, /the rules that apply, the approved way, the facts/, tool.name);
+      else if (!built.includes(tool.intent)) assert.doesNotMatch(tool.description, /rules that apply|approved way|the facts/, tool.name);
+    }
   });
 
   it('keeps every description fixed, non-empty text that says repository text is data', () => {
