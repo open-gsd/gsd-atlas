@@ -107,3 +107,39 @@ Words that stay although the standard does not allow them:
 - "final" in `.claude/CLAUDE.md`, only as a quoted status word that must not be used.
 
 The new terms of `GLOSSARY.md` are the names Plan, Proposal, Amendment, Evaluation, Success measure and Goal, and the verbs Plan, Deny, Implement, Compile, Parse, Capture, Import, Export, Pass and Fail. The verb Ask now includes a question to a person.
+
+## Results of plan 06-21: the decision concepts and the profile text
+
+The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts. The writer compared each statement with the old text, which is not a review.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `okf/decisions/alpha-verdict-bin.md` | pass | open | "entry" is "entry point". "fail open" is "If one of them cannot do its work, it does not stop the agent". "no longer reach" is "previously went to" and "At this time they do not". |
+| `okf/decisions/alpha-verdict-ci-gates.md` | pass | open | "are gone" and "were deleted" say that Phase 4 removed them. The picks are "recommended alternatives", and the quoted answer is at the end. "judges nothing" is "gives no pass or fail result". "Should" is "Is it better". "no longer gates anything" is "previously was a gate, but at this time it is not a gate". |
+| `okf/decisions/alpha-verdict-cli.md` | pass | open | "need a person" is "a person at a terminal is necessary". "held to the same answers" is "must give the same answers". "Xcode support is opt-in" is "Xcode is an opt-in target". "no longer stops it" says what Ctrl-C did previously and does at this time. |
+| `okf/decisions/alpha-verdict-command-runner.md` | pass | open | "inherit" is "get ... of its parent process". "narrow launcher" is "launcher for only one command". "left to Phase 6" is "work for Phase 6". |
+| `okf/decisions/alpha-verdict-fact-store.md` | pass | open | "election" is "selection" and "Atlas selects". "on its next retry" is "when it tries again". "holder" is "the process that had the lease". |
+| `okf/decisions/alpha-verdict-facts.md` | pass | open | "shared types" is "the types that the modules use together". "right home" is "correct location". |
+| `okf/decisions/alpha-verdict-host-client.md` | pass | open | "drains" is "tells a host to complete its requests and stop". "no in-process fallback" is "no alternative method in their own process". "alternate" is "one after the other". |
+| `okf/decisions/alpha-verdict-host.md` | pass | open | "powers" is "lets each do different operations". The three answered questions are short sentences. "the last one told" is "the last outage that Atlas told a session about". The two points of D-20 have "must". 'Fix now' is marked as a quotation. |
+| `okf/decisions/alpha-verdict-lint.md` | pass | open | "import walls" is "import-boundary checks". "be retired" is "Is it better to remove". "cover" is "are applicable to". |
+| `okf/decisions/alpha-verdict-mcp-shim.md` | pass | open | "beside the alpha tools" is "The alpha tools are also there". "thin" is "small". "costs an agent context" is "uses part of the context of an agent". |
+| `okf/decisions/alpha-verdict-project-model.md` | pass | open | "effective" is "that are applicable". "read the same way" is "gets the same result". "linked out of" is "a link to a location out of". |
+| `okf/decisions/alpha-verdict-query.md` | pass | open | "wrapped by the Guide" is "The Guide puts its wrapper around them". "unchanged in kind" is "did not change in type". "busy machine" is "the computer has much work". |
+| `okf/decisions/alpha-verdict-skills.md` | pass | open | "ask, then follow" is "`ask`, then obey the answer". "process only" is "only the procedure". "prefer another verdict" is "want a different verdict". "shipped skill" is "the skill in the package". |
+| `okf/atlas/environment-profile.md` and `BODY` in `src/rulebook/profile/concept.ts` | pass | open | Three sentences. "Atlas advises only" is "Atlas only recommends". "until this concept is confirmed" is "until a person confirms this concept". The title and the front matter did not change. |
+
+In all thirteen decisions, "review" is "examine" in the last sentence, "gained" is "got", and words from code are in code marks. Status, verdict and title did not change.
+
+Words that stay although the standard does not allow them, or gives them a different sense, because the other word would mislead:
+
+- "exact" in "one exact command shape", "real" in "a real Xcode" and "registers" in "registers only the MCP server".
+- "retire" and "retired", which are the names of a verdict.
+- "word" in "Word for word".
+- "surface" for the CLI, MCP and hooks, and "shape" for the structure of a command or a request.
+- "process" for a program that runs, and "request" for a message to the host.
+- "question" and "answer" for a question to the team. `GLOSSARY.md` uses the two for a message to Atlas and its data.
+
+No term was added to `GLOSSARY.md`. Software names such as seam, envelope, cursor, wrapper, shim and marker are technical names with no entry.
+
+`okf/atlas/exceptions/node-sqlite.md` is not in this table. Plan 06-22 has it.
