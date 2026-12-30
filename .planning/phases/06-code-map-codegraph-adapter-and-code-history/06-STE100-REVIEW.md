@@ -218,3 +218,18 @@ The test result below is from `node --test scripts/ste100.test.ts`. A reviewer w
 | `src/code-map/messages.ts`, `INCOMPLETE_WHY.files_changed` | pass | pass | New. |
 | `src/code-map/messages.ts`, `INCOMPLETE_WHY.snapshot_moved` | pass | corrected | New. After the review: "this list" is "the lists". |
 | `src/code-map/alpha/answer.ts`, `COMPUTED` | not measured | corrected | New. The label stands for the path of an import that the program calculates when it runs. It uses the word of the mark `computed`. After the review: the label is `(calculated)`. The field names `computed` and `computed_total` did not change. |
+
+## Results of plan 06-34: content that is not written
+
+The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `src/guide/schema.ts`, the description of `pending` in the question tools | pass | open | New. |
+| `src/guide/ask.ts`, `PENDING_RULES.limits` | pass | open | New. The rule stands after the name of the field in a refusal. |
+| `src/guide/ask.ts`, `PENDING_RULES.intent` | pass | open | New. |
+| `src/tenant/follower-overlay.ts`, the four rules of a refusal of `pending`: the number of files, the number of bytes, the path of a file, and each path one time | not measured | open | New. |
+| `src/tenant/messages.ts`, `pendingRefusedEnvelope` | not measured | open | New. It joins the name of the field and the rule, as the refusal of a question does. |
+| `src/code-map/messages.ts`, `GAPS.pending_answered_by_alpha` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.pending_not_read` | pass | open | New. |
+| `docs/reference/mcp.md`, the row `pending` of the input table, the fields `pending` of the answer and of an item, and the section "Content that is not written" | not measured | open | New. |
