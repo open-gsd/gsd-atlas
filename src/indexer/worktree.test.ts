@@ -436,23 +436,23 @@ describe('start gives each worktree its own first Reconcile', () => {
     return { world, manual, next, one, two, finish };
   }
 
-  it('a root the sync dropped before its turn, and that is back, is left as not built', async (t) => {
+  it('a root the sync found gone before its turn, and that is back, keeps its overlay and is watched by the next look', async (t) => {
     const { world, manual, next, two, finish } = await heldBetweenTurns(t, (root) => fs.renameSync(`${root}.moved`, root));
     // Away when the sync looks, and back before its turn comes.
     fs.renameSync(two, `${two}.moved`);
     manual.emitWorktrees();
     await finish();
 
-    assert.equal(await namesIn(world, two, 'helper'), null);
-    assert.deepEqual(next.status().unwatched, []);
+    assert.equal(await namesIn(world, two, 'helper'), 1, 'git listed it all along');
+    assert.deepEqual(next.status().unwatched, [{ worktree: two, code: 'gone' }]);
     assert.equal(manual.subscriptions(), 1);
 
-    await next.build(two);
-    await next.attach(two);
+    manual.emitWorktrees();
+    await eventually(async () => next.status().unwatched.length === 0, 'it to be watched again');
     assert.equal(manual.subscriptions(), 2);
   });
 
-  it('a root the sync dropped before its turn, and that was removed, is not named', async (t) => {
+  it('a root the sync found removed before its turn is not named, and is not covered again by itself', async (t) => {
     const { world, manual, next, one, two, finish } = await heldBetweenTurns(t);
     await world.repo.git(['worktree', 'remove', '--force', two]);
     manual.emitWorktrees();
@@ -463,8 +463,7 @@ describe('start gives each worktree its own first Reconcile', () => {
     manual.emitWorktrees();
     // An attach takes its turn after the sync, so the sync is over when it resolves.
     await next.attach(one);
-    assert.equal(await namesIn(world, two, 'helper'), null, 'it waits for a build');
-    assert.equal(manual.subscriptions(), 1);
+    assert.equal(manual.subscriptions(), 1, 'it waits for a request');
   });
 
   it('a writer lease held elsewhere still rejects the start, and names no worktree', async (t) => {

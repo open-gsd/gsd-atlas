@@ -3,6 +3,7 @@
  * yielding, a failing step, no timer left behind) and the index-health gauge it records.
  */
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { TestContext } from 'node:test';
 import { WriterBusy } from '../fact-store/index.ts';
@@ -11,7 +12,7 @@ import { systemClock } from '../facts/index.ts';
 import { createGovernor } from '../governor/index.ts';
 import type { Governor, JobClass } from '../governor/index.ts';
 import type { IndexHealthEvent, MetricsReport } from '../metrics/index.ts';
-import { FakeClock } from '../test-kit/index.ts';
+import { FakeClock, realPath } from '../test-kit/index.ts';
 import { DEFAULT_TENANT_TUNING } from './index.ts';
 import { createIdleMaintainer } from './idle.ts';
 import {
@@ -460,7 +461,10 @@ describe('Tenant idle round', () => {
 
 describe('index-health gauge', () => {
   it('gauge: reports the file, error and stale counts and the store size, read back through the Metrics report', async (t) => {
-    const { repo, open } = await indexedWorld(t);
+    const { repo, open, tmp } = await indexedWorld(t);
+    // Git has to list it: the idle round forgets an overlay of a worktree that git does not (ADR 65 section 2).
+    const where = path.join(tmp.path, 'wt-beside');
+    await repo.git(['worktree', 'add', '-b', 'beside', where]);
     // The first tenant recorded a gauge at real time; this clock starts there so the newest gauge is the one under test.
     const fake = new FakeClock(Date.now());
     const scripted = scriptedIndexers({ start: 'now' });
@@ -487,7 +491,7 @@ describe('index-health gauge', () => {
     const store = capture.store();
     assert.ok(store);
     const writer = store.writer();
-    await writer.setOverlay('/elsewhere/wt', 'refs/heads/x', new Map([['p.toy', 'f'.repeat(40)]]));
+    await writer.setOverlay(realPath(where), 'refs/heads/x', new Map([['p.toy', 'f'.repeat(40)]]));
     writer.release();
     await tenant.handle(find('helper', repo.dir), repo.dir);
     await fake.advance(IDLE);
