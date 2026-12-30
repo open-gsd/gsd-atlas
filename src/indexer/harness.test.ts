@@ -18,7 +18,7 @@ import type { Governor, Job } from '../governor/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
-import type { SourceTree } from '../source-tree/index.ts';
+import type { KeptHashes, SourceTree } from '../source-tree/index.ts';
 import { FakeClock, createTempGitRepo, makeTempDir, realPath } from '../test-kit/index.ts';
 import type { TempGitRepo } from '../test-kit/index.ts';
 import { createIndexer } from './index.ts';
@@ -70,7 +70,6 @@ export const newLog = (): TreeLog => ({ hashPaths: [], snapshots: 0, unignored: 
 /** Wraps a Source Tree so a test can see which paths were hashed and read. */
 export function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
   return (tree) => ({
-    // The Indexer takes no look; only the diff check does.
     during: (look) => tree.during(look),
     snapshot: (worktree) => {
       log.snapshots += 1;
@@ -105,6 +104,12 @@ export function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
     hooksPath: (worktree) => tree.hooksPath(worktree),
   });
 }
+
+/** `wrap` around `tree` and around every view a look gives of it, since a Reconcile takes its snapshot through one. */
+const throughLooks = (tree: SourceTree, wrap: (tree: SourceTree) => SourceTree): SourceTree => ({
+  ...wrap(tree),
+  during: (look) => throughLooks(tree.during(look), wrap),
+});
 
 /** Poll until `check` holds; the work behind it runs on real I/O, so there is no clock to advance. */
 export async function eventually(check: () => Promise<boolean>, what: string, timeoutMs = 10000): Promise<void> {
@@ -194,8 +199,11 @@ export interface WorldOptions {
   /** Where the language modules are looked up. Default: the toy fixture module. */
   readonly builtinDir?: string | null;
   readonly onNotice?: (notice: IndexerNotice) => void;
+  readonly onUnlisted?: (root: string) => void;
   /** The event source the Indexer is built with. Absent: the Indexer runs reconcile-only. */
   readonly source?: EventSource;
+  /** Makes the hashes the Indexer keeps for a worktree. Default: the Indexer's own, told by the system clock. */
+  readonly keptHashes?: () => KeptHashes;
 }
 
 export interface World {
@@ -227,7 +235,7 @@ export async function makeWorld(t: TestContext, options: WorldOptions): Promise<
   );
   const runner = options.wrapRunner === undefined ? createRealRunner() : options.wrapRunner(createRealRunner());
   const realTree = createSourceTree({ runner, repoDir: repo.dir, envOverlay: repo.envOverlay });
-  const tree = options.wrapTree === undefined ? realTree : options.wrapTree(realTree);
+  const tree = options.wrapTree === undefined ? realTree : throughLooks(realTree, options.wrapTree);
   const realEngine = createGrammarEngine();
   const engine = options.engine === undefined ? realEngine : options.engine(realEngine);
   const governor = options.governor === undefined ? createGovernor({ clock }) : options.governor(clock);
@@ -249,8 +257,10 @@ export async function makeWorld(t: TestContext, options: WorldOptions): Promise<
       governor,
       clock,
       ...(source === undefined ? {} : { source }),
+      ...(options.keptHashes === undefined ? {} : { keptHashes: options.keptHashes }),
       ...(options.config === undefined ? {} : { config: options.config }),
       ...(options.onNotice === undefined ? {} : { onNotice: options.onNotice }),
+      ...(options.onUnlisted === undefined ? {} : { onUnlisted: options.onUnlisted }),
     });
     created.push(indexer);
     return indexer;

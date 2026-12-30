@@ -9,10 +9,10 @@ x-atlas-verdict:
   part: fact-store
   verdict: keep
   evidence:
-    - "src/fact-store/lease.ts: the host election reuses the store's SQLite lease; the only change is an optional lock file name (04-04-SUMMARY.md)."
-    - "scripts/host-election.test.ts: one host is elected across processes (04-04-SUMMARY.md)."
+    - "src/fact-store/lease.ts: the selection of the host uses the SQLite lease of the store again. The only change is an optional name for the lock file (04-04-SUMMARY.md)."
+    - "scripts/host-election.test.ts: Atlas selects one host for all the processes (04-04-SUMMARY.md)."
   open_questions:
-    - "A host that opened a store as follower takes the lease only on its next retry, so a build can answer lease_held after the holder has ended (04-17-SUMMARY.md)."
+    - "A host that opened a store as follower gets the lease only when it tries again. Thus, a build can give `lease_held` after the process that had the lease stopped (04-17-SUMMARY.md)."
 ---
 
-The store served the new host with almost no change. The proposal is to keep it. This is a proposal for the Open GSD team to review.
+The store did its work for the new host with almost no change. The proposal, for the Open GSD team to examine, is to keep the store.

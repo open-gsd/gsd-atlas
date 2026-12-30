@@ -312,7 +312,7 @@ describe('edge-sample against the oracle fixture with an override and an impleme
     fs.copyFileSync(dbFile, corrupt);
     const db = new DatabaseSync(corrupt);
     try {
-      const changed = db.prepare("UPDATE resolved_edges SET target_path = 'src/shapes.cts' WHERE name = 'helper'").run();
+      const changed = db.prepare("UPDATE answer_set_edges SET target_path = 'src/shapes.cts' WHERE name = 'helper'").run();
       assert.equal(Number(changed.changes), 1);
     } finally {
       db.close();

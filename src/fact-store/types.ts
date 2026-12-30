@@ -27,6 +27,22 @@ import type {
 /** Names one worktree overlay of a repo (a checkout, or a branch overlay without a checkout). */
 export type WorktreeId = string;
 
+/** What the store knows about the use of one worktree. Times are `Clock.now()` milliseconds. */
+export interface WorktreeUse {
+  readonly worktree: WorktreeId;
+  readonly lastUsedAt: number;
+  /** When its folder was first seen to be gone; null while it is there. */
+  readonly goneSince: number | null;
+}
+
+/** One write of {@link FactStore.recordUse}. */
+export interface WorktreeUseEntry {
+  readonly worktree: WorktreeId;
+  readonly at: number;
+  /** Absent: kept as it is. Null: cleared. */
+  readonly goneSince?: number | null;
+}
+
 /**
  * Which resolution tier produced an edge (fact-store-interface ADR decision 4).
  * `precise` is a compiler or SCIP result (worktree overlays only); `base_commit` is a precise result mapped
@@ -448,6 +464,12 @@ export interface MaintenanceOptions {
    * Not part of the public contract; callers outside the store leave it unset.
    */
   readonly afterChurn?: boolean;
+  /**
+   * `check` only: run the integrity check only when the last one that passed is at least this old, in milliseconds of
+   * the host clock, or lies ahead of the clock. Absent, it runs at once. After a crash or a recovery the store has no
+   * last check, so the next one runs whatever the time is.
+   */
+  readonly checkIntervalMs?: number;
 }
 
 /**
@@ -457,6 +479,8 @@ export interface MaintenanceOptions {
  */
 export interface StoreMaintainOptions {
   readonly full?: boolean;
+  /** For the check step, as `MaintenanceOptions.checkIntervalMs`. */
+  readonly checkIntervalMs?: number;
 }
 
 /** Outcome of a time-boxed, resumable, idempotent maintenance task. */
@@ -520,6 +544,8 @@ export interface StoreStatus {
   readonly schemaVersion: number;
   readonly worktrees: readonly WorktreeStatus[];
   readonly sizeBytes: number;
+  /** True when somebody built this repository (see `FactStore.markBuilt`). It stays when every overlay is dropped. */
+  readonly built: boolean;
   /** Whether this process holds the writer lease. */
   readonly writerLeaseHeld: boolean;
   /**
@@ -570,8 +596,11 @@ export interface FactStore {
    */
   resolve(worktree: WorktreeId, options: ResolveBatchOptions): Promise<ResolveResult>;
 
-  /** Integrity check. */
-  check(): Promise<CheckResult>;
+  /**
+   * Integrity check. It runs at once unless `options.checkIntervalMs` says that the last one is recent enough, and then
+   * the answer is `ok` with no problems. One that passes records its time.
+   */
+  check(options?: Pick<MaintenanceOptions, 'checkIntervalMs'>): Promise<CheckResult>;
 
   /**
    * A thin wrapper for the daemon's idle loop. Takes the writer lease itself. `IDLE_MAINTENANCE` asks for the
@@ -580,6 +609,31 @@ export interface FactStore {
   maintain(budgetMs: number, options?: StoreMaintainOptions): Promise<MaintenanceResult>;
 
   status(): Promise<StoreStatus>;
+
+  /**
+   * Remember that somebody built this repository (D-02), so that a question about a worktree the store does not know may
+   * index it. A second call changes nothing. Needs write authority: a follower gets `WriterBusy`.
+   */
+  markBuilt(): Promise<void>;
+
+  /**
+   * When each worktree was last used and since when its folder is gone, ordered by worktree (ADR 65 section 2, MAP-15).
+   * A worktree without an entry was not recorded yet. It outlives the process.
+   */
+  worktreeUse(): Promise<readonly WorktreeUse[]>;
+
+  /**
+   * Record uses, all in one transaction. The later time of use is kept: an earlier one never replaces it. `goneSince`
+   * changes only when an entry names it. A write: a follower is refused with `WriterBusy`.
+   */
+  recordUse(entries: readonly WorktreeUseEntry[]): Promise<void>;
+
+  /**
+   * Forget one worktree whole, in one transaction: its overlay, the compiler answers no other overlay's contents share,
+   * and its record of use. Facts another overlay references stay. A worktree the store does not know changes nothing. A
+   * write: a follower is refused with `WriterBusy`.
+   */
+  forgetWorktree(root: WorktreeId): Promise<void>;
 
   close(): Promise<void>;
 }

@@ -76,11 +76,11 @@ const THREE_FILES = [
 ].join('\n');
 
 /** What a text says of a change that is in the file already (D-27). */
-const ALREADY_WRITTEN = /This change is already in the file\./;
+const ALREADY_WRITTEN = /This change is in the file\./;
 /** The first words of an escalation (D-19). */
 const ESCALATION = /Stop this change\./;
 const NOT_OWN = 'Not from this session:';
-const LATER = 'Commit and CI judge these files.';
+const LATER = 'The commit check and CI check these files.';
 
 interface World {
   readonly repo: string;
@@ -138,7 +138,9 @@ async function world(t: TestContext): Promise<World> {
   catalog.replaceSdk(parsed.sdk, parsed.symbols);
   catalog.close();
 
-  const host = await serveResidentHost({ env, home, cwd: repo.dir, stderr: { write: () => true }, onStopped: () => {} });
+  // A case changes files the moment its command is let go. No case here is about how long a command waits, so it waits
+  // for the whole look, and a busy machine does not decide one.
+  const host = await serveResidentHost({ env, home, cwd: repo.dir, stderr: { write: () => true }, onStopped: () => {}, diffBeforeWaitMs: 60_000 });
   assert.ok(host.role === 'serving', `the host serves: ${host.role}`);
   const paths = residentHostPaths(env, home);
   t.after(async () => {
@@ -260,7 +262,7 @@ function passes(stdout: string): void {
   const { hookSpecificOutput } = claudeHookOutputSchema.parse(JSON.parse(stdout));
   const { additionalContext, ...rest } = hookSpecificOutput as { additionalContext?: string };
   assert.deepEqual(rest, { hookEventName: 'PreToolUse' });
-  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Not checked: /);
+  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Atlas did not check /);
 }
 
 /** The two events of one shell command around what it does, and the text the second one gets beside its result. */

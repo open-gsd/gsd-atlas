@@ -268,6 +268,9 @@ async function hosted(t: TestContext, host: Partial<HostOptions> = {}) {
       version: VERSION,
       hostStart: { record: { pid: 7, build: VERSION, started_at: '2026-12-23T10:00:00.000Z' }, previous: undefined },
       roots: { repoRoot: userDir, userDir, builtinDir: BUILTIN_MODULES, npmRoots: [] },
+      // A case changes files the moment its command is let go, and a busy machine must not decide what is checked.
+      diffDeadlineMs: 60_000,
+      diffBeforeWaitMs: 60_000,
       ...host,
     },
   });

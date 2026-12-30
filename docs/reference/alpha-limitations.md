@@ -28,7 +28,7 @@ The command line has `find`, `refs`, `context`, `impact`, `explain`, `history`, 
 
 ### Precise tier
 
-The precise tier asks the TypeScript compiler. It is on by default for the `typescript` module. It uses the project's own TypeScript when that is a 6.x release, and otherwise the 6.0.3 copy that ships with gsd-atlas. A project with TypeScript 7.x is detected and answered by the shipped 6.0.3 copy, and the answer is `degraded` with `compiler_fallback`. A file that no usable `tsconfig.json` covers is answered by the grammar tier, and the answer carries `precise_unavailable`. See [the TypeScript support reference](typescript-support.md#compiler-selection).
+The precise tier asks the TypeScript compiler. It is on by default for the `typescript` module. It uses the project's own TypeScript when that is a 6.x release, or 7.1 or newer, and otherwise the 6.0.3 copy that ships with gsd-atlas, and the answer is then `degraded` with `compiler_fallback`. A project with TypeScript 7.0 is answered by the shipped copy. The memory of the native program of 7.1 is measured on macOS and Linux; on Windows, which is not supported in the alpha, it is not. A file that no usable `tsconfig.json` covers is answered by the grammar tier, and the answer carries `precise_unavailable`. See [the TypeScript support reference](typescript-support.md#compiler-selection).
 
 ### Rules and checks
 
@@ -47,7 +47,7 @@ A language module can declare a `precise.command`. It runs only after the user a
 - **Windows.** Windows is not supported in the alpha; see [Platforms](#platforms).
 - **Rule packs.** No rule pack is downloaded or shipped. The rules are the built-in ones, the files under a repository's `okf/` folder and the person's shared rule folder.
 - **Three of the Guide's questions.** `atlas_history`, `atlas_plan` and `atlas_review`, and the same words of `gsd-atlas ask`, answer `not_built`. A decision told with `atlas_tell` is not added to a memory.
-- **A TypeScript 7.x resolver.** A 7.x project is answered by the shipped 6.0.3 compiler.
+- **A TypeScript 7.0 resolver.** A 7.0 project is answered by the shipped 6.0.3 compiler.
 - **An importer for a module's `precise.command`.** The command is gated by approval and only its exit status, signal, time-out flag and duration are reported.
 - **Submission or automatic intake of diagnostics.** A diagnostics report and a bug bundle are files on this machine. Nothing is submitted.
 - **An MCP rating tool.** `gsd-atlas rate` is a command that a person runs; the host refuses it from an MCP server.
@@ -56,6 +56,11 @@ A language module can declare a `precise.command`. It runs only after the user a
 - **A host that is always running.** One resident host serves each user, but nothing restarts a host that crashes or is stopped while a session is open, a session without the Atlas MCP server does not keep it running, and no service starts it at login. See [the status section of the CLI reference](cli.md#gsd-atlas-status).
 - **Complete enforcement.** Nothing requires an agent to use the atlas tools. An edit goes ahead when a hook that `gsd-atlas init` installs for Claude Code or Codex fails or Atlas is not running. Codex runs a hook only after a person trusts it with `/hooks`. The hooks were tried in a few live Claude Code and Codex sessions on one Mac. A `Stop` that holds a session was seen in automated tests only. `init` installs no hooks for Cursor, and no skills for Cursor. For Claude Agent in Xcode it registers the MCP server only, on request (`--agent xcode-claude`); the place comes from published documentation, and the registration was tried in Xcode on one Mac only, without comparing Xcode's other agent settings. It installs nothing for Codex in Xcode. Hooks on Windows are not supported yet.
 - **The dashboard.** `gsd-atlas status` prints local metrics as JSON; no dashboard exists.
+- **A record of use by a follower.** A process without the writer lease records no use of a worktree, so the holder can forget a worktree that only that process serves ([worktree states](mcp.md#worktree-states)).
+- **A status question that does not wake.** `atlas_status` and `gsd-atlas health` are requests of the worktree they are asked from, so a client that polls them keeps it awake.
+- **The reason `git_unreadable` before the first reconcile.** A worktree whose git index is damaged when it is first watched is not watched and its answers carry `stale`, but its state does not have the reason `git_unreadable`.
+- **A difference between a prunable worktree and a missing folder.** A worktree that git calls prunable counts as one whose folder is gone.
+- **An integrity check in every round.** The store is checked once a day and after a crash; `gsd-atlas maintain check` checks it at once.
 - **Resolved references between packages.** References between the packages of a multi-package repository are not claimed.
 - **Checks of some uses and files.** A `.tsx` file is not read by the built-in rules, and a method on a value of unknown type is not judged. A [global that browsers have too](what-atlas-checks.md#globals-that-browsers-have-too) is only advised in a file that loads no Node module, also when that file runs in Node. An API that Node dropped without an entry in its list of deprecations gets no finding. [What gsd-atlas checks](what-atlas-checks.md#gaps) lists the other gaps.
 - **A signed approval.** An approval of a rule or a profile is a hash and a typed id, not a signature. It does not prove who typed it; the reviewer of the pull request is the safeguard.

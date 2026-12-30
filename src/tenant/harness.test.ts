@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
-import { allowAll, createRealRunner } from '../command-runner/index.ts';
+import { allowAll, compilerWorkerShape, createRealRunner } from '../command-runner/index.ts';
+import type { CommandRunner, CommandSpec } from '../command-runner/index.ts';
 import { openFactStore } from '../fact-store/index.ts';
 import type { FactStore } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
@@ -14,14 +15,16 @@ import type { Clock, Envelope, Request } from '../facts/index.ts';
 import { createGovernor } from '../governor/index.ts';
 import type { Governor } from '../governor/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
-import { createManualEventSource } from '../indexer/index.ts';
+import { createIndexer, createManualEventSource } from '../indexer/index.ts';
 import type { FailedPath, Indexer, IndexerDeps, IndexerStatus, ManualEventSource } from '../indexer/index.ts';
 import { createNoopMetrics } from '../metrics/index.ts';
 import type { Metrics, MetricsEvent } from '../metrics/index.ts';
+import { createTypeScriptTier, resolveWorkerPath } from '../precise-resolver/index.ts';
+import type { PreciseTier } from '../precise-resolver/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
-import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
+import { FakeClock, createTempGitRepo, makeTempDir, realPath } from '../test-kit/index.ts';
 import type { TempDir, TempGitRepo } from '../test-kit/index.ts';
-import { createTenant } from './index.ts';
+import { DEFAULT_TENANT_TUNING, createTenant } from './index.ts';
 import type { Tenant, TenantDeps } from './index.ts';
 
 export const toyModules = path.resolve(import.meta.dirname, '..', '..', 'test', 'fixtures', 'modules');
@@ -169,7 +172,9 @@ export function scriptedIndexers(options: ScriptedOptions = {}): ScriptedIndexer
       watchMode: 'native',
       reconciling: false,
       lastReconcile: null,
+      nestedDropped: 0,
       unwatched: [],
+      unreadable: [],
     });
     const indexer: ScriptedIndexer = {
       deps,
@@ -190,6 +195,7 @@ export function scriptedIndexers(options: ScriptedOptions = {}): ScriptedIndexer
         else indexer.attaches.push(...(second ?? []));
         return Promise.resolve();
       },
+      detach: () => Promise.resolve(),
       start(startOptions) {
         indexer.starts.push(startOptions?.worktrees);
         log.push('start');
@@ -369,4 +375,106 @@ export function captureStore(wrap?: (store: FactStore) => FactStore): StoreCaptu
     takeover: () => takeover,
     store: () => made,
   };
+}
+
+/** A TypeScript project whose one call needs the compiler to be resolved. */
+export const TS_FILES: Readonly<Record<string, string>> = {
+  'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true, target: 'es2022' }, include: ['src'] }),
+  'src/lib.ts': 'export function compute(n: number): number {\n  return n + 1;\n}\n',
+  'src/user.ts': "import { compute } from './lib';\nexport const answer = compute(1);\n",
+};
+
+const BUILTIN_MODULES = path.resolve(import.meta.dirname, '..', '..', 'modules');
+
+export interface CompilerHost {
+  readonly tenant: Tenant;
+  readonly clock: CountingClock;
+  /** Move the tenant's clock. */
+  advance(ms: number): Promise<void>;
+  /** `detach` calls of the Indexer, in order. */
+  readonly detached: string[];
+  /** How often a compiler was started for the worktree. */
+  starts(root: string): number;
+  /** How many compilers of the worktree the pool holds now. */
+  compilers(root: string): number;
+  find(root: string): Promise<Envelope>;
+  refs(root: string): Promise<Envelope>;
+  /** Move the clock past the sleep limit and say whether each of `roots` fell asleep: unwatched, and no compiler. */
+  fallsAsleep(...roots: string[]): Promise<boolean>;
+}
+
+export interface CompilerWorld extends TenantWorld {
+  /** The main worktree and a second one, both built. */
+  readonly roots: readonly [string, string];
+  /** A tenant as after a host start, with the TypeScript tier and a clock the test moves. */
+  host(overrides?: Partial<TenantDeps>): Promise<CompilerHost>;
+}
+
+/** Two built worktrees of a TypeScript project. Neither build asked the compiler anything, so no answer is stored yet. */
+export async function makeCompilerWorld(t: TestContext): Promise<CompilerWorld> {
+  const world = await makeTenantWorld(t, TS_FILES);
+  const where = path.join(world.tmp.path, 'wt-second');
+  await world.repo.git(['worktree', 'add', '-b', 'second', where]);
+  const roots = [world.repo.dir, realPath(where)] as const;
+  const modules = { repoRoot: world.repo.dir, userDir: path.join(world.tmp.path, 'user'), builtinDir: BUILTIN_MODULES, npmRoots: [] };
+
+  const open = async (overrides: Partial<TenantDeps>): Promise<{ tenant: Tenant; tier: PreciseTier; specs: CommandSpec[] }> => {
+    const inner = createRealRunner({ builtinShapes: [compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() })] });
+    const specs: CommandSpec[] = [];
+    const runner: CommandRunner = {
+      run: (spec, ctx) => (specs.push(spec), inner.run(spec, ctx)),
+      stream: (spec, ctx) => (specs.push(spec), inner.stream(spec, ctx)),
+    };
+    const tier = createTypeScriptTier({ runner });
+    const tenant = await world.open({ roots: modules, knownAdapters: ['typescript'], tiers: (id) => (id === 'typescript' ? tier : undefined), ...overrides });
+    return { tenant, tier, specs };
+  };
+
+  const builder = await open({ tuning: { resolveBoundMs: 0 } });
+  for (const root of roots) {
+    const built = await builder.tenant.build(root);
+    if (!built.ok) throw new Error(JSON.stringify(built.diagnostics));
+  }
+  await builder.tenant.close();
+
+  const host = async (overrides: Partial<TenantDeps> = {}): Promise<CompilerHost> => {
+    const fake = new FakeClock(1_000_000);
+    const clock = countingClock(fake);
+    const detached: string[] = [];
+    const { tenant, tier, specs } = await open({
+      clock,
+      indexerFactory: (deps) => {
+        const indexer = createIndexer(deps);
+        const detach = indexer.detach.bind(indexer);
+        return Object.assign(indexer, { detach: (root: string) => (detached.push(root), detach(root)) });
+      },
+      // No idle round runs: what moves is what the working set does.
+      tuning: { idleAfterMs: 2 ** 30 },
+      ...overrides,
+    });
+    await eventually(async () => (await tenant.status()).startup !== 'pending', 'the start-up to settle');
+    const compilers = (root: string): number => tier.memory.pool.status().workers.filter((each) => each.tenant.startsWith(`${root}#`)).length;
+    return {
+      tenant,
+      clock,
+      advance: (ms) => fake.advance(ms),
+      detached,
+      starts: (root) => specs.filter((spec) => spec.builtinId === 'typescript-resolver' && spec.cwd === root).length,
+      compilers,
+      find: (root) => tenant.handle(find('compute', root), root),
+      refs: (root) => tenant.handle(request('code_refs', { name: 'compute', repo: root }), root),
+      async fallsAsleep(...asleep) {
+        const seen = detached.length;
+        await fake.advance(DEFAULT_TENANT_TUNING.worktreeSleepAfterMs);
+        const until = Date.now() + 5000;
+        for (;;) {
+          if (asleep.every((root) => detached.slice(seen).includes(root) && compilers(root) === 0)) return true;
+          if (Date.now() > until) return false;
+          await fake.advance(60_000);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      },
+    };
+  };
+  return { ...world, roots, host };
 }

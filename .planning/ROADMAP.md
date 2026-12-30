@@ -15,7 +15,7 @@ The three open evaluations in PRD section 14.2 sit inside the phases that build 
 
 Progress is judged by the PRD section 12 measures (completeness against the request's checklist, vague points that reached code unresolved, rules followed when first written, wrong-platform API use reaching a commit, reverted pull requests, dismissed findings, work that does not complete, memory questions answered with a cited source). Success is never time-bound, the retired registered evaluation is not a gate, and no phase adds a gate until the team agrees what the new evaluation tests (EVAL-04). Atlas, gsd-core and Warden meet at published interfaces only; nothing here pins one to a version of another.
 
-**Granularity note (standard, 4-6 guide):** ten phases. The milestone holds 148 requirements across seven product modules, the integrations, the deployments and three evaluations; folding to six would give phases of 25 to 35 requirements and hide the two HIGH-risk upstream integrations (codegraph, MemPalace) inside larger slices. The research's ten-slice structure (`research/SUMMARY.md`, "Implications for Roadmap") is kept because each slice is usable on its own. Phase 10 is the smallest (four requirements) and is kept apart from Phase 9 because Apple exact facts can enforce at once (team direction), while prose-interpreted guidance and the precise Swift tier are the heaviest Apple pieces and need their own research.
+**Granularity note (standard, 4-6 guide):** ten phases. The milestone holds 151 requirements across seven product modules, the integrations, the deployments and three evaluations; folding to six would give phases of 25 to 35 requirements and hide the two HIGH-risk upstream integrations (codegraph, MemPalace) inside larger slices. The research's ten-slice structure (`research/SUMMARY.md`, "Implications for Roadmap") is kept because each slice is usable on its own. Phase 10 is the smallest (four requirements) and is kept apart from Phase 9 because Apple exact facts can enforce at once (team direction), while prose-interpreted guidance and the precise Swift tier are the heaviest Apple pieces and need their own research.
 
 **Dependency note:** Phase 9 lists Phase 8 so that the TypeScript stack is proven end to end on gsd-core before the Apple set starts ("the Apple is a heavier lift than typescript"); its technical needs are Phases 5 and 6. Phase 11 needs Memory (Phase 7) and Phase 12 needs `touch` (Phase 6) and Memory's event log (Phase 7), so either may run before the Apple phases if the team prefers.
 
@@ -228,7 +228,7 @@ Plans:
 
 **Goal:** An agent, or gsd-core's planner, asks Atlas what a change touches and when code changed, and gets the blast radius, affected tests, SDK uses and git history with the answering back-end and tier named, with codegraph reached only through Atlas's own adapter beside the alpha back-end; the evidence for the alpha-indexer-versus-codegraph evaluation is gathered for the team.
 **Depends on:** Phase 5
-**Requirements:** FOUND-05, MAP-01, MAP-02, MAP-03, MAP-04, MAP-05, MAP-06, MAP-07, MAP-08, MAP-09, MAP-10, MAP-13, MAP-14, MAP-15, MAP-16, MAP-17, MAP-18, MAP-19, HIST-01, HIST-02, HIST-03, HIST-04, INTG-02, INTG-03, EVAL-01, EVAL-05
+**Requirements:** FOUND-05, FOUND-08, FOUND-09, MAP-01, MAP-02, MAP-03, MAP-04, MAP-05, MAP-06, MAP-07, MAP-08, MAP-09, MAP-10, MAP-13, MAP-14, MAP-15, MAP-16, MAP-17, MAP-18, MAP-19, MAP-20, HIST-01, HIST-02, HIST-03, HIST-04, INTG-02, INTG-03, EVAL-01, EVAL-05
 **Success Criteria** (what must be TRUE):
   1. On gsd-core `touch(target)` returns the resolved targets, dependents to a depth, affected subsystems, affected tests, the SDK symbols used, the back-end and tier for each section, and gaps; definitions, references, callers, callees, hierarchy, imports, paged impact, routes, cycles and dead code are answered; a list of references or callers holds the files a text search finds using the name or says that places may be missing; pending content for unwritten paths is answered on a throw-away overlay; `status` shows the active tiers, the routing table, back-end versions and the watermark per back-end.
   2. codegraph runs out of Atlas's process as a child started through the Command Runner's `start(spec)` on its own supported Node, only at the locked version (any other version drops it from routing with a gap, not an error); its usage tracking and update check stay off unless the person opted in (a network-denied test shows nothing leaves), its watcher is never started and its database files stay out of git; changing the routing table needs no caller change, and shadow-back-end disagreements are counted; the next codegraph version is checked against the team's definition of breakage, with re-index cost and node-id stability recorded.
@@ -237,10 +237,149 @@ Plans:
   5. gsd-core's planner, through Atlas's capability manifest (open-ended `engines.gsd`, never a pin, installed through gsd-core's consent gate) and a read-only `plan:pre` contribution with `onError: skip`, receives the environment's rules, the blast radius, affected tests and SDK-fit warnings for the phase's targets.
   6. With twelve known worktrees of a built repository, a host start wakes none, and a question about one leaves only that one awake in `status`; after one folder is deleted without git, the others are still answered correctly and the deleted one is forgotten after its grace period; a new worktree is indexed at its first question instead of answering `not_indexed` (subject to the team's answer to ADR 65 open question 2); files written in a worktree nested in the main checkout start no git work for the main checkout. This is in place before the codegraph adapter, which builds, syncs and deletes its database per worktree by the same rule (ADR 65 sections 1 to 4).
   7. A worktree that differs from another by one line adds only the compiler answers that differ, and gets the same answers as before; this is planned after the store's growth per worktree has been measured with criterion 6 in place (ADR 65 section 5 step 1).
+  8. The skills, `.claude/CLAUDE.md`, the MCP tool descriptions, the hook messages and `okf/` pass the ASD-STE100 test and a review of word choice; the approvals in `okf/` are current; nothing of the standard's text is in the repository.
+  9. In a project with TypeScript 7 the compiler tier answers with the project's own 7.x and gives no `compiler_fallback`; the owner has chosen the bundled version after the trial.
+  10. With a port range in the user settings, `init` picks a port inside it and refuses one outside it; without the setting nothing changes.
 **Evaluation item (PRD 14.2 item 1, alpha indexer vs codegraph):** run the shadow comparison on gsd-core at a recorded commit, by question kind, against the TypeScript compiler tier and the files that import a name (ADR 60 decision 9) as references, recording agreement, gaps, freshness catch-up in events, database size and peak memory per worktree, and report it to the Open GSD team. The alpha back-end stays behind the seam; no winner is declared, and changing routing after the team's call is configuration. The Swift half runs in Phase 9.
 **Evaluation item (ADR 60, what else has to change):** run the commit cases on gsd-core and this repository, each up to a recorded commit: the eight published commits of issue 60 come first and have to give their author's lists, then a person reads the keys of twenty cases, and once both back-ends answer `touch` the four answerers take the same cases and the report goes to the Open GSD team beside the comparison above. It changes no routing and fails no check, and a report that says which cases could not be answered completes it.
 **Research needed at plan time:** HIGH. The codegraph child-process host on its bundled Node; database location per worktree (SUMMARY open question 7); whether `sync` works on a database copied from a sibling worktree; the node-kind vocabulary map; identity stability across re-index; re-index cost per worktree; which daemon switch the codegraph library honours; what it costs codegraph and the alpha back-end to move to each case's parent commit, and how an answerer is kept from seeing later commits.
-**Plans:** TBD
+**Plans:** 27/65 plans executed
+
+Plans:
+**Wave 1**
+- [x] 06-01-PLAN.md — Give each worktree only the effort that its use earns: the first slice, end to end (wave 1)
+- [x] 06-12-PLAN.md — Let the check around a shell command finish in large repositories and with older git (wave 1)
+- [x] 06-17-PLAN.md — Measure all text that agents read, and make the list of it (wave 1)
+- [x] 06-23-PLAN.md — Answer one reference question with a project's own TypeScript 7 (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [x] 06-02-PLAN.md — Put an unused worktree to sleep and wake it within a bounded wait (wave 2)
+- [x] 06-05-PLAN.md — Drop events of nested worktrees by path, and keep the list of worktrees right without an event (wave 2)
+- [x] 06-13-PLAN.md — Make the check around a shell command quicker and more complete (wave 2)
+- [x] 06-16-PLAN.md — Let a person limit the hook port to a range (wave 2)
+- [x] 06-18-PLAN.md — Rewrite the MCP tool descriptions (wave 2)
+- [x] 06-24-PLAN.md — Bring the 7.x side of the compiler worker to the level of the 6.x side (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [x] 06-03-PLAN.md — Index a new worktree of a built repository at its first question (wave 3)
+- [x] 06-06-PLAN.md — Stop the Indexer from doing the same work twice (wave 3)
+- [x] 06-14-PLAN.md — Keep two things that a restart or a switched-off download loses today (wave 3)
+- [x] 06-15-PLAN.md — Remove only what was installed, and pick up changed settings (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [x] 06-04-PLAN.md — Forget worktrees by comparing the store with git (wave 4)
+- [x] 06-19-PLAN.md — Rewrite the hook messages (wave 4)
+- [x] 06-25-PLAN.md — Count and end the native program of TypeScript 7 (wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [x] 06-07-PLAN.md — Tell a damaged git index, survive a vanished file and stop without waiting (wave 5)
+- [x] 06-08-PLAN.md — Keep idle work out of the way of real work (wave 5)
+- [x] 06-20-PLAN.md — Rewrite the skills and the project instructions (wave 5)
+- [x] 06-26-PLAN.md — Run the trial of both compilers on gsd-core (wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [x] 06-09-PLAN.md — Prove the worktree block as a whole, measure the store and write it down (wave 6)
+- [x] 06-21-PLAN.md — Rewrite the decision concepts and the text of the environment profile (wave 6)
+- [x] 06-27-PLAN.md — Let the owner choose the bundled TypeScript version, then apply the choice (wave 6, stops for a person)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [x] 06-10-PLAN.md — Store the compiler's answers once for each content (wave 7)
+- [x] 06-22-PLAN.md — Rewrite the approved exception and have a person approve it again (wave 7, stops for a person)
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [x] 06-11-PLAN.md — Collect unused answer sets and measure the effect (wave 8)
+
+**Wave 9** *(blocked on Wave 8 completion)*
+- [ ] 06-28-PLAN.md — Answer `atlas_impact` through the new Code Map, for direct users of one target (wave 9)
+- [ ] 06-31-PLAN.md — Capture the ways of using a name that the grammar misses today (wave 9)
+- [ ] 06-36-PLAN.md — Let git's history be read, and nothing be run by it (wave 9)
+
+**Wave 10** *(blocked on Wave 9 completion)*
+- [ ] 06-29-PLAN.md — Give `touch` distances, affected tests and one order (wave 10)
+- [ ] 06-37-PLAN.md — Read history from git in Source Tree, once (wave 10)
+
+**Wave 11** *(blocked on Wave 10 completion)*
+- [ ] 06-30-PLAN.md — Add subsystems and SDK uses to `touch` (wave 11)
+
+**Wave 12** *(blocked on Wave 11 completion)*
+- [ ] 06-32-PLAN.md — Answer the kinds of question of MAP-02 through the Code Map (wave 12)
+
+**Wave 13** *(blocked on Wave 12 completion)*
+- [ ] 06-33-PLAN.md — Say when a list of users may be incomplete, and where to look (wave 13)
+
+**Wave 14** *(blocked on Wave 13 completion)*
+- [ ] 06-34-PLAN.md — Answer `touch` over content that is not written yet (wave 14)
+
+**Wave 15** *(blocked on Wave 14 completion)*
+- [ ] 06-35-PLAN.md — Show the Code Map in `status` (wave 15)
+
+**Wave 16** *(blocked on Wave 15 completion)*
+- [ ] 06-38-PLAN.md — Answer when a file or a symbol changed (wave 16)
+- [ ] 06-41-PLAN.md — Write down what identity means, before a second back-end arrives (wave 16)
+
+**Wave 17** *(blocked on Wave 16 completion)*
+- [ ] 06-39-PLAN.md — Answer what changed since a commit or a session (wave 17)
+
+**Wave 18** *(blocked on Wave 17 completion)*
+- [ ] 06-40-PLAN.md — Answer when a rule changed (wave 18)
+
+**Wave 19** *(blocked on Wave 18 completion)*
+- [ ] 06-42-PLAN.md — Finish the Code Map and history block: equal surfaces, docs and the amendment to ADR 34 (wave 19)
+
+**Wave 20** *(blocked on Wave 19 completion)*
+- [ ] 06-43-PLAN.md — Give the Command Runner a program that stays (wave 20)
+- [ ] 06-45-PLAN.md — Lock codegraph's version and checksums, and have a person check them (wave 20, stops for a person)
+
+**Wave 21** *(blocked on Wave 20 completion)*
+- [ ] 06-44-PLAN.md — Allow one exact way to start codegraph, with git made harmless (wave 21)
+
+**Wave 22** *(blocked on Wave 21 completion)*
+- [ ] 06-46-PLAN.md — Give people one command that installs the locked codegraph (wave 22)
+
+**Wave 23** *(blocked on Wave 22 completion)*
+- [ ] 06-47-PLAN.md — Run codegraph beside Atlas and talk to it (wave 23)
+
+**Wave 24** *(blocked on Wave 23 completion)*
+- [ ] 06-48-PLAN.md — Give each worktree its codegraph database, and take it away again (wave 24)
+
+**Wave 25** *(blocked on Wave 24 completion)*
+- [ ] 06-49-PLAN.md — Make codegraph a back-end of the Code Map, in Atlas's words (wave 25)
+
+**Wave 26** *(blocked on Wave 25 completion)*
+- [ ] 06-50-PLAN.md — Answer routes, cycles and dead code with codegraph (wave 26)
+
+**Wave 27** *(blocked on Wave 26 completion)*
+- [ ] 06-51-PLAN.md — Handle a codegraph that fails (wave 27)
+
+**Wave 28** *(blocked on Wave 27 completion)*
+- [ ] 06-52-PLAN.md — Check edges that were found by name with the compiler (wave 28)
+
+**Wave 29** *(blocked on Wave 28 completion)*
+- [ ] 06-53-PLAN.md — Let codegraph shadow the alpha back-end on a sample (wave 29)
+
+**Wave 30** *(blocked on Wave 29 completion)*
+- [ ] 06-54-PLAN.md — Prove the codegraph back-end with the real program, and describe it (wave 30)
+
+**Wave 31** *(blocked on Wave 30 completion)*
+- [ ] 06-55-PLAN.md — Check a new version of codegraph before Atlas moves to it (wave 31, stops for a person)
+- [ ] 06-56-PLAN.md — Print a brief that a planner can use (wave 31)
+- [ ] 06-58-PLAN.md — Build the floor: who uses this name, read from the import lines (wave 31)
+- [ ] 06-61-PLAN.md — Draw cases from past commits (wave 31)
+
+**Wave 32** *(blocked on Wave 31 completion)*
+- [ ] 06-57-PLAN.md — Bring the brief to gsd-core's planner (wave 32)
+- [ ] 06-59-PLAN.md — Build the comparison of the two back-ends (wave 32)
+- [ ] 06-62-PLAN.md — Show the first twenty keys to the owner, and wait (wave 32, stops for a person)
+
+**Wave 33** *(blocked on Wave 32 completion)*
+- [ ] 06-60-PLAN.md — Run the comparison on gsd-core and write it down (wave 33)
+- [ ] 06-63-PLAN.md — Let four answerers take the cases, and count (wave 33)
+
+**Wave 34** *(blocked on Wave 33 completion)*
+- [ ] 06-64-PLAN.md — Run the commit cases and hand the report to the team (wave 34)
+
+**Wave 35** *(blocked on Wave 34 completion)*
+- [ ] 06-65-PLAN.md — Close the phase: read every new text once more, and check the whole (wave 35)
 
 ### Phase 7: Memory beside MemPalace
 
@@ -351,7 +490,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 |-------|----------------|--------|-----------|
 | 4. Resident Guide, Hook Path and Environment Profile | 29/29 | Complete    | 2026-12-23 |
 | 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 69/69 | Complete    | 2026-12-25 |
-| 6. Code Map, codegraph Adapter and Code History | 0/TBD | Not started | - |
+| 6. Code Map, codegraph Adapter and Code History | 27/65 | In Progress | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
 | 8. Grilling and Completeness through gsd-core | 0/TBD | Not started | - |
 | 9. Apple SDK Set: Exact Facts and the Parser Tier | 0/TBD | Not started | - |

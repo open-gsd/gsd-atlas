@@ -10,14 +10,16 @@ import type { TestContext } from 'node:test';
 import { allowAll, createRealRunner, createRecordingRunner } from '../command-runner/index.ts';
 import { catalogFile, openCatalog } from '../fact-store/index.ts';
 import type { Catalog, RuleRow, RuleScope } from '../fact-store/index.ts';
+import { openLedger } from '../guide/index.ts';
+import type { Ledger } from '../guide/index.ts';
 import { BUILTIN_FAMILIES, createFolderReader } from '../rulebook/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
-import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
+import { FakeClock, createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
 import { resolveRepository } from './route.ts';
 import type { Resolved } from './route.ts';
 import { createRuleSets, rulesRequest } from './rules.ts';
-import type { RulesRequestDeps, RuleSets, RuleSetsOptions } from './rules.ts';
+import type { ReviewStore, RulesRequestDeps, RuleSets, RuleSetsOptions } from './rules.ts';
 import type { HostOrigin } from './types.ts';
 
 const AT = '2026-01-01T00:00:00Z';
@@ -435,6 +437,144 @@ describe('the committed side and what is kept of a judgement', () => {
   });
 });
 
+/** A session ledger of its own, and rule sets that keep their reviews in it, as the sets of one host after another do. */
+function keptReviews(t: TestContext) {
+  const tmp = makeTempDir();
+  t.after(() => tmp.cleanup());
+  const file = path.join(tmp.path, 'guide', 'ledger.db');
+  const open = async (): Promise<Ledger> => tmp.adopt(await openLedger({ file, clock: new FakeClock() }));
+  /** Every worktree and hash of rules that a list was written under. */
+  const written = new Map<string, readonly [string, string, string]>();
+  return {
+    async host() {
+      const ledger = await open();
+      const reviews: ReviewStore = {
+        exceptionReviews: ledger.exceptionReviews,
+        setExceptionReviews(repository, worktree, seen, ids) {
+          written.set(`${repository}\n${worktree}\n${seen}`, [repository, worktree, seen]);
+          ledger.setExceptionReviews(repository, worktree, seen, ids);
+        },
+      };
+      const { sets } = ruleSets(t, { reviews: () => Promise.resolve(reviews) });
+      return {
+        sets,
+        async stop(): Promise<void> {
+          await sets.close();
+          ledger.close();
+        },
+      };
+    },
+    /** The ids in the file, whatever rules they were found under. */
+    async stored(): Promise<readonly string[]> {
+      const ledger = await open();
+      try {
+        return [...new Set([...written.values()].flatMap((under) => ledger.exceptionReviews(...under)))].sort();
+      } finally {
+        ledger.close();
+      }
+    },
+  };
+}
+
+const review = async (sets: RuleSets, repo: Resolved): Promise<readonly string[]> => (await sets.read(repo)).bundle.repository.review;
+
+describe('the exceptions to review and a restart', () => {
+  const OLD = 'okf/atlas/exceptions/old.md';
+  const committed = { [RULE_FILE]: LOGGER, [OLD]: exception('repo/logger') };
+  const narrowed = exception('repo/logger', ', until: "2027-01-01"');
+
+  it('exceptions to review survive a restart', async (t) => {
+    const made = await repository(t, committed);
+    const kept = keptReviews(t);
+    const first = await kept.host();
+    await first.sets.forRepository(made.resolved);
+    first.sets.reviewed(made.resolved, ['repo/old']);
+    await first.stop();
+
+    const second = await kept.host();
+    assert.deepEqual(await review(second.sets, made.resolved), ['repo/old']);
+    assert.deepEqual((await second.sets.forRepository(made.resolved)).bundle.repository.review, ['repo/old']);
+  });
+
+  it('a change of the rules empties the list, in memory and in the file, also one made while no host ran', async (t) => {
+    const made = await repository(t, committed);
+    const kept = keptReviews(t);
+    const first = await kept.host();
+    await first.sets.forRepository(made.resolved);
+    first.sets.reviewed(made.resolved, ['repo/old']);
+    made.repo.write(OLD, narrowed);
+    assert.deepEqual(await review(first.sets, made.resolved), []);
+    assert.deepEqual(await kept.stored(), []);
+
+    await first.sets.forRepository(made.resolved);
+    first.sets.reviewed(made.resolved, ['repo/old']);
+    assert.deepEqual(await kept.stored(), ['repo/old']);
+    await first.stop();
+    made.repo.write(OLD, exception('repo/logger'));
+    const second = await kept.host();
+    assert.deepEqual(await review(second.sets, made.resolved), []);
+    assert.deepEqual(await kept.stored(), []);
+  });
+
+  it('a ledger that can not be opened or written leaves the list in memory', async (t) => {
+    const made = await repository(t, committed);
+    const fails = (): never => {
+      throw new Error('the ledger can not be written');
+    };
+    for (const reviews of [
+      () => Promise.reject(new Error('the ledger can not be opened')),
+      () => Promise.resolve(undefined),
+      () => Promise.resolve({ exceptionReviews: fails, setExceptionReviews: fails }),
+    ]) {
+      const { sets } = ruleSets(t, { reviews });
+      await sets.forRepository(made.resolved);
+      sets.reviewed(made.resolved, ['repo/old']);
+      assert.deepEqual(await review(sets, made.resolved), ['repo/old']);
+    }
+  });
+
+  it('two worktrees of one repository keep their own lists', async (t) => {
+    const made = await repository(t, committed);
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    const linked = path.join(tmp.path, 'linked');
+    await made.repo.git(['worktree', 'add', '--quiet', '-b', 'side', linked]);
+    const runner = createRealRunner();
+    const side = await resolveRepository({ repo: linked }, linked, (repoDir) => createSourceTree({ runner, repoDir, envOverlay: made.repo.envOverlay }));
+    assert.ok(side !== null);
+    const kept = keptReviews(t);
+    const first = await kept.host();
+    await first.sets.forRepository(made.resolved);
+    await first.sets.forRepository(side);
+    first.sets.reviewed(made.resolved, ['repo/old']);
+    first.sets.reviewed(side, ['repo/other']);
+    await first.stop();
+
+    const second = await kept.host();
+    assert.deepEqual(await review(second.sets, made.resolved), ['repo/old']);
+    assert.deepEqual(await review(second.sets, side), ['repo/other']);
+  });
+
+  it('a check with another shared folder or commit, and a commit that can not be read, leave the list', async (t) => {
+    const made = await repository(t, committed);
+    const other = folder(t, { 'zone.md': rule('Use the team zone', 'invented-zone') });
+    const kept = keptReviews(t);
+    const first = await kept.host();
+    await first.sets.forRepository(made.resolved);
+    first.sets.reviewed(made.resolved, ['repo/old']);
+    await first.sets.withShared(other).forRepository(made.resolved);
+    await first.sets.viewOf({ committed: await made.repo.git(['rev-parse', 'HEAD']).then((out) => out.trim()) }).forRepository(made.resolved);
+    first.sets.reviewed(made.resolved, ['repo/second']);
+    assert.deepEqual(await kept.stored(), ['repo/old', 'repo/second']);
+    await first.stop();
+
+    const second = await kept.host();
+    const tree = { ...made.resolved.tree, worktrees: () => Promise.reject(new Error('git failed')) };
+    await second.sets.read({ ...made.resolved, tree });
+    assert.deepEqual(await review(second.sets, made.resolved), ['repo/old', 'repo/second']);
+  });
+});
+
 describe('the rules_ requests', () => {
   const lowering = concept('type: Rule Lowering\nx-atlas-lowering: { rule: atlas/deprecated-api }\n', 'Too much at once.\n');
 
@@ -451,6 +591,7 @@ describe('the rules_ requests', () => {
         resolve: () => Promise.resolve(made.resolved),
         facts: { refresh: () => Promise.reject(new Error('nothing is downloaded by a listing')), typesOf: () => null },
         factsRangeOf: () => Promise.resolve(null),
+        readingOf: () => Promise.resolve(null),
         held: (job) => job(),
       });
 
@@ -491,6 +632,7 @@ function requests(made: Made, sets: RuleSets) {
     resolve: (selection) => Promise.resolve(selection.repo === made.repo.dir ? made.resolved : null),
     facts: { refresh: () => Promise.reject(new Error('a change downloads nothing')), typesOf: () => null },
     factsRangeOf: () => Promise.resolve('>=24.0.0'),
+    readingOf: () => Promise.resolve(null),
     held: (job) => job(),
   };
   return (kind: string, args: Record<string, unknown>, origin: HostOrigin = 'cli') =>

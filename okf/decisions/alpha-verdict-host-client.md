@@ -9,12 +9,12 @@ x-atlas-verdict:
   part: host-client
   verdict: extend
   evidence:
-    - "src/host-client/socket.ts: a socket client that elects or launches the resident host, retries after a restart and drains a host of another build (04-07-SUMMARY.md)."
-    - "src/host-client/socket.ts: the CLI sends whatever opens a store through it (04-17-SUMMARY.md)."
-    - "src/host-client/index.ts: init and the command hooks use it to load the user configuration and drain the host (04-13-SUMMARY.md)."
+    - "src/host-client/socket.ts: a socket client that connects to the resident host or starts it, and tries again after the host starts again. It also tells a host of a different build to complete its requests and stop (04-07-SUMMARY.md)."
+    - "src/host-client/socket.ts: the CLI sends each operation that opens a store through this client (04-17-SUMMARY.md)."
+    - "src/host-client/index.ts: `init` and the command hooks use it to read the user configuration and to stop the host after its requests are complete (04-13-SUMMARY.md)."
   open_questions:
-    - "There is no in-process fallback for store commands: where no host can start, they answer host_unreachable (04-07-SUMMARY.md, 04-17-SUMMARY.md)."
-    - "Two installs of different builds drain each other when their requests alternate. Should only a newer client drain (04-07-SUMMARY.md)?"
+    - "Store commands have no alternative method in their own process. When no host can start, they give `host_unreachable` (04-07-SUMMARY.md, 04-17-SUMMARY.md)."
+    - "Two installations of different builds can send requests one after the other. When they do this, each one tells the host of the other to complete its requests and stop. Is it better to let only a newer client do this (04-07-SUMMARY.md)?"
 ---
 
-The client seam gained the socket transport it was written for. The proposal is to extend it. This is a proposal for the Open GSD team to review.
+The client seam got the socket transport. Atlas made the seam for this transport. The proposal, for the Open GSD team to examine, is to extend the seam.

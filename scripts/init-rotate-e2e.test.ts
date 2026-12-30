@@ -145,7 +145,7 @@ test('rotation reaches a running host', { skip: SKIP }, async (t) => {
 
   const started = await world.sessionStart();
   assert.equal(started.code, 0, started.stderr);
-  assert.match(started.stdout, /advising only/);
+  assert.match(started.stdout, /Atlas only recommends/);
   const pid = await world.host();
   assert.ok(pid !== undefined, 'the command hook started the host');
 

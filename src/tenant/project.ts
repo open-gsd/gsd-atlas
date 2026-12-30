@@ -15,7 +15,7 @@
  */
 import { createHash } from 'node:crypto';
 import { DEFAULT_PROJECT_CONTEXT } from '../facts/index.ts';
-import type { Diagnostic, EmitLookup, PreciseFacts, ProjectContext, ProjectContextProvider, ResolutionContext } from '../facts/index.ts';
+import type { CompilerFacts, Diagnostic, EmitLookup, PreciseFacts, ProjectContext, ProjectContextProvider, ResolutionContext } from '../facts/index.ts';
 import type { OutputFilter } from '../indexer/index.ts';
 import { readManifest, resolveModules } from '../lang/index.ts';
 import type { Roots } from '../lang/index.ts';
@@ -85,17 +85,18 @@ const TYPESCRIPT_FILE = /\.(?:[cm]?ts|tsx)$/i;
  */
 function preciseFactsOf(modelId: string, description: ProjectDescription): PreciseFacts | undefined {
   if (modelId !== 'typescript') return undefined;
-  const { compiler } = description;
+  const facts = (compiler: ProjectDescription['compiler']): CompilerFacts => ({
+    source: compiler.source,
+    version: compiler.version,
+    ...(compiler.dir === undefined ? {} : { dir: compiler.dir }),
+    ...(compiler.reason === undefined ? {} : { reason: compiler.reason }),
+    case: compiler.case,
+  });
   return {
     ownerOf: (p) => description.ownerOf(p),
     requiresOwner: (p) => TYPESCRIPT_FILE.test(p),
-    compiler: {
-      source: compiler.source,
-      version: compiler.version,
-      ...(compiler.dir === undefined ? {} : { dir: compiler.dir }),
-      ...(compiler.reason === undefined ? {} : { reason: compiler.reason }),
-      case: compiler.case,
-    },
+    compiler: facts(description.compiler),
+    compilerOf: (config) => facts(description.compilerOf?.(config) ?? description.compiler),
     configs: description.configs.map((config) => config.path),
   };
 }

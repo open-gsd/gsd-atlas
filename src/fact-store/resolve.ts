@@ -13,6 +13,7 @@ import type {
   EmitLookup,
   LocatedSymbol,
   OverlaySnapshot,
+  PreciseFacts,
   ProjectContext,
   RefKind,
   RefSiteKey,
@@ -39,10 +40,7 @@ import {
   readRelationsFrom,
   readRelationsTo,
   siteId,
-  writeAsked,
-  writeEdges,
-  writeRelations,
-  writeRelationsAsked,
+  writeAnswers,
 } from './cache.ts';
 import type { CachedEdge, CachedRelation } from './cache.ts';
 import { StoreClosed, UnknownWorktree } from './errors.ts';
@@ -749,8 +747,7 @@ function store(
       const live = liveSnapshotIds(parts.writeDb);
       if (!live.has(input.snapshotId)) return;
       const contextId = ensureContextId(parts.writeDb, input.contextKey);
-      writeEdges(parts.writeDb, input.snapshotId, contextId, edges);
-      writeAsked(parts.writeDb, input.snapshotId, contextId, askedSites);
+      writeAnswers(parts.writeDb, input.snapshotId, contextId, { edges, asked: askedSites });
       pruneEdges(parts.writeDb, live);
     });
     return true;
@@ -819,6 +816,13 @@ export async function resolveSites(
   return { edges, degraded: withState([...outcome.value.notices, ...(stored ? [] : ['cache_unavailable' as const])], input, edges) };
 }
 
+/** True when a compiler that answers for any of `paths` is the bundled one. A package may have its own (D-28). */
+function usesBundled(precise: PreciseFacts, paths: readonly string[]): boolean {
+  const owners = paths.map((path) => precise.ownerOf(path)).filter((owner) => owner !== undefined);
+  if (owners.length === 0) return precise.compiler.source === 'bundled';
+  return owners.some((owner) => (precise.compilerOf?.(owner) ?? precise.compiler).source === 'bundled');
+}
+
 /**
  * The codes a read carries because of the state of the precise tier, whether or not a resolver ran (plan 03-23): the
  * codes the project context itself names, `precise_unavailable` when a site's path needs a config that no config
@@ -834,7 +838,7 @@ function tierState(input: ResolveInput, edges: ReadonlyMap<string, readonly Cach
     if (input.sites.some((site) => precise.requiresOwner(site.path) && precise.ownerOf(site.path) === undefined)) {
       codes.add('precise_unavailable');
     }
-    if (precise.compiler.source === 'bundled' && [...edges.values()].some((list) => list.length > 0)) codes.add('compiler_fallback');
+    if (usesBundled(precise, input.sites.map((site) => site.path)) && [...edges.values()].some((list) => list.length > 0)) codes.add('compiler_fallback');
   }
   return [...codes];
 }
@@ -1085,8 +1089,7 @@ function storeRelations(
       const live = liveSnapshotIds(parts.writeDb);
       if (!live.has(input.snapshotId)) return;
       const contextId = ensureContextId(parts.writeDb, input.contextKey);
-      writeRelations(parts.writeDb, input.snapshotId, contextId, relations);
-      writeRelationsAsked(parts.writeDb, input.snapshotId, contextId, askedFiles);
+      writeAnswers(parts.writeDb, input.snapshotId, contextId, { relations, relationFiles: askedFiles });
       pruneEdges(parts.writeDb, live);
     });
     return true;
@@ -1125,7 +1128,7 @@ function relationTierState(input: ResolveInput, files: readonly string[], anyRel
   const precise = input.project.precise;
   if (precise !== undefined) {
     if (files.some((file) => precise.requiresOwner(file) && precise.ownerOf(file) === undefined)) codes.add('precise_unavailable');
-    if (precise.compiler.source === 'bundled' && anyRelation) codes.add('compiler_fallback');
+    if (usesBundled(precise, files) && anyRelation) codes.add('compiler_fallback');
   }
   return [...codes];
 }

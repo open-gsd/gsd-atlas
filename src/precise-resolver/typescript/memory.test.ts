@@ -3,25 +3,28 @@
  * when its main thread is blocked, the parent maps every way a worker can die to `memory_budget` or `resolver_failed`, and a
  * project that was stopped for memory is not retried on every query. Real workers and the real compiler throughout; the
  * only scripted parts are the fixture that spins and a project compiler that kills itself.
+ *
+ * With TypeScript 7 nearly all memory is in the native program the compiler package starts (plan 06-25): those cases use
+ * the installed 7.1, and script the process list only where a case needs sizes of its own.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import type { TestContext } from 'node:test';
-import { COMPILER_WORKER_ID, allowAll, compilerWorkerShape, createAsyncQueue, createRealRunner } from '../../command-runner/index.ts';
+import { COMPILER_WORKER_ID, PROCESS_LIST_ID, allowAll, compilerWorkerShape, createAsyncQueue, createRealRunner, createRecordingRunner, processListShape } from '../../command-runner/index.ts';
 import type { CommandRunner, CommandSpec } from '../../command-runner/index.ts';
 import { PROTOCOL_VERSION, ResolverFailure } from '../../facts/index.ts';
 import type { Envelope, OverlaySnapshot, PreciseFacts, RefSiteKey, ResolutionContext, ResolvedEdge, ResolverNotice, SymbolLookup } from '../../facts/index.ts';
 import { createGrammarEngine } from '../../grammar-engine/index.ts';
 import { createHost } from '../../host/index.ts';
 import { createManualEventSource } from '../../indexer/index.ts';
-import { FakeClock, createTempGitRepo, makeTempDir, realPath } from '../../test-kit/index.ts';
+import { FakeClock, createTempGitRepo, installTypeScript7, installTypeScript7Program, makeTempDir, realPath } from '../../test-kit/index.ts';
 import { PROGRAM_EVICT_FRACTION, createMemoryBudget } from './budget.ts';
-import { bundledCompilerDir, createResolverMemory, createTypeScriptResolver, resolveWorkerPath } from './index.ts';
+import { bundledCompilerDir, createResolverMemory, createTypeScriptResolver, createTypeScriptTier, resolveWorkerPath } from './index.ts';
 import { createWorkerPool } from './pool.ts';
 import type { PoolWorker } from './pool.ts';
-import type { PreciseTier, TypeScriptResolver, TypeScriptResolverDeps, TypeScriptTierTuning } from './index.ts';
+import type { PreciseTier, TypeScriptResolver, TypeScriptResolverDeps, TypeScriptTierTuning, WireEvent } from './index.ts';
 
 const WORKER = resolveWorkerPath();
 const SPIN_FIXTURE = path.join(import.meta.dirname, '__fixtures__', 'spin-alloc-worker.ts');
@@ -33,8 +36,14 @@ interface CountingRunner extends CommandRunner {
   readonly workers: CommandSpec[];
 }
 
+/** The shapes a composition root builds for this system: the compiler worker, and on macOS the process list. */
+const productionShapes = () => [
+  compilerWorkerShape({ execPath: process.execPath, workerPath: WORKER }),
+  ...(process.platform === 'darwin' ? [processListShape()] : []),
+];
+
 function countingRunner(): CountingRunner {
-  const inner = createRealRunner({ builtinShapes: [compilerWorkerShape({ execPath: process.execPath, workerPath: WORKER })] });
+  const inner = createRealRunner({ builtinShapes: productionShapes() });
   const workers: CommandSpec[] = [];
   const note = (spec: CommandSpec): void => {
     if (spec.builtinId === 'typescript-resolver') workers.push(spec);
@@ -747,5 +756,267 @@ describe('many tenants on one Host memory (TSM-05, D-21)', () => {
     assert.equal(edges.length, 0);
     assert.equal(failure?.degradedCode, 'memory_budget');
     assert.equal(runner.workers.length, 0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The native program of TypeScript 7 (plan 06-25).
+
+const SEVEN: PreciseFacts['compiler'] = { source: 'project', version: '7.1.2', dir: 'node_modules/typescript', case: 'project-7-sync' };
+
+/** `files` files of `perFile` interfaces each: what makes the native program's memory large. */
+function manyDeclarations(files: number, perFile: number): Record<string, string> {
+  return Object.fromEntries(
+    Array.from({ length: files }, (_, file) => [
+      `src/many${String(file)}.cts`,
+      Array.from({ length: perFile }, (_, at) => `export interface T${String(file)}_${String(at)} { a: string; b: number; c(x: T${String(file)}_${String(at)}): void; d: { e: boolean[] } }`).join('\n'),
+    ]),
+  );
+}
+
+/** A repository with the installed TypeScript 7.1 and its native program. */
+function writeSeven(extra: Readonly<Record<string, string>> = {}): string {
+  const project = writeProject({ ...FIXTURE, ...extra });
+  cleanups.push(() => project.cleanup());
+  installTypeScript7Program(project.dir);
+  installTypeScript7(project.dir);
+  return project.dir;
+}
+
+/** A program that needs far more memory than the worker: about three times the worker's own on the systems tried. */
+const LARGE = manyDeclarations(300, 300);
+/** Above what the worker alone holds, below what worker and native program hold together over {@link LARGE}. */
+const BETWEEN_MB = 250;
+
+interface Listing {
+  readonly runner: CommandRunner;
+  /** The answer of each process list the client read, in order. */
+  readonly lists: string[];
+  /** The most lists that were being read at one time. */
+  mostAtOnce(): number;
+}
+
+/**
+ * The real runner, with a record of every process list. With `script` the list is not read from the system: the script
+ * says what it shows, after `delayMs`, and the permission rule still judges the spec by the real shape.
+ */
+function listing(script?: () => string, delayMs = 0): Listing {
+  const real = createRealRunner({ builtinShapes: productionShapes() });
+  const scripted = createRecordingRunner({ builtinShapes: [processListShape()], respond: () => ({ stdout: script?.() ?? '' }) });
+  const lists: string[] = [];
+  let running = 0;
+  let most = 0;
+  return {
+    lists,
+    mostAtOnce: () => most,
+    runner: {
+      run: async (spec, ctx) => {
+        if (spec.builtinId !== PROCESS_LIST_ID) return real.run(spec, ctx);
+        running += 1;
+        most = Math.max(most, running);
+        if (delayMs > 0) await sleep(delayMs);
+        const result = await (script === undefined ? real : scripted).run(spec, ctx);
+        running -= 1;
+        lists.push(Buffer.from(result.stdout).toString('utf8'));
+        return result;
+      },
+      stream: (spec, ctx) => real.stream(spec, ctx),
+    },
+  };
+}
+
+/** The `[pid, ppid, rss in KB]` rows of a list. */
+const rowsIn = (list: string): number[][] => list.split('\n').map((line) => line.trim().split(/\s+/).map(Number));
+
+/** The processes `parent` started, read by the test itself: only the rows of a worker it started are looked at. */
+async function childrenOf(parent: number): Promise<number[]> {
+  if (process.platform === 'linux') {
+    return fs.readdirSync('/proc').filter((name) => /^[0-9]+$/.test(name)).flatMap((name) => {
+      try {
+        return new RegExp(`^PPid:\\s*${String(parent)}$`, 'm').test(fs.readFileSync(`/proc/${name}/status`, 'utf8')) ? [Number(name)] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+  const result = await createRealRunner({ builtinShapes: [processListShape()] }).run({ executable: '/bin/ps', args: ['-A', '-o', 'pid=,ppid=,rss='], builtinId: PROCESS_LIST_ID });
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+  return rowsIn(Buffer.from(result.stdout).toString('utf8')).flatMap(([pid, ppid]) => (ppid === parent && pid !== undefined ? [pid] : []));
+}
+
+/** The process ids of the workers that said `ready`, in order. */
+function readyPids(events: readonly WireEvent[]): number[] {
+  return events.flatMap((event) => (event.dir === 'in' && event.message.t === 'ready' && event.message.pid !== undefined ? [event.message.pid] : []));
+}
+
+const NO_PROCESS_TOOLS = { skip: process.platform === 'win32' };
+
+describe('the memory of the native program of TypeScript 7 (plan 06-25)', () => {
+  it('the native program counts against the budget', NO_PROCESS_TOOLS, async () => {
+    const dir = writeSeven(LARGE);
+    const facts = factsFor(SEVEN);
+
+    const seen = listing();
+    const events: WireEvent[] = [];
+    const resolver = resolverFor(dir, seen.runner, { rssLimitMb: BETWEEN_MB, onWire: (event) => events.push(event) }, facts);
+    const { failure, edges } = await readOnce(resolver, 'ctx-1', facts);
+    assert.equal(failure?.degradedCode, 'memory_budget', String(failure?.message));
+    assert.equal(edges.length, 0);
+    assert.equal(resolver.info(), undefined);
+
+    const [worker] = readyPids(events);
+    assert.ok(worker !== undefined);
+    await waitGone(worker);
+    if (process.platform === 'darwin') {
+      const natives = rowsIn(seen.lists.at(-1) ?? '').flatMap(([pid, ppid]) => (ppid === worker && pid !== undefined ? [pid] : []));
+      assert.equal(natives.length, 1, 'the list that stopped the worker showed its native program');
+      for (const pid of natives) await waitGone(pid);
+    }
+
+    // The stop is latched as every memory stop is: the same context starts no second worker.
+    assert.equal((await readOnce(resolver, 'ctx-1', facts)).failure?.degradedCode, 'memory_budget');
+    assert.equal(readyPids(events).length, 1);
+
+    // The control: without the sum the same limit holds, so the worker alone does not reach it.
+    const alone = resolverFor(dir, countingRunner(), { rssLimitMb: BETWEEN_MB, platform: 'win32' }, facts);
+    const control = await readOnce(alone, 'ctx-1', facts);
+    assert.equal(control.failure, undefined, String(control.failure?.message));
+    assert.equal(control.edges.length, 1);
+    assert.equal(alone.info()?.nativeMemory, 'not_measured');
+    await alone.close();
+  });
+
+  it('the watch ends the worker while the question runs, not only when it ends', NO_PROCESS_TOOLS, async () => {
+    const dir = writeSeven(LARGE);
+    const facts = factsFor(SEVEN);
+    const events: WireEvent[] = [];
+    let natives: number[] = [];
+    const seen = listing(() => {
+      const [worker] = readyPids(events);
+      return `${String(worker)} 1 ${String(100 * 1024)}\n999999999 ${String(worker)} ${String(10_000 * 1024)}\n`;
+    });
+    const runner: CommandRunner = {
+      // The test takes the native program's id before the watch learns that the sum is over the limit.
+      run: async (spec, ctx) => {
+        const [worker] = readyPids(events);
+        if (spec.builtinId === PROCESS_LIST_ID && natives.length === 0 && worker !== undefined) natives = await childrenOf(worker);
+        return seen.runner.run(spec, ctx);
+      },
+      stream: (spec, ctx) => seen.runner.stream(spec, ctx),
+    };
+    const resolver = resolverFor(dir, runner, { rssLimitMb: 4000, platform: 'darwin', nativeSampleMs: 5, onWire: (event) => events.push(event) }, facts);
+    const { failure } = await readOnce(resolver, 'ctx-1', facts);
+    assert.equal(failure?.degradedCode, 'memory_budget', String(failure?.message));
+    const asked = events.find((event) => event.dir === 'out' && event.message.t === 'resolve');
+    assert.ok(asked !== undefined);
+    assert.equal(events.some((event) => event.dir === 'in' && event.message.t === 'done'), false, 'the question had not ended');
+    const [worker] = readyPids(events);
+    assert.ok(worker !== undefined);
+    await waitGone(worker);
+    assert.equal(natives.length, 1);
+    for (const pid of natives) await waitGone(pid);
+  });
+
+  it('one process list is read at a time', async () => {
+    const dir = writeSeven(manyDeclarations(100, 200));
+    const facts = factsFor(SEVEN);
+    const events: WireEvent[] = [];
+    // Each list takes far longer than the watch's period.
+    const seen = listing(() => `${String(readyPids(events)[0])} 1 1024\n`, 60);
+    const resolver = resolverFor(dir, seen.runner, { platform: 'darwin', nativeSampleMs: 1, onWire: (event) => events.push(event) }, facts);
+    assert.equal((await readOnce(resolver, 'ctx-1', facts)).failure, undefined);
+    assert.ok(seen.lists.length >= 2, `${String(seen.lists.length)} lists`);
+    assert.equal(seen.mostAtOnce(), 1);
+  });
+
+  it('info reports the sum of the worker and its native program', async () => {
+    const dir = writeSeven();
+    const facts = factsFor(SEVEN);
+    const events: WireEvent[] = [];
+    const seen = listing(() => {
+      const worker = String(readyPids(events)[0]);
+      return [`${worker} 1 ${String(1000 * 1024)}`, `999999998 ${worker} ${String(1500 * 1024)}`, `999999999 999999998 ${String(500 * 1024)}`, `7 1 ${String(9000 * 1024)}`, ''].join('\n');
+    });
+    const resolver = resolverFor(dir, seen.runner, { rssLimitMb: 4000, platform: 'darwin', onWire: (event) => events.push(event) }, facts);
+    assert.equal((await readOnce(resolver, 'ctx-1', facts)).failure, undefined);
+    const info = resolver.info();
+    assert.equal(info?.nativeMemory, 'measured');
+    assert.equal(info?.lastRssMb, 3000);
+    assert.equal(info?.peakRssMb, 3000);
+    assert.equal(seen.lists.length, 1, 'a question shorter than the period is measured once, when it ends');
+  });
+
+  it('the running system measures the native program', NO_PROCESS_TOOLS, async () => {
+    const dir = writeSeven(manyDeclarations(100, 200));
+    const facts = factsFor(SEVEN);
+    const resolver = resolverFor(dir, countingRunner(), {}, facts);
+    assert.equal((await readOnce(resolver, 'ctx-1', facts)).failure, undefined);
+    const info = resolver.info();
+    assert.equal(info?.nativeMemory, 'measured');
+    assert.ok(info.lastRssMb > info.rssMb, `${String(info.lastRssMb)} MB with the program, ${String(info.rssMb)} MB for the worker when it was ready`);
+    assert.ok(info.peakRssMb >= info.lastRssMb);
+  });
+
+  it('where the memory cannot be read the answer still comes, and info says not measured', async () => {
+    const dir = writeSeven();
+    const facts = factsFor(SEVEN);
+    const refused = createRealRunner({ builtinShapes: [compilerWorkerShape({ execPath: process.execPath, workerPath: WORKER })] });
+    for (const [name, resolver] of [
+      ['a refused list', resolverFor(dir, refused, { platform: 'darwin' }, facts)],
+      ['Windows', resolverFor(dir, countingRunner(), { platform: 'win32' }, facts)],
+    ] as const) {
+      const { edges, failure } = await readOnce(resolver, 'ctx-1', facts);
+      assert.equal(failure, undefined, name);
+      assert.equal(edges.length, 1, name);
+      assert.equal(resolver.info()?.nativeMemory, 'not_measured', name);
+      assert.equal(resolver.info()?.sampler, true, `${name}: the worker's own watch still runs`);
+    }
+  });
+
+  it('a worker of the 6.x side starts no process list', async () => {
+    const project = writeProject(FIXTURE);
+    cleanups.push(() => project.cleanup());
+    const seen = listing(() => '');
+    const resolver = resolverFor(project.dir, seen.runner, { platform: 'darwin', nativeSampleMs: 1 });
+    assert.equal((await readOnce(resolver)).edges.length, 1);
+    assert.equal(seen.lists.length, 0);
+    assert.equal(resolver.info()?.nativeMemory, 'none');
+  });
+
+  it('no native program is left after a kill', NO_PROCESS_TOOLS, async () => {
+    const dir = writeSeven();
+    const facts = factsFor(SEVEN);
+    const resolver = resolverFor(dir, countingRunner(), {}, facts);
+    assert.equal((await readOnce(resolver, 'ctx-1', facts)).failure, undefined);
+    const worker = resolver.info()?.pid;
+    assert.ok(worker !== undefined);
+    const natives = await childrenOf(worker);
+    assert.equal(natives.length, 1);
+    process.kill(worker, 'SIGKILL');
+    await waitGone(worker);
+    for (const pid of natives) await waitGone(pid);
+  });
+
+  it('a released worktree and a closed tier leave no native program', NO_PROCESS_TOOLS, async () => {
+    const dir = writeSeven();
+    const facts = factsFor(SEVEN);
+    const tier = createTypeScriptTier({ runner: countingRunner() });
+    cleanups.push(() => tier.close());
+    const ask = async (): Promise<number[]> => {
+      const scope = { worktree: dir, project: { precise: facts }, overlay: NO_OVERLAY } as unknown as Parameters<PreciseTier['resolver']>[3];
+      for await (const item of tier.resolver([SITE], contextOf('ctx-1'), everything, scope)) assert.ok(item);
+      const [info] = tier.info();
+      assert.ok(info?.pid !== undefined);
+      const natives = await childrenOf(info.pid);
+      assert.equal(natives.length, 1);
+      return [info.pid, ...natives];
+    };
+    const released = await ask();
+    assert.ok(tier.release !== undefined);
+    await tier.release(dir);
+    for (const pid of released) await waitGone(pid);
+    const closed = await ask();
+    await tier.close();
+    for (const pid of closed) await waitGone(pid);
   });
 });

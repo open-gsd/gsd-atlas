@@ -172,7 +172,7 @@ test('a break against the base exits 4 and its correction exits 0', async (t) =>
   assert.equal(broken.exit, 4, broken.stderr + broken.stdout);
   assert.match(broken.stdout, /^Approved way: .+$/m);
   assert.match(broken.stdout, /^Where: src\/farewell\.js \(node:widgets#frobnicate\)$/m);
-  assert.match(broken.stdout, /^- .+\(source: .+; read 2026-01-01; version 24\.99\.0/m);
+  assert.match(broken.stdout, /^- .+\(source: .+, read 2026-01-01, version 24\.99\.0/m);
   assert.match(linesOf(broken.stdout).at(-1) ?? '', /^Checked \d+ rules?, \d+ not checked: 1 rule break\.$/);
   assert.deepEqual(await w.run(['check', '--base', 'base']), broken, 'the same check prints the same text');
 
@@ -329,7 +329,7 @@ test('a crash under --commit-hook lets the commit through', async (t) => {
 
   const found = await w.run(HOOK, { crash: 'afterReport' });
   assert.equal(found.exit, 4, found.stderr);
-  assert.match(found.stdout, /^Atlas blocked this change\.$/m);
+  assert.match(found.stdout, /^Atlas stopped this change\.$/m);
   assert.deepEqual(warnings(found), []);
 
   // Without --commit-hook a crash ends as it did before: Node's own 1, or 2 where the command reports it.

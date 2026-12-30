@@ -82,13 +82,14 @@ function within(clock: Pick<Clock, 'after'>, ms: number, done: Promise<void>): P
 
 /** `rulebook`, behind a bounded wait for `warm`, which never rejects and is started by the first caller. */
 export function boundedByStart(
-  rulebook: Pick<HostRulebook, 'judgeEvent' | 'judgeUnread' | 'findingsOf'>,
+  rulebook: Pick<HostRulebook, 'judgeEvent' | 'judgeUnread' | 'findingsOf' | 'keepAnswersFor'>,
   warm: () => Promise<void>,
   clock: Pick<Clock, 'after'>,
-): Pick<HostRulebook, 'judgeEvent' | 'findingsOf'> {
+): Pick<HostRulebook, 'judgeEvent' | 'findingsOf' | 'keepAnswersFor'> {
   let loaded = false;
   const ready = async (): Promise<boolean> => (loaded ||= await within(clock, WARM_WAIT_MS, warm()));
   return {
+    keepAnswersFor: (repo, files, changed) => rulebook.keepAnswersFor(repo, files, changed),
     judgeEvent: async (repo, event, profile) => ((await ready()) ? rulebook.judgeEvent(repo, event, profile) : rulebook.judgeUnread(repo, event, profile)),
     // Asked without the text, the rules only name themselves, which needs no grammar.
     findingsOf: async (repo, file, content, profile, look) => {

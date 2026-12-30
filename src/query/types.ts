@@ -112,6 +112,8 @@ export interface GuideStatus {
   /** Why the worktree's profile waits for a person, while the committed one applies. A reason code of Atlas's own. */
   readonly pending?: string;
   readonly hook_port: 'listening' | 'in_use' | 'off';
+  /** Present while the port lies outside the person's range: what to run. It adds no health reason. */
+  readonly hook_port_hint?: string;
   /**
    * The hook calls this host refused since it started: a token that is not the current one, a token file it could not
    * read, a payload it could not read as an edit. The agent hears nothing of them and its edits go on unchecked. Counts
@@ -211,6 +213,13 @@ export interface GuideOutages {
  */
 export type GuidedRefusal = Envelope & { readonly guide?: GuideStatus };
 
+/** How much effort one worktree gets and why (ADR 65 section 1). `state` and `reason` are words of closed lists. */
+export interface WorktreeStateLike {
+  readonly worktree: string;
+  readonly state: string;
+  readonly reason: string;
+}
+
 /**
  * The state `atlas_status` reports, read through ports the Host injects. Query reads no repository content to
  * answer it, and the answer carries counts and flags only.
@@ -222,6 +231,8 @@ export interface StatusPort {
   governor(): GovernorStatus;
   /** The loaded language modules and their tiers (from the module registry). */
   tiers(): readonly { readonly module: string; readonly tiers: readonly TierActive[] }[];
+  /** Each worktree the store knows with its state; empty before anything asked about one. */
+  worktreeStates(): readonly WorktreeStateLike[];
   policy(): PolicyMode;
   /**
    * True when one of the flight recorder's newest answers (plan 03-32: the newest 50) ended in an internal error. A flag

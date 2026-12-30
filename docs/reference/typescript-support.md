@@ -77,20 +77,48 @@ A compiler declaration is mapped to the grammar symbol that is that declaration:
 
 ## Compiler selection
 
-The host never loads a compiler. It reads `node_modules/typescript/package.json` as data, in the directory of the first config that owns a source file and in each directory above it, nearest first, and sends the worker the directory to load.
+The host never loads a compiler. It reads `node_modules/typescript/package.json` as data, in the directory of the first config that owns a source file and in each directory above it, nearest first, and sends the worker the directory to load. A repository has one compiler, unless a package's own TypeScript differs from it and one of the two is 7.1 or newer with the `./sync` subpath: then each config is answered by the compiler nearest to it.
 
-| Case | The package | Compiler used | Reason in `code_explain` | Text of the `compiler_fallback` diagnostic |
-| --- | --- | --- | --- | --- |
-| `project-6` | version 6.x | the project's own | none | none |
-| `none` | none found, not readable, no valid version, or reached through a link that leaves the repository | bundled 6.0.3 | `no project compiler` | `the project has no TypeScript compiler; the bundled 6.0.3 was used` |
-| `project-7-unstable` | 7.x with an `exports` key `./unstable/sync` (the subpath `typescript/unstable/sync`) | bundled 6.0.3 | `project compiler is 7.x with the unstable layout` | `the project TypeScript is 7.x with the unstable API; the bundled 6.0.3 was used` |
-| `project-7-sync` | 7.x with an `exports` key `./sync` | bundled 6.0.3 | `project compiler is 7.x with the sync layout` | `the project TypeScript is 7.x with the sync API; the bundled 6.0.3 was used` |
-| `project-7-unknown-layout` | 7.x with neither key | bundled 6.0.3 | `project compiler is 7.x with an unknown layout` | `the project TypeScript is 7.x with an unknown layout; the bundled 6.0.3 was used` |
-| `project-other` | another major version | bundled 6.0.3 | `project compiler is not 6.x` | `the project TypeScript is not 6.x; the bundled 6.0.3 was used` |
+| The installed TypeScript | Case | Compiler that answers | `compiler_fallback` |
+| --- | --- | --- | --- |
+| 6.x | `project-6` | the project's own | no |
+| 7.1 or newer, with an `exports` key `./sync` | `project-7-sync` | the project's own | no |
+| 7.1 or newer as above, with a native program that does not start or is not inside the repository | `project-7-no-program` | bundled 6.0.3 | yes |
+| 7.0.x, or another 7.x without the published interface, with an `exports` key `./unstable/sync` or `./sync` | `project-7-unstable` | bundled 6.0.3 | yes |
+| 7.x with neither key | `project-7-unknown-layout` | bundled 6.0.3 | yes |
+| another major version | `project-other` | bundled 6.0.3 | yes |
+| none found, not readable, no valid version, or reached through a link that leaves the repository | `none` | bundled 6.0.3 | yes |
 
-- Any case other than `project-6` makes the answer `degraded` with `compiler_fallback`, and adds an `info` diagnostic of that code with the text above. The texts carry no version string and no path from the repository.
-- There is no resolver for TypeScript 7.x: a 7.x project is answered by the bundled 6.0.3.
-- The project's own compiler is JavaScript from the repository's `node_modules`, loaded by the worker. `code_explain` reports the compiler used as `name`, `version`, `source` (`project` or `bundled`), `case` and, for a bundled one, `reason`.
+| Case | Reason in `code_explain` | Text of the `compiler_fallback` diagnostic |
+| --- | --- | --- |
+| `project-7-no-program` | none, see below | `the project TypeScript is 7.x and its program does not start; the bundled 6.0.3 was used` |
+| `project-7-unstable` | `project compiler is 7.x with the unstable layout` | `the project TypeScript is 7.x with the unstable API; the bundled 6.0.3 was used` |
+| `project-7-unknown-layout` | `project compiler is 7.x with an unknown layout` | `the project TypeScript is 7.x with an unknown layout; the bundled 6.0.3 was used` |
+| `project-other` | `project compiler is not 6.x` | `the project TypeScript is not 6.x; the bundled 6.0.3 was used` |
+| `none` | `no project compiler` | `the project has no TypeScript compiler; the bundled 6.0.3 was used` |
+
+- A case with `compiler_fallback` makes the answer `degraded` with that code, and adds an `info` diagnostic of the code with the text above. The texts carry no version string and no path from the repository.
+- `project-7-no-program` is found only by the worker, when it starts. The code comes with an answer for which the compiler was asked then; a later answer read from the stored facts may not carry it. `code_explain` reports the compiler chosen from the project's files, so for this case it still names the project's compiler, with case `project-7-sync`.
+- The project's own compiler comes from the repository's `node_modules`: its JavaScript is loaded by the worker, and for 7.x that JavaScript starts the native program of the platform package (`@typescript/typescript-<platform>-<arch>`) as a child of the worker. gsd-atlas names no program path and leaves `runExternalCode` unset, so no content mapper of the repository runs.
+- `code_explain` reports the compiler as `name`, `version`, `source` (`project` or `bundled`), `case` and, for a bundled one, `reason`.
+- The two compiler sides answer the same questions. Their answers can differ, mostly in JavaScript files (see below).
+
+### The bundled compiler
+
+The bundled compiler is TypeScript 6.0.3, the version of the `typescript` dependency of gsd-atlas. The alternative, a 7.1 release, would have added to the installation without replacing 6.0.3, and finds fewer edges in CommonJS JavaScript. The reasons are in [the decision record on language modules](../adr/5-language-modules.md), in its amendment on the bundled compiler.
+
+- It answers in the cases of the table above that name it. A project on 6.x, or on 7.1 or newer with `./sync`, is answered by its own compiler.
+- A project on 7.0.x is answered by 6.0.3, and the answer carries `compiler_fallback` with its message.
+- The compiler version is part of what a stored answer is filed under. An answer that one version computed is not read for another.
+
+### Where 7.1 and 6.x differ
+
+A trial of 6.0.3 and 7.1.2 on one repository gave these results. They apply to a project whose own TypeScript is 7.1 or newer.
+
+- On TypeScript files the answers were almost the same.
+- Where a config includes CommonJS JavaScript (`allowJs`), a name that comes from `module.exports = { name }` leads 7.1 to the entry in the export object, not to the declaration of `name`. The edge to the declaration is then missing.
+- At some members that are assigned onto `module.exports` or a prototype, 7.1 gives no answer where 6.x finds the declaration.
+- 7.1 reads a JSDoc `@implements` tag in a JavaScript file as an `implements` relation, and 6.x does not.
 
 ## Emit mapping
 
@@ -115,9 +143,11 @@ The project model restates TypeScript's own output rules (`ts.getOutputFileNames
 | Bound | Value |
 | --- | --- |
 | Worker | One compiler worker per worktree, a child process started through the command runner with a scrubbed environment, started on first use. It can be killed. |
-| Memory budget | 25 percent of RAM, machine-wide, shared by every worker (`precise.memoryBudgetPercent`). |
+| Memory budget | 25 percent of RAM, machine-wide, shared by every worker (`precise.memoryBudgetPercent`). With 7.x, a worker and its native program count together against its limit. |
 | Heap limit of a worker | 0.8 of the budget (`precise.heapShareOfBudget`), set with `--max-old-space-size`. |
-| Memory watch | A sampler thread inside the worker reads its resident set every 250 ms (`precise.rssSampleMs`) and ends the process past the budget; the heap limit is the backstop. |
+| Memory watch | A sampler thread inside the worker reads its resident set every 250 ms (`precise.rssSampleMs`) and ends the process past the budget; the heap limit is the backstop. Neither sees the native program of 7.x. |
+| Native program watch (7.x) | While a question runs, the host reads the worker and every process below it once a second, and once more when the question ends: through `/bin/ps` on macOS, from `/proc` on Linux. Over the limit, it ends the worker, the native program ends with it, and the answer says `memory_budget`. Between two reads the program can grow past the limit. |
+| Not measured | Windows, which is not supported in the alpha, does not measure the native program, and neither does a system where the process list or `/proc` cannot be read. Only the worker's watch and its heap limit then hold. |
 | Smallest usable budget | 512 MB (`precise.minBudgetMb`); below it no worker starts and answers say `memory_budget`. |
 | Idle worker | Released after 300000 ms (`precise.idleExitMs`). |
 | Start | 20000 ms (`precise.startTimeoutMs`). |
@@ -132,7 +162,7 @@ After a memory stop the tier answers `memory_budget` for that project without st
 | Code | When |
 | --- | --- |
 | `resolver_failed` | The worker exited without answering, or broke the protocol. The next call starts a new worker. |
-| `memory_budget` | The worker was stopped for memory, or refused because the budget could not hold it. |
+| `memory_budget` | The worker, or with 7.x the worker and its native program together, was stopped for memory, or the worker was refused because the budget could not hold it. |
 | `resolver_timeout` | The compiler did not answer within its bound; the answer is the grammar-tier chain. |
 | `compiler_fallback` | A compiler other than the project's own did the resolving. |
 | `precise_unavailable` | The tier is off, or no `tsconfig.json` covers a TypeScript file in the answer. |

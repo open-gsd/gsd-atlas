@@ -21,6 +21,7 @@ import { catalogFile, defaultCacheRoot, openCatalog } from '../src/fact-store/in
 import { claudeHookOutputSchema, claudeStopOutputSchema, toTellEvent } from '../src/hook-adapters/index.ts';
 import { PROTOCOL_VERSION, createSocketHostClient } from '../src/host-client/index.ts';
 import type { Envelope, HostClient } from '../src/host-client/index.ts';
+import { DIFF_CHECK_DEADLINE_MS } from '../src/host/diff-check.ts';
 import { readToken } from '../src/host-transport/index.ts';
 import { parseNodeApi } from '../src/sdk/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
@@ -48,11 +49,11 @@ const PLAIN = "export const farewell = 'bye';\n";
 const BROKEN = "import { frobnicate } from 'node:widgets';\nexport const farewell = frobnicate();\n";
 const GREETING = "export const greeting = 'hi';\n";
 /** What a text says of a change that is in the file already (D-27). */
-const ALREADY_WRITTEN = /This change is already in the file\./;
+const ALREADY_WRITTEN = /This change is in the file\./;
 /** The first words of an escalation (D-19). */
 const ESCALATION = /Stop this change\./;
 const NOT_OWN = 'Not from this session:';
-const LATER = 'Commit and CI judge these files.';
+const LATER = 'The commit check and CI check these files.';
 
 interface Hook {
   readonly url: string;
@@ -69,6 +70,8 @@ interface World {
   readonly installed: Record<string, readonly Group[]>;
   /** Close the host and serve again from the same directories, as after a restart. */
   restart(): Promise<void>;
+  /** A person lowers a built-in rule here to advice, and commits that. */
+  lower(rule: string): Promise<void>;
 }
 
 async function freePort(): Promise<number> {
@@ -129,7 +132,7 @@ function passes(body: string): void {
   const { hookSpecificOutput } = claudeHookOutputSchema.parse(JSON.parse(body));
   const { additionalContext, ...rest } = hookSpecificOutput;
   assert.deepEqual(rest, { hookEventName: 'PreToolUse' });
-  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Not checked: /);
+  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Atlas did not check /);
 }
 
 const put = (made: World, file: string, content: string): void => fs.writeFileSync(path.join(made.repo, file), content);
@@ -166,9 +169,10 @@ async function loaded(made: World): Promise<void> {
 
 /**
  * A repository with a confirmed profile, the synthetic Node API data in the catalog, and a resident host serving them.
- * `more` adds that many committed files, a hundred to a directory.
+ * `more` adds that many committed files, a hundred to a directory. `diffDeadlineMs` is how long one look of the diff
+ * check may take: by default so long that the speed of the machine decides no case.
  */
-async function world(t: TestContext, more = 0): Promise<World> {
+async function world(t: TestContext, more = 0, diffDeadlineMs = 60_000): Promise<World> {
   const repo = await createTempGitRepo({ runner: createRealRunner({ decide: allowAll }) });
   repo.write('package.json', `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=24.0.0' } })}\n`);
   repo.write('src/greet.ts', GREETING);
@@ -198,7 +202,10 @@ async function world(t: TestContext, more = 0): Promise<World> {
   catalog.close();
 
   const serve = async () => {
-    const started = await serveResidentHost({ env, home, cwd: repo.dir, stderr: { write: () => true }, onStopped: () => {} });
+    // A case changes files the moment its command is let go. No case here is about how long a command waits, so it waits
+    // for the whole look, and a busy machine does not decide one.
+    const stderr = { write: () => true };
+    const started = await serveResidentHost({ env, home, cwd: repo.dir, stderr, onStopped: () => {}, diffBeforeWaitMs: 60_000, diffDeadlineMs });
     assert.ok(started.role === 'serving', `the host serves: ${started.role}`);
     return started;
   };
@@ -243,6 +250,14 @@ async function world(t: TestContext, more = 0): Promise<World> {
       host = await serve();
       await loaded(made);
     },
+    async lower(rule) {
+      const change = { repo: repo.dir, change: { op: 'lower', rule, reason: 'Advice while the rewrite runs.' } };
+      const previewed = await ask(client, 'rules_preview', change);
+      assert.equal(previewed.ok, true, JSON.stringify(previewed.diagnostics));
+      const applied = await ask(client, 'rules_apply', { ...change, sha256: (previewed.data as { readonly sha256: string }).sha256, human_id: 'reviewer' });
+      assert.equal(applied.ok, true, JSON.stringify(applied.diagnostics));
+      await repo.commitAll('lower a rule');
+    },
   };
   // The session's first event, which its command hook tells over the socket.
   const start = toTellEvent('SessionStart', fixture(made, 'session-start-startup.json'));
@@ -270,6 +285,19 @@ test('the same change through a shell escalates', async (t) => {
   assert.match(String(second.systemMessage), ESCALATION);
   // Atlas changes no file.
   assert.equal(held(made, 'src/farewell.ts'), BROKEN);
+});
+
+test('what a command added and a rule only advises on is told after it, once', async (t) => {
+  const made = await world(t);
+  await made.lower('atlas/experimental-api');
+
+  const told = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  assert.match(told, /^Atlas only recommends: atlas\/experimental-api for node:widgets#frobnicate in src\/farewell\.ts: /m);
+  assert.doesNotMatch(told, ALREADY_WRITTEN);
+
+  const again = await command(made, () => put(made, 'src/farewell.ts', `${BROKEN}// again\n`));
+  assert.doesNotMatch(again, /Atlas only recommends:/);
+  assert.equal((await atStop(made)).decision, undefined);
 });
 
 test('a shell write of a new break is redirected as written, and a corrected file holds nothing', async (t) => {
@@ -349,13 +377,14 @@ test('Stop still holds after a restart', async (t) => {
   assert.match(String(first.reason), ALREADY_WRITTEN);
 });
 
-test('a global that browsers have too is told after a command only in a file that loads a Node module', async (t) => {
+test('a global that browsers have too holds after a command only in a file that loads a Node module, and is advised elsewhere', async (t) => {
   const made = await world(t);
   const BARE = 'new Sprocket();\n';
   const NODE = `import 'node:fs';\n${BARE}`;
 
-  // The answer may still name rules that could not be checked, so it is only asked not to name the global.
-  assert.doesNotMatch(await command(made, () => put(made, 'src/page.ts', BARE)), /Sprocket/);
+  const page = await command(made, () => put(made, 'src/page.ts', BARE));
+  assert.match(page, /^Atlas only recommends: .*global#Sprocket in src\/page\.ts: /m);
+  assert.doesNotMatch(page, ALREADY_WRITTEN);
   assert.deepEqual(await atStop(made), {});
 
   // The use was counted before, so loading a Node module later makes it no new one.
@@ -375,7 +404,7 @@ test('a global that browsers have too is told after a command only in a file tha
   // The edit hook says the same of the same two texts.
   const advised = await written(made, 'src/view.ts', BARE);
   assert.doesNotMatch(advised, /permissionDecision/);
-  assert.match(advised, /global#Sprocket in src\/view\.ts: .*browsers have this global too\./);
+  assert.match(advised, /global#Sprocket in src\/view\.ts: .*Browsers also have this global\./);
   assert.match(await written(made, 'src/worker.ts', NODE), /"permissionDecision":"deny"/);
 });
 
@@ -400,7 +429,8 @@ function generated(file: number): string {
 }
 
 test('with hundreds of uncommitted files a break is told from the first command on, and soon far into them', async (t) => {
-  const made = await world(t);
+  // This case is about how far looks get in the time they have, so it keeps the deadline of the product.
+  const made = await world(t, 0, DIFF_CHECK_DEADLINE_MS);
   fs.mkdirSync(path.join(made.repo, 'installed'));
   const files = Array.from({ length: UNCOMMITTED }, (_, at) => `installed/part${String(at).padStart(3, '0')}.ts`);
   // Written one second apart, the first one longest ago: a look gets to it last.
@@ -426,31 +456,25 @@ test('with hundreds of uncommitted files a break is told from the first command 
   }
 });
 
-/** More commands than the looks need to be complete once in a repository of 20,000 files. */
-const FEW_COMMANDS = 10;
-
 test('in a repository of 20,000 files a command that changes nothing brings no line, and a break it writes is told', async (t) => {
   const made = await world(t, 20_000);
-  // A first look may not get through the tree. It keeps what it hashed, so a few commands finish it.
-  let told = 'none yet';
-  for (let at = 0; at < FEW_COMMANDS && told !== ''; at += 1) told = await command(made);
-  assert.equal(told, '', 'the looks are complete within a few commands');
+  // The first command of the session may name what the repository has no facts for. That is said once.
+  assert.doesNotMatch(await command(made), /look_unfinished/);
+  assert.equal(await command(made), '');
 
-  // Listing this many files takes a good part of the time a look has, so on a busy machine any one look can run out of
-  // it, also after complete ones. It says so then, and the next command is looked at anew.
-  let broken = 'look_unfinished';
-  for (let at = 0; at < FEW_COMMANDS && !ALREADY_WRITTEN.test(broken); at += 1) {
-    assert.match(broken, /look_unfinished/, 'a break that is not told is never passed over in silence');
-    broken = await command(made, () => put(made, `src/farewell${String(at)}.ts`, BROKEN));
-  }
-  assert.match(broken, ALREADY_WRITTEN);
-  assert.match(broken, /widgets/);
+  const told = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  assert.match(told, ALREADY_WRITTEN);
+  assert.match(told, /widgets/);
 
-  // Commands that change nothing bring no break, and their looks get through the tree as well.
-  let quiet = 'look_unfinished';
-  for (let at = 0; at < FEW_COMMANDS && quiet.includes('look_unfinished'); at += 1) {
-    quiet = await command(made);
-    assert.doesNotMatch(quiet, ALREADY_WRITTEN);
-  }
+  const quiet = await command(made);
+  assert.doesNotMatch(quiet, ALREADY_WRITTEN);
   assert.doesNotMatch(quiet, /look_unfinished/);
+});
+
+test('a look that runs out of time says so, and does not pass over a break in silence', async (t) => {
+  // No look can list the files in one millisecond.
+  const made = await world(t, 0, 1);
+  const told = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  assert.match(told, /^Atlas did not check atlas\/experimental-api \(look_unfinished\)\.$/m);
+  assert.doesNotMatch(told, ALREADY_WRITTEN);
 });

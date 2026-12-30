@@ -10,9 +10,9 @@ x-atlas-verdict:
   verdict: extend
   evidence:
     - "src/facts/degraded.ts: three new degraded codes for Guide answers (04-02-SUMMARY.md)."
-    - "src/facts/request.ts: a small addition to the request shape that every surface shares (git history of this phase)."
+    - "src/facts/request.ts: a small new part in the request shape that all surfaces use (git history of this phase)."
   open_questions:
-    - "docs/reference/mcp.md lists each degraded code, so a new code needs a row there (04-02-SUMMARY.md). Is that list the right home for Guide codes?"
+    - "docs/reference/mcp.md has a list of all degraded codes. Thus, a new code must have a row there (04-02-SUMMARY.md). Is that list the correct location for Guide codes?"
 ---
 
-The shared types gained what the Guide reports. The proposal is to extend them. This is a proposal for the Open GSD team to review.
+The types that the modules use together got the data that the Guide gives. The proposal, for the Open GSD team to examine, is to extend these types.

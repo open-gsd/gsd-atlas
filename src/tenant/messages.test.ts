@@ -22,7 +22,7 @@ describe('tenant messages', () => {
     assert.equal(code, 'not_indexed');
     assert.equal(
       message,
-      'This repository has not been indexed yet. Run "gsd-atlas build" in a terminal inside it, then ask again.',
+      'Atlas did not index this repository. Run "gsd-atlas build" in a terminal in it. Then ask again.',
       'the exact text is pinned: the Host (plan 02-41), the CLI and the MCP tool all render it',
     );
     assert.deepEqual(notIndexedNoStore(), notIndexedNoStore(), 'byte-identical on every call (QRY-04)');
@@ -38,8 +38,8 @@ describe('tenant messages', () => {
     assert.ok(message.includes(String(process.pid)), `names this process: ${message}`);
     assert.ok(message.includes('1.2.3'), 'and its version');
     assert.ok(message.includes('lease_held'), 'says what a build in a terminal answers');
-    assert.ok(message.includes('End the agent session'), 'and what to do first');
-    assert.ok(/run "gsd-atlas build" in a terminal, then start the agent again/.test(message), 'the working sequence');
+    assert.ok(message.includes('Stop the agent session'), 'and what to do first');
+    assert.ok(/Run "gsd-atlas build" in a terminal\. Then start the agent again/.test(message), 'the working sequence');
     // The request path of the same situation (a code request on an unbuilt worktree) keeps its code.
     const asked = await leader.handle(find('helper', world.repo.dir), world.repo.dir);
     assert.equal(first(asked).code, 'not_indexed');

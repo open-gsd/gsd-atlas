@@ -3,8 +3,9 @@
  * request/response protocol over its stdin and stdout, and the identity mapping from compiler declarations to the grammar
  * tier's symbols.
  *
- * - One worker per worktree, started lazily with the exact built-in shape of plan 03-19 (the heap flag, the worker path
- *   and `GSD_ATLAS_WORKER=1` are all it may carry; the compiler's location travels in the first stdin message).
+ * - One worker per worktree and compiler, started lazily with the exact built-in shape of plan 03-19 (the heap flag, the
+ *   worker path and `GSD_ATLAS_WORKER=1` are all it may carry; the compiler's location travels in the first stdin message).
+ *   A repository has one compiler unless a package's TypeScript 7.1 or its neighbour's differs (D-28).
  * - Requests are sent one at a time, grouped by owner config, at most `precise.sitesPerRequest` sites each. Every
  *   response line is validated and size-capped; a protocol violation kills the worker.
  * - Edges are yielded in request order after the worker answered, so the order is deterministic. A target is kept only
@@ -19,6 +20,7 @@ import { COMPILER_WORKER_ID, createAsyncQueue } from '../../command-runner/index
 import { ResolverFailure, isResolverNotice, symbolKey } from '../../facts/index.ts';
 import type {
   Clock,
+  CompilerFacts,
   DegradedCode,
   OverlaySnapshot,
   PreciseFacts,
@@ -37,6 +39,7 @@ import { bundledCompilerDir, compilerForRequest } from './compiler.ts';
 import type { CompilerRequest } from './compiler.ts';
 import { countDeclaration, createStats, mapTarget } from './identity.ts';
 import type { Stats } from './identity.ts';
+import { NATIVE_SAMPLE_MS, createNativeMemory } from './native-memory.ts';
 import { PRECISE_LIMITS, PROTOCOL_VERSION, encodeRequest, parseResponse } from './protocol.ts';
 import type { Request, Response, Target } from './protocol.ts';
 import { createWorkerPool } from './pool.ts';
@@ -100,6 +103,10 @@ export interface TypeScriptResolverDeps {
   readonly rssLimitMb?: number | null;
   /** The sampler's period in milliseconds. Default: `precise.rssSampleMs`. */
   readonly sampleMs?: number;
+  /** The system whose way of reading the memory of a native program is used. Default: `process.platform`; a test sets it. */
+  readonly platform?: NodeJS.Platform;
+  /** How often that memory is read while a question runs. Default: {@link NATIVE_SAMPLE_MS}; a test sets it. */
+  readonly nativeSampleMs?: number;
   /** The machine's RAM in bytes. Default: `os.totalmem()`; a test injects it. */
   readonly totalMemBytes?: number;
   /**
@@ -124,11 +131,20 @@ export interface WorkerInfo {
   readonly rssMb: number;
   /** True when the worker's RSS sampler thread is running. */
   readonly sampler: boolean;
-  /** Programs the worker held after its last request (one per owner config in use), and its resident memory then. */
+  /**
+   * Programs the worker held after its last request (one per owner config in use), and the resident memory then: the
+   * worker's own, and with a native program the program's too, as the host last read it.
+   */
   readonly programs: number;
   readonly lastRssMb: number;
-  /** The largest resident memory the worker reported (at ready or after a request). */
+  /** The largest of those seen: what the worker reported (at ready or after a request) and what the host read. */
   readonly peakRssMb: number;
+  /**
+   * Whether the memory of the native program (TypeScript 7 or later) is in the two numbers above: `measured`;
+   * `not_measured` when it has not been read, or cannot be (Windows, a refused or failed process list, an unreadable
+   * `/proc`), and then only the worker's own watch and the V8 limit hold; `none` for a worker without a native program.
+   */
+  readonly nativeMemory: 'measured' | 'not_measured' | 'none';
 }
 
 /** What the relations path counted (plan 03-25). */
@@ -198,6 +214,8 @@ export interface CompilerWorker extends PoolWorker {
   readonly configs: ReadonlySet<string>;
   readonly compilerDir: string | null;
   readonly expectedSource: 'project' | 'bundled';
+  /** The name the pool holds this worker under. */
+  readonly poolKey: string;
   /** One listener per request in flight; it is given each message of the request and the size of its line in bytes. */
   readonly listeners: Map<number, (message: Response, bytes: number) => void>;
   readonly exitWaiters: Set<(info: ExitInfo) => void>;
@@ -206,8 +224,14 @@ export interface CompilerWorker extends PoolWorker {
   exit: ExitInfo | undefined;
   info: ReadyInfo | undefined;
   programs: number;
+  /** The worker's own resident memory, as last reported or read. */
   lastRssMb: number;
   peakRssMb: number;
+  /** The memory of the processes below the worker, as last read; 0 while it is not measured. */
+  nativeMb: number;
+  nativeMemory: WorkerInfo['nativeMemory'];
+  /** True once the host ends the worker because it and its native program are over the limit together. */
+  overBudget: boolean;
   /**
    * The content hash of every compiler source path the worker has been told about (plan 03-29): the overlay of the first read it
    * served, then the overlay of the last one that told it of a change. Undefined until the first read. A worker starts with no
@@ -284,6 +308,27 @@ const WINDOWS_ABORT_CODES = new Set([3, 134, 3221226505]);
 
 const decoder = new TextDecoder('utf-8');
 
+/** The configs one compiler answers for. */
+interface CompilerPart {
+  readonly compiler: CompilerFacts;
+  readonly configs: readonly string[];
+}
+
+/** True when two choices load the same compiler folder, so one worker serves both. */
+const sameFolder = (a: CompilerFacts, b: CompilerFacts): boolean => a.source === b.source && (a.source === 'bundled' || a.dir === b.dir);
+
+/** The configs of `project` by the compiler that answers for them: one part where there is one compiler. */
+function partsOf(project: PreciseFacts): CompilerPart[] {
+  const parts: Array<{ readonly compiler: CompilerFacts; readonly configs: string[] }> = [];
+  for (const config of project.configs) {
+    const compiler = project.compilerOf?.(config) ?? project.compiler;
+    const part = parts.find((each) => sameFolder(each.compiler, compiler));
+    if (part === undefined) parts.push({ compiler, configs: [config] });
+    else part.configs.push(config);
+  }
+  return parts;
+}
+
 /** What a memory stop is remembered under: the resolution context (its id and the hashes of the configs it derives from). */
 const contextKeyOf = (context: ResolutionContext): string => `${context.id}\u0001${context.configHashes.join(',')}`;
 
@@ -317,6 +362,8 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
   const heapMb = deps.heapMb ?? machine.heapMb;
   const rssLimitMb: number | undefined = deps.rssLimitMb === null ? undefined : (deps.rssLimitMb ?? machine.rssLimitMb);
   const sampleMs = deps.sampleMs ?? limits.rssSampleMs;
+  const nativeMemory = createNativeMemory({ runner: deps.runner, platform: deps.platform ?? process.platform });
+  const nativeSampleMs = deps.nativeSampleMs ?? NATIVE_SAMPLE_MS;
   // A test that chooses its own limits holds exactly that much of the budget; the pool default (the derived RSS limit) is
   // what every other worker holds.
   const explicit = deps.heapMb !== undefined || deps.rssLimitMb !== undefined;
@@ -327,12 +374,16 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
   const tenant = `${deps.worktree}#${String((tenantCounter += 1))}`;
   const stats = createStats();
 
+  /** The worker last used, which `info` reports. */
   let live: CompilerWorker | undefined;
+  /** The running workers by their place in the pool: one, and one more for each other compiler of the repository. */
+  const workers = new Map<string, CompilerWorker>();
   let closed = false;
-  // The memory-stop latch (T-03-272) lives in the pool, per tenant: the context key of the read a worker was stopped for
+  // The memory-stop latch (T-03-272) lives in the pool, per place: the context key of the read a worker was stopped for
   // memory under. While it matches, the answer is `memory_budget` without starting a worker. A different key (a config or
   // compiler change), `clearMemoryStop` or a new resolver (a Host restart) is a new question. No timer.
-  let currentKey = '';
+  const latchKeys = new Map<string, string>();
+  const poolKeys = (): Set<string> => new Set([tenant, ...latchKeys.keys()]);
   let nextId = 1;
   let lock: Promise<unknown> = Promise.resolve();
 
@@ -355,6 +406,9 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       candidate.info = { pid: message.pid, compiler: message.compiler, rssMb: message.rssMb, sampler: message.sampler === true };
       candidate.lastRssMb = message.rssMb;
       candidate.peakRssMb = Math.max(candidate.peakRssMb, message.rssMb);
+      // TypeScript 7 and later check the program in a native program of their own, which the worker's watch does not see.
+      // A project whose 7.1 does not start is answered by the bundled 6.x, and the version says so.
+      candidate.nativeMemory = Number.parseInt(message.compiler.version, 10) >= 7 ? 'not_measured' : 'none';
       candidate.signal.resolve();
       return;
     }
@@ -392,18 +446,22 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       // the stream ended abnormally; the result below says how
     }
     const result = await candidate.stream.result;
-    const info = classifyExit(result.exitCode, result.signal, result.stderr, result.denied !== undefined, result.spawnError !== undefined);
+    // A worker the host ended for the sum left no marker: the host knows why it ended.
+    const info = candidate.overBudget
+      ? { memory: true, how: 'it and its native program were over the memory limit' }
+      : classifyExit(result.exitCode, result.signal, result.stderr, result.denied !== undefined, result.spawnError !== undefined);
     candidate.exit = info;
-    if (info.memory) memory.pool.markMemoryStop(tenant, currentKey);
+    if (info.memory) memory.pool.markMemoryStop(candidate.poolKey, latchKeys.get(candidate.poolKey) ?? '');
     candidate.signal.reject(exitFailure(info));
     for (const waiter of [...candidate.exitWaiters]) waiter(info);
     candidate.exitWaiters.clear();
     candidate.listeners.clear();
     if (live === candidate) live = undefined;
-    memory.pool.notifyExit(tenant, candidate);
+    if (workers.get(candidate.poolKey) === candidate) workers.delete(candidate.poolKey);
+    memory.pool.notifyExit(candidate.poolKey, candidate);
   }
 
-  function start(request: CompilerRequest, expectedSource: 'project' | 'bundled', configs: readonly string[]): CompilerWorker {
+  function start(request: CompilerRequest, expectedSource: 'project' | 'bundled', configs: readonly string[], poolKey: string): CompilerWorker {
     const input = createAsyncQueue<string>();
     const spec: CommandSpec = {
       executable: execPath,
@@ -430,6 +488,7 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       configs: new Set(configs),
       compilerDir: request.compilerDir,
       expectedSource,
+      poolKey,
       listeners: new Map(),
       exitWaiters: new Set(),
       ready,
@@ -439,6 +498,9 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       programs: 0,
       lastRssMb: 0,
       peakRssMb: 0,
+      nativeMb: 0,
+      nativeMemory: 'none',
+      overBudget: false,
       seen: undefined,
       configKey: undefined,
     };
@@ -459,9 +521,10 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
   }
 
   /** Start a worker and wait until it said `ready` (or failed, or was too slow). The pool calls this once it holds the share. */
-  async function startAndWait(request: CompilerRequest, expectedSource: 'project' | 'bundled', configs: readonly string[]): Promise<CompilerWorker> {
-    const started = start(request, expectedSource, configs);
+  async function startAndWait(request: CompilerRequest, expectedSource: 'project' | 'bundled', configs: readonly string[], poolKey: string): Promise<CompilerWorker> {
+    const started = start(request, expectedSource, configs, poolKey);
     live = started;
+    workers.set(poolKey, started);
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
@@ -483,35 +546,113 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
   }
 
   /**
-   * The worker for `project`, held until `memory.pool.release(tenant)`: the one running when it fits, else a new one, started
-   * only when the pool can hold it. A project stopped for memory under this very context is answered `memory_budget` without
-   * asking the pool (the latch).
+   * The worker of one compiler, held until the pool's `release` of its `poolKey`: the one running when it fits, else a new
+   * one, started only when the pool can hold it. A project stopped for memory under this very context is answered
+   * `memory_budget` without asking the pool (the latch). The project's compiler has the tenant's own place in the pool;
+   * another package's compiler has its own, so the two do not replace each other.
    */
-  async function ensure(project: PreciseFacts, contextKey: string): Promise<CompilerWorker> {
-    const request = compilerForRequest(project.compiler, deps.worktree, bundledDir);
+  async function ensure(project: PreciseFacts, part: CompilerPart, contextKey: string): Promise<CompilerWorker> {
+    const request = compilerForRequest(part.compiler, deps.worktree, bundledDir);
     const expectedSource = request.compilerDir === null ? 'bundled' : 'project';
+    const poolKey = sameFolder(part.compiler, project.compiler) ? tenant : `${tenant}\u0000${request.compilerDir ?? ''}`;
     const key = `${contextKey}\u0000${request.compilerDir ?? ''}`;
-    currentKey = key;
-    if (memory.pool.memoryStopped(tenant, key)) {
+    latchKeys.set(poolKey, key);
+    if (memory.pool.memoryStopped(poolKey, key)) {
       throw new ResolverFailure('memory_budget', 'the compiler worker was stopped for memory under this project context');
     }
-    const handle = await memory.pool.acquire(tenant, {
+    const handle = await memory.pool.acquire(poolKey, {
       ...(reserveMb === undefined ? {} : { mb: reserveMb }),
-      matches: (running) => running.compilerDir === request.compilerDir && project.configs.every((config) => running.configs.has(config)),
-      start: () => startAndWait(request, expectedSource, project.configs),
+      matches: (running) => running.compilerDir === request.compilerDir && part.configs.every((config) => running.configs.has(config)),
+      start: () => startAndWait(request, expectedSource, part.configs, poolKey),
     });
     live = handle;
     return handle;
   }
 
-  /** Run `work` on the worker for `project`, and give the worker back to the pool when it is done, whatever happens. */
-  async function withWorker<T>(project: PreciseFacts, contextKey: string, work: (candidate: CompilerWorker) => Promise<T>): Promise<T> {
-    const candidate = await ensure(project, contextKey);
+  /** Run `work` on the worker for `part`, and give the worker back to the pool when it is done, whatever happens. */
+  async function withWorker<T>(project: PreciseFacts, part: CompilerPart, contextKey: string, work: (candidate: CompilerWorker) => Promise<T>): Promise<T> {
+    const candidate = await ensure(project, part, contextKey);
     try {
       return await work(candidate);
     } finally {
-      memory.pool.release(tenant);
+      memory.pool.release(candidate.poolKey);
     }
+  }
+
+  /** Reads what the worker and its native program hold, and ends the worker when that is over the limit (plan 06-25). */
+  async function measureNative(candidate: CompilerWorker): Promise<void> {
+    const pid = candidate.info?.pid;
+    if (candidate.exit !== undefined || pid === undefined) return;
+    const measured = await nativeMemory.measure(pid);
+    // A worker that ended while it was read: what was read says nothing.
+    if (candidate.exit !== undefined) return;
+    if (measured === undefined) {
+      candidate.nativeMemory = 'not_measured';
+      candidate.nativeMb = 0;
+      return;
+    }
+    const sum = measured.workerMb + measured.nativeMb;
+    candidate.nativeMemory = 'measured';
+    candidate.lastRssMb = measured.workerMb;
+    candidate.nativeMb = measured.nativeMb;
+    candidate.peakRssMb = Math.max(candidate.peakRssMb, sum);
+    if (rssLimitMb !== undefined && sum > rssLimitMb) {
+      // The worker is ended through the runner's handle, and nothing else is ended: the native program's input closes.
+      candidate.overBudget = true;
+      candidate.stream.kill();
+    }
+  }
+
+  /**
+   * Run `work`, one question, on `candidate`. For a worker with a native program the memory is read while it runs and once
+   * when it ends, never two reads at once; a question that ends over the limit is answered `memory_budget` too.
+   */
+  async function watched(candidate: CompilerWorker, work: () => Promise<void>): Promise<void> {
+    if (candidate.nativeMemory === 'none') return work();
+    let reading: Promise<void> | undefined;
+    const read = (): Promise<void> =>
+      (reading ??= measureNative(candidate).finally(() => {
+        reading = undefined;
+      }));
+    const timer = setInterval(() => void read(), nativeSampleMs);
+    timer.unref();
+    try {
+      await work();
+    } finally {
+      clearInterval(timer);
+      // A read that started while the question ran, then one of the worker as the question left it.
+      await reading;
+      await read();
+    }
+    if (!candidate.overBudget) return;
+    if (candidate.exit === undefined) await new Promise<void>((resolve) => candidate.exitWaiters.add(() => resolve()));
+    throw new ResolverFailure('memory_budget', 'the compiler worker and its native program were over the memory limit');
+  }
+
+  /**
+   * Run `work` for each config of `groups`, on the worker of that config's compiler, one compiler after another. True when
+   * any of them answered with the bundled compiler where it was not meant to, or was meant to because the project's cannot.
+   */
+  async function eachCompiler<T>(
+    project: PreciseFacts,
+    overlay: OverlaySnapshot,
+    context: ResolutionContext,
+    groups: ReadonlyMap<string, readonly T[]>,
+    work: (candidate: CompilerWorker, config: string, members: readonly T[]) => Promise<void>,
+  ): Promise<boolean> {
+    let fallback = false;
+    for (const part of partsOf(project)) {
+      const asked = [...groups].filter(([config]) => part.configs.includes(config));
+      if (asked.length === 0) continue;
+      await withWorker(project, part, contextKeyOf(context), async (candidate) => {
+        await watched(candidate, async () => {
+          await sync(candidate, project, overlay, context);
+          for (const [config, members] of asked) await work(candidate, config, members);
+        });
+        if (candidate.info?.compiler.source !== candidate.expectedSource || part.compiler.source === 'bundled') fallback = true;
+      });
+    }
+    return fallback;
   }
 
   /**
@@ -575,7 +716,7 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
           if (message.programs !== undefined) candidate.programs = message.programs;
           if (message.rssMb !== undefined) {
             candidate.lastRssMb = message.rssMb;
-            candidate.peakRssMb = Math.max(candidate.peakRssMb, message.rssMb);
+            candidate.peakRssMb = Math.max(candidate.peakRssMb, message.rssMb + candidate.nativeMb);
           }
           resolve({ asked: message.asked, answered: message.answered });
         } else if (message.t === 'error') {
@@ -619,7 +760,9 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
     removed.sort();
     const size = limits.sitesPerRequest;
     for (let at = 0; at < Math.max(changed.length, removed.length); at += size) {
-      await ask(candidate, (id) => ({ t: 'update', id, changed: changed.slice(at, at + size), removed: removed.slice(at, at + size) }), {
+      const part = changed.slice(at, at + size);
+      const added = part.filter((filePath) => next.has(filePath) && !seen.has(filePath));
+      await ask(candidate, (id) => ({ t: 'update', id, changed: part, removed: removed.slice(at, at + size), ...(added.length > 0 ? { added } : {}) }), {
         kind: 'edge',
         onItem: () => {},
         maxItems: 0,
@@ -684,24 +827,20 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       if (project === undefined || groups.size === 0 || symbols === undefined) return;
 
       const answers = new Map<string, Target[]>();
-      const fallback = await serial(() => withWorker(project, contextKeyOf(context), async (candidate) => {
-        await sync(candidate, project, overlay, context);
-        for (const [config, members] of groups) {
-          for (let at = 0; at < members.length; at += limits.sitesPerRequest) {
-            const chunk = members.slice(at, at + limits.sitesPerRequest);
-            const counts = await ask(candidate, (id) => ({ t: 'resolve', id, config, sites: chunk.map((member) => member.wire) }), {
-              kind: 'edge',
-              onItem: (message) => {
-                answers.set(siteKey(message.site.path, message.site.row, message.site.col, message.site.name), message.targets);
-              },
-              maxItems: chunk.length,
-              maxBytes: Number.POSITIVE_INFINITY,
-            });
-            stats.sites.asked += counts.asked;
-            stats.sites.answered += counts.answered;
-          }
+      const fallback = await serial(() => eachCompiler(project, overlay, context, groups, async (candidate, config, members) => {
+        for (let at = 0; at < members.length; at += limits.sitesPerRequest) {
+          const chunk = members.slice(at, at + limits.sitesPerRequest);
+          const counts = await ask(candidate, (id) => ({ t: 'resolve', id, config, sites: chunk.map((member) => member.wire) }), {
+            kind: 'edge',
+            onItem: (message) => {
+              answers.set(siteKey(message.site.path, message.site.row, message.site.col, message.site.name), message.targets);
+            },
+            maxItems: chunk.length,
+            maxBytes: Number.POSITIVE_INFINITY,
+          });
+          stats.sites.asked += counts.asked;
+          stats.sites.answered += counts.answered;
         }
-        return candidate.info?.compiler.source !== candidate.expectedSource || project.compiler.source === 'bundled';
       }));
       if (fallback) yield { kind: 'notice', degraded: 'compiler_fallback' };
 
@@ -779,24 +918,20 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       if (project === undefined || groups.size === 0 || symbols === undefined) return;
 
       const received: Array<Extract<Response, { t: 'relation' }>> = [];
-      const fallback = await serial(() => withWorker(project, contextKeyOf(context), async (candidate) => {
-        await sync(candidate, project, overlay, context);
-        for (const [config, members] of groups) {
-          for (let at = 0; at < members.length; at += limits.sitesPerRequest) {
-            const chunk = members.slice(at, at + limits.sitesPerRequest);
-            const counts = await ask(candidate, (id) => ({ t: 'relations', id, config, files: chunk }), {
-              kind: 'relation',
-              onItem: (message) => {
-                received.push(message);
-              },
-              maxItems: Number.POSITIVE_INFINITY,
-              maxBytes: limits.maxLineBytes,
-            });
-            relationStats.files.asked += counts.asked;
-            relationStats.files.answered += counts.answered;
-          }
+      const fallback = await serial(() => eachCompiler(project, overlay, context, groups, async (candidate, config, members) => {
+        for (let at = 0; at < members.length; at += limits.sitesPerRequest) {
+          const chunk = members.slice(at, at + limits.sitesPerRequest);
+          const counts = await ask(candidate, (id) => ({ t: 'relations', id, config, files: chunk }), {
+            kind: 'relation',
+            onItem: (message) => {
+              received.push(message);
+            },
+            maxItems: Number.POSITIVE_INFINITY,
+            maxBytes: limits.maxLineBytes,
+          });
+          relationStats.files.asked += counts.asked;
+          relationStats.files.answered += counts.answered;
         }
-        return candidate.info?.compiler.source !== candidate.expectedSource || project.compiler.source === 'bundled';
       }));
       if (fallback) yield { kind: 'notice', degraded: 'compiler_fallback' };
 
@@ -864,7 +999,9 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
     async warm(project, context) {
       if (closed) return;
       try {
-        await serial(() => withWorker(project, contextKeyOf(context), async () => undefined));
+        // The project's own compiler only: another package's starts when a question needs it.
+        const part: CompilerPart = { compiler: project.compiler, configs: partsOf(project).find((each) => sameFolder(each.compiler, project.compiler))?.configs ?? [] };
+        await serial(() => withWorker(project, part, contextKeyOf(context), async () => undefined));
       } catch {
         // A warm start that fails says nothing: the first question meets the same failure, or none, by itself.
       }
@@ -872,15 +1009,16 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
     relationStats: () => structuredClone(relationStats),
     stats: () => structuredClone(stats),
     info: () =>
-      live?.info === undefined ? undefined : { ...live.info, programs: live.programs, lastRssMb: live.lastRssMb, peakRssMb: live.peakRssMb },
+      live?.info === undefined
+        ? undefined
+        : { ...live.info, programs: live.programs, lastRssMb: live.lastRssMb + live.nativeMb, peakRssMb: live.peakRssMb, nativeMemory: live.nativeMemory },
     clearMemoryStop() {
-      memory.pool.clearMemoryStop(tenant);
+      for (const poolKey of poolKeys()) memory.pool.clearMemoryStop(poolKey);
     },
     async close() {
       closed = true;
-      await memory.pool.drop(tenant);
-      const candidate = live;
-      if (candidate !== undefined) await stop(candidate);
+      for (const poolKey of poolKeys()) await memory.pool.drop(poolKey);
+      for (const candidate of [...workers.values()]) await stop(candidate);
       // A private pool is this resolver's alone; the Host's pool outlives its tenants and is closed by the Host.
       if (ownsMemory) await memory.pool.close();
     },

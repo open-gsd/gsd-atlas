@@ -7,7 +7,7 @@ import type { GovernorStatus } from '../governor/index.ts';
 import { createHarness } from './harness.test.ts';
 import type { Harness } from './harness.test.ts';
 import type { GuideStatus, IndexerStatusLike, RuleCounts, RuleStatus, StatusPort } from './index.ts';
-import { BUG_HINT, guideLines } from './status.ts';
+import { BUG_HINT, HOOK_PORT_HINT, guideLines, worktreeLines } from './status.ts';
 
 async function world(t: TestContext): Promise<Harness> {
   const harness = await createHarness();
@@ -18,6 +18,7 @@ async function world(t: TestContext): Promise<Harness> {
 interface Snapshot {
   readonly repo: string | null;
   readonly worktrees: readonly { worktree: string; seq: number; staleCount: number }[];
+  readonly states: readonly { worktree: string; state: string; reason: string }[];
   readonly store: { schemaVersion: number; sizeBytes: number; writerLeaseHeld: boolean; rebuilt: boolean };
   readonly indexer: {
     watchMode: string;
@@ -56,6 +57,7 @@ function ports(h: Harness, overrides: Overrides = {}): StatusPort {
     worktrees: [{ worktree: h.dir, seq: 7, stalePaths: overrides.staleCount ?? 0, files: 3, citationGapFiles: 0 }],
     sizeBytes: 4096,
     writerLeaseHeld: true,
+    built: true,
     ...overrides.store,
   };
   const indexer: IndexerStatusLike | null =
@@ -86,6 +88,7 @@ function ports(h: Harness, overrides: Overrides = {}): StatusPort {
         ],
       },
     ],
+    worktreeStates: () => [],
     policy: () => 'off',
   };
 }
@@ -101,6 +104,7 @@ describe('atlas_status: state from injected ports', () => {
     assert.deepEqual(snapshotOf(envelope), {
       repo: h.dir,
       worktrees: [{ worktree: h.dir, seq: 7, staleCount: 0 }],
+      states: [],
       store: { schemaVersion: 1, sizeBytes: 4096, writerLeaseHeld: true, rebuilt: false },
       // Changed on purpose by quick task 261021-re7: the indexer part gains `excluded`, null until a Reconcile recorded it.
       indexer: { watchMode: 'native', queued: 0, running: 0, failed: 0, reconciling: false, lastReconcileAt: 4000, lastIndexedAt: 5000, excluded: null },
@@ -124,6 +128,7 @@ describe('atlas_status: state from injected ports', () => {
         { worktree: `${h.dir}-quiet`, seq: 1, stalePaths: 0, files: 1, citationGapFiles: 0 },
       ],
       sizeBytes: 1,
+      built: true,
       writerLeaseHeld: true,
     };
     const summed = await h.query({ status: ports(h, { store: two }) }).ask(statusRequest(h));
@@ -139,6 +144,7 @@ describe('atlas_status: state from injected ports', () => {
       schemaVersion: 2,
       worktrees: [{ worktree: h.dir, seq: 7, stalePaths: 0, files: 3, citationGapFiles: 3 }],
       sizeBytes: 1,
+      built: true,
       writerLeaseHeld: true,
     };
     const envelope = await h.query({ status: ports(h, { store }) }).ask(statusRequest(h));
@@ -425,6 +431,25 @@ describe('status: the resident host part', () => {
     assert.equal(one.length, 4, 'the outages stay last');
   });
 
+  it('says that the hook port is outside the range and to run init, while the host stays healthy', async (t) => {
+    const h = await world(t);
+    const envelope = await h.query({ status: resident(h, { hook_port_hint: HOOK_PORT_HINT }) }).ask(statusRequest(h));
+    const snapshot = envelope.data as { health: string; reasons: readonly string[]; guide: GuideStatus };
+    assert.equal(snapshot.health, 'ok');
+    assert.deepEqual(snapshot.reasons, []);
+    assert.equal(snapshot.guide.hook_port_hint, HOOK_PORT_HINT);
+    assert.match(HOOK_PORT_HINT, /^hook_port_outside_range: .*Run gsd-atlas init/);
+    // Right after the line of the host, which says where the port stands.
+    assert.equal(guideLines(snapshot.guide)[2], HOOK_PORT_HINT);
+  });
+
+  it('has no word of a range while the host says nothing of one', async (t) => {
+    const h = await world(t);
+    const guide = await guideOf(h, resident(h));
+    assert.equal(guide.hook_port_hint, undefined);
+    assert.ok(!guideLines(guide).some((line) => line.includes('hook_port_outside_range')));
+  });
+
   it('writes one line each for the profile, the host and the outages', async (t) => {
     const h = await world(t);
     assert.deepEqual(guideLines(await guideOf(h, resident(h))), [
@@ -587,6 +612,67 @@ describe('status: the counts part', () => {
       'rule counts: not recording (queue_full)',
       'rule verdicts: at stop: 1 escalate',
       'rules not checked: none',
+    ]);
+  });
+});
+
+describe('atlas_status worktree states (ADR 65)', () => {
+  const root = (name: string): string => `/work/repo/${name}`;
+  const withStates = (h: Harness, states: ReturnType<StatusPort['worktreeStates']>): StatusPort => ({
+    ...ports(h),
+    worktreeStates: () => states,
+  });
+  const asked = { worktree: root('main'), state: 'awake', reason: 'requested' } as const;
+  const resting = { worktree: root('wt-a'), state: 'asleep', reason: 'not_used_yet' } as const;
+
+  it('each known worktree is listed with its state and reason, under its full root', async (t) => {
+    const h = await world(t);
+
+    const envelope = await h.query({ status: withStates(h, [asked, resting]) }).ask(statusRequest(h));
+
+    assert.deepEqual(snapshotOf(envelope).states, [asked, resting]);
+  });
+
+  it('a sleeping worktree is no fault', async (t) => {
+    const h = await world(t);
+    const all = [resting, { ...resting, worktree: root('wt-b') }];
+
+    const envelope = await h.query({ status: withStates(h, all) }).ask(statusRequest(h));
+
+    assert.equal(snapshotOf(envelope).health, 'ok');
+    assert.deepEqual(snapshotOf(envelope).reasons, []);
+    assert.equal('degraded' in envelope, false);
+  });
+
+  it('a worktree that could not be woken adds worktree_failed and leaves the others as they are', async (t) => {
+    const h = await world(t);
+    const failed = { worktree: root('wt-b'), state: 'asleep', reason: 'wake_failed' } as const;
+
+    const envelope = await h.query({ status: withStates(h, [asked, resting, failed]) }).ask(statusRequest(h));
+
+    assert.equal(snapshotOf(envelope).health, 'degraded');
+    assert.deepEqual(snapshotOf(envelope).reasons, ['worktree_failed']);
+    assert.equal('degraded' in envelope, false, 'this reason has no degraded code');
+    assert.deepEqual(snapshotOf(envelope).states, [asked, resting, failed]);
+  });
+
+  it('the text form is one line for each worktree: its name, its state and why', () => {
+    const lines = worktreeLines([
+      asked,
+      resting,
+      { worktree: root('wt-b'), state: 'asleep', reason: 'wake_failed' },
+      { worktree: root('wt-c'), state: 'asleep', reason: 'follower' },
+      { worktree: root('wt-d'), state: 'waking', reason: 'requested' },
+      { worktree: root('wt-e'), state: 'awake', reason: 'git_unreadable' },
+    ]);
+
+    assert.deepEqual(lines, [
+      'main: awake (asked about)',
+      'wt-a: asleep (not used yet)',
+      'wt-b: asleep (could not be woken)',
+      'wt-c: asleep (another process holds the writer)',
+      'wt-d: waking (asked about)',
+      'wt-e: awake (git cannot read it)',
     ]);
   });
 });

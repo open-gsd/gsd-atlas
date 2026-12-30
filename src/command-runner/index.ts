@@ -29,6 +29,8 @@ export {
   HOST_LAUNCHER_ID,
   hostLauncherShape,
   matchShape,
+  PROCESS_LIST_ID,
+  processListShape,
 } from './builtins.ts';
 export type { CompilerWorkerShapeOptions, EslintWorkerShapeOptions, HostLauncherShapeOptions } from './builtins.ts';
 export { createAsyncQueue } from './async-queue.ts';

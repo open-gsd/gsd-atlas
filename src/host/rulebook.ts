@@ -60,6 +60,7 @@ import { LISTED_KIND, REMOVED_KIND, builtinSince, stabilityAcross } from '../sdk
 import { applyChange } from './changes.ts';
 import type { FileFindings, FoundUse, LeftFile } from './diff-check.ts';
 import { fromRoot } from './guide.ts';
+import { createKeptAnswers } from './kept-answers.ts';
 import { projectFs } from './profile.ts';
 import type { Resolved } from './route.ts';
 import type { RuleSets } from './rules.ts';
@@ -111,6 +112,11 @@ export interface HostRulebook {
    * its code files are unchecked. It is `failed`, so the same event is judged anew.
    */
   judgeUnread(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged>;
+  /**
+   * A look at the worktree of `repo` asks `findingsOf` of `files`, and of `changed` files that its sessions changed, so
+   * that the answers are kept for all of them, however many they are.
+   */
+  keepAnswersFor(repo: Resolved, files: readonly string[], changed: number): void;
   close(): Promise<void>;
 }
 
@@ -128,12 +134,6 @@ export interface ComposeRulebookOptions {
   /** How many answers of `findingsOf` are kept. Default: `KEPT_ANSWERS`. */
   readonly keptAnswers?: number;
 }
-
-/**
- * How many answers of `findingsOf` are kept, one for each text of a file. A worktree may have some thousands of
- * uncommitted files, and every look around a command asks of each one.
- */
-export const KEPT_ANSWERS = 8_192;
 
 /** An answer of `findingsOf` as it is kept: each finding once, with how often the text uses it. No text of a file. */
 interface KeptAnswer {
@@ -728,9 +728,8 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
   const factsFor = keptFacts();
   /** The rules of each look, with the value that stands for them in the key of an answer. */
   const looked = new WeakMap<object, Promise<{ readonly rules: RuleSet; readonly digest: string }>>();
-  /** The answers of `findingsOf`, the one that was not asked for longest first. */
-  const answers = new Map<string, KeptAnswer>();
-  const keptAnswers = options.keptAnswers ?? KEPT_ANSWERS;
+  /** The answers of `findingsOf`. */
+  const answers = createKeptAnswers<KeptAnswer>(options.keptAnswers);
   const serials = new WeakMap<FactsPort, number>();
   let serial = 0;
 
@@ -852,11 +851,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const stamp = catalog === undefined || facts === undefined ? undefined : factsStamp(catalog, engines, sdks);
     const key = stamp === undefined ? undefined : JSON.stringify([file, lands, digestOf(content), engines, today, stamp, digest]);
     const held = key === undefined ? undefined : answers.get(key);
-    if (key !== undefined && held !== undefined) {
-      answers.delete(key);
-      answers.set(key, held);
-      return answered(held);
-    }
+    if (held !== undefined) return answered(held);
 
     const changes = [{ path: file, before: null, after: content, ...(lands === file ? {} : { reaches: lands }) }];
     const input = { lane: 'fast', enforcing: true, changes, platform: PROJECT_PLATFORM, engines, rules, today } as const;
@@ -864,24 +859,22 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const { breaks, advice, unchecked } = await faultsOf.run(faults, () => judge(input, { facts, analyser: analyserNow() }));
     // The judge names a rule and key once for a file, with how often it is used there.
     const usedIn = (finding: Finding, mark: Pick<FoundUse, 'advice_only'> = {}) => ({ use: { ...told(finding), ...mark }, times: finding.uses ?? 1 });
-    // What only advises because the file may be meant for a browser is counted too, so that it is not new later (D-54).
-    const shared = advice.filter((finding) => finding.shared === true);
+    // A use that only advises is counted too, so that a command that adds one is told of it once and it is not new later:
+    // of an advising or lowered rule, and in a file that may be meant for a browser (D-54). The judge counts the uses of
+    // these, and of nothing that only advises since its text does not parse.
+    const advised = advice.filter((finding) => finding.uses !== undefined);
     // Where the rules of the repository or the shared folder are listed as a whole, those that did load still tell.
     const loaded = unchecked.some(({ rule_id }) => rule_id === 'repo' || rule_id === 'shared')
       ? { loaded: rules.rules.map(({ scope, id }) => `${scope === 'shared' ? 'shared' : 'repo'}/${id}`) }
       : {};
     const answer: KeptAnswer = {
-      found: [...breaks.map((each) => usedIn(each)), ...shared.map((each) => usedIn(each, { advice_only: true }))],
+      found: [...breaks.map((each) => usedIn(each)), ...advised.map((each) => usedIn(each, { advice_only: true }))],
       unchecked,
       ...loaded,
     };
     // A judgement that failed, or that had no facts, says nothing about the next one.
     if (key !== undefined && faults.count === 0 && !unchecked.some(({ reason }) => WITHOUT_FACTS.has(reason))) {
-      answers.set(key, answer);
-      for (const [oldest] of answers) {
-        if (answers.size <= keptAnswers) break;
-        answers.delete(oldest);
-      }
+      answers.set(key, answer, { worktree: repo.worktree, file });
     }
     return answered(answer);
   }
@@ -917,6 +910,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
       shared(JSON.stringify(eventKey(event, repo.worktree)), () => judgeOnce(repo, event, profile)),
     judgeChanges: (repo, changes, profile, lane, extras) => judgeChanges(repo, changes, profile, lane, extras?.tooLarge, { extras }),
     findingsOf,
+    keepAnswersFor: (repo, files, changed) => answers.expect(repo.worktree, files, changed),
 
     async close() {
       closed = true;

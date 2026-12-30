@@ -2,8 +2,14 @@ import type { DegradedCode } from '../facts/index.ts';
 import type { Db } from '../sqlite/index.ts';
 import { WriterBusy } from './errors.ts';
 import type { Lease } from './lease.ts';
-import { checkStore, collectRetired, compactStore } from './lifecycle.ts';
-import { maintainStore } from './maintain.ts';
+import {
+  checkStore,
+  compactStore,
+  forgetWorktreeRows,
+  readWorktreeUse,
+  writeWorktreeUse,
+} from './lifecycle.ts';
+import { collectStore, maintainStore } from './maintain.ts';
 import { assertOpen, readTransaction } from './parts.ts';
 import type { StoreParts } from './parts.ts';
 import { createReader, readHashes } from './reader.ts';
@@ -50,6 +56,7 @@ function reconcile(parts: StoreParts, truth: ReconcileTruth): ReconcileResult {
 }
 
 const validFull = (full: unknown): boolean => full === undefined || typeof full === 'boolean';
+const validCheckInterval = (ms: unknown): boolean => ms === undefined || (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0);
 
 /** What the lifecycle layer (open.ts) hands the store beyond its connections. All optional. */
 export interface StoreLifecycle {
@@ -76,6 +83,31 @@ export const REBUILD_PENDING_META = 'rebuild_pending';
 /** `meta` entries that record the corruption rebuild for `status()`. */
 export const REBUILT_MOVED_TO_META = 'rebuilt_moved_to';
 export const REBUILT_AT_META = 'rebuilt_at';
+
+/** `meta` entry, value `1`: somebody built this repository (D-02). It stays when the last overlay is dropped. */
+export const BUILT_META = 'built';
+
+/** Write the built mark; a second call changes nothing. */
+export function writeBuiltMark(db: Db): void {
+  db.prepare("INSERT OR IGNORE INTO meta (name, value) VALUES (?, '1')").run(BUILT_META);
+}
+
+/** Mark a store that holds a live overlay: an earlier gsd-atlas built it and wrote no mark. */
+export function markLiveStore(db: Db): void {
+  db.prepare("INSERT OR IGNORE INTO meta (name, value) SELECT ?, '1' WHERE EXISTS (SELECT 1 FROM overlays WHERE dropped = 0)").run(BUILT_META);
+}
+
+/** Whether a damaged store still says that it was built, by its mark or a live overlay. False when it cannot be read. */
+export function saysBuilt(db: Db): boolean {
+  const says = (sql: string, ...values: string[]): boolean => {
+    try {
+      return db.prepare(sql).get(...values) !== undefined;
+    } catch {
+      return false;
+    }
+  };
+  return says('SELECT 1 AS present FROM meta WHERE name = ?', BUILT_META) || says('SELECT 1 AS present FROM overlays WHERE dropped = 0');
+}
 
 function rebuildPending(db: Db): boolean {
   return db.prepare('SELECT 1 AS present FROM meta WHERE name = ?').get(REBUILD_PENDING_META) !== undefined;
@@ -163,6 +195,7 @@ function status(parts: StoreParts, lifecycle: StoreLifecycle): StoreStatus {
       schemaVersion: version === undefined ? SCHEMA_VERSION : Number(version),
       worktrees,
       sizeBytes: pages * pageSize,
+      built: metaValue(BUILT_META) !== undefined,
       // With a cross-process lease the answer is whether this process holds it; without one, whether a writer is out.
       writerLeaseHeld: lifecycle.lease === undefined ? parts.state.writerTaken : lifecycle.lease.held,
       ...(holder === null ? {} : { leaseHolder: { pid: holder.pid, startedAt: holder.startedAt, version: holder.version } }),
@@ -215,15 +248,18 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
     },
     async collect(options) {
       requireAuthority();
-      return dirtied(() => collectRetired(parts, options));
+      return dirtied(() => collectStore(parts, options));
     },
     async compact(options) {
       requireAuthority();
       return dirtied(() => compactStore(parts, options));
     },
-    async check() {
+    async check(options) {
       requireAuthority();
-      return dirtied(() => checkStore(parts, lifecycle.rebuild));
+      if (!validCheckInterval(options?.checkIntervalMs)) {
+        throw new RangeError('the check interval must be a finite number of milliseconds, zero or more');
+      }
+      return dirtied(() => checkStore(parts, lifecycle.rebuild, options?.checkIntervalMs));
     },
     async resolve(worktree, options) {
       requireAuthority();
@@ -241,8 +277,11 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
       if (!Number.isFinite(budgetMs) || budgetMs < 0) {
         throw new RangeError('the maintenance budget must be a finite number of milliseconds, zero or more');
       }
-      if (options !== undefined && (typeof options !== 'object' || options === null || !validFull(options.full))) {
-        throw new RangeError('the maintenance options must be an object whose full is a boolean when given');
+      if (
+        options !== undefined &&
+        (typeof options !== 'object' || options === null || !validFull(options.full) || !validCheckInterval(options.checkIntervalMs))
+      ) {
+        throw new RangeError('the maintenance options must be an object with a boolean full and a finite checkIntervalMs, when given');
       }
       // `maintain` takes the writer slot itself, so it can not run while the Indexer's writer is out.
       if (parts.state.writerTaken) throw new WriterBusy();
@@ -251,9 +290,9 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
         return await dirtied(() =>
           maintainStore(
             {
-              collect: (options) => collectRetired(parts, options),
+              collect: (options) => collectStore(parts, options),
               compact: (options) => compactStore(parts, options),
-              check: () => checkStore(parts, lifecycle.rebuild),
+              check: (options) => checkStore(parts, lifecycle.rebuild, options?.checkIntervalMs),
             },
             parts.deps.clock,
             budgetMs,
@@ -263,6 +302,23 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
       } finally {
         parts.state.writerTaken = false;
       }
+    },
+    async markBuilt() {
+      requireAuthority();
+      await dirtied(async () => writeBuiltMark(parts.writeDb));
+    },
+    async worktreeUse() {
+      assertOpen(parts);
+      return readWorktreeUse(parts);
+    },
+    async recordUse(entries) {
+      requireAuthority();
+      if (entries.length === 0) return;
+      await dirtied(async () => writeWorktreeUse(parts, entries));
+    },
+    async forgetWorktree(root) {
+      requireAuthority();
+      await dirtied(async () => forgetWorktreeRows(parts, root));
     },
     async status() {
       assertOpen(parts);

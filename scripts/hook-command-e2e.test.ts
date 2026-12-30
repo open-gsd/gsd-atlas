@@ -147,13 +147,13 @@ test('session start launches the host and says advising only', { skip: SKIP }, a
   assert.equal(await world.host(), undefined);
 
   const context = contextOf(await world.hook('session-start', 'session-start-startup.json'));
-  for (const expected of ['advising only', 'Open findings: none', 'Open checklist items: none', 'atlas_how']) {
+  for (const expected of ['Atlas only recommends', 'Breaks to correct: none recorded', 'Checklist items to complete: none recorded', 'atlas_how']) {
     assert.ok(context.includes(expected), `${expected} is in: ${context}`);
   }
 
   const pid = await world.host();
   assert.ok(pid !== undefined, 'the host keeps running after the hook command ended');
-  assert.match(contextOf(await world.hook('session-start', 'session-start-startup.json')), /advising only/);
+  assert.match(contextOf(await world.hook('session-start', 'session-start-startup.json')), /Atlas only recommends/);
   assert.equal(await world.host(), pid, 'the second run joined it');
 
   // What a command hook sends can not confirm a profile.
@@ -172,7 +172,7 @@ test('session start launches the host and says advising only', { skip: SKIP }, a
 test('a session event sent again shows what changed, and a tool event replays its verdict', { skip: SKIP }, async (t) => {
   const world = await makeWorld(t);
   const start = async (): Promise<string> => contextOf(await world.hook('session-start', 'session-start-startup.json'));
-  assert.match(await start(), /advising only/);
+  assert.match(await start(), /Atlas only recommends/);
   const edit = toTellEvent('PreToolUse', JSON.parse(payload(world.repo, 'pre-tool-use-edit.json')));
   const first = await world.client('hook').handle({ protocol: PROTOCOL_VERSION, kind: 'tell', args: edit });
   assert.equal(first.ok, true, JSON.stringify(first.diagnostics));
@@ -182,12 +182,12 @@ test('a session event sent again shows what changed, and a tool event replays it
   // The same payload, so the same event id: what a session is told is decided again.
   const context = await start();
   assert.match(context, /Profile: confirmed/);
-  assert.doesNotMatch(context, /advising only/);
+  assert.doesNotMatch(context, /Atlas only recommends/);
   const again = await world.client('hook').handle({ protocol: PROTOCOL_VERSION, kind: 'tell', args: edit });
   assert.deepEqual(again.data, first.data);
 });
 
-const UNBLOCKED = /nothing is checked, and edits are not blocked/;
+const UNBLOCKED = /checks no change and stops no edit/;
 const SINCE = '2026-01-02T03:04:05.000Z';
 
 /** Hold the host lease, so that no host can serve until the returned release is called. */
@@ -230,7 +230,7 @@ test('stopped host: edits are not blocked and the outage shows next session', { 
   await start();
   const compacting = await world.hook('pre-compact', 'pre-compact-auto.json');
   assert.equal(compacting.code, 0, compacting.stderr);
-  assert.match(compacting.stdout, /^Atlas session context\n[^{]*advising only/);
+  assert.match(compacting.stdout, /^Atlas session context\n[^{]*Atlas only recommends/);
   await stopResidentHost(world.env);
 
   // An edit's `http` hook finds nobody on the port, which Claude Code lets pass.
@@ -247,7 +247,7 @@ test('stopped host: edits are not blocked and the outage shows next session', { 
   assert.match(await start(), UNBLOCKED);
   const unreachable = await world.hook('pre-compact', 'pre-compact-auto.json');
   assert.equal(unreachable.code, 0, unreachable.stderr);
-  assert.match(unreachable.stdout, /^Atlas was unreachable before this compaction/);
+  assert.match(unreachable.stdout, /^Atlas gave no answer before this compaction/);
   await release();
 
   // `status` shows what the hook commands logged, and takes none of it.
@@ -256,8 +256,8 @@ test('stopped host: edits are not blocked and the outage shows next session', { 
   assert.partialDeepStrictEqual(guide.outages, { count: 0, pending: { count: 2, last_reason: 'timeout' } }, status.stdout);
   await world.host();
 
-  assert.match(await start(), /Atlas was unreachable 2 times \(last: timeout, \d{4}-/);
-  assert.doesNotMatch(await start(), /Atlas was unreachable/);
+  assert.match(await start(), /Atlas gave no answer 2 times \(last: timeout, \d{4}-/);
+  assert.doesNotMatch(await start(), /Atlas gave no answer/);
 });
 
 test('a hung host and a garbled host fail open, and the command ends by itself', { skip: SKIP }, async (t) => {
@@ -273,7 +273,7 @@ test('a hung host and a garbled host fail open, and the command ends by itself',
   await closeGarbled();
   await release();
 
-  assert.match(await start(), /Atlas was unreachable 2 times \(last: bad_response, /);
+  assert.match(await start(), /Atlas gave no answer 2 times \(last: bad_response, /);
 });
 
 test("a host's own outage line shows next session with its window", { skip: SKIP }, async (t) => {
@@ -281,8 +281,8 @@ test("a host's own outage line shows next session with its window", { skip: SKIP
   appendOutage(world.paths, { surface: 'host', reason: 'host_stopped', since: SINCE, at: SINCE });
 
   const context = contextOf(await world.hook('session-start', 'session-start-startup.json'));
-  assert.match(context, /Atlas was unreachable 1 time \(last: host_stopped, /);
-  assert.ok(context.includes(`it was not running from ${SINCE} to `), context);
+  assert.match(context, /Atlas gave no answer 1 time \(last: host_stopped, /);
+  assert.ok(context.includes(`It did not operate or check edits from ${SINCE} to `), context);
 
   // What the host keeps for `status`.
   const state = makeTempDir();

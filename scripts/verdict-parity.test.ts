@@ -407,7 +407,9 @@ describe('one change, one verdict on every surface', () => {
     /** A shell command that leaves `change`: its two hook events around the write. Returns what the agent is told after it. */
     const commanded = async (change: Change, session: string): Promise<{ readonly text: string; readonly verdict: Verdict }> => {
       const { tool_response: response, ...call } = { ...payload('post-tool-use-bash.json', session), tool_use_id: nextCall() } as Record<string, unknown>;
-      assert.equal(await world.hook('pre-tool-use', { ...call, hook_event_name: 'PreToolUse' }), '', 'a command is never refused');
+      const starting = { ...call, hook_event_name: 'PreToolUse' };
+      assert.equal(await world.hook('pre-tool-use', starting), '', 'a command is never refused');
+      await world.looked(toTellEvent('PreToolUse', starting));
       world.repo.write(change.file, change.after);
       const body = { ...call, tool_response: response };
       const reply = await world.hook('post-tool-use', body);
@@ -449,7 +451,7 @@ describe('one change, one verdict on every surface', () => {
         const after = await commanded(written, session);
         assert.equal(after.verdict.kind, 'redirect', `${written.name}: after the command`);
         assert.deepEqual(said(after.verdict), kind.expected, `${written.name}: after the command and the edit hook differ`);
-        for (const words of [rule, kind.expected[0]?.approved_way.text ?? 'no approved way', 'This change is already in the file.']) {
+        for (const words of [rule, kind.expected[0]?.approved_way.text ?? 'no approved way', 'This change is in the file.']) {
           assert.ok(after.text.includes(words), `${written.name}: ${after.text}`);
         }
       }
@@ -468,7 +470,7 @@ describe('one change, one verdict on every surface', () => {
         const again = await commanded(written, session);
         assert.equal(again.verdict.kind, 'escalate', `${written.name}: written again`);
         assert.deepEqual(said(again.verdict), expected, `${written.name}: the hand-over and the edit hook differ`);
-        assert.match(again.text, /Report to the person or the planner/, written.name);
+        assert.match(again.text, /Give the person or the planner/, written.name);
         world.repo.remove(written.file);
       }
     } finally {
@@ -563,7 +565,7 @@ describe('one change, one verdict on every surface', () => {
 
   it('a global that browsers have too blocks on every surface in a file that loads a Node module, and on none in another', async () => {
     const BARE = 'new Sprocket();\n';
-    const WHY = /browsers have this global too/;
+    const WHY = /Browsers also have this global/;
     const advised = ({ advice = [] }: Verdict) => advice.map(({ rule, approved_way }) => ({ rule: rule.id, way: approved_way.text }));
 
     const server: Change = { name: 'node-global', file: 'src/server.ts', before: null, after: `import 'node:fs';\n${BARE}` };

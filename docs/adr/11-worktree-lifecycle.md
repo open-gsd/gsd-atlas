@@ -90,3 +90,9 @@ With codegraph and the alpha evaluated side by side ([34](34-code-map-routing.md
 The overlays, lifecycle, history from git and self-maintenance in this record become the design of the alpha graph back-end. codegraph has no overlays, so each worktree needs its own codegraph database; that cost is measured in the evaluation.
 
 Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-29: the leader watches and indexes awake worktrees (Proposed)
+
+Sources: [65-working-set-of-worktrees](65-working-set-of-worktrees.md), sections 1 and 2, and its amendments of 2026-12-29. Like the rest of this record this is a proposal. The text above is unchanged.
+
+Point 3 of the amendment of 2026-10-16 says that the leader watches and indexes every worktree of the repository. As built, it watches and indexes the awake ones. A request that names a worktree wakes it, a worktree falls asleep when no request has named it for 30 minutes, and a start wakes none. A sleeping worktree keeps its file list and its stored compiler answers and is reconciled when it is woken. The leader still discovers the worktrees with `git worktree list --porcelain -z`, and compares that list with its store to forget the ones that are gone or unused. It never deletes, prunes or unlocks a worktree. A follower, as before, is read-only.

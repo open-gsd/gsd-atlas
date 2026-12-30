@@ -85,7 +85,7 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | `--agent` | `claude`, `cursor`, `codex` or `xcode-claude` | `init` | Repeatable. Default: `claude`, `cursor` and `codex`; `xcode-claude` only when named. |
 | `--dry-run` | none | `init` | Report what would happen and write nothing. |
 | `--remove` | none | `init` | Take out what `init` put there, and nothing else. |
-| `--hook-port` | port from 1024 to 65535 | `init` | Save this port for Claude Code's hooks. Default: the saved `host.hookPort`, else a free port chosen at random. |
+| `--hook-port` | port from 1024 to 65535 | `init` | Save this port for Claude Code's hooks. A port outside [`host.hookPortRange`](#hook-port-range) is refused. Default: the saved `host.hookPort`, else a free port chosen at random. |
 | `--rotate-hook-token` | none | `init` | Replace the token Claude Code's hooks send. |
 
 ### Reports and approvals
@@ -258,6 +258,8 @@ gsd-atlas health [--repo <dir>] [--cwd <dir>]   (index status, the atlas_status 
 - Options: `--repo`, `--cwd` (ignored).
 - Result schema: `gsd-atlas.atlas-status/1`. The `data` fields are listed in the MCP reference (`docs/reference/mcp.md`), under `atlas_status`.
 - `data.health` is `ok` or `degraded`; `data.reasons` lists why (see [Health reasons](#health-reasons)).
+- `data.states` says of each worktree whether it is `asleep`, `waking` or `awake`, and why (see [Worktree states](mcp.md#worktree-states)). The command also writes one line for each on stderr, as `<folder>: <state> (<reason>)`.
+- `health` is a request of the worktree it is asked from, so it wakes that worktree and keeps it awake.
 - A repository with no index answers `not_indexed` with the resident host's part in the envelope's `guide` field, as [`gsd-atlas status`](#gsd-atlas-status) does. `health` prints no text lines for it.
 
 ### gsd-atlas build
@@ -297,7 +299,7 @@ gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   
 - Result schema: `gsd-atlas.status/1`.
 - `data.range`: `since` and `until` in milliseconds since the epoch.
 - `data.report`: `answers` (`total`, `ok`, `byTool`, `truncated`, `latency`), `degraded` (code to count), `freshness`, `indexHealth` (`files`, `errorFiles`, `staleFiles`, `sizeBytes`, `at`), `tokens` (`estimatedTotal`, `byTool`, `label`). Hour and day buckets that overlap the window are included whole. Histograms give `count`, `p50UpperBoundMs`, `p95UpperBoundMs`, `overflow` and per-bucket counts; the percentiles are bucket upper bounds. Token figures are estimates (characters divided by four) and are labelled `estimate`. `rules` holds the `verdicts`, `findings` and `unchecked` of [`data.guide.counts`](#gsd-atlas-status), with `shadow` (`agreed`, `disagreed`) and `grilling` (`lookup`, `question`), which nothing records yet.
-- `data.tenant`: `storeId`, `location` (`dir`, `kind`), `leader`, `store`, `indexer`, `governor`, `metrics`, `startup`, `idle`. `startup` is `pending`, `ready`, `failed` or `none`. It is `failed` when watching the worktrees could not start: `startError` then holds the code, and the answers of `code_*` and `atlas_status` carry `stale` until a build of their worktree succeeds or the host is started again. `indexer.unwatched` lists the built worktrees that the indexer was to watch and does not, each as `worktree` (the root) and `code`: `gone` when it was gone or not to be watched, else the code of the error that reading it failed with, such as `git_failed`. Their answers carry `stale` too. Each is tried again when git's list of worktrees changes and about every 10 minutes, and is watched once that succeeds. Such a worktree does not make `startup` `failed`, even when none can be read. One that was removed or pruned leaves the list when git's list changes; a worktree added at its path later needs a build.
+- `data.tenant`: `storeId`, `location` (`dir`, `kind`), `leader`, `store`, `indexer`, `governor`, `metrics`, `startup`, `idle`. `startup` is `pending`, `ready`, `failed` or `none`. It is `failed` when watching the worktrees could not start: `startError` then holds the code, and the answers of `code_*` and `atlas_status` carry `stale` until a build of their worktree succeeds or the host is started again. `indexer.unwatched` lists the worktrees that the indexer was to watch and does not, each as `worktree` (the root) and `code`: `gone` when it was gone or not to be watched, else the code of the error that reading it failed with, such as `git_failed`. Their answers carry `stale` too. Each is tried again when git's list of worktrees changes and about every 10 minutes, and is watched once that succeeds. Such a worktree does not make `startup` `failed`, even when none can be read. One that was removed or pruned leaves the list when git's list changes; a worktree added at its path later is indexed when a question first names it. `indexer.unreadable` lists the covered worktrees that git could not read at their last reconcile, each as `worktree` and `code` (`git_index_unreadable` or `git_unavailable`); in `atlas_status` their state has the reason `git_unreadable`. `indexer.nestedDropped` counts the file changes that were left out because they lie in a worktree nested below the one they were reported for; no git process is started for them.
 - `data.guide`: what the resident host says about the profile and about itself. It is absent where no resident host answers, as on Windows, which is not supported yet.
   - `profile` (`unconfirmed`, `confirmed` or `changed`), `advising_only` (true until a person confirms the profile) and `difference` (when `changed`, one `{ field, confirmed, proposed }` per field a new confirmation would change). The profile is `changed` only when a value of the profile differs: an edit to a file it is read from that changes no value, such as a new `description` in `package.json`, leaves it `confirmed`. `field` can also be `typescript_declared` or `types_node_declared`, the ranges `package.json` declares for `typescript` and `@types/node`.
   - `pending`: present while the profile file in the worktree waits for a person and the committed profile applies. It is `no_concept` (the file is gone), `unreadable` (it does not read as a profile), `no_current_human_verification` (no person's confirmation is recorded in it) or `edited_after_confirmation`.
@@ -319,9 +321,10 @@ gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   
     - An event that is delivered again, and a commit check of the same base and files, is counted once. A break that was corrected with a shell command is not counted as followed. The counts are kept on this machine, in `guide/metrics/<store id>.db` below the state folder, and `status` creates no such file.
   - `host`: `transport`, `pid`, `started_at` and `previous`: `null` when no host before it is known, else its `started_at` and `exit`, which is `{ at, reason }` (`idle`, `signal` or `drain`) or `none_recorded` when it ended without saying so.
   - `hook_port`: `listening`, `in_use` or `off`.
+  - `hook_port_hint`: present only while the host's port lies outside [`host.hookPortRange`](#hook-port-range): `hook_port_outside_range: The hook port is outside host.hookPortRange. Run gsd-atlas init to choose a port inside it.` It adds no health reason.
   - `hook_refusals`: the calls to the hook port that this host refused since it started: `token_rejected` (no token, or not the current one), `token_unreadable` (the token file held no token), `malformed` (the call was not an edit it could read) and `last_at`, the time of the last one or `null`. Claude Code goes on with an edit whose hook call was refused, so that edit was not checked. A call refused for its token is answered with a status that is not 2xx, which Claude Code counts as a failed hook and reports to the person with a `hook failed` notice ([hooks](https://code.claude.com/docs/en/hooks)). A `malformed` call is answered with an empty success, so no notice is shown. The session context does not name refused calls; these counts do. Only counts are kept, never what a call sent.
   - `outages`: `count`, `last_reason`, `last_at` and `since`, the start of the latest window with no host. `count` is the number this host has told a session about, and starts again at 0 with each host. An outage counts as told once the answer that names it has been sent to the client. When the client has gone before that, for example a `SessionStart` hook whose 3 seconds were over, the outage goes on waiting and the next session start is told. The other three describe the last outage told, which is kept in `last-outage.json` in the host directory and so outlives a restart. `pending` holds the same four keys for the outages no session has been told of yet: they wait in the outage log, and `status` reads them there without taking them. A host that ends between sending an answer and noting it leaves its outages waiting, so a session can be told of them again.
-- Without `--json`, stderr also carries lines for these, in this order: the profile, the rules, the rule counts, the host, each agent host, refused hook calls when there were any, the outages and, last, `outages no session has been told of yet: ...` when some wait. The outages line of a host that has told none names the last one an earlier host told. stdout is the same envelope either way.
+- Without `--json`, stderr also carries lines for these, in this order: the profile, the rules, the rule counts, the host, `hook_port_hint` when present, each agent host, refused hook calls when there were any, the outages and, last, `outages no session has been told of yet: ...` when some wait. The outages line of a host that has told none names the last one an earlier host told. stdout is the same envelope either way.
   - The profile line ends `; a change to it waits for a person (<pending>), and the committed one applies` when `pending` is present.
   - The rule lines give `<n> enforced, <m> advice only` and the state of Node's facts, then name each unreadable file and each list that has entries.
   - The count lines are `rule verdicts: ...` by moment, `rules followed: <n> at once, <n> after a redirect; breaks that reached a commit: <n>`, `a person overruled a rule: <n> (uses allowed <n>, rules lowered <n>)`, `advice committed unchanged: <n>` and `rules not checked: ...` by reason. With nothing counted there is one line, `rule counts: none yet`. Where nothing is recorded, a line reads `rule counts: not recording (<reason>)`.
@@ -332,7 +335,7 @@ gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   
   - A host that hangs is another case: the `PreToolUse` call reaches it, Claude Code gives the call up after its time bound, and the edit goes ahead. When that host runs again, it sees that the connection was closed before its answer was sent and adds one `timeout` outage for each such call. If the hung host is killed instead, the next host reports `host_died`.
   - Not every unanswered call is recorded as such. Atlas shows no outage until a host runs, and while a host still hangs, `status` itself answers `host_unreachable`. Before it answers, the host reads what has already reached it, so a call given up while the host was stopped or blocked is recorded. A caller that goes in the instant before the answer, or before it has read the answer, can record nothing, and neither does a host that is shutting down at that moment. Nor does a host that gets stuck for more than 5 seconds after it has accepted a connection and before it has read the call on it. An edit that the person cancels during the call can be recorded as a timeout. The time recorded is when the host noticed, not when the call was given up.
 - The next host starts with the next command or `SessionStart` hook. `status` shows a waiting outage as soon as a host answers, and it starts that host itself. Asking takes nothing: the next session context still says so. Until a session has been told, the outage is counted in `outages.pending` and not in `outages.count`, and `status` shows `previous.exit` as `none_recorded` for a host that died. After a restart, `status` still shows the last outage told, with `count` 0.
-- How long a host runs: it ends after 30 minutes with no request and no connected Atlas MCP server. Each running `gsd-atlas-mcp` keeps it, including one on which no tool has been called, and stops keeping it when it ends, however it ends. An MCP server starts no host for this: it joins the one that serves, within 30 seconds of that host starting.
+- How long a host runs: it ends after 30 minutes with no request and no connected Atlas MCP server. Each running `gsd-atlas-mcp` keeps it, including one on which no tool has been called, and stops keeping it when it ends, however it ends. An MCP server starts no host for this: it joins the one that serves, within 30 seconds of that host starting. A host also ends after a change of the [configuration file](#environment-and-user-configuration), without waiting for the 30 minutes, once no `gsd-atlas-mcp` keeps it; `previous.exit` shows that end as `idle`.
 
 ### gsd-atlas rate
 
@@ -427,18 +430,44 @@ No entry sets `onFailure`, so a hook that fails or gets no answer does not stop 
 A session that has Atlas's hooks and no Atlas MCP server does not keep the resident host running. After 30 minutes without a request, and with no other Atlas MCP server connected, the host ends, and that session's edits are not checked until something starts a host again: the next session start or compaction, a `gsd-atlas` command, or a tool call of an Atlas MCP server. `status` and the next session then report `host_stopped`.
 
 - **Token.** Each `http` entry holds a token that reaches only the hook routes: it gives no access to the index or to commands. Because the token is written into `settings.json`, `init` takes the group's and other users' permissions off that file and keeps no backup of a copy that holds Atlas's hooks. Do not publish or sync the file without removing the token. `--rotate-hook-token` replaces it; a running host accepts the new one and refuses the old one at once. When the settings are then refused, the file keeps the old token and its hooks are rejected until `init` is run again, and the refusal says so. Where `settings.json` itself is inside a git repository, such as a home folder or `~/.claude` kept in git, `init` warns on stderr that the token may be committed.
-- **Port.** Each user gets a port of their own, saved as `host.hookPort` in the [configuration file](#environment-and-user-configuration). A new port is chosen at random from 20000 to 32767. A random port is harder to guess, not secret: while the host runs, another account on the same computer can find the port, and once the host stops it can listen there, receive the token and the proposed edits, and answer as Atlas. Such an answer can deny an edit, give the agent text to read, and may approve an edit without the usual prompt. This risk is accepted for the alpha; take it into account on a computer you share.
+- **Port.** Each user gets a port of their own, saved as `host.hookPort` in the [configuration file](#environment-and-user-configuration). A new port is chosen at random from 20000 to 32767, or from your [port range](#hook-port-range) when you set one. A random port is harder to guess, not secret: while the host runs, another account on the same computer can find the port, and once the host stops it can listen there, receive the token and the proposed edits, and answer as Atlas. Such an answer can deny an edit, give the agent text to read, and may approve an edit without the usual prompt. This risk is accepted for the alpha; take it into account on a computer you share.
 - **A changed port.** The host reads the port when it starts, so `init` asks a running host to stop after it changes the port. `init` starts no host for this. Until a session starts, a compaction or a `gsd-atlas` command starts one again, edits are not checked.
 - **Same environment.** The terminal that runs `init` and Claude Code must agree on `GSD_ATLAS_USER_DIR` and `XDG_CACHE_HOME`, or the hooks find another configuration or another token.
 - **Windows is not supported.** The resident host has no transport on Windows yet, so `init` there installs the skills and no hooks, and reports `settings.json` as `skipped` with `unsupported_platform`.
 
-`init` checks these files before it writes anything of Claude Code. When one is refused, nothing of Claude Code is changed, its host entry reports `skipped` with `another_claude_file_refused`, and the run exits 2:
+`init` checks these files before it writes anything of Claude Code. When one is refused, nothing of Claude Code is changed, its host entry reports `skipped` with `another_claude_file_refused`, and the run exits 2. After `hook_port_outside_range`, the run changes no other host either:
 
 - `settings.json` that is not valid JSON, or whose `hooks` or one of the six events above has another shape;
 - `settings_in_repository`: a symbolic link leads `settings.json` into a git repository, where the token could be committed;
 - a `config.json` that Atlas cannot read, or a `GSD_ATLAS_USER_DIR` that is not an absolute path;
-- `no_free_hook_port`: no free port was found; give one with `--hook-port`;
+- `hook_port_outside_range`: the port given with `--hook-port` is outside `host.hookPortRange`;
+- `no_free_hook_port`: no free port was found. Without a range, give one with `--hook-port`. With a range, the message names it: free one of its ports, or change the range;
 - `hook.token` in the host folder that does not hold a token.
+
+##### Hook port range
+
+`host.hookPortRange` in the [configuration file](#environment-and-user-configuration) limits the hook port, for a firewall or a policy that allows some ports only:
+
+<!-- verified-by: test: src/host/config.test.ts -->
+```json
+{ "host": { "hookPortRange": { "from": 40000, "to": 40010 } } }
+```
+
+Both ends are included. Each is a whole number from 1024 to 65535, and `to` is not below `from`. A range of one port is allowed. Only the user configuration file sets the range, never a file of a repository. Without the key, any port is allowed.
+
+| Port | What `init` does when a range is set |
+| --- | --- |
+| Given with `--hook-port`, inside the range | Saves it. `init` does not test whether it is free. |
+| Given with `--hook-port`, outside the range | Refuses with `hook_port_outside_range`. Nothing is written for any host, and the run exits 2. |
+| Saved as `host.hookPort`, inside the range | Keeps it. |
+| Saved as `host.hookPort`, outside the range | Chooses a new one inside the range, saves it, writes it into the hooks and asks a running host to stop. |
+| None saved | Chooses one inside the range. Every port of the range is tried once, in a random order, until a free one is found. When none is free, `init` refuses with `no_free_hook_port`. |
+
+With `--dry-run`, the `change` of the configuration file names the range.
+
+A range set while a saved port lies outside it does not move the port. The resident host goes on listening on the saved port, and [`status`](#gsd-atlas-status) says to run `init` (`hook_port_hint`). When no port is saved and 46375 lies outside the range, the host opens no hook port: `hook_port` is `off`.
+
+A release of Atlas without this key, `0.1.0-alpha.1` and earlier, ignores the whole configuration file that has it. It then applies its [defaults](#environment-and-user-configuration), so it does not use your saved port.
 
 #### Hooks for Codex
 
@@ -456,7 +485,7 @@ Every entry is a `command` hook. None holds a token or a port. What each command
 
 - **Trust.** Codex runs none of these entries before a person trusts them with `/hooks` in Codex. It records trust for the exact entry, so a changed entry, for example after gsd-atlas has moved, waits to be trusted again ([Codex hooks](https://learn.chatgpt.com/docs/hooks), read 2026-12-23). `init` writes no trust record. After an install that is not a dry run it prints `gsd-atlas: init codex: open Codex, run /hooks and trust the Atlas entries; they do nothing before that`. [`status`](#gsd-atlas-status) shows whether a Codex hook call was ever seen.
 - **Hooks in `config.toml`.** When `config.toml` in the same folder declares hooks of its own, `init` also prints that Codex applies both those and `hooks.json`. The trust records under `[hooks.state]` are not hooks.
-- **`CODEX_HOME` moves the hooks and the MCP entry.** Both go by that folder; Codex's [skills](#skills-for-claude-code-and-codex) stay where they are. With `CODEX_HOME` set, `--remove` also takes out an MCP entry that is in `~/.codex/config.toml`, where earlier versions wrote it, and `hosts[]` then has a second `codex` entry for that file.
+- **`CODEX_HOME` moves the hooks and the MCP entry.** Both go by that folder; Codex's [skills](#skills-for-claude-code-and-codex) stay where they are. `--remove` goes by the same folder, so with `CODEX_HOME` set it leaves `~/.codex` as it is. `0.1.0-alpha.0` wrote the MCP entry to `~/.codex/config.toml` also with `CODEX_HOME` set. To take out such an entry, delete the table `[mcp_servers.gsd-atlas]` from that file.
 - **Dry run.** `--dry-run` prints on stderr the text `hooks.json` would hold, when it would change.
 - **Removing.** `--remove` takes out every entry whose command runs `hook codex <event>` of a `gsd-atlas` file, whatever path it was installed from. Everything else in the file stays. A file that holds nothing else is deleted, unless it existed before `init` first changed it (its `hooks.json.gsd-atlas-backup` says so) or is a symbolic link.
 - **No folder.** Without the folder no hooks are written. When `CODEX_HOME` names it, stderr says so.
@@ -482,7 +511,7 @@ Every entry is a `command` hook. None holds a token or a port. What each command
 
 #### Removing
 
-`init --remove` takes the `gsd-atlas` entry out of each selected host's file (in a Codex file, the table and its sub-tables), takes Atlas's hook entries out of `~/.claude/settings.json` and out of Codex's [`hooks.json`](#hooks-for-codex), deletes the two skill folders of each selected host and takes `host.hookPort` out of the configuration file, so a later install chooses a new port. A running host is asked to stop. Every other entry stays. It can be combined with `--agent` and `--dry-run`.
+`init --remove` takes the `gsd-atlas` entry out of each selected host's file (in a Codex file, the table and its sub-tables), takes Atlas's hook entries out of `~/.claude/settings.json` and out of Codex's [`hooks.json`](#hooks-for-codex), deletes the two skill folders of each selected host and takes `host.hookPort` out of the configuration file, so a later install chooses a new port. `host.hookPortRange` stays. A running host is asked to stop. Every other entry stays. It can be combined with `--agent` and `--dry-run`.
 
 After a registration that is not a dry run and has no refusal, `init` prints `gsd-atlas: to index <repo>, run `gsd-atlas build` inside it` on stderr when a git repository is found above the working directory and has no index.
 
@@ -733,12 +762,13 @@ gsd-atlas rules refresh [--json] [--repo <dir>] [--cwd <dir>]
 
 - Reads Node's API data from nodejs.org again for the Node lines from the lowest one the repository declares to the newest, and line 20 too for a repository that starts above it ([which lines are read](what-atlas-checks.md#where-the-facts-come-from)), and waits until that is done. It approves nothing, so it asks for no id.
 - It needs a terminal on standard input and standard error. Without one it sends no request, prints `gsd-atlas: error rules_needs_terminal: …` on stderr and exits 1.
-- To turn the download off, add `nodejs-api-data` to `providers.disabled` in [the user configuration](#environment-and-user-configuration). The command then says so, names the setting and exits 0.
+- To turn the download off, add `nodejs-api-data` to `providers.disabled` in [the user configuration](#environment-and-user-configuration). The command then requests nothing, says so, names the setting and exits 0.
+- With the download turned off, the command still removes a damaged SDK catalog. It then builds the TypeScript facts of the repository into a new one, from the compiler and the type packages that the repository has installed. This needs a confirmed environment profile. Node's data is missing until you allow the download.
 - Options: `--repo`, `--cwd`, `--json`.
 - The report on stdout counts the sources that were built, kept and failed, then has one line for each failed source with its name and reason. One failure hides no other.
 - The catalog records which parser read each release. After an upgrade of gsd-atlas with a corrected parser, the releases it holds are downloaded and read again, by this command and by the resident host's next recheck. Until a download succeeds, the earlier facts stay in use.
 - A Node line whose data has fewer than half as many rows of a kind (classes, methods, properties, events or instance members) as the line before it is kept and listed as failed, with the reason `fewer_rows_than_line_before`: it can mean that nodejs.org writes a shape this version does not read.
-- With `--json`, stdout holds the envelope `gsd-atlas.rules-refresh/1`, whose `data` holds `built`, `kept`, `failed` (each entry `source` and `reason`) and, when the download is turned off, `off`.
+- With `--json`, stdout holds the envelope `gsd-atlas.rules-refresh/1`, whose `data` holds `built`, `kept`, `failed` (each entry `source` and `reason`) and, when the download is turned off, `off`. When the command removed a damaged catalog with the download off, `data` also holds `repaired`.
 - Exit codes: 0 no source failed; 1 usage error or no terminal; 2 a source failed, or `not_a_repo`; 3 `busy`.
 
 ### gsd-atlas check
@@ -969,7 +999,7 @@ A degraded answer still carries its data. The `degraded` codes, their order and 
 
 ### Health reasons
 
-`data.reasons` of `health` lists, in this order: `follower` (this process does not hold the writer lease), `rebuilding` (a corrupt store was found, moved aside and rebuilt), `reconciling`, `stale_files` (a worktree has stale paths), `watch_fallback` (the watch mode is `reconcile-only`), `indexer_failures` (the indexer gave up on one or more paths). `follower`, `rebuilding`, `reconciling` and `stale_files` also appear in `degraded` as `follower`, `rebuilding`, `reconciling` and `stale`.
+`data.reasons` of `health` lists, in this order: `follower` (this process does not hold the writer lease), `rebuilding` (a corrupt store was found, moved aside and rebuilt), `reconciling`, `stale_files` (a worktree has stale paths), `watch_fallback` (the watch mode is `reconcile-only`), `indexer_failures` (the indexer gave up on one or more paths), `worktree_failed` (a worktree could not be woken, or its first index failed; its entry in `data.states` has the reason `wake_failed`). `follower`, `rebuilding`, `reconciling` and `stale_files` also appear in `degraded` as `follower`, `rebuilding`, `reconciling` and `stale`.
 
 ## Defaults and limits
 
@@ -988,6 +1018,9 @@ A degraded answer still carries its data. The `degraded` codes, their order and 
 | Impact maximum depth | 5 | A larger `--depth` is reduced to this. |
 | Impact row cap per hop | 200 | Items one hop keeps for each seed; anything cut is reported. |
 | History file cap | 2000 | Source files `history` reads from one commit. |
+| Sleep after | 30 minutes | Time without a request after which a worktree is no longer watched (`worktreeSleepAfterMs`). |
+| Wake wait | 2000 | Milliseconds a request waits for a sleeping or a new worktree (`wakeWaitMs`); 1500 while the host is still starting. |
+| Forget after | 14 days | Time without a request after which Atlas forgets what it keeps for a worktree (`worktreeForgetAfterMs`). The worktree itself is not touched. |
 | Context references | 10 | References `context` shows. |
 | Reference targets | 5 | Definitions `refs` and `impact` follow, and alternatives `context` lists. |
 
@@ -1010,21 +1043,22 @@ The configuration file is `<user-dir>/config.json`, read only from there and nev
 | `store.dir` | absolute path | Same as `GSD_ATLAS_STORE_DIR`. |
 | `indexer.debounceMs` | positive whole number | Debounce of file events. Default 100. |
 | `indexer.maxWaitMs` | positive whole number | Longest a changed path waits before indexing; not below `debounceMs`. Default 500. |
-| `gc.graceMs` | whole number, 0 or more | How long a retired file version is kept when git does not have its blob. Default 24 hours. |
+| `gc.graceMs` | whole number, 0 or more | How long a retired file version is kept when git does not have its blob, and how long Atlas keeps what it has for a worktree whose folder is gone (not for a locked one). Default 24 hours. |
 | `permissions.allow` | array of `{ repo, executable, argsPrefix?, sha256? }` | Commands the command runner may start beyond its built-in read-only git rule. `repo` is an absolute path. `sha256` binds the entry to one exact command (executable, arguments and working directory); `gsd-atlas allow` writes entries of the form `{ repo, executable, sha256 }`. |
-| `host.hookPort` | whole number from 1024 to 65535 | The port the resident host serves agent hooks on, read when it starts. `gsd-atlas init` writes it; without it the host listens on 46375. |
+| `host.hookPort` | whole number from 1024 to 65535 | The port the resident host serves agent hooks on, read when it starts. `gsd-atlas init` writes it; without it the host listens on 46375, unless a `host.hookPortRange` leaves that port out. |
+| `host.hookPortRange` | `{ from, to }`, whole numbers from 1024 to 65535 | The ports `host.hookPort` may be, both ends included; `to` is not below `from`. See [Hook port range](#hook-port-range). |
 | `rules.sharedDir` | absolute path | The folder of the rules you share over your repositories, read beside each repository's `okf/` folder (see [gsd-atlas rules](#gsd-atlas-rules)). Only this file names it, never a repository. |
 | `providers.disabled` | array of strings | Ids of built-in providers to turn off. `typescript` turns off the compiler (precise) tier; `nodejs-api-data` turns off the download of Node's API data from nodejs.org; `typescript-eslint` turns off the run of the project's linter. An id nobody knows is accepted and has no effect. |
 
 A file that is larger than the cap, cannot be read, is not valid JSON or has a wrong key or value is ignored whole. Stderr then carries `gsd-atlas: warning user_config_ignored: The user configuration file was ignored: <reason>. Defaults are in effect, but the project's ESLint run and the download of Node's data are off until the file is repaired.`
 
-Those two are the exception to the defaults, since the file may have turned them off: the file is treated as if `providers.disabled` named `typescript-eslint` and `nodejs-api-data`. Data already in the catalog is still used, and the linter's rules are reported as not checked (`linter_disabled`). A missing file keeps both on. A resident host reads the file when it starts.
+Those two are the exception to the defaults, since the file may have turned them off: the file is treated as if `providers.disabled` named `typescript-eslint` and `nodejs-api-data`. Data already in the catalog is still used, and the linter's rules are reported as not checked (`linter_disabled`). A missing file keeps both on. A resident host reads the file when it starts. When the bytes of the file change, or it is created or deleted, the host ends once no request is in flight and no Atlas MCP server is connected, and the next one reads the new file. While one is connected, the host goes on with the settings it read.
 
 ### Where the index lives
 
 By default the store is the folder `gsd-atlas` inside the repository's git common directory, shared by every worktree of the repository; nothing is written to the working tree. The folder holds `facts.db`, `lease.db`, `metrics.db` (the metrics counters and the `ratings` table) and, while a process holds the writer lease, `lease.json`; the folder `flight` holds the flight recorder, `flight.jsonl`.
 
-The store moves to `<cache root>/gsd-atlas/<store id>` when the git common directory is missing, not writable, inside a synced folder (iCloud Drive, Dropbox, OneDrive, Google Drive), on a network mount, or when `gsd-atlas` there is itself a symbolic link. A `store.dir` or `GSD_ATLAS_STORE_DIR` setting wins over all of this and puts the store at `<dir>/<store id>`. Only `build` creates a store.
+The store moves to `<cache root>/gsd-atlas/<store id>` when the git common directory is missing, not writable, inside a synced folder (iCloud Drive, Dropbox, OneDrive, Google Drive), on a network mount, or when `gsd-atlas` there is itself a symbolic link. A `store.dir` or `GSD_ATLAS_STORE_DIR` setting wins over all of this and puts the store at `<dir>/<store id>`. Only `build` creates a store. In a repository that has one, a worktree that is new to it is indexed when a question first names it.
 
 ## See also
 

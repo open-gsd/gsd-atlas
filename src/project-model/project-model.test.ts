@@ -573,13 +573,13 @@ test('context: changing the project compiler version changes the id, and a 6.x p
   assert.notEqual(bundled.context.id, b.context.id, 'the bundled 6.0.3 and a project 6.0.3 are different identities');
 });
 
-test('context: a 7.x project compiler selects the bundled one and says which case', async () => {
-  const cases: Record<string, readonly string[]> = {
-    'project-7-unstable': ['.', './unstable/sync'],
-    'project-7-sync': ['.', './sync'],
-    'project-7-unknown-layout': ['.', './package.json'],
-  };
-  for (const [name, keys] of Object.entries(cases)) {
+test('context: a 7.0 project compiler selects the bundled one and says which case', async () => {
+  const cases: ReadonlyArray<readonly [string, readonly string[]]> = [
+    ['project-7-unstable', ['.', './unstable/sync']],
+    ['project-7-unstable', ['.', './sync']],
+    ['project-7-unknown-layout', ['.', './package.json']],
+  ];
+  for (const [name, keys] of cases) {
     const description = await describeTree({ ...CORE_LIKE_TREE, [PACKAGE_JSON]: compilerPackage('7.0.2', keys) }, CORE_LIKE_PATHS);
     assert.equal(description.compiler.source, 'bundled', name);
     assert.equal(description.compiler.case, name);
@@ -588,6 +588,37 @@ test('context: a 7.x project compiler selects the bundled one and says which cas
     assert.equal(notes.length, 1, name);
     assert.ok(notes[0]?.message.includes(name), name);
   }
+});
+
+/** Two packages of one repository, each with its own TypeScript. `a` comes first, so its compiler is the project's. */
+const twoPackages = (a: string, b: string): Record<string, string> => {
+  const tree: Record<string, string> = {};
+  for (const [name, version] of [['a', a], ['b', b]] as const) {
+    tree[`packages/${name}/tsconfig.json`] = '{ "include": ["src"] }';
+    tree[`packages/${name}/src/x.ts`] = '';
+    tree[`packages/${name}/node_modules/typescript/package.json`] = compilerPackage(version, version.startsWith('7') ? ['.', './sync'] : []);
+  }
+  return tree;
+};
+
+const compilersOf = (description: ProjectDescription): string[] =>
+  ['a', 'b'].map((name) => {
+    const choice = description.compilerOf?.(`packages/${name}/tsconfig.json`);
+    return `${String(choice?.version)}:${String(choice?.source)}`;
+  });
+
+test('a 6.x package and a 7.1 package of one repository each get their own compiler, and the context id names both', async () => {
+  const mixed = await describeTree(twoPackages('7.1.2', '6.0.2'));
+  assert.deepEqual(compilersOf(mixed), ['7.1.2:project', '6.0.2:project']);
+  assert.deepEqual(compilersOf(await describeTree(twoPackages('6.0.2', '7.1.2'))), ['6.0.2:project', '7.1.2:project']);
+  // A change of either compiler changes the id, so an edge of one is never served for the other.
+  const other = await describeTree(twoPackages('7.1.2', '6.0.3'));
+  assert.notEqual(mixed.context.id, other.context.id);
+  assert.notEqual(mixed.context.id, 'typescript:7.1.2:project');
+  // Two 6.x packages keep the one compiler of the first owner, as before.
+  const sixes = await describeTree(twoPackages('6.0.2', '6.0.3'));
+  assert.deepEqual(compilersOf(sixes), ['6.0.2:project', '6.0.2:project']);
+  assert.equal(sixes.context.id, 'typescript:6.0.2:project');
 });
 
 test('context: reordering or repeating the overlay paths changes nothing', async () => {

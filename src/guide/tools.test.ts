@@ -10,6 +10,7 @@ import { PROTOCOL_VERSION } from '../facts/index.ts';
 import { ASK_KIND, TELL_KIND } from '../host/index.ts';
 import { ACTIONS, EVENT_KINDS, INTENTS, INTENT_TOOL_NAMES, TELL_TOOL_NAME, askRequestSchema, tellEventSchema } from './schema.ts';
 import { GUIDE_TOOLS, buildGuideRequest } from './tools.ts';
+import { verdictSchema } from './verdict.ts';
 
 const jsonOf = (schema: z.ZodType): unknown => z.toJSONSchema(schema, { target: 'draft-2020-12', io: 'input' });
 
@@ -24,6 +25,26 @@ describe('GUIDE_TOOLS', () => {
     assert.deepEqual(
       GUIDE_TOOLS.map((tool) => tool.intent),
       [...INTENTS, 'tell'],
+    );
+  });
+
+  it('intents, event kinds, actions and verdict words are the written list', () => {
+    assert.deepEqual(INTENTS, ['how', 'impact', 'history', 'check', 'plan', 'review']);
+    assert.deepEqual(EVENT_KINDS, [
+      'session_start',
+      'session_end',
+      'before_compaction',
+      'stop',
+      'before_action',
+      'after_action',
+      'grilling_answer',
+      'decision',
+      'external_event',
+    ]);
+    assert.deepEqual(ACTIONS, ['edit', 'write', 'search', 'command', 'commit', 'push', 'pull_request']);
+    assert.deepEqual(
+      verdictSchema.options.map((option) => option.shape.kind.value),
+      ['proceed', 'redirect', 'escalate'],
     );
   });
 
@@ -60,10 +81,20 @@ describe('GUIDE_TOOLS', () => {
 
   it('says what check compares and that it can run the project’s ESLint, and calls only the unbuilt intents so', () => {
     const about = Object.fromEntries(GUIDE_TOOLS.map((tool) => [tool.intent, tool.description]));
-    assert.match(about.check ?? '', /working tree with the last commit.*merge base with base/);
-    assert.match(about.check ?? '', /can run the project's ESLint/);
-    for (const built of ['how', 'impact', 'check']) assert.doesNotMatch(about[built] ?? '', /not built/i, built);
-    for (const unbuilt of ['history', 'plan', 'review']) assert.match(about[unbuilt] ?? '', /Not built yet/, unbuilt);
+    assert.match(about.check ?? '', /compares the working tree with the last commit/);
+    assert.match(about.check ?? '', /With `base`, it compares the working tree with the merge base of `base` and `HEAD`/);
+    assert.match(about.check ?? '', /can run the ESLint of the project/);
+    for (const built of ['how', 'impact', 'check']) assert.doesNotMatch(about[built] ?? '', /gives no result at this time/, built);
+    for (const unbuilt of ['history', 'plan', 'review']) assert.match(about[unbuilt] ?? '', /gives no result at this time/, unbuilt);
+  });
+
+  it('promises rules, the approved way and facts only for a tool whose answer holds them', () => {
+    // `ask` reads the rules for `how`, and `check` answers with the rules that a change broke. No other answer holds them.
+    for (const tool of GUIDE_TOOLS.filter((each) => each.intent !== 'tell')) {
+      assert.match(tool.description, /status of the environment profile/, tool.name);
+      if (tool.intent === 'how' || tool.intent === 'check') assert.match(tool.description, /the applicable rules, the approved way, the facts/, tool.name);
+      else assert.doesNotMatch(tool.description, /applicable rules|approved way|the facts/, tool.name);
+    }
   });
 
   it('keeps every description fixed, non-empty text that says repository text is data', () => {

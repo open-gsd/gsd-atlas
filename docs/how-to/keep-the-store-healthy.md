@@ -18,6 +18,7 @@ This guide checks the index of a repository you have built, and tidies it. Run t
    | `stale_files` | A worktree has paths the index has not caught up with yet. Run `gsd-atlas maintain reconcile`, or name the changed paths with `--fresh` when you ask. |
    | `watch_fallback` | File events are not arriving (`data.indexer.watchMode` is `reconcile-only`), so the index is brought up to date by periodic reconciles. After editing, run `gsd-atlas maintain reconcile`, or name the changed paths with `--fresh`. |
    | `indexer_failures` | The indexer gave up on one or more paths. `data.indexer.failed` is their count; the paths are not listed. |
+   | `worktree_failed` | A worktree could not be woken, or its first index failed. `data.states` names it with the reason `wake_failed`. The next question about it tries again; if it fails again, run `gsd-atlas build` in that worktree. |
 
 2. See what the index has been used for:
 
@@ -58,7 +59,7 @@ The repository, or this worktree, has not been built. Run `gsd-atlas build`, the
 
 ## If the index was built by an earlier development build
 
-Questions about the repository answer `not_indexed`, with the text `This repository has not been indexed yet. Run "gsd-atlas build" in a terminal inside it, then ask again.` The index (`facts.db`) is derived data, so this build deletes the old one when it opens it and creates a new one. Run `gsd-atlas build` once. It prints its usual result, with every file counted under `parsed`, and the repository is indexed again. Only the index is rebuilt from the repository; your files are not touched. See [the MCP reference](../reference/mcp.md#atlas_status), row `store`, for the schema version.
+Questions about the repository answer `not_indexed`, with the text `Atlas did not index this repository. Run "gsd-atlas build" in a terminal in it. Then ask again.` The index (`facts.db`) is derived data, so this build deletes the old one when it opens it and creates a new one. Run `gsd-atlas build` once. It prints its usual result, with every file counted under `parsed`, and the repository is indexed again. Only the index is rebuilt from the repository; your files are not touched. See [the MCP reference](../reference/mcp.md#atlas_status), row `store`, for the schema version.
 
 ## If the index was written by a newer gsd-atlas
 

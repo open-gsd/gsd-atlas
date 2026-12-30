@@ -3,22 +3,27 @@
  *
  * Started only through the CommandRunner by the exact built-in shape of plan 03-19, with no repository input in its
  * argument list. It reads newline-delimited JSON requests on stdin and writes responses on stdout (protocol.ts). The
- * parent chooses the compiler and sends its directory as data: the project's own TypeScript when the project has 6.x,
- * the bundled 6.0.3 otherwise. This is the only file that loads a compiler; the host process never does (TSM-05).
+ * parent chooses the compiler and sends its directory as data: the project's own TypeScript when the project has 6.x or
+ * a 7 with the published synchronous interface (D-28), the bundled 6.0.3 otherwise. A project compiler that cannot be
+ * loaded or started is replaced by the bundled one, and `ready` says so. Only this process loads a compiler (this file the
+ * TypeScript 6 side, worker-7.ts the 7 side); the host process never does (TSM-05).
  *
- * One `ts.Program` per owner config, created lazily with `ts.createProgram` (no language service, no tsserver, no
+ * For TypeScript 6 there is one `ts.Program` per owner config, created lazily with `ts.createProgram` (no language service, no tsserver, no
  * tsconfig plugins; Pitfall 10, ADR 4 decision 5). A site is resolved only when the identifier at its converted offset
  * has the site's name; otherwise it is skipped, never guessed (Pitfall 3). Offsets come from positions.ts, not from the
  * compiler's line map. The process exits when stdin ends, so a dead host leaves no orphan.
  */
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type ts from 'typescript';
+import { publishesSync7 } from '../../project-model/index.ts';
 import { MEMORY_DEFAULTS, PROGRAM_EVICT_FRACTION } from './budget.ts';
 import { lineStarts, offsetOf, positionOf, stripBom } from './positions.ts';
 import { PRECISE_LIMITS, encodeResponse, parseRequest } from './protocol.ts';
 import type { Request, Response, Site, Target } from './protocol.ts';
 import { collectRelations } from './relations.ts';
+import type { FoundRelation } from './relations.ts';
 import { startSampler } from './sampler.ts';
 
 /** The compiler API. Exported as a type only, so `relations.ts` can derive its types from it without loading the compiler. */
@@ -26,6 +31,28 @@ export type Compiler = typeof ts;
 
 /** Declarations one site may report; a symbol with more (a heavily merged interface) is cut here. */
 const MAX_TARGETS = 64;
+
+/** Why a side cannot answer for a config: the code and fixed text of the protocol's `error` message. */
+export interface BackendFailure {
+  readonly code: string;
+  readonly message: string;
+}
+
+/**
+ * One compiler's side of this process: TypeScript 6 here, TypeScript 7 in worker-7.ts. The loop asks only for configs the
+ * worker was told about.
+ */
+export interface CompilerBackend {
+  /** Calls `answer` for each site of `sites` that has a declaration inside the worktree. */
+  resolve(config: string, sites: readonly Site[], answer: (site: Site, targets: Target[]) => void): BackendFailure | undefined;
+  /** Calls `found` for each relation of the declarations in `files`, and counts the files that had one. */
+  relations(config: string, files: readonly string[], found: (relation: FoundRelation) => void): { readonly answered: number } | BackendFailure;
+  /** Repo-relative paths that changed or left since the last request. `added` are those of `changed` that are new. */
+  update(changed: readonly string[], removed: readonly string[], added?: readonly string[]): void;
+  /** The programs held and, where the side can tell, the source files read since the last call. */
+  status(): { readonly programs: number; readonly reads?: number };
+  close(): void;
+}
 
 interface FileInfo {
   readonly body: string;
@@ -64,7 +91,10 @@ if (process.env['GSD_ATLAS_WORKER'] !== '1') {
 
 const nodeRequire = createRequire(import.meta.url);
 
+/** The TypeScript 6 compiler, when that side answers. */
 let compiler: Compiler | undefined;
+/** The side that answers, chosen once by `init`. */
+let backend: CompilerBackend | undefined;
 let rootDir = '';
 let rootPosix = '';
 let known = new Set<string>();
@@ -94,7 +124,39 @@ function loadCompiler(dir: string): Compiler | undefined {
   }
 }
 
-function init(message: Extract<Request, { t: 'init' }>): void {
+/**
+ * The version of the compiler package in `dir` when it is a TypeScript that publishes the 7 interface (D-28), else
+ * undefined. Its package.json is read as data: nothing of the package is loaded to decide.
+ */
+function sevenVersion(dir: string): string | undefined {
+  try {
+    const manifest = JSON.parse(stripBom(readFileSync(path.join(dir, 'package.json'), 'utf8'))) as { version?: unknown; exports?: unknown };
+    const { version, exports: published } = manifest;
+    if (typeof version !== 'string' || typeof published !== 'object' || published === null) return undefined;
+    return publishesSync7({ version, exportKeys: Object.keys(published) }) ? version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+interface Chosen {
+  readonly side: CompilerBackend;
+  readonly version: string;
+}
+
+/** The project's compiler in `dir`, or undefined when it cannot be used. A 7 is never loaded as a 6. */
+async function projectCompiler(dir: string): Promise<Chosen | undefined> {
+  const seven = sevenVersion(dir);
+  if (seven !== undefined) {
+    const { createSevenBackend } = await import('./worker-7.ts');
+    const side = createSevenBackend(dir, rootDir);
+    return side === undefined ? undefined : { side, version: seven };
+  }
+  const loaded = loadCompiler(dir);
+  return loaded === undefined ? undefined : { side: sixBackend(loaded), version: loaded.version };
+}
+
+async function init(message: Extract<Request, { t: 'init' }>): Promise<void> {
   rootDir = path.resolve(message.worktreeRoot);
   rootPosix = toPosix(rootDir);
   known = new Set(message.configs);
@@ -106,19 +168,19 @@ function init(message: Extract<Request, { t: 'init' }>): void {
     startSampler({ rssLimitMb: message.rssLimitMb, sampleMs: message.sampleMs ?? MEMORY_DEFAULTS.sampleMs });
     samplerRunning = true;
   }
-  let source: 'project' | 'bundled' = 'bundled';
-  let loaded: Compiler | undefined;
-  if (message.compilerDir !== null) {
-    loaded = loadCompiler(message.compilerDir);
-    if (loaded !== undefined) source = 'project';
+  let source: 'project' | 'bundled' = 'project';
+  let chosen = message.compilerDir === null ? undefined : await projectCompiler(message.compilerDir);
+  if (chosen === undefined) {
+    source = 'bundled';
+    const bundled = loadCompiler(message.bundledDir);
+    if (bundled !== undefined) chosen = { side: sixBackend(bundled), version: bundled.version };
   }
-  loaded ??= loadCompiler(message.bundledDir);
-  if (loaded === undefined) {
+  if (chosen === undefined) {
     fail(null, 'compiler_unavailable', 'no usable TypeScript compiler could be loaded');
     return;
   }
-  compiler = loaded;
-  send({ t: 'ready', compiler: { version: loaded.version, source }, rssMb: process.memoryUsage().rss / 1_048_576, pid: process.pid, sampler: samplerRunning });
+  backend = chosen.side;
+  send({ t: 'ready', compiler: { version: chosen.version, source }, rssMb: process.memoryUsage().rss / 1_048_576, pid: process.pid, sampler: samplerRunning });
 }
 
 /** Source files read from disk since the last report (a rebuild with the old program reads only the files that changed). */
@@ -354,23 +416,11 @@ function trimPrograms(keep: string | undefined): void {
   }
 }
 
-/** What a finished request reports besides its counts: the programs held, the resident memory and the files read (observation only). */
-const status = (): { programs: number; rssMb: number; reads: number } => ({ programs: programs.size, rssMb: process.memoryUsage.rss() / 1_048_576, reads: takeReads() });
-
 /** True once the process is past `PROGRAM_EVICT_FRACTION` of its RSS limit: not the time to hold an old and a new program at once. */
 const underPressure = (): boolean => rssLimitBytes !== undefined && process.memoryUsage.rss() > rssLimitBytes * PROGRAM_EVICT_FRACTION;
 
-/** The compiler and the program of an owner config, or undefined after the failure has been reported for request `id`. */
-function programFor(id: number, config: string): { readonly api: Compiler; readonly entry: ProgramEntry } | undefined {
-  const api = compiler;
-  if (api === undefined) {
-    fail(id, 'not_initialized', 'the worker has not been initialized');
-    return undefined;
-  }
-  if (!known.has(config)) {
-    fail(id, 'unknown_config', 'the config is not one the worker was told about');
-    return undefined;
-  }
+/** The program of an owner config, or undefined when the config can no longer be read. */
+function programFor(config: string): ProgramEntry | undefined {
   let entry = programs.get(config);
   let previous: ProgramEntry | undefined;
   if (entry?.dirty !== undefined) {
@@ -388,7 +438,6 @@ function programFor(id: number, config: string): { readonly api: Compiler; reado
     entry = createEntry(config, previous);
     if (entry === undefined) {
       programs.delete(config);
-      fail(id, 'config_unreadable', 'the config could not be read');
       return undefined;
     }
     programs.delete(config);
@@ -399,7 +448,7 @@ function programFor(id: number, config: string): { readonly api: Compiler; reado
     programs.delete(config);
     programs.set(config, entry);
   }
-  return { api, entry };
+  return entry;
 }
 
 /**
@@ -408,22 +457,17 @@ function programFor(id: number, config: string): { readonly api: Compiler; reado
  * costs none. A program the worker does not hold (never built, or dropped by the memory rule) needs no mark: it is built from
  * the files on disk when it is needed. A path no held program contains is only a hint that a source file may have been added.
  */
-function update(message: Extract<Request, { t: 'update' }>): void {
-  const api = compiler;
-  if (api === undefined) {
-    fail(message.id, 'not_initialized', 'the worker has not been initialized');
-    return;
-  }
+function update(api: Compiler, changed: readonly string[], removed: readonly string[]): void {
   const absolute = (rel: string): string => fold(api, `${rootPosix}/${rel}`);
   for (const [config, entry] of [...programs]) {
     // A changed config may mean other options: that program ends and is built from the files when it is next needed.
-    if (message.changed.includes(config)) {
+    if (changed.includes(config)) {
       programs.delete(config);
       continue;
     }
     const holds = (rel: string): boolean => entry.program.getSourceFile(`${rootPosix}/${rel}`) !== undefined;
     const mark: Dirty = entry.dirty ?? { changed: new Set<string>(), removed: new Set<string>(), reparse: false, added: false };
-    for (const rel of message.changed) {
+    for (const rel of changed) {
       if (holds(rel)) {
         mark.changed.add(absolute(rel));
       } else {
@@ -431,7 +475,7 @@ function update(message: Extract<Request, { t: 'update' }>): void {
         mark.added = true;
       }
     }
-    for (const rel of message.removed) {
+    for (const rel of removed) {
       if (holds(rel)) {
         mark.removed.add(absolute(rel));
         mark.reparse = true;
@@ -439,46 +483,92 @@ function update(message: Extract<Request, { t: 'update' }>): void {
     }
     if (mark.changed.size > 0 || mark.removed.size > 0 || mark.added) entry.dirty = mark;
   }
-  send({ t: 'done', id: message.id, asked: 0, answered: 0, ...status() });
 }
 
-/** The relations of the classes and interfaces declared in the requested files (plan 03-25). */
-function relations(message: Extract<Request, { t: 'relations' }>): void {
-  const ready = programFor(message.id, message.config);
-  if (ready === undefined) return;
-  const { api, entry } = ready;
-  let answered = 0;
-  for (const file of message.files) {
-    const source = entry.program.getSourceFile(`${rootPosix}/${file}`);
-    if (source === undefined) continue;
-    const found = collectRelations(entry.checker, source, {
-      api,
-      targetOf: (declaration) => targetOfDeclaration(api, entry, declaration),
-      maxDeclarations: MAX_TARGETS,
-    });
-    if (found.length > 0) answered += 1;
-    for (const item of found) send({ t: 'relation', id: message.id, from: item.from, to: item.to, relation: item.relation });
+const CONFIG_UNREADABLE: BackendFailure = { code: 'config_unreadable', message: 'the config could not be read' };
+
+/** The TypeScript 6 side: the project's own 6.x or the bundled compiler, over the programs this process holds. */
+function sixBackend(api: Compiler): CompilerBackend {
+  compiler = api;
+  return {
+    resolve(config, sites, answer) {
+      const entry = programFor(config);
+      if (entry === undefined) return CONFIG_UNREADABLE;
+      for (const site of sites) {
+        const targets = resolveSite(api, entry, site);
+        if (targets.length > 0) answer(site, targets);
+      }
+      trimPrograms(config);
+      return undefined;
+    },
+    // The relations of the classes and interfaces declared in the requested files (plan 03-25).
+    relations(config, files, found) {
+      const entry = programFor(config);
+      if (entry === undefined) return CONFIG_UNREADABLE;
+      let answered = 0;
+      for (const file of files) {
+        const source = entry.program.getSourceFile(`${rootPosix}/${file}`);
+        if (source === undefined) continue;
+        const relations = collectRelations(entry.checker, source, {
+          api,
+          targetOf: (declaration) => targetOfDeclaration(api, entry, declaration),
+          maxDeclarations: MAX_TARGETS,
+        });
+        if (relations.length > 0) answered += 1;
+        for (const relation of relations) found(relation);
+      }
+      trimPrograms(config);
+      return { answered };
+    },
+    update: (changed, removed) => update(api, changed, removed),
+    status: () => ({ programs: programs.size, reads: takeReads() }),
+    close: () => programs.clear(),
+  };
+}
+
+/** The side that answers for `config`, or undefined after the reason it cannot has been reported for request `id`. */
+function backendFor(id: number, config: string): CompilerBackend | undefined {
+  if (backend === undefined) {
+    fail(id, 'not_initialized', 'the worker has not been initialized');
+    return undefined;
   }
-  trimPrograms(message.config);
-  send({ t: 'done', id: message.id, asked: message.files.length, answered, ...status() });
+  if (!known.has(config)) {
+    fail(id, 'unknown_config', 'the config is not one the worker was told about');
+    return undefined;
+  }
+  return backend;
+}
+
+/** What a finished request reports besides its counts: the programs held, the resident memory and the files read (observation only). */
+const status = (side: CompilerBackend): { programs: number; rssMb: number; reads?: number } => ({ ...side.status(), rssMb: process.memoryUsage.rss() / 1_048_576 });
+
+function relations(message: Extract<Request, { t: 'relations' }>): void {
+  const side = backendFor(message.id, message.config);
+  if (side === undefined) return;
+  const result = side.relations(message.config, message.files, (item) => send({ t: 'relation', id: message.id, from: item.from, to: item.to, relation: item.relation }));
+  if ('code' in result) {
+    fail(message.id, result.code, result.message);
+    return;
+  }
+  send({ t: 'done', id: message.id, asked: message.files.length, answered: result.answered, ...status(side) });
 }
 
 function resolve(message: Extract<Request, { t: 'resolve' }>): void {
-  const ready = programFor(message.id, message.config);
-  if (ready === undefined) return;
-  const { api, entry } = ready;
+  const side = backendFor(message.id, message.config);
+  if (side === undefined) return;
   let answered = 0;
-  for (const site of message.sites) {
-    const targets = resolveSite(api, entry, site);
-    if (targets.length === 0) continue;
+  const failure = side.resolve(message.config, message.sites, (site, targets) => {
     answered += 1;
     send({ t: 'edge', id: message.id, site, targets });
+  });
+  if (failure !== undefined) {
+    fail(message.id, failure.code, failure.message);
+    return;
   }
-  trimPrograms(message.config);
-  send({ t: 'done', id: message.id, asked: message.sites.length, answered, ...status() });
+  send({ t: 'done', id: message.id, asked: message.sites.length, answered, ...status(side) });
 }
 
-function handle(line: string): void {
+async function handle(line: string): Promise<void> {
   const parsed = parseRequest(line, PRECISE_LIMITS.maxLineBytes);
   if (!parsed.ok) {
     fail(null, 'bad_request', parsed.message);
@@ -488,7 +578,7 @@ function handle(line: string): void {
   try {
     switch (message.t) {
       case 'init':
-        init(message);
+        await init(message);
         return;
       case 'resolve':
         resolve(message);
@@ -497,7 +587,12 @@ function handle(line: string): void {
         relations(message);
         return;
       case 'update':
-        update(message);
+        if (backend === undefined) {
+          fail(message.id, 'not_initialized', 'the worker has not been initialized');
+          return;
+        }
+        backend.update(message.changed, message.removed, message.added);
+        send({ t: 'done', id: message.id, asked: 0, answered: 0, ...status(backend) });
         return;
       case 'ping':
         send({ t: 'done', id: message.id, asked: 0, answered: 0 });
@@ -510,7 +605,9 @@ function handle(line: string): void {
   }
 }
 
-// Requests are handled one at a time, in order. stdin ends when the parent closes it or dies: exit then.
+// Requests are handled one at a time, in order: `init` may have to import the TypeScript 7 side, and what follows it waits.
+// stdin ends when the parent closes it or dies: exit then.
+let queue = Promise.resolve();
 let pending = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk: string) => {
@@ -518,12 +615,17 @@ process.stdin.on('data', (chunk: string) => {
   for (let at = pending.indexOf('\n'); at !== -1; at = pending.indexOf('\n')) {
     const line = pending.slice(0, at);
     pending = pending.slice(at + 1);
-    if (line.trim() !== '') handle(line);
+    if (line.trim() !== '') queue = queue.then(() => handle(line));
   }
   if (Buffer.byteLength(pending, 'utf8') > PRECISE_LIMITS.maxLineBytes) {
     fail(null, 'line_too_long', 'a request line was longer than the limit');
     process.exit(3);
   }
 });
-process.stdin.on('end', () => process.exit(0));
+process.stdin.on('end', () => {
+  void queue.then(() => {
+    backend?.close();
+    process.exit(0);
+  });
+});
 process.on('SIGTERM', () => process.exit(0));

@@ -85,9 +85,10 @@ describe('fact-store interface', () => {
     assert.equal(open, undefined);
   });
 
-  it('exports the four error classes, openFactStore, the store-location functions, the SDK catalog functions, the corruption test, the specifier rule, the handle grammar and the lease constructor as values, and nothing else (no fake store)', async () => {
+  it('exports the four error classes, openFactStore, the store-location functions, the SDK catalog functions, the corruption test, the specifier rule, the handle grammar, the lease constructor and the grace period as values, and nothing else (no fake store)', async () => {
     const mod = await import('./index.ts');
     assert.deepStrictEqual(Object.keys(mod).sort(), [
+      'DEFAULT_GC_GRACE_MS',
       'IDLE_MAINTENANCE',
       'MAX_HANDLE_CHARS',
       'SchemaTooNew',
@@ -111,7 +112,7 @@ describe('fact-store interface', () => {
       'resolveStoreLocation',
     ]);
     assert.equal(typeof mod.openFactStore, 'function');
-    assert.deepStrictEqual({ ...mod.IDLE_MAINTENANCE }, { full: true });
+    assert.deepStrictEqual({ ...mod.IDLE_MAINTENANCE }, { full: true, checkIntervalMs: 86_400_000 });
     assert.equal(Object.isFrozen(mod.IDLE_MAINTENANCE), true);
   });
 

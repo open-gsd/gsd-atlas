@@ -122,3 +122,11 @@ This record's contract is proposed to merge into [31-guide-ask-and-tell](31-guid
 What carries over unchanged: the response envelope (data, citations, watermark, `degraded`, `truncated`, `more`, hints), the token budget and cursor, ranking, untrusted-text fencing and CLI parity. What changes: the tool set becomes one named MCP tool per question intent of the Guide (`how`, `impact`, `history`, `check`, `plan`, `review`), generated from a published schema, and every answer names the tier that produced it.
 
 Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-29: a built store without a live file list is not `not_indexed` (Proposed)
+
+Sources: [65-working-set-of-worktrees](65-working-set-of-worktrees.md), section 3 and its amendments of 2026-12-29. Like the rest of this record this is a proposal. The text above is unchanged.
+
+The amendment of 2026-10-17 says that a repository whose store holds nothing to read is not opened by a question and answers `not_indexed`. That changes for one case. A store that somebody built keeps a mark that it was built. A question about a worktree of such a repository indexes that worktree, also when the store holds no file list any more, and also for a worktree that is new or was forgotten. Until the first index is done the answer carries `degraded: reconciling` and a hint that says so. A repository that nobody built still answers `not_indexed` and is not touched, and only `build` creates a store, as before.
+
+`atlas_status` also carries `states`, one entry for each worktree with its state and the reason for it, and the health reason `worktree_failed`. Both are additions to the result.

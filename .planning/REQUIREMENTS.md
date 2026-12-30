@@ -19,6 +19,8 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **FOUND-05**: The Command Runner offers a long-lived `start(spec)` beside `run(spec)` (stdio handles, stop, the same approval and environment filtering), and lint still enforces that no child process starts anywhere else. [ADR 4 and its amendment; SUMMARY cross-cutting 1]
 - [x] **FOUND-06**: The Fact Store holds SDK catalog tables, rule families with their scope, and memory links as typed tables behind the fact-level interface, and its conformance suite passes on both `node:sqlite` and `better-sqlite3`. [ADR 6, 7, 8 amendments]
 - [x] **FOUND-07**: Each v0.2 phase that touches an alpha part records the PRD section 11 verdict for it (keep, extend, evaluate against codegraph, retire) with the evidence, so the alpha is evaluated as it is touched rather than rewritten. [PRD 11]
+- [ ] **FOUND-08**: All text that agents read follows ASD-STE100 Issue 9, new and existing alike: the skills, `.claude/CLAUDE.md`, any skill or command file, the MCP tool descriptions and hook messages, and the files in `okf/`. A test checks what a script can measure and a reviewer checks word choice against the standard. The repository holds only Atlas's own wording of the check, never rule text, dictionary entries or examples of the standard. A file whose approval a rewrite makes outdated is approved again by a person. [Owner direction 2026-12-29; 06-CONTEXT.md D-21 to D-24]
+- [x] **FOUND-09**: A person can limit the hook port to a range in the user settings. `init` picks a random free port inside it and refuses one outside it, says so when none is free, and behaves as before without the setting. Repository settings cannot set it. [Team decision 2026-12-22; 06-CONTEXT.md D-26]
 
 ### Environment Profile (PROF)
 
@@ -106,12 +108,13 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **MAP-11**: Swift and Objective-C questions are answered by codegraph's parser tier wherever no Mac build is available, and the answer says so. [PRD 4.4, 6.3]
 - [ ] **MAP-12**: On a Mac with Xcode, the precise Swift tier (sourcekit-lsp and IndexStoreDB, started through the Command Runner) answers references and call hierarchy labelled with its tier and build watermark, and falls back to the parser tier, saying so, when its index is stale or missing. [PRD 4.4, answer 4; ADR 34 d6, d7; Pitfall 10]
 - [ ] **MAP-13**: Before each Atlas release, and before any out-of-sequence update for a needed fix, the next codegraph version is checked against the team's definition of breakage ("this feature went away" or "this feature was completely rewritten"), with re-index cost and node-id stability recorded beside it; problems found go upstream as feedback. [PRD 3.3, 6.3; Pitfall 5]
-- [ ] **MAP-14**: Effort follows use. A host start wakes no worktree; a worktree a request names is awake (watched and reconciled regularly), so MAP-08's one watcher is one per awake worktree. A compiler starts only when a question needs one, or for the worktree of the request that started the host. After a configured time without a request a worktree sleeps and keeps only its file list; its next request reconciles first, and answers say `reconciling` until that is done. `status` lists each known worktree with its state and the reason, and one worktree's failure stops no other. A codegraph database is built, synced and deleted by the same rule. [ADR 65 section 1; ADR 34]
-- [ ] **MAP-15**: At each start and in idle time Atlas forgets worktrees by comparing its store with git, needing no event: one git no longer lists, at once; one git lists whose folder is gone, after the grace period (`lifecycle.grace`), unless it is locked; one whose folder exists but has had no request for a configured longer time, to be indexed again at its next request. When git cannot be asked, nothing changes. Atlas never deletes, prunes or unlocks a worktree. [ADR 65 section 2; ADR 11]
-- [ ] **MAP-16**: A new or forgotten worktree of a repository somebody has built is indexed at the first request that names it, also when the store holds no other worktree; until that is done the answer says so instead of `not_indexed`. A repository nobody has built still answers `not_indexed`. [ADR 65 section 3; its open question 2 (first question, or only on `build`) is put to the team before this is planned]
-- [ ] **MAP-17**: A file event below another worktree's root (a worktree nested in the main checkout) is dropped by its path before git is asked, so writing files there starts no git process for the outer worktree. [ADR 65 section 4]
-- [ ] **MAP-18**: Compiler answers are stored once per content: the answers of one file form a set with a hash, a snapshot points at sets, and equal sets are stored once whichever tree they came from. A worktree that differs by one line adds only the sets that differ, its answers are the same as before, and the Fact Store and Precise Resolver interfaces do not change. Planned after the store's growth per worktree has been measured with MAP-14 to MAP-17 in place. [ADR 65 section 5 step 1]
+- [x] **MAP-14**: Effort follows use. A host start wakes no worktree; a worktree a request names is awake (watched and reconciled regularly), so MAP-08's one watcher is one per awake worktree. A compiler starts only when a question needs one, or for the worktree of the request that started the host. After a configured time without a request a worktree sleeps and keeps only its file list; its next request reconciles first, and answers say `reconciling` until that is done. `status` lists each known worktree with its state and the reason, and one worktree's failure stops no other. A codegraph database is built, synced and deleted by the same rule. [ADR 65 section 1; ADR 34]
+- [x] **MAP-15**: At each start and in idle time Atlas forgets worktrees by comparing its store with git, needing no event: one git no longer lists, at once; one git lists whose folder is gone, after the grace period (`lifecycle.grace`), unless it is locked; one whose folder exists but has had no request for a configured longer time, to be indexed again at its next request. When git cannot be asked, nothing changes. Atlas never deletes, prunes or unlocks a worktree. [ADR 65 section 2; ADR 11]
+- [x] **MAP-16**: A new or forgotten worktree of a repository somebody has built is indexed at the first request that names it, also when the store holds no other worktree; until that is done the answer says so instead of `not_indexed`. A repository nobody has built still answers `not_indexed`. [ADR 65 section 3; its open question 2 (first question, or only on `build`) is put to the team before this is planned]
+- [x] **MAP-17**: A file event below another worktree's root (a worktree nested in the main checkout) is dropped by its path before git is asked, so writing files there starts no git process for the outer worktree. [ADR 65 section 4]
+- [x] **MAP-18**: Compiler answers are stored once per content: the answers of one file form a set with a hash, a snapshot points at sets, and equal sets are stored once whichever tree they came from. A worktree that differs by one line adds only the sets that differ, its answers are the same as before, and the Fact Store and Precise Resolver interfaces do not change. Planned after the store's growth per worktree has been measured with MAP-14 to MAP-17 in place. [ADR 65 section 5 step 1]
 - [ ] **MAP-19**: A list of references or callers holds every file that a text search finds using the name, or says that places may be missing. That covers a name taken out of a variable that holds a module, a member read from such a variable, and a `require` whose path is computed; each has a test, and a way of taking a name that is not followed is told in the answer instead of left out. [PRD 4.4; ADR 60 d9; trial of 2026-12-25]
+- [x] **MAP-20**: In a project that has TypeScript 7, the compiler tier answers with the project's own 7.x through its published interface instead of falling back to the bundled 6.0.3. Which version Atlas bundles is decided by the owner after a trial of both on gsd-core. [ADR 5; team decision 2026-12-23; 06-CONTEXT.md D-25]
 
 ### Code History (HIST)
 
@@ -300,6 +303,8 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | FOUND-05 | Phase 6 | Pending |
 | FOUND-06 | Phase 5 | Complete |
 | FOUND-07 | Phase 4 | Complete |
+| FOUND-08 | Phase 6 | Pending |
+| FOUND-09 | Phase 6 | Complete |
 | PROF-01 | Phase 4 | Complete |
 | PROF-02 | Phase 9 | Pending |
 | PROF-03 | Phase 4 | Complete |
@@ -369,12 +374,13 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | MAP-11 | Phase 9 | Pending |
 | MAP-12 | Phase 10 | Pending |
 | MAP-13 | Phase 6 | Pending |
-| MAP-14 | Phase 6 | Pending |
-| MAP-15 | Phase 6 | Pending |
-| MAP-16 | Phase 6 | Pending |
-| MAP-17 | Phase 6 | Pending |
-| MAP-18 | Phase 6 | Pending |
+| MAP-14 | Phase 6 | Complete |
+| MAP-15 | Phase 6 | Complete |
+| MAP-16 | Phase 6 | Complete |
+| MAP-17 | Phase 6 | Complete |
+| MAP-18 | Phase 6 | Complete |
 | MAP-19 | Phase 6 | Pending |
+| MAP-20 | Phase 6 | Complete |
 | HIST-01 | Phase 6 | Pending |
 | HIST-02 | Phase 6 | Pending |
 | HIST-03 | Phase 6 | Pending |
@@ -443,8 +449,8 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | EVAL-05 | Phase 6 | Pending |
 
 **Coverage:**
-- v0.2 requirements: 148 total
-- Mapped to phases: 148
+- v0.2 requirements: 151 total
+- Mapped to phases: 151
 - Unmapped: 0
 
 ## Definition of Done
@@ -464,4 +470,4 @@ No measure is time-bound, and no threshold on any measure becomes a gate until t
 
 ---
 *Requirements defined: 2026-12-21*
-*Last updated: 2026-12-21 after the v0.2 roadmap mapped every requirement to one phase (Phases 4 to 13)*
+*Last updated: 2026-12-29: FOUND-08, FOUND-09 and MAP-20 added to Phase 6*

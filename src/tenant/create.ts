@@ -9,7 +9,15 @@
  * while nothing was running.
  */
 import path from 'node:path';
-import { IDLE_MAINTENANCE, StoreClosed, UnknownWorktree, WriterBusy, openFactStore, resolveStoreLocation } from '../fact-store/index.ts';
+import {
+  DEFAULT_GC_GRACE_MS,
+  IDLE_MAINTENANCE,
+  StoreClosed,
+  UnknownWorktree,
+  WriterBusy,
+  openFactStore,
+  resolveStoreLocation,
+} from '../fact-store/index.ts';
 import type { FactStore, MaintenanceResult, ResolveResult, Resolver } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, createAnswerId, createSessionId, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Diagnostic, Envelope, ProjectContextProvider, Request } from '../facts/index.ts';
@@ -32,11 +40,21 @@ import { recordRating } from './rate.ts';
 import { readRepoConfig } from './repo-config.ts';
 import type { RateInput } from './rate.ts';
 import { answerEvent, flightAnswer, flightFailure, isAnsweredKind } from './record.ts';
-import { buildNotes, leaseHeldEnvelope, notIndexedEnvelope, storeUnavailableEnvelope } from './messages.ts';
+import { emptyUntilStored } from './empty-reader.ts';
+import {
+  buildNotes,
+  firstIndexFailed,
+  leaseHeldEnvelope,
+  notIndexedEnvelope,
+  storeUnavailableEnvelope,
+  worktreeBeingIndexed,
+} from './messages.ts';
 import type { LeaseHolderName } from './messages.ts';
 import { createOutputFilter, createTenantProjectProvider, preciseAdapterIds } from './project.ts';
 import type { ProjectProvider } from './project.ts';
-import { createStatusPort } from './status-port.ts';
+import { createStatusPort, mayBeBehind } from './status-port.ts';
+import { createWorkingSet } from './working-set.ts';
+import type { Usable } from './working-set.ts';
 import { BUILD_SCHEMA, MAINTAIN_SCHEMA, STATUS_SCHEMA } from './types.ts';
 import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, TaskReport, Tenant, TenantDeps, TenantStatus, TenantTuning, Turn } from './types.ts';
 
@@ -66,6 +84,12 @@ const WORKTREE_TASKS: ReadonlySet<SingleTask> = new Set<SingleTask>(['reconcile'
  * 02-CONSTANTS.md.
  */
 const MAX_SLICES = 10_000;
+
+/**
+ * How often unused worktrees are looked for while one is awake. The idle round looks too, but a tenant that is asked all
+ * the time has no quiet period for one.
+ */
+const SLEEP_CHECK_MS = 60_000;
 
 /** A repository whose modules name no known precise adapter has no precise tier: the store resolves nothing, and every edge stays grammar-tier. */
 const noPreciseTier: Resolver = async function* () {
@@ -122,6 +146,15 @@ function buildData(worktree: string, result: BuildResult): Record<string, unknow
     failed: result.failed.length,
     failedCodes,
   };
+}
+
+/** What was so before a request read the store. */
+interface Before {
+  readonly waking: boolean;
+  readonly unwatched: boolean;
+  readonly follower: boolean;
+  /** Set when the worktree has had no whole index yet (D-02). */
+  readonly first?: 'running' | 'failed';
 }
 
 export async function createTenant(deps: TenantDeps): Promise<Tenant> {
@@ -267,6 +300,20 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   let startError: string | undefined;
   /** The worktrees a build has read and watched since a start that failed. */
   const builtSince = new Set<string>();
+  /** The worktrees whose wake is in progress, and the work of each. */
+  const waking = new Map<string, Promise<void>>();
+  /** The worktrees whose first index is in progress (D-02). */
+  const indexingFirst = new Set<string>();
+  /** How many builds and maintenance requests run now. */
+  let working = 0;
+  /** The worktrees a build has just read and watched: the Working Set learns of it, and nothing more is done. */
+  const watching = new Set<string>();
+  /** The worktrees asked about in this process: what it wakes when it gains the writer lease. */
+  const asked = new Set<string>();
+  /** The worktree of the request that opened this tenant: its first wake starts the compiler worker ahead. */
+  let opener: string | undefined;
+  /** Set once that was done, or the worktree fell asleep: from then on a compiler starts only for a question. */
+  let openerWarmed = false;
 
   /** The Indexer of this tenant, created on first need. Never after close, never without the writer lease (STO-08). */
   function getIndexer(): Indexer {
@@ -282,6 +329,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         governor,
         clock,
         onNotice: onIndexerNotice,
+        // Nothing waits for this look: the sync that reports it is what a forgetting has to wait for.
+        onUnlisted: () => void workingSet.tidy().catch(ignore),
         ...(projectProvider === undefined ? {} : { outputFilter: createOutputFilter(projectProvider) }),
         ...(source === undefined ? {} : { source }),
         ...(deps.indexer === undefined ? {} : { config: deps.indexer }),
@@ -291,8 +340,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     return indexer;
   }
 
-  /** Whether the Indexer was to cover `worktree` and does not. */
-  const unwatched = (worktree: string): boolean => indexer?.status().unwatched.some((each) => each.worktree === worktree) === true;
+  /** Whether the Indexer was to cover `worktree` and does not, or git cannot read it: either way its facts may be old. */
+  const unwatched = (worktree: string): boolean => mayBeBehind(indexer?.status(), worktree);
 
   /** Who holds the writer lease, when the store can say (`lease.json`); never throws. */
   const holderName = async (): Promise<LeaseHolderName | undefined> => {
@@ -376,7 +425,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   }
 
   /**
-   * Query's read-your-writes port. A worktree nobody built is never indexed because a request named paths (D-11).
+   * Query's read-your-writes port. A worktree nobody built is never indexed because a request named paths (D-11); one
+   * whose first index runs gets the named paths first (D-02).
    * The writer-lease holder asks its Indexer. A follower never writes: it parses the paths into an in-memory overlay
    * for this request only (D-03). The choice is made per call, so a follower that takes the lease over starts using
    * its Indexer with the next request.
@@ -384,7 +434,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   const fresh: FreshPort = {
     async ensureFresh(worktree, paths, waitMs) {
       const status = await store.status();
-      if (!status.worktrees.some((entry) => entry.worktree === worktree)) {
+      if (!indexingFirst.has(worktree) && !status.worktrees.some((entry) => entry.worktree === worktree)) {
         return { complete: true, stalePaths: [], invalid: [] };
       }
       if (!leaseLost && status.writerLeaseHeld) return getIndexer().ensureFresh(worktree, paths, waitMs);
@@ -490,7 +540,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   let query: ReturnType<typeof createQuery>;
   try {
     query = createQuery({
-      store,
+      // While a first index runs, the worktree reads as empty until the store holds something of it (D-02).
+      store: { ...store, at: (worktree) => (indexingFirst.has(worktree) ? emptyUntilStored(store.at(worktree)) : store.at(worktree)) },
       text: tree,
       adr: adrDirectory,
       explain: explainPort,
@@ -498,6 +549,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       status: createStatusPort({
         store,
         indexer: () => indexer,
+        worktreeStates: () => workingSet.status(),
         governor,
         roots,
         ...(deps.knownAdapters === undefined ? {} : { knownAdapters: deps.knownAdapters }),
@@ -511,13 +563,10 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     return abandon(error);
   }
 
-  // The start-up Reconcile (D-02). While an Indexer started for the worktrees the store already indexes has not
-  // finished, `starting` is set: the first request waits for it, but only up to the approved deadline, and every
-  // answer says `reconciling` until it settles. `starting` never rejects; a failure becomes `startError`.
+  // The start of the Indexer covers no worktree (ADR 65 section 2); the Working Set wakes each one a request names.
+  // While it runs `starting` is set. It never rejects; a failure becomes `startError`.
   let starting: Promise<void> | undefined;
   let startAttempted = false;
-  let gate: Promise<void> | undefined;
-  let cancelGate: (() => void) | undefined;
 
   /**
    * Plan 03-29 (Pitfall 5): over a worktree that is already indexed, start the precise tier's worker in the background once
@@ -534,19 +583,30 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     }
   }
 
+  /** The worktrees the store knows that git no longer gives to be watched. Empty when git cannot be asked. */
+  async function goneWorktrees(): Promise<readonly string[]> {
+    const stored = (await store.status()).worktrees.map((entry) => entry.worktree);
+    try {
+      const eligible = eligibleWorktrees(await tree.worktrees(), identity.commonDir);
+      return stored.filter((root) => !eligible.has(root));
+    } catch {
+      // The start asks git itself, and says what is wrong with it.
+      return [];
+    }
+  }
+
   /**
-   * Start the Indexer for `indexed`, the worktrees the store already indexes; it passes over those that are gone. Only
-   * a writer-lease holder calls this (STO-08), and never twice at once.
+   * Start the Indexer covering no worktree: it takes the writer slot and watches the git directory. A gone worktree is
+   * named to it, so that `status` names it and it is dropped once git no longer lists it. Only a writer-lease holder
+   * calls this (STO-08), over a store that indexes something, and never twice at once.
    */
-  function beginIndexing(indexed: readonly string[]): void {
-    if (closed || starting !== undefined || indexed.length === 0) return;
+  function beginIndexing(): void {
+    if (closed || starting !== undefined) return;
     startError = undefined;
     builtSince.clear();
     startAttempted = true;
     const work = (async () => {
-      await getIndexer().start({ worktrees: indexed });
-      // The start-up Reconcile is done and the project has been described: start the compiler worker in the background.
-      warmStart(indexed);
+      await getIndexer().start({ worktrees: await goneWorktrees() });
     })();
     const mine: Promise<void> = work
       .catch((error: unknown) => {
@@ -554,33 +614,198 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       })
       .then(() => {
         if (starting === mine) starting = undefined;
-        cancelGate?.();
-        gate = undefined;
       });
     starting = mine;
   }
 
-  /**
-   * Wait for the start-up to settle or for the approved deadline, whichever comes first. The deadline timer is
-   * cancelled when start finishes first, and by `close()`. Requests that arrive meanwhile share the one wait; once the
-   * deadline has passed a later request does not wait again.
-   */
-  function startupGate(): Promise<void> {
-    if (starting === undefined) return Promise.resolve();
-    gate ??= new Promise<void>((resolve) => {
-      const cancel = clock.after(tuning.startupReconcileDeadlineMs, () => {
-        cancelGate = undefined;
-        resolve();
-      });
-      cancelGate = () => {
-        cancelGate = undefined;
-        gate = undefined;
+  /** The wait of the requests that have nothing to wake while the Indexer is still starting: one deadline for all. */
+  let startWait: { readonly passed: Promise<void>; pass(): void } | undefined;
+
+  /** The first open of a store: settles with the start, or when the approved deadline has run from the first request. */
+  function startedOrLate(): Promise<void> {
+    const running = starting;
+    if (closed || running === undefined) return Promise.resolve();
+    if (startWait !== undefined) return startWait.passed;
+    let resolve = ignore;
+    const passed = new Promise<void>((done) => {
+      resolve = done;
+    });
+    const cancel = clock.after(tuning.startupReconcileDeadlineMs, resolve);
+    const wait = {
+      passed,
+      pass() {
         cancel();
         resolve();
-      };
+      },
+    };
+    startWait = wait;
+    void running.then(() => {
+      wait.pass();
+      if (startWait === wait) startWait = undefined;
     });
-    return gate;
+    return passed;
   }
+
+  /**
+   * Whether other work runs: the start-up, a wake or a first index, a build or a maintenance request, or a sync or a
+   * queued or running job of the Indexer. Idle work neither starts nor goes on beside it.
+   */
+  function idleBusy(): boolean {
+    if (starting !== undefined || waking.size > 0 || working > 0) return true;
+    const now = indexer?.status();
+    return now !== undefined && (now.reconciling || now.queued > 0 || now.running > 0);
+  }
+
+  /**
+   * Hold `worktree` for a build or a maintenance request, which counts as other work until the returned function is
+   * called. A hold that fails counts as nothing: idle work must not be put off for good.
+   */
+  async function holdForWork(worktree: string): Promise<() => void> {
+    working += 1;
+    try {
+      const release = await workingSet.hold(worktree);
+      return () => {
+        working -= 1;
+        release();
+      };
+    } catch (error) {
+      working -= 1;
+      throw error;
+    }
+  }
+
+  let cancelSleepCheck: (() => void) | undefined;
+  /** The check in flight, if any: `close` waits for it. */
+  let sleepCheck: Promise<void> | undefined;
+
+  /** Look for unused worktrees in a while. No timer runs while every worktree is asleep. */
+  function checkForSleepLater(): void {
+    if (closed || cancelSleepCheck !== undefined) return;
+    cancelSleepCheck = clock.after(SLEEP_CHECK_MS, () => {
+      cancelSleepCheck = undefined;
+      // A look is idle work too: beside other work it is put off by the same time.
+      if (idleBusy()) {
+        checkForSleepLater();
+        return;
+      }
+      sleepCheck = workingSet
+        .tidy()
+        .catch(ignore)
+        .then(() => {
+          if (workingSet.status().some((each) => each.state !== 'asleep')) checkForSleepLater();
+        });
+    });
+  }
+
+  /** Start work for one worktree with `read`. Only the two functions below call this. */
+  function bringUp(root: string, read: () => Promise<void>): Promise<void> {
+    checkForSleepLater();
+    // A build has just read it and watched it.
+    if (watching.has(root)) return Promise.resolve();
+    const work = (async () => {
+      try {
+        await starting;
+        await read();
+        // Plan 03-29: the compiler worker starts ahead for the worktree the tenant was opened for, now that it is read.
+        if (root === opener && !openerWarmed) {
+          openerWarmed = true;
+          warmStart([root]);
+        }
+      } finally {
+        waking.delete(root);
+      }
+    })();
+    waking.set(root, work);
+    return work;
+  }
+
+  /** Wake one worktree: watch it and Reconcile it (ADR 65 section 2). The Working Set alone calls this. */
+  function wake(root: string): Promise<void> {
+    return bringUp(root, async () => {
+      // After a start that failed nothing watches, until a build reads the worktree or the lease is gained again.
+      if (startError !== undefined && !builtSince.has(root)) throw new IndexerError('stopped', 'the indexer did not start');
+      await getIndexer().attach(root);
+    });
+  }
+
+  /**
+   * Index a worktree the store does not know, then watch it (D-02). The compiler pass of a build is not run: the first
+   * question that needs the compiler asks for its own sites. The Working Set alone calls this.
+   */
+  function firstIndex(root: string): Promise<void> {
+    indexingFirst.add(root);
+    return bringUp(root, async () => {
+      await getIndexer().build(root);
+      builtSince.add(root);
+      await getIndexer().attach(root);
+    }).finally(() => indexingFirst.delete(root));
+  }
+
+  /**
+   * End the work for one worktree: its watcher and what the Indexer holds in memory, then its compiler. Nothing here
+   * writes to the Fact Store, so the file list and the stored answers stay. Each step runs even if the one before failed;
+   * the first failure is thrown.
+   */
+  async function sleep(root: string): Promise<void> {
+    if (root === opener) openerWarmed = true;
+    let failed: { readonly error: unknown } | undefined;
+    for (const step of [() => indexer?.detach(root), () => tier?.release?.(root)]) {
+      try {
+        await step();
+      } catch (error) {
+        failed ??= { error };
+      }
+    }
+    if (failed !== undefined) throw failed.error;
+  }
+
+  const workingSet = createWorkingSet({
+    clock,
+    limits: tuning,
+    goneGraceMs: deps.graceMs ?? DEFAULT_GC_GRACE_MS,
+    worktreeUse: () => store.worktreeUse(),
+    recordUse: (entries) => store.recordUse(entries),
+    forget: (root) => store.forgetWorktree(root),
+    // A request that arrives while the Indexer is still starting waits no longer than the deadline of the first open.
+    startingWaitMs: () => (starting === undefined ? undefined : tuning.startupReconcileDeadlineMs),
+    wake,
+    index: firstIndex,
+    built: async () => (await store.status()).built,
+    sleep,
+    known: async () => (await store.status()).worktrees.map((entry) => entry.worktree),
+    listed: async () => {
+      try {
+        const entries = await tree.worktrees();
+        const eligible = eligibleWorktrees(entries, identity.commonDir);
+        return entries.map((entry) => ({ ...entry, watchable: eligible.has(entry.path) }));
+      } catch {
+        return null;
+      }
+    },
+    leader: isLeader,
+  });
+
+  /**
+   * A request names `worktree`: wake it, and wait for that no longer than the approved deadline (D-05). A worktree with
+   * nothing to wake (the store does not know it, say) waits for a start that is under way. A failure is not the
+   * request's: what the store holds is still answered. The worktree stays awake until the result is released.
+   */
+  async function useWorktree(worktree: string): Promise<Usable> {
+    asked.add(worktree);
+    const used = await workingSet.use(worktree).catch((): Usable => ({ usable: true, settled: true, release: ignore }));
+    // A wait that ran out has waited long enough.
+    if (used.settled) await startedOrLate();
+    return used;
+  }
+
+  /** Wake a worktree that nobody waits for. */
+  const wakeBeside = (worktree: string): void => {
+    void workingSet.use(worktree).then((used) => used.release(), ignore);
+  };
+
+  /** True when the last wake of `worktree` failed: nothing watches it. */
+  const failedToWake = (worktree: string): boolean =>
+    workingSet.status().some((each) => each.worktree === worktree && each.reason === 'wake_failed');
 
   /** Gaining the lease (a follower took over): start indexing what the store indexes, once. */
   async function applyLease(held: boolean): Promise<void> {
@@ -588,7 +813,12 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     if (held) {
       leaseLost = false;
       if (indexer !== undefined || starting !== undefined) return;
-      beginIndexing((await store.status()).worktrees.map((entry) => entry.worktree));
+      if ((await store.status()).worktrees.length === 0) return;
+      // First, so that the start is not told of a worktree that is about to be forgotten.
+      await workingSet.tidy().catch(ignore);
+      beginIndexing();
+      // What was asked about in this process while it followed is woken now, and no other worktree.
+      for (const root of asked) wakeBeside(root);
       return;
     }
     // Lost: no Indexer, watcher or writer task may outlive the lease. Behave as a follower from here on.
@@ -596,6 +826,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     const running = indexer;
     indexer = undefined;
     if (running !== undefined) await running.stop().catch(ignore);
+    // The Working Set sees that this process follows now: every worktree is asleep.
+    await workingSet.tidy().catch(ignore);
   }
 
   // Idle maintenance (STO-10). The counters feed `status().idle`; a failed step is counted and swallowed.
@@ -652,12 +884,12 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
    * finished, so a healthy store is never vacuumed. The store's `maintain` takes the in-process writer slot, which a
    * running Indexer holds; then `collect` and `compact` (which need the lease, not the slot) do the same work with
    * the same policy (the full request goes with the compact step only after a collect that reported complete), and
-   * `check` closes the pass. A VACUUM that has started cannot be interrupted: it is the one documented exception to
-   * the 200 ms maintenance bound (02-CONSTANTS.md). While the start-up is pending, the slot is left alone: an Indexer
-   * that finds it taken gives up (`lease_held`) and answers then stay old.
+   * a `check` that is due closes the pass. A VACUUM that has started cannot be interrupted: it is the one documented exception to
+   * the 200 ms maintenance bound (02-CONSTANTS.md). While the start-up or a wake is pending, the slot is left alone: an
+   * Indexer that finds it taken gives up (`lease_held`) and answers then stay old.
    */
   async function maintenanceSlice(): Promise<MaintenanceResult> {
-    if (starting === undefined) {
+    if (starting === undefined && waking.size === 0) {
       try {
         return await store.maintain(tuning.maintenanceSliceMs, IDLE_MAINTENANCE);
       } catch (error) {
@@ -665,9 +897,9 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       }
     }
     const collected = await store.collect({ budgetMs: tuning.maintenanceSliceMs });
-    const compacted = await store.compact({ budgetMs: tuning.maintenanceSliceMs, ...(collected.complete ? IDLE_MAINTENANCE : {}) });
+    const compacted = await store.compact({ budgetMs: tuning.maintenanceSliceMs, ...(collected.complete ? { full: IDLE_MAINTENANCE.full } : {}) });
     const complete = collected.complete && compacted.complete;
-    if (complete) await store.check();
+    if (complete) await store.check({ checkIntervalMs: IDLE_MAINTENANCE.checkIntervalMs });
     return {
       complete,
       spentMs: collected.spentMs + compacted.spentMs,
@@ -677,12 +909,15 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
 
   /**
    * One idle round (STO-10): on the lease holder the store upkeep in slices until complete, then a refresh of each
-   * worktree the Indexer covers; on every process the metrics rollup and the index-health gauge. It checks
-   * `shouldYield` before every step and stops quietly when a request has arrived. The full compaction the store
-   * upkeep requests when due is the one step a `shouldYield` cannot interrupt once it has started.
+   * awake worktree; on every process the metrics rollup and the index-health gauge. It checks
+   * `shouldYield` before every step and stops quietly when a request has arrived or other work has begun. It does not
+   * start beside other work at all (`idleBusy`). The full compaction the store upkeep requests when due is the one step
+   * a `shouldYield` cannot interrupt once it has started.
    */
   async function idleRound(shouldYield: () => boolean): Promise<void> {
     if (closed) return;
+    await workingSet.tidy().catch(ignore);
+    if (shouldYield()) return;
     if (await isLeader().catch(() => false)) {
       let complete = false;
       for (let slice = 0; slice < MAX_SLICES && !complete; slice += 1) {
@@ -697,8 +932,10 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
           .worktrees()
           .then((entries) => eligibleWorktrees(entries, identity.commonDir))
           .catch(() => new Map<string, string>());
+        // Only awake worktrees: a sleeping one costs nothing until a request names it.
+        const awake = new Set(workingSet.status().flatMap((each) => (each.state === 'awake' ? [each.worktree] : [])));
         for (const entry of (await store.status()).worktrees) {
-          if (!listed.has(entry.worktree)) continue;
+          if (!listed.has(entry.worktree) || !awake.has(entry.worktree)) continue;
           if (shouldYield()) return;
           // A refresh waits for jobs of its own, so it only takes a turn to be let in and holds no slot meanwhile.
           if ((await attempt(() => Promise.resolve())).kind === 'busy') return;
@@ -722,6 +959,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     clock,
     idleAfterMs: tuning.idleAfterMs,
     run: idleRound,
+    busy: idleBusy,
     onError() {
       idleFailedSteps += 1;
     },
@@ -733,12 +971,15 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   } catch (error) {
     return abandon(error);
   }
-  // A follower starts nothing: no Indexer, no watcher. It starts one when it takes over (`applyLease`).
-  if (opening.writerLeaseHeld) beginIndexing(opening.worktrees.map((entry) => entry.worktree));
+  // No worktree is woken here: the Working Set learns which ones the store knows, and forgets those that are due
+  // before the start is told of the gone ones. A follower forgets nothing and starts nothing: no Indexer, no watcher.
+  // It starts one when it takes over (`applyLease`).
+  await workingSet.tidy().catch(ignore);
+  if (opening.writerLeaseHeld && opening.worktrees.length > 0) beginIndexing();
 
   async function snapshot(): Promise<TenantStatus> {
     // As in `handle`: counts read while the start-up was pending are reported as pending, though it may have settled since.
-    const startingBefore = starting !== undefined;
+    const startingBefore = starting !== undefined || waking.size > 0;
     const storeStatus = await store.status();
     return {
       storeId: identity.storeId,
@@ -748,7 +989,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       indexer: indexer?.status() ?? null,
       governor: governor.status(),
       metrics: metrics.status(),
-      startup: startingBefore || starting !== undefined ? 'pending' : startError !== undefined ? 'failed' : startAttempted ? 'ready' : 'none',
+      startup: startingBefore || starting !== undefined || waking.size > 0 ? 'pending' : startError !== undefined ? 'failed' : startAttempted ? 'ready' : 'none',
       idle: { lastRoundAt: idleLastRoundAt, rounds: idleRounds, failedSteps: idleFailedSteps },
       ...(startError === undefined ? {} : { startError }),
     };
@@ -915,8 +1156,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     worktree: string,
     read: () => Promise<Envelope>,
     started: number,
-    startingBefore: boolean,
-    unwatchedBefore: boolean,
+    before: Before,
   ): Promise<Envelope> {
     let answered: Envelope;
     try {
@@ -935,15 +1175,21 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       });
       throw error;
     }
-    // Until the start-up Reconcile settles, an answer may lag the working tree: say so (D-02).
+    // D-02: a follower indexes nothing and names who does, and a first index that failed left nothing to answer from.
+    const unindexed = !answered.ok && answered.diagnostics[0]?.code === 'not_indexed';
     let lagging = answered;
+    if (before.first === 'failed' && request.kind.startsWith('code_') && (answered.ok || unindexed)) lagging = firstIndexFailed();
+    else if (before.follower && unindexed) lagging = await notIndexed();
+    else if (before.first === 'running' && answered.ok) lagging = { ...answered, hints: [...(answered.hints ?? []), worktreeBeingIndexed()] };
+    // While its worktree is being woken, an answer may lag the working tree: say so (D-02). Another's wake is not its concern.
     const mark = (code: DegradedCode): void => {
       if (lagging.ok && !(lagging.degraded ?? []).includes(code)) lagging = { ...lagging, degraded: [...(lagging.degraded ?? []), code] };
     };
-    if (startingBefore || starting !== undefined) mark('reconciling');
+    if (before.waking || waking.has(worktree)) mark('reconciling');
     // After a start that failed nothing watches the worktree, so what the store holds may be behind.
-    // The same for a worktree the Indexer passed over; before the read too, as it may be covered meanwhile.
-    if ((startError !== undefined && !builtSince.has(worktree)) || unwatchedBefore || unwatched(worktree)) mark('stale');
+    // The same for a worktree that could not be woken or that the Indexer passed over; before the read too, as it may
+    // be covered meanwhile.
+    if ((startError !== undefined && !builtSince.has(worktree)) || failedToWake(worktree) || before.unwatched || unwatched(worktree)) mark('stale');
     const envelope = explained(lagging, worktree);
     const elapsed = clock.now() - started;
     // The last failure of the precise tier, for `tierInfo`: an answer that resolves either names one or clears it.
@@ -973,23 +1219,43 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     async handle(request: Request, worktree: string, turn: Turn = (work) => work()): Promise<Envelope> {
       const started = clock.now();
       idle.touch();
+      opener ??= worktree;
       // Both waits are for jobs of the Indexer, which need slots: they come before the turn.
-      await startupGate();
-      // Read before the query too: the start-up may settle while the query still holds what it read before that.
-      const startingBefore = starting !== undefined;
-      const unwatchedBefore = unwatched(worktree);
-      const read = await query.ready({ ...request, worktree }).catch((error: unknown) => () => Promise.reject(error as Error));
-      return turn(() => answer(request, worktree, read, started, startingBefore, unwatchedBefore));
+      const used = await useWorktree(worktree);
+      try {
+        // Read before the query too: the wake may end while the query still holds what it read before that.
+        const before: Before = {
+          waking: !used.settled || waking.has(worktree),
+          unwatched: unwatched(worktree),
+          follower: !used.usable && used.reason === 'follower',
+          ...(used.first === true ? { first: used.usable ? 'running' : 'failed' } : {}),
+        };
+        const read = await query.ready({ ...request, worktree }).catch((error: unknown) => () => Promise.reject(error as Error));
+        return await turn(() => answer(request, worktree, read, started, before));
+      } finally {
+        used.release();
+      }
     },
 
     async build(worktree: string): Promise<Envelope> {
       idle.touch();
+      // Nothing of this worktree is ended while it is built.
+      const release = await holdForWork(worktree);
       try {
         if (!(await isLeader())) return await leaseHeld();
         const ix = getIndexer();
         const result = await ix.build(worktree);
+        // D-02: from now on a question may index a worktree of this repository that the store does not know.
+        await store.markBuilt();
         await ix.attach(worktree);
         builtSince.add(worktree);
+        asked.add(worktree);
+        watching.add(worktree);
+        try {
+          (await workingSet.use(worktree)).release();
+        } finally {
+          watching.delete(worktree);
+        }
         // Plan 03-29: the compiler is asked about every reference site before the build returns, so the first question is a
         // cache hit. A pass that cannot finish in its bound leaves the build successful, with a note.
         const timedOut = await buildPass(worktree);
@@ -1000,6 +1266,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       } catch (error) {
         return failure(error);
       } finally {
+        release();
         idle.touch();
       }
     },
@@ -1007,6 +1274,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     async maintain(task: MaintainTask, options: MaintainOptions): Promise<Envelope> {
       const tasks: readonly SingleTask[] = task === 'all' ? ALL_TASKS : [task];
       idle.touch();
+      const release = await holdForWork(options.worktree);
       try {
         // Only `resolve` while nothing can answer it (no precise tier is active) needs neither the writer nor an overlay.
         const resolving = hasResolver();
@@ -1023,18 +1291,24 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       } catch (error) {
         return failure(error);
       } finally {
+        release();
         idle.touch();
       }
     },
 
     async freshen(worktree: string, paths: readonly string[]): Promise<'fresh' | 'stale'> {
       idle.touch();
+      asked.add(worktree);
+      const release = await workingSet.hold(worktree);
+      // Somebody edits there: it is woken beside this answer, which does not wait for it.
+      wakeBeside(worktree);
       try {
         const report = await fresh.ensureFresh(worktree, paths, DEFAULT_QUERY_CONFIG.ensureFreshWaitMs);
         return report.complete ? 'fresh' : 'stale';
       } catch {
         return 'stale';
       } finally {
+        release();
         idle.touch();
       }
     },
@@ -1115,17 +1389,24 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     close(): Promise<void> {
       // First thing: nothing may start in a closing Tenant, whatever lease change or start-up is still in flight.
       closed = true;
+      cancelSleepCheck?.();
+      cancelSleepCheck = undefined;
       closing ??= (async () => {
-        cancelGate?.();
+        // Every request that waits for a wake goes on at once.
+        const rested = workingSet.close();
+        startWait?.pass();
         // The Indexer is told first: a sync then ends after the piece it is on, also one that runs beside an idle round or
         // is a step of it. No idle timer may outlive the Tenant, and a round in flight is asked to yield and awaited.
         const running = indexer;
         const stopping = running?.stop().catch(ignore);
         await idle.close();
+        await rested;
+        await sleepCheck;
         await leaseWork.catch(ignore);
         await stopping;
         await starting?.catch(ignore);
-        // The start-up may have created the Indexer after the stop above looked; it is stopped now.
+        await Promise.allSettled([...waking.values()]);
+        // The start-up or a wake may have created the Indexer after the stop above looked; it is stopped now.
         if (indexer !== undefined && indexer !== running) await indexer.stop().catch(ignore);
         await followerModulesLazy.dispose().catch(ignore);
         // The compiler worker ends with the Tenant (TSM-05): its stdin is closed, and it is killed after the grace period.

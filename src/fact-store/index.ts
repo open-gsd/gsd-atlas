@@ -25,7 +25,7 @@ export type { CreateLeaseOptions, Lease, LeaseInfo } from './lease.ts';
 export { decideStoreLocation, defaultCacheRoot, findExistingStore, isSyncedFolderPath, resolveStoreLocation } from './location.ts';
 export type { CacheReason, ResolveStoreLocationInput, StoreLocation, StoreLocationKind } from './location.ts';
 export { IDLE_MAINTENANCE } from './maintain.ts';
-export { openFactStore } from './open.ts';
+export { DEFAULT_GC_GRACE_MS, openFactStore } from './open.ts';
 export type { OpenFactStoreOptions, StoreOpenOptions } from './open.ts';
 export { probeStore } from './probe.ts';
 export type { ProbeOptions, StoreProbe } from './probe.ts';
@@ -74,5 +74,7 @@ export type {
   Tier,
   WorktreeId,
   WorktreeStatus,
+  WorktreeUse,
+  WorktreeUseEntry,
   Writer,
 } from './types.ts';

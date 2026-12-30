@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { compilerWorkerShape, createRealRunner, decide, eslintWorkerShape } from '../command-runner/index.ts';
+import { compilerWorkerShape, createRealRunner, decide, eslintWorkerShape, processListShape } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
 import { SchemaTooNew, catalogFile, findExistingStore, probeStore } from '../fact-store/index.ts';
 import type { ResolveStoreLocationInput } from '../fact-store/index.ts';
@@ -25,7 +25,7 @@ import type { IndexerConfig, ModuleHost } from '../indexer/index.ts';
 import { resolveModules } from '../lang/index.ts';
 import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
-import { ERROR_SCHEMA, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
+import { ERROR_SCHEMA, HOOK_PORT_HINT, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
 import type { GuideStatus, GuidedRefusal, RuleCounts } from '../query/index.ts';
 import { resolveLinterWorkerPath } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
@@ -135,10 +135,12 @@ export function createHost(options: HostOptions): Host {
   const grantedTo = (context: RequestContext): UserPermissions | undefined => permissionsFor(context.origin, context.allowBuild, userList());
   const transport = options.transport ?? (composedContext.origin === 'cli' ? 'in-process' : 'stdio');
   // The compiler and linter workers are started only through the runner's exact built-in shapes (plans 03-19 and 05-28),
-  // built here from the running Node and the package's own worker files. A Host given its own runner was composed with them.
+  // built here from the running Node and the package's own worker files; on macOS the process list is one too (plan 06-25).
+  // A Host given its own runner was composed with them.
   const builtinShapes = (): ReturnType<typeof compilerWorkerShape>[] => [
     compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() }),
     eslintWorkerShape({ execPath: process.execPath, workerPath: resolveLinterWorkerPath() }),
+    ...(process.platform === 'darwin' ? [processListShape()] : []),
   ];
   // Git and the built-in workers: this runner needs no user list.
   const getRunner = (): CommandRunner => (runner ??= createRealRunner({ builtinShapes: builtinShapes() }));
@@ -307,8 +309,9 @@ export function createHost(options: HostOptions): Host {
 
   /**
    * The ONE predicate that says whether a repository has an index to read: a tenant is already open for it, or the
-   * shared location rules find a store file that holds an index (or one written by a newer gsd-atlas, which a tenant
-   * reports as `schema_too_new`). It opens no tenant, takes no lease and writes nothing; the read gate of every
+   * shared location rules find a store file that holds an index, or one that somebody built and that holds none now,
+   * whose worktree a question indexes (D-02), or one written by a newer gsd-atlas, which a tenant reports as
+   * `schema_too_new`. It opens no tenant, takes no lease and writes nothing; the read gate of every
    * non-build request and the `index_state` request both ask it, so they can never disagree. A probe that fails
    * throws, and each caller turns that into its own error envelope.
    */
@@ -317,7 +320,7 @@ export function createHost(options: HostOptions): Host {
     const existing = findExistingStore(locationInput(resolved));
     if (existing === undefined) return false;
     const state = await probeStore(existing);
-    return state === 'indexed' || state === 'newer_schema';
+    return state === 'indexed' || state === 'built_empty' || state === 'newer_schema';
   }
 
   async function repoRequest(request: Request, kind: RepoKind, context: RequestContext): Promise<Envelope> {
@@ -438,7 +441,8 @@ export function createHost(options: HostOptions): Host {
       readProfile: profiles.read,
       ...(await guide.statusParts(repo)),
     });
-    return counted === undefined ? shown : { ...shown, counts: counted };
+    const hinted = options.hookPortOutsideRange?.() === true ? { ...shown, hook_port_hint: HOOK_PORT_HINT } : shown;
+    return counted === undefined ? hinted : { ...hinted, counts: counted };
   }
 
   const withHookPortWarning = (reply: Envelope): Envelope =>
@@ -787,6 +791,8 @@ export function createHost(options: HostOptions): Host {
     sharedDir: config.rules?.sharedDir,
     configIgnored: options.configIgnored === true,
     clock,
+    // The Guide, composed below, opens the session ledger. The exceptions to review are kept in it.
+    reviews: () => guide.keptLedger(),
   });
   /** The rule sets being loaded. */
   const loading = new Set<Promise<unknown>>();
@@ -827,6 +833,7 @@ export function createHost(options: HostOptions): Host {
     resolve: (selection) => resolveRepository(selection, hostCwd, makeTree),
     facts,
     factsRangeOf,
+    readingOf,
     held: (job) => held('rules', classFor('allow'), job),
   };
 
@@ -877,6 +884,7 @@ export function createHost(options: HostOptions): Host {
     verdictMetrics,
     stateDir: options.stateDir,
     diffDeadlineMs: options.diffDeadlineMs,
+    diffBeforeWaitMs: options.diffBeforeWaitMs,
     clock,
     cwd: hostCwd,
     // The very path a `code_*` request takes, with the powers of whoever asked.

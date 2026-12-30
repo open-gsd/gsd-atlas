@@ -2,20 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v0.2
 milestone_name: Guide, Map and Memory
-current_phase: 6
+current_phase: 06
 current_phase_name: Code Map, codegraph Adapter and Code History
-status: planning
-stopped_at: Phase 5 complete, ready to plan Phase 6
-last_updated: "2026-12-26T05:51:14.119Z"
-last_activity: 2026-12-26
-last_activity_desc: Phase 5 complete, transitioned to Phase 6
-state_head: e4d5adef2744d73c28aa4373c78c867d25b70499
+status: executing
+stopped_at: Phase 6 context gathered
+last_updated: "2026-12-30T02:14:37.408Z"
+last_activity: 2026-12-29
+last_activity_desc: Phase 06 execution started
+state_head: 27fe100cd6fe398a5cd8222e7f56f8448f8a0288
 progress:
   total_phases: 10
   completed_phases: 2
-  total_plans: 98
+  total_plans: 163
   completed_plans: 98
-  percent: 20
 ---
 
 # Project State
@@ -25,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-25)
 
 **Core value:** When an agent asks Atlas how to do something in this environment, the answer is the rule it must follow, with the facts and citations behind it, and Atlas holds the agent to it.
-**Current focus:** Phase 6 — Code Map, codegraph Adapter and Code History
+**Current focus:** Phase 06 — Code Map, codegraph Adapter and Code History
 
 ## Current Position
 
-Phase: 6 — Code Map, codegraph Adapter and Code History
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-26 — Quick task 261226-0sl: one damaged worktree no longer holds up the others
+Phase: 06 (Code Map, codegraph Adapter and Code History) — EXECUTING
+Plan: 1 of 65
+Status: Executing Phase 06
+Last activity: 2026-12-29 — Phase 06 execution started
 
 ## Performance Metrics
 
@@ -228,6 +227,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-25T20:57:51.000Z
-Stopped at: Phase 5 complete, ready to plan Phase 6
-Resume file: None
+Last session: 2026-12-29T23:33:54.375Z
+Stopped at: Phase 6 context gathered
+Resume file: .planning/phases/06-code-map-codegraph-adapter-and-code-history/06-CONTEXT.md

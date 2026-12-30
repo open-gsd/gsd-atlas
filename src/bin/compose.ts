@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { compilerWorkerShape, createRealRunner, eslintWorkerShape, hostLauncherShape, launchDetached } from '../command-runner/index.ts';
+import { compilerWorkerShape, createRealRunner, eslintWorkerShape, hostLauncherShape, launchDetached, processListShape } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
 import { defaultCacheRoot } from '../fact-store/index.ts';
 import { diagnostic, systemClock } from '../facts/index.ts';
@@ -60,6 +60,8 @@ export interface ComposeOptions {
   readonly hookPort?: HostOptions['hookPort'];
   /** The hook calls this process refused, for `status`. */
   readonly hookRefusals?: HostOptions['hookRefusals'];
+  /** Whether this process's hook port lies outside the person's range, for `status`. */
+  readonly hookPortOutsideRange?: HostOptions['hookPortOutsideRange'];
   /** This process's start and the host before it, for `status`. Only the resident host records them. */
   readonly hostStart?: HostOptions['hostStart'];
   /** TEST HOOK. Takes every runner this composition builds and returns the one the Host is to use. Production omits it. */
@@ -89,6 +91,10 @@ export interface ComposeOptions {
   readonly resident?: boolean;
   /** What Node's API data is downloaded through. The entry points pass the process's `fetch`; absent, nothing is. */
   readonly fetch?: HostOptions['fetch'];
+  /** TEST HOOK. See `HostOptions.diffDeadlineMs`. */
+  readonly diffDeadlineMs?: number;
+  /** TEST HOOK. See `HostOptions.diffBeforeWaitMs`. */
+  readonly diffBeforeWaitMs?: number;
   /** This process stays, so it loads ahead and rechecks Node's data. Only the resident host sets it. Default false. */
   readonly background?: boolean;
 }
@@ -157,6 +163,7 @@ export function composeHost(options: ComposeOptions): Composed {
     ...(options.resident === true ? { ...resident, outageLog: residentHostPaths(options.env, home) } : {}),
     ...(options.hookPort === undefined ? {} : { hookPort: options.hookPort }),
     ...(options.hookRefusals === undefined ? {} : { hookRefusals: options.hookRefusals }),
+    ...(options.hookPortOutsideRange === undefined ? {} : { hookPortOutsideRange: options.hookPortOutsideRange }),
     ...(options.hostStart === undefined ? {} : { hostStart: options.hostStart }),
     roots,
     engine,
@@ -180,6 +187,8 @@ export function composeHost(options: ComposeOptions): Composed {
     ...(options.tuning === undefined ? {} : { tuning: options.tuning }),
     ...(options.npmRootsPerRepo === undefined ? {} : { npmRootsPerRepo: options.npmRootsPerRepo }),
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    ...(options.diffDeadlineMs === undefined ? {} : { diffDeadlineMs: options.diffDeadlineMs }),
+    ...(options.diffBeforeWaitMs === undefined ? {} : { diffBeforeWaitMs: options.diffBeforeWaitMs }),
     ...(options.background === undefined ? {} : { background: options.background }),
   });
   const client = createInProcessHostClient({ roots, engine, host });
@@ -332,6 +341,8 @@ export interface RunnerOptions {
   readonly origin?: HostOrigin | undefined;
   /** `--allow-build`: an MCP server may use the user's list. Default false. */
   readonly allowBuild?: boolean | undefined;
+  /** Which system's built-ins the runner gets. Defaults to `process.platform`; tests set it. */
+  readonly platform?: NodeJS.Platform | undefined;
 }
 
 /**
@@ -344,11 +355,12 @@ export function makeRunner(options: RunnerOptions): CommandRunner {
   const user = permissionsFor(options.origin ?? 'cli', options.allowBuild === true, options.permissions);
   return createRealRunner({
     env: options.env,
-    // The non-git built-ins (plans 03-19, 03-23 and 05-28): the compiler and linter workers, each accepted only as its
-    // exact shape.
+    // The non-git built-ins (plans 03-19, 03-23, 05-28 and 06-25): the compiler and linter workers, and on macOS the
+    // process list, each accepted only as its exact shape.
     builtinShapes: [
       compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() }),
       eslintWorkerShape({ execPath: process.execPath, workerPath: resolveLinterWorkerPath() }),
+      ...((options.platform ?? process.platform) === 'darwin' ? [processListShape()] : []),
     ],
     ...(user === undefined ? {} : { user }),
   });

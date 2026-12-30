@@ -33,17 +33,26 @@ export const SOURCE_TREE_CODES = {
   excludedByAtlasignore: 'index_excluded_by_atlasignore',
   /** Index exclusions: a `.atlasignore` was not used (too large in total, not valid text, or not a regular file). One pathless warning. */
   atlasignoreUnusable: 'atlasignore_unusable',
+  /** A look was to keep file hashes and could not: git does not tell what they depend on. One pathless info note. */
+  hashesNotKept: 'hashes_not_kept',
+  /** git ran and would not list the worktree: it cannot read the worktree's index (MAP-14). */
+  indexUnreadable: 'git_index_unreadable',
+  /** git could not be used for the worktree for any other reason, such as a git that does not start (MAP-14). */
+  gitUnavailable: 'git_unavailable',
 } as const;
 
 /** Thrown for failures that make a result untrustworthy (a failed git command, a hash batch that does not line up). */
 export class SourceTreeError extends Error {
   /** A stable machine-readable code: a {@link SOURCE_TREE_CODES} value, `git_failed` or `invalid_argument`. */
   readonly code: string;
+  /** Present where the failed command tells that git cannot read the worktree's index. */
+  readonly unreadable?: typeof SOURCE_TREE_CODES.indexUnreadable;
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, unreadable?: typeof SOURCE_TREE_CODES.indexUnreadable) {
     super(message);
     this.name = 'SourceTreeError';
     this.code = code;
+    if (unreadable !== undefined) this.unreadable = unreadable;
   }
 }
 
@@ -58,8 +67,17 @@ export interface ExclusionCounts {
   readonly byAtlasignore: number;
 }
 
+/** What a look that has a time of its own could not do (plan 06-12). */
+export interface LookResult {
+  /**
+   * The paths git did not finish hashing within their share of the look's time, sorted; they are not in `files`. Absent
+   * when there is none, and for a tree that keeps no hashes.
+   */
+  readonly slowPaths?: readonly string[];
+}
+
 /** What a snapshot found. */
-export interface SnapshotResult {
+export interface SnapshotResult extends LookResult {
   /**
    * Repo-relative POSIX path to git blob id (lowercase hex: 40 characters in a SHA-1 repository, 64 in a
    * SHA-256 one; never assume 40). The id is of the working-tree content after git's own line-ending
@@ -69,7 +87,8 @@ export interface SnapshotResult {
   /**
    * One entry per path that was skipped, with a {@link SOURCE_TREE_CODES} code and the path as subject; then, without a
    * subject, at most the three exclusion notes (`index_excluded_by_defaults`, `index_excluded_by_atlasignore` when their
-   * count is above zero, `atlasignore_unusable` when a `.atlasignore` could not be used), in that order.
+   * count is above zero, `atlasignore_unusable` when a `.atlasignore` could not be used), in that order. A look that
+   * was to keep hashes and could not ends the list with `hashes_not_kept`.
    */
   readonly diagnostics: Diagnostic[];
   /** The files the built-in defaults and `.atlasignore` left out of `files`. */
@@ -77,7 +96,7 @@ export interface SnapshotResult {
 }
 
 /** What {@link SourceTree.hashPaths} found: the same shape as a snapshot, for only the paths asked for. */
-export interface HashPathsResult {
+export interface HashPathsResult extends LookResult {
   /** Repo-relative POSIX path to git blob id, for every requested path that could be hashed, sorted by path. */
   readonly files: ReadonlyMap<string, string>;
   /** One entry per requested path that was left out, with a {@link SOURCE_TREE_CODES} code and the path as subject. */
@@ -228,6 +247,11 @@ export interface SourceTreeLook {
   readonly signal: AbortSignal;
   /** The hashes to use again and to add to. Without it every listed file is hashed, as ever. */
   readonly kept?: KeptHashes;
+  /**
+   * How many milliseconds of the look are left. With it, and `kept`, each batch that is hashed has a share of that time,
+   * and a file git does not finish within its share is in `slowPaths` and keeps nobody else from being hashed.
+   */
+  timeLeft?(): number;
 }
 
 /**

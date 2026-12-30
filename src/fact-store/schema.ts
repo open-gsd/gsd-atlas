@@ -40,7 +40,8 @@ export type FileState = (typeof FILE_STATES)[number];
  *
  * Plan 02-11 adds `names_fts` (the fuzzy-name index), `resolution_contexts` and `resolved_edges` to this same
  * unreleased version; plan 03-20 adds `resolved_asked`, derived cache data, the same way, and plan 03-25 adds
- * `resolved_relations` and `relations_asked`. Safe to run on an existing store: every statement is `IF NOT EXISTS`.
+ * `resolved_relations` and `relations_asked`. Plan 06-10 adds the answer sets (`createAnswerSets`), derived cache data too.
+ * Safe to run on an existing store: every statement is `IF NOT EXISTS`.
  */
 export function createSchema(db: Db, fuzzy: FuzzyIndex): void {
   db.exec(`
@@ -255,7 +256,93 @@ CREATE TABLE IF NOT EXISTS relations_asked (
   PRIMARY KEY (snapshot, context_id, file_path)
 ) WITHOUT ROWID;
 `);
+  createAnswerSets(db);
+  createWorktreeUse(db);
   createFuzzyIndex(db, fuzzy);
+}
+
+/**
+ * The compiler's answers, stored once for each content (MAP-18; `answer-sets.ts`). A set holds the edges, the asked marks
+ * and the relations of one file; a pointer says which set a snapshot and context have for a file. Derived data like the
+ * resolved-edge cache above: the tables can be dropped, and the next question asks the compiler again. Additive: they are
+ * created `IF NOT EXISTS`, an older gsd-atlas ignores them and keeps to its own four tables, and the schema version does
+ * not move. A store made before them gains them from the process that may write; a follower that takes the lease over
+ * calls this too. Run it inside a transaction: the readers take the pointer table to mean that all of them are there.
+ */
+export function createAnswerSets(db: Db): void {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS answer_sets (
+  id INTEGER PRIMARY KEY,
+  hash TEXT NOT NULL UNIQUE,
+  relations_asked INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS answer_set_edges (
+  set_id INTEGER NOT NULL,
+  start_line INTEGER NOT NULL,
+  start_column INTEGER NOT NULL,
+  end_line INTEGER NOT NULL,
+  end_column INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  target_path TEXT NOT NULL,
+  target_qualified_name TEXT NOT NULL,
+  target_kind TEXT NOT NULL,
+  target_discriminator TEXT NOT NULL DEFAULT '',
+  resolver TEXT NOT NULL,
+  PRIMARY KEY (set_id, start_line, start_column, end_line, end_column, name,
+               target_path, target_qualified_name, target_kind, target_discriminator)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS answer_set_asked (
+  set_id INTEGER NOT NULL,
+  start_line INTEGER NOT NULL,
+  start_column INTEGER NOT NULL,
+  end_line INTEGER NOT NULL,
+  end_column INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (set_id, start_line, start_column, end_line, end_column, name)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS answer_set_relations (
+  set_id INTEGER NOT NULL,
+  from_qualified_name TEXT NOT NULL,
+  from_kind TEXT NOT NULL,
+  from_discriminator TEXT NOT NULL DEFAULT '',
+  to_path TEXT NOT NULL,
+  to_qualified_name TEXT NOT NULL,
+  to_kind TEXT NOT NULL,
+  to_discriminator TEXT NOT NULL DEFAULT '',
+  relation TEXT NOT NULL CHECK (relation IN ('extends', 'implements', 'overrides')),
+  resolver TEXT NOT NULL,
+  PRIMARY KEY (set_id, from_qualified_name, from_kind, from_discriminator,
+               to_path, to_qualified_name, to_kind, to_discriminator, relation)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS answer_set_relations_by_to ON answer_set_relations (to_path, to_qualified_name);
+
+CREATE TABLE IF NOT EXISTS snapshot_answer_sets (
+  snapshot TEXT NOT NULL,
+  context_id INTEGER NOT NULL,
+  file_path TEXT NOT NULL,
+  set_id INTEGER NOT NULL,
+  PRIMARY KEY (snapshot, context_id, file_path)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS snapshot_answer_sets_by_set ON snapshot_answer_sets (set_id);
+`);
+}
+
+/**
+ * When each worktree was last used, and since when its folder is gone (ADR 65 section 2, MAP-15). Additive: a store made
+ * before the table existed gains it from the process that may write, and the schema version does not move. An older
+ * gsd-atlas ignores it. A follower that takes the lease over calls this too, for it never ran `createSchema`.
+ */
+export function createWorktreeUse(db: Db): void {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS worktree_use (
+  worktree TEXT NOT NULL PRIMARY KEY,
+  last_used_at INTEGER NOT NULL,
+  gone_since INTEGER
+) WITHOUT ROWID;
+`);
 }
 
 /** The `meta` entry that records which fuzzy-name path kept `names_fts` in step with `names`. */

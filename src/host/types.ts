@@ -44,6 +44,8 @@ export interface UserConfig {
   readonly host?: {
     /** The port the resident host serves agent hooks on. Read it with `hookPortOf`, which knows the default. */
     readonly hookPort?: number;
+    /** The ports `init` may choose from, both ends included (D-26). Read it with `hookPortRangeOf`. */
+    readonly hookPortRange?: { readonly from: number; readonly to: number };
   };
   readonly rules?: {
     /** The absolute folder of the rules the person shares over their repositories (D-24). */
@@ -118,6 +120,8 @@ export interface HostOptions {
   readonly hostStart?: Pick<HostStart, 'record' | 'previous'>;
   /** Where the hook route of the process that composed this Host stands, asked when `status` is. Default: `off`. */
   readonly hookPort?: () => HookPortState;
+  /** Whether that process's hook port lies outside the person's range now, asked when `status` is. Default: it does not. */
+  readonly hookPortOutsideRange?: () => boolean;
   /** The hook calls that process refused so far, asked when `status` is. Default: none. */
   readonly hookRefusals?: () => HookRefusals;
   /** The transport reports name. Default: `in-process` for a `cli` Host, `stdio` for another. */
@@ -126,6 +130,11 @@ export interface HostOptions {
   readonly version?: string;
   /** How long one look of the diff check may take, for tests on a busy machine. Default: `DIFF_CHECK_DEADLINE_MS`. */
   readonly diffDeadlineMs?: number | undefined;
+  /**
+   * How long a command waits for the look before it at most, for tests that change files the moment the command is let
+   * go. Default: `BEFORE_WAIT_MS`.
+   */
+  readonly diffBeforeWaitMs?: number | undefined;
   /** False: record no metrics. Default true. */
   readonly metrics?: boolean;
   /**

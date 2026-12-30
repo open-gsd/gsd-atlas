@@ -18,6 +18,8 @@ import {
   drainResidentHost,
   ensureTokens,
   hookPortOf,
+  hookPortRangeOf,
+  isHookPortAllowed,
   loadUserConfig,
   rotateHookToken,
   writeHookPortSetting,
@@ -29,6 +31,7 @@ import type { UserFile, WriteOptions } from './init-files.ts';
 import { HOOK_TIMEOUTS_S, HOOK_TOKEN_ENV, holdsAtlasHooks, renderClaudeHooks } from './init-hooks.ts';
 import type { TokenDelivery } from './init-hooks.ts';
 import { HOOK_PORT_RANGE, pickHookPort } from './init-port.ts';
+import type { AllowedPorts } from './init-port.ts';
 import { installSkills, removeSkills } from './init-skills.ts';
 import { SERVER_NAME, TARGETS } from './init-targets.ts';
 import type { AgentId, McpLaunch, RenderResult, Target } from './init-targets.ts';
@@ -51,8 +54,8 @@ export interface ClaudeInstall {
   readonly userDir: string;
   /** Where the resident host of this user keeps its tokens and socket. */
   readonly hostPaths: HostPaths;
-  /** TEST ONLY: chooses the port of a user who has none. Default `pickHookPort`. */
-  readonly pickPort?: () => Promise<number | undefined>;
+  /** TEST ONLY: chooses the port of a user who has none, in their range when they set one. Default `pickHookPort`. */
+  readonly pickPort?: (range?: AllowedPorts) => Promise<number | undefined>;
   /** How the HTTP hook gets its token. Default `literal` (team decision). */
   readonly tokenDelivery?: TokenDelivery;
 }
@@ -387,9 +390,12 @@ async function changeSkills(target: Target, options: InitOptions, env: InitEnvir
 class Refusal {
   readonly file: string;
   readonly reason: string;
-  constructor(file: string, reason: string) {
+  /** What the person asked for on the command line can not be, so the run writes nothing for any host. */
+  readonly stopsRun: boolean;
+  constructor(file: string, reason: string, stopsRun = false) {
     this.file = file;
     this.reason = reason;
+    this.stopsRun = stopsRun;
   }
 }
 
@@ -400,8 +406,10 @@ interface HookPlan {
   readonly delivery: TokenDelivery;
   /** The port saved in the user configuration now. */
   readonly saved: number | undefined;
-  /** The port to save. Undefined only on a dry run of a user who has none yet. */
+  /** The port to save. Undefined only on a dry run that would have to choose one. */
   readonly port: number | undefined;
+  /** The range the person allows the port to be, when they set one. */
+  readonly range: AllowedPorts | undefined;
 }
 
 type ClaudePlan =
@@ -451,6 +459,18 @@ function hookValues(install: ClaudeInstall, env: InitEnvironment, port: number, 
   return { port, tokenDelivery: delivery, token, nodePath: env.mcp.command, cliEntry: install.cliEntry, timeouts: HOOK_TIMEOUTS_S };
 }
 
+const rangeText = (range: AllowedPorts): string => `${String(range.from)} to ${String(range.to)}`;
+
+/** The draw of a user who has no port that may be used. A string says why none was found. */
+async function choosePort(install: ClaudeInstall, range: AllowedPorts | undefined): Promise<number | string> {
+  const pick = install.pickPort ?? ((allowed?: AllowedPorts) => pickHookPort(allowed === undefined ? {} : { range: allowed }));
+  const port = await pick(range);
+  if (port !== undefined) return port;
+  return range === undefined
+    ? `no_free_hook_port: none of the ports tried between ${String(HOOK_PORT_RANGE.from)} and ${String(HOOK_PORT_RANGE.below - 1)} was free; give one with --hook-port`
+    : `no_free_hook_port: none of the ports from ${rangeText(range)} was free. Free one of them, or change host.hookPortRange in this file.`;
+}
+
 /** Everything that can be wrong with the hooks is found here, and nothing is written. */
 async function planHooks(options: InitOptions, env: InitEnvironment, install: ClaudeInstall): Promise<HookPlan | Refusal> {
   if (!path.isAbsolute(install.userDir)) {
@@ -473,21 +493,26 @@ async function planHooks(options: InitOptions, env: InitEnvironment, install: Cl
     return new Refusal(configFile(install), `${problem.message} Fix the file, then run init again.`);
   }
   const saved = loaded.config.host?.hookPort;
-  let port = options.hookPort ?? saved;
+  const range = hookPortRangeOf(loaded.config);
+  if (options.hookPort !== undefined && range !== undefined && !isHookPortAllowed(options.hookPort, range)) {
+    return new Refusal(
+      configFile(install),
+      `hook_port_outside_range: --hook-port ${String(options.hookPort)} is outside host.hookPortRange, ${rangeText(range)}. Give a port inside it, or change the range.`,
+      true,
+    );
+  }
+  // A saved port outside a range that was set later counts as none: another is drawn, saved and written into the hooks.
+  let port = options.hookPort ?? (saved !== undefined && isHookPortAllowed(saved, range) ? saved : undefined);
   if (port === undefined && !options.dryRun) {
-    port = await (install.pickPort ?? pickHookPort)();
-    if (port === undefined) {
-      return new Refusal(
-        configFile(install),
-        `no_free_hook_port: none of the ports tried between ${String(HOOK_PORT_RANGE.from)} and ${String(HOOK_PORT_RANGE.below - 1)} was free; give one with --hook-port`,
-      );
-    }
+    const chosen = await choosePort(install, range);
+    if (typeof chosen === 'string') return new Refusal(configFile(install), chosen);
+    port = chosen;
   }
   const token = options.rotateHookToken === true ? undefined : await readHookToken(path.join(install.hostPaths.dir, HOOK_TOKEN_FILE));
   if (token instanceof Refusal) return token;
   const rendered = renderClaudeHooks(existing, hookValues(install, env, port ?? hookPortOf(loaded.config), delivery, token ?? UNMADE_TOKEN));
   if (rendered.kind === 'refused') return new Refusal(settings, rendered.reason);
-  return { settings, existing, delivery, saved, port };
+  return { settings, existing, delivery, saved, port, range };
 }
 
 /** Decide what Claude Code gets, before the MCP entry is written: a refused file leaves all of Claude Code as it was. */
@@ -573,7 +598,11 @@ async function installHooks(
     port = hookPortOf(loadUserConfig(install.userDir, {}).config);
   }
   const portAction = !portChanged ? 'unchanged' : configExisted ? 'updated' : 'created';
-  const portChange = plan.port === undefined ? 'choose a free hook port and save it' : `saved hook port ${String(plan.port)}`;
+  const within = plan.range === undefined ? undefined : rangeText(plan.range);
+  const portChange =
+    plan.port === undefined
+      ? `choose a free hook port${within === undefined ? '' : ` from ${within}`} and save it`
+      : `saved hook port ${String(plan.port)}${options.dryRun && within !== undefined ? `, in the range ${within}` : ''}`;
   files.push(claudeFile(config, portAction, portChange));
   if (rotate) files.push(claudeFile(tokenFile, 'updated', 'replaced the hook token'));
 
@@ -836,16 +865,6 @@ async function changeCodex(
   return { files, stderr: [...refused.stderr, ...stderr], diagnostics: refused.diagnostics };
 }
 
-/**
- * With `--remove`, take out the entry an earlier version wrote to the usual place although the environment names another.
- * Nothing is said when that place holds none.
- */
-async function removeEarlierEntry(target: Target, options: InitOptions, env: InitEnvironment): Promise<HostOutcome | null> {
-  if (options.remove !== true || path.resolve(target.file(env.home, env.env)) === path.resolve(target.file(env.home))) return null;
-  const outcome = await registerWith(target, options, { ...env, env: {} });
-  return outcome.result.action === 'removed' || outcome.result.action === 'refused' ? outcome : null;
-}
-
 /** What a person should know after init worked on a host it changes only when named. */
 function namedHostNotes(target: Target, options: InitOptions, action: InitAction): string[] {
   if (action === 'skipped' || action === 'refused' || action === 'unchanged' || options.dryRun) return [];
@@ -915,19 +934,14 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
       files.push(...refused);
       stderrLines.push(...report.stderr);
       diagnostics.push(...report.diagnostics);
+      // Claude Code comes first among the targets, so nothing has been written when its plan stops the run.
+      if (plan.kind === 'refused' && plan.refusal.stopsRun) break;
       continue;
     }
     const outcome = await registerWith(target, options, env);
     hosts.push(outcome.result);
     stderrLines.push(...outcome.stderr);
     if (target.onlyWhenNamed !== undefined) stderrLines.push(...namedHostNotes(target, options, outcome.result.action));
-    const earlier = await removeEarlierEntry(target, options, env);
-    if (earlier !== null) {
-      hosts.push(earlier.result);
-      stderrLines.push(...earlier.stderr);
-      const { action, reason = 'refused', file } = earlier.result;
-      if (action === 'refused') diagnostics.push({ code: 'config_refused', severity: 'error', message: `${target.agent}: ${reason}`, subject: file });
-    }
     if (outcome.result.action === 'refused') {
       diagnostics.push({
         code: 'config_refused',

@@ -55,6 +55,8 @@ async function freePort(): Promise<number> {
 interface World {
   readonly repo: string;
   readonly paths: HostPaths;
+  /** The user settings file of this world. */
+  readonly config: string;
   /** The clock of the host's lifetime, and of nothing else. */
   readonly clock: FakeClock;
   /** Resolves once the host has stopped by itself. */
@@ -67,8 +69,8 @@ interface World {
   holdsEnded(count: number): Promise<void>;
   /** What a signal does to the host. */
   stopHost(): Promise<void>;
-  /** An edit, posted to the hook port as Claude Code's `http` hook posts it. Resolves to the status. */
-  postEdit(): Promise<number>;
+  /** An edit, posted to `port` (default the first hook port) as Claude Code's `http` hook posts it. Resolves to the status. */
+  postEdit(port?: number): Promise<number>;
 }
 
 /** A repository with HOME, XDG and user directories of its own and a free hook port. The caller cleans up. */
@@ -151,6 +153,7 @@ async function makeWorld(t: TestContext): Promise<World> {
   return {
     repo: repo.dir,
     paths,
+    config: path.join(own['GSD_ATLAS_USER_DIR'] as string, 'config.json'),
     clock,
     stopped,
     start() {
@@ -161,8 +164,8 @@ async function makeWorld(t: TestContext): Promise<World> {
     holdsBegun: (count) => reached('the MCP server to hold the host', () => begun >= count),
     holdsEnded: (count) => reached('the host to see the hold end', () => released >= count),
     stopHost: () => serving.stop(),
-    async postEdit() {
-      const reply = await fetch(`http://127.0.0.1:${String(port)}/hooks/claude-code/pre-tool-use`, {
+    async postEdit(to = port) {
+      const reply = await fetch(`http://127.0.0.1:${String(to)}/hooks/claude-code/pre-tool-use`, {
         method: 'POST',
         headers: { authorization: `Bearer ${readToken(paths.hookToken) ?? ''}`, 'content-type': 'application/json' },
         body: fs.readFileSync(EDIT, 'utf8').replaceAll('/work/demo', repo.dir),
@@ -274,6 +277,39 @@ describe('an MCP server and the resident host it is connected to', { skip: proce
     const hello = await sayHello(world.paths);
     assert.ok(hello !== undefined, 'a new host serves');
     assert.notEqual(hello.pid, process.pid);
+  });
+
+  it('a changed setting leaves a held host serving, which ends once its client has gone, and the next one reads it', async (t) => {
+    const world = await makeWorld(t);
+    const mcp = world.start();
+    await mcp.handshake();
+    await callStatus(mcp, world);
+    await world.holdsBegun(1);
+
+    const port = await freePort();
+    fs.writeFileSync(world.config, JSON.stringify({ host: { hookPort: port } }));
+    await world.clock.advance(5 * ONE_CHECK_MS);
+    await assertServing(world, 'a changed setting');
+
+    const exit = await mcp.shutdown();
+    assert.equal(exit.exitCode, 0, stderrOf(exit));
+    await world.holdsEnded(1);
+    // One look, far short of the idle time.
+    await world.clock.advance(ONE_CHECK_MS);
+    await within(CEILING_MS, 'the host with the old settings to stop', world.stopped);
+    assert.equal(readHostRecord(world.paths)?.exit?.reason, 'idle');
+
+    const next = world.start();
+    await next.handshake();
+    await callStatus(next, world);
+    assert.notEqual((await sayHello(world.paths))?.pid, process.pid, 'a new host serves');
+    // The new host opens its hook port after its socket, so the first post can come too early.
+    let status = 0;
+    for (const deadline = Date.now() + HOLD_CEILING_MS; status !== 200 && Date.now() < deadline; ) {
+      status = await world.postEdit(port).catch(() => 0);
+      if (status !== 200) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(status, 200, 'the new host answers on the new hook port');
   });
 
   it('a signal ends a held host', async (t) => {

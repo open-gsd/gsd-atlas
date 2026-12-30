@@ -81,7 +81,7 @@ const contextOf = (reply: Envelope): string => {
   assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
   return (reply.data as { readonly context?: string }).context ?? '';
 };
-const TOLD = (times: number): RegExp => new RegExp(`Atlas was unreachable ${String(times)} times? \\(`);
+const TOLD = (times: number): RegExp => new RegExp(`Atlas gave no answer ${String(times)} times? \\(`);
 const counted = ({ guide }: { readonly guide: HostGuide }): readonly [told: number, pending: number] => {
   const { count, pending } = guide.outageCounts();
   return [count, pending.count];
@@ -100,7 +100,7 @@ describe('an outage counts as told', () => {
     assert.deepEqual(counted(world), [1, 0]);
     assert.equal(lastToldOutage(world.paths)?.at, at(1));
     const next = start(world.guide, 'two');
-    assert.doesNotMatch(contextOf(await next.reply), /unreachable/);
+    assert.doesNotMatch(contextOf(await next.reply), /gave no answer/);
   });
 
   test('not when the reply was not delivered: it waits again, and the next session start is told', async (t) => {
@@ -130,7 +130,7 @@ describe('an outage counts as told', () => {
     const two = start(world.guide, 'two');
     assert.match(contextOf(await two.reply), TOLD(1));
     const three = start(world.guide, 'three');
-    assert.doesNotMatch(contextOf(await three.reply), /unreachable/);
+    assert.doesNotMatch(contextOf(await three.reply), /gave no answer/);
     assert.deepEqual(counted(world), [0, 2]);
 
     await two.settle(true);
@@ -196,7 +196,7 @@ describe('an outage counts as told', () => {
     world.outage(1);
     assert.match(contextOf(await world.guide.tell(sessionStart('one'))), TOLD(1));
     assert.deepEqual(counted(world), [1, 0]);
-    assert.doesNotMatch(contextOf(await world.guide.tell(sessionStart('two'))), /unreachable/);
+    assert.doesNotMatch(contextOf(await world.guide.tell(sessionStart('two'))), /gave no answer/);
   });
 });
 
@@ -270,7 +270,7 @@ describe('over the socket', { skip: process.platform === 'win32' }, () => {
 
       assert.match(contextOf(await post(world, 'two').reply), TOLD(1));
       assert.deepEqual(counted(world), [1, 0]);
-      assert.doesNotMatch(contextOf(await post(world, 'three').reply), /unreachable/);
+      assert.doesNotMatch(contextOf(await post(world, 'three').reply), /gave no answer/);
     });
   }
 });

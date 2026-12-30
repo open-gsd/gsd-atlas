@@ -4,6 +4,7 @@
  * planner. Advice and the rules that could not be checked are listed, never enforced. Nothing here reads or writes: the
  * caller says how often each break was redirected.
  */
+import { fill } from './context.ts';
 import type { Judged, JudgedBreak } from './guide.ts';
 import type { ProfileStatus, Verdict, VerdictBreak } from './verdict.ts';
 
@@ -15,9 +16,18 @@ export const VERDICT_MAX_BREAKS = 50;
 export const ADVICE_MAX = 5;
 /** The most characters of one value of a judgement in a context line. */
 const VALUE_MAX_CHARS = 300;
-export const ESCALATION_INSTRUCTION =
-  'Stop this change. Carry on with other work if you can. Report to the person or the planner: the rule, what was tried ' +
-  'and the exact command that would allow this change.';
+/** Atlas's own words of a verdict. Each `{name}` is a place for a value. */
+export const VERDICT_WORDS = {
+  escalation:
+    'Stop this change. Continue with other work if you can. Give the person or the planner the rule, what you tried and the full command for an exception.',
+  advised: 'Atlas only recommends: {rule}{what}{where}: {way}',
+  what: ' for {key}',
+  where: ' in {path}',
+  moreAdvised: 'Atlas does not show {count} more here.',
+  unchecked: 'Atlas did not check {rule} ({reason}).',
+  checkedLater: 'The edit hook does not check {rule}. `ask check`, the commit check and CI check this rule.',
+} as const;
+export const ESCALATION_INSTRUCTION: string = VERDICT_WORDS.escalation;
 
 export interface BlockInput {
   /** In the judge's order. */
@@ -58,14 +68,14 @@ export const oneLine = (value: string): string =>
   [...value.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ')].slice(0, VALUE_MAX_CHARS).join('');
 
 function advised({ rule, approved_way, target, key }: JudgedBreak): string {
-  const what = key === undefined ? '' : ` for ${oneLine(key)}`;
-  const where = target === undefined ? '' : ` in ${oneLine(target)}`;
-  return `Advised, not enforced: ${oneLine(rule.id)}${what}${where}: ${oneLine(approved_way.text)}`;
+  const what = key === undefined ? '' : fill(VERDICT_WORDS.what, { key: oneLine(key) });
+  const where = target === undefined ? '' : fill(VERDICT_WORDS.where, { path: oneLine(target) });
+  return fill(VERDICT_WORDS.advised, { rule: oneLine(rule.id), what, where, way: oneLine(approved_way.text) });
 }
 
 function notChecked({ rule_id, reason }: Judged['unchecked'][number]): string {
-  if (reason !== 'full_lane_only') return `Not checked: ${oneLine(rule_id)} (${reason}).`;
-  return `Not judged by the edit hook: ${oneLine(rule_id)}. An ask with the intent check, the check at commit and CI judge this rule.`;
+  if (reason !== 'full_lane_only') return fill(VERDICT_WORDS.unchecked, { rule: oneLine(rule_id), reason });
+  return fill(VERDICT_WORDS.checkedLater, { rule: oneLine(rule_id) });
 }
 
 /**
@@ -76,7 +86,7 @@ export function judgementContext({ advice, unchecked }: Pick<Judged, 'advice' | 
   const left = advice.length - ADVICE_MAX;
   const lines = [
     ...advice.slice(0, ADVICE_MAX).map(advised),
-    ...(left > 0 ? [`Advised, not enforced: ${String(left)} more, not listed here.`] : []),
+    ...(left > 0 ? [fill(VERDICT_WORDS.moreAdvised, { count: left })] : []),
     ...unchecked.map(notChecked),
   ];
   return lines.length === 0 ? undefined : lines.join('\n');

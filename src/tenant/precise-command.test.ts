@@ -21,6 +21,7 @@ import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import { createTempGitRepo, makeTempDir, realPath } from '../test-kit/index.ts';
 import type { TempGitRepo } from '../test-kit/index.ts';
 import type { CommandReport, TenantTuning } from './index.ts';
+import { eventually, makeCompilerWorld, settle } from './harness.test.ts';
 import { runApprovedPreciseCommand } from './precise-command.ts';
 
 const TOY = path.resolve(import.meta.dirname, '..', '..', 'test', 'fixtures', 'modules', 'toy');
@@ -396,5 +397,40 @@ describe('runApprovedPreciseCommand (the helper)', () => {
     assert.equal(outcome.report.needsApproval, true);
     assert.equal(runner.starts.length + runner.denials.length, 0);
     assert.equal(outcome.refusal?.degraded, 'needs_approval');
+  });
+});
+
+describe('the compiler of a worktree starts on need (MAP-14)', () => {
+  it('the first request after a host start warms the compiler of its own worktree, and only once', async (t) => {
+    const world = await makeCompilerWorld(t);
+    const [first, second] = world.roots;
+    const host = await world.host();
+
+    assert.equal((await host.find(first)).ok, true);
+    await eventually(() => host.compilers(first) === 1, 'the warm start of the opener');
+    assert.equal((await host.find(second)).ok, true);
+    await settle(20);
+    assert.deepEqual([host.starts(first), host.starts(second)], [1, 0], 'the second worktree is not warmed');
+
+    assert.equal(await host.fallsAsleep(first, second), true, 'both fall asleep');
+    assert.equal((await host.find(first)).ok, true);
+    await settle(20);
+    assert.deepEqual([host.starts(first), host.compilers(first)], [1, 0], 'a later wake of the opener warms nothing');
+  });
+
+  it('after sleep the pool holds no compiler for the root, and the next refs starts one again with the same answer', async (t) => {
+    const world = await makeCompilerWorld(t);
+    const second = world.roots[1];
+    const host = await world.host({ tuning: { idleAfterMs: 2 ** 30, warmStart: false } });
+    const before = await host.refs(second);
+    assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
+    assert.equal(host.compilers(second), 1);
+
+    assert.equal(await host.fallsAsleep(second), true, 'the pool holds no compiler for it');
+    // A changed file that answers the same: what the compiler said before no longer stands for it.
+    fs.appendFileSync(path.join(second, 'src', 'user.ts'), '// changed while asleep\n');
+    const after = await host.refs(second);
+    assert.deepEqual(after.data, before.data);
+    assert.equal(host.starts(second), 2);
   });
 });

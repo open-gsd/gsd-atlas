@@ -207,7 +207,7 @@ test('a patch that goes ahead says only what there is to say', () => {
   assert.equal(codexOutput('PreToolUse', { kind: 'proceed', profile: CONFIRMED }, 'edit'), '');
   const advised = specific(codexOutput('PreToolUse', { kind: 'proceed', profile: UNCONFIRMED }, 'edit'));
   assert.deepEqual(Object.keys(advised), ['hookEventName', 'additionalContext']);
-  assert.match(String(advised['additionalContext']), /advising only/);
+  assert.match(String(advised['additionalContext']), /Atlas only recommends/);
 });
 
 test('a command is never refused before it runs', () => {
@@ -257,7 +257,7 @@ test('the text for twenty breaks stays under the limit and says how many are lef
   ];
   for (const text of texts) {
     assert.ok(String(text).length <= CODEX_BLOCK_MAX_CHARS, `${String(String(text).length)} characters`);
-    assert.match(String(text), /\d+ more breaks are not shown\. Run `gsd-atlas ask check` to see them\./);
+    assert.match(String(text), /Atlas does not show \d+ more breaks\. To see them, run `gsd-atlas ask check`\./);
   }
   assert.match(String(texts[1]), /Not from this session: src\/other\.ts$/);
 });
@@ -271,8 +271,8 @@ test('a session event prints the context, and says when Atlas is unreachable', (
   assert.deepEqual(accepted(codexOutput('PreCompact', verdict)), { systemMessage: 'Atlas session context' });
 
   const gone: SessionOutputInput = { unreachable: 'timeout' };
-  assert.match(String(specific(codexOutput('SessionStart', gone))['additionalContext']), /^Atlas is unreachable: .*\(timeout\)$/);
-  assert.match(String(accepted(codexOutput('PreCompact', gone))['systemMessage']), /^Atlas was unreachable before this compaction: /);
+  assert.match(String(specific(codexOutput('SessionStart', gone))['additionalContext']), /^Atlas does not give an answer\. .*\(timeout\)$/);
+  assert.match(String(accepted(codexOutput('PreCompact', gone))['systemMessage']), /^Atlas gave no answer before this compaction\. /);
 });
 
 test('an unreachable host gives no decision around a tool or at Stop', () => {

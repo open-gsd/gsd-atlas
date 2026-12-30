@@ -12,7 +12,7 @@ import type { Clock, Diagnostic } from '../facts/index.ts';
 import type { Governor } from '../governor/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
 import type { Roots } from '../lang/index.ts';
-import type { ExclusionCounts, SourceTree } from '../source-tree/index.ts';
+import type { ExclusionCounts, KeptHashes, SourceTree } from '../source-tree/index.ts';
 import type { EventSource, WatchMode } from './event-source.ts';
 
 /** Tunables of the Indexer. Defaults: `DEFAULT_INDEXER_CONFIG`. Every key is overridable in config. */
@@ -75,8 +75,19 @@ export interface IndexerDeps {
    * runs reconcile-only: answers stay fresh through Reconcile and `ensureFresh`, never through events.
    */
   readonly source?: EventSource;
+  /**
+   * Makes the memory of the hashes of one covered worktree, so that a Reconcile does not read an unchanged file
+   * again. Default: `createKeptHashes`, which tells the age of a file by the system clock. Not `clock`: it is compared
+   * with times the file system gave.
+   */
+  readonly keptHashes?: () => KeptHashes;
   readonly config?: Partial<IndexerConfig>;
   readonly onNotice?: (notice: IndexerNotice) => void;
+  /**
+   * A worktree that was covered or that the store holds is not in `git worktree list` any more. The Indexer has stopped
+   * watching it and has changed nothing in the store. It is called again at each look while the store still holds it.
+   */
+  readonly onUnlisted?: (root: string) => void;
 }
 
 export type IndexerErrorCode = 'lease_held' | 'unknown_worktree' | 'stopped';
@@ -161,6 +172,8 @@ export interface LastReconcile {
   readonly durationMs: number;
   /** Files its snapshot left out of the index (quick task 261021-re7): by the built-in defaults and by `.atlasignore`. Counts only. */
   readonly excluded: ExclusionCounts;
+  /** How many files git hashed for its look at the tree; the others had a kept hash. */
+  readonly hashed: number;
 }
 
 export interface IndexerStatus {
@@ -181,11 +194,30 @@ export interface IndexerStatus {
   /** The last completed Reconcile, or null before any. */
   readonly lastReconcile: LastReconcile | null;
   /**
+   * How many reported changes were left out because they lie in another worktree that git lists below the one they were
+   * reported for (MAP-17). Such a change starts no git process.
+   */
+  readonly nestedDropped: number;
+  /**
    * The roots that were to be covered and are not, sorted by root: gone, or not to be watched, when their turn came, or
    * their first Reconcile failed. Each is tried again when the worktree set changes and at each idle tick, and leaves once
    * a Reconcile of it succeeded. One git no longer lists leaves at the next change of the set, with its overlay.
    */
   readonly unwatched: readonly UnwatchedWorktree[];
+  /**
+   * The covered roots whose last Reconcile could not read them through git, sorted by root (MAP-14). The facts of one
+   * are as old as its last Reconcile that succeeded. It leaves once a Reconcile of it succeeded, or once it is not covered.
+   */
+  readonly unreadable: readonly UnreadableWorktree[];
+}
+
+/** Why git cannot read a worktree: its index, or git itself. No message of git goes with it. */
+export type UnreadableCode = 'git_index_unreadable' | 'git_unavailable';
+
+/** A covered root git cannot read, and why. */
+export interface UnreadableWorktree {
+  readonly worktree: string;
+  readonly code: UnreadableCode;
 }
 
 /** A root the Indexer was to cover and does not, and why. */
@@ -201,6 +233,7 @@ export interface StartOptions {
    * The worktree roots to cover. Absent: every worktree of the repository, and a worktree added later is covered
    * too. Named: only these (a worktree removed later is still dropped); nothing else is indexed without a build.
    * One that is gone, may not be watched or cannot be reconciled is passed over and the others are covered.
+   * Empty: no worktree is covered until `attach`; the writer slot is taken and the common git directory is watched.
    */
   readonly worktrees?: readonly string[];
 }
@@ -224,8 +257,14 @@ export interface Indexer {
    * Cover one more worktree: subscribe its root (and the git directory, once), then Reconcile it. The Tenant calls
    * this after a successful build. Throws `IndexerError` (`unknown_worktree`, `lease_held`, `stopped`). A `stop()`
    * during the Reconcile ends it early and the call still resolves; `stopped` is for a call made after `stop()`.
+   * A Reconcile that fails for this worktree alone rejects with its error and passes it over, as `start` does.
    */
   attach(worktree: string): Promise<void>;
+  /**
+   * End covering one worktree: its subscription is closed, the call waits for its Reconcile in progress, and the
+   * overlay stays in the store. Nothing happens for a root that is not covered, or after `stop()`.
+   */
+  detach(worktree: string): Promise<void>;
   /**
    * Start covering the repository: subscribe the worktrees (see {@link StartOptions}) and the common git
    * directory, Reconcile each worktree at the `indexing` priority, and arm the idle timer. Resolves when the

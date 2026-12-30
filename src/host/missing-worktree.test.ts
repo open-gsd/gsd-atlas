@@ -14,7 +14,12 @@ import { makeWorld, writeFiles } from './harness.test.ts';
 import type { World } from './harness.test.ts';
 
 interface Status {
-  readonly tenant: { readonly startup: string; readonly startError?: string; readonly indexer: { readonly unwatched: readonly { readonly worktree: string; readonly code: string }[] } | null };
+  readonly tenant: {
+    readonly startup: string;
+    readonly startError?: string;
+    readonly indexer: { readonly unwatched: readonly { readonly worktree: string; readonly code: string }[] } | null;
+    readonly store: { readonly worktrees: readonly { readonly worktree: string }[] };
+  };
 }
 
 /** Poll until `check` holds; the work behind it runs on real I/O. */
@@ -64,7 +69,7 @@ async function restarted(world: World) {
   const ask = (kind: string, args: unknown) => next.handle({ protocol: PROTOCOL_VERSION, kind, args });
   const status = async (): Promise<Status['tenant']> => ((await ask('status', { repo: world.repo.dir })).data as Status).tenant;
   await eventually(async () => (await status()).startup !== 'pending', 'the start-up to settle');
-  return { ask, status };
+  return { ask, status, close: () => next.close() };
 }
 
 /** A built main worktree and a built one beside it, with no Host running. */
@@ -78,22 +83,30 @@ async function twoBuilt(t: TestContext) {
 }
 
 describe('Host: a worktree the start-up passed over', () => {
-  /** It is there again, holding a new file: its answers say `stale` until `notice` makes the Indexer look. */
+  /** It is there again, holding a new file: it is named as unwatched until `notice` makes the Indexer look. */
   async function comesBack(away: string, host: Awaited<ReturnType<typeof restarted>>, world: World, notice: () => Promise<void> | void) {
     writeFiles(away, { 'new.toy': 'fn arrived {\n}\n' });
-    const first = await host.ask('code_find', { name: 'arrived', repo: away });
-    assert.equal(first.ok, true, JSON.stringify(first.diagnostics));
-    assert.doesNotMatch(JSON.stringify(first.data), /new\.toy/);
-    assert.equal(isStale(first), true, 'nothing watches it yet');
+    assert.equal((await host.status()).indexer?.unwatched.length, 1, 'nothing watches it yet');
     assert.equal(isStale(await host.ask('code_find', { name: 'helper', repo: world.repo.dir })), false, 'the other one is watched');
 
     await notice();
-    await eventually(async () => {
-      const found = await host.ask('code_find', { name: 'arrived', repo: away });
-      return JSON.stringify(found.data).includes('new.toy') && !isStale(found);
-    }, 'the worktree to be watched again');
-    assert.deepEqual((await host.status()).indexer?.unwatched, []);
+    await eventually(async () => (await host.status()).indexer?.unwatched.length === 0, 'the worktree to be watched again');
+    const found = await host.ask('code_find', { name: 'arrived', repo: away });
+    assert.match(JSON.stringify(found.data), /new\.toy/, JSON.stringify(found.diagnostics));
+    assert.equal(isStale(found), false);
   }
+
+  it('moved back, the first question about it wakes it and is answered current', async (t) => {
+    const { world, away } = await twoBuilt(t);
+    fs.renameSync(away, `${away}.moved`);
+    const host = await restarted(world);
+    fs.renameSync(`${away}.moved`, away);
+    writeFiles(away, { 'new.toy': 'fn arrived {\n}\n' });
+    const found = await host.ask('code_find', { name: 'arrived', repo: away });
+    assert.match(JSON.stringify(found.data), /new\.toy/, JSON.stringify(found.diagnostics));
+    assert.equal(isStale(found), false);
+    assert.deepEqual((await host.status()).indexer?.unwatched, []);
+  });
 
   it('moved back, it is covered at the next idle tick', async (t) => {
     const { world, clock, away } = await twoBuilt(t);
@@ -122,7 +135,26 @@ describe('Host: a worktree the start-up passed over', () => {
     assert.deepEqual((await host.status()).indexer?.unwatched, [{ worktree: away, code: 'gone' }]);
   });
 
-  it('is forgotten once pruned, so that a new worktree there is not indexed until it is built', async (t) => {
+  it('is forgotten by a later Host once its folder has been gone longer than the grace period, with git left as it is', async (t) => {
+    const { world, clock, away } = await twoBuilt(t);
+    fs.rmSync(away, { recursive: true, force: true });
+    const listed = () => world.repo.git(['worktree', 'list', '--porcelain']);
+    const before = await listed();
+    const stored = async (host: Awaited<ReturnType<typeof restarted>>) => (await host.status()).store.worktrees.map((each) => each.worktree);
+
+    // The first Host after the folder went records since when; the period is the store's `gc.graceMs`, 24 hours.
+    const first = await restarted(world);
+    assert.deepEqual(await stored(first), [world.repo.dir, away].sort());
+    await first.close();
+    await clock.advance(24 * 60 * 60 * 1000 + 1);
+
+    const later = await restarted(world);
+    assert.deepEqual(await stored(later), [world.repo.dir]);
+    assert.equal((await later.ask('code_find', { name: 'helper', repo: world.repo.dir })).ok, true);
+    assert.equal(await listed(), before, 'nothing is pruned, unlocked or removed');
+  });
+
+  it('is forgotten once pruned, and a new worktree there is indexed at its first question', async (t) => {
     const { world, away } = await twoBuilt(t);
     fs.rmSync(away, { recursive: true, force: true });
     const host = await restarted(world);
@@ -132,10 +164,10 @@ describe('Host: a worktree the start-up passed over', () => {
 
     await world.repo.git(['worktree', 'add', '--detach', away, 'HEAD']);
     world.manual.emitWorktrees();
-    const reply = await host.ask('code_find', { name: 'helper', repo: away });
-    assert.deepEqual(
-      reply.diagnostics.map((each) => each.code),
-      ['not_indexed'],
-    );
+    await eventually(async () => {
+      const reply = await host.ask('code_find', { name: 'helper', repo: away });
+      assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+      return JSON.stringify(reply.data).includes('b.toy');
+    }, 'the new worktree to be indexed (D-02)');
   });
 });

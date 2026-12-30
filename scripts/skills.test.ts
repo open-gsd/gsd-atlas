@@ -283,11 +283,11 @@ test('routes to every intent tool', () => {
   // The description is the only part always in context, so it must carry the routing itself.
   const description = router.frontmatter['description'] as string;
   assert.ok(description.includes('atlas_how'), `the ${ROUTER} description must name atlas_how`);
-  for (const moment of [/before planning/i, /before editing/i, /before using an SDK symbol/i]) {
+  for (const moment of [/before you plan a change/i, /before you [^.]*\bedit a file/i, /before you [^.]*\buse an SDK symbol/i]) {
     assert.match(description, moment, `the description must say to ask ${String(moment)}`);
   }
   // D-01: the alpha lookups stay as aliases, and the skill says so.
-  assert.match(router.body, /code_[a-z]+[^\n]*still work/, 'the body must say the code_* lookups still work');
+  assert.match(router.body, /continue to use[^\n]*code_[a-z]+/, 'the body must say the code_* lookups are still available');
 });
 
 test('names atlas_tell for decisions', () => {
@@ -298,7 +298,7 @@ test('names atlas_tell for decisions', () => {
 
 test('says advising only until a person confirms', () => {
   const section = sectionNamed(skillNamed(ROUTER), 'Advising only');
-  assert.match(section, /advising only/i);
+  assert.match(section, /only recommends/i);
   assert.match(section, /a person confirms/i, 'only a person confirms the environment profile');
   assert.ok(section.includes('gsd-atlas profile confirm'), 'the section must name the command a person runs');
   assert.match(section, /agent cannot confirm/i, 'the section must say an agent cannot confirm the profile');
@@ -349,7 +349,7 @@ test('gsd-atlas limits and topics', () => {
   // It sends non-symbol text and an already-known file to grep or a plain read.
   assert.match(router.body, /\bgrep\b/, 'the body must name grep as the route for text that is not a symbol');
   assert.match(router.body, /not a symbol/i, 'the body must say text that is not a symbol goes to grep or reading');
-  assert.match(router.body, /already know/i, 'the body must say a file already known is read directly');
+  assert.match(router.body, /know which file to read, read it/i, 'the body must say a file already known is read directly');
 });
 
 test('degraded codes are real', () => {

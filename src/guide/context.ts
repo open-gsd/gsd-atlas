@@ -38,43 +38,74 @@ export interface SessionRules {
   readonly facts?: 'building' | 'missing' | 'off' | undefined;
 }
 
-const NOT_READY = {
-  building: 'being downloaded. Rules that need them are not checked until they are here.',
-  missing: 'missing. Rules that need them are not checked.',
-  off: 'download turned off.',
+/** Atlas's own words of the session context. Each `{name}` is a place for a value. */
+export const CONTEXT_WORDS = {
+  title: 'Atlas session context',
+  profile: 'Profile: {status}',
+  advising: 'Profile: {status}. Atlas only recommends.',
+  changed: 'Profile: changed. Its inputs are different. Atlas uses the confirmed profile.',
+  tools: 'Atlas tools: {tools}',
+  notAvailable: 'Tools not available: {tools}',
+  notice: {
+    one: 'With this Atlas version, {count} rule can stop an edit in this repository.',
+    many: 'With this Atlas version, {count} rules can stop an edit in this repository.',
+  },
+  lower: '`gsd-atlas rules lower <rule>` makes a rule only recommend.',
+  rules: 'Rules: {parts}. `gsd-atlas status` shows them.',
+  unreadable: { one: '{count} rule file cannot be read', many: '{count} rule files cannot be read' },
+  review: { one: '{count} exception to examine', many: '{count} exceptions to examine' },
+  ended: { one: '{count} exception after its last day', many: '{count} exceptions after their last day' },
+  waiting: { one: '{count} item that waits for approval', many: '{count} items that wait for approval' },
+  failed: 'Atlas cannot read these sources: {sources}',
+  nodeFacts: 'Node facts: {state}',
+  factStates: {
+    building: 'download in progress. Until Atlas has them, it does not check the rules that use them.',
+    missing: 'missing. Atlas does not check the rules that use them.',
+    off: 'the download is off.',
+  },
+  breaks: 'Breaks to correct',
+  checklist: 'Checklist items to complete',
+  noneRecorded: '{title}: none recorded',
+  listHead: '{title}:',
 } as const;
 
-const counted = (count: number, one: string, many: string): string[] => (count === 0 ? [] : [`${String(count)} ${count === 1 ? one : many}`]);
+/** `template` with each `{name}` it holds replaced once. A value is never read for slots of its own. */
+export const fill = (template: string, slots: Readonly<Record<string, string | number>>): string =>
+  template.replace(/\{(\w+)\}/g, (slot, name: string) => String(slots[name] ?? slot));
+
+const counted = (count: number, words: { readonly one: string; readonly many: string }): string[] =>
+  count === 0 ? [] : [fill(count === 1 ? words.one : words.many, { count })];
 
 function noticeLines({ notice }: SessionContext): string[] {
   if (notice === undefined) return [];
-  const rules = `${String(notice.enforced)} ${notice.enforced === 1 ? 'is' : 'are'} enforced`;
-  return [`Rules now block edits in this repository: ${rules}. \`gsd-atlas rules lower <rule>\` turns one into advice.`];
+  const words = notice.enforced === 1 ? CONTEXT_WORDS.notice.one : CONTEXT_WORDS.notice.many;
+  return [`${fill(words, { count: notice.enforced })} ${CONTEXT_WORDS.lower}`];
 }
 
 function ruleLines({ rules }: SessionContext): string[] {
   if (rules === undefined) return [];
   const { unreadable, review, ended, waiting, failed, facts } = rules;
   const parts = [
-    ...counted(unreadable, 'rule file cannot be read', 'rule files cannot be read'),
-    ...counted(review, 'exception to review', 'exceptions to review'),
-    ...counted(ended, 'exception that ended', 'exceptions that ended'),
-    ...counted(waiting, 'that waits for approval', 'that wait for approval'),
-    ...(failed.length === 0 ? [] : [`source failed: ${failed.join(', ')}`]),
+    ...counted(unreadable, CONTEXT_WORDS.unreadable),
+    ...counted(review, CONTEXT_WORDS.review),
+    ...counted(ended, CONTEXT_WORDS.ended),
+    ...counted(waiting, CONTEXT_WORDS.waiting),
+    ...(failed.length === 0 ? [] : [fill(CONTEXT_WORDS.failed, { sources: failed.join(', ') })]),
   ];
   return [
-    ...(parts.length === 0 ? [] : [`Rules: ${parts.join('; ')}. \`gsd-atlas status\` names them.`]),
-    ...(facts === undefined ? [] : [`Node facts: ${NOT_READY[facts]}`]),
+    ...(parts.length === 0 ? [] : [fill(CONTEXT_WORDS.rules, { parts: parts.join('. ') })]),
+    ...(facts === undefined ? [] : [fill(CONTEXT_WORDS.nodeFacts, { state: CONTEXT_WORDS.factStates[facts] })]),
   ];
 }
 
 function profileLine({ status, advising_only }: ProfileStatus): string {
-  if (advising_only) return `Profile: ${status} - Atlas is advising only`;
-  return status === 'changed' ? 'Profile: changed - its inputs differ, and the confirmed profile still applies' : `Profile: ${status}`;
+  if (advising_only) return fill(CONTEXT_WORDS.advising, { status });
+  return status === 'changed' ? CONTEXT_WORDS.changed : fill(CONTEXT_WORDS.profile, { status });
 }
 
+/** An empty list says only that nothing was recorded, not that there is nothing. */
 function list(title: string, items: readonly string[]): string[] {
-  return items.length === 0 ? [`${title}: none`] : [`${title}:`, ...items.map((item) => `- ${item}`)];
+  return items.length === 0 ? [fill(CONTEXT_WORDS.noneRecorded, { title })] : [fill(CONTEXT_WORDS.listHead, { title }), ...items.map((item) => `- ${item}`)];
 }
 
 /** At most `CONTEXT_MAX_CHARS`, ending with the marker when cut, and never between the halves of a surrogate pair. */
@@ -89,14 +120,15 @@ function cap(text: string): string {
 /** The fixed-size lines come first and the outage note last, so a cut takes from the end. */
 export function renderSessionContext(input: SessionContext): string {
   const lines = [
-    'Atlas session context',
+    CONTEXT_WORDS.title,
     profileLine(input.profile),
-    `Atlas tools: ${input.intents.join(', ')}`,
-    ...(input.notBuilt.length === 0 ? [] : [`Not built yet: ${input.notBuilt.join(', ')}`]),
+    fill(CONTEXT_WORDS.tools, { tools: input.intents.join(', ') }),
+    ...(input.notBuilt.length === 0 ? [] : [fill(CONTEXT_WORDS.notAvailable, { tools: input.notBuilt.join(', ') })]),
     ...noticeLines(input),
     ...ruleLines(input),
-    ...list('Open findings', input.openFindings),
-    ...list('Open checklist items', input.openChecklist),
+    // A look that did not finish leaves files unchecked, and nothing looks for checklist items yet.
+    ...list(CONTEXT_WORDS.breaks, input.openFindings),
+    ...list(CONTEXT_WORDS.checklist, input.openChecklist),
     ...(input.outage === undefined || input.outage === '' ? [] : [input.outage]),
   ];
   return cap(lines.join('\n'));

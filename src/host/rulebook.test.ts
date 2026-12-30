@@ -345,8 +345,8 @@ test('two ranges that are judged at once each get their own approved way', async
     const deprecated = [...breaks, ...advice].filter(({ rule }) => rule.id === 'atlas/deprecated-api');
     return { breaks: breaks.length, ways: deprecated.map(({ approved_way }) => approved_way.text) };
   };
-  const advised = { breaks: 0, ways: ['Use an API that Node does not mark as deprecated.'] };
-  const denied = { breaks: 1, ways: ['Use global#Error.isError instead.'] };
+  const advised = { breaks: 0, ways: ['Use an API that is not deprecated in Node.'] };
+  const denied = { breaks: 1, ways: ['Use global#Error.isError.'] };
   assert.deepEqual(await Promise.all(['>=22.0.0', '>=24.0.0', '>=22.0.0'].map(said)), [advised, denied, advised]);
 });
 
@@ -778,8 +778,8 @@ async function saidOf(t: TestContext, catalog: Parameters<typeof factsFrom>[0], 
   };
 }
 
-const GONE_WAY = 'Node removed this API. Use one that every Node version in the `engines` range has.';
-const WIDER_WAY = 'Use an API that every Node version in the `engines` range has, or keep this use behind a published availability test.';
+const GONE_WAY = 'Node removed this API. Use one that all Node versions in the `engines` range have.';
+const WIDER_WAY = 'Use an API that all Node versions in the `engines` range have. If you must use this API, first use a test from the Atlas documents to make sure that it is there.';
 const availabilityOf = ({ breaks }: { readonly breaks: readonly string[] }) => breaks.filter((each) => each.startsWith('api-availability'));
 
 test('an API that Node removed is missing from then on', async (t) => {
@@ -802,7 +802,7 @@ test('an API that Node removed is missing from then on', async (t) => {
   const before = { heads: [headedAs('unwind', 0, 'soot')] };
 
   const unwind = await saidOf(t, all, '>=22.0.0', 'widgets.unwind();');
-  assert.deepEqual([unwind.breaks, unwind.advice], [['api-availability: Use node:widgets#glow instead.'], []]);
+  assert.deepEqual([unwind.breaks, unwind.advice], [['api-availability: Use node:widgets#glow.'], []]);
   assert.match(unwind.statements, /Node no longer has node:widgets#unwind since 22\.0\.0\..* missing in >=22\.0\.0\./);
 
   const without = await saidOf(t, await pagedCatalog(t, needed, released), '>=22.0.0', 'widgets.unwind();');
@@ -821,7 +821,7 @@ test('an API that Node removed is missing from then on', async (t) => {
   // A line of the range still has it, and a newer one removed it.
   assert.deepEqual(availabilityOf(await saidOf(t, all, '^22.0.0', 'widgets.slack();')), []);
   const slack = await saidOf(t, all, '>=22.0.0', 'widgets.slack();');
-  assert.deepEqual(slack.breaks, ['api-availability: Use node:widgets#glow instead.', 'deprecated-api: Use node:widgets#glow instead.']);
+  assert.deepEqual(slack.breaks, ['api-availability: Use node:widgets#glow.', 'deprecated-api: Use node:widgets#glow.']);
   assert.match(slack.statements, /node:widgets#slack is not in every Node version .* missing in >=23\.0\.0\./);
 
   // What holds it says when it came, which says nothing against its removal.
@@ -1079,7 +1079,8 @@ test('a file is judged again when its text, its path or what it is judged by cha
   const lowering = readLoweringConcept('quiet', "---\ntype: Rule Lowering\nx-atlas-lowering: {rule: atlas/experimental-api}\ngenerated: {by: agent:helper, at: '2025-12-01T00:00:00Z'}\nverified: {by: \"human:reviewer\", at: '2026-01-01T00:00:00Z'}\n---\nToo much at once.\n");
   assert.ok(lowering.ok, JSON.stringify(lowering));
   made.state.rules = { ...made.state.rules, lowerings: [{ id: 'quiet', scope: 'repository', concept: lowering.value }] };
-  assert.deepEqual(await again('a lowered rule'), []);
+  // A lowered rule only advises: its use is still found, so that a command that adds one is told of it.
+  assert.deepEqual(await again('a lowered rule'), ['atlas/experimental-api']);
 
   await widgetFacts(made.catalogFile, '2026-12-24T00:00:00.000Z');
   await again('new facts');

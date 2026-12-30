@@ -60,6 +60,14 @@ This guide checks a change before you propose it. It assumes a clone with your e
 
    Each prints one JSON envelope on stdout. `lang test` checks the toy module against its golden files and exits 0 when `ok` is `true`; it exits 1 for an unknown module and 2 for a failed check. `lang list` shows which modules were found and where each came from.
 
+8. If you changed text that an agent reads, such as a skill, a tool description or a hook message, measure it:
+
+   ```sh
+   node --test scripts/ste100.test.ts
+   ```
+
+   A failure names the text, the line and column, and the limit it breaks. Rewrite the text until it passes, and do not add it to the pending list in `scripts/ste100-inventory.ts`. If a text on that list now passes, take it off the list. The test does not judge the words. Ask a reviewer who did not write the text to check them against ASD-STE100. Copy nothing from that standard into the repository.
+
 The change has to clear the same checks in continuous integration: Node 24.16.0 and 26 on Linux and macOS run the build, the tests and the parse-error budget; Node 24.16.0 on Linux runs lint, typecheck, the schema check, the build and a dry run of the release; the grammar rebuild runs on Linux and macOS; continuous integration runs no Windows job (Windows is postponed past the alpha).
 
 A pull request that changes only files under `docs/` and `.planning/`, `README.md` or `GLOSSARY.md` runs one Ubuntu job in place of these, with the tests that read documentation. `node scripts/ci-scope.ts --print-tests` lists them. The check named `Required checks` judges whichever jobs should have run.

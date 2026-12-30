@@ -21,10 +21,20 @@ import type { TenantTuning } from './types.ts';
  * - `resolveBoundMs`: `precise.requestTimeoutMs`, the bound of the eager pass after a build and of a module command (25000 ms).
  * - `resolveBatchSites`: `precise.sitesPerRequest`, the sites one resolver call of the eager pass carries (2000).
  * - `warmStart`: whether the compiler worker is started in the background over an indexed worktree (true; not a constant).
+ *
+ * Source of the working set's three: D-03, D-04 and D-05 of .planning/phases/06-code-map-codegraph-adapter-and-code-history/
+ * 06-CONTEXT.md and the ADR 65 amendment of 2026-12-29 (Proposed).
+ * - `worktreeSleepAfterMs`: the time without a request after which a worktree falls asleep (30 minutes).
+ * - `wakeWaitMs`: the longest a request waits for a sleeping worktree (2000 ms); the same length as the approved
+ *   `indexer.ensureFreshWaitMs`, so that one number says how long a question waits for fresh data.
+ * - `worktreeForgetAfterMs`: the time without a request after which a worktree is forgotten (14 days).
  */
 export const DEFAULT_TENANT_TUNING: TenantTuning = {
   maintenanceSliceMs: 200,
   startupReconcileDeadlineMs: 1500,
+  worktreeSleepAfterMs: 1_800_000,
+  wakeWaitMs: 2_000,
+  worktreeForgetAfterMs: 1_209_600_000,
   idleAfterMs: 30000,
   takeoverRetryMinMs: 10000,
   takeoverRetryMaxMs: 30000,

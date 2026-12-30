@@ -9,6 +9,10 @@
  * later, never earlier than one already waiting, so a submit normally does not re-arm it; when the timer fires it
  * delivers what is due and re-arms for the next deadline. A path is never processed twice at once: an event for a
  * path whose batch is still running is remembered and becomes one fresh entry when that batch ends.
+ *
+ * A Reconcile that is about to index paths takes what the queue still has for them (`takeCovered`): it reads each
+ * file afterwards, so nothing an earlier event could say is lost. An event that arrives later makes a new entry. A
+ * Reconcile that fails hands what it took back (`giveBack`).
  */
 import type { Clock } from '../facts/index.ts';
 
@@ -32,6 +36,13 @@ export interface CoalescingQueue {
    * pending are not in the result. The timer is cancelled when nothing is left waiting.
    */
   flushNow(worktree: string, paths: readonly string[]): ReadonlyMap<string, number>;
+  /**
+   * As `flushNow`, for a caller that reads the files of `paths` from now on: the follow-up of a path whose batch is
+   * running is taken too.
+   */
+  takeCovered(worktree: string, paths: readonly string[]): ReadonlyMap<string, number>;
+  /** Queue what `takeCovered` handed out again, with its first-event times. */
+  giveBack(worktree: string, taken: ReadonlyMap<string, number>): void;
   /** Entries waiting for their deadline. */
   pending(): number;
   /** Cancel the timer, drop every entry, and ignore later events. */
@@ -133,34 +144,54 @@ export function createCoalescingQueue(options: CoalescingQueueOptions): Coalesci
     }
   }
 
+  /** An event of `path` first seen at `firstAt`: a waiting entry, or the follow-up of the batch that is running. */
+  function add(worktree: string, path: string, firstAt: number): void {
+    if (closed) return;
+    const state = running.get(keyOf(worktree, path));
+    if (state === undefined) {
+      enqueue(worktree, path, firstAt);
+    } else if (!state.rerun) {
+      state.rerun = true;
+      state.rerunFirstAt = firstAt;
+    }
+  }
+
+  function flushNow(worktree: string, paths: readonly string[]): ReadonlyMap<string, number> {
+    const taken: Array<[string, number]> = [];
+    for (const path of [...new Set(paths)].sort(compareCodeUnits)) {
+      const key = keyOf(worktree, path);
+      const entry = entries.get(key);
+      if (entry === undefined) continue;
+      entries.delete(key);
+      taken.push([path, entry.firstAt]);
+    }
+    if (entries.size === 0 && timer !== undefined) {
+      timer.cancel();
+      timer = undefined;
+    }
+    return new Map(taken);
+  }
+
   return {
     submit(worktree, path) {
-      if (closed) return;
-      const state = running.get(keyOf(worktree, path));
-      if (state !== undefined) {
-        if (!state.rerun) {
-          state.rerun = true;
-          state.rerunFirstAt = clock.now();
-        }
-        return;
-      }
-      enqueue(worktree, path, clock.now());
+      add(worktree, path, clock.now());
     },
 
-    flushNow(worktree, paths) {
-      const taken: Array<[string, number]> = [];
-      for (const path of [...new Set(paths)].sort(compareCodeUnits)) {
-        const key = keyOf(worktree, path);
-        const entry = entries.get(key);
-        if (entry === undefined) continue;
-        entries.delete(key);
-        taken.push([path, entry.firstAt]);
+    flushNow,
+
+    takeCovered(worktree, paths) {
+      const taken = new Map(flushNow(worktree, paths));
+      for (const path of paths) {
+        const state = running.get(keyOf(worktree, path));
+        if (state?.rerun !== true) continue;
+        state.rerun = false;
+        taken.set(path, state.rerunFirstAt);
       }
-      if (entries.size === 0 && timer !== undefined) {
-        timer.cancel();
-        timer = undefined;
-      }
-      return new Map(taken);
+      return taken;
+    },
+
+    giveBack(worktree, taken) {
+      for (const [path, firstAt] of taken) add(worktree, path, firstAt);
     },
 
     pending: () => entries.size,

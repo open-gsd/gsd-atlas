@@ -11,10 +11,11 @@ import { describe, it } from 'node:test';
 import { DbError, loadDriver, openDatabase } from '../sqlite/index.ts';
 import type { DriverModule } from '../sqlite/index.ts';
 import { FakeClock, makeTempDir, realPath } from '../test-kit/index.ts';
+import { WriterBusy } from './errors.ts';
 import { openFactStore } from './open.ts';
 import type { StoreOpenOptions } from './open.ts';
 import { probeStore } from './probe.ts';
-import type { Resolver, StoreDeps } from './types.ts';
+import type { FactStore, Resolver, StoreDeps } from './types.ts';
 
 const noResolver: Resolver = async function* () {
   // a resolver that resolves nothing
@@ -176,6 +177,165 @@ describe('probeStore', () => {
       assert.deepEqual(fingerprint(place.dir), before);
       const names = fs.readdirSync(place.dir);
       for (const created of ['lease.db', 'lease.json', 'metrics.db']) assert.equal(names.includes(created), false, created);
+    });
+  });
+});
+
+/** Run one statement list on the store file through a connection of its own, and fold the write-ahead log into the file. */
+async function onFile<T>(place: Place, run: (db: Awaited<ReturnType<typeof openDatabase>>) => T): Promise<T> {
+  const db = await openDatabase(place.file, { timeoutMs: 1000 });
+  try {
+    return run(db);
+  } finally {
+    db.close();
+  }
+}
+
+/** The values of the `built` rows of the store file. */
+const builtRows = (place: Place): Promise<string[]> =>
+  onFile(place, (db) =>
+    db
+      .prepare("SELECT value FROM meta WHERE name = 'built'")
+      .all()
+      .map((row) => String(row.value)),
+  );
+
+const insertBuiltRow = (place: Place): Promise<void> => onFile(place, (db) => db.exec("INSERT INTO meta (name, value) VALUES ('built', '1')"));
+
+/** Damage the store so that `quick_check` fails while every table, `meta` among them, can still be read. */
+const failQuickCheck = (place: Place): Promise<void> =>
+  onFile(place, (db) => {
+    db.exec('CREATE TABLE damage (x INTEGER CHECK (x > 0))');
+    db.exec('PRAGMA ignore_check_constraints = ON');
+    db.exec('INSERT INTO damage (x) VALUES (0)');
+  });
+
+/** Open the store of `place` with the writer lease (a second one that is open at the same time follows), on `clock`. */
+function opener(place: Place): (extra?: Partial<StoreOpenOptions>, clock?: FakeClock) => Promise<FactStore> {
+  return (extra = {}, clock = new FakeClock(1000)) =>
+    openFactStore(place.dir, { resolver: noResolver, clock, gitHas: async () => true }, { repo: 'repo', lease: 'acquire', ...extra });
+}
+
+describe('the built mark: a store remembers that somebody built it (D-02)', () => {
+  it('a built store without a live worktree is built_empty', async () => {
+    await inPlace(async (place) => {
+      await makeStore(place);
+      assert.equal(await probeStore(place.location), 'empty', 'created and never built');
+      await insertBuiltRow(place);
+      assert.equal(await probeStore(place.location), 'built_empty', 'built, and no overlay');
+      await addOverlays(place, [['/work/gone', 1]]);
+      assert.equal(await probeStore(place.location), 'built_empty', 'every overlay was dropped');
+      await addOverlays(place, [['/work/main', 0]]);
+      assert.equal(await probeStore(place.location), 'indexed', 'a live overlay still says indexed');
+    });
+  });
+
+  it('a store with a live overlay and no mark gets the mark when a writer opens it, and a follower never writes it', async () => {
+    await inPlace(async (place) => {
+      const open = opener(place);
+      await makeStore(place);
+      const leader = await open();
+      await addOverlays(place, [['/work/main', 0]]);
+      const clock = new FakeClock(1000);
+      let tookOver = (): void => {};
+      const taken = new Promise<void>((resolve) => {
+        tookOver = resolve;
+      });
+      const follower = await open({ takeover: { retryMinMs: 10, retryMaxMs: 10 }, onLeaseChange: () => tookOver() }, clock);
+      try {
+        assert.equal((await follower.status()).writerLeaseHeld, false);
+        assert.deepEqual(await builtRows(place), [], 'a follower writes nothing');
+        await leader.close();
+        await clock.advance(10);
+        await taken;
+        assert.deepEqual(await builtRows(place), ['1'], 'the follower that took over writes it');
+        assert.equal((await follower.status()).built, true);
+      } finally {
+        await follower.close();
+      }
+    });
+    await inPlace(async (place) => {
+      await makeStore(place);
+      await addOverlays(place, [['/work/main', 0]]);
+      await (await opener(place)()).close();
+      assert.deepEqual(await builtRows(place), ['1'], 'the next writer to open a store of an earlier Atlas writes it');
+      await onFile(place, (db) => db.exec('UPDATE overlays SET dropped = 1'));
+      assert.equal(await probeStore(place.location), 'built_empty');
+    });
+    await inPlace(async (place) => {
+      await makeStore(place);
+      await addOverlays(place, [['/work/gone', 1]]);
+      await (await opener(place)()).close();
+      assert.deepEqual(await builtRows(place), [], 'no live overlay: nothing says that somebody built it');
+    });
+  });
+
+  it('markBuilt() twice leaves one row, and a follower is refused like every other write', async () => {
+    await inPlace(async (place) => {
+      const open = opener(place);
+      const leader = await open();
+      const follower = await open();
+      try {
+        assert.equal(typeof leader.markBuilt, 'function', 'the store can be marked');
+        assert.equal((await leader.status()).built, false);
+        await assert.rejects(async () => follower.markBuilt(), WriterBusy);
+        assert.deepEqual(await builtRows(place), []);
+        await leader.markBuilt();
+        await leader.markBuilt();
+        assert.deepEqual(await builtRows(place), ['1']);
+        assert.equal((await leader.status()).built, true);
+        assert.equal((await follower.status()).built, true, 'a follower reads it');
+      } finally {
+        await follower.close();
+        await leader.close();
+      }
+    });
+  });
+
+  it('a store recreated after damage keeps the mark when the damaged file could be read', async () => {
+    await inPlace(async (place) => {
+      await makeStore(place);
+      await insertBuiltRow(place);
+      await failQuickCheck(place);
+      fs.writeFileSync(path.join(place.dir, 'dirty'), '1');
+      const store = await opener(place)();
+      try {
+        const status = await store.status();
+        assert.notEqual(status.rebuiltAfterCorruption, undefined, 'the damaged file was moved aside');
+        assert.equal(status.built, true);
+      } finally {
+        await store.close();
+      }
+      assert.equal(await probeStore(place.location), 'built_empty');
+    });
+    await inPlace(async (place) => {
+      await makeStore(place);
+      await insertBuiltRow(place);
+      const store = await opener(place)();
+      try {
+        await failQuickCheck(place);
+        assert.equal((await store.check()).ok, false);
+        const status = await store.status();
+        assert.notEqual(status.rebuiltAfterCorruption, undefined, 'check moved the damaged file aside');
+        assert.equal(status.built, true);
+      } finally {
+        await store.close();
+      }
+    });
+  });
+
+  it('a store recreated from a file that could not be read is empty', async () => {
+    await inPlace(async (place) => {
+      await makeStore(place);
+      await insertBuiltRow(place);
+      fs.writeFileSync(place.file, 'this is not a database file at all, it is just text'.repeat(40));
+      const store = await opener(place)();
+      try {
+        assert.equal((await store.status()).built, false);
+      } finally {
+        await store.close();
+      }
+      assert.equal(await probeStore(place.location), 'empty');
     });
   });
 });

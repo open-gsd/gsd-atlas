@@ -53,6 +53,33 @@ export function readShortFile(file: string, flags = 0): string | undefined {
   }
 }
 
+/** A file of a git directory as last read: what `lstat` said of it then, and what it held. */
+export interface SeenFile {
+  readonly mtimeNs: bigint;
+  readonly size: bigint;
+  readonly ino: bigint;
+  readonly text: string;
+}
+
+/**
+ * `file` as it is now: `seen` while its `lstat` time, size and inode are the same, so that a look at many worktrees
+ * costs one `lstat` for each file that did not change, and otherwise what `read` gives. Undefined when the file is not
+ * there, or `read` gives `''`: there is nothing to keep, and the next look reads again.
+ */
+export function readIfChanged(file: string, seen: SeenFile | undefined, read: (file: string) => string): SeenFile | undefined {
+  let stat: fs.BigIntStats;
+  try {
+    // Taken before the read: a change in between shows at the next look.
+    stat = fs.lstatSync(file, { bigint: true });
+  } catch {
+    return undefined;
+  }
+  const { mtimeNs, size, ino } = stat;
+  if (seen !== undefined && seen.mtimeNs === mtimeNs && seen.size === size && seen.ino === ino) return seen;
+  const text = read(file);
+  return text === '' ? undefined : { mtimeNs, size, ino, text };
+}
+
 /** The first `gitdir:` value of a `.git` file, or undefined. */
 function readGitDirLine(dotGit: string): string | undefined {
   for (const line of (readShortFile(dotGit) ?? '').split(/\r?\n/)) {

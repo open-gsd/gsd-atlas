@@ -59,8 +59,8 @@ const newLog = (): TreeLog => ({ hashPaths: [], snapshots: 0, unignored: [], rea
 /** Wraps a Source Tree so a test can see which paths were hashed and read. */
 function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
   return (tree) => ({
-    // The Indexer takes no look; only the diff check does.
-    during: (look) => tree.during(look),
+    // A Reconcile takes its snapshot through a look, so a look is recorded as the tree is.
+    during: (look) => recordingTree(log)(tree.during(look)),
     snapshot: (worktree) => {
       log.snapshots += 1;
       return tree.snapshot(worktree);
@@ -755,7 +755,9 @@ describe('Indexer ensureFresh, the hash and parse race, failures and status', ()
       watchMode: 'reconcile-only',
       reconciling: false,
       lastReconcile: null,
+      nestedDropped: 0,
       unwatched: [],
+      unreadable: [],
     });
     await world.indexer.build(world.dir);
     assert.equal(world.indexer.status().lastIndexedAt, 1000, 'the injected clock, not the wall clock');
@@ -777,7 +779,9 @@ describe('Indexer ensureFresh, the hash and parse race, failures and status', ()
       watchMode: 'reconcile-only',
       reconciling: false,
       lastReconcile: null,
+      nestedDropped: 0,
       unwatched: [],
+      unreadable: [],
     });
 
     const manual = createManualEventSource();
