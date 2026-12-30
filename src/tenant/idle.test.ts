@@ -754,7 +754,8 @@ describe('idle work waits for other work (MAP-14)', () => {
       assert.equal(await rounds(), 0);
 
       attach.pass();
-      await settle(20);
+      // `pending` covers a wake that runs, and no round starts beside one.
+      await eventually(async () => (await tenant.status()).startup === 'ready', 'the wake to end');
       await fake.advance(IDLE);
       await eventually(async () => (await rounds()) === 1, 'the round after the wake');
     } finally {
@@ -805,13 +806,15 @@ describe('idle work waits for other work (MAP-14)', () => {
         await eventually(() => looks() > seen, 'a look at the worktrees');
       }
     };
+    /** Set when the work has got to the Indexer: the worktree is held by then. */
+    let running = false;
     const work: ReadonlyArray<readonly [string, () => () => Promise<unknown>]> = [
       [
         'maintain',
         () => {
           const gate = held();
           const reconcile = made.reconcile.bind(made);
-          made.reconcile = async (worktree) => (await gate.passed, reconcile(worktree));
+          made.reconcile = async (worktree) => ((running = true), await gate.passed, reconcile(worktree));
           const reply = tenant.maintain('reconcile', { worktree: repo.dir });
           return () => (gate.pass(), reply);
         },
@@ -820,7 +823,7 @@ describe('idle work waits for other work (MAP-14)', () => {
         'freshen',
         () => {
           const gate = held();
-          made.ensureFresh = async () => (await gate.passed, { complete: true, stalePaths: [], invalid: [] });
+          made.ensureFresh = async () => ((running = true), await gate.passed, { complete: true, stalePaths: [], invalid: [] });
           const reply = tenant.freshen(repo.dir, ['a.toy']);
           return () => (gate.pass(), reply);
         },
@@ -830,9 +833,10 @@ describe('idle work waits for other work (MAP-14)', () => {
       // Awake again for this piece of work.
       assert.equal((await tenant.handle(find('helper', repo.dir), repo.dir)).ok, true);
       detached.length = 0;
+      running = false;
       const end = begin();
       try {
-        await settle(20);
+        await eventually(() => running, `${name} to reach the Indexer`);
         await fake.advance(DEFAULT_TENANT_TUNING.worktreeSleepAfterMs + 1);
         await lookTwice();
         assert.deepEqual([...detached], [], `${name} holds the worktree`);

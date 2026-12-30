@@ -14,7 +14,7 @@ import type { CheckResult, FactStore, MaintenanceOptions, MaintenanceResult, Res
 import { lifecycleTestHooks, resetLifecycleTestHooks } from '../fact-store/lifecycle.ts';
 import { FakeClock } from '../test-kit/index.ts';
 import { DEFAULT_TENANT_TUNING } from './index.ts';
-import { buildOk, captureStore, eventually, find, makeTenantWorld, recordingMetrics, settle, within } from './harness.test.ts';
+import { buildOk, captureStore, countingClock, eventually, find, makeTenantWorld, recordingMetrics, within } from './harness.test.ts';
 
 const IDLE = DEFAULT_TENANT_TUNING.idleAfterMs;
 const SLICE = DEFAULT_TENANT_TUNING.maintenanceSliceMs;
@@ -233,14 +233,17 @@ describe('Tenant idle loop asks for the idle policy (STO-05)', () => {
         return store.maintain(budgetMs, options);
       },
     }));
-    const tenant = await world.open({ clock: fake, openStore: capture.open, metrics: rec.metrics });
+    const clock = countingClock(fake);
+    const tenant = await world.open({ clock, openStore: capture.open, metrics: rec.metrics });
     await tenant.handle(find('sym0', world.repo.dir), world.repo.dir);
     await fake.advance(IDLE);
     await within(inside, 'store.maintain to be entered');
 
     await within(tenant.handle(find('sym0', world.repo.dir), world.repo.dir), 'a request during the round');
+    assert.equal(clock.activeDelays().includes(IDLE), false, 'no timer is armed during a round');
     release();
-    await settle(20);
+    // The round that yielded arms the timer again only when it has returned.
+    await eventually(() => clock.activeDelays().includes(IDLE), 'the round that yielded to return');
     assert.equal((await tenant.status()).idle.rounds, 0, 'a round that yielded is not a finished round');
     assert.equal(calls, 1, 'no slice started after the request');
     assert.equal(vacuums.count, 0, 'and no VACUUM ran while a request was being answered');
