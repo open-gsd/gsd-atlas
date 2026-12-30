@@ -25,8 +25,22 @@ import { STORE_FILE_NAME } from '../src/fact-store/schema.ts';
 import { PROTOCOL_VERSION } from '../src/facts/index.ts';
 import type { Envelope } from '../src/facts/index.ts';
 
-/** The tables that hold what the compiler answered. Plan 06-10 changes how they are keyed, so they are shown apart. */
-export const ANSWER_TABLES: readonly string[] = ['resolution_contexts', 'resolved_edges', 'resolved_asked', 'resolved_relations', 'relations_asked'];
+/**
+ * The tables that hold what the compiler answered, shown apart from the rest: the answer sets of plan 06-10, their rows and
+ * pointers, the contexts, and the four tables that earlier builds wrote the rows to for each snapshot.
+ */
+export const ANSWER_TABLES: readonly string[] = [
+  'resolution_contexts',
+  'answer_sets',
+  'answer_set_edges',
+  'answer_set_asked',
+  'answer_set_relations',
+  'snapshot_answer_sets',
+  'resolved_edges',
+  'resolved_asked',
+  'resolved_relations',
+  'relations_asked',
+];
 
 export interface Amount {
   readonly rows: number;

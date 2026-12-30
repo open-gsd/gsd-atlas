@@ -22,6 +22,7 @@ import type { ScriptedRelation } from '../precise-resolver/index.ts';
 import { openDatabase } from '../sqlite/index.ts';
 import type { Db, DriverName } from '../sqlite/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
+import { STORED_ROWS } from './answer-sets.ts';
 import { contextKey, overlaySnapshotId, siteId } from './cache.ts';
 import { UnknownWorktree, WriterBusy } from './errors.ts';
 import { openFactStore } from './open.ts';
@@ -546,8 +547,14 @@ function deferred(): { readonly promise: Promise<void>; readonly open: () => voi
   return { promise, open };
 }
 
+/**
+ * Where the rows of a table of the resolved-edge cache are, for a `FROM` clause: since the answer sets (plan 06-10) they
+ * are in a set or in the table an earlier build wrote. Any other table is itself.
+ */
+const storedIn = (table: string): string => (STORED_ROWS as Readonly<Record<string, string>>)[table] ?? table;
+
 /** Row count of a table, read through a second connection. */
-const count = (db: Db, table: string): number => Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n);
+const count = (db: Db, table: string): number => Number(db.prepare(`SELECT count(*) AS n FROM ${storedIn(table)}`).get()?.n);
 
 /**
  * A resolver that binds both sites to `run` and records every call (`seen`), so call counts and arguments can be
@@ -722,7 +729,7 @@ for (const driver of DRIVERS) {
           assert.equal(refs.degraded, undefined);
           assert.deepStrictEqual(tiers(refs.data), BOTH_PRECISE);
           const rows = peek
-            .prepare('SELECT e.snapshot AS snapshot, c.ctx AS ctx FROM resolved_edges e JOIN resolution_contexts c ON c.id = e.context_id')
+            .prepare(`SELECT e.snapshot AS snapshot, c.ctx AS ctx FROM ${STORED_ROWS.resolved_edges} e JOIN resolution_contexts c ON c.id = e.context_id`)
             .all()
             .map((row) => [row.snapshot, row.ctx]);
           const ctx = `{"id":"ts:${finalId}","configHashes":[]}`;
@@ -838,7 +845,7 @@ const ONE_PRECISE = [[3, 'grammar', 'INFERRED'], [6, 'precise', 'EXTRACTED']];
 /** The snapshot ids that hold rows in a table, sorted. */
 const snapshotsIn = (db: Db, table: string): string[] =>
   db
-    .prepare(`SELECT DISTINCT snapshot FROM ${table} ORDER BY snapshot`)
+    .prepare(`SELECT DISTINCT snapshot FROM ${storedIn(table)} ORDER BY snapshot`)
     .all()
     .map((row) => String(row.snapshot));
 
@@ -1046,7 +1053,7 @@ for (const driver of DRIVERS) {
           assert.equal(seen.length, 1);
 
           const tamper = await rig.tamper();
-          tamper.exec('DELETE FROM resolved_asked');
+          tamper.exec('DELETE FROM answer_set_asked'); // the markers of the sets; no earlier build wrote any here
           assert.equal(count(peek, 'resolved_asked'), 0);
 
           const second = await reader.refs(RUN);
@@ -2001,6 +2008,289 @@ for (const driver of DRIVERS) {
         {},
         resolver,
       );
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Plan 06-10: the compiler's answers are stored once for each content (MAP-18). Only the storage changes.
+// ---------------------------------------------------------------------------------------------------------
+
+const PARSE = identity('src/a.ts', 'parse');
+
+/** Where SITE_B is in the worktree whose src/use.ts differs by one line. */
+const SITE_C: RefSiteKey = { path: 'src/use.ts', span: span(8, 2, 8, 5), name: 'run' };
+
+/**
+ * Binds every site on an even line to `run` and to `parse` (two targets, given out of order), reports the shape relations,
+ * and counts its calls of either kind.
+ */
+function answering(): { readonly resolver: Resolver; readonly calls: () => number } {
+  let calls = 0;
+  const shapes = relating(SHAPE_RELATIONS);
+  const port: Resolver = async function* (sites) {
+    calls += 1;
+    for (const site of sites) {
+      if (site.span.startLine % 2 !== 0) continue;
+      for (const target of [RUN, PARSE]) yield { site, target, confidence: 'EXTRACTED', resolver: 'scripted' };
+    }
+  };
+  const resolver: Resolver = Object.assign(port, { relations: shapes.resolver.relations });
+  return { resolver, calls: () => calls + shapes.calls.length };
+}
+
+/**
+ * Three worktrees: `main`, `moved` (one line of src/use.ts differs, so its answers do) and `noise` (one file that has no
+ * answer differs). Returns the overlay of each as a path to hash map.
+ */
+async function seedWorktrees(writer: Writer): Promise<ReadonlyMap<string, ReadonlyMap<string, string>>> {
+  for (const worktree of ['main', 'moved', 'noise']) {
+    await seed(writer, worktree);
+    await seedShapes(writer, worktree);
+  }
+  await writer.commitFile({
+    worktree: 'moved',
+    path: 'src/use.ts',
+    hash: H(22),
+    facts: fileOf('src/use.ts', 22, {
+      symbols: [{ name: 'main', kind: 'function', span: span(1, 0, 9, 1) }],
+      imports: [{ path: './lib', span: span(0, 0, 0, 22), style: 'es', bindings: [{ imported: 'run', local: 'run' }] }],
+      refSites: [
+        { name: 'run', span: SITE_A.span, kind: 'call', enclosing: 0, importPath: './lib' },
+        { name: 'run', span: SITE_C.span, kind: 'call', enclosing: 0, importPath: './lib' },
+      ],
+    }),
+  });
+  await writer.commitFile({ worktree: 'noise', path: 'src/a.ts', hash: H(23), facts: fileOf('src/a.ts', 23, {
+    symbols: [
+      { name: 'parse', kind: 'function', span: span(1, 0, 3, 1) },
+      { name: 'Box', kind: 'class', qualifiedName: 'Box', span: span(5, 0, 10, 1) },
+      { name: 'parse', kind: 'method', qualifiedName: 'Box.parse', span: span(6, 2, 8, 3), parent: 1 },
+      { name: 'more', kind: 'function', span: span(12, 0, 14, 1) },
+    ],
+  }) });
+  const main = new Map([...SEEDED, [SHAPES, H(10)]]);
+  return new Map([
+    ['main', main],
+    ['moved', new Map([...main, ['src/use.ts', H(22)]])],
+    ['noise', new Map([...main, ['src/a.ts', H(23)]])],
+  ]);
+}
+
+/** The rows an earlier build kept for one overlay, written as it wrote them: every row again for every snapshot. */
+function writeOldRows(db: Db, pathToHash: ReadonlyMap<string, string>, sites: readonly RefSiteKey[]): void {
+  const snapshot = overlaySnapshotId(pathToHash);
+  const key = contextKey({ id: 'grammar', configHashes: [] });
+  db.prepare('INSERT OR IGNORE INTO resolution_contexts (ctx) VALUES (?)').run(key);
+  const context = Number(db.prepare('SELECT id FROM resolution_contexts WHERE ctx = ?').get(key)?.id);
+  for (const { path: file, span: at, name } of sites) {
+    const site = [snapshot, context, file, at.startLine, at.startColumn, at.endLine, at.endColumn, name] as const;
+    db.prepare('INSERT OR IGNORE INTO resolved_asked VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(...site);
+    if (at.startLine % 2 !== 0) continue;
+    for (const target of [RUN, PARSE]) {
+      db.prepare('INSERT OR IGNORE INTO resolved_edges VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+        ...site,
+        target.path,
+        target.qualifiedName,
+        target.kind,
+        '',
+        'scripted',
+      );
+    }
+  }
+  for (const { from, to, relation } of SHAPE_RELATIONS) {
+    db.prepare('INSERT OR IGNORE INTO resolved_relations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      snapshot,
+      context,
+      from.path,
+      from.qualifiedName,
+      from.kind,
+      '',
+      to.path,
+      to.qualifiedName,
+      to.kind,
+      '',
+      relation,
+      'scripted',
+    );
+  }
+  db.prepare('INSERT OR IGNORE INTO relations_asked VALUES (?, ?, ?)').run(snapshot, context, SHAPES);
+}
+
+/** Every question that reads the stored answers, of one worktree: references, callers, relations and provenance. */
+async function everyAnswer(store: FactStore, worktree: string): Promise<readonly unknown[]> {
+  const reader = store.at(worktree);
+  const refs = await reader.refs(RUN);
+  const callers = await reader.callers(RUN, { hops: 3 });
+  const relations = [];
+  for (const symbol of [BASE, SHAPE, SUB, SUB_AREA, BASE_AREA]) {
+    for (const direction of ['in', 'out', 'both'] as const) relations.push(await reader.relations(symbol, { direction }));
+  }
+  const provenance = [];
+  for (const record of [...refs.data, ...relations.flatMap((answer) => [...answer.data])]) {
+    provenance.push(await reader.provenance(record.debug));
+  }
+  const importers = await reader.importers('src/lib.ts');
+  return [refs, callers, relations, provenance, importers];
+}
+
+/** The rows each table itself holds: the four of earlier builds and those of the answer sets. */
+const storedRows = (db: Db): Record<string, number> =>
+  Object.fromEntries(
+    [
+      'resolved_edges',
+      'resolved_asked',
+      'resolved_relations',
+      'relations_asked',
+      'answer_sets',
+      'answer_set_edges',
+      'answer_set_asked',
+      'answer_set_relations',
+      'snapshot_answer_sets',
+    ].map((table) => [table, Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n)]),
+  );
+
+/** What an earlier build's store does not have. */
+const DROP_ANSWER_SETS = ['answer_sets', 'answer_set_edges', 'answer_set_asked', 'answer_set_relations', 'snapshot_answer_sets']
+  .map((table) => `DROP TABLE ${table};`)
+  .join('');
+
+const setTables = (db: Db): number =>
+  Number(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND instr(name, 'answer_set') > 0").get()?.n);
+
+for (const driver of DRIVERS) {
+  describe(`answer sets and the answers (${driver})`, () => {
+    it('answers are equal before and after answer sets', async () => {
+      const answers = new Map<string, string>();
+      for (const held of ['old tables', 'sets'] as const) {
+        const { resolver, calls } = answering();
+        await withRig(
+          driver,
+          async (rig) => {
+            const writer = rig.store.writer();
+            const overlays = await seedWorktrees(writer);
+            if (held === 'old tables') {
+              const tamper = await rig.tamper();
+              for (const [worktree, pathToHash] of overlays) {
+                writeOldRows(tamper, pathToHash, [SITE_A, worktree === 'moved' ? SITE_C : SITE_B]);
+              }
+            } else {
+              const peek = await rig.peek();
+              await everyAnswer(rig.store, 'main');
+              const one = storedRows(peek);
+              await everyAnswer(rig.store, 'moved');
+              const two = storedRows(peek);
+              await everyAnswer(rig.store, 'noise');
+              const three = storedRows(peek);
+              const old = { resolved_edges: 0, resolved_asked: 0, resolved_relations: 0, relations_asked: 0 };
+              assert.deepStrictEqual(one, { ...old, answer_sets: 2, answer_set_edges: 2, answer_set_asked: 2, answer_set_relations: 5, snapshot_answer_sets: 2 });
+              // The second worktree adds a set for the one file whose answers differ, and no row for the other.
+              assert.deepStrictEqual(two, { ...old, answer_sets: 3, answer_set_edges: 4, answer_set_asked: 4, answer_set_relations: 5, snapshot_answer_sets: 4 });
+              // The third differs in a file without answers: the compiler was asked again, and said the same.
+              assert.deepStrictEqual(three, { ...two, snapshot_answer_sets: 6 });
+              assert.ok(calls() > 0);
+            }
+            const before = calls();
+            const all = [];
+            for (const worktree of overlays.keys()) all.push(await everyAnswer(rig.store, worktree));
+            assert.equal(calls(), before, `${held}: every question is answered from the store`);
+            answers.set(held, JSON.stringify(all));
+            writer.release();
+          },
+          {},
+          resolver,
+        );
+      }
+      assert.match(answers.get('sets') ?? '', /"tier":"precise"/);
+      assert.equal(answers.get('sets'), answers.get('old tables'));
+    });
+
+    it('a store of an earlier build, opened by a writer of this one: the tables are added and its rows stay and answer', async () => {
+      const { resolver, calls } = answering();
+      await withRig(
+        driver,
+        async (rig) => {
+          const writer = rig.store.writer();
+          await seed(writer);
+          await seedShapes(writer);
+          writer.release();
+          const tamper = await rig.tamper();
+          tamper.exec(DROP_ANSWER_SETS);
+          writeOldRows(tamper, new Map([...SEEDED, [SHAPES, H(10)]]), [SITE_A, SITE_B]);
+
+          const reopened = await rig.reopen();
+          const peek = await rig.peek();
+          assert.equal(setTables(peek), 5);
+          assert.match(JSON.stringify(await everyAnswer(reopened, 'main')), /"tier":"precise"/);
+          assert.equal(calls(), 0, 'every answer comes from the earlier rows');
+          assert.deepStrictEqual(
+            [count(peek, 'resolved_asked'), count(peek, 'resolved_edges'), count(peek, 'resolved_relations'), count(peek, 'snapshot_answer_sets')],
+            [2, 2, 5, 0],
+            'the update moved and lost nothing',
+          );
+        },
+        {},
+        resolver,
+      );
+    });
+
+    it('a follower reads a store of an earlier build without adding to it, and adds the tables when it takes the lease over', async () => {
+      const { resolver, calls } = answering();
+      const tmp = makeTempDir();
+      const dir = path.join(tmp.path, 'store');
+      const clock = new FakeClock(1000);
+      const deps: StoreDeps = { resolver, clock, gitHas: async () => true };
+      const options = { driver, repo: 'repo', lease: 'acquire' } as const;
+      const opened: FactStore[] = [];
+      try {
+        const leader = await openFactStore(dir, deps, options);
+        opened.push(leader);
+        const writer = leader.writer();
+        await seed(writer);
+        await seedShapes(writer);
+        writer.release();
+        const tamper = tmp.adopt(await openDatabase(path.join(dir, STORE_FILE_NAME), { driver }));
+        tamper.exec(DROP_ANSWER_SETS);
+        writeOldRows(tamper, new Map([...SEEDED, [SHAPES, H(10)]]), [SITE_A, SITE_B]);
+        const peek = tmp.adopt(await openDatabase(path.join(dir, STORE_FILE_NAME), { readOnly: true, driver }));
+
+        let tookOver = (): void => {};
+        const leading = new Promise<void>((resolve) => {
+          tookOver = resolve;
+        });
+        const follower = await openFactStore(dir, deps, { ...options, takeover: { retryMinMs: 10, retryMaxMs: 10 }, onLeaseChange: () => tookOver() });
+        opened.push(follower);
+        const before = await everyAnswer(follower, 'main');
+        assert.equal(calls(), 0, 'the follower answers from the earlier rows');
+        assert.match(JSON.stringify(before), /"tier":"precise"/);
+        assert.equal(setTables(peek), 0);
+
+        await leader.close();
+        await clock.advance(10);
+        await leading;
+        assert.equal(setTables(peek), 5);
+        // The same bytes as before, but for the `follower` mark that only a follower's answer carries.
+        const unmarked = (value: unknown): string => JSON.stringify(value, (key, part: unknown) => (key === 'degraded' ? undefined : part));
+        const after = await everyAnswer(follower, 'main');
+        assert.equal(unmarked(after), unmarked(before));
+        assert.match(JSON.stringify(before), /"degraded":\["follower"\]/);
+        assert.doesNotMatch(JSON.stringify(after), /degraded/);
+        assert.equal(calls(), 0);
+
+        const again = follower.writer();
+        await addNoise(again, 1); // a new snapshot: asked again, and the rows of the gone one go
+        again.release();
+        await everyAnswer(follower, 'main');
+        assert.ok(calls() > 0);
+        const rows = storedRows(peek);
+        assert.deepStrictEqual(
+          [rows.resolved_edges, rows.resolved_asked, rows.resolved_relations, rows.relations_asked, rows.snapshot_answer_sets],
+          [0, 0, 0, 0, 2],
+        );
+      } finally {
+        for (const store of opened) await store.close();
+        tmp.cleanup();
+      }
     });
   });
 }

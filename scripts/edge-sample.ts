@@ -19,7 +19,7 @@
  * store schema it was written for are listed in WRITTEN_FOR_SCHEMA_VERSION and a different store is refused.
  *
  * Tables read (store schema version 2): meta, overlays, overlay_files, files, names, symbols, imports, exports, citations,
- * resolved_edges, resolved_relations.
+ * snapshot_answer_sets, answer_set_edges, answer_set_relations.
  *
  * Dev-time tooling: nothing in the shipped package imports it.
  */
@@ -53,6 +53,15 @@ import { mulberry32, wilsonInterval } from './eval/stats.ts';
 
 /** The store schema version this script reads. A store with another version is refused with a clear message. */
 export const WRITTEN_FOR_SCHEMA_VERSION = 2;
+
+// The compiler's edges and relations are in answer sets, one for each file's answers; a pointer names the snapshot, context
+// and file a set stands for. These read them back as one row for each, for a FROM clause.
+const EDGE_ROWS = `(SELECT p.snapshot, p.context_id, p.file_path AS site_path, e.start_line, e.start_column, e.end_line, e.end_column,
+          e.name, e.target_path, e.target_qualified_name, e.target_kind, e.target_discriminator, e.resolver
+     FROM snapshot_answer_sets p JOIN answer_set_edges e ON e.set_id = p.set_id)`;
+const RELATION_ROWS = `(SELECT p.snapshot, p.context_id, p.file_path AS from_path, r.from_qualified_name, r.from_kind, r.from_discriminator,
+          r.to_path, r.to_qualified_name, r.to_kind, r.to_discriminator, r.relation, r.resolver
+     FROM snapshot_answer_sets p JOIN answer_set_relations r ON r.set_id = p.set_id)`;
 
 /** The strata of the sample, in the order of the table. */
 export const STRATA = ['definition', 'import', 'export', 'reference_edge', 'relation', 'citation'] as const;
@@ -254,10 +263,10 @@ export function loadPopulation(dbPath: string, options: { readonly worktree?: st
       throw new SampleError('no_overlay', `the store holds ${String(overlays.length)} overlays (${overlays.join(', ')}); name one with the checkout directory`);
     }
 
-    for (const table of ['resolved_edges', 'resolved_relations']) {
-      const snapshots = all(`SELECT COUNT(DISTINCT snapshot) AS c FROM ${table}`)[0];
+    for (const [label, rows] of [['edges', EDGE_ROWS], ['relations', RELATION_ROWS]] as const) {
+      const snapshots = all(`SELECT COUNT(DISTINCT snapshot) AS c FROM ${rows}`)[0];
       if (snapshots !== undefined && int(snapshots, 'c') > 1) {
-        throw new SampleError('several_snapshots', `${table} holds facts of several snapshots; sample an index built fresh in an empty store directory`);
+        throw new SampleError('several_snapshots', `the store holds compiler ${label} of several snapshots; sample an index built fresh in an empty store directory`);
       }
     }
 
@@ -336,7 +345,7 @@ export function loadPopulation(dbPath: string, options: { readonly worktree?: st
     const edges: Fact[] = all(
       `SELECT site_path, start_line, start_column, end_line, end_column, name, target_path, target_qualified_name,
               target_kind, target_discriminator, resolver, context_id
-         FROM resolved_edges
+         FROM ${EDGE_ROWS}
         ORDER BY site_path, start_line, start_column, end_line, end_column, name, target_path, target_qualified_name,
                  target_kind, target_discriminator, context_id`,
     ).map(
@@ -379,7 +388,7 @@ export function loadPopulation(dbPath: string, options: { readonly worktree?: st
     const relations: Fact[] = all(
       `SELECT from_path, from_qualified_name, from_kind, from_discriminator, to_path, to_qualified_name, to_kind,
               to_discriminator, relation, resolver, context_id
-         FROM resolved_relations
+         FROM ${RELATION_ROWS}
         ORDER BY from_path, from_qualified_name, from_kind, from_discriminator, to_path, to_qualified_name, to_kind,
                  to_discriminator, relation, context_id`,
     ).map((row): RelationFact => {

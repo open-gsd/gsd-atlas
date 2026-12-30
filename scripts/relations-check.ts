@@ -27,6 +27,7 @@ import { parseArgs } from 'node:util';
 import ts from 'typescript';
 
 import { composeHost } from '../src/bin/compose.ts';
+import { STORED_ROWS } from '../src/fact-store/answer-sets.ts';
 import { STORE_FILE_NAME } from '../src/fact-store/schema.ts';
 import { PROTOCOL_VERSION } from '../src/facts/index.ts';
 import { openDatabase } from '../src/sqlite/index.ts';
@@ -230,7 +231,7 @@ export async function buildAndReadRelations(
     return db
       .prepare(
         `SELECT DISTINCT from_path, from_qualified_name, from_kind, to_path, to_qualified_name, to_kind, relation
-         FROM resolved_relations
+         FROM ${STORED_ROWS.resolved_relations}
          ORDER BY from_path, from_qualified_name, to_path, to_qualified_name, relation`,
       )
       .all()

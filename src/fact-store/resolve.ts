@@ -40,10 +40,7 @@ import {
   readRelationsFrom,
   readRelationsTo,
   siteId,
-  writeAsked,
-  writeEdges,
-  writeRelations,
-  writeRelationsAsked,
+  writeAnswers,
 } from './cache.ts';
 import type { CachedEdge, CachedRelation } from './cache.ts';
 import { StoreClosed, UnknownWorktree } from './errors.ts';
@@ -750,8 +747,7 @@ function store(
       const live = liveSnapshotIds(parts.writeDb);
       if (!live.has(input.snapshotId)) return;
       const contextId = ensureContextId(parts.writeDb, input.contextKey);
-      writeEdges(parts.writeDb, input.snapshotId, contextId, edges);
-      writeAsked(parts.writeDb, input.snapshotId, contextId, askedSites);
+      writeAnswers(parts.writeDb, input.snapshotId, contextId, { edges, asked: askedSites });
       pruneEdges(parts.writeDb, live);
     });
     return true;
@@ -1093,8 +1089,7 @@ function storeRelations(
       const live = liveSnapshotIds(parts.writeDb);
       if (!live.has(input.snapshotId)) return;
       const contextId = ensureContextId(parts.writeDb, input.contextKey);
-      writeRelations(parts.writeDb, input.snapshotId, contextId, relations);
-      writeRelationsAsked(parts.writeDb, input.snapshotId, contextId, askedFiles);
+      writeAnswers(parts.writeDb, input.snapshotId, contextId, { relations, relationFiles: askedFiles });
       pruneEdges(parts.writeDb, live);
     });
     return true;
