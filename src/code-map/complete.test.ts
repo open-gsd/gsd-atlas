@@ -347,6 +347,41 @@ test('a default export with no name of its own is not searched as a word', async
   assert.deepEqual(searched, []);
 });
 
+/** A `sourceOf` that says of each of `files` that its first line loads a module from a computed path. */
+const computedIn =
+  (files: Readonly<Record<string, string>>): CompletenessDeps['sourceOf'] =>
+  (file) => {
+    const span = { startLine: 0, startColumn: 0, endLine: 0, endColumn: 0, startByte: 0, endByte: 0 };
+    return Promise.resolve(file in files ? { path: file, imports: [{ path: '', span, computed: true }], refSites: [] } : null);
+  };
+
+test('a file that holds the name is chosen before files that only load from a computed path', async () => {
+  const loads = Object.fromEntries(Array.from({ length: 25 }, (_, at) => [`a${String(at + 10)}.ts`, 'computed\n']));
+  const { deps } = madeDeps({ ...loads, 'z.ts': 'LIMIT\n' });
+  const answer = await completeness('LIMIT', { files: [], own: [] }, { ...deps, sourceOf: computedIn(loads) });
+  const paths = answer.check.map((place) => place.path);
+  assert.deepEqual([paths.length, answer.total, paths.at(-1)], [20, 26, 'z.ts']);
+  assert.deepEqual(paths, [...paths].sort());
+});
+
+test('the computed loads of all files are taken from one read, where the index has one', async () => {
+  const { deps } = madeDeps({ 'a.ts': 'x\n', 'b.ts': 'x\n' });
+  const asked: string[] = [];
+  const answer = await completeness(
+    'LIMIT',
+    { files: [], own: [] },
+    {
+      ...deps,
+      computed: () => Promise.resolve(new Map([['b.ts', [4]]])),
+      sourceOf: (file) => {
+        asked.push(file);
+        return Promise.resolve(null);
+      },
+    },
+  );
+  assert.deepEqual([answer.check, asked], [[{ path: 'b.ts', lines: [5] }], []]);
+});
+
 // The line in the answers of the Code Map.
 
 interface Mapped {
@@ -536,6 +571,25 @@ describe('the line in touch', () => {
         ['tests/run.test.ts', [1], false],
       ],
     );
+  });
+
+  test('the index of the Code Map gives the computed loads without a read of each file', async (t) => {
+    const read: string[] = [];
+    const world = await mapped(
+      t,
+      { ...FOUR, 'f.ts': 'export const load = (name: string) => require(name);\n', 'z.ts': 'export const z = 1;\n' },
+      {
+        wrap: (real) => ({
+          ...real,
+          sourceOf: (worktree, file) => {
+            read.push(file);
+            return real.sourceOf!(worktree, file);
+          },
+        }),
+      },
+    );
+    const answer = await world.touch(LIMIT_REF);
+    assert.deepEqual([toCheck(answer), read.includes('z.ts')], [['f.ts'], false]);
   });
 
   test('one question reads each file once for its text searches', async (t) => {
