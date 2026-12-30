@@ -1112,8 +1112,10 @@ describe('real Source Tree: a file that changes during a look (MAP-08)', () => {
 
   it('a file replaced by a folder of the same name counts as gone', async (t) => {
     const { repo, tree } = await changingTree(t, TWO, (dir) => {
+      // Once: the rest is hashed by a second call.
+      if (fs.statSync(path.join(dir, 'a.txt')).isDirectory()) return;
       gone('a.txt')(dir);
-      fs.mkdirSync(path.join(dir, 'a.txt'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'a.txt'));
     });
 
     const { files, diagnostics } = await tree.snapshot(repo.dir);
