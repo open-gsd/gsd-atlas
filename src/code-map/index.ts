@@ -27,6 +27,8 @@ export { MAX_LISTS, PAGE_COMMITS, definitionsIn, whenChanged } from './history/t
 export type { ChangeList, ChangeQuestion, Defined, HistoryDeps, HistoryGap, TimelineTree, WhenChanged } from './history/timeline.ts';
 export { MAX_BETWEEN, MAX_CHANGED_FILES, MAX_SYMBOL_FILES, changedSince } from './history/since.ts';
 export type { ChangedFile, FileDefinitions, NotedStart, Since, SinceAnswer, SinceCommit, SinceDeps, SinceQuestion } from './history/since.ts';
+export { PROFILE_RULE, ruleHistory } from './history/rule.ts';
+export type { RuleAnswer, RuleChange, RuleDeps, RuleHistory, RuleKey, RuleQuestion, RuleTree } from './history/rule.ts';
 export { differences, headOf, workingFiles } from './history/working.ts';
 export type { Working, WorkingTree } from './history/working.ts';
 export type { TouchOptions } from './touch.ts';

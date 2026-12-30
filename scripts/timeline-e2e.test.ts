@@ -414,3 +414,121 @@ test('since the start of this session', async (t) => {
   const refused = await server.callTool('atlas_impact', { paths: ['a.ts'], since: 'HEAD' });
   assert.equal(refused.envelope.ok, false);
 });
+
+const RULE_FILE = 'okf/atlas/rules/logger.md';
+const DRAFT_FILE = 'okf/atlas/drafts/rules/logger.md';
+const PROFILE_FILE = 'okf/atlas/environment-profile.md';
+
+/** Approvals written by hand (D-25) for a made-up person, one for each day given. No test computes a key. */
+const approved = (...days: number[]): string => {
+  const at = (day: number): string => `"2026-01-0${String(day)}T00:00:00Z"`;
+  return `generated: { by: "human:owner-id", at: ${at(days[0] as number)} }\nverified:\n${days.map((day) => `  - { by: "human:owner-id", at: ${at(day)} }\n`).join('')}`;
+};
+
+const loggerRule = (title: string, status: string, approval: string): string =>
+  `---\ntype: Governed Rule\ntitle: ${title}\nstatus: ${status}\nx-atlas-check: { kind: banned_import, specifier: invented-logger }\n` +
+  `x-atlas-approved-way: { text: Use the team module. }\n${approval}---\n`;
+
+const profileOf = (line: string, day: number): string =>
+  `---\ntype: Environment Profile\ntitle: Environment profile\nstatus: stable\n${approved(day)}x-atlas-profile: { node-line: "${line}" }\n` +
+  `x-atlas-confirmation: { inputs-sha256: made-up-inputs-${line}, content-sha256: made-up-content-${line} }\n---\n`;
+
+/** A logger rule written as a draft, approved, reworded and approved again, and a profile confirmed twice. */
+async function ruleStory(repo: TempGitRepo): Promise<void> {
+  await commit(repo, 'begin', { 'src/use.js': "export const use = 'it';\n" });
+  await commit(repo, 'propose the logger rule', { [DRAFT_FILE]: loggerRule('Use the old logger', 'draft', '') });
+  repo.remove(DRAFT_FILE);
+  await commit(repo, 'approve the logger rule', { [RULE_FILE]: loggerRule('Use the team logger', 'stable', approved(2)), [PROFILE_FILE]: profileOf('22', 2) });
+  await commit(repo, 'reword the logger rule', { [RULE_FILE]: loggerRule('Log with the team logger', 'stable', approved(2)) });
+  await commit(repo, 'approve it again', { [RULE_FILE]: loggerRule('Log with the team logger', 'stable', approved(2, 4)), [PROFILE_FILE]: profileOf('24', 4) });
+}
+
+interface RuleAnswer {
+  readonly rule: string;
+  readonly holds: string | null;
+  readonly path?: string;
+  readonly uncommitted: boolean | null;
+  readonly changes: ReadonlyArray<Row & { readonly keys: readonly string[] | null; readonly words: boolean | null; readonly file?: string }> | null;
+  readonly total: number | null;
+  readonly gaps: Changes['gaps'];
+}
+
+function ruleAnswer(envelope: Envelope): RuleAnswer {
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.diagnostics));
+  const { result } = envelope.data as { readonly result: RuleAnswer | null };
+  assert.equal(typeof result?.rule, 'string', `the answer is of a rule: ${JSON.stringify(envelope).slice(0, 400)}`);
+  return result as RuleAnswer;
+}
+
+test('the history of a rule through the tool', async (t) => {
+  const { server, repo, env, outside } = await serve(t, ruleStory);
+  const tool = (await server.listTools()).find((each) => each.name === 'atlas_history');
+  assert.ok(JSON.stringify(tool).includes('"rule"'), 'atlas_history takes `rule`');
+  const ids = (await repo.git(['log', '--format=%H'])).trim().split('\n');
+
+  // The verdict on a write that breaks the rule names it, and that name is what the question takes.
+  const session = { surface: 'claude-code', session_id: 'session-rule', caller: 'agent', worktree: repo.dir };
+  const told = await server.callTool('atlas_tell', {
+    id: 'write-1',
+    kind: 'before_action',
+    action: 'write',
+    paths: ['src/use.js'],
+    proposed_content: "import log from 'invented-logger';\nexport const use = log;\n",
+    session,
+  });
+  const named = /"id":"(repo\/[a-z0-9./-]+)"/.exec(JSON.stringify(told.envelope.data))?.[1];
+  assert.equal(named, 'repo/logger', JSON.stringify(told.envelope).slice(0, 600));
+
+  const answer = await history(server, { rule: named });
+  const found = ruleAnswer(answer);
+  assert.deepEqual([found.rule, found.holds, found.path, found.uncommitted, found.total], ['repo/logger', 'current', RULE_FILE, false, 4]);
+  assert.deepEqual(
+    found.changes?.map((row) => [row.id, row.keys, row.words, row.file]),
+    [
+      [ids[0], ['approval'], false, undefined],
+      [ids[1], [], true, undefined],
+      [ids[2], ['approval', 'generated', 'status'], true, 'moved'],
+      [ids[3], ['approved_way', 'check', 'status'], true, 'added'],
+    ],
+  );
+  assert.deepEqual(found.gaps, []);
+  assert.deepEqual(
+    found.changes?.map((row) => messageOf(answer, row)),
+    ['approve it again', 'reword the logger rule', 'approve the logger rule', 'propose the logger rule'],
+  );
+  // A subject is in the fence alone, and neither a person nor a word of the rule is in the answer.
+  assert.doesNotMatch(JSON.stringify(answer.data), /approve it again|owner-id|Zelda|example\.invalid|old logger|team logger/);
+
+  // A budget that the whole list does not fit gives fewer changes and a cursor for the rest.
+  const small = await history(server, { rule: named, budget_tokens: 350 });
+  const { changes: fewer, cursor } = ruleAnswer(small) as RuleAnswer & { readonly cursor?: string };
+  assert.ok(fewer !== null && fewer.length > 0 && fewer.length < 4 && cursor !== undefined, JSON.stringify(small.data));
+  assert.deepEqual(
+    ruleAnswer(await history(server, { rule: named, cursor })).changes?.map((row) => row.id),
+    ids.slice(fewer.length, 4),
+  );
+
+  const profile = ruleAnswer(await history(server, { rule: 'environment-profile' }));
+  assert.equal(profile.total, 2);
+  assert.deepEqual(profile.changes?.[0]?.keys, ['approval', 'confirmation', 'generated', 'profile']);
+  assert.equal(profile.holds, 'none');
+
+  const builtin = ruleAnswer(await history(server, { rule: 'atlas/experimental-api' }));
+  assert.deepEqual([builtin.changes, builtin.total, builtin.gaps.map((gap) => gap.code)], [null, null, ['rule_builtin']]);
+  assert.deepEqual(ruleAnswer(await history(server, { rule: 'shared/team' })).gaps.map((gap) => gap.code), ['rule_shared_not_set']);
+
+  // One question at a time: a rule with a file, a symbol or a start is refused, and so is a rule for another question.
+  for (const args of [{ rule: named, paths: ['src/use.js'] }, { rule: named, symbols: ['use'] }, { rule: named, since: 'HEAD' }]) {
+    const { envelope } = await server.callTool('atlas_history', args);
+    assert.equal(envelope.ok, false, JSON.stringify(args));
+    assert.match(JSON.stringify(envelope.diagnostics), /rule/, JSON.stringify(args));
+  }
+  assert.equal((await server.callTool('atlas_impact', { paths: ['src/use.js'], rule: named })).envelope.ok, false);
+
+  const runner = createRealRunner({ decide: allowAll });
+  const decoder = new TextDecoder();
+  const run = await runner.run({ executable: process.execPath, args: [CLI_BIN, 'ask', 'history', '--rule', 'repo/logger', '--repo', repo.dir], cwd: outside, env });
+  assert.equal(run.exitCode, 0, decoder.decode(run.stderr));
+  const call = await server.callTool('atlas_history', { rule: 'repo/logger', worktree: repo.dir });
+  assert.equal(maskNonce(decoder.decode(run.stdout).trim()), maskNonce(call.result.content[0]?.text ?? ''));
+});

@@ -42,6 +42,17 @@ export const HISTORY_GAPS = {
   since_no_session: 'Atlas does not know your session. Give `session:` and the id of the session in `since`.',
   since_no_symbols: 'With `since`, Atlas does not read `symbols`. Give files in `paths`.',
   symbols_uncompared: 'Atlas could not compare the definitions of this file.',
+  // When a rule or the environment profile changed (HIST-03). With one of these and no list, the history is not known.
+  rule_not_found: 'Atlas found no rule with this id. Give the id as a verdict gives it. If a commit removed the rule, ask about its file in `paths`.',
+  rule_builtin: 'This rule is a part of Atlas. It changes only with the version of Atlas.',
+  rule_not_committed: 'No commit has this rule. Thus Atlas does not know when it changed.',
+  rule_ignored: 'git ignores the file of this rule. Thus there is no history of it.',
+  rule_shared_not_set: 'Your settings name no shared folder.',
+  rule_shared_no_repository: 'The shared folder is not the top folder of its own git repository. Thus Atlas does not read its history.',
+  rule_shared_unavailable: 'git did not give the history of the shared folder. Examine the folder and its owner.',
+  rule_is_draft: 'This rule is a draft. It does not apply.',
+  rule_unread: 'A version of the rule does not read. Thus Atlas does not give the changes of this commit.',
+  rule_same: 'This commit did not change a part of the rule.',
 } as const satisfies Readonly<Record<string, string>>;
 
 export type HistoryGapCode = keyof typeof HISTORY_GAPS;
@@ -56,6 +67,11 @@ export const SINCE_TEXTS = {
   commits_unread: 'git did not give the commits between the two conditions. Ask the question again.',
   symbols_capped: 'The answer gives definitions for only some of the files. Ask about a smaller number of files in `paths`.',
   names_capped: 'The answer does not show all definitions of this file.',
+} as const satisfies Readonly<Record<string, string>>;
+
+/** The words of a gap of a rule's history that name a value. `{version}` stands for the version of Atlas that runs. */
+export const RULE_TEXTS = {
+  builtin_version: 'This rule is a part of Atlas. It changes only with the version of Atlas. Atlas {version} runs at this time.',
 } as const satisfies Readonly<Record<string, string>>;
 
 /** Why a `cursor` is refused. Nothing of the cursor is repeated. */

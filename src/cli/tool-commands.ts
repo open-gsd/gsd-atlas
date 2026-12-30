@@ -37,6 +37,7 @@ export const FLAGS = {
   depth: { type: 'string' },
   full: { type: 'boolean' },
   since: { type: 'string' },
+  rule: { type: 'string' },
   agent: { type: 'string', multiple: true },
   'dry-run': { type: 'boolean' },
   remove: { type: 'boolean' },
@@ -198,8 +199,8 @@ export const COMMANDS: readonly Command[] = [
     name: 'ask',
     kind: 'guide',
     positional: 'intent',
-    flags: [...SELECTION, 'question', 'symbol', 'path', 'budget', 'cursor', 'since'],
-    usage: `gsd-atlas ask <${ASK_INTENTS.join('|')}> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--since <commit|session:id>] [--repo <dir>] [--cwd <dir>]   (ask the Guide: the atlas_<intent> tool; ask history tells when a file or a symbol changed, and with --since what changed)`,
+    flags: [...SELECTION, 'question', 'symbol', 'path', 'budget', 'cursor', 'since', 'rule'],
+    usage: `gsd-atlas ask <${ASK_INTENTS.join('|')}> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--since <commit|session:id>] [--rule <id>] [--repo <dir>] [--cwd <dir>]   (ask the Guide: the atlas_<intent> tool; ask history tells when a file or a symbol changed, with --since what changed, and with --rule when a rule changed)`,
   },
   {
     name: 'tell',
@@ -518,7 +519,7 @@ export function inputFromFlags(
     input[field] = value;
   }
 
-  for (const flag of ['more', 'kind', 'mode', 'question', 'cursor', 'since'] as const) {
+  for (const flag of ['more', 'kind', 'mode', 'question', 'cursor', 'since', 'rule'] as const) {
     const text = stringOf(values[flag]);
     if (text !== undefined) input[flag] = text;
   }

@@ -300,6 +300,11 @@ const PENDING_RULES = {
   intent: 'only `atlas_impact` reads it',
 } as const;
 const SINCE_RULE = 'only `atlas_history` reads it';
+/** The history of a rule is one question, with nothing else to ask about. */
+const RULE_RULES = {
+  intent: 'only `atlas_history` reads it',
+  alone: 'give it without `paths`, `symbols` and `since`',
+} as const;
 
 export async function ask(deps: GuideDeps, input: AskRequest): Promise<Envelope<Answer>> {
   const parsed = askRequestSchema.safeParse(input);
@@ -317,6 +322,13 @@ export async function ask(deps: GuideDeps, input: AskRequest): Promise<Envelope<
   if (request.since !== undefined && request.intent !== 'history') {
     const unread = new z.ZodError([{ code: 'custom', path: ['since'], message: 'not read by this intent', input: undefined }]);
     return badRequest('question', unread, SINCE_RULE);
+  }
+  if (request.rule !== undefined) {
+    const alone = !request.paths?.length && !request.symbols?.length && request.since === undefined;
+    if (request.intent !== 'history' || !alone) {
+      const unread = new z.ZodError([{ code: 'custom', path: ['rule'], message: 'not read with this question', input: undefined }]);
+      return badRequest('question', unread, request.intent === 'history' ? RULE_RULES.alone : RULE_RULES.intent);
+    }
   }
   if (request.session !== undefined) deps.ledger.markConsulted(request.session.session_id, request.intent);
 

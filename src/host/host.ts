@@ -942,7 +942,10 @@ export function createHost(options: HostOptions): Host {
           return outcome.kind === 'facts' ? outcome.facts.symbols : undefined;
         };
         const reads = (file: string): boolean => historyModuleHost(repo.repoDir).extensions().includes(path.extname(file).toLowerCase());
-        const deps = { repository: repo.identity.storeId, tree, shallow, parse, reads, hashes: sinceHashes };
+        // The shared folder of a rule's history: only the person's own settings name it, and git runs in it as in a project.
+        const dir = config.rules?.sharedDir;
+        const rules = { version: atlasVersion, shared: dir === undefined ? undefined : { dir, home: os.homedir(), open: makeTree } };
+        const deps = { repository: repo.identity.storeId, tree, shallow, parse, reads, hashes: sinceHashes, rules };
         return await historyFor(tenant, deps)(request, root, turn, question);
       } finally {
         historyIdle.end(repo.repoDir);
