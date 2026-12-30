@@ -64,7 +64,11 @@ function world({ files = {}, edited = [], targets = [defined('src/load.ts')], us
       }),
   };
   const indexed = new Map(Object.entries(files).map(([file, text]) => [file, hashOf(text)]));
-  const reader = { files: () => Promise.resolve({ data: indexed, watermark: { seq: 2, stalePaths: [] } }) } as unknown as Reader;
+  const reader = {
+    files: () => Promise.resolve({ data: indexed, watermark: { seq: 2, stalePaths: [] } }),
+    // The files of these worlds have no imports to read.
+    fileFacts: () => Promise.resolve({ data: null, watermark: { seq: 1, stalePaths: [] } }),
+  } as unknown as Reader;
   const seen = { watermark: { seq: 1, stalePaths: [] }, degraded: [], capped: false };
   const backEnd: BackEnd = {
     ...createAlphaBackEnd({ reader: () => reader, tree }),

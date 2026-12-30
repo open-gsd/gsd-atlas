@@ -188,6 +188,12 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
         return { watermark: listed.watermark, files: listed.data };
       }),
     searchText: (worktree, words, options) => mapped(() => searchSnapshot({ tree: deps.tree, worktree }, words, options)),
+    sourceOf: (worktree, file) =>
+      mapped(async () => {
+        const facts = await deps.reader(worktree).fileFacts(file);
+        const source = facts.data === null ? null : { path: file, imports: facts.data.imports, refSites: facts.data.refSites };
+        return { source, watermark: facts.watermark, degraded: facts.degraded ?? [] };
+      }),
     // The index holds source files only, so the working tree says where a `package.json` is.
     packageFolders: (worktree, folders) =>
       mapped(async () => {

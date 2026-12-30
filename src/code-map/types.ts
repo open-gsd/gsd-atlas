@@ -2,7 +2,8 @@
  * The words of the Code Map (ADR 34, proposed): what a caller names, what a back-end reads and what an answer holds.
  * Each result is in Atlas's own symbol identity and repository-relative paths; no id of a back-end leaves it.
  */
-import type { Confidence, DegradedCode, Span, SymbolIdentity, Watermark } from '../facts/index.ts';
+import type { Confidence, DegradedCode, ImportSite, RefSite, Span, SymbolIdentity, Watermark } from '../facts/index.ts';
+import type { LookupResult, SymbolFacts } from '../sdk/index.ts';
 
 export type BackEndId = 'alpha' | 'codegraph';
 
@@ -129,6 +130,45 @@ export interface Subsystem {
 /** An affected file, as far as its subsystem needs it. */
 export type AffectedFile = Pick<TestFile, 'path' | 'hop'>;
 
+/** The imports and reference sites of one file, which its SDK uses are read from. */
+export interface SourceUses {
+  readonly path: string;
+  readonly imports: readonly ImportSite[];
+  readonly refSites: readonly RefSite[];
+}
+
+/** A place where a file uses a symbol of an SDK: the import, or the member that is read. */
+export interface SdkPlace {
+  readonly path: string;
+  readonly span: Span;
+  readonly confidence: Confidence;
+}
+
+/** What one SDK says of a symbol; `facts` is null where that SDK does not list it. */
+export interface SdkFact {
+  readonly sdk: string;
+  readonly facts: SymbolFacts | null;
+}
+
+/** One symbol of a built-in module or a package that the files use (./sdk-uses.ts). */
+export interface SdkUse {
+  /** The catalog's key, such as `node:fs#readFileSync`. */
+  readonly symbol: string;
+  /** The number of places in the files that were read. */
+  readonly uses: number;
+  /** At most 10 of those places, in the order in which the files were read. */
+  readonly places: readonly SdkPlace[];
+  /** What the SDKs of the project say; null where none lists the symbol or none was there to ask. */
+  readonly facts: readonly SdkFact[] | null;
+}
+
+/** The SDKs of the project and the catalog's one lookup over them, as the caller hands them in. */
+export interface SdkDeps {
+  /** The SDK ids to report from, such as `node:24.16.0`. */
+  ids(): readonly string[];
+  lookup(sdk: string, symbol: string): LookupResult;
+}
+
 /** What an answer lacks. The words of each code are in ./messages.ts. */
 export type GapCode =
   | 'not_found'
@@ -139,7 +179,8 @@ export type GapCode =
   | 'no_target'
   | 'not_routed'
   | 'back_end_failed'
-  | 'back_end_unavailable';
+  | 'back_end_unavailable'
+  | 'sdk_facts_missing';
 
 export interface Gap {
   readonly code: GapCode;
@@ -158,6 +199,8 @@ export interface TouchAnswer {
   readonly distant: Section<FileUse>;
   /** Where the files of `users`, `tests` and `distant` are, those that are not shown too (./subsystems.ts). */
   readonly subsystems: Section<Subsystem>;
+  /** What the targets' files and then the files of `users` use of built-in modules and packages. */
+  readonly sdk: Section<SdkUse>;
   readonly gaps: readonly Gap[];
   readonly degraded: readonly DegradedCode[];
   /** Absent when nothing was read. */
@@ -174,6 +217,11 @@ export interface Resolution extends BackEndRead {
   readonly targets: readonly Target[];
   /** True when more definitions have the name than are given. */
   readonly capped: boolean;
+}
+
+export interface SourceRead extends BackEndRead {
+  /** Null where the index has no such file. */
+  readonly source: SourceUses | null;
 }
 
 export interface Dependents extends BackEndRead {
@@ -256,6 +304,8 @@ export interface BackEnd {
   searchText?(worktree: string, words: readonly string[], options: SearchOptions): Promise<TextHits>;
   /** Those of `folders` that hold a `package.json`. Only the alpha back-end has this. */
   packageFolders?(worktree: string, folders: readonly string[]): Promise<readonly string[]>;
+  /** The imports and reference sites of one indexed file. Only the alpha back-end has this. */
+  sourceOf?(worktree: string, path: string): Promise<SourceRead>;
 }
 
 /** The repository of the question has no index that the Code Map can read. */

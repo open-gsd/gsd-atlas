@@ -7,7 +7,7 @@ import type { RoutingTable } from './routing.ts';
 import { touch } from './touch.ts';
 import type { TouchOptions } from './touch.ts';
 import { MapClosed } from './types.ts';
-import type { BackEnd, BackEndId, TargetRef, TouchAnswer } from './types.ts';
+import type { BackEnd, BackEndId, SdkDeps, TargetRef, TouchAnswer } from './types.ts';
 
 export { createAlphaBackEnd } from './alpha/adapter.ts';
 export type { AlphaDeps } from './alpha/adapter.ts';
@@ -31,8 +31,14 @@ export type {
   MapUse,
   QuestionKind,
   Resolution,
+  SdkDeps,
+  SdkFact,
+  SdkPlace,
+  SdkUse,
   SearchOptions,
   Section,
+  SourceRead,
+  SourceUses,
   Subsystem,
   Target,
   TargetRef,
@@ -49,6 +55,8 @@ export interface CodeMapDeps {
   readonly backEnds: Readonly<Partial<Record<BackEndId, BackEnd>>>;
   /** The routing table; Atlas's own when a caller names none. */
   readonly routing?: RoutingTable;
+  /** The SDKs of the project and the catalog's lookup; without it, SDK uses are listed with no facts. */
+  readonly sdk?: SdkDeps | undefined;
 }
 
 export interface CodeMap {
@@ -64,7 +72,7 @@ export function createCodeMap(deps: CodeMapDeps): CodeMap {
   return {
     async touch(refs, options) {
       if (closed) throw new MapClosed('The Code Map was closed.');
-      return touch({ backEnds: deps.backEnds, routing }, refs, options);
+      return touch({ backEnds: deps.backEnds, routing, sdk: deps.sdk }, refs, options);
     },
     close() {
       closed = true;

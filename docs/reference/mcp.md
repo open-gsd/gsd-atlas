@@ -114,6 +114,7 @@ The envelope's `tier` is the one of the code tool that answered. An answer about
 | `tests` | The test files that use a target, and then those whose text holds the name of a target's file. `note` says that a test can be missing, and also when not all test files were examined. |
 | `distant` | The files that use a target only through other files. A test file is not in it. |
 | `subsystems` | The packages or folders that hold the files of `users`, `tests` and `distant`. |
+| `sdk` | The symbols of built-in modules and of packages that the files of the targets and of `users` use. |
 | `gaps` | `code`, `about` and `text` of what the answer lacks. |
 
 `users`, `tests` and `distant` each have `items`, `back_end`, `tier` and the number of files in `total`. One item is one file:
@@ -129,11 +130,22 @@ The envelope's `tier` is the one of the code tool that answered. An answer about
 
 `subsystems` has the same four fields, and `total` is the number of subsystems. One item is one folder: `path`, the number of its affected `files`, their smallest `hop` and `by`. `by` is `package` for the nearest folder above the files that holds a `package.json`; the root does not count. It is `path` for files with no such folder: the folder is then the first two folders of their paths, and `.` for a file in the root. `hop` is absent where each file is there only because its text names a target's file. Subsystems with a smaller `hop` come first, then those with more files, then paths in code-point order.
 
+`sdk` has the same four fields, and `total` is the number of symbols. Its uses are read from the imports of the files of the targets, and then of the files of `users`, at most 50 files. Each use is reported and none is judged: [`atlas_check`](#the-answer-of-atlas_check) judges a change. One item is one symbol, in the order in which the files first use it:
+
+| Field of an item | What it holds |
+|------------------|---------------|
+| `symbol` | The name of the symbol in the SDK catalog, such as `node:fs#readFileSync`, `express` or `@babel/core#transform`. A named import is a use of that name. Where a module is imported as a whole, each member that is read from it is a use, and the module itself is one where no member is read. |
+| `uses` | The number of places in the files that were read. |
+| `places` | At most 10 of them, each with `path`, `line`, `col` and `citation`. |
+| `facts` | What the SDKs of the project say, or `null` where none lists the symbol or there was none to ask. One entry for each SDK: `sdk`, and then `listed: false`, or `availability`, `source`, `read_at`, `privacy_reason` where there is one, and `text_ref` where the SDK has a declaration, which is in `untrusted_text`. |
+
+The SDKs are, of each Node line that the confirmed `engines` range reaches, the newest data in the catalog, and the installed type packages of the project that the running Atlas has read, for example for a check or a hook. The question reads what the catalog holds and downloads nothing. The gap `sdk_facts_missing` says that there was no SDK to ask: no Node data for a use of a built-in module, or no SDK at all. A package that has no type package has `facts: null` without this gap.
+
 In each section of files, files with a smaller `hop` come first, then files with more uses, then paths in code-point order. Files that `named_in_text` marks come last, by path.
 
 A file is a test when its name ends in `.test.*` or `.spec.*`, or a folder of its path is `test`, `tests` or `__tests__`. The text search looks in the indexed test files for the name of a target's file, as a whole word. It takes the name without its ending. When other indexed files have the same name, it adds the folder, such as `code-map/index`, and more folders until only one file has that name or the path is complete. For a file in the root whose name others have, it takes the name with its ending. In such a path, a hyphen is part of a name, and a separator written with backslashes is read as `/`. A target that is a test file is not searched for.
 
-One question follows at most 2 steps, shows at most 50 entries in each section and takes about 5 seconds at most. The text search reads at most 2000 test files and 16 MiB. The token budget cuts entries from the end, so `subsystems` is cut first, then `distant`. Each cut is told by the gap `capped`, whose `about` is `users`, `tests`, `distant`, `subsystems`, `time`, or the symbol or path that the question gave.
+One question follows at most 2 steps, shows at most 50 entries in each section and takes about 5 seconds at most. The text search reads at most 2000 test files and 16 MiB. The token budget cuts entries from the end, so `sdk` is cut first, then `subsystems`, then `distant`. Each cut is told by the gap `capped`, whose `about` is `users`, `tests`, `distant`, `subsystems`, `sdk`, `time`, or the symbol or path that the question gave.
 
 ### The rules in an atlas_how answer
 

@@ -41,7 +41,7 @@ import { HOST_DEFAULTS } from './defaults.ts';
 import { DIAGNOSTICS_KIND, factsFromStatus, handleDiagnostics, platformFactsOf } from './diagnostics.ts';
 import type { DiagnosticsDeps, RepoFacts } from './diagnostics.ts';
 import { NODE_DATA_PROVIDER, createFactsKeeper, factsRange } from './facts.ts';
-import { codeMapFor } from './code-map.ts';
+import { codeMapFor, openSdk } from './code-map.ts';
 import type { ImpactQuestion } from './code-map.ts';
 import { ASK_KIND, TELL_KIND, composeGuide, statusGuide } from './guide.ts';
 import { HISTORY_KIND, runHistory } from './history.ts';
@@ -76,7 +76,7 @@ const errorName = (error: unknown): string => {
 };
 
 /** What answers over a Tenant in place of its Query, for one request that passed the same gates. */
-type Made = (tenant: Tenant, worktree: string, turn: Turn) => Promise<Envelope>;
+type Made = (tenant: Tenant, worktree: string, turn: Turn, repo: Resolved) => Promise<Envelope>;
 
 const NOT_A_REPO = 'repo must be an existing directory inside a git repository.';
 
@@ -409,7 +409,7 @@ export function createHost(options: HostOptions): Host {
           return inSlot(async () => (parsed.rate === undefined ? errorEnvelope('invalid_args', 'rate: scope and value are required.') : tenant.rate(parsed.rate)));
         default:
           // A question may wait for its fresh paths or for the start-up, so the Tenant takes the slot after that.
-          return made === undefined ? tenant.handle(forwarded(request, kind), resolved.worktree, inSlot) : made(tenant, resolved.worktree, inSlot);
+          return made === undefined ? tenant.handle(forwarded(request, kind), resolved.worktree, inSlot) : made(tenant, resolved.worktree, inSlot, resolved);
       }
     };
     const reply = await (isAdmissionOnly(kind) ? admitted(tenant.storeId, cls, run) : run());
@@ -896,7 +896,11 @@ export function createHost(options: HostOptions): Host {
       args: { repo: worktree, refs, ...(budgetTokens === undefined ? {} : { budget_tokens: budgetTokens }) },
       worktree,
     };
-    const made: Made = (tenant, root, turn) => codeMapFor(tenant).touch(request, root, turn, question);
+    const made: Made = (tenant, root, turn, repo) => {
+      // The Node lines of the confirmed profile and the type packages that were read. Nothing is requested for them.
+      const sdkOf = async () => openSdk(catalogFile(cacheRoot), await factsRangeOf(repo), facts.typesOf(repo) ?? []);
+      return codeMapFor(tenant, sdkOf).touch(request, root, turn, question);
+    };
     return stampAnswer(request.kind, await repoRequest(request, 'code_impact', context, made));
   }
 

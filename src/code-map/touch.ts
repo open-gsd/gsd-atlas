@@ -11,6 +11,7 @@ import type { AffectedTests, TestSearch } from './affected-tests.ts';
 import { TEST_NOTES } from './messages.ts';
 import { languageOf, routeFor } from './routing.ts';
 import type { Language, RoutingTable } from './routing.ts';
+import { sdkUses } from './sdk-uses.ts';
 import { foldersAbove, subsystemsOf } from './subsystems.ts';
 import { MapClosed, NotInRepo } from './types.ts';
 import type {
@@ -21,7 +22,10 @@ import type {
   Gap,
   MapTier,
   MapUse,
+  SdkDeps,
+  SdkUse,
   Section,
+  SourceUses,
   Target,
   TargetRef,
   Subsystem,
@@ -33,6 +37,8 @@ import type {
 export interface TouchDeps {
   readonly backEnds: Readonly<Partial<Record<BackEndId, BackEnd>>>;
   readonly routing: RoutingTable;
+  /** The SDKs that uses are reported from; without it, the uses are listed with no facts. */
+  readonly sdk?: SdkDeps | undefined;
 }
 
 /** The time a question may take where its caller names none. */
@@ -254,6 +260,25 @@ async function packagesOf(deps: TouchDeps, worktree: string, files: readonly Tes
   return new Set(await alpha.packageFolders(worktree, folders));
 }
 
+/** The imports of `paths`, in that order, by the alpha back-end. What is left when the time is over is not read. */
+async function sourcesOf(
+  deps: TouchDeps,
+  asking: Asking,
+  paths: readonly string[],
+  seen: (read: BackEndRead) => void,
+): Promise<SourceUses[]> {
+  const alpha = deps.backEnds.alpha;
+  const sources: SourceUses[] = [];
+  if (alpha?.sourceOf === undefined) return sources;
+  for (const path of paths) {
+    if (asking.signal.aborted) break;
+    const read = await alpha.sourceOf(asking.worktree, path);
+    seen(read);
+    if (read.source !== null) sources.push(read.source);
+  }
+  return sources;
+}
+
 const tiersOf = (files: readonly TestFile[]): MapTier[] => files.flatMap((file) => file.places.map((place) => place.tier));
 
 export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options: TouchOptions): Promise<TouchAnswer> {
@@ -276,6 +301,10 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   const later = (read: Watermark): void => {
     if (watermark === undefined || read.seq > watermark.seq) watermark = read;
   };
+  const seen = (read: BackEndRead): void => {
+    later(read.watermark);
+    for (const code of read.degraded) degraded.add(code);
+  };
 
   const time = timed(options);
   const asking: Asking = { worktree: options.worktree, depth, signal: time.signal };
@@ -284,6 +313,9 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   /** Every file that the change reaches, those that a section does not show too. */
   let affected: readonly TestFile[];
   let packages: ReadonlySet<string> = new Set();
+  let sources: readonly SourceUses[] = [];
+  /** True when more files use the targets directly than are read for their SDK uses. */
+  let unread = false;
   try {
     for (const [language, ofLanguage] of byLanguage) {
       const result = await askRoute(deps, language, ofLanguage, asking, gaps);
@@ -292,10 +324,7 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
       answeredBy ??= id;
       gaps.push(...answered.gaps);
       reached.push(...answered.reached);
-      for (const read of answered.reads) {
-        later(read.watermark);
-        for (const code of read.degraded) degraded.add(code);
-      }
+      for (const read of answered.reads) seen(read);
       for (const target of answered.targets) targets.set(keyOf(target), target);
     }
     files = orderFiles(reached);
@@ -310,6 +339,10 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
     affected = [...files.users, ...tests.items, ...files.distant];
     try {
       packages = await packagesOf(deps, options.worktree, affected);
+      // The imports of the targets' own files come first, then those of their direct users.
+      const paths = [...new Set([...[...targets.values()].sort(byPlace), ...files.users].map((each) => each.path))];
+      unread = deps.backEnds.alpha?.sourceOf !== undefined && paths.length > limit;
+      sources = await sourcesOf(deps, asking, paths.slice(0, limit), seen);
     } catch (error) {
       if (error instanceof NotInRepo || error instanceof MapClosed) throw error;
       gaps.push({ code: 'back_end_failed', about: 'alpha' });
@@ -323,7 +356,7 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   if (targets.size > 0 && depth === 0) gaps.push({ code: 'depth_zero', about: '' });
   if (targets.size > 0 && wanted > impactMaxDepth) gaps.push({ code: 'depth_reduced', about: '' });
 
-  const section = <T>(name: 'users' | 'tests' | 'distant' | 'subsystems', all: readonly T[], tiers: readonly MapTier[]): Section<T> => {
+  const section = <T>(name: 'users' | 'tests' | 'distant' | 'subsystems' | 'sdk', all: readonly T[], tiers: readonly MapTier[]): Section<T> => {
     if (all.length > limit) gaps.push({ code: 'capped', about: name });
     return { items: all.slice(0, limit), back_end: answeredBy, tier: weakestTier(tiers), total: all.length };
   };
@@ -332,12 +365,18 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   const testSection = { ...section('tests', tests.items, tiersOf(tests.items)), note };
   const distant = section('distant', files.distant, tiersOf(files.distant));
   const subsystems = section<Subsystem>('subsystems', subsystemsOf(affected, packages), tiersOf(affected));
+  const used = sdkUses(sources, deps.sdk);
+  // An import is read from the syntax of its file, so the section has the lowest tier.
+  const sdk = section<SdkUse>('sdk', used.uses, []);
+  if (unread || used.cut) gaps.push({ code: 'capped', about: 'sdk' });
+  if (used.missing) gaps.push({ code: 'sdk_facts_missing', about: '' });
   return {
     targets: [...targets.values()].sort(byPlace),
     users,
     tests: testSection,
     distant,
     subsystems,
+    sdk,
     gaps: once(gaps),
     degraded: [...degraded],
     ...(watermark === undefined ? {} : { watermark }),
