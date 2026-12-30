@@ -22,6 +22,7 @@ export type {
   BackEndStatus,
   Dependents,
   DependentsOptions,
+  FileUse,
   Gap,
   GapCode,
   MapTier,
@@ -32,6 +33,7 @@ export type {
   Target,
   TargetRef,
   TouchAnswer,
+  UsePlace,
   UseVia,
 } from './types.ts';
 

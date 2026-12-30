@@ -428,11 +428,17 @@ test('a profile whose reading fails still reaches the judge, as one that may be 
 
 interface Touched {
   readonly targets: ReadonlyArray<{ readonly name: string; readonly path: string }>;
-  readonly users: { readonly items: ReadonlyArray<{ readonly name: string; readonly path: string }>; readonly back_end: string; readonly tier: string };
+  readonly users: {
+    readonly items: ReadonlyArray<{ readonly path: string; readonly places: ReadonlyArray<{ readonly name: string }> }>;
+    readonly back_end: string;
+    readonly tier: string;
+  };
   readonly gaps: ReadonlyArray<{ readonly code: string }>;
 }
 
 const named = (rows: ReadonlyArray<{ readonly name: string; readonly path: string }>): string[] => rows.map((row) => `${row.path} ${row.name}`);
+/** Each use of each file of a section. */
+const usedIn = (files: Touched['users']['items']): string[] => files.flatMap((file) => file.places.map((place) => `${file.path} ${place.name}`));
 
 test('ask impact gives the targets and the users of the named symbol', async (t) => {
   const { world } = await indexed(t);
@@ -440,7 +446,7 @@ test('ask impact gives the targets and the users of the named symbol', async (t)
   const reply = await askIn(world, { intent: 'impact', symbols: ['boot'] });
   const result = answerOf(reply).result as Touched;
   assert.deepEqual(named(result.targets), ['a.toy boot']);
-  assert.deepEqual(named(result.users.items), ['a.toy main']);
+  assert.deepEqual(usedIn(result.users.items), ['a.toy main']);
   assert.equal(result.users.back_end, 'alpha');
   assert.equal(result.users.tier, 'grammar');
   assert.equal(reply.tier, 'grammar');

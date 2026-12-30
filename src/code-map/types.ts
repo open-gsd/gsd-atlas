@@ -75,8 +75,36 @@ export interface Section<T> {
   readonly total: number;
 }
 
+/** A use as the row of its file holds it. */
+export interface UsePlace extends MapUse {
+  /** True when the use stands in the file of a target that it uses. */
+  readonly inside?: true;
+}
+
+/** One file that uses the targets, directly or through others. */
+export interface FileUse {
+  readonly path: string;
+  /** The smallest number of hops at which the file uses a target. */
+  readonly hop: number;
+  /** The number of its uses at that hop. */
+  readonly uses: number;
+  /** The targets that those uses reach, by path and place. */
+  readonly of: readonly Target[];
+  /** Those uses, by line. */
+  readonly places: readonly UsePlace[];
+}
+
 /** What an answer lacks. The words of each code are in ./messages.ts. */
-export type GapCode = 'not_found' | 'ambiguous' | 'capped' | 'no_target' | 'not_routed' | 'back_end_failed' | 'back_end_unavailable';
+export type GapCode =
+  | 'not_found'
+  | 'ambiguous'
+  | 'capped'
+  | 'depth_zero'
+  | 'depth_reduced'
+  | 'no_target'
+  | 'not_routed'
+  | 'back_end_failed'
+  | 'back_end_unavailable';
 
 export interface Gap {
   readonly code: GapCode;
@@ -87,8 +115,10 @@ export interface Gap {
 export interface TouchAnswer {
   /** By path, then place. */
   readonly targets: readonly Target[];
-  /** By hop, then path and place. */
-  readonly users: Section<MapUse>;
+  /** The files that use a target directly. In the order of `orderFiles` (./touch.ts), as `distant` is. */
+  readonly users: Section<FileUse>;
+  /** The files that use a target only through other files. */
+  readonly distant: Section<FileUse>;
   readonly gaps: readonly Gap[];
   readonly degraded: readonly DegradedCode[];
   /** Absent when nothing was read. */
