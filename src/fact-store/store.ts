@@ -231,6 +231,7 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
   };
   return {
     at: (worktree) => createReader(parts, worktree),
+    dropKeptRows: (worktree) => parts.kept.drop(worktree),
     async hashesAt(worktree, paths) {
       return readHashes(parts, worktree, paths);
     },
@@ -328,6 +329,7 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
       if (parts.state.closed) return;
       parts.state.closed = true;
       parts.state.writerTaken = false;
+      parts.kept.clear();
       lifecycle.stopTakeover?.();
       lifecycle.dirty?.flush();
       parts.readDb.close();

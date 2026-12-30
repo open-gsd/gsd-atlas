@@ -11,6 +11,7 @@ import type {
 } from '../facts/index.ts';
 import type { Db } from '../sqlite/index.ts';
 import { StoreClosed } from './errors.ts';
+import type { KeptRows } from './kept.ts';
 import type { StoreDeps } from './types.ts';
 
 /** Mutable state of one open store. */
@@ -127,6 +128,8 @@ export interface StoreParts {
   readonly settings: LifecycleSettings;
   /** The overlay snapshot id last computed for each worktree, valid for the seq it was computed at. */
   readonly snapshotIds: Map<string, { readonly seq: number; readonly id: string }>;
+  /** The rows of the current state of the worktrees that were read last. */
+  readonly kept: KeptRows;
   readonly state: StoreState;
   /** Degraded codes that hold for the whole process right now; plan 02-12 reports `follower` and `rebuilding` here. */
   readonly degradedNow: () => readonly DegradedCode[];

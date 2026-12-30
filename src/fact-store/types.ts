@@ -583,6 +583,12 @@ export interface FactStore {
   at(worktree: WorktreeId): Reader;
 
   /**
+   * Let go of the rows that are held in memory for `worktree` between reads (kept.ts). The next read reads them again,
+   * so no answer changes.
+   */
+  dropKeptRows(worktree: WorktreeId): void;
+
+  /**
    * The content hash of the facts the overlay serves for each of `paths`, from one query whose cost follows the
    * number of paths. A path the overlay does not hold, or holds without facts yet, is left out. It answers what
    * `at(worktree).fileFacts(path)` would, without building a fact. Throws `UnknownWorktree` and `StoreClosed`.

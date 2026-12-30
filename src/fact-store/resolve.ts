@@ -54,7 +54,7 @@ import {
   findRecords,
   findSymbol,
   identityOf,
-  importRows,
+  importsNaming,
   importsOf,
   num,
   overlayView,
@@ -207,8 +207,7 @@ export function scopedRefs(snap: Snapshot, target: SymbolIdentity): readonly Sit
   for (const entry of exportsOf(snap, file.id)) {
     if (entry.local === symbol.name && entry.name !== symbol.name && entry.from === null) names.add(entry.name);
   }
-  for (const imp of importRows(snap)) {
-    if (!resolveImport(snap, imp.importer, imp.specifier).includes(target.path)) continue;
+  for (const imp of importsNaming(snap, target.path)) {
     for (const binding of imp.bindings) {
       if (binding.imported === '*') continue;
       if (exportDefs(snap, target.path, binding.imported).some((def) => defKey(def) === targetKey)) {
@@ -352,18 +351,17 @@ export function walkImporters(snap: Snapshot, target: string, depth: number): re
   const wanted = posix.normalize(target);
   const start = view.paths.has(wanted) ? [wanted] : [...view.paths].filter((overlayPath) => stem(overlayPath) === wanted);
   if (start.length === 0) return [];
-  const rows = importRows(snap);
   const seen = new Set<string>();
   const out: ImportEdge[] = [];
   let frontier = new Set(start);
   for (let hop = 1; hop <= depth && frontier.size > 0; hop += 1) {
     const found = new Set<string>();
     const edges: ImportEdge[] = [];
+    // A statement that names two files of the frontier is one edge.
+    const rows = new Set([...frontier].flatMap((file) => importsNaming(snap, file)));
     for (const row of rows) {
       if (seen.has(row.importer)) continue;
-      const named = resolveImport(snap, row.importer, row.specifier);
-      if (!named.some((candidate) => frontier.has(candidate))) continue;
-      edges.push({ row, matched: named.length, hops: hop });
+      edges.push({ row, matched: resolveImport(snap, row.importer, row.specifier).length, hops: hop });
       found.add(row.importer);
     }
     edges.sort(

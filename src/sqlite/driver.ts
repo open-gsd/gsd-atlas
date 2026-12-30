@@ -59,6 +59,8 @@ export const PRAGMA_ALLOWLIST = [
   'wal_checkpoint',
   'journal_size_limit',
   'page_count',
+  // The Fact Store keeps rows between reads until another connection commits (fact-store/kept.ts).
+  'data_version',
   'freelist_count',
 ] as const;
 

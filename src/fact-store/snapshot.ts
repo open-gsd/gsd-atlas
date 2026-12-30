@@ -78,13 +78,21 @@ export interface OverlayView {
   readonly hashes: ReadonlyMap<string, string>;
 }
 
-/** Lazily built views of the overlay, shared by every walk inside one read. */
-export interface SnapshotViews {
+/** Lazily built views of the overlay, shared by every read of one state of the worktree (kept.ts). */
+export interface SharedViews {
+  stalePaths?: readonly string[];
   overlay?: OverlayView;
   imports?: readonly ImportRow[];
   importsByPath?: ReadonlyMap<string, readonly ImportRow[]>;
   readonly exports: Map<number, readonly ExportRow[]>;
+}
+
+/** Those that also depend on the emit lookup of the read. */
+export interface ResolvedViews {
+  /** By importing path and specifier: the overlay paths that it names. */
   readonly resolved: Map<string, readonly string[]>;
+  /** By named path: the import rows that name it, in the order of `importRows`. */
+  naming?: ReadonlyMap<string, readonly ImportRow[]>;
 }
 
 /** What one read call sees. */
@@ -96,7 +104,8 @@ export interface Snapshot {
   readonly seq: number;
   readonly files: Map<number, FileRow>;
   readonly symbols: Map<number, readonly FileSymbol[]>;
-  readonly views: SnapshotViews;
+  readonly views: SharedViews;
+  readonly names: ResolvedViews;
   /** Where the project's compiler writes its output, when the read was given the project context (TSM-03). */
   readonly emit?: EmitLookup;
 }
@@ -355,11 +364,27 @@ export function exportsOf(snap: Snapshot, fileId: number): readonly ExportRow[] 
 /** The overlay paths a specifier written in `importer` names, memoised for this read. */
 export function resolveImport(snap: Snapshot, importer: string, specifier: string): readonly string[] {
   const key = `${importer}\u0000${specifier}`;
-  const known = snap.views.resolved.get(key);
+  const known = snap.names.resolved.get(key);
   if (known !== undefined) return known;
   const found = resolveSpecifier(importer, specifier, overlayView(snap).paths, snap.emit);
-  snap.views.resolved.set(key, found);
+  snap.names.resolved.set(key, found);
   return found;
+}
+
+/** The import rows that name `target`, in the order of `importRows`: every specifier is resolved once per state. */
+export function importsNaming(snap: Snapshot, target: string): readonly ImportRow[] {
+  if (snap.names.naming === undefined) {
+    const naming = new Map<string, ImportRow[]>();
+    for (const row of importRows(snap)) {
+      for (const named of new Set(resolveImport(snap, row.importer, row.specifier))) {
+        const list = naming.get(named);
+        if (list === undefined) naming.set(named, [row]);
+        else list.push(row);
+      }
+    }
+    snap.names.naming = naming;
+  }
+  return snap.names.naming.get(target) ?? [];
 }
 
 /** Paths in the overlay with no facts yet (pending) or with facts a newer grammar replaced (stale). */
@@ -391,11 +416,13 @@ export function readSnapshot<T>(
   return readTransaction(parts, (db) => {
     const overlay = db.prepare('SELECT seq FROM overlays WHERE worktree = ? AND dropped = 0').get(worktree);
     if (overlay === undefined) throw new UnknownWorktree(worktree);
-    const stalePaths = db
+    // Asked after the first read of the transaction, so it is the number of the state that this transaction sees.
+    const { shared, resolved } = parts.kept.at(worktree, db, num(db.pragma('data_version')), emit);
+    const stalePaths = (shared.stalePaths ??= db
       .prepare(STALE_PATHS_SQL)
       .all(worktree)
       .map((row) => str(row.path))
-      .sort();
+      .sort());
     const seq = num(overlay.seq);
     const value = read({
       db,
@@ -404,7 +431,8 @@ export function readSnapshot<T>(
       seq,
       files: new Map(),
       symbols: new Map(),
-      views: { exports: new Map(), resolved: new Map() },
+      views: shared,
+      names: resolved,
       ...(emit === undefined ? {} : { emit }),
     });
     const degraded: DegradedCode[] = [...parts.degradedNow()];
