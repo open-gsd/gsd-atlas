@@ -38,34 +38,34 @@ The full suite deletes and rebuilds `dist/` and needs the network. Never run two
 
 ## Per-Task Verification Map
 
-Task, plan, wave and threat are filled in from the plans. The rows are per requirement.
+Task, plan, wave and threat come from the plans; the threats are the high and critical ones that a plan mitigates. The rows are per requirement.
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Behavior | Test Type | Automated Command or test file | Status |
 |---------|------|------|-------------|------------|----------|-----------|--------------------------------|--------|
-| TBD | TBD | TBD | FOUND-05 | TBD | start, stop, same gate and environment filter; lint boundary holds | unit | `node --test "src/command-runner/**/*.test.ts"` (start cases new) | ⬜ pending |
-| TBD | TBD | TBD | FOUND-08 | TBD | measurable limits over the inventory | unit | `node --test scripts/ste100.test.ts` + reviewer checklist (manual) | ⬜ pending |
-| TBD | TBD | TBD | FOUND-09 | TBD | range draw, refusal, none free, unchanged without setting, repo cannot set | unit | `node --test src/cli/init.test.ts scripts/hook-port.test.ts` (exist) | ⬜ pending |
-| TBD | TBD | TBD | MAP-01 | TBD | every section, its back-end and tier, gaps | integration | `node --test "src/code-map/**/*.test.ts"` | ⬜ pending |
-| TBD | TBD | TBD | MAP-02 | TBD | each kind and `status` fields | integration | same | ⬜ pending |
-| TBD | TBD | TBD | MAP-03 | TBD | wrong version drops out with a gap | unit | `src/code-map/codegraph/adapter.test.ts` | ⬜ pending |
-| TBD | TBD | TBD | MAP-04 | TBD | child on bundle Node through `start` | unit (fake runner) + real-bundle job | same | ⬜ pending |
-| TBD | TBD | TBD | MAP-05 | TBD | env switches set, `watch` never called, exclude entry, nothing sent | real-bundle job with the network preload; marker-script test | `scripts/codegraph-e2e.test.ts` | ⬜ pending |
-| TBD | TBD | TBD | MAP-06 | TBD | change table, no caller change; disagreement counted | unit | `src/code-map/routing.test.ts`, `shadow.test.ts` | ⬜ pending |
-| TBD | TBD | TBD | MAP-07 | TBD | identity cases across re-index, move, version | contract | `src/code-map/identity.contract.ts` run for both back-ends | ⬜ pending |
-| TBD | TBD | TBD | MAP-08 | TBD | branch switch, linked worktree, watermark | integration | `scripts/` e2e | ⬜ pending |
-| TBD | TBD | TBD | MAP-09 | TBD | pending content answered, store and watermark unchanged | integration | `src/code-map/pending.test.ts` | ⬜ pending |
-| TBD | TBD | TBD | MAP-10 | TBD | rebinding over either back-end, non-ASCII columns | integration | `src/code-map/refine.test.ts` | ⬜ pending |
-| TBD | TBD | TBD | MAP-13 | TBD | report on a second version; posts nothing | unit with fake version | `scripts/codegraph-check.test.ts` | ⬜ pending |
-| TBD | TBD | TBD | MAP-14 to MAP-17 | TBD | ADR 65 table rows with a moved clock; twelve worktrees; deleted folder; nested events start no git | unit + e2e | `src/tenant/working-set.test.ts`, `scripts/working-set-e2e.test.ts` | ⬜ pending |
-| TBD | TBD | TBD | MAP-18 | TBD | one-line difference adds only differing sets; equal answers | unit | `node --test "src/fact-store/**/*.test.ts"` | ⬜ pending |
-| TBD | TBD | TBD | MAP-19 | TBD | three fixtures (member read, name from variable, computed require) and the eight published cases | unit + script | `src/code-map/complete.test.ts` | ⬜ pending |
-| TBD | TBD | TBD | MAP-20 | TBD | 7.x project answers with its own compiler, no `compiler_fallback` | integration | `scripts/precise-e2e.test.ts` (exists) | ⬜ pending |
-| TBD | TBD | TBD | HIST-01 to HIST-03 | TBD | answers, caps, total, no author, hostile fixture runs nothing | unit + e2e | `src/source-tree/*.test.ts`, `src/command-runner/git-allowlist.test.ts` (exist), `scripts/changes-e2e.test.ts` | ⬜ pending |
-| TBD | TBD | TBD | HIST-04 | TBD | walk yields each non-merge commit with blobs; allowlist shape | unit | same | ⬜ pending |
-| TBD | TBD | TBD | INTG-02 | TBD | manifest valid, open range, installs | integration | `scripts/capability.test.ts` | ⬜ pending |
-| TBD | TBD | TBD | INTG-03 | TBD | brief size, sections, no target case, read-only, skip on failure | e2e | same plus `src/code-map/brief.test.ts` | ⬜ pending |
-| TBD | TBD | TBD | EVAL-01 | TBD | report has every listed measure; routing unchanged | script + manual read | `scripts/` | ⬜ pending |
-| TBD | TBD | TBD | EVAL-05 | TBD | eight published cases reproduce; isolation; twenty keys read by the owner (checkpoint) | script + manual | `scripts/commit-cases/*.test.ts` | ⬜ pending |
+| 06-43 T1-T2 | 06-43 | 20 | FOUND-05 | T-06-96, T-06-97 | start, stop, same gate and environment filter; lint boundary holds | unit | `node --test "src/command-runner/**/*.test.ts"` (start cases new) | ⬜ pending |
+| 06-17 T1-T3, 06-18 T1-T2, 06-19 T1-T3, 06-20 T1-T2, 06-21 T1-T3, 06-22 T1-T3, 06-65 T1-T3 | 06-17, 06-18, 06-19, 06-20, 06-21, 06-22, 06-65 | 1-35 | FOUND-08 | T-06-38, T-06-40, T-06-41, T-06-42, T-06-44, T-06-45, T-06-47, T-06-48, T-06-49, T-06-151 | measurable limits over the inventory | unit | `node --test scripts/ste100.test.ts` + reviewer checklist (manual) | ⬜ pending |
+| 06-16 T1-T3 | 06-16 | 2 | FOUND-09 | T-06-35 | range draw, refusal, none free, unchanged without setting, repo cannot set | unit | `node --test src/cli/init.test.ts scripts/hook-port.test.ts` (exist) | ⬜ pending |
+| 06-28 T1-T3, 06-29 T1-T2, 06-30 T1-T2, 06-42 T1-T3 | 06-28, 06-29, 06-30, 06-42 | 9-19 | MAP-01 | T-06-61, T-06-95 | every section, its back-end and tier, gaps | integration | `node --test "src/code-map/**/*.test.ts"` | ⬜ pending |
+| 06-32 T1-T2, 06-35 T1-T2, 06-42 T1-T3, 06-50 T1-T2 | 06-32, 06-35, 06-42, 06-50 | 12-26 | MAP-02 | T-06-95 | each kind and `status` fields | integration | same | ⬜ pending |
+| 06-45 T1-T2, 06-46 T1-T3, 06-49 T1-T2, 06-51 T1-T2 | 06-45, 06-46, 06-49, 06-51 | 20-27 | MAP-03 | T-06-102, T-06-103, T-06-104, T-06-105, T-06-106, T-06-114, T-06-119 | wrong version drops out with a gap | unit | `src/code-map/codegraph/adapter.test.ts` | ⬜ pending |
+| 06-44 T1-T3, 06-46 T1-T3, 06-47 T1-T2, 06-54 T1-T3 | 06-44, 06-46, 06-47, 06-54 | 21-30 | MAP-04 | T-06-99, T-06-100, T-06-101, T-06-103, T-06-104, T-06-105, T-06-106, T-06-107, T-06-108, T-06-125, T-06-126 | child on bundle Node through `start` | unit (fake runner) + real-bundle job | same | ⬜ pending |
+| 06-44 T1-T3, 06-47 T1-T2, 06-48 T1-T2, 06-54 T1-T3 | 06-44, 06-47, 06-48, 06-54 | 21-30 | MAP-05 | T-06-99, T-06-100, T-06-101, T-06-107, T-06-108, T-06-110, T-06-111, T-06-125, T-06-126 | env switches set, `watch` never called, exclude entry, nothing sent | real-bundle job with the network preload; marker-script test | `scripts/codegraph-e2e.test.ts` | ⬜ pending |
+| 06-28 T1-T3, 06-32 T1-T2, 06-50 T1-T2, 06-53 T1-T3 | 06-28, 06-32, 06-50, 06-53 | 9-29 | MAP-06 | T-06-61, T-06-122 | change table, no caller change; disagreement counted | unit | `src/code-map/routing.test.ts`, `shadow.test.ts` | ⬜ pending |
+| 06-41 T1-T2, 06-49 T1-T2, 06-55 T1-T3 | 06-41, 06-49, 06-55 | 16-31 | MAP-07 | T-06-93, T-06-114, T-06-128 | identity cases across re-index, move, version | contract | `src/code-map/identity/contract.ts` run for both back-ends | ⬜ pending |
+| 06-05 T1-T2, 06-06 T1-T2, 06-07 T1-T3, 06-09 T1-T3, 06-12 T1-T2, 06-13 T1-T2, 06-14 T1-T2, 06-35 T1-T2, 06-41 T1-T2, 06-48 T1-T2, 06-51 T1-T2 | 06-05, 06-06, 06-07, 06-09, 06-12, 06-13, 06-14, 06-35, 06-41, 06-48, 06-51 | 1-27 | MAP-08 | T-06-16, T-06-29, T-06-93, T-06-110, T-06-111, T-06-119 | branch switch, linked worktree, watermark | integration | `scripts/` e2e | ⬜ pending |
+| 06-34 T1-T2 | 06-34 | 14 | MAP-09 | T-06-73, T-06-74 | pending content answered, store and watermark unchanged | integration | `src/code-map/pending.test.ts` | ⬜ pending |
+| 06-24 T1-T2, 06-52 T1-T2 | 06-24, 06-52 | 2-28 | MAP-10 | T-06-53 | rebinding over either back-end, non-ASCII columns | integration | `src/code-map/refine.test.ts` | ⬜ pending |
+| 06-55 T1-T3 | 06-55 | 31 | MAP-13 | T-06-128 | report on a second version; posts nothing | unit with fake version | `scripts/codegraph-check.test.ts` | ⬜ pending |
+| 06-01 T1-T3, 06-02 T1-T2, 06-03 T1-T2, 06-04 T1-T2, 06-05 T1-T2, 06-07 T1-T3, 06-08 T1-T3, 06-09 T1-T3, 06-15 T1-T2 | 06-01, 06-02, 06-03, 06-04, 06-05, 06-07, 06-08, 06-09, 06-15 | 1-6 | MAP-14 to MAP-17 | T-06-06, T-06-09, T-06-16 | ADR 65 table rows with a moved clock; twelve worktrees; deleted folder; nested events start no git | unit + e2e | `src/tenant/working-set.test.ts`, `scripts/working-set-e2e.test.ts` | ⬜ pending |
+| 06-10 T1-T2, 06-11 T1-T2 | 06-10, 06-11 | 7-8 | MAP-18 | T-06-23, T-06-25 | one-line difference adds only differing sets; equal answers | unit | `node --test "src/fact-store/**/*.test.ts"` | ⬜ pending |
+| 06-31 T1-T2, 06-33 T1-T2 | 06-31, 06-33 | 9-13 | MAP-19 | none high | three fixtures (member read, name from variable, computed require) and the eight published cases | unit + script | `src/code-map/complete.test.ts` | ⬜ pending |
+| 06-23 T1-T2, 06-24 T1-T2, 06-25 T1-T2, 06-26 T1-T2, 06-27 T1-T3 | 06-23, 06-24, 06-25, 06-26, 06-27 | 1-5 | MAP-20 | T-06-50, T-06-51, T-06-53, T-06-55, T-06-59, T-06-60 | 7.x project answers with its own compiler, no `compiler_fallback` | integration | `scripts/precise-e2e.test.ts` (exists) | ⬜ pending |
+| 06-38 T1-T3, 06-39 T1-T3, 06-40 T1-T2, 06-42 T1-T3 | 06-38, 06-39, 06-40, 06-42 | 16-19 | HIST-01 to HIST-03 | T-06-84, T-06-87, T-06-95 | answers, caps, total, no author, hostile fixture runs nothing | unit + e2e | `src/source-tree/*.test.ts`, `src/command-runner/git-allowlist.test.ts` (exist), `scripts/timeline-e2e.test.ts` | ⬜ pending |
+| 06-36 T1-T3, 06-37 T1-T2 | 06-36, 06-37 | 9-10 | HIST-04 | T-06-78, T-06-79 | walk yields each non-merge commit with blobs; allowlist shape | unit | same | ⬜ pending |
+| 06-57 T1-T3 | 06-57 | 32 | INTG-02 | none high | manifest valid, open range, installs | integration | `scripts/capability.test.ts` | ⬜ pending |
+| 06-56 T1-T3, 06-57 T1-T3 | 06-56, 06-57 | 31-32 | INTG-03 | none high | brief size, sections, no target case, read-only, skip on failure | e2e | same plus `src/code-map/brief.test.ts` | ⬜ pending |
+| 06-58 T1-T2, 06-59 T1-T2, 06-60 T1-T2 | 06-58, 06-59, 06-60 | 31-33 | EVAL-01 | T-06-136, T-06-140 | report has every listed measure; routing unchanged | script + manual read | `scripts/` | ⬜ pending |
+| 06-61 T1-T3, 06-62 T1-T2, 06-63 T1-T3, 06-64 T1-T2 | 06-61, 06-62, 06-63, 06-64 | 31-34 | EVAL-05 | T-06-142 | eight published cases reproduce; isolation; twenty keys read by the owner (checkpoint) | script + manual | `scripts/commit-cases/*.test.ts` | ⬜ pending |
 
 ---
 
