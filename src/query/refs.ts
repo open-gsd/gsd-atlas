@@ -205,8 +205,8 @@ export interface GatheredRefs {
  */
 export async function gatherRefs(
   reader: Reader,
-  ctx: FindContext,
-  targets: readonly Target[],
+  ctx: Pick<FindContext, 'worktree' | 'config'>,
+  targets: readonly Pick<Target, 'record'>[],
   cwd: string | undefined,
   start: Watermark,
 ): Promise<GatheredRefs> {

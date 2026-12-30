@@ -192,3 +192,15 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 |------|-------------|-----------------|------------------|
 | `atlas_impact`, the description before the shared paragraphs | pass | open | Two sentences are new: one on `subsystems` and one on `sdk`. |
 | `src/code-map/messages.ts`, `GAPS.sdk_facts_missing` | pass | open | New. |
+
+## Results of plan 06-32: questions by kind through the Code Map
+
+The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts yet.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `src/code-map/messages.ts`, `GAPS.needs_symbol` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.precise_tier_missing` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.bad_cursor` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.list_changed` | pass | open | New. |
+| `src/code-map/alpha/answer.ts`, `COMPUTED` | not measured | open | New. The label stands for the path of an import that the program calculates when it runs. It uses the word of the mark `computed`. |

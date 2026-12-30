@@ -12,7 +12,15 @@ export { cutToBudget, estimateTokens } from './budget.ts';
 export { OUTPUT_TOO_LARGE_MESSAGE, notIndexed } from './find.ts';
 // What the Code Map's alpha back-end shares with `code_impact`: how a name is resolved and how users are walked.
 export { NO_REFERRER_HINT, walkDependents } from './impact.ts';
-export { MAX_TARGETS, findTargets } from './refs.ts';
+export { MAX_TARGETS, findTargets, gatherRefs } from './refs.ts';
+export type { RefItem } from './refs.ts';
+// What the Code Map's answers by kind share with the code tools: the order of items and the pages with their cursor.
+export { decodeCursor, encodeCursor, queryHash } from './cursor.ts';
+export type { CursorPayload, CursorProblem } from './cursor.ts';
+export { pageAfter } from './page.ts';
+export type { Keyed } from './page.ts';
+export { compareRanked, refKeyOf } from './ranking.ts';
+export type { SortKey } from './ranking.ts';
 export { fenceText, newNonce, replaceInvisible } from './fence.ts';
 export type { HealthReason, StatusSnapshot } from './status.ts';
 export { TOOLS, TOOL_NAMES, buildRequest } from './tools.ts';

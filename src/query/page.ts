@@ -56,12 +56,18 @@ export interface Page<T> {
   readonly envelope: Envelope | null;
 }
 
+/**
+ * The keyset step of every page: of `items`, which are in their total order, at most `limit` strictly after the key `after`
+ * (all from the start without one). `more` says that items are left beyond them.
+ */
+export function pageAfter<T extends Keyed>(items: readonly T[], after: SortKey | undefined, limit: number): { readonly kept: readonly T[]; readonly more: boolean } {
+  const remaining = after === undefined ? items : items.filter((item) => compareRanked(item.key, after) > 0);
+  return { kept: remaining.slice(0, limit), more: remaining.length > limit };
+}
+
 export async function pageItems<T extends Keyed>(items: readonly T[], options: PageOptions<T>): Promise<Page<T>> {
   // Keyset: resume strictly after the cursor's key.
-  const bound = options.cursor?.key;
-  const remaining = bound === undefined ? items : items.filter((item) => compareRanked(item.key, bound) > 0);
-  const limited = remaining.slice(0, options.limit);
-  const limitCut = remaining.length > options.limit;
+  const { kept: limited, more: limitCut } = pageAfter(items, options.cursor?.key, options.limit);
   const degraded: readonly DegradedCode[] =
     options.cursor !== null && options.cursor.seq !== options.watermarkSeq ? ['watermark_moved'] : [];
 

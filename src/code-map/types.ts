@@ -2,7 +2,7 @@
  * The words of the Code Map (ADR 34, proposed): what a caller names, what a back-end reads and what an answer holds.
  * Each result is in Atlas's own symbol identity and repository-relative paths; no id of a back-end leaves it.
  */
-import type { Confidence, DegradedCode, ImportSite, RefSite, Span, SymbolIdentity, Watermark } from '../facts/index.ts';
+import type { Confidence, DegradedCode, ImportSite, RefKind, RefSite, Span, SymbolIdentity, Watermark } from '../facts/index.ts';
 import type { LookupResult, SymbolFacts } from '../sdk/index.ts';
 
 export type BackEndId = 'alpha' | 'codegraph';
@@ -180,7 +180,12 @@ export type GapCode =
   | 'not_routed'
   | 'back_end_failed'
   | 'back_end_unavailable'
-  | 'sdk_facts_missing';
+  | 'sdk_facts_missing'
+  // The gaps of a question by kind (./ask.ts).
+  | 'needs_symbol'
+  | 'precise_tier_missing'
+  | 'bad_cursor'
+  | 'list_changed';
 
 export interface Gap {
   readonly code: GapCode;
@@ -246,13 +251,63 @@ export interface BackEndStatus {
   readonly state: BackEndState;
 }
 
-/** One question that is not `touch`, about one target. */
+/** One question by kind other than `impact`, about one target. The Code Map orders the items and cuts them into pages. */
 export interface BackEndQuestion {
   readonly worktree: string;
-  readonly kind: QuestionKind;
+  readonly kind: Exclude<QuestionKind, 'impact'>;
   readonly target: TargetRef;
-  readonly depth?: number | undefined;
-  readonly limit?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+/**
+ * One item of an answer by kind: a definition, a place that refers to a target, a function that calls or is called, a
+ * type above or below in a hierarchy, or an import. Its names and paths are text of the repository.
+ */
+export interface MapItem {
+  /**
+   * The qualified name of a symbol, or the path of a file; in `references` and `callers` the one that refers, in
+   * `imports` the specifier as written.
+   */
+  readonly name: string;
+  /** Of the symbol that `name` names; null for a file, an import and a name that no definition is known for. */
+  readonly identity: SymbolIdentity | null;
+  /** The kind of that symbol, or `file`, `import` or `unknown`. */
+  readonly kind: string;
+  /**
+   * Where the item stands, with `span`: the definition in `definitions`, `callees` and `hierarchy`, and the place in the
+   * text in `references`, `callers` and `imports`. A name without a known definition stands where it is written.
+   */
+  readonly path: string;
+  readonly span: Span;
+  readonly tier: MapTier;
+  readonly confidence: Confidence;
+  /** What `explain` resolves; absent where no fact of the index has a handle. */
+  readonly handle?: string;
+  /** `references` and `callers`: what the place does with the name. */
+  readonly use?: RefKind;
+  /** `hierarchy`, and a reference that the compiler says is one of these. */
+  readonly relation?: 'extends' | 'implements' | 'overrides';
+  /** `hierarchy`: above the target (what it extends, implements or overrides) or below it. */
+  readonly direction?: 'supertype' | 'subtype';
+  /** `callees`: the first place where the asked function calls it. */
+  readonly at?: { readonly path: string; readonly span: Span };
+  /** The number of definitions that the place could mean, where it is more than one. */
+  readonly candidates?: number;
+  /** `imports`: the path is computed when the program runs, so there is none. */
+  readonly computed?: true;
+}
+
+/** What a back-end gives for one question by kind: every item it found, in any order. */
+export interface BackEndList extends BackEndRead {
+  /** What the ref named; for `definitions` only the file that a path names, since the items are the definitions. */
+  readonly targets: readonly Target[];
+  readonly items: readonly MapItem[];
+  /** `imports`: who imports the file; `items` is what it imports. */
+  readonly importers?: readonly MapItem[];
+  /** True when items can be left out: a row cap, or the time of the question. */
+  readonly capped: boolean;
+  /** True when the compiler tier was needed and is not there. */
+  readonly preciseMissing?: true;
 }
 
 /** The files of one worktree as the index held them at one time: each path with the hash of its content. */
@@ -296,8 +351,8 @@ export interface BackEnd {
   status(worktree: string): Promise<BackEndStatus>;
   resolve(worktree: string, ref: TargetRef): Promise<Resolution>;
   dependents(targets: readonly Target[], options: DependentsOptions): Promise<Dependents>;
-  /** A back-end without it answers `touch` only. */
-  answer?(question: BackEndQuestion): Promise<Section<unknown>>;
+  /** A back-end without it answers `touch` and `impact` only. */
+  answer?(question: BackEndQuestion): Promise<BackEndList>;
   /** What a search reads. Only the alpha back-end has this and `searchText`; lists of the others are checked with it. */
   snapshot?(worktree: string): Promise<MapSnapshot>;
   /** Whole words in the files of one snapshot. */
