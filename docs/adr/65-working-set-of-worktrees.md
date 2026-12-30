@@ -188,3 +188,29 @@ The growth of the store was measured again with `scripts/store-growth.ts`: a fre
 The last two columns are the bytes of the tables that grew, divided by the number of worktrees added, so they do not add up to the third column exactly. Compiler answers are about 90% of the growth: each further worktree stored 80,690 rows of them again. Most of the rest is the file list (`overlay_files`), about 1.25 MB for each worktree. That is more than the 8 KB that the trial in "Context" saw for a second worktree with the same content; this run did not look into the difference.
 
 Section 5 is not built. Its first step removes the repeated compiler answers, and this measurement is the one the first step of this record asked for before it is planned.
+
+## Amendment 2026-12-29: section 5, step 1 is built (Proposed)
+
+Like the rest of this record this is a proposal. The text above is unchanged.
+
+The compiler's answers of one file are now a set with a hash, a snapshot points at sets, and equal sets are stored once. The upkeep removes a set that no snapshot points at. The layout and the collection are in the 2026-12-29 amendment of [8](8-sqlite-store.md). The interfaces of the Fact Store and the Precise Resolver did not change.
+
+`scripts/store-growth.ts` was run again on the same commit of gsd-core (744bc3b402a930e9331ed815a1326e561a632ac5), with the same numbers of worktrees, the same one-line change and the same system (Darwin 27.3.0 arm64, Node 26.15.1) as in the amendment above. "Before" is that amendment's measurement, "after" is the new one. These are single runs on one machine, not a target or a limit.
+
+| Worktrees | Store file before, bytes | Store file after, bytes | Added for each worktree before, bytes | Added for each worktree after, bytes | Of that, compiler answers before | Of that, compiler answers after |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 71,639,040 | 64,008,192 | | | | |
+| 2 | 85,463,040 | 65,536,000 | 13,824,000 | 1,527,808 | 12,550,144 | 77,824 |
+| 4 | 112,590,848 | 68,165,632 | 13,563,904 | 1,314,816 | 12,298,240 | 65,536 |
+| 8 | 167,419,904 | 73,555,968 | 13,707,264 | 1,347,584 | 12,423,168 | 75,776 |
+| 12 | 221,474,816 | 78,860,288 | 13,513,728 | 1,326,080 | 12,207,104 | 70,656 |
+
+The "added" columns are since the row above, divided by the number of worktrees added.
+
+- A further worktree now adds 312 pointer rows, one for each file with answers, and no row of a set. Before, it added 80,690 rows of answers again. The 312 sets and their 25,520 edges and 55,170 asked sites are the same at 1 and at 12 worktrees.
+- The file list is now most of the growth, about 1.25 MB for each worktree, as before.
+- This change is the most favourable one for sharing. It adds a comment at the end of one file, so no reference site moves and no answer differs. A worktree with other answers in a file stores another set of that file.
+- No upkeep ran during either measurement, and no snapshot went away. So these numbers show the sharing alone, not the collection. Tests show the collection.
+- The time and the writes that a set costs were not measured. An answer that adds rows to a set writes the whole set of that file again.
+
+Step 2, compute once, stays open and is not built.
