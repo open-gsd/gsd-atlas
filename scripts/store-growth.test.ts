@@ -5,11 +5,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { after, before, describe, it } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
+import { openDatabase } from '../src/sqlite/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import type { TempGitRepo } from '../src/test-kit/index.ts';
 import { ANSWER_TABLES, measureGrowth, measureStore } from './store-growth.ts';
@@ -128,15 +128,15 @@ describe('store growth for each worktree', () => {
     assert.equal(two.added?.compilerAnswers.rows, 0);
   });
 
-  it('takes the sizes from page counts where there is no dbstat, and says so', (t) => {
+  it('takes the sizes from page counts where there is no dbstat, and says so', async (t) => {
     const tmp = makeTempDir();
     t.after(() => tmp.cleanup());
     const file = path.join(tmp.path, 'facts.db');
-    const db = new DatabaseSync(file);
+    const db = await openDatabase(file);
     db.exec("CREATE TABLE names (name TEXT); INSERT INTO names VALUES ('a'), ('b')");
     db.close();
 
-    const measured = measureStore(file, { dbstat: false });
+    const measured = await measureStore(file, { dbstat: false });
     assert.equal(measured.sizes, 'pages');
     assert.equal(measured.fileBytes, fs.statSync(file).size);
     assert.deepEqual(measured.tables, { names: { rows: 2, bytes: null } });

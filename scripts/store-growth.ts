@@ -14,7 +14,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
@@ -24,6 +23,8 @@ import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { STORE_FILE_NAME } from '../src/fact-store/schema.ts';
 import { PROTOCOL_VERSION } from '../src/facts/index.ts';
 import type { Envelope } from '../src/facts/index.ts';
+import { openDatabase } from '../src/sqlite/index.ts';
+import type { Db } from '../src/sqlite/index.ts';
 
 /**
  * The tables that hold what the compiler answered, shown apart from the rest: the answer sets of plan 06-10, their rows and
@@ -93,7 +94,7 @@ const NO_IDLE_MS = 2_000_000_000;
 const SOURCE_FILE = /(?<!\.d)\.[cm]?[jt]sx?$/;
 
 /** Bytes by table from `dbstat`, or undefined where this SQLite has none. */
-function bytesByTable(db: DatabaseSync): ReadonlyMap<string, number> | undefined {
+function bytesByTable(db: Db): ReadonlyMap<string, number> | undefined {
   try {
     const rows = db
       .prepare('SELECT s.tbl_name AS name, SUM(d.pgsize) AS bytes FROM dbstat AS d JOIN sqlite_schema AS s ON s.name = d.name GROUP BY s.tbl_name')
@@ -105,8 +106,8 @@ function bytesByTable(db: DatabaseSync): ReadonlyMap<string, number> | undefined
 }
 
 /** Rows and bytes of each table of a closed store file. `dbstat: false` reads it as where there is no `dbstat`. */
-export function measureStore(file: string, options: { readonly dbstat?: boolean } = {}): StoreSizes {
-  const db = new DatabaseSync(file, { readOnly: true });
+export async function measureStore(file: string, options: { readonly dbstat?: boolean } = {}): Promise<StoreSizes> {
+  const db = await openDatabase(file, { readOnly: true });
   try {
     const bytes = options.dbstat === false ? undefined : bytesByTable(db);
     const declared = db.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table' ORDER BY name").all() as unknown as ReadonlyArray<{
@@ -120,7 +121,7 @@ export function measureStore(file: string, options: { readonly dbstat?: boolean 
       const { n } = db.prepare(`SELECT COUNT(*) AS n FROM "${name.replaceAll('"', '""')}"`).get() as unknown as { n: number };
       tables[name] = { rows: Number(n), bytes: bytes === undefined ? null : (bytes.get(name) ?? 0) };
     }
-    const pragma = (name: 'page_count' | 'page_size'): number => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() ?? {})[0]);
+    const pragma = (name: 'page_count' | 'page_size'): number => Number(db.pragma(name));
     if (bytes === undefined) return { sizes: 'pages', fileBytes: pragma('page_count') * pragma('page_size'), tables };
     return { sizes: 'dbstat', fileBytes: fs.statSync(file).size, tables };
   } finally {
@@ -249,7 +250,7 @@ export async function measureGrowth(options: GrowthOptions): Promise<GrowthRepor
       await composed.dispose();
       composed = undefined;
 
-      const sizes = measureStore(storeFile(root));
+      const sizes = await measureStore(storeFile(root));
       const before = steps.at(-1);
       const added =
         before === undefined

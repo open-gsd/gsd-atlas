@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { satisfies } from 'semver';
 
@@ -996,7 +997,12 @@ function argumentsOf(argv: readonly string[]): Arguments | null {
   return { options, out };
 }
 
-if (import.meta.main) {
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  return entry !== undefined && import.meta.url === pathToFileURL(fs.realpathSync(entry)).href;
+}
+
+if (isEntryPoint()) {
   const parsed = argumentsOf(process.argv.slice(2));
   if (parsed === null) {
     process.stderr.write(`${USAGE}\n`);
