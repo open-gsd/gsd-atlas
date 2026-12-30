@@ -18,6 +18,7 @@ async function world(t: TestContext): Promise<Harness> {
 interface Snapshot {
   readonly repo: string | null;
   readonly worktrees: readonly { worktree: string; seq: number; staleCount: number }[];
+  readonly states: readonly { worktree: string; state: string; reason: string }[];
   readonly store: { schemaVersion: number; sizeBytes: number; writerLeaseHeld: boolean; rebuilt: boolean };
   readonly indexer: {
     watchMode: string;
@@ -86,6 +87,7 @@ function ports(h: Harness, overrides: Overrides = {}): StatusPort {
         ],
       },
     ],
+    worktreeStates: () => [],
     policy: () => 'off',
   };
 }
@@ -101,6 +103,7 @@ describe('atlas_status: state from injected ports', () => {
     assert.deepEqual(snapshotOf(envelope), {
       repo: h.dir,
       worktrees: [{ worktree: h.dir, seq: 7, staleCount: 0 }],
+      states: [],
       store: { schemaVersion: 1, sizeBytes: 4096, writerLeaseHeld: true, rebuilt: false },
       // Changed on purpose by quick task 261021-re7: the indexer part gains `excluded`, null until a Reconcile recorded it.
       indexer: { watchMode: 'native', queued: 0, running: 0, failed: 0, reconciling: false, lastReconcileAt: 4000, lastIndexedAt: 5000, excluded: null },

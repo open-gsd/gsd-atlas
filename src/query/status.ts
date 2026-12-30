@@ -8,7 +8,7 @@ import type { DegradedCode, Envelope } from '../facts/index.ts';
 import { okEnvelope } from '../facts/index.ts';
 import { cleanField } from './cite.ts';
 import { ATLAS_STATUS_SCHEMA, errorEnvelope, withDegraded } from './envelope.ts';
-import type { GuideStatus, IndexerStatusLike, PolicyMode, RuleCounts, RuleStatus, StatusPort } from './types.ts';
+import type { GuideStatus, IndexerStatusLike, PolicyMode, RuleCounts, RuleStatus, StatusPort, WorktreeStateLike } from './types.ts';
 
 /**
  * The policy mode until the Policy module lands in Phase 7 (the module does not exist yet). The Host's status port
@@ -41,6 +41,8 @@ export interface StatusSnapshot {
   /** The repository root the request named; null when it named none. */
   readonly repo: string | null;
   readonly worktrees: readonly { readonly worktree: string; readonly seq: number; readonly staleCount: number }[];
+  /** Each known worktree, whether it is asleep, waking or awake, and why (ADR 65 section 1). */
+  readonly states: readonly WorktreeStateLike[];
   readonly store: {
     readonly schemaVersion: number;
     readonly sizeBytes: number;
@@ -245,6 +247,7 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
     const indexer = ports.indexer();
     const governor = ports.governor();
     const worktrees = store.worktrees.map((entry) => ({ worktree: cleanField(entry.worktree), seq: entry.seq, staleCount: entry.stalePaths }));
+    const states = ports.worktreeStates().map(({ worktree, state, reason }) => ({ worktree: cleanField(worktree), state, reason }));
 
     const reasons: HealthReason[] = [];
     const add = (reason: HealthReason, when: boolean): void => {
@@ -261,6 +264,7 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
     snapshot = {
       repo: repo === undefined || repo === '' ? null : cleanField(repo),
       worktrees,
+      states,
       store: {
         schemaVersion: store.schemaVersion,
         sizeBytes: store.sizeBytes,

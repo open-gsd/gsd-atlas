@@ -211,6 +211,13 @@ export interface GuideOutages {
  */
 export type GuidedRefusal = Envelope & { readonly guide?: GuideStatus };
 
+/** How much effort one worktree gets and why (ADR 65 section 1). `state` and `reason` are words of closed lists. */
+export interface WorktreeStateLike {
+  readonly worktree: string;
+  readonly state: string;
+  readonly reason: string;
+}
+
 /**
  * The state `atlas_status` reports, read through ports the Host injects. Query reads no repository content to
  * answer it, and the answer carries counts and flags only.
@@ -222,6 +229,8 @@ export interface StatusPort {
   governor(): GovernorStatus;
   /** The loaded language modules and their tiers (from the module registry). */
   tiers(): readonly { readonly module: string; readonly tiers: readonly TierActive[] }[];
+  /** Each worktree the store knows with its state; empty before anything asked about one. */
+  worktreeStates(): readonly WorktreeStateLike[];
   policy(): PolicyMode;
   /**
    * True when one of the flight recorder's newest answers (plan 03-32: the newest 50) ended in an internal error. A flag

@@ -30,7 +30,7 @@ async function indexedWorld(t: TestContext): Promise<TenantWorld> {
 }
 
 describe('follower takeover (STO-08)', () => {
-  it('takeover: a follower becomes the leader without a restart and starts indexing the worktrees the store indexes', async (t) => {
+  it('takeover: a follower becomes the leader without a restart and wakes the worktree it was asked about', async (t) => {
     const { repo, open } = await makeTenantWorld(t);
     const leader = await open();
     await buildOk(leader, repo);
@@ -59,7 +59,9 @@ describe('follower takeover (STO-08)', () => {
     await fake.advance(DEFAULT_TENANT_TUNING.takeoverRetryMaxMs);
     await eventually(async () => (await follower.status()).leader, 'the follower to take the lease');
     await eventually(() => scripted.made[0]?.starts.length === 1, 'the new leader to start its Indexer');
-    assert.deepEqual(scripted.made[0]?.starts[0], [repo.dir]);
+    assert.deepEqual(scripted.made[0]?.starts[0], [], 'the start covers no worktree');
+    await eventually(() => scripted.made[0]?.attaches.length === 1, 'the worktree asked about to be woken');
+    assert.deepEqual(scripted.made[0]?.attaches, [repo.dir]);
     assert.equal(scripted.made.length, 1);
 
     const built = await follower.build(repo.dir);
@@ -116,7 +118,9 @@ describe('follower takeover (STO-08)', () => {
 
     handler(true);
     await eventually(() => scripted.made[1]?.starts.length === 1, 'the Indexer to start again');
-    assert.deepEqual(scripted.made[1]?.starts[0], [repo.dir]);
+    assert.deepEqual(scripted.made[1]?.starts[0], []);
+    await settle(20);
+    assert.deepEqual(scripted.made[1]?.attaches, [], 'nothing was asked about while the lease was held, so nothing is woken');
     assert.equal((await tenant.status()).leader, true);
     const built = await tenant.build(repo.dir);
     assert.equal(built.ok, true, JSON.stringify(built.diagnostics));

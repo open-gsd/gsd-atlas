@@ -25,6 +25,8 @@ export interface StatusPortParts {
   readonly recentInternalError?: () => boolean;
   /** The resident host's part of the answer. Absent: the Host is not a resident one. */
   readonly guide?: StatusPort['guide'];
+  /** What the Working Set says of each worktree. */
+  readonly worktreeStates: StatusPort['worktreeStates'];
 }
 
 export function createStatusPort(parts: StatusPortParts): StatusPort {
@@ -40,6 +42,7 @@ export function createStatusPort(parts: StatusPortParts): StatusPort {
         module: entry.name,
         tiers: entry.tiers.map((tier) => ({ tier: tier.tier, active: tier.active })),
       })),
+    worktreeStates: () => parts.worktreeStates(),
     policy: () => POLICY_OFF,
     ...(parts.recentInternalError === undefined ? {} : { recentInternalError: parts.recentInternalError }),
     ...(parts.guide === undefined ? {} : { guide: parts.guide }),
