@@ -160,3 +160,31 @@ Where these values are to live, as the parts of sections 1 to 4 are built:
 | The grace period for a worktree whose folder is gone | `gc.graceMs`, 24 hours by default. Section 2 calls it `lifecycle.grace` |
 
 Open question 3 stays open.
+
+## Amendment 2026-12-29: sections 1 to 4 are built (Proposed)
+
+Like the rest of this record this is a proposal. The text above is unchanged.
+
+Tests that show sections 1 to 4:
+
+| Section | Test file | Tests, by name |
+| --- | --- | --- |
+| 1, awake and asleep | `src/tenant/working-set.test.ts` | `host start wakes none`; `a request wakes its own worktree and no other`; `a failed wake stops no other worktree`; `falls asleep after 30 minutes without a request (D-03), and not at the limit`; `an answer waits at most 2,000 ms for a wake (D-05); a second request waits only the rest` |
+| 2, forgetting | `src/tenant/working-set.test.ts` | `a worktree git no longer lists is forgotten at once, also an awake one, but not under a request`; `a worktree whose folder is gone is asleep, and forgotten one millisecond after the grace period`; `a locked worktree whose folder is gone is kept`; `an unused worktree is forgotten after 14 days`; `nothing is forgotten when git cannot be asked` |
+| 3, the first index | `src/tenant/working-set.test.ts` | `a listed worktree the store does not know is indexed at its first request when the repository was built`; `nothing is indexed in a repository nobody built, for a folder git does not list, or by a follower` |
+| 4, nested worktrees | `src/indexer/spawn-count.test.ts` | `writes in a nested worktree start no git process for the main checkout` |
+| The first step | `scripts/working-set-e2e.test.ts` | `a restarted host wakes none, and one question leaves only its worktree awake`; `twelve worktrees: a question wakes one, a deleted folder stops no other`; `files written in a nested worktree start no git process for the main checkout` |
+
+The growth of the store was measured again with `scripts/store-growth.ts`: a fresh clone of the public repository gsd-core at commit 744bc3b402a930e9331ed815a1326e561a632ac5 (2,277 indexed files at one worktree), 1, 2, 4, 8 and 12 worktrees, each linked worktree one line different in one file, built and resolved to the end, on Darwin 27.3.0 arm64 with Node 26.15.1. These are single runs on one machine, not a target or a limit.
+
+| Worktrees | Store file, bytes | Added for each worktree since the row above, bytes | Of that, compiler answers | Everything else |
+| --- | --- | --- | --- | --- |
+| 1 | 71,639,040 | | | |
+| 2 | 85,463,040 | 13,824,000 | 12,550,144 | 1,257,472 |
+| 4 | 112,590,848 | 13,563,904 | 12,298,240 | 1,249,280 |
+| 8 | 167,419,904 | 13,707,264 | 12,423,168 | 1,267,712 |
+| 12 | 221,474,816 | 13,513,728 | 12,207,104 | 1,290,240 |
+
+The last two columns are the bytes of the tables that grew, divided by the number of worktrees added, so they do not add up to the third column exactly. Compiler answers are about 90% of the growth: each further worktree stored 80,690 rows of them again. Most of the rest is the file list (`overlay_files`), about 1.25 MB for each worktree. That is more than the 8 KB that the trial in "Context" saw for a second worktree with the same content; this run did not look into the difference.
+
+Section 5 is not built. Its first step removes the repeated compiler answers, and this measurement is the one the first step of this record asked for before it is planned.

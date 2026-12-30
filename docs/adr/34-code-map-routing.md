@@ -50,3 +50,9 @@ All three designers placed the seam at the question, not at fact production.
 | Ports and adapters: `ask`, `notify`, `status`, a `GraphBackend` port and a Swift index transport | Explicit ports for every cross-seam dependency | Its Swift index transport with a Mac runner is kept (decision 7); events come from Source Tree rather than a `notify` call |
 
 Sources: PRD sections 4.4, 4.5, 6 and 11; codegraph `src/index.ts`; [5](5-language-modules.md), [6](6-fact-model.md), [7](7-fact-store-interface.md), [11](11-worktree-lifecycle.md); the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-29: one watcher for each awake worktree (Proposed)
+
+Sources: [65-working-set-of-worktrees](65-working-set-of-worktrees.md), "What this changes in other records", and its amendments of 2026-12-29. Like the rest of this record this is a proposal. The text above is unchanged.
+
+Decision 8 says that there is one watcher per worktree. As built there is one for each awake worktree. The Code Map still says what is fresh: Source Tree's snapshot is the truth, each back-end reports what it has synced, and the watermark compares the two. The Working Set only decides for which worktrees that is kept up all the time. A sleeping worktree is brought up to date when a request wakes it, and an answer given before that is done says so.
