@@ -780,6 +780,54 @@ describe('contract suite', () => {
   });
 });
 
+// The disk can be ahead of the overlay: a project opened meanwhile already holds a file the others have not heard of.
+describe('a new file that another project read before the overlay had it (plan 06-24)', () => {
+  const late = lines('export function arrive(n: number): number {', '  return n;', '}');
+  const use = lines("import { arrive } from '../shared/late.cjs';", 'export const out = arrive(1);');
+  const config = (include: readonly string[]): string => configText(include);
+  const files = {
+    'a/tsconfig.json': config(['.', '../shared']),
+    'a/own.cts': lines('export function own(): void {}', 'export const out = own();'),
+    'b/tsconfig.json': config(['.']),
+    'b/use.cts': use,
+    'shared/here.cts': lines('export const here = 1;'),
+  };
+
+  for (const generation of ['typescript 6', 'typescript 7'] as const) {
+    it(`${generation}: the project that imports it still finds it`, async (t) => {
+      const tmp = makeTempDir();
+      t.after(() => tmp.cleanup());
+      const root = realPath(tmp.path);
+      writeFiles(root, files);
+      if (generation === 'typescript 7') {
+        installTypeScript7(root);
+        installTypeScript7Program(root);
+      }
+      const facts: PreciseFacts = {
+        ...(generation === 'typescript 7' ? SEVEN_FACTS : factsFor()),
+        ownerOf: (p) => (p.startsWith('a/') ? 'a/tsconfig.json' : 'b/tsconfig.json'),
+        configs: ['a/tsconfig.json', 'b/tsconfig.json'],
+      };
+      const resolver = createTypeScriptResolver({ runner: workerRunner(), worktree: root, project: () => facts });
+      t.after(() => resolver.close());
+      const hashes = new Map(Object.keys(files).map((rel) => [rel, `h0:${rel}`]));
+      const ask = async (at: RefSiteKey): Promise<string[]> => {
+        const out: string[] = [];
+        for await (const edge of resolver.resolve({ id: `o${String(hashes.size)}`, pathToHash: new Map(hashes) }, CONTEXT, [at], declarationsOn(root))) out.push(edge.target.path);
+        return out;
+      };
+      const inB = site('b/use.cts', 1, 19, 'arrive');
+
+      assert.deepEqual(await ask(inB), [], 'there is no shared/late.cts yet');
+      writeFiles(root, { 'shared/late.cts': late });
+      // Opens the other project, which reads the new file from disk, while the overlay does not have it.
+      assert.deepEqual(await ask(site('a/own.cts', 1, 19, 'own')), ['a/own.cts']);
+      hashes.set('shared/late.cts', 'h1:shared/late.cts');
+      assert.deepEqual(await ask(inB), ['shared/late.cts']);
+    });
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Task 2: compiler selection, typed failures, memory, notices, no owner, providers off, the manifest.
 // ---------------------------------------------------------------------------------------------------------------------
