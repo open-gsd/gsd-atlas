@@ -57,7 +57,7 @@ import { createStatusPort, mayBeBehind } from './status-port.ts';
 import { createWorkingSet } from './working-set.ts';
 import type { Usable } from './working-set.ts';
 import { BUILD_SCHEMA, MAINTAIN_SCHEMA, STATUS_SCHEMA } from './types.ts';
-import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, MapReading, TaskReport, ReadView, Tenant,TenantDeps, TenantStatus, TenantTuning, Turn } from './types.ts';
+import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, MapReading, TaskReport, ReadView, Tenant, TenantDeps, TenantStatus, TenantTuning, Turn } from './types.ts';
 
 /** The part of a `code_explain` fact explanation that `explainSummary` reads. */
 interface ExplanationShape {
@@ -571,7 +571,13 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       (startError !== undefined && !builtSince.has(root)) ||
       failedToWake(root) ||
       unwatched(root);
-    return { tiers: activeTiers(), stored: entry !== undefined, unread: [...new Set([...old, ...(known?.paths ?? [])])], unsure };
+    return {
+      tiers: activeTiers(),
+      stored: entry !== undefined,
+      ...(entry === undefined ? {} : { seq: entry.seq }),
+      unread: [...new Set([...old, ...(known?.paths ?? [])])],
+      unsure,
+    };
   }
 
   /** A sleeping worktree is told as it was when it fell asleep; asking about it does not wake it. */

@@ -232,6 +232,8 @@ export interface CodeMapState {
     readonly tiers: readonly string[];
     /** Whether it has read the files as they are now. */
     readonly synced: 'current' | 'behind' | 'none';
+    /** The `seq` that its answers give as their watermark; `null` where it has none or it is not known. */
+    readonly watermark: number | null;
     /** Why it failed. */
     readonly reason?: 'no_index' | 'closed' | 'internal_error';
     /** Present when the worktree does not wake for the question: the state is what it was then. */

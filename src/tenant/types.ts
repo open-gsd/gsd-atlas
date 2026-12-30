@@ -270,6 +270,8 @@ export interface MapReading {
   readonly tiers: readonly string[];
   /** The store holds the worktree. */
   readonly stored: boolean;
+  /** The store's sequence number for it, which an answer gives as its watermark. */
+  readonly seq?: number;
   /** Files that changed, or whose facts are old, and that the store has not read. */
   readonly unread: readonly string[];
   /** A change could have been missed, or a look at the worktree still runs. */

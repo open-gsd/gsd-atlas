@@ -14,7 +14,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION, codeMapLines, guideLines, worktreeLines } from '../host-client/index.ts';
-import type { CodeMapState, Envelope,GuideStatus, GuidedRefusal, HostClient, IndexStateData, Request, WorktreeStateLike } from '../host-client/index.ts';
+import type { CodeMapState, Envelope, GuideStatus, GuidedRefusal, HostClient, IndexStateData, Request, WorktreeStateLike } from '../host-client/index.ts';
 import { runAllow } from './allow.ts';
 import { runBug } from './bug.ts';
 import { runCheckCommand } from './check.ts';

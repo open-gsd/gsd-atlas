@@ -327,6 +327,8 @@ export interface BackEndStatus {
   readonly version?: string;
   readonly tiers?: readonly string[];
   readonly synced?: SyncState;
+  /** How far it has read, as the number that its answers give as their watermark. */
+  readonly watermark?: number;
   /** The paths it knows that it has not read. For the gap of an answer; `status` shows none of them. */
   readonly unread?: readonly string[];
   /** It can be behind by more paths than `unread` names: a change could have been missed. */

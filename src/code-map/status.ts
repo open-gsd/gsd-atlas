@@ -26,7 +26,7 @@ function reasonOf(error: unknown): NonNullable<BackEndShown['reason']> {
 }
 
 async function shownOf(id: BackEndId, backEnd: Pick<BackEnd, 'status'> | undefined, worktree: string): Promise<BackEndShown> {
-  const nothing = { id, version: null, tiers: [], synced: 'none' } as const;
+  const nothing = { id, version: null, tiers: [], synced: 'none', watermark: null } as const;
   if (backEnd === undefined) return { ...nothing, state: 'off' };
   try {
     const status = await backEnd.status(worktree);
@@ -36,6 +36,7 @@ async function shownOf(id: BackEndId, backEnd: Pick<BackEnd, 'status'> | undefin
       version: status.version ?? null,
       tiers: [...(status.tiers ?? [])],
       synced: status.synced ?? 'none',
+      watermark: status.watermark ?? null,
       ...(status.asOf === undefined ? {} : { as_of: status.asOf }),
     };
   } catch (error) {

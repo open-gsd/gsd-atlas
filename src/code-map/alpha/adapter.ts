@@ -33,6 +33,8 @@ export interface AlphaState {
   readonly tiers: readonly string[];
   /** The Fact Store holds files of the worktree. */
   readonly stored: boolean;
+  /** The store's sequence number for the worktree, which an answer gives as its watermark. */
+  readonly seq?: number;
   /** Files that changed, or that a change of the grammars made old, and that the store has not read again. */
   readonly unread: readonly string[];
   /** A change could have been missed: the worktree is not watched, or a first look at it still runs. */
@@ -48,11 +50,12 @@ export function createAlphaStatus(read: (worktree: string) => Promise<AlphaState
   return {
     id: 'alpha',
     status: async (worktree) => {
-      const { version, tiers, stored, unread, unsure, asOf } = await read(worktree);
+      const { version, tiers, stored, seq, unread, unsure, asOf } = await read(worktree);
       const behind = unsure || unread.length > 0;
       const synced = !stored ? 'none' : behind ? 'behind' : 'current';
       const state = behind ? 'behind' : 'ready';
-      return { id: 'alpha', state, version, tiers, synced, unread, unsure, ...(asOf === undefined ? {} : { asOf }) };
+      const watermark = stored && seq !== undefined ? { watermark: seq } : {};
+      return { id: 'alpha', state, version, tiers, synced, ...watermark, unread, unsure, ...(asOf === undefined ? {} : { asOf }) };
     },
   };
 }
