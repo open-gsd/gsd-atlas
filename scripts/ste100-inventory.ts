@@ -86,6 +86,7 @@ export function sourceTexts(root: string, file: string): AgentText[] {
 /** Text quoted word for word, by the file that holds it. */
 const QUOTATIONS: Readonly<Record<string, NonNullable<AgentText['quotations']>>> = {
   'okf/decisions/alpha-verdict-ci-gates.md': [{ text: 'ok on the decision points.', why: "the Open GSD team's reply, word for word" }],
+  'okf/decisions/alpha-verdict-host.md': [{ text: 'Fix now', why: "the Open GSD team's answer, word for word" }],
 };
 
 /** Claude Code takes the comments out of this file before an agent reads it. Each line keeps its number. */
@@ -353,11 +354,4 @@ export function faultsOf(texts: readonly AgentText[], pending: readonly string[]
 }
 
 /** The texts that are not rewritten yet. The list may only shrink: a text that passes has to leave it. */
-export const PENDING: readonly string[] = [
-  'okf/decisions/alpha-verdict-ci-gates.md',
-  'okf/decisions/alpha-verdict-fact-store.md',
-  'okf/decisions/alpha-verdict-host.md',
-  'okf/decisions/alpha-verdict-mcp-shim.md',
-  'okf/decisions/alpha-verdict-query.md',
-  'okf/decisions/alpha-verdict-skills.md',
-];
+export const PENDING: readonly string[] = [];

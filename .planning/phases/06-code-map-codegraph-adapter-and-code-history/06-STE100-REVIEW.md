@@ -107,3 +107,41 @@ Words that stay although the standard does not allow them:
 - "final" in `.claude/CLAUDE.md`, only as a quoted status word that must not be used.
 
 The new terms of `GLOSSARY.md` are the names Plan, Proposal, Amendment, Evaluation, Success measure and Goal, and the verbs Plan, Deny, Implement, Compile, Parse, Capture, Import, Export, Pass and Fail. The verb Ask now includes a question to a person.
+
+## Results of plan 06-21: the decision concepts and the profile text
+
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts checked them. Nine rows passed and five had points on meaning or words. The points and the proposed cuts were then applied. The reviewer did not read the texts again after these corrections.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `okf/decisions/alpha-verdict-bin.md` | pass | pass | "entry" is "entry point". "fail open" is "If one of them cannot do its work, it does not stop the agent". "no longer reach" is "previously went to" and "At this time they do not". |
+| `okf/decisions/alpha-verdict-ci-gates.md` | pass | pass | "are gone" and "were deleted" say that Phase 4 removed them. The picks are "recommended alternatives", and the quoted answer is at the end. "judges nothing" is "gives no pass or fail result". "Should" is "Is it better". "no longer gates anything" is "previously was a gate, but at this time it is not a gate". After the review: the files that stay are one list, and the question on their removal says what is necessary. |
+| `okf/decisions/alpha-verdict-cli.md` | pass | pass | "need a person" is "a person at a terminal is necessary". "held to the same answers" is "must give the same answers". "Xcode support is opt-in" is "For the opt-in Xcode target". "no longer stops it" says what Ctrl-C did previously and does at this time. |
+| `okf/decisions/alpha-verdict-command-runner.md` | pass | pass | "inherit" is "get ... of its parent process". "narrow launcher" is "launcher for only one command". "left to Phase 6" is "work for Phase 6". |
+| `okf/decisions/alpha-verdict-fact-store.md` | pass | pass | "election" is "selection" and "Atlas selects". "on its next retry" is "when it tries again". "holder" is "the process that had the lease". |
+| `okf/decisions/alpha-verdict-facts.md` | pass | pass | "shared types" is "the types that the modules use together". "right home" is "correct location". |
+| `okf/decisions/alpha-verdict-host-client.md` | pass | pass | "elects or launches" is "connects to the resident host or starts it". "drains" is "tells a host to complete its requests and stop". "no in-process fallback" is "no alternative method in their own process". "alternate" is "one after the other", in a sentence that keeps the condition. After the review: the condition of the drain question is back, and "load" of the user configuration is "read". |
+| `okf/decisions/alpha-verdict-host.md` | pass | pass | "powers" is "lets each one do a different set of operations". The three answered questions are short sentences. "the last one told" is "the last outage that Atlas told a session about". The two points of D-20 have "must". 'Fix now' is marked as a quotation. After the review: the two later questions start with "One more question", not "This question". The first question is one sentence and a question mark. "nobody is told" is "Atlas tells no person or agent". |
+| `okf/decisions/alpha-verdict-lint.md` | pass | pass | "import walls" is "import-boundary checks". "be retired" is "Is it better to remove". "cover" is "are applicable to". |
+| `okf/decisions/alpha-verdict-mcp-shim.md` | pass | pass | "beside the alpha tools" is "The alpha tools are also there". "thin" stays. "costs an agent context" is "uses part of the context of an agent". |
+| `okf/decisions/alpha-verdict-project-model.md` | pass | pass | "the effective target and lib" is "the `target` and `lib` values that a configuration file and its `extends` chain give". "read the same way" is "gets the same result". "linked out of" is "a link to a location out of". After the review: the sentence names the `extends` chain again. |
+| `okf/decisions/alpha-verdict-query.md` | pass | pass | "wrapped by the Guide" is "The Guide puts its wrapper around them". "unchanged in kind" is "did not change in type". "busy machine" is "the computer has much work". |
+| `okf/decisions/alpha-verdict-skills.md` | pass | pass | "ask, then follow" is "`ask`, then obey the answer". "process only" is "only the procedure". "prefer another verdict" is "want a different verdict". "shipped skill" is "the skill in the package". After the review: "keep them in this form" is "keep them as they are". |
+| `okf/atlas/environment-profile.md` and `BODY` in `src/rulebook/profile/concept.ts` | pass | pass | Three sentences. "Atlas advises only" is "Atlas only recommends". "until this concept is confirmed" is "until a person confirms this concept". The title and the front matter did not change. |
+
+In all thirteen decisions, "review" is "examine", "gained" is "got", and words from code are in code marks. After the review, one sentence gives the proposal and says that the Open GSD team is to examine it. Status, verdict and title did not change.
+
+Words that stay although the standard does not allow them, or gives them a different sense, because the other word would mislead:
+
+- "exact" in "one exact command shape", "real" in "a real Xcode" and "registers" in "registers only the MCP server".
+- "retire" and "retired", which are the names of a verdict.
+- "word" in "Word for word".
+- "own" (host and host client), "authors" (skills) and "case" (host).
+- "thin" (MCP shim), in the sense of little logic.
+- "surface" for the CLI, MCP and hooks, and "shape" for the structure of a command or a request.
+- "process" for a program that runs, and "request" for a message to the host.
+- "question" and "answer" for a question to the team. `GLOSSARY.md` uses the two for a message to Atlas and its data.
+
+No term was added to `GLOSSARY.md`. Software names such as seam, envelope, cursor, wrapper, shim and marker are technical names with no entry.
+
+`okf/atlas/exceptions/node-sqlite.md` is not in this table. Plan 06-22 has it.

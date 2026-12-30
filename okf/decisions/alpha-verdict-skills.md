@@ -9,12 +9,12 @@ x-atlas-verdict:
   part: skills
   verdict: keep
   evidence:
-    - "skills/gsd-atlas/SKILL.md: rewritten around ask, then follow, with process only and no facts or rules (04-06-SUMMARY.md)."
-    - "skills/gsd-atlas-module-author/SKILL.md: kept for module authors, process only (04-06-SUMMARY.md)."
-    - "scripts/skills.test.ts: fails when a skill states a fact or a rule (04-06-SUMMARY.md)."
+    - "skills/gsd-atlas/SKILL.md: Phase 4 wrote this skill again for one sequence: `ask`, then obey the answer. It gives only the procedure, and no facts or rules (04-06-SUMMARY.md)."
+    - "skills/gsd-atlas-module-author/SKILL.md: this skill stays for authors of language modules. It gives only the procedure (04-06-SUMMARY.md)."
+    - "scripts/skills.test.ts: fails when a skill gives a fact or a rule (04-06-SUMMARY.md)."
   open_questions:
-    - "PRD section 11 says rewrite for the skills, which is not one of the four verdicts. The rewrite is done; does the team prefer another verdict than keep?"
-    - "One retired-evaluation test no longer compares the shipped skill with its registered hash (04-06-SUMMARY.md)."
+    - "PRD section 11 gives \"rewrite\" for the skills, and that word is not one of the four verdicts. That work is complete. Does the team want a different verdict than `keep`?"
+    - "One test of the retired evaluation previously compared the skill in the package with its registered hash, but does not at this time (04-06-SUMMARY.md)."
 ---
 
-Both skills stay as surfaces of Atlas, rewritten to carry process only. The proposal is to keep them in this form. This is a proposal for the Open GSD team to review.
+The two skills stay as surfaces of Atlas. Phase 4 wrote them again to give only the procedure. The proposal, for the Open GSD team to examine, is to keep them as they are.

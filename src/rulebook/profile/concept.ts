@@ -62,7 +62,7 @@ export interface AtlasProfile {
   readonly evidence: readonly ConceptEvidence[];
 }
 
-const BODY = '\nEnvironment profile for this repository, confirmed by a person. Atlas advises only until this concept is confirmed.\n';
+const BODY = '\nThis is the environment profile for this repository. A person confirmed it. Atlas only recommends until a person confirms this concept.\n';
 
 const single = (value: string | readonly string[] | null): string | null => (typeof value === 'string' ? value : null);
 const list = (value: string | readonly string[] | null): readonly string[] | null => (value === null || typeof value === 'string' ? null : value);

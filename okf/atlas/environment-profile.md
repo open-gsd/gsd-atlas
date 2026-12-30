@@ -62,4 +62,4 @@ x-atlas-confirmation:
   content-sha256: a130bdeb4d804784b2cfaae098c08e69b0e4b9c9ffa416308a15a7ffdb801dfe
 ---
 
-Environment profile for this repository, confirmed by a person. Atlas advises only until this concept is confirmed.
+This is the environment profile for this repository. A person confirmed it. Atlas only recommends until a person confirms this concept.
