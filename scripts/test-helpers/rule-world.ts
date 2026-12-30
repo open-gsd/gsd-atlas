@@ -193,6 +193,12 @@ export interface RuleWorld {
   codex(word: string, payload: unknown): Promise<string>;
   /** The verdict the host's ledger holds for an event, if it decided one. */
   kept(event: TellEvent): Verdict | undefined;
+  /**
+   * Waits until the look before the command of `event` has ended. The host lets a command run after a short wait and
+   * goes on looking beside it, so a file changed sooner may be one the look did not reach: Atlas then says that it was
+   * not checked. Call it between the PreToolUse of a command and the change that the command makes.
+   */
+  looked(event: TellEvent | undefined): Promise<void>;
   /** `gsd-atlas <argv>` at a terminal where a person types `answers` in order. */
   command(argv: readonly string[], answers: readonly string[]): Promise<Ran>;
   /** Turn providers off in the user's settings, beside the download, and start the host again so that it reads them. */
@@ -389,6 +395,18 @@ export async function ruleWorld(t: Cleanups, options: RuleWorldOptions = {}): Pr
     kept(event) {
       assert.ok(ledger !== undefined, 'the ledger is open');
       return ledger.get(eventKey(event, fs.realpathSync.native(event.session.worktree)));
+    },
+    async looked(event) {
+      assert.ok(ledger !== undefined, 'the ledger is open');
+      assert.ok(event !== undefined, 'the payload is one of a command');
+      const { id, session } = event;
+      const root = fs.realpathSync.native(session.worktree);
+      // Until the look ends the command has a note as its record, which names no file.
+      const ended = (): boolean =>
+        ledger?.snapshots(root, session.session_id, '/ran', id).some((each) => each.commandId === id && Object.keys(each.snapshot).some((key) => !key.startsWith('/'))) === true;
+      // The host ends a look at its own deadline; this bound only ends a test whose host never wrote the record.
+      for (let attempt = 0; attempt < 1_200 && !ended(); attempt += 1) await delay(25);
+      assert.ok(ended(), `the look before the command ${id} did not end with the files`);
     },
     async command(argv, answers) {
       const stdout: string[] = [];

@@ -138,7 +138,9 @@ async function world(t: TestContext): Promise<World> {
   catalog.replaceSdk(parsed.sdk, parsed.symbols);
   catalog.close();
 
-  const host = await serveResidentHost({ env, home, cwd: repo.dir, stderr: { write: () => true }, onStopped: () => {} });
+  // A case changes files the moment its command is let go. No case here is about how long a command waits, so it waits
+  // for the whole look, and a busy machine does not decide one.
+  const host = await serveResidentHost({ env, home, cwd: repo.dir, stderr: { write: () => true }, onStopped: () => {}, diffBeforeWaitMs: 60_000 });
   assert.ok(host.role === 'serving', `the host serves: ${host.role}`);
   const paths = residentHostPaths(env, home);
   t.after(async () => {
