@@ -234,3 +234,63 @@ describe('coalescing queue: flushNow and close', () => {
     assert.equal(seen.batches.length, 0);
   });
 });
+
+/** Let a batch that was released end. */
+const ended = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+describe('coalescing queue: paths a reconcile covers', () => {
+  it('takeCovered takes the waiting entries of the named paths, which the queue then does not process', async () => {
+    const clock = new SpyClock(0);
+    const seen = recorder(clock);
+    const queue = createCoalescingQueue({ clock, debounceMs, maxWaitMs, onBatch: seen.onBatch });
+    queue.submit('main', 'a.toy');
+    queue.submit('main', 'b.toy');
+    const taken = queue.takeCovered('main', ['a.toy', 'unknown.toy']);
+    assert.deepEqual([...taken], [['a.toy', 0]]);
+    await clock.advance(debounceMs);
+    assert.deepEqual(seen.batches.map((batch) => batch.paths), [['b.toy']]);
+  });
+
+  it('takeCovered takes the follow-up of a path whose batch is running; an event after it makes a new one', async () => {
+    const clock = new SpyClock(0);
+    let release: () => void = () => {};
+    const seen = recorder(clock, () => new Promise<void>((resolve) => (release = resolve)));
+    const queue = createCoalescingQueue({ clock, debounceMs, maxWaitMs, onBatch: seen.onBatch });
+    queue.submit('main', 'a.toy');
+    await clock.advance(debounceMs);
+    queue.submit('main', 'a.toy');
+    assert.deepEqual([...queue.takeCovered('main', ['a.toy'])], [['a.toy', debounceMs]]);
+    release();
+    await ended();
+    await clock.advance(debounceMs);
+    assert.equal(seen.batches.length, 1, 'the follow-up was covered');
+
+    queue.submit('main', 'a.toy');
+    await clock.advance(debounceMs);
+    queue.takeCovered('main', ['a.toy']);
+    queue.submit('main', 'a.toy');
+    release();
+    await ended();
+    await clock.advance(debounceMs);
+    assert.equal(seen.batches.length, 3, 'the later event is processed after the running batch');
+    release();
+  });
+
+  it('giveBack queues the taken entries again with their first-event time, and nothing once closed', async () => {
+    const clock = new SpyClock(0);
+    const seen = recorder(clock);
+    const queue = createCoalescingQueue({ clock, debounceMs, maxWaitMs, onBatch: seen.onBatch });
+    queue.submit('main', 'a.toy');
+    const taken = queue.takeCovered('main', ['a.toy']);
+    await clock.advance(debounceMs);
+    queue.giveBack('main', taken);
+    assert.equal(queue.pending(), 1);
+    await clock.advance(debounceMs);
+    assert.deepEqual(seen.batches.map((batch) => [batch.paths, batch.firstAt.get('a.toy')]), [[['a.toy'], 0]]);
+
+    queue.close();
+    queue.giveBack('main', taken);
+    assert.equal(queue.pending(), 0);
+    assert.equal(clock.live, 0);
+  });
+});

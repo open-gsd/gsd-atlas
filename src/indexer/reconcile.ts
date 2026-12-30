@@ -5,6 +5,12 @@
  * event that was never delivered, an atomic-rename save the watcher reported oddly, a branch switch, a file
  * written while nothing was watching: all of them are repaired by the next Reconcile.
  *
+ * A file watch reports the same changes, a branch switch most of all. A run that knows what differs tells so
+ * (`hooks.covering`) before it reads any of it, so that the queue does not index those paths a second time.
+ *
+ * With the hashes kept from the run before (`hooks.kept`), the snapshot reads only the files that are not stamped as
+ * they were; what makes a kept hash count is Source Tree's to say.
+ *
  * A full build is the same operation at the `indexing` priority (see `build.ts`); the paths the store already
  * holds cost nothing, so a Reconcile of an unchanged tree touches no file, parses nothing and moves no watermark.
  *
@@ -22,7 +28,7 @@ import { MAX_CITATIONS_PER_FILE, diagnostic } from '../facts/index.ts';
 import type { Diagnostic } from '../facts/index.ts';
 import { CITATION_COMMENT_TOO_LONG } from '../grammar-engine/index.ts';
 import { SOURCE_TREE_CODES } from '../source-tree/index.ts';
-import type { ExclusionCounts } from '../source-tree/index.ts';
+import type { ExclusionCounts, KeptHashes, SourceTree } from '../source-tree/index.ts';
 import { compareCodeUnits, emitOutputsAmong, processBatch, runJob } from './process.ts';
 import type { PathResult, ProcessContext } from './process.ts';
 import { IndexerError } from './types.ts';
@@ -60,6 +66,10 @@ export interface ReconcileHooks {
    * once, right before the overlay is written.
    */
   readonly touched?: ReadonlySet<string>;
+  /** Told once, with the paths the run is about to index, before it reads any of them. */
+  readonly covering?: (paths: readonly string[]) => void;
+  /** The hashes the snapshot uses again and adds to. Without them every listed file is hashed. */
+  readonly kept?: KeptHashes;
 }
 
 /** What a run found and did: the {@link ReconcileOutcome} plus what a build reports. */
@@ -74,6 +84,8 @@ export interface ReconcileReport extends ReconcileOutcome {
    * repository's `.atlasignore` (quick task 261021-re7). The same numbers ride `skipped` as two pathless notes.
    */
   readonly excluded: ExclusionCounts;
+  /** How many files git hashed for the snapshot; the others had a kept hash. */
+  readonly hashed: number;
 }
 
 /**
@@ -108,6 +120,39 @@ async function applyTouched(ctx: ProcessContext, worktree: string, overlay: Map<
   }
 }
 
+/** `tree` for one snapshot that uses `kept` again, and in `answered` the files that needed no hash of git. */
+function lookWith(tree: SourceTree, kept: KeptHashes, answered: Set<string>): SourceTree {
+  return tree.during({
+    // Nothing ends a Reconcile's snapshot early.
+    signal: new AbortController().signal,
+    kept: {
+      now: () => kept.now(),
+      get size() {
+        return kept.size;
+      },
+      of(worktree, basis) {
+        const hashes = kept.of(worktree, basis);
+        return {
+          get(rel, stamp, attributes) {
+            const hash = hashes.get(rel, stamp, attributes);
+            if (hash !== undefined) answered.add(rel);
+            return hash;
+          },
+          set: (rel, stamp, attributes, hash) => {
+            hashes.set(rel, stamp, attributes, hash);
+          },
+          delete: (rel) => {
+            hashes.delete(rel);
+          },
+          prune: (paths) => {
+            hashes.prune(paths);
+          },
+        };
+      },
+    },
+  });
+}
+
 /** Ends the run between two of its pieces once the Indexer is stopping. */
 function stopIfAsked(ctx: ProcessContext): void {
   if (ctx.isStopped()) throw new IndexerError('stopped', 'the indexer was stopped');
@@ -139,7 +184,9 @@ export async function reconcileWorktree(
   const job = { cls: priority } as const;
   const extensions = ctx.host.extensions();
 
-  const snapshot = await runJob(ctx, job, () => ctx.tree.snapshot(worktree));
+  const answered = new Set<string>();
+  const look = hooks.kept === undefined ? ctx.tree : lookWith(ctx.tree, hooks.kept, answered);
+  const snapshot = await runJob(ctx, job, () => look.snapshot(worktree));
   stopIfAsked(ctx);
   // A snapshot lists only files git does not ignore, so these paths need no ignore verdict later.
   ctx.filter.learn(worktree, snapshot.files.keys());
@@ -162,6 +209,7 @@ export async function reconcileWorktree(
   const { reindex } = await ctx.store.reconcile({ worktree, pathToHash: truth });
   const toIndex = reindex.filter((path) => truth.has(path)).sort(compareCodeUnits);
   const departed = reindex.filter((path) => !truth.has(path) && !isOversize.has(path));
+  hooks.covering?.(toIndex);
 
   const results: PathResult[] = [];
   for (let from = 0; from < toIndex.length; from += RECONCILE_CHUNK) {
@@ -231,5 +279,6 @@ export async function reconcileWorktree(
     skipped,
     failed: failures,
     excluded: snapshot.excluded,
+    hashed: snapshot.files.size - answered.size,
   };
 }

@@ -5,6 +5,9 @@ import { describe, it } from 'node:test';
 import { MAX_CITATIONS_PER_FILE } from '../facts/index.ts';
 import { createGovernor } from '../governor/index.ts';
 import { GRAMMAR_LIMITS } from '../grammar-engine/index.ts';
+import { createRecordingRunner } from '../command-runner/index.ts';
+import type { RecordingRunner } from '../command-runner/index.ts';
+import { createKeptHashes } from '../source-tree/index.ts';
 import type { Job } from '../governor/index.ts';
 import { DEFAULT_INDEXER_CONFIG, IndexerError, createIndexer, createManualEventSource } from './index.ts';
 import type { IndexerDeps } from './index.ts';
@@ -520,5 +523,119 @@ describe('index exclusions (quick task 261021-re7, D-03): defaults and .atlasign
     const result = await world.indexer.build(world.dir);
     assert.deepEqual(codes(result.skipped), ['atlasignore_unusable']);
     assert.equal((await world.reader.find('helper')).data.length, 1);
+  });
+});
+
+/**
+ * A covered world of three files and a README whose looks are recorded. `at` tells the time the age of a file is told
+ * by; to begin with every file written in the test is old.
+ */
+async function keptWorld(t: Parameters<typeof makeWorld>[0]) {
+  const times = { at: () => Date.now() + 60_000 };
+  let runner: RecordingRunner | undefined;
+  const world = await makeWorld(t, {
+    files: THREE_FILES,
+    keptHashes: () => createKeptHashes({ now: () => times.at() }),
+    wrapRunner: (real) => {
+      runner = createRecordingRunner({ delegate: real });
+      return runner;
+    },
+  });
+  assert.ok(runner !== undefined, 'the runner was wrapped');
+  const recording = runner;
+  /** The paths git was asked to hash since the last call of this, sorted, one entry for each time. */
+  const hashed = (): string[] => {
+    const paths = recording.starts
+      .filter((spec) => spec.args.includes('hash-object'))
+      .flatMap((spec) => String(spec.stdin).split('\n').filter((line) => line !== ''));
+    recording.reset();
+    return paths.sort();
+  };
+  await world.indexer.start();
+  return { world, times, hashed };
+}
+
+const EVERY_FILE = ['README.md', 'a.toy', 'b.toy', 'c.toy'];
+
+describe('a Reconcile keeps the hashes of a covered worktree (MAP-08)', () => {
+  it('an unchanged tree is not hashed again', async (t) => {
+    const { world, hashed } = await keptWorld(t);
+    assert.equal(world.indexer.status().lastReconcile?.hashed, 4, 'the first look hashed everything');
+    hashed();
+
+    await world.indexer.reconcile(world.dir);
+
+    assert.deepEqual(hashed(), []);
+    assert.equal(world.indexer.status().lastReconcile?.hashed, 0);
+    assert.equal(world.indexer.status().lastReconcile?.changed, 0);
+  });
+
+  it('a file with the same size and a restored time but another inode is hashed', async (t) => {
+    const { world, hashed } = await keptWorld(t);
+    const file = path.join(world.dir, 'a.toy');
+    const before = fs.statSync(file);
+    fs.writeFileSync(`${file}.next`, THREE_FILES['a.toy'].replaceAll('boot', 'loot'));
+    fs.utimesSync(`${file}.next`, before.atime, before.mtime);
+    fs.renameSync(`${file}.next`, file);
+    assert.equal(fs.statSync(file).size, before.size);
+    assert.notEqual(fs.statSync(file).ino, before.ino);
+    hashed();
+
+    await world.indexer.reconcile(world.dir);
+
+    // By the look, and once more to index it (STO-02).
+    assert.deepEqual(hashed(), ['a.toy', 'a.toy']);
+    assert.equal(world.indexer.status().lastReconcile?.hashed, 1);
+    assert.equal((await world.reader.find('loot')).data.length, 1);
+  });
+
+  for (const [when, age] of [
+    ['less than two seconds before the look', 1_900],
+    ['in the future of the look', -60_000],
+  ] as const) {
+    it(`a file changed ${when} is hashed at that look and at the next one`, async (t) => {
+      const { world, times, hashed } = await keptWorld(t);
+      const file = path.join(world.dir, 'a.toy');
+      world.repo.write('a.toy', 'fn just_now {\n}\n');
+      const changed = fs.statSync(file).ctimeMs;
+      const old = times.at;
+      times.at = () => changed + age;
+      hashed();
+
+      await world.indexer.reconcile(world.dir);
+      assert.ok(hashed().includes('a.toy'));
+      // Nothing is left to index, so this is the look alone.
+      await world.indexer.reconcile(world.dir);
+      assert.ok(hashed().includes('a.toy'));
+
+      times.at = old;
+      await world.indexer.reconcile(world.dir);
+      hashed();
+      await world.indexer.reconcile(world.dir);
+      assert.deepEqual(hashed(), [], 'once the file is old, its hash is kept');
+    });
+  }
+
+  it('after a restart nothing is kept, and the first Reconcile hashes everything once', async (t) => {
+    const { world, hashed } = await keptWorld(t);
+    await world.indexer.stop();
+    hashed();
+
+    const next = world.another();
+    await next.start();
+    assert.deepEqual(hashed(), EVERY_FILE);
+    assert.equal(next.status().lastReconcile?.hashed, 4);
+    await next.reconcile(world.dir);
+    assert.deepEqual(hashed(), []);
+  });
+
+  it('a worktree that sleeps loses its kept hashes', async (t) => {
+    const { world, hashed } = await keptWorld(t);
+    await world.indexer.detach(world.dir);
+    hashed();
+
+    await world.indexer.attach(world.dir);
+
+    assert.deepEqual(hashed(), EVERY_FILE);
   });
 });
