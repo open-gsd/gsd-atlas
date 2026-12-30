@@ -608,13 +608,6 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     return track(done);
   }
 
-  /** Look for the passed-over roots, after the changes to the worktree set that are under way. */
-  function scheduleReturn(): void {
-    if (stopped || passedOver.size === 0) return;
-    syncTail = syncTail.then(async () => coverReturned(await listWorktrees())).catch(ignore);
-    track(syncTail);
-  }
-
   /** Bring the covered worktrees in step with `git worktree list`: subscribe new ones, drop the overlay of gone ones. */
   async function syncNow(): Promise<void> {
     if (stopped) return;
@@ -668,8 +661,9 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       idleCancel = undefined;
       if (stopped) return;
       armIdle();
+      // The worktrees are listed again, so that one whose event was lost is found and each passed-over root has its turn.
+      scheduleSync();
       for (const worktree of covered.keys()) requestReconcile(worktree, 'maintenance', false).catch(ignore);
-      scheduleReturn();
     });
   }
 
