@@ -43,7 +43,7 @@ A move of a file to a new path is followed, and a copy is not. Merge commits are
    gsd-atlas ask history --since session:<id>
    ```
 
-   An agent gives `since` with the value `session` and names itself in `session`. A session begins at the first event or question of it that Atlas saw.
+   An agent gives `since` with the value `session` and names itself in `session`. A session begins at the first event or question of it that Atlas saw. Atlas keeps that start for 30 days.
 
 Add `--path` to compare only some files or folders. It does not narrow the commits.
 

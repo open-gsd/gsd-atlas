@@ -27,12 +27,12 @@ export const HISTORY_GAPS = {
   symbol_history_unavailable: 'git did not give the history of the lines of this symbol. Thus the list is the history of the file.',
   name_new: 'This name is new in the oldest commit of the list. For older changes of the same lines, ask about the file in `paths`.',
   // What changed since a commit or since a session began (HIST-02).
-  unknown_session: 'Atlas recorded no start for this session in this worktree. Thus there is no start to compare with. Give a commit in `since`.',
+  unknown_session: 'Atlas has no recorded start for this session in this worktree. Thus there is no start to compare with. Atlas keeps a start for 30 days. Give a commit in `since`.',
   commit_not_found: 'git does not have this commit. Give a commit of this repository in `since`.',
   session_start_files_unknown:
     'Atlas did not read which files had changes when the session started. Some files in the list can have changes from before the session. A file that went back to its condition at the start commit is not in the list.',
   since_first_seen:
-    'Atlas recorded the start at the first event or question of the session that it saw. Changes that the session made before that time can be missing from the list.',
+    'Atlas recorded this start at the first event or question of the session for which it had no start. Atlas keeps a start for 30 days. Changes that the session made before the recorded time can be missing from the list.',
   other_line: 'The history of the last commit does not contain the start commit. The list of files shows the differences between the two conditions.',
   merges_not_listed: 'The list of commits does not show merge commits. Some commits of a merged branch can be missing.',
   links_left_out: 'The list does not show links and submodules.',

@@ -699,3 +699,104 @@ test('the exceptions to review are kept per repository and worktree, under the r
   two.setExceptionReviews('store', '/repo', 'other rules', []);
   assert.deepEqual([listed('store', '/repo', 'other rules'), listed('store', '/linked')], [[], ['repo/c']]);
 });
+
+// How long a session start is kept: 30 days, by the clock of the ledger.
+const KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+const NOTE = { commit: 'c1', files: [] };
+
+/** A ledger file under a clock that the test moves, or gives a time of its own. */
+function timed(t: TestContext) {
+  const world = setup(t);
+  const clock = new FakeClock(1_000);
+  const open = async (at: FakeClock = clock) => world.dir.adopt(await openLedger({ file: world.file, clock: at }));
+  const raw = async () => world.dir.adopt(await openDatabase(world.file, { timeoutMs: 1000 }));
+  const rows = async () =>
+    (await raw()).prepare('SELECT repository, session_id FROM session_starts ORDER BY repository, session_id').all().map((row) => `${String(row.repository)} ${String(row.session_id)}`);
+  return { clock, open, raw, rows };
+}
+
+test('a session start is given until it is 30 days old, and not at that age', async (t) => {
+  const { clock, open, rows } = timed(t);
+  const ledger = await open();
+  ledger.noteSessionStart('/repo', 's1', NOTE);
+  await clock.advance(KEPT_MS - 1);
+  assert.equal(ledger.sessionStart('/repo', 's1')?.commit, 'c1');
+  await clock.advance(1);
+  assert.equal(ledger.sessionStart('/repo', 's1'), undefined);
+  // Nothing was opened or noted since, so the row is still in the file.
+  assert.deepEqual(await rows(), ['/repo s1']);
+});
+
+test('an open removes the old starts of every repository and session, and no other row', async (t) => {
+  const { clock, open, rows } = timed(t);
+  const one = await open();
+  one.noteSessionStart('/repo', 's1', NOTE);
+  one.noteSessionStart('/other', 's2', NOTE);
+  one.put(key('e_1'), first);
+  one.noteFiles('/repo', 's1', [{ path: 'a.ts', hash: 'h' }]);
+  await clock.advance(1);
+  one.noteSessionStart('/repo', 'young', NOTE);
+  one.close();
+  await clock.advance(KEPT_MS - 1);
+
+  const two = await open();
+  assert.deepEqual(await rows(), ['/repo young']);
+  assert.deepEqual([two.get(key('e_1')), two.knownFiles('/repo', 's1').size], [first, 1]);
+});
+
+test('a note removes the old starts of other sessions', async (t) => {
+  const { clock, open, rows } = timed(t);
+  const ledger = await open();
+  ledger.noteSessionStart('/repo', 's1', NOTE);
+  ledger.noteSessionStart('/other', 's2', NOTE);
+  await clock.advance(KEPT_MS);
+  ledger.noteSessionStart('/repo', 's3', NOTE);
+  assert.deepEqual(await rows(), ['/repo s3']);
+});
+
+test('a session that is noted again after 30 days gets a new start', async (t) => {
+  const { clock, open } = timed(t);
+  const ledger = await open();
+  ledger.noteSessionStart('/repo', 's1', NOTE);
+  await clock.advance(KEPT_MS);
+  ledger.noteSessionStart('/repo', 's1', { commit: 'c2', files: null });
+  assert.deepEqual(ledger.sessionStart('/repo', 's1'), { commit: 'c2', changed: null, files: null, startedAt: clock.now() });
+});
+
+test('a start from a time that the clock has not reached is not removed', async (t) => {
+  const { open, rows } = timed(t);
+  (await open(new FakeClock(3 * KEPT_MS))).noteSessionStart('/repo', 's1', NOTE);
+  const back = await open();
+  back.noteSessionStart('/repo', 's2', NOTE);
+  assert.equal(back.sessionStart('/repo', 's1')?.commit, 'c1');
+  assert.deepEqual(await rows(), ['/repo s1', '/repo s2']);
+});
+
+test('a removal that fails fails no open and no note, and an old start is still not given', async (t) => {
+  const { clock, open, raw, rows } = timed(t);
+  const one = await open();
+  one.noteSessionStart('/repo', 's1', NOTE);
+  one.noteSessionStart('/repo', 's2', NOTE);
+  (await raw()).exec("CREATE TRIGGER no_removal BEFORE DELETE ON session_starts BEGIN SELECT RAISE(ABORT, 'invented'); END");
+  await clock.advance(KEPT_MS);
+
+  const two = await open();
+  assert.equal(two.sessionStart('/repo', 's1'), undefined);
+  two.noteSessionStart('/repo', 's3', NOTE);
+  // The old row of the same session does not keep its new start out.
+  two.noteSessionStart('/repo', 's1', { commit: 'c2', files: [] });
+  assert.deepEqual([two.sessionStart('/repo', 's3')?.commit, two.sessionStart('/repo', 's1')?.commit], ['c1', 'c2']);
+  assert.deepEqual(await rows(), ['/repo s1', '/repo s2', '/repo s3']);
+});
+
+test('a ledger that another process holds for a write opens, and keeps its old rows for later', async (t) => {
+  const { clock, open, raw, rows } = timed(t);
+  (await open()).noteSessionStart('/repo', 's1', NOTE);
+  await clock.advance(KEPT_MS);
+  const holder = await raw();
+  holder.exec('BEGIN IMMEDIATE');
+  const two = await open();
+  assert.equal(two.sessionStart('/repo', 's1'), undefined);
+  holder.exec('COMMIT');
+  assert.deepEqual(await rows(), ['/repo s1']);
+});
