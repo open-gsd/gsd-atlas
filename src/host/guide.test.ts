@@ -9,7 +9,7 @@ import { allowAll, createRealRunner, createRecordingRunner, eslintWorkerShape } 
 import { catalogFile, openCatalog } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, okEnvelope, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
-import { INTENTS } from '../guide/index.ts';
+import { INTENTS, openLedger } from '../guide/index.ts';
 import { createSocketHostClient, hostPaths } from '../host-client/index.ts';
 import { serveHostSocket } from '../host-transport/index.ts';
 import type { ProjectFs } from '../project-model/index.ts';
@@ -517,17 +517,21 @@ test('ask leaves the store and the ledger untouched', async (t) => {
   const files = [store, `${store}-wal`, ledger, `${ledger}-wal`];
   await send(world, 'tell', beforeEdit('event-1', world.repo.dir));
   answerOf(await askIn(world, { intent: 'how', symbols: ['boot'] }));
+  const session = sessionIn(world.repo.dir);
+  // The session was first heard of before an edit, so its start is noted after that reply. This question waits for it.
+  // A question of a session that is noted writes nothing.
+  answerOf(await askIn(world, { intent: 'history', since: 'session', session }));
   const before = bytesOf(files);
   assert.equal(before.some(([file]) => file === store), true, 'the store is where the test looks for it');
   assert.equal(before.some(([file]) => file === ledger), true, 'the ledger is where the test looks for it');
 
-  const session = sessionIn(world.repo.dir);
   for (const args of [
     { intent: 'how', symbols: ['boot'], session },
     { intent: 'impact', symbols: ['boot'], session },
     { intent: 'how', symbols: ['boot', 'helper'], session },
     { intent: 'how', symbols: ['Wid'], session },
     { intent: 'history', question: 'why', session },
+    { intent: 'history', since: 'session', session },
   ]) {
     answerOf(await askIn(world, args));
   }
@@ -1317,6 +1321,12 @@ function countedGuide(t: TestContext, profile: ProfileReading) {
     resolveRepo: () => Promise.resolve(repo),
     freshness: () => Promise.resolve('fresh'),
     readProfile: () => Promise.resolve(profile),
+    // The session is noted already, so that what is counted is only what the command and the Stop ask. The look that
+    // notes a start is made under every profile (plan 06-39) and has its own cases in session-start.test.ts.
+    openLedger: async (given) => ({
+      ...(await openLedger(given)),
+      sessionStart: () => ({ commit: null, changed: 0, files: [], startedAt: 0 }),
+    }),
     rulebook: {
       judgeEvent: () => Promise.resolve(undefined),
       findingsOf: (_repo, file, content) => {

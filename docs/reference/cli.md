@@ -75,6 +75,7 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
 | `--at` | revision name or commit id | `history` | Required. A value that is empty or starts with a dash is refused. |
+| `--since` | a commit, or `session:<id>` | `ask history` | What changed since that commit, or since that session began. See [`gsd-atlas ask`](#gsd-atlas-ask). `status` has its own `--since`, a time window. |
 
 ### Maintenance, status and init
 
@@ -214,12 +215,13 @@ gsd-atlas explain <handle | answer id> [--repo <dir>] [--cwd <dir>]
 ### gsd-atlas ask
 
 ```
-gsd-atlas ask <how|impact|history|check|plan|review> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--repo <dir>] [--cwd <dir>]
+gsd-atlas ask <how|impact|history|check|plan|review> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--since <commit|session:id>] [--repo <dir>] [--cwd <dir>]
 ```
 
 - Asks the Guide with one intent and prints the envelope of the `atlas_<intent>` MCP tool.
 - `ask history` tells when a file or a symbol changed. `--path` and `--symbol` name them. `--cursor` takes the `cursor` of one list of an earlier answer to the same question. It is not [`gsd-atlas history`](#gsd-atlas-history), which reads the code as of a commit.
-- Options: `--repo`, `--cwd`, `--question`, `--symbol`, `--path`, `--budget`, `--cursor`. `--repo` names the worktree asked about, and `--cwd` does when `--repo` is not given.
+- `ask history --since <commit>` tells what changed since that commit: the files, the definitions that are new, gone or different in them, and the commits in between. Changes that are not committed are part of it. `ask history --since session:<id>` compares with the start of that session. A session begins, for Atlas, at the first event or question of it that Atlas saw. `--since session` names the asking session, and the command line has none, so it answers with a gap that says so. `--path` narrows the answer to files and folders. `--symbol` and `--cursor` do not go with `--since`.
+- Options: `--repo`, `--cwd`, `--question`, `--symbol`, `--path`, `--budget`, `--cursor`, `--since`. `--repo` names the worktree asked about, and `--cwd` does when `--repo` is not given.
 - Takes exactly one intent. An unknown intent, none or two is a usage error (exit 1).
 - Result schema: `gsd-atlas.answer/1`. The arguments and the fields of `data` are in [the MCP reference](mcp.md#the-intent-tools).
 - Errors: `not_indexed`, `not_a_repo`, `unknown_worktree`, `bad_cursor`, `ledger_unavailable`, `host_unreachable`.

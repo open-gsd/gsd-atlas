@@ -29,7 +29,7 @@ import { ERROR_SCHEMA, HOOK_PORT_HINT, TOOL_NAMES, errorEnvelope } from '../quer
 import type { GuideStatus, GuidedRefusal, RuleCounts } from '../query/index.ts';
 import { resolveLinterWorkerPath } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
-import { createSourceTree } from '../source-tree/index.ts';
+import { createKeptHashes, createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { DEFAULT_TENANT_TUNING, FLIGHT_FILE, FLIGHT_PREVIOUS_FILE, createFlightRecorder, createTenant, noRecentEnvelope, notIndexedNoStore } from '../tenant/index.ts';
 import type { CommandGate, Tenant, Turn } from '../tenant/index.ts';
@@ -502,6 +502,8 @@ export function createHost(options: HostOptions): Host {
    * the first start no `git log`. It goes when the module host of those questions goes.
    */
   const timelineTrees = new Map<string, SourceTree>();
+  /** The file hashes of the comparisons with a start, for the ones to come. */
+  const sinceHashes = createKeptHashes();
   function historyModuleHost(repoDir: string): ModuleHost {
     let found = historyModules.get(repoDir);
     if (found === undefined) {
@@ -939,7 +941,9 @@ export function createHost(options: HostOptions): Host {
           const outcome = await historyModuleHost(repo.repoDir).extract(file, text, blob);
           return outcome.kind === 'facts' ? outcome.facts.symbols : undefined;
         };
-        return await historyFor(tenant, { repository: repo.identity.storeId, tree, shallow, parse })(request, root, turn, question);
+        const reads = (file: string): boolean => historyModuleHost(repo.repoDir).extensions().includes(path.extname(file).toLowerCase());
+        const deps = { repository: repo.identity.storeId, tree, shallow, parse, reads, hashes: sinceHashes };
+        return await historyFor(tenant, deps)(request, root, turn, question);
       } finally {
         historyIdle.end(repo.repoDir);
       }

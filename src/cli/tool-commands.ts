@@ -198,8 +198,8 @@ export const COMMANDS: readonly Command[] = [
     name: 'ask',
     kind: 'guide',
     positional: 'intent',
-    flags: [...SELECTION, 'question', 'symbol', 'path', 'budget', 'cursor'],
-    usage: `gsd-atlas ask <${ASK_INTENTS.join('|')}> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--repo <dir>] [--cwd <dir>]   (ask the Guide: the atlas_<intent> tool; ask history tells when a file or a symbol changed)`,
+    flags: [...SELECTION, 'question', 'symbol', 'path', 'budget', 'cursor', 'since'],
+    usage: `gsd-atlas ask <${ASK_INTENTS.join('|')}> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--since <commit|session:id>] [--repo <dir>] [--cwd <dir>]   (ask the Guide: the atlas_<intent> tool; ask history tells when a file or a symbol changed, and with --since what changed)`,
   },
   {
     name: 'tell',
@@ -518,7 +518,7 @@ export function inputFromFlags(
     input[field] = value;
   }
 
-  for (const flag of ['more', 'kind', 'mode', 'question', 'cursor'] as const) {
+  for (const flag of ['more', 'kind', 'mode', 'question', 'cursor', 'since'] as const) {
     const text = stringOf(values[flag]);
     if (text !== undefined) input[flag] = text;
   }

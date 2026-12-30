@@ -46,6 +46,9 @@ export const GUIDE_SCHEMA_VERSION = 1;
 
 const text = z.string().min(1);
 
+/** A commit name or a session id is far shorter. */
+const SINCE_MAX_CHARS = 512;
+
 /**
  * A file that a question brings along before it is written: its content, or null for a file that is taken away. The
  * content is bounded here in characters, which are never more than its bytes; the bytes of all files are counted where
@@ -83,6 +86,13 @@ export const askRequestSchema = z.strictObject({
     .optional()
     .describe(
       'Only `atlas_impact` reads this: files before you write them. For each one, give its `path` and its new `content`. Give `null` as the `content` of a file that you will remove. Atlas uses the content for this question only and does not keep it.',
+    ),
+  /** Only `history` reads it (plan 06-39). Caller text: whoever reads it must not let git take it for an option. */
+  since: text
+    .max(SINCE_MAX_CHARS)
+    .optional()
+    .describe(
+      'Only `atlas_history` reads this: the start to compare with. Give a commit, or `session` for the start of the session in your `session` argument, or `session:` and the id of a session. The answer gives the changed files, the changed definitions and the new commits. It includes changes that are not committed. Give files or folders in `paths` to get only their changes.',
     ),
 });
 

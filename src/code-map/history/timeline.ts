@@ -86,6 +86,8 @@ export interface HistoryGap {
   readonly code: HistoryGapCode;
   /** The path or symbol the gap is about, as the repository or the caller wrote it; empty for the whole answer. */
   readonly about: string;
+  /** What the gap says, where that is not the fixed words of its code. Atlas's own words only. */
+  readonly text?: string;
 }
 
 export interface ChangeList {
@@ -148,7 +150,7 @@ interface Held {
 
 const isFolder = (held: Held, path: string): boolean => path === '' || [...held.files.keys()].some((file) => file.startsWith(`${path}/`));
 
-const leavesRepository = (path: string): boolean => path.startsWith('/') || /^[A-Za-z]:/.test(path) || path.split('/').includes('..') || path.includes('\0');
+export const leavesRepository = (path: string): boolean => path.startsWith('/') || /^[A-Za-z]:/.test(path) || path.split('/').includes('..') || path.includes('\0');
 
 /** What a file of a commit holds; `symbols` is undefined where its definitions cannot be read. */
 type Content = 'absent' | { readonly symbols: readonly LocalSymbol[] | undefined };

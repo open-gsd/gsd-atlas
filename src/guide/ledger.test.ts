@@ -64,7 +64,7 @@ for (const [what, other] of others) {
   });
 }
 
-test('verdicts are numbered in order, across reopening, under schema version 4', async (t) => {
+test('verdicts are numbered in order, across reopening, under schema version 5', async (t) => {
   const { file, open, dir } = setup(t);
   const one = await open();
   one.put(key('e_1'), first);
@@ -75,7 +75,7 @@ test('verdicts are numbered in order, across reopening, under schema version 4',
   two.close();
 
   const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  assert.equal(db.pragma('user_version'), 4);
+  assert.equal(db.pragma('user_version'), 5);
   assert.deepEqual(
     db.prepare('SELECT id, kind, recorded_seq FROM verdicts ORDER BY recorded_seq').all(),
     [
@@ -123,13 +123,13 @@ test('a ledger written by a newer Atlas is refused, not changed', async (t) => {
   const { open, file, dir } = setup(t);
   (await open()).close();
   const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  db.pragma('user_version', 5);
+  db.pragma('user_version', 6);
   const layout = db.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all();
   db.close();
   await assert.rejects(openLedger({ file, clock: new FakeClock() }), /newer/);
 
   const after = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  assert.equal(after.pragma('user_version'), 5);
+  assert.equal(after.pragma('user_version'), 6);
   assert.deepEqual(after.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all(), layout);
 });
 
@@ -176,7 +176,7 @@ test('a version 2 ledger keeps its verdicts', async (t) => {
   ledger.close();
 
   const after = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  assert.equal(after.pragma('user_version'), 4);
+  assert.equal(after.pragma('user_version'), 5);
   assert.deepEqual(after.prepare('SELECT id, recorded_seq FROM verdicts ORDER BY recorded_seq').all(), [
     { id: 'e_1', recorded_seq: 1 },
     { id: 'e_2', recorded_seq: 2 },
@@ -236,7 +236,7 @@ test('a version 2 ledger opened by two at once is upgraded once', async (t) => {
   db.exec('COMMIT');
 
   assert.deepEqual(await Promise.all(two.map(({ result }) => result)), [{ kept: first }, { kept: first }]);
-  assert.equal(db.pragma('user_version'), 4);
+  assert.equal(db.pragma('user_version'), 5);
 });
 
 test('an upgrade that fails leaves the version 2 ledger as it was', async (t) => {
@@ -534,7 +534,7 @@ test('a version 3 ledger keeps its verdicts, gets the table of reviews, and no l
   assert.deepEqual([one.get(key('e_1')), one.get(subagents)], [first, second]);
   one.close();
   const after = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  assert.equal(after.pragma('user_version'), 4);
+  assert.equal(after.pragma('user_version'), 5);
   const layout = after.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all();
   assert.ok(layout.some((entry) => entry.name === 'exception_reviews'));
   after.close();
@@ -543,6 +543,138 @@ test('a version 3 ledger keeps its verdicts, gets the table of reviews, and no l
   (await open()).close();
   const again = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
   assert.deepEqual(again.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all(), layout);
+});
+
+/**
+ * A version 4 ledger with a row in each of its tables: the statements and rows that the ledger of commit b38aee4b wrote,
+ * read back from the file it made. Nothing of them is written by hand.
+ */
+const VERSION_4 = [
+  'CREATE TABLE verdicts (repository TEXT NOT NULL, session_id TEXT NOT NULL, agent_id TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, verdict TEXT NOT NULL, recorded_seq INTEGER NOT NULL, PRIMARY KEY (repository, session_id, agent_id, kind, id))',
+  'CREATE INDEX verdicts_recorded_seq ON verdicts (recorded_seq)',
+  'CREATE TABLE redirects (repository TEXT NOT NULL, session_id TEXT NOT NULL, rule TEXT NOT NULL, target TEXT NOT NULL, times INTEGER NOT NULL, PRIMARY KEY (repository, session_id, rule, target))',
+  'CREATE TABLE snapshots (repository TEXT NOT NULL, session_id TEXT NOT NULL, command_id TEXT NOT NULL, snapshot TEXT NOT NULL, stored_seq INTEGER NOT NULL, PRIMARY KEY (repository, session_id, command_id))',
+  'CREATE TABLE open_breaks (repository TEXT NOT NULL, session_id TEXT NOT NULL, breaks TEXT NOT NULL, PRIMARY KEY (repository, session_id))',
+  'CREATE TABLE stop_holds (repository TEXT NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY (repository, session_id))',
+  'CREATE TABLE session_files (repository TEXT NOT NULL, session_id TEXT NOT NULL, path TEXT NOT NULL, hash TEXT, PRIMARY KEY (repository, session_id, path))',
+  'CREATE TABLE notices (repository TEXT NOT NULL, notice TEXT NOT NULL, PRIMARY KEY (repository, notice))',
+  'CREATE TABLE surfaces (surface TEXT PRIMARY KEY, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL)',
+  'CREATE TABLE exception_reviews (repository TEXT NOT NULL, worktree TEXT NOT NULL, seen TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (repository, worktree, id))',
+  `INSERT INTO verdicts VALUES ('/repo', 's1', '', 'stop', 'e_1', '{"kind":"proceed","profile":{"status":"confirmed","advising_only":false}}', 1)`,
+  "INSERT INTO redirects VALUES ('/repo', 's1', 'r/one', 'a.ts', 1)",
+  `INSERT INTO snapshots VALUES ('/repo', 's1', 'c1', '{"a.ts":{"hash":"aaaa","breaks":[]}}', 1)`,
+  `INSERT INTO open_breaks VALUES ('/repo', 's1', '[{"rule":"r/one","target":"a.ts","key":"k"}]')`,
+  "INSERT INTO stop_holds VALUES ('/repo', 's1')",
+  "INSERT INTO session_files VALUES ('/repo', 's1', 'a.ts', 'aaaa')",
+  "INSERT INTO session_files VALUES ('/repo', 's1', 'gone.ts', NULL)",
+  "INSERT INTO notices VALUES ('/repo', 'rules')",
+  "INSERT INTO surfaces VALUES ('claude-code', 1700000000000, 1700000000000)",
+  "INSERT INTO exception_reviews VALUES ('/repo', '/repo', 'seen', 'repo/old')",
+];
+
+async function version4(t: TestContext) {
+  const world = setup(t);
+  fs.mkdirSync(path.dirname(world.file), { recursive: true });
+  const db = world.dir.adopt(await openDatabase(world.file, { timeoutMs: 1000 }));
+  for (const statement of VERSION_4) db.exec(statement);
+  db.pragma('user_version', 4);
+  return { ...world, db };
+}
+
+const TABLES_OF_4 = ['verdicts', 'redirects', 'snapshots', 'open_breaks', 'stop_holds', 'session_files', 'notices', 'surfaces', 'exception_reviews'];
+
+const rowsOf = (db: Awaited<ReturnType<typeof openDatabase>>) => TABLES_OF_4.map((table) => db.prepare(`SELECT * FROM ${table}`).all());
+
+test('a version 4 ledger keeps every row', async (t) => {
+  const { db, open, dir, file } = await version4(t);
+  const before = rowsOf(db);
+  db.close();
+
+  const ledger = await open();
+  assert.equal(ledger.get(key('e_1'))?.kind, 'proceed');
+  assert.deepEqual(ledger.knownFiles('/repo', 's1'), new Map([['a.ts', 'aaaa'], ['gone.ts', null]]));
+  assert.deepEqual(ledger.exceptionReviews('/repo', '/repo', 'seen'), ['repo/old']);
+  ledger.close();
+
+  const after = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+  assert.equal(after.pragma('user_version'), 5);
+  assert.deepEqual(rowsOf(after), before);
+  after.close();
+  assert.equal((await open()).sessionStart('/repo', 's1'), undefined);
+});
+
+test('a version 4 ledger opened by two at once is upgraded once', async (t) => {
+  const { db, file } = await version4(t);
+  db.exec('BEGIN IMMEDIATE');
+  const two = [opener(t, file), opener(t, file)];
+  await Promise.all(two.map(({ isReady }) => isReady));
+  await sleep(500);
+  db.exec('COMMIT');
+
+  const results = (await Promise.all(two.map(({ result }) => result))) as Array<{ kept?: { kind: string }; failed?: string }>;
+  assert.deepEqual(results.map((each) => [each.kept?.kind, each.failed]), [['proceed', undefined], ['proceed', undefined]]);
+  assert.equal(db.pragma('user_version'), 5);
+});
+
+test('an upgrade that fails leaves the version 4 ledger usable', async (t) => {
+  const { db, open, file } = await version4(t);
+  // Stands in for any failure of the step: its table cannot be made.
+  db.exec('CREATE TABLE session_starts (unrelated TEXT)');
+  const before = rowsOf(db);
+  await assert.rejects(openLedger({ file, clock: new FakeClock() }), /session_starts/);
+  assert.equal(db.pragma('user_version'), 4);
+  assert.deepEqual(rowsOf(db), before);
+
+  db.exec('DROP TABLE session_starts');
+  db.close();
+  assert.equal((await open()).get(key('e_1'))?.kind, 'proceed');
+});
+
+const startFiles = (count: number) => Array.from({ length: count }, (_, at) => ({ path: `src/f${String(at)}.ts`, hash: at === 0 ? '' : 'abc' }));
+
+test('where a session began is kept by repository and session, with its changed files', async (t) => {
+  const { open, file, dir } = setup(t);
+  const one = await open();
+  one.noteSessionStart('/repo', 's1', { commit: 'c1', files: startFiles(2) });
+  one.noteSessionStart('/repo', 's2', { commit: null, files: [] });
+  one.noteSessionStart('/repo', 's3', { commit: 'c1', files: null });
+  one.close();
+
+  const two = await open();
+  assert.deepEqual(two.sessionStart('/repo', 's1'), { commit: 'c1', changed: 2, files: startFiles(2), startedAt: new FakeClock().now() });
+  assert.deepEqual(two.sessionStart('/repo', 's2'), { commit: null, changed: 0, files: [], startedAt: new FakeClock().now() });
+  assert.deepEqual(two.sessionStart('/repo', 's3'), { commit: 'c1', changed: null, files: null, startedAt: new FakeClock().now() });
+  assert.equal(two.sessionStart('/other', 's1'), undefined);
+  assert.equal(two.sessionStart('/repo', 's4'), undefined);
+  two.close();
+
+  // Only a path and a hash of each file is stored.
+  two.close();
+  const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+  assert.equal(
+    db.prepare("SELECT dirty_files FROM session_starts WHERE session_id = 's1'").get()?.dirty_files,
+    '[{"path":"src/f0.ts","hash":""},{"path":"src/f1.ts","hash":"abc"}]',
+  );
+});
+
+test('a session noted twice at once keeps the first commit', async (t) => {
+  const { open } = setup(t);
+  const [one, two] = [await open(), await open()];
+  one.noteSessionStart('/repo', 's1', { commit: 'first', files: [] });
+  two.noteSessionStart('/repo', 's1', { commit: 'second', files: startFiles(3) });
+  assert.equal(one.sessionStart('/repo', 's1')?.commit, 'first');
+  assert.deepEqual(two.sessionStart('/repo', 's1')?.files, []);
+});
+
+test('more than 2,000 changed files are noted by number', async (t) => {
+  const ledger = await setup(t).open();
+  ledger.noteSessionStart('/repo', 'all', { commit: 'c1', files: startFiles(2000) });
+  ledger.noteSessionStart('/repo', 'more', { commit: 'c1', files: startFiles(2001) });
+  assert.equal(ledger.sessionStart('/repo', 'all')?.files?.length, 2000);
+  assert.deepEqual(
+    [ledger.sessionStart('/repo', 'more')?.changed, ledger.sessionStart('/repo', 'more')?.files],
+    [2001, null],
+  );
 });
 
 const RULES = 'hash-of-the-rules';

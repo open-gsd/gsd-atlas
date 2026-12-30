@@ -249,3 +249,11 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `README.md` and `docs/reference/alpha-limitations.md`, the sentence on the questions that give no result | not measured | open | Changed: `atlas_history` is not in it. |
 | `docs/reference/mcp.md`, the sentences on new files and on files that the index cannot take, at the gap `stale`, in the incomplete field and at `behind` | not measured | open | New. |
 | `docs/reference/mcp.md`, the sentences on a file of which the index holds the facts of an older content, at the incomplete field and at `behind` | not measured | open | New. |
+| The 13 new sentences of `HISTORY_GAPS` for `since`, from `unknown_session` to `symbols_uncompared` | pass | open | New. |
+| The 7 texts of `SINCE_TEXTS` in the messages of the history | pass | open | New. |
+| `src/guide/schema.ts`, the description of `since` in the question tools | pass | open | New. |
+| `src/guide/ask.ts`, `SINCE_RULE` | not measured | open | New. It stands after the name of the field in a refusal. |
+| `src/guide/tools.ts`, the last sentence of the description of `atlas_history` | pass | open | One new sentence. |
+| The usage line of `ask` in the command line | not measured | open | Changed: it names `--since`. |
+| `docs/reference/cli.md`, the row `--since`, the bullet on `ask history --since` and the option list of `ask` | not measured | open | New, and one changed line. |
+| `docs/reference/mcp.md`, the row `since` of the input table and the section "What changed since a start" | not measured | open | New. |

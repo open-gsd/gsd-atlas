@@ -13,6 +13,7 @@ import {
   MapClosed,
   NotInRepo,
   PAGE_COMMITS,
+  changedSince,
   createAlphaBackEnd,
   createAlphaStatus,
   createCodeMap,
@@ -27,12 +28,17 @@ import type {
   Gap,
   HistoryDeps,
   HistoryGap,
+  HistoryGapCode,
   IncompleteReason,
   MapUse,
   PendingPaths,
   SdkDeps,
   SdkFact,
   SdkUse,
+  Since,
+  SinceAnswer,
+  SinceCommit,
+  SinceDeps,
   Subsystem,
   Target,
   TargetRef,
@@ -59,6 +65,7 @@ import {
   withDegraded,
 } from '../query/index.ts';
 import type { CodeMapState } from '../query/index.ts';
+import type { KeptHashes, SourceTree } from '../source-tree/index.ts';
 import { linesIn } from '../rulebook/index.ts';
 import { lookup } from '../sdk/index.ts';
 import type { SdkAvailability } from '../sdk/index.ts';
@@ -409,13 +416,68 @@ export const CODE_MAP_WHEN_SCHEMA = 'gsd-atlas.when-changed/1';
 /** The most characters of a commit message that an answer shows. */
 const MESSAGE_CHARS = 200;
 
-/** What `ask history` asks. */
-export type WhenQuestion = ChangeQuestion & { readonly budgetTokens?: number | undefined };
+/** What `ask history` asks; with `since`, what changed since then, in the files that `refs` name or in all of them. */
+export type WhenQuestion = ChangeQuestion & { readonly budgetTokens?: number | undefined; readonly since?: Since | undefined };
+
+export const CODE_MAP_SINCE_SCHEMA = 'gsd-atlas.changed-since/1';
+/** How long one comparison with a start may take. */
+const SINCE_DEADLINE_MS = 30_000;
+/** What an answer of `since` shows at most, from the full lists down, until it fits its budget. */
+const SINCE_SIZES: ReadonlyArray<readonly [files: number, symbols: number, commits: number]> = [
+  [200, 50, 10],
+  [100, 50, 10],
+  [50, 20, 10],
+  [20, 10, 10],
+  [10, 5, 10],
+  [5, 2, 5],
+  [1, 0, 3],
+  [0, 0, 0],
+];
 
 /**
- * The answer of the lists with at most `size` commits in each. A message is text that anybody who committed has written,
- * so it stands in the fence alone, under the id of its commit.
+ * A commit message for an answer: its id and date, and its subject in the fence under that id. A message is text that
+ * anybody who committed has written, so it stands in the fence alone.
  */
+function fencedCommit({ id, date, subject }: SinceCommit, nonce: string, messages: Map<string, string>) {
+  if (cleanField(subject) === '') return { id, date };
+  const fenced = fenceText(subject, nonce, MESSAGE_CHARS);
+  messages.set(id, fenced);
+  const shortened = fenceText(subject, nonce, Number.MAX_SAFE_INTEGER).length > fenced.length;
+  return { id, date, text_ref: id, ...(shortened ? { cut: true } : {}) };
+}
+
+const gapRows = (gaps: readonly HistoryGap[]) =>
+  gaps.map(({ code, about, text }) => ({ code, about: cleanField(about), text: text ?? HISTORY_GAPS[code] }));
+
+/** The answer of `since` at one of its sizes. Paths and names are text of the repository, and are cleaned. */
+function renderSince(found: SinceAnswer, [files, symbols, commits]: readonly [number, number, number]): Envelope {
+  const nonce = newNonce();
+  const messages = new Map<string, string>();
+  const cut = found.files.length > files || found.symbols.length > symbols || found.commits.length > commits;
+  const gaps = [...found.gaps];
+  if (cut && !gaps.some((gap) => gap.code === 'capped')) gaps.push({ code: 'capped', about: '' });
+  const data = {
+    from: found.from,
+    files: found.files.slice(0, files).map((file) => ({ ...file, path: cleanField(file.path) })),
+    total: found.total,
+    symbols: found.symbols.slice(0, symbols).map((file) => ({
+      path: cleanField(file.path),
+      added: file.added.map((name) => cleanField(name)),
+      removed: file.removed.map((name) => cleanField(name)),
+      changed: file.changed.map((name) => cleanField(name)),
+    })),
+    commits: found.commits.slice(0, commits).map((commit) => fencedCommit(commit, nonce, messages)),
+    gaps: gapRows(gaps),
+  };
+  const entries = [...messages].map(([ref, text]) => ({ ref, text }));
+  return okEnvelope(CODE_MAP_SINCE_SCHEMA, data, [], {
+    ...(entries.length === 0 ? {} : { untrusted_text: { nonce, entries } }),
+    ...(gaps.some((gap) => gap.code === 'capped') ? { truncated: true } : {}),
+    tier: found.symbols.length > 0 ? 'grammar' : 'none',
+  });
+}
+
+/** The answer of the lists with at most `size` commits in each. */
 function renderPage(lists: readonly ChangeList[], whole: readonly HistoryGap[], size: number): Envelope {
   const nonce = newNonce();
   const messages = new Map<string, string>();
@@ -424,13 +486,7 @@ function renderPage(lists: readonly ChangeList[], whole: readonly HistoryGap[], 
   const shown = lists.map((list) => {
     const page = list.commits.slice(0, size);
     cut ||= page.length < list.commits.length;
-    const commits = page.map(({ id, date, subject }) => {
-      if (cleanField(subject) === '') return { id, date };
-      const fenced = fenceText(subject, nonce, MESSAGE_CHARS);
-      messages.set(id, fenced);
-      const shortened = fenceText(subject, nonce, Number.MAX_SAFE_INTEGER).length > fenced.length;
-      return { id, date, text_ref: id, ...(shortened ? { cut: true } : {}) };
-    });
+    const commits = page.map((commit) => fencedCommit(commit, nonce, messages));
     // With the file, so that two lists of one name are told apart.
     const about = list.symbol === undefined ? list.path : `${list.symbol} (${list.path})`;
     gaps.push(...list.gaps.map((code) => ({ code, about })));
@@ -444,7 +500,7 @@ function renderPage(lists: readonly ChangeList[], whole: readonly HistoryGap[], 
       ...(cursor === undefined ? {} : { cursor }),
     };
   });
-  const data = { lists: shown, gaps: gaps.map(({ code, about }) => ({ code, about: cleanField(about), text: HISTORY_GAPS[code] })) };
+  const data = { lists: shown, gaps: gapRows(gaps) };
   const entries = [...messages].map(([ref, text]) => ({ ref, text }));
   return okEnvelope(CODE_MAP_WHEN_SCHEMA, data, [], {
     ...(entries.length === 0 ? {} : { untrusted_text: { nonce, entries } }),
@@ -456,14 +512,52 @@ function renderPage(lists: readonly ChangeList[], whole: readonly HistoryGap[], 
 /** The answer to a history question that names nothing: nothing is read for it, so it needs no index. */
 export const noHistoryTarget = (): Envelope => renderPage([], [{ code: 'no_target', about: '' }], PAGE_COMMITS);
 
+/** What `since` needs beside what a history of files needs. */
+export interface SinceHostDeps {
+  readonly tree: HistoryDeps['tree'] & SinceDeps['tree'] & Pick<SourceTree, 'during'>;
+  readonly reads: SinceDeps['reads'];
+  /** The hashes of earlier looks, so that a file that did not change is not read again. */
+  readonly hashes: KeptHashes;
+}
+
+/** The comparison, under a deadline of its own: what it has not said by then, it says it did not finish. */
+async function comparedWith(deps: Omit<HistoryDeps, 'definitions' | 'tree'> & SinceHostDeps, question: WhenQuestion, since: Since): Promise<SinceAnswer> {
+  const signal = AbortSignal.timeout(SINCE_DEADLINE_MS);
+  const started = performance.now();
+  const tree = deps.tree.during({ signal, kept: deps.hashes, timeLeft: () => SINCE_DEADLINE_MS - (performance.now() - started) });
+  const paths = question.refs.flatMap((ref) => (ref.path === undefined ? [] : [ref.path]));
+  try {
+    return await changedSince(
+      { tree, shallow: deps.shallow, reads: deps.reads, parse: deps.parse, over: () => signal.aborted },
+      { worktree: question.worktree, since, paths },
+    );
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    return { from: null, files: [], total: 0, symbols: [], commits: [], gaps: [{ code: 'since_unfinished', about: '' }] };
+  }
+}
+
+/** The answer to a `since` question that names no start Atlas can use: nothing is read for it. */
+export const noSinceAnswer = (code: HistoryGapCode): Envelope =>
+  renderSince({ from: null, files: [], total: 0, symbols: [], commits: [], gaps: [{ code, about: '' }] }, [0, 0, 0]);
+
 /** `ask history` of one worktree. The Tenant keeps the worktree awake while git runs, and marks the answer. */
-export function historyFor(tenant: Tenant, deps: Omit<HistoryDeps, 'definitions'>) {
+export function historyFor(tenant: Tenant, deps: Omit<HistoryDeps, 'definitions' | 'tree'> & SinceHostDeps) {
   return (request: Request, worktree: string, turn: Turn, question: WhenQuestion): Promise<Envelope> =>
     tenant.withReader(request, worktree, turn, async (view) => {
-      const found = await whenChanged({ ...deps, definitions: definitionsIn(view.at(worktree), worktree, view.config) }, question);
-      if (found.refused !== undefined) return errorEnvelope('bad_cursor', CURSOR_REFUSED);
       const { defaultBudgetTokens, hardCeilingTokens } = view.config;
       const budget = Math.min(question.budgetTokens ?? defaultBudgetTokens, hardCeilingTokens);
+      const { since } = question;
+      if (since !== undefined) {
+        const found = await comparedWith(deps, question, since);
+        for (const size of SINCE_SIZES) {
+          const reply = renderSince(found, size);
+          if (estimateTokens(reply) <= budget) return reply;
+        }
+        return errorEnvelope('output_too_large', OUTPUT_TOO_LARGE_MESSAGE);
+      }
+      const found = await whenChanged({ ...deps, definitions: definitionsIn(view.at(worktree), worktree, view.config) }, question);
+      if (found.refused !== undefined) return errorEnvelope('bad_cursor', CURSOR_REFUSED);
       // Fewer commits in each list, until the answer fits; each list's cursor goes on after what it shows.
       for (let size = PAGE_COMMITS; size > 0; size -= 1) {
         const reply = renderPage(found.lists, found.gaps, size);

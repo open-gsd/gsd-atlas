@@ -98,10 +98,25 @@ Every input schema is strict: an argument that is not listed is refused. Each to
 | `base` | string | no | For `atlas_check`: a commit, branch or tag. The working tree is compared with its merge base in place of the last commit. |
 | `include_older` | boolean | no | For `atlas_check`: also list the breaks that were there before the change. |
 | `pending` | array of object | no | For `atlas_impact` only; the other intents refuse it. Files as you will write them. See [content that is not written](#content-that-is-not-written). |
+| `since` | string | no | For `atlas_history` only; the other intents refuse it. A commit, `session` for the start of the session in `session`, or `session:<id>` for that of another one. See [what changed since a start](#what-changed-since-a-start). |
 
 Result `data`: `rules`, `approved_way`, `facts`, `result` and `profile` (`status`, `advising_only`), and for `atlas_how` the fields of [its rules](#the-rules-in-an-atlas_how-answer). For `atlas_check` see [its answer](#the-answer-of-atlas_check). In an `atlas_impact` answer `rules` and `facts` are empty and `approved_way` is `null`. For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. An `atlas_how` question that names no symbol has `result` `null` and a hint that asks for one; `degraded` has `no_rules` when the answer names no rule. For `atlas_impact`, `result` is described in [the answer of atlas_impact](#the-answer-of-atlas_impact). For `atlas_history`, `rules` and `facts` are empty, and `result` gives in `lists` the 10 newest commits of each file in `paths` or name in `symbols`, newest first, with the commit messages in `untrusted_text`. `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
 
 The envelope's `tier` is the one of the code tool that answered. An answer about several symbols has the weakest of theirs, and one from `code_find` is `grammar`. An `atlas_impact` answer has the weakest `tier` of its sections that hold a file.
+
+### What changed since a start
+
+With `since`, `atlas_history` compares a start with the working tree. Changes that are not committed are part of it. Its `result` has:
+
+| Field | Meaning |
+| --- | --- |
+| `from` | The `commit` of the start, and for a session `noted_at`, in milliseconds. `null` where there is no start to compare with. |
+| `files` | At most 200 files by path, each with `status` (`added`, `changed` or `deleted`) and `uncommitted`. `total` is how many files differ. |
+| `symbols` | For at most 50 of these files, the names of the definitions that are `added`, `removed` or `changed`. A definition that only moved is not there. |
+| `commits` | At most 10 commits of the checked-out line that the start does not have, newest first, with the messages in `untrusted_text`. Merge commits are not there. |
+| `gaps` | What the answer does not have, each with `code`, `about` and `text`. |
+
+A session begins, for Atlas, at the first event or question of it that Atlas saw, in that worktree. Atlas then notes the commit and, for at most 2,000 changed files, the path and the hash of each. It does this in every repository where it hears of a session, with a confirmed profile or without one. The reply to `session_start`, and to the event before a command, waits for this note. An edit hook starts no process, so where Atlas first hears of a session before an edit, it keeps the commit only. It also does so where the session can have changed files before the note. A gap then says that files in the list can have older changes. A file that was changed at the start and is the same at the time of the question is not listed. `symbols` and `cursor` do not go with `since`.
 
 ### The answer of atlas_impact
 
