@@ -74,7 +74,8 @@ const RELATION_RANK = { extends: 0, implements: 1, overrides: 2 } as const;
 /** The key of one item of a back-end. The order of each kind is that of the Code Map, whichever back-end answered. */
 function keyOf(kind: QuestionKind, item: MapItem): SortKey {
   const { startLine: line, startColumn: col } = item.span;
-  const tie = `${item.name}\u0000${item.handle ?? ''}`;
+  // Not the handle: it holds the hash of the file's content, so an edit that changes no item would read as another list.
+  const tie = item.name === item.path ? '' : item.name;
   switch (kind) {
     case 'references':
     case 'callers':
@@ -83,7 +84,7 @@ function keyOf(kind: QuestionKind, item: MapItem): SortKey {
     case 'callees': {
       // In the order of the places where the asked function calls them.
       const at = item.at ?? item;
-      return [0, 0, 0, 0, 0, at.path, at.span.startLine, at.span.startColumn, `${tie}\u0000${item.path}`];
+      return [0, 0, 0, 0, 0, at.path, at.span.startLine, at.span.startColumn, `${item.name}\u0000${item.path}`];
     }
     case 'hierarchy': {
       const relation = item.relation === undefined ? 3 : RELATION_RANK[item.relation];
@@ -156,8 +157,11 @@ function listed(question: MapQuestion, list: BackEndList): Found {
     return { targets, entries: [], lists: [], gaps: [{ code: 'needs_symbol', about }], reads: [list] };
   }
   const importers = list.importers ?? [];
+  // What was not found has no list: an empty one would say that nothing uses it.
+  if (targets.length === 0 && list.items.length === 0 && importers.length === 0) {
+    return { targets, entries: [], lists: [], gaps: [{ code: 'not_found', about }], reads: [list] };
+  }
   const gaps: Gap[] = [];
-  if (targets.length === 0 && list.items.length === 0 && importers.length === 0) gaps.push({ code: 'not_found', about });
   if ('symbol' in question.target && targets.length > 1) gaps.push({ code: 'ambiguous', about });
   if (list.capped) gaps.push({ code: 'capped', about: question.kind });
   if (list.preciseMissing === true) gaps.push({ code: 'precise_tier_missing', about });
@@ -203,8 +207,8 @@ function find(
     return askBackEnd(backEnd, [target], { worktree, depth, signal }).then((answered) => ({
       targets: answered.targets,
       entries: filesOf(answered.reached),
-      // With no depth the users were not asked for, so there is no list of them.
-      lists: depth === 0 ? [] : ['files'],
+      // With no target, or no depth, no users were asked for, so there is no list of them.
+      lists: depth === 0 || answered.targets.length === 0 ? [] : ['files'],
       gaps: answered.gaps,
       reads: answered.reads,
     }));

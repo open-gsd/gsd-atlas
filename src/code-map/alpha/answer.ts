@@ -1,21 +1,19 @@
 /**
- * The alpha answers to the questions by kind (../ask.ts): definitions, references, callers and imports, over the reader
- * of one worktree. References are those of `code_refs`, so both say the same of a symbol.
+ * The alpha answers to the questions by kind (../ask.ts), over the reader of one worktree: definitions, references,
+ * callers and imports here, callees and hierarchy in ./relatives.ts. References are those of `code_refs`, so both say
+ * the same of a symbol.
  */
 import path from 'node:path';
 import { symbolKey } from '../../facts/index.ts';
-import type { Reader, SymbolRecord } from '../../fact-store/index.ts';
-import { MAX_TARGETS, findTargets, gatherRefs, weakestTier } from '../../query/index.ts';
-import type { QueryConfig, RefItem } from '../../query/index.ts';
-import type { BackEndList, BackEndQuestion, MapItem, Resolution, Target, TargetRef } from '../types.ts';
-import { definedAt, seen, targetOf } from './reads.ts';
+import type { SymbolRecord } from '../../fact-store/index.ts';
+import { findTargets, gatherRefs, weakestTier } from '../../query/index.ts';
+import type { RefItem } from '../../query/index.ts';
+import type { BackEndList, BackEndQuestion, MapItem, Target } from '../types.ts';
+import { asked } from './asked.ts';
+import type { Answering, Asked } from './asked.ts';
+import { definedAt, seen } from './reads.ts';
 import type { Reads } from './reads.ts';
-
-export interface Answering {
-  readonly reader: Reader;
-  readonly config: QueryConfig;
-  readonly resolve: (worktree: string, ref: TargetRef) => Promise<Resolution>;
-}
+import { CALLED, callees, hierarchy } from './relatives.ts';
 
 /** The most definitions of one `definitions` answer, as a multiple of the largest page. */
 const DEFINITIONS_FACTOR = 4;
@@ -42,12 +40,15 @@ async function definitionsIn(answering: Answering, file: string, reads: Reads): 
   if (facts.data === null) return null;
   const names = [...new Set(facts.data.symbols.map((symbol) => symbol.name))];
   const records: SymbolRecord[] = [];
+  // A name with more definitions than one read gives can leave this file's one out.
+  let cut = names.length > FILE_NAMES;
   for (const name of names.slice(0, FILE_NAMES)) {
     const found = await answering.reader.find(name, { mode: 'exact', limit: answering.config.maxLimit });
     reads.add(found);
+    cut ||= found.data.length >= answering.config.maxLimit;
     records.push(...found.data.filter((record) => record.source_path === file));
   }
-  return { records, capped: names.length > FILE_NAMES };
+  return { records, capped: cut };
 }
 
 /** A symbol gives every definition of the name; a path gives what is defined at its line, or else in the file. */
@@ -66,30 +67,6 @@ async function definitions(answering: Answering, question: BackEndQuestion): Pro
   if (at !== undefined) return { targets: [], items: [definitionItem(at)], capped: false, ...reads.get() };
   const defined = await definitionsIn(answering, file, reads);
   return { targets: [], items: (defined?.records ?? []).map(definitionItem), capped: defined?.capped ?? false, ...reads.get() };
-}
-
-interface Asked {
-  readonly targets: readonly Target[];
-  /** The definitions among the targets. */
-  readonly records: readonly SymbolRecord[];
-  readonly capped: boolean;
-}
-
-/** What the ref names, with the stored definition of each target that is a symbol. */
-async function asked(answering: Answering, question: BackEndQuestion, reads: Reads): Promise<Asked> {
-  const ref = question.target;
-  const { reader, config } = answering;
-  if ('symbol' in ref) {
-    const search = await findTargets(reader, { worktree: question.worktree, config }, { name: ref.symbol, path: ref.path }, MAX_TARGETS);
-    reads.add(search);
-    const records = search.targets.map((target) => target.record);
-    return { targets: records.map(targetOf), records, capped: search.capped };
-  }
-  const resolved = await answering.resolve(question.worktree, ref);
-  reads.add(resolved);
-  const file = path.posix.normalize(ref.path);
-  const at = ref.line === undefined || resolved.targets[0]?.identity == null ? undefined : await definedAt(reader, file, ref.line, reads);
-  return { targets: resolved.targets, records: at === undefined ? [] : [at], capped: false };
 }
 
 function referenceItem({ ref, edge }: RefItem, candidates: number): MapItem {
@@ -148,13 +125,11 @@ async function references(answering: Answering, question: BackEndQuestion): Prom
   return { targets, items, capped, ...compilerMissing(records, items), ...reads.get() };
 }
 
-/** The kinds of definition that are called. */
-const CALLED: ReadonlySet<string> = new Set(['function', 'method']);
-
 /**
- * Each function or file that calls a target once, at its best call. A call through an object (`box.open()`) is a
- * `member` site, and the index does not say whether such a site is a call. So the member sites of a function or a method
- * are in the list, marked as what they are: without them a method would read as one that nobody calls.
+ * Each function or file that calls a target once, at its best call. A call through an object or a module (`a.load()`) is
+ * a `member` site, as is a read of a member of a module, and the index does not say which of the two it is. So the member
+ * sites of a function or a method are in the list, marked as what they are: without them a method would read as one that
+ * nobody calls.
  */
 async function callers(answering: Answering, question: BackEndQuestion): Promise<BackEndList> {
   const reads = seen();
@@ -228,6 +203,10 @@ export async function answerByKind(answering: Answering, question: BackEndQuesti
       return callers(answering, question);
     case 'imports':
       return imports(answering, question);
+    case 'callees':
+      return callees(answering, question);
+    case 'hierarchy':
+      return hierarchy(answering, question);
     default:
       // The routing table does not send `routes`, `cycles` and `dead_code` here.
       throw new Error(`the alpha back-end does not answer ${question.kind}`);

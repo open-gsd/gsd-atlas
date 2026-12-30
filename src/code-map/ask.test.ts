@@ -259,6 +259,8 @@ test('a name that no file has is told', async (t) => {
   for (const kind of ['definitions', 'references', 'callers', 'imports', 'impact'] as const) {
     const answer = await world.ask({ kind, target: { symbol: 'absent' } });
     assert.deepEqual(gapsOf(answer), ['not_found'], kind);
+    // No list, and not an empty one: an empty list would read as a symbol that nobody uses.
+    assert.deepEqual([answer.results, answer.files, answer.last], [undefined, undefined, undefined], kind);
   }
 });
 
@@ -366,6 +368,16 @@ test('the pages of an impact hold each file once', async (t) => {
     all.map((file) => file.path),
   );
   assert.equal(whole.last, true);
+});
+
+test('an edit that changes no item between two pages is not told as a changed list', async (t) => {
+  const world = await indexed(t, callingFiles(3, 2));
+  const question: MapQuestion = { kind: 'references', target: LOAD, limit: 4 };
+  const first = await world.ask(question);
+  // A file of the list gets another content, with the same places in it.
+  await world.write('u00.ts', `${callingFiles(3, 2)['u00.ts']!}// later\n`);
+  const second = await world.ask({ ...question, cursor: first.more! });
+  assert.deepEqual([gapsOf(second), itemsOf(second).length], [[], 2]);
 });
 
 test('a page after the index changed says that the list changed, and a change elsewhere does not', async (t) => {
@@ -490,6 +502,8 @@ test('with the compiler, a hierarchy gives both directions and the methods that 
   assert.deepEqual(hierarchyOf(mid), [
     ['Base', 'supertype', 'extends', 'precise', 'EXTRACTED'],
     ['Runs', 'supertype', 'implements', 'precise', 'EXTRACTED'],
+    // What a method of `Mid` overrides is above `Mid` too.
+    ['Base.run', 'supertype', 'overrides', 'precise', 'EXTRACTED'],
     ['Leaf', 'subtype', 'extends', 'precise', 'EXTRACTED'],
     ['Leaf.run', 'subtype', 'overrides', 'precise', 'EXTRACTED'],
   ]);
