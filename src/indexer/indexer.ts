@@ -1,6 +1,7 @@
 import { UnknownWorktree, WriterBusy } from '../fact-store/index.ts';
 import type { Writer } from '../fact-store/index.ts';
-import type { WorktreeInfo } from '../source-tree/index.ts';
+import { createKeptHashes } from '../source-tree/index.ts';
+import type { KeptHashes, WorktreeInfo } from '../source-tree/index.ts';
 import { runBuild } from './build.ts';
 import { DEFAULT_INDEXER_CONFIG } from './defaults.ts';
 import type { EventSource, GitHandler, GitSourceEvent, SourceEvent, SourceHandler } from './event-source.ts';
@@ -143,6 +144,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
   const counters: ProcessCounters = { batched: 0, running: 0 };
   /** The worktrees `start` and `attach` cover, by root. */
   const covered = new Map<string, Covered>();
+  /** The hashes each covered worktree keeps from one Reconcile to the next. One that is uncovered loses them. */
+  const keptHashes = new Map<string, KeptHashes>();
   /** The roots that were to be covered and could not be, each with why: `gone`, or the code of its Reconcile's error. */
   const passedOver = new Map<string, string>();
   const slots = new Map<string, ReconcileSlot>();
@@ -380,6 +383,16 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     }
   }
 
+  function keptFor(worktree: string): KeptHashes | undefined {
+    if (!covered.has(worktree)) return undefined;
+    let kept = keptHashes.get(worktree);
+    if (kept === undefined) {
+      kept = (deps.keptHashes ?? createKeptHashes)();
+      keptHashes.set(worktree, kept);
+    }
+    return kept;
+  }
+
   /** One Reconcile of one worktree, from the refreshed ref to the recorded overlay. */
   async function executeReconcile(worktree: string, priority: ReconcilePriority): Promise<ReconcileOutcome> {
     assertRunning();
@@ -390,9 +403,11 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     touchedPaths.set(worktree, touched);
     /** What the queue held for the paths this run indexes: indexed once, by this run. */
     let taken: ReadonlyMap<string, number> = new Map();
+    const kept = keptFor(worktree);
     try {
       const report = await reconcileWorktree(ctx, takeWriter(), { worktree, ref }, priority, {
         touched,
+        ...(kept === undefined ? {} : { kept }),
         covering: (paths) => {
           taken = queue.takeCovered(worktree, paths);
         },
@@ -401,7 +416,13 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           for (const rel of departed) failures.delete(keyOf(worktree, rel));
         },
       });
-      lastReconcile = { at: deps.clock.now(), changed: report.changed, durationMs: report.durationMs, excluded: report.excluded };
+      lastReconcile = {
+        at: deps.clock.now(),
+        changed: report.changed,
+        durationMs: report.durationMs,
+        excluded: report.excluded,
+        hashed: report.hashed,
+      };
       return {
         changed: report.changed,
         parsed: report.parsed,
@@ -573,6 +594,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
   async function uncover(root: string): Promise<void> {
     const entry = covered.get(root);
     covered.delete(root);
+    keptHashes.delete(root);
     // A watcher that fails to stop must not keep the worktree from being dropped.
     if (entry?.unsubscribe !== undefined) await closeLate(entry.unsubscribe);
   }
@@ -867,6 +889,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           }
           const roots = [...covered.keys()];
           covered.clear();
+          keptHashes.clear();
           while (active.size > 0) await Promise.allSettled([...active]);
           if (activeSource !== undefined) for (const root of roots) await writeHint(activeSource, root);
         } finally {

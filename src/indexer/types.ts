@@ -12,7 +12,7 @@ import type { Clock, Diagnostic } from '../facts/index.ts';
 import type { Governor } from '../governor/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
 import type { Roots } from '../lang/index.ts';
-import type { ExclusionCounts, SourceTree } from '../source-tree/index.ts';
+import type { ExclusionCounts, KeptHashes, SourceTree } from '../source-tree/index.ts';
 import type { EventSource, WatchMode } from './event-source.ts';
 
 /** Tunables of the Indexer. Defaults: `DEFAULT_INDEXER_CONFIG`. Every key is overridable in config. */
@@ -75,6 +75,12 @@ export interface IndexerDeps {
    * runs reconcile-only: answers stay fresh through Reconcile and `ensureFresh`, never through events.
    */
   readonly source?: EventSource;
+  /**
+   * Makes the memory of the hashes of one covered worktree, so that a Reconcile does not read an unchanged file
+   * again. Default: `createKeptHashes`, which tells the age of a file by the system clock. Not `clock`: it is compared
+   * with times the file system gave.
+   */
+  readonly keptHashes?: () => KeptHashes;
   readonly config?: Partial<IndexerConfig>;
   readonly onNotice?: (notice: IndexerNotice) => void;
 }
@@ -161,6 +167,8 @@ export interface LastReconcile {
   readonly durationMs: number;
   /** Files its snapshot left out of the index (quick task 261021-re7): by the built-in defaults and by `.atlasignore`. Counts only. */
   readonly excluded: ExclusionCounts;
+  /** How many files git hashed for its look at the tree; the others had a kept hash. */
+  readonly hashed: number;
 }
 
 export interface IndexerStatus {

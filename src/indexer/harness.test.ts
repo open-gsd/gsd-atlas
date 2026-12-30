@@ -70,8 +70,7 @@ export const newLog = (): TreeLog => ({ hashPaths: [], snapshots: 0, unignored: 
 /** Wraps a Source Tree so a test can see which paths were hashed and read. */
 export function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
   return (tree) => ({
-    // A Reconcile takes its snapshot through a look, so a look is recorded as the tree is.
-    during: (look) => recordingTree(log)(tree.during(look)),
+    during: (look) => tree.during(look),
     snapshot: (worktree) => {
       log.snapshots += 1;
       return tree.snapshot(worktree);
@@ -105,6 +104,12 @@ export function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
     hooksPath: (worktree) => tree.hooksPath(worktree),
   });
 }
+
+/** `wrap` around `tree` and around every view a look gives of it, since a Reconcile takes its snapshot through one. */
+const throughLooks = (tree: SourceTree, wrap: (tree: SourceTree) => SourceTree): SourceTree => ({
+  ...wrap(tree),
+  during: (look) => throughLooks(tree.during(look), wrap),
+});
 
 /** Poll until `check` holds; the work behind it runs on real I/O, so there is no clock to advance. */
 export async function eventually(check: () => Promise<boolean>, what: string, timeoutMs = 10000): Promise<void> {
@@ -229,7 +234,7 @@ export async function makeWorld(t: TestContext, options: WorldOptions): Promise<
   );
   const runner = options.wrapRunner === undefined ? createRealRunner() : options.wrapRunner(createRealRunner());
   const realTree = createSourceTree({ runner, repoDir: repo.dir, envOverlay: repo.envOverlay });
-  const tree = options.wrapTree === undefined ? realTree : options.wrapTree(realTree);
+  const tree = options.wrapTree === undefined ? realTree : throughLooks(realTree, options.wrapTree);
   const realEngine = createGrammarEngine();
   const engine = options.engine === undefined ? realEngine : options.engine(realEngine);
   const governor = options.governor === undefined ? createGovernor({ clock }) : options.governor(clock);

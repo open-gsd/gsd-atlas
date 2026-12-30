@@ -228,10 +228,9 @@ function gate() {
   };
 }
 
-/** A tree whose snapshots, also those of a look, are handed on only after `after` resolves. */
+/** A tree whose snapshots are handed on only after `after` resolves. */
 const holdingSnapshots = (tree: SourceTree, after: () => Promise<void>): SourceTree => ({
   ...tree,
-  during: (look) => holdingSnapshots(tree.during(look), after),
   snapshot: async (worktree) => {
     const taken = await tree.snapshot(worktree);
     await after();
