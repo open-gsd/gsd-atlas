@@ -32,6 +32,8 @@ interface World {
   holdSleep(root: string): (error?: Error) => void;
   /** What the set is told about a process that is still starting. */
   startingWaitMs: number | undefined;
+  /** Whether somebody built the repository. A first index is `index <root>` in `calls`; `hold` and `break` cover it too. */
+  built: boolean;
 }
 
 function world(...roots: string[]): World {
@@ -57,6 +59,7 @@ function world(...roots: string[]): World {
     holdSleep: (root) => gateIn(heldSleeps, root),
     clock: new FakeClock(1_000_000),
     startingWaitMs: undefined,
+    built: false,
     break(root) {
       broken.add(root);
       return { heal: () => void broken.delete(root) };
@@ -72,6 +75,13 @@ function world(...roots: string[]): World {
         state.calls.push(`wake ${root}`);
         await held.get(root);
         if (broken.has(root)) throw new Error(`secret text about ${root}`);
+      },
+      built: () => Promise.resolve(state.built),
+      index: async (root) => {
+        state.calls.push(`index ${root}`);
+        await held.get(root);
+        if (broken.has(root)) throw new Error(`secret text about ${root}`);
+        state.known = [...state.known, root];
       },
       sleep: async (root) => {
         state.calls.push(`sleep ${root}`);
@@ -438,5 +448,68 @@ describe('Working Set: one folder has one name', () => {
     assert.deepEqual(await request(set, root), USABLE);
     assert.deepEqual(calls, [`wake ${link}`]);
     assert.deepEqual(set.status(), [awake(link)]);
+  });
+});
+
+describe('Working Set: the first index of a worktree (D-02)', () => {
+  const builtWorld = (...known: string[]): World => {
+    const w = world(...known);
+    w.built = true;
+    w.listed = ['/w/main', '/w/new'];
+    return w;
+  };
+  const indexing = (worktree: string): WorktreeState => ({ worktree, state: 'waking', reason: 'first_index' });
+
+  it('a listed worktree the store does not know is indexed at its first request when the repository was built', async () => {
+    const w = builtWorld('/w/main');
+    assert.deepEqual(await request(w.set, '/w/new'), USABLE);
+    assert.deepEqual(w.calls, ['index /w/new']);
+    assert.deepEqual(w.set.status(), [asleep('/w/main'), awake('/w/new')]);
+    assert.deepEqual(await request(w.set, '/w/new'), USABLE);
+    assert.deepEqual(w.calls, ['index /w/new'], 'asking twice indexes once');
+  });
+
+  it('two first requests share one index, its state is waking with first_index, and each waits no longer than a wake', async () => {
+    const w = builtWorld();
+    const release = w.hold('/w/new');
+    const both = [w.set.use('/w/new'), w.set.use('/w/new')];
+    await turns();
+    assert.deepEqual(w.set.status(), [indexing('/w/new')]);
+    await w.clock.advance(WAKE_WAIT);
+    const first = { usable: true, settled: false, first: true };
+    assert.deepEqual((await Promise.all(both)).map(answerOf), [first, first]);
+    release();
+    await turns();
+    assert.deepEqual(await request(w.set, '/w/new'), USABLE);
+    assert.deepEqual(w.calls, ['index /w/new'], 'one index');
+  });
+
+  it('a failed first index says wake_failed, and the next request indexes again', async () => {
+    const w = builtWorld();
+    const broken = w.break('/w/new');
+    assert.deepEqual(await request(w.set, '/w/new'), { usable: false, reason: 'wake_failed', settled: true, first: true });
+    assert.deepEqual(w.set.status(), [{ worktree: '/w/new', state: 'asleep', reason: 'wake_failed' }]);
+    await w.set.tidy();
+    broken.heal();
+    assert.deepEqual(await request(w.set, '/w/new'), USABLE);
+    assert.deepEqual(w.calls, ['index /w/new', 'index /w/new']);
+  });
+
+  it('nothing is indexed in a repository nobody built, for a folder git does not list, or by a follower', async () => {
+    const unbuilt = builtWorld('/w/main');
+    unbuilt.built = false;
+    assert.deepEqual(await request(unbuilt.set, '/w/new'), { usable: false, reason: 'not_used_yet', settled: true });
+
+    const foreign = builtWorld();
+    assert.deepEqual(await request(foreign.set, '/w/elsewhere'), { usable: false, reason: 'not_used_yet', settled: true });
+    foreign.listed = null;
+    assert.deepEqual(await request(foreign.set, '/w/new'), { usable: false, reason: 'not_used_yet', settled: true });
+
+    const follower = builtWorld();
+    follower.leader = false;
+    assert.deepEqual(await request(follower.set, '/w/new'), { usable: false, reason: 'follower', settled: true });
+
+    assert.deepEqual([unbuilt.calls, foreign.calls, follower.calls], [[], [], []]);
+    assert.deepEqual(foreign.set.status(), []);
   });
 });
