@@ -20,7 +20,7 @@ const DEFINITIONS_FACTOR = 4;
 /** The most names of one file that are looked up. */
 const FILE_NAMES = 200;
 /** The words for a path that is computed when the program runs: an import of this kind has no specifier. */
-const COMPUTED = '(computed)';
+const COMPUTED = '(calculated)';
 
 const definitionItem = (record: SymbolRecord): MapItem => ({
   name: record.identity.qualifiedName,

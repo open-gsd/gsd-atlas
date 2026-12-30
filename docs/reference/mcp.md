@@ -165,7 +165,7 @@ The index does not follow each way in which code takes a name. Thus Atlas also d
 
 | Code in `why` | Meaning |
 |---------------|---------|
-| `name_found_in_text` | A file that is not in the lists holds a name. |
+| `name_found_in_text` | A file holds a name of a target, but the lists do not show that it uses the name. |
 | `computed_path` | A file loads a module from a path that the program calculates. |
 | `name_too_short` | A name has one or two letters, and Atlas did not look for it. |
 | `names_not_searched` | Atlas did not look for all the names, or could not compare the lists. |
