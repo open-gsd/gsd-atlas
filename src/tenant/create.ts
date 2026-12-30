@@ -822,7 +822,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     // Before the watcher goes: what is true of the worktree now is what it is asleep with. A failure keeps nothing.
     await readingNow(root).then((reading) => rested.set(root, reading), ignore);
     let failed: { readonly error: unknown } | undefined;
-    for (const step of [() => indexer?.detach(root), () => tier?.release?.(root)]) {
+    for (const step of [() => indexer?.detach(root), () => tier?.release?.(root), () => store.dropKeptRows(root)]) {
       try {
         await step();
       } catch (error) {
