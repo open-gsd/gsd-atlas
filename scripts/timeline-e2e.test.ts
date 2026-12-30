@@ -532,3 +532,25 @@ test('the history of a rule through the tool', async (t) => {
   const call = await server.callTool('atlas_history', { rule: 'repo/logger', worktree: repo.dir });
   assert.equal(maskNonce(decoder.decode(run.stdout).trim()), maskNonce(call.result.content[0]?.text ?? ''));
 });
+
+test('a file that began as a copy of another has no commit of that other one', async (t) => {
+  const lines = (changed: number): string => Array.from({ length: 30 }, (_, n) => `export const v${String(n)} = ${String(n < changed ? -1 : n)};\n`).join('');
+  const { server } = await serve(t, async (repo) => {
+    await commit(repo, 'add a.ts', { 'a.ts': lines(0) });
+    await commit(repo, 'change a.ts', { 'a.ts': lines(1) });
+    await commit(repo, 'copy a.ts to b.ts', { 'b.ts': lines(2) });
+    for (let n = 1; n <= 11; n += 1) await commit(repo, `b ${String(n)}`, { 'b.ts': lines(2 + n) });
+    await repo.git(['mv', 'b.ts', 'c.ts']);
+    await commit(repo, 'move b.ts to c.ts', {});
+  });
+
+  const first = await history(server, { paths: ['c.ts'] });
+  const list = onlyList(first);
+  assert.equal(list.total, 13);
+  assert.equal(messages(first)[0], 'move b.ts to c.ts');
+  assert.deepEqual(codes(first), []);
+  const second = await history(server, { paths: ['c.ts'], cursor: list.cursor });
+  assert.deepEqual(messages(second), ['b 2', 'b 1', 'copy a.ts to b.ts']);
+  assert.equal(onlyList(second).total, 13);
+  assert.equal(onlyList(second).cursor, undefined);
+});

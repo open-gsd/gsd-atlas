@@ -247,6 +247,24 @@ describe('what a list does not have', () => {
     assert.deepEqual(list.gaps, ['history_cut', 'shallow_clone']);
   });
 
+  it('pages a list that did not end and is shorter than the limit of git', BOUND, async (t) => {
+    const where = await world(t);
+    for (let n = 1; n <= PAGE_COMMITS + 2; n += 1) await commit(where.repo, `change ${String(n)}`, { 'a.ts': fn('alpha', n) });
+    const { tree } = where.deps;
+    const cut: HistoryDeps['tree'] = {
+      ...tree,
+      worktrees: () => tree.worktrees(),
+      timeline: async (worktree, question) => ({ ...(await tree.timeline(worktree, question)), ended: false }),
+    };
+    const asked = { ...where, deps: { ...where.deps, tree: cut } };
+    const first = await onlyList(asked, { refs: [{ path: 'a.ts' }] });
+    const cursor = first.after(first.commits.length) as string;
+    const second = await onlyList(asked, { refs: [{ path: 'a.ts' }], cursor });
+    for (const page of [first, second]) assert.deepEqual([page.total, page.ended, page.gaps], [null, false, ['history_cut']]);
+    assert.deepEqual([first.commits.length, second.commits.length], [PAGE_COMMITS, 2]);
+    assert.equal(second.after(second.commits.length), undefined);
+  });
+
   it('says that git gave no history', BOUND, async (t) => {
     const where = await world(t);
     await commit(where.repo, 'add', { 'a.ts': fn('alpha', 1) });
