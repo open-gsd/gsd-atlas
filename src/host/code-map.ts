@@ -462,7 +462,8 @@ export function renderSince(found: SinceAnswer, [files, symbols, commits]: reado
   const messages = new Map<string, string>();
   const cut = found.files.length > files || found.symbols.length > symbols || found.commits.length > commits;
   const gaps = [...found.gaps];
-  if (cut && !gaps.some((gap) => gap.code === 'capped')) gaps.push({ code: 'capped', about: '' });
+  // A `capped` gap with words of its own, for names or commits, does not say that the budget cut a list.
+  if (cut && !gaps.some((gap) => gap.code === 'capped' && gap.about === '' && gap.text === undefined)) gaps.push({ code: 'capped', about: '' });
   const data = {
     from: found.from,
     files: found.files.slice(0, files).map((file) => ({ ...file, path: cleanField(file.path) })),

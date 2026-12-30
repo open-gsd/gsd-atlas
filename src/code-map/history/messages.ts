@@ -71,6 +71,7 @@ export const SINCE_TEXTS = {
 
 /** The words of a gap of a rule's history that name a value. `{version}` stands for the version of Atlas that runs. */
 export const RULE_TEXTS = {
+  no_profile: 'The working tree and the last commit have no environment profile. If a commit removed it, ask about `okf/atlas/environment-profile.md` in `paths`.',
   builtin_version: 'This rule is a part of Atlas. It changes only with the version of Atlas. Atlas {version} runs at this time.',
 } as const satisfies Readonly<Record<string, string>>;
 
