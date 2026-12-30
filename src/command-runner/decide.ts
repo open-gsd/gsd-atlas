@@ -255,14 +255,15 @@ const GIT_LOG_WALK_FLAGS: readonly string[] = ['--no-merges', '--no-renames', '-
  * `log` is allowed only when its arguments equal one of the forms below token by token, in this order (HIST-04). There is
  * no set of options: an option that is in no form is refused, and so is a flag that is missing, doubled or moved.
  *
- *   one file:     the common flags, a format, `-n <count>`, `--follow`, `<commit>`, `--`, `<path>`
+ *   one file:     the common flags, a format, `-n <count>`, `--root`, `--follow`, `<commit>`, `--`, `<path>`
  *   a line range: the common flags, a format, `-n <count>`, `--no-patch`, `-M`, `-L<start>,<end>:<path>`, `<commit>`
  *   the walk:     the common flags, a format, `--no-merges`, `--no-renames`, `--root`, `--raw`, `-z`, `--no-abbrev`,
  *                 `<commit>`, and the same with `-n <count>` after the format
  *
- * Two of these flags keep a setting of the repository from changing an answer. `-M`, right after `--no-patch`, makes a
- * line range follow a rename though `diff.renames=false`. `--root`, right after `--no-renames`, makes the walk name the
- * files of a first commit though `log.showRoot=false`.
+ * Two flags keep a setting of the repository from changing an answer. `-M`, right after `--no-patch`, makes a line
+ * range follow a rename though `diff.renames=false`. `--root` keeps a first commit in the answer though
+ * `log.showRoot=false`: right before `--follow` for one file, right after `--no-renames` for the walk. A line range
+ * shows a first commit without it.
  *
  * The commit is a full id, never the name of a branch or a tag. `GIT_LITERAL_PATHSPECS=1` is required, so git takes a
  * path by its letters, both behind `--` and inside `-L`: `src/[id].ts` names that file and no other, and `:(exclude)` is
@@ -285,13 +286,12 @@ function matchLog(rest: readonly string[], env: CommandSpec['env']): boolean {
   }
   // The history of a file and of a line range are asked with a limit only.
   if (!limited) return false;
-  if (tail.length !== 4) return false;
-  if (tail[0] === '--follow') {
-    const [, commit, separator, path] = tail;
-    return GIT_FULL_ID.test(commit ?? '') && separator === '--' && isLogPath(path);
+  if (tail[0] === '--root') {
+    const [, follow, commit, separator, path] = tail;
+    return tail.length === 5 && follow === '--follow' && GIT_FULL_ID.test(commit ?? '') && separator === '--' && isLogPath(path);
   }
   const [noPatch, renames, range, commit] = tail;
-  return noPatch === '--no-patch' && renames === '-M' && isLogRange(range) && GIT_FULL_ID.test(commit ?? '');
+  return tail.length === 4 && noPatch === '--no-patch' && renames === '-M' && isLogRange(range) && GIT_FULL_ID.test(commit ?? '');
 }
 
 function matchGit(spec: CommandSpec): boolean {
