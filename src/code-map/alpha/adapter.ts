@@ -1,6 +1,7 @@
 /**
  * The alpha pipeline (Source Tree, Indexer, Grammar Engine, Fact Store) as a back-end of the Code Map (ADR 34 decision
- * 4, proposed). Users are found by the walk that `code_impact` does, over the reader that the caller hands in.
+ * 4, proposed). Users are found by the walk that `code_impact` does, over the reader that the caller hands in; text is
+ * searched in the files that this reader lists.
  */
 import path from 'node:path';
 import { symbolKey } from '../../facts/index.ts';
@@ -9,12 +10,16 @@ import { StoreClosed, UnknownWorktree } from '../../fact-store/index.ts';
 import type { Reader, SymbolRecord } from '../../fact-store/index.ts';
 import { DEFAULT_QUERY_CONFIG, MAX_TARGETS, findTargets, walkDependents } from '../../query/index.ts';
 import type { QueryConfig } from '../../query/index.ts';
+import type { SourceTree } from '../../source-tree/index.ts';
 import { MapClosed, NotInRepo } from '../types.ts';
+import { searchSnapshot } from './search.ts';
 import type { BackEnd, Dependents, DependentsOptions, MapUse, Resolution, Target, TargetRef } from '../types.ts';
 
 export interface AlphaDeps {
   /** The reader of one worktree. */
   readonly reader: (worktree: string) => Reader;
+  /** Where the text search reads files and asks for their hashes. */
+  readonly tree: Pick<SourceTree, 'readText' | 'hashPaths'>;
   readonly config?: QueryConfig;
 }
 
@@ -177,5 +182,11 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
     status: () => Promise.resolve({ id: 'alpha', state: 'ready' }),
     resolve: (worktree, ref) => mapped(() => resolve(worktree, ref)),
     dependents: (targets, options) => mapped(() => dependents(targets, options)),
+    snapshot: (worktree) =>
+      mapped(async () => {
+        const listed = await deps.reader(worktree).files();
+        return { watermark: listed.watermark, files: listed.data };
+      }),
+    searchText: (worktree, words, options) => mapped(() => searchSnapshot({ tree: deps.tree, worktree }, words, options)),
   };
 }

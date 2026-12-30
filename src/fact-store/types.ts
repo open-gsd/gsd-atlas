@@ -351,6 +351,13 @@ export interface Reader {
   fileFacts(path: string): Promise<Answer<FileFacts | null>>;
 
   /**
+   * Path and content hash of every file in the index of this overlay, also of a file whose facts are pending (the
+   * watermark names it as stale). The files and the watermark are of one read, so a caller can later tell which of these
+   * files is another one.
+   */
+  files(): Promise<Answer<ReadonlyMap<string, string>>>;
+
+  /**
    * The files of this overlay that import `path`, `options.depth` import steps deep. A relative import
    * specifier, resolved against the importing file's directory with POSIX normalisation, names the files the
    * specifier rule matches (exact path, extension-stripped path, extension-stripped specifier, directory index

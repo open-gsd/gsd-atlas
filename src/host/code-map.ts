@@ -172,7 +172,7 @@ export function codeMapFor(tenant: Tenant) {
   return {
     touch(request: Request, worktree: string, turn: Turn, question: ImpactQuestion): Promise<Envelope> {
       return tenant.withReader(request, worktree, turn, async (view) => {
-        const map = createCodeMap({ backEnds: { alpha: createAlphaBackEnd({ reader: view.at, config: view.config }) } });
+        const map = createCodeMap({ backEnds: { alpha: createAlphaBackEnd({ reader: view.at, tree: view.text, config: view.config }) } });
         try {
           const answer = await map.touch(question.refs, { worktree });
           return await renderTouch(answer, { view, worktree, budgetTokens: question.budgetTokens });

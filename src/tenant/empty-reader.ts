@@ -27,6 +27,7 @@ export function emptyUntilStored(reader: Reader): Reader {
     citations: (query, options) => or(() => reader.citations(query, options), []),
     citationGaps: (options) => or(() => reader.citationGaps(options), { files: 0 }),
     fileFacts: (path) => or(() => reader.fileFacts(path), null),
+    files: () => or(() => reader.files(), new Map<string, string>()),
     importers: (path, options) => or(() => reader.importers(path, options), []),
     emittedAs: (path) => or(() => reader.emittedAs(path), []),
   };

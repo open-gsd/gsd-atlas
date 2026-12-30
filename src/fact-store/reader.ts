@@ -269,6 +269,9 @@ export function createReader(parts: StoreParts, worktree: WorktreeId): Reader {
         return fileId === null ? null : rebuildFacts(snap, path, fileId);
       });
     },
+    async files() {
+      return answer(parts, worktree, (snap): ReadonlyMap<string, string> => new Map(overlayView(snap).hashes));
+    },
     async citations(query, options) {
       return answer(parts, worktree, (snap) => readCitations(snap, query, options?.limit));
     },

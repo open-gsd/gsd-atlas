@@ -168,6 +168,41 @@ export interface BackEndQuestion {
   readonly limit?: number | undefined;
 }
 
+/** The files of one worktree as the index held them at one time: each path with the hash of its content. */
+export interface MapSnapshot {
+  readonly watermark: Watermark;
+  readonly files: ReadonlyMap<string, string>;
+}
+
+export interface SearchOptions {
+  readonly snapshot: MapSnapshot;
+  /** The most files that are read. */
+  readonly files: number;
+  /** The most bytes of text that are read. */
+  readonly bytes: number;
+  /** The files to search; without it, every file of the snapshot. */
+  readonly paths?: readonly string[] | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+/** The lines of one file, counted from 1, that hold one word. */
+export interface TextHit {
+  readonly path: string;
+  readonly word: string;
+  readonly lines: readonly number[];
+}
+
+export interface TextHits {
+  /** By path. */
+  readonly hits: readonly TextHit[];
+  /** The searched files that are another one than in the snapshot, or are gone; they give no hit. */
+  readonly changed: readonly string[];
+  /** True when a cap or the signal stopped the search before every file was read. */
+  readonly cut: boolean;
+  /** That of the snapshot. */
+  readonly watermark: Watermark;
+}
+
 /** A graph back-end (ADR 34 decision 4). It throws `NotInRepo` and `MapClosed`, and any other error is its failure. */
 export interface BackEnd {
   readonly id: BackEndId;
@@ -176,6 +211,10 @@ export interface BackEnd {
   dependents(targets: readonly Target[], options: DependentsOptions): Promise<Dependents>;
   /** A back-end without it answers `touch` only. */
   answer?(question: BackEndQuestion): Promise<Section<unknown>>;
+  /** What a search reads. Only the alpha back-end has this and `searchText`; lists of the others are checked with it. */
+  snapshot?(worktree: string): Promise<MapSnapshot>;
+  /** Whole words in the files of one snapshot. */
+  searchText?(worktree: string, words: readonly string[], options: SearchOptions): Promise<TextHits>;
 }
 
 /** The repository of the question has no index that the Code Map can read. */

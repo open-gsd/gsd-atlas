@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { createRealRunner } from '../../command-runner/index.ts';
+import { allowAll, createRealRunner } from '../../command-runner/index.ts';
 import type { Reader } from '../../fact-store/index.ts';
 import { createSourceTree } from '../../source-tree/index.ts';
 import type { SourceTree } from '../../source-tree/index.ts';
@@ -179,8 +179,7 @@ test('the caps on files and bytes and an aborted signal give a cut answer', asyn
 });
 
 test('a file that git stores with other line ends than the disk has is not changed', async (t) => {
-  const runner = createRealRunner();
-  const repo = await createTempGitRepo({ runner });
+  const repo = await createTempGitRepo({ runner: createRealRunner({ decide: allowAll }) });
   t.after(() => repo.cleanup());
   await repo.setConfig('core.autocrlf', 'true');
   repo.write('a.ts', 'const LIMIT = 1;\n');
@@ -188,7 +187,7 @@ test('a file that git stores with other line ends than the disk has is not chang
   const stored = (await repo.git(['rev-parse', 'HEAD:a.ts'])).trim();
   fs.writeFileSync(path.join(repo.dir, 'a.ts'), 'const LIMIT = 1;\r\n');
 
-  const tree = createSourceTree({ runner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  const tree = createSourceTree({ runner: createRealRunner(), repoDir: repo.dir, envOverlay: repo.envOverlay });
   const snapshot = { watermark: { seq: 1, stalePaths: [] }, files: new Map([['a.ts', stored]]) };
   const answer = await search(tree, ['LIMIT'], { snapshot, ...CAPS }, repo.dir);
   assert.deepEqual(answer.changed, []);
