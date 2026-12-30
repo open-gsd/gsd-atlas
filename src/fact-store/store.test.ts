@@ -58,6 +58,7 @@ function gapped(filePath: string, hash: string, citationGaps: NonNullable<FileFa
 }
 
 interface Rig {
+  readonly clock: FakeClock;
   readonly file: string;
   open(extra?: Partial<StoreOpenOptions>): Promise<FactStore>;
   /** The first column `n` of `sql`, read through a second, read-only connection. */
@@ -71,6 +72,7 @@ async function withRig(driver: DriverName, run: (rig: Rig) => Promise<void>): Pr
   const file = path.join(dir, STORE_FILE_NAME);
   const opened: FactStore[] = [];
   const rig: Rig = {
+    clock,
     file,
     async open(extra = {}) {
       const deps: StoreDeps = { resolver: noResolver, clock, gitHas: async () => true };
@@ -495,6 +497,109 @@ for (const driver of ['node:sqlite', 'better-sqlite3'] as const satisfies readon
         assert.deepStrictEqual(listed.watermark.stalePaths, ['src/pending.ts']);
         await assert.rejects(store.at('nobody').files(), UnknownWorktree);
         writer.release();
+      });
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The fixed end of a computed path: the column `imports.fixed_end`, added to a store of schema version 2
+
+/** Two loads from a computed path, the first with a fixed end. */
+function loading(filePath: string, hash: string): FileFacts {
+  return {
+    ...citedFacts(filePath, hash),
+    imports: [
+      { path: '', span: span(1, 0, 1, 10), style: 'cjs', computed: true, fixedEnd: 'x.cjs' },
+      { path: '', span: span(2, 0, 2, 10), style: 'cjs', computed: true },
+      { path: './limits', span: span(3, 0, 3, 10), style: 'cjs' },
+    ],
+  };
+}
+
+/** Make the store look like one written before the column. */
+async function withoutColumn(file: string, driver: DriverName): Promise<void> {
+  const raw = await openDatabase(file, { driver });
+  try {
+    raw.exec('ALTER TABLE imports DROP COLUMN fixed_end');
+  } finally {
+    raw.close();
+  }
+}
+
+const COLUMN = "SELECT count(*) AS n FROM pragma_table_info('imports') WHERE name = 'fixed_end'";
+
+for (const driver of ['node:sqlite', 'better-sqlite3'] as const satisfies readonly DriverName[]) {
+  describe(`the fixed end of a computed path in the fact store (${driver})`, () => {
+    const commit = async (store: FactStore, facts: FileFacts): Promise<void> => {
+      const writer = store.writer();
+      const committed = await writer.commitFile({ worktree: 'main', path: facts.path, hash: facts.contentHash, facts });
+      assert.equal(committed.status, 'committed');
+      writer.release();
+    };
+    const loadsOf = async (store: FactStore) => [...(await store.at('main').computedImports!()).data];
+    const BOTH = [['src/a.ts', [{ line: 1, fixedEnd: 'x.cjs' }, { line: 2 }]]];
+    const NONE = [['src/a.ts', [{ line: 1 }, { line: 2 }]]];
+    const bare = (facts: FileFacts): FileFacts => ({
+      ...facts,
+      imports: facts.imports.map(({ fixedEnd: _, ...site }) => site),
+    });
+
+    it('is committed with its import and read back by fileFacts and by the one read of all loads', async () => {
+      await withRig(driver, async (rig) => {
+        const store = await rig.open();
+        const facts = loading('src/a.ts', H(1));
+        await commit(store, facts);
+        assert.deepStrictEqual((await store.at('main').fileFacts('src/a.ts')).data, facts);
+        assert.deepStrictEqual(await loadsOf(store), BOTH);
+      });
+    });
+
+    it('a store made before the column gains it on the next open, with its rows and version kept', async () => {
+      await withRig(driver, async (rig) => {
+        const old = await rig.open();
+        await commit(old, loading('src/a.ts', H(1)));
+        await old.close();
+        await withoutColumn(rig.file, driver);
+
+        const store = await rig.open();
+        assert.equal(await rig.count(COLUMN), 1);
+        assert.equal((await store.status()).schemaVersion, 2, 'the column is additive: the schema version does not move');
+        assert.deepStrictEqual(await loadsOf(store), NONE, 'the end of an older row is not known, so its load counts');
+        assert.deepStrictEqual((await store.at('main').fileFacts('src/a.ts')).data, bare(loading('src/a.ts', H(1))));
+        await commit(store, loading('src/b.ts', H(2)));
+        assert.deepStrictEqual((await store.at('main').fileFacts('src/b.ts')).data, loading('src/b.ts', H(2)));
+      });
+    });
+
+    it('a follower reads a store that has no column yet', async () => {
+      await withRig(driver, async (rig) => {
+        const leader = await rig.open({ lease: 'acquire' });
+        await commit(leader, loading('src/a.ts', H(1)));
+        await withoutColumn(rig.file, driver);
+        const follower = await rig.open({ lease: 'acquire' });
+        assert.equal(await rig.count(COLUMN), 0, 'a follower changes no schema');
+        assert.deepStrictEqual(await loadsOf(follower), NONE);
+        assert.deepStrictEqual((await follower.at('main').fileFacts('src/a.ts')).data, bare(loading('src/a.ts', H(1))));
+      });
+    });
+
+    it('a follower that takes over a store without the column adds it', async () => {
+      await withRig(driver, async (rig) => {
+        const leader = await rig.open({ lease: 'acquire' });
+        await commit(leader, loading('src/a.ts', H(1)));
+        let tookOver = (): void => {};
+        const leading = new Promise<void>((resolve) => {
+          tookOver = resolve;
+        });
+        const follower = await rig.open({ lease: 'acquire', takeover: { retryMinMs: 10, retryMaxMs: 10 }, onLeaseChange: () => tookOver() });
+        await withoutColumn(rig.file, driver);
+        await leader.close();
+        await rig.clock.advance(10);
+        await leading;
+        assert.equal(await rig.count(COLUMN), 1);
+        await commit(follower, loading('src/b.ts', H(2)));
+        assert.deepStrictEqual((await follower.at('main').fileFacts('src/b.ts')).data, loading('src/b.ts', H(2)));
       });
     });
   });

@@ -4,7 +4,7 @@
  */
 import { UnknownWorktree } from '../fact-store/index.ts';
 import type { Reader } from '../fact-store/index.ts';
-import type { Answer } from '../facts/index.ts';
+import type { Answer, ComputedLoad } from '../facts/index.ts';
 
 async function or<T>(read: () => Promise<Answer<T>>, nothing: T): Promise<Answer<T>> {
   try {
@@ -19,7 +19,7 @@ async function or<T>(read: () => Promise<Answer<T>>, nothing: T): Promise<Answer
 export function emptyUntilStored(reader: Reader): Reader {
   const computed = reader.computedImports?.bind(reader);
   return {
-    ...(computed === undefined ? {} : { computedImports: () => or(computed, new Map<string, readonly number[]>()) }),
+    ...(computed === undefined ? {} : { computedImports: () => or(computed, new Map<string, readonly ComputedLoad[]>()) }),
     find: (name, options) => or(() => reader.find(name, options), []),
     refs: (id, options) => or(() => reader.refs(id, options), []),
     callers: (id, options) => or(() => reader.callers(id, options), []),

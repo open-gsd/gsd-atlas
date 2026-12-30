@@ -156,8 +156,9 @@ The index does not follow each way in which code takes a name. Thus Atlas also d
 |-------|---------------|
 | `text` | One or two sentences for the agent. |
 | `why` | `code` and `text` of each reason. |
-| `check` | At most 20 files to examine, by path. Each has `path`, at most 5 `lines`, and `in_text_only: true` where the names are only in comments and strings of the file. Where there are more than 20 files, those that hold a name are chosen first. |
+| `check` | At most 20 files to examine, by path. Each holds a name, or loads a module from a calculated path that could name a file of the targets. Each has `path`, at most 5 `lines`, and `in_text_only: true` where the names are only in comments and strings of the file. Where there are more than 20 files, those that hold a name are chosen first. |
 | `check_total` | The number of files to examine, also those that `check` does not name. |
+| `computed_total` | The number of files, not counted in `check_total`, that load a module from a calculated path whose end Atlas does not know. Such a path can name any file. |
 | `changed` | The files that changed after Atlas read the index, by path. |
 | `changed_total` | The number of those files. |
 | `watermark` | `seq` of the index that the lists were compared with. |
@@ -173,6 +174,8 @@ The index does not follow each way in which code takes a name. Thus Atlas also d
 | `search_cut` | The text search did not read all files: a limit, or the time of the question. |
 | `files_changed` | Files changed after Atlas read the index. |
 | `snapshot_moved` | The index changed while Atlas made the lists. |
+
+`require(name)` is an example of a load from a calculated path. For some such paths, Atlas knows their end: the name of the last file or folder. `path.join(__dirname, 'lib', 'x.cjs')`, `dir + '/x.cjs'` and a `const` with one of these values are examples. Where the end is known, the load counts only when that name could load a file of the targets. Atlas compares the last name only, with the file name (with or without its extension), with the folder of an index file, and with a folder that has a `package.json`. A load that names a different file does not count. Thus, for a file target, Atlas does not name a file that gets the target only through such a load of a second file, which supplies the target again.
 
 A file that imports the same name from another definition by a known path is not in `check`. A test file that `named_in_text` marks can also be in `check`, when it holds a name of a symbol too.
 

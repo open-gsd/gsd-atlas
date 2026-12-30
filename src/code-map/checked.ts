@@ -3,6 +3,7 @@
  * snapshot before the list, one new try when the index moved on, the names that are searched and a search that does not
  * read one file twice for one question. Only the alpha back-end can read and search, whichever back-end gave the list.
  */
+import { basename } from 'node:path';
 import type { Watermark } from '../facts/index.ts';
 import { COMPLETE_LIMITS, completeness } from './complete.ts';
 import type { Listed } from './complete.ts';
@@ -19,7 +20,7 @@ export const searcherOf = (backEnd: BackEnd | undefined): Searcher | undefined =
   backEnd?.snapshot !== undefined && backEnd.searchText !== undefined && backEnd.sourceOf !== undefined ? (backEnd as Searcher) : undefined;
 
 /** What an answer says of a list that could not be compared with anything. */
-export const NOT_COMPARED: Completeness = { complete: false, why: ['names_not_searched'], check: [], total: 0, changed: [], cut: true };
+export const NOT_COMPARED: Completeness = { complete: false, why: ['names_not_searched'], check: [], total: 0, computed: 0, changed: [], cut: true };
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -146,6 +147,7 @@ export function compare(of: Comparison, names: Names, listed: Omit<Listed, 'more
       defines: async (file, name) => (await searcher.resolve(worktree, { symbol: name, path: file })).targets.length > 0,
       computed: searcher.computedImports === undefined ? undefined : () => searcher.computedImports!(worktree),
       readText: readText === undefined ? undefined : (file) => readText(worktree, file),
+      root: basename(worktree),
       signal: of.signal,
     },
   );

@@ -209,6 +209,7 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `src/code-map/messages.ts`, `INCOMPLETE_LINE.no_files` | pass | open | New. |
 | `src/code-map/messages.ts`, `INCOMPLETE_WHY.name_found_in_text` | pass | open | New. |
 | `src/code-map/messages.ts`, `INCOMPLETE_WHY.computed_path` | pass | open | New. `load` is used as the technical verb of GLOSSARY.md. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.computed_path` (second form) | pass | open | Changed: it names `computed_total`. |
 | `src/code-map/messages.ts`, `INCOMPLETE_WHY.name_too_short` | pass | open | New. |
 | `src/code-map/messages.ts`, `INCOMPLETE_WHY.names_not_searched` | pass | open | New. |
 | `src/code-map/messages.ts`, `INCOMPLETE_WHY.more_names` | pass | open | New. |

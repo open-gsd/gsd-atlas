@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "name": "javascript",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "extensions": [".js", ".cjs", ".mjs", ".jsx"],
   "grammar": {
     "wasm": "grammar.wasm",

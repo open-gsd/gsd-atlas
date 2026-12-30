@@ -9,6 +9,7 @@
 import type {
   Answer,
   Clock,
+  ComputedLoad,
   Confidence,
   DegradedCode,
   Diagnostic,
@@ -376,10 +377,10 @@ export interface Reader {
   emittedAs(path: string): Promise<Answer<readonly string[]>>;
 
   /**
-   * For each file of this overlay that loads a module from a computed path, the lines where those loads start, counted
-   * from 0 as in a span, in one read. A reader that would have to read each file for it does not have this method.
+   * For each file of this overlay that loads a module from a computed path, those loads, in one read: the line where
+   * each starts, counted from 0 as in a span, and its fixed end where one is known. A reader that would have to read each file for it does not have this method.
    */
-  computedImports?(): Promise<Answer<ReadonlyMap<string, readonly number[]>>>;
+  computedImports?(): Promise<Answer<ReadonlyMap<string, readonly ComputedLoad[]>>>;
 }
 
 export interface CommitFileInput {

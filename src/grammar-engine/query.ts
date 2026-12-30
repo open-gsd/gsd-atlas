@@ -1,5 +1,6 @@
 import type { Node, Query } from 'web-tree-sitter';
 
+import { createEndReader } from './computed-end.ts';
 import { GrammarRunError } from './errors.ts';
 import { sortCaptures, toCapture } from './normalize.ts';
 import { QUERY_KINDS } from './types.ts';
@@ -24,6 +25,7 @@ export function collectCaptures(
   limits: QueryLimits = {},
 ): Capture[] {
   const captures: Capture[] = [];
+  const endOf = createEndReader(root);
   for (const kind of QUERY_KINDS) {
     const query = queries[kind];
     if (query === undefined) {
@@ -39,7 +41,9 @@ export function collectCaptures(
     }
     matches.forEach((match, index) => {
       for (const capture of match.captures) {
-        captures.push(toCapture(kind, capture.name, capture.node, source, index));
+        const made = toCapture(kind, capture.name, capture.node, source, index);
+        const fixedEnd = capture.name === 'import.computed' ? endOf(capture.node) : undefined;
+        captures.push(fixedEnd === undefined ? made : { ...made, fixedEnd });
       }
     });
   }

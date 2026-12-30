@@ -138,6 +138,7 @@ function incompleteOf(answer: TouchAnswer, cut: boolean, check: readonly CheckPl
       ...(place.inTextOnly === true ? { in_text_only: true } : {}),
     })),
     check_total: complete.total,
+    computed_total: complete.computed,
     changed: changed.map(cleanField),
     changed_total: complete.changed.length,
     ...(complete.watermark === undefined ? {} : { watermark: { seq: complete.watermark.seq } }),

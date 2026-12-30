@@ -72,8 +72,8 @@ describe('readGrammarVersion: the version facts are written with (post-eval fix)
     const inputs = readModuleInputs(typescriptDir);
     assert.equal(inputs.ok, true);
     if (!inputs.ok) throw new Error('unreachable');
-    assert.equal(inputs.manifest.version, '0.2.0', 'the manifest version is the module version');
-    assert.equal(readGrammarVersion(typescriptDir), '0.23.2+0.2.0', 'a new module version on the same grammar is a new version');
+    assert.equal(inputs.manifest.version, '0.3.0', 'the manifest version is the module version');
+    assert.equal(readGrammarVersion(typescriptDir), '0.23.2+0.3.0', 'a new module version on the same grammar is a new version');
     assert.equal(readGrammarVersion(typescriptDir), grammarVersionOf(inputs.lock, inputs.manifest));
   });
 
