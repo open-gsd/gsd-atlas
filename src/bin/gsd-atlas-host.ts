@@ -3,8 +3,8 @@
  * The resident host: one per user and major version (ADR 16, Proposed), launched detached by a client as
  * `gsd-atlas-host serve`. It takes the host lease, composes one Host and serves it on the socket. It ends on a drain
  * request, on SIGTERM, SIGINT or SIGHUP, after the Host's idle eviction time with no request and no connected MCP
- * server, when its socket or lease file is deleted, or, once no request is in flight, when the user's `config.json`
- * changed; each way it finishes the requests in flight, records how it ended, closes every tenant and
+ * server, when its socket or lease file is deleted, or, once no request is in flight and no MCP server is connected,
+ * when the user's `config.json` has changed; each way it finishes the requests in flight, records how it ended, closes every tenant and
  * releases the lease. A host that starts reads that record and reports a predecessor that died, or stopped after
  * answering a session, through the outage log.
  *

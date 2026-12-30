@@ -1,8 +1,8 @@
 /**
  * When the resident host ends on its own (ADR 16 decision 1, Proposed): after the idle time with no request in flight
  * and no client holding it, or as soon as a file that makes it reachable is gone or replaced. A host whose socket or lease file was deleted can
- * never be joined again, and a new host would be elected beside it. It also ends, once no request is in flight, when a
- * user settings file holds something else than it read: the next host reads the new one.
+ * never be joined again, and a new host would be elected beside it. It also ends, once no request is in flight and no
+ * client holds it, when a user settings file holds something else than it read: the next host reads the new one.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -85,9 +85,9 @@ export function watchHostLifetime(options: HostLifetimeOptions): HostLifetime {
   const settingsChanged = (): boolean => settingsDigests(settings).some((digest, index) => digest !== read[index]);
 
   function check(): void {
-    // Lost files come first: a holder does not keep a host that nobody can join. Nor does one keep a host whose settings
-    // changed, since it connects to the next one; a request in flight does.
-    if (unreachable() || (inFlight === 0 && ((holders === 0 && clock.now() - idleSince >= idleMs) || settingsChanged()))) {
+    // Lost files come first: a holder does not keep a host that nobody can join. It does keep one whose settings changed:
+    // a holder starts no host, so ending this one would leave its session's hooks with nothing to answer them.
+    if (unreachable() || (inFlight === 0 && holders === 0 && (clock.now() - idleSince >= idleMs || settingsChanged()))) {
       stopped = true;
       expire();
       return;
