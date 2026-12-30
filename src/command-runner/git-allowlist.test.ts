@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import { createSourceTree, defaultPatterns } from '../source-tree/index.ts';
 import { createTempGitRepo } from '../test-kit/index.ts';
 import type { TempGitRepo } from '../test-kit/index.ts';
-import { allowAll, createRealRunner, decide, gitSpec } from './index.ts';
+import { LOG_FORMATS, allowAll, createRealRunner, decide, gitSpec } from './index.ts';
 import type { CommandResult, CommandRunner, CommandSpec } from './index.ts';
 
 const decoder = new TextDecoder();
@@ -329,6 +329,10 @@ describe('production git rule: log is exact forms and nothing else (06-36, HIST-
       ...['--format=%an %ae', '--format=%G?', '--format=%H', `${TIMELINE}%an`, '--format=oneline', '--pretty=%H', '--oneline'].map((format) => file({ common: [...FLAGS, format] })),
       ...spoiled(file()),
     ]);
+  });
+
+  it('the exported formats are the two the gate accepts', () => {
+    assert.deepEqual({ timeline: `--format=${LOG_FORMATS.timeline}`, walk: `--format=${LOG_FORMATS.walk}` }, { timeline: TIMELINE, walk: WALK });
   });
 
   it('log needs GIT_LITERAL_PATHSPECS=1, so that no path is read as a pattern', () => {

@@ -30,7 +30,10 @@ interface Builtin {
 
 /**
  * The generic read subcommands are the keys of {@link GIT_ALLOWED_OPTIONS}; `config`, `worktree`, `merge-base` and `var`
- * are accepted by {@link matchGit} only in one exact shape each. The command-runner ADR amendment dated 2026-10-16 added two
+ * are accepted by {@link matchGit} only in one exact shape each, and `log` only in the exact forms of {@link matchLog}.
+ * `log` is deliberately NOT a generic subcommand: the generic rule lets every token pass that does not start with a dash,
+ * and it does not ask for any flag, while a history question is safe only with all of its flags. `diff-tree`, `diff` and
+ * `show` have no entry at all. The command-runner ADR amendment dated 2026-10-16 added two
  * read shapes to the original list: `ls-tree` (with the options in its set, like the others) and the single
  * worktree shape `worktree list --porcelain -z`. `worktree` is deliberately NOT a generic subcommand: `add`,
  * `remove`, `prune`, `lock` and `move` write to the repository, so no other worktree subcommand is reachable.
@@ -210,6 +213,59 @@ function gitConfigChannelAllowed(env: CommandSpec['env']): boolean {
   return true;
 }
 
+/**
+ * The two output formats a history question may ask for, written out by value. Each holds the commit id, the committer's
+ * date in ISO form and the subject, set apart by NUL, which a commit message can not hold. Neither names a person, and
+ * neither holds a placeholder that checks a signature. A format of the repository's settings can not stand in for them:
+ * git reads a text with a `%` in it as the format itself and never as a name.
+ */
+export const LOG_FORMATS = {
+  /** A commit of one file or of a line range: `id NUL date NUL subject NUL`, then a line feed. */
+  timeline: '%H%x00%cI%x00%s%x00',
+  /** A commit of the walk: `NUL id NUL date NUL subject`; git's `-z` raw entries follow it. */
+  walk: '%x00%H%x00%cI%x00%s',
+} as const;
+
+/**
+ * The flags every form of `log` starts with, in this order. A repository names programs in its settings, and each of the
+ * first three stops one way git would start them during `log`: an external diff (`diff.external`, `diff.<driver>.command`),
+ * a text conversion (`diff.<driver>.textconv`), and the signature program (`gpg.program` with `log.showSignature`).
+ */
+const GIT_LOG_FLAGS: readonly string[] = ['--no-ext-diff', '--no-textconv', '--no-show-signature', '--encoding=UTF-8'];
+const GIT_LOG_FORMAT_FLAGS: ReadonlySet<string> = new Set(Object.values(LOG_FORMATS).map((format) => `--format=${format}`));
+/** The value of `-n`: digits and nothing else, so it can be read neither as an option nor as a name. */
+const GIT_LOG_COUNT = /^[0-9]{1,6}$/;
+
+/** A path of a history question: any text that is not empty and holds no NUL byte. */
+const isLogPath = (path: string | undefined): boolean => path !== undefined && path !== '' && !path.includes('\0');
+
+/**
+ * `log` is allowed only when its arguments equal one of the forms below token by token, in this order (HIST-04). There is
+ * no set of options: an option that is in no form is refused, and so is a flag that is missing, doubled or moved.
+ *
+ *   one file: the common flags, a format, `-n <count>`, `--follow`, `<commit>`, `--`, `<path>`
+ *
+ * The commit is a full id, never the name of a branch or a tag. The path stands behind `--`, and
+ * `GIT_LITERAL_PATHSPECS=1` is required, so git takes it by its letters: `src/[id].ts` names that file and no other, and
+ * `:(exclude)` is part of a name and not an instruction.
+ */
+function matchLog(rest: readonly string[], env: CommandSpec['env']): boolean {
+  if (env?.['GIT_LITERAL_PATHSPECS'] !== '1') return false;
+  if (!GIT_LOG_FLAGS.every((flag, at) => rest[at] === flag)) return false;
+  const format = rest[GIT_LOG_FLAGS.length];
+  if (format === undefined || !GIT_LOG_FORMAT_FLAGS.has(format)) return false;
+  const [limit, count, follow, commit, separator, path, ...more] = rest.slice(GIT_LOG_FLAGS.length + 1);
+  return (
+    limit === '-n' &&
+    GIT_LOG_COUNT.test(count ?? '') &&
+    follow === '--follow' &&
+    GIT_FULL_ID.test(commit ?? '') &&
+    separator === '--' &&
+    isLogPath(path) &&
+    more.length === 0
+  );
+}
+
 function matchGit(spec: CommandSpec): boolean {
   if (spec.executable !== 'git') return false;
   const args = spec.args;
@@ -251,6 +307,7 @@ function matchGit(spec: CommandSpec): boolean {
     return rest.length === 3 && rest[0] === 'list' && rest[1] === '--porcelain' && rest[2] === '-z';
   }
   if (sub === 'merge-base') return rest.length === 2 && rest.every((id) => GIT_FULL_ID.test(id));
+  if (sub === 'log') return matchLog(rest, spec.env);
   const allowedOptions = GIT_ALLOWED_OPTIONS.get(sub);
   if (allowedOptions === undefined) return false; // a subcommand with no entry is denied
   for (let at = 0; at < rest.length; at += 1) {

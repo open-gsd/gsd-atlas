@@ -20,7 +20,7 @@ export type {
   UserPermissions,
 } from './spec.ts';
 export { COMMAND_CODES, DEFAULT_MAX_STDERR_BYTES, DEFAULT_MAX_STDOUT_BYTES } from './spec.ts';
-export { allowAll, decide } from './decide.ts';
+export { LOG_FORMATS, allowAll, decide } from './decide.ts';
 export {
   COMPILER_WORKER_ID,
   compilerWorkerShape,
