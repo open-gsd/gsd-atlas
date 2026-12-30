@@ -97,7 +97,9 @@ async function world(t: TestContext, { confirm = true, shared }: Made = {}) {
     GSD_ATLAS_STATE_DIR: undefined,
     GSD_ATLAS_STORE_DIR: undefined,
   };
-  const host = await serveResidentHost({ env, home, cwd: repo.dir, stderr: { write: () => true }, onStopped: () => {} });
+  // A case changes files the moment its command is let go. No case here is about how long a command waits, so it waits
+  // for the whole look, and a busy machine does not decide one.
+  const host = await serveResidentHost({ env, home, cwd: repo.dir, stderr: { write: () => true }, onStopped: () => {}, diffBeforeWaitMs: 60_000 });
   assert.ok(host.role === 'serving', `the host serves: ${host.role}`);
   t.after(async () => {
     await host.stop();
