@@ -37,9 +37,8 @@
  * Refs query (`queries/refs.scm`): reference sites.
  * - `reference.call`, `reference.new`, `reference.read`, `reference.type`, `reference.heritage`
  *   or `reference.member` on the identifier node. The suffix is `RefSite.kind`.
- * - Optional, in the same match as a `reference.member`: `member.object` on the expression the member is read from,
- *   and `member.local` on the name a destructuring gives it (`const { named: local } = object`).
- * - Optional, alone in its match: `member.call` on the callee of a member call. It ends where the property ends.
+ * - `member.name` on a member read from a variable, with `member.object` on the variable in the same match, and
+ *   optionally `member.local` on the name a destructuring gives the member (`const { name: local } = object`).
  *
  * What the extractor decides, and what it never does:
  * - Containment (`parent`, `qualifiedName`, `enclosing`) is derived from spans here, never from
@@ -48,9 +47,9 @@
  *   only when its name is defined at module top level in the same file, is an import binding, is
  *   an export name, or is a member (kind `member`). A declaration's own name is never a reference.
  *   `importPath` is set when the name of a site that is not a member is an import binding.
- * - A member site with a `member.object` is kept when it is the callee of a member call, or when the object is a module
- *   variable: a binding of an import or require of the same file, or a name taken out of such a binding by one
- *   destructuring. Its `importPath` is the module of that variable. A member site without a `member.object` is kept.
+ * - A `member.name` is a member site only when its `member.object` is a module variable: a binding of an import or
+ *   require of the same file, or a name taken out of such a binding by one destructuring. A member site of such a
+ *   variable has the variable's module as `importPath`, also when a `reference.member` captured it.
  * - A name taken out of a namespace binding (`import * as`, `const m = require(path)`) by destructuring is added to
  *   that import site's bindings, so uses of the name it gets resolve like a named import. The match is by name, not
  *   by scope.
@@ -698,49 +697,29 @@ function toImportSite(draft: ImportDraft): ImportSite {
 // ---------------------------------------------------------------------------------------------
 // Members of module variables (refs query `member.*` captures)
 
-/** What one match says about a `reference.member`. */
+/** A member read from a variable (`member.name` with its `member.object`). */
 interface MemberRead {
   readonly name: string;
   readonly span: Span;
-  /** The text of the object, empty when it is too long to be a name; undefined when the query captures no object. */
-  readonly object: string | undefined;
+  /** The text of the variable. */
+  readonly object: string;
   /** The name a destructuring gives the member. */
   readonly local: string | undefined;
 }
 
-interface Members {
-  /** By the span of the member's name, in position order. */
-  readonly reads: ReadonlyMap<string, MemberRead>;
-  /** Where the callees of member calls end. */
-  readonly callEnds: ReadonlySet<string>;
-}
-
-function endKey(span: Span): string {
-  return `${String(span.endLine)}:${String(span.endColumn)}`;
-}
-
-function collectMembers(captures: readonly Capture[]): Members {
-  const found: MemberRead[] = [];
-  const callEnds = new Set<string>();
+/** The member reads, in position order. */
+function collectMemberReads(captures: readonly Capture[]): MemberRead[] {
+  const reads: MemberRead[] = [];
   for (const group of groupByMatch(captures, 'refs')) {
-    const call = firstNamed(group, 'member.call');
-    if (call !== undefined) {
-      callEnds.add(endKey(call.span));
-    }
-    const member = firstNamed(group, 'reference.member');
-    if (member === undefined || member.text === '') {
+    const member = firstNamed(group, 'member.name');
+    const object = firstNamed(group, 'member.object');
+    if (member === undefined || member.text === '' || object === undefined || object.text === '') {
       continue;
     }
     const local = firstNamed(group, 'member.local')?.text;
-    found.push({
-      name: member.text,
-      span: member.span,
-      object: firstNamed(group, 'member.object')?.text,
-      local: local === '' ? undefined : local,
-    });
+    reads.push({ name: member.text, span: member.span, object: object.text, local: local === '' ? undefined : local });
   }
-  found.sort((a, b) => compareStart(a.span, b.span) || compareEndAscending(a.span, b.span));
-  return { reads: new Map(found.map((read) => [spanKey(read.span), read])), callEnds };
+  return reads.sort((a, b) => compareStart(a.span, b.span) || compareEndAscending(a.span, b.span));
 }
 
 /**
@@ -766,7 +745,7 @@ function moduleVariables(
   const variables = new Map(direct);
   const added = new Set<string>();
   for (const { name, object, local } of reads) {
-    if (object === undefined || local === undefined) {
+    if (local === undefined) {
       continue;
     }
     const path = direct.get(object);
@@ -865,11 +844,19 @@ interface Scope {
   readonly importPaths: ReadonlyMap<string, string>;
   readonly exportNames: ReadonlySet<string>;
   readonly declarationSpans: ReadonlySet<string>;
-  readonly members: Members;
+  readonly memberReads: readonly MemberRead[];
   readonly moduleVariables: ReadonlyMap<string, string>;
 }
 
 function collectRefSites(captures: readonly Capture[], symbols: readonly LocalSymbol[], scope: Scope): RefSite[] {
+  // Where a member is read from a module variable: the module, by the span of the member's name.
+  const memberPaths = new Map<string, string>();
+  for (const read of scope.memberReads) {
+    const path = scope.moduleVariables.get(read.object);
+    if (path !== undefined) {
+      memberPaths.set(spanKey(read.span), path);
+    }
+  }
   const candidates = new Map<string, { name: string; kind: RefKind; span: Span; importPath: string | undefined }>();
   for (const capture of captures) {
     if (capture.query !== 'refs' || !capture.name.startsWith(REFERENCE_PREFIX) || capture.text === '') {
@@ -885,15 +872,14 @@ function collectRefSites(captures: readonly Capture[], symbols: readonly LocalSy
     if (!inScope || scope.declarationSpans.has(spanKey(capture.span))) {
       continue;
     }
-    let importPath = kind === 'member' ? undefined : scope.importPaths.get(name);
-    if (kind === 'member') {
-      const object = scope.members.reads.get(spanKey(capture.span))?.object;
-      importPath = object === undefined ? undefined : scope.moduleVariables.get(object);
-      if (object !== undefined && importPath === undefined && !scope.members.callEnds.has(endKey(capture.span))) {
-        continue;
-      }
-    }
+    const importPath = kind === 'member' ? memberPaths.get(spanKey(capture.span)) : scope.importPaths.get(name);
     candidates.set(`${kind}\u0000${name}\u0000${spanKey(capture.span)}`, { name, kind: kind as RefKind, span: capture.span, importPath });
+  }
+  for (const { name, span } of scope.memberReads) {
+    const importPath = memberPaths.get(spanKey(span));
+    if (importPath !== undefined) {
+      candidates.set(`member\u0000${name}\u0000${spanKey(span)}`, { name, kind: 'member', span, importPath });
+    }
   }
   const ordered = [...candidates.values()].sort(
     (a, b) =>
@@ -966,16 +952,16 @@ export function extractFileFacts(input: ExtractInput): ExtractResult {
   }
 
   const topLevelNames = new Set(drafts.filter((draft) => draft.parent === undefined).map((draft) => draft.name));
-  const members = collectMembers(run.captures);
+  const memberReads = collectMemberReads(run.captures);
   // Before the sites: a destructured name of a namespace binding joins `importPaths` here.
-  const variables = moduleVariables(members.reads.values(), imports, importPaths, topLevelNames);
+  const variables = moduleVariables(memberReads, imports, importPaths, topLevelNames);
 
   const refSites = collectRefSites(run.captures, symbols, {
     topLevelNames,
     importPaths,
     exportNames: new Set(exported.sites.map((site) => site.name)),
     declarationSpans: new Set(drafts.map((draft) => spanKey(draft.nameSpan))),
-    members,
+    memberReads,
     moduleVariables: variables,
   });
 

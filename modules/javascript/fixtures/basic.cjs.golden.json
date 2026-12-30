@@ -51,24 +51,6 @@
     },
     {
       "query": "refs",
-      "name": "member.object",
-      "startLine": 8,
-      "startColumn": 4,
-      "endLine": 8,
-      "endColumn": 8,
-      "text": "this"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
-      "startLine": 8,
-      "startColumn": 9,
-      "endLine": 8,
-      "endColumn": 15,
-      "text": "prefix"
-    },
-    {
-      "query": "refs",
       "name": "reference.read",
       "startLine": 8,
       "startColumn": 18,
@@ -114,12 +96,12 @@
     },
     {
       "query": "refs",
-      "name": "member.call",
+      "name": "member.name",
       "startLine": 12,
-      "startColumn": 24,
+      "startColumn": 29,
       "endLine": 12,
       "endColumn": 40,
-      "text": "text.toUpperCase"
+      "text": "toUpperCase"
     },
     {
       "query": "refs",
@@ -231,7 +213,7 @@
     },
     {
       "query": "refs",
-      "name": "reference.member",
+      "name": "member.name",
       "startLine": 14,
       "startColumn": 7,
       "endLine": 14,

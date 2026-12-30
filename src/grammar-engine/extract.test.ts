@@ -1391,7 +1391,7 @@ describe('extractFileFacts: names read from a variable that holds a module (real
     }
   });
 
-  it('a module whose queries say nothing about the object keeps each of its member sites', () => {
+  it('a module whose queries capture no member reads keeps each of its member sites', () => {
     const { facts } = extract(runOf([cap('refs', 0, 'reference.member', [1, 4, 1, 7], 'run')]));
     assert.deepEqual(memberSites(facts), ['run@1:4']);
   });

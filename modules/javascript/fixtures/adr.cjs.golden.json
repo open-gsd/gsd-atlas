@@ -249,7 +249,7 @@
     },
     {
       "query": "refs",
-      "name": "reference.member",
+      "name": "member.name",
       "startLine": 20,
       "startColumn": 7,
       "endLine": 20,

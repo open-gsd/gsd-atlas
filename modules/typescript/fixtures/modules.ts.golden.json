@@ -1040,15 +1040,6 @@
       "text": "require('./member')"
     },
     {
-      "query": "refs",
-      "name": "member.object",
-      "startLine": 28,
-      "startColumn": 15,
-      "endLine": 28,
-      "endColumn": 34,
-      "text": "require('./member')"
-    },
-    {
       "query": "imports",
       "name": "import.path",
       "startLine": 28,
@@ -1069,15 +1060,6 @@
     {
       "query": "imports",
       "name": "import.named",
-      "startLine": 28,
-      "startColumn": 35,
-      "endLine": 28,
-      "endColumn": 40,
-      "text": "thing"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
       "startLine": 28,
       "startColumn": 35,
       "endLine": 28,
@@ -1293,7 +1275,7 @@
     },
     {
       "query": "refs",
-      "name": "reference.member",
+      "name": "member.name",
       "startLine": 32,
       "startColumn": 7,
       "endLine": 32,
@@ -1401,7 +1383,7 @@
     },
     {
       "query": "refs",
-      "name": "reference.member",
+      "name": "member.name",
       "startLine": 33,
       "startColumn": 8,
       "endLine": 33,
@@ -1445,15 +1427,6 @@
       "text": "module"
     },
     {
-      "query": "refs",
-      "name": "member.object",
-      "startLine": 34,
-      "startColumn": 0,
-      "endLine": 34,
-      "endColumn": 14,
-      "text": "module.exports"
-    },
-    {
       "query": "imports",
       "name": "export",
       "startLine": 34,
@@ -1473,7 +1446,7 @@
     },
     {
       "query": "refs",
-      "name": "reference.member",
+      "name": "member.name",
       "startLine": 34,
       "startColumn": 7,
       "endLine": 34,
@@ -1483,15 +1456,6 @@
     {
       "query": "imports",
       "name": "export.name",
-      "startLine": 34,
-      "startColumn": 15,
-      "endLine": 34,
-      "endColumn": 21,
-      "text": "nested"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
       "startLine": 34,
       "startColumn": 15,
       "endLine": 34,

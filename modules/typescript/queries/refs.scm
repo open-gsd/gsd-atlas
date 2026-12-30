@@ -2,7 +2,8 @@
 ; The extractor keeps a site only when its name is a top-level definition, an import binding or an export name of the
 ; same file (or the property of a member call, or a name read from a variable that holds a module), and never a
 ; declaration's own name, so these patterns may be broad.
-; Every identifier position is covered by exactly one `reference.*` pattern, so a site has one kind.
+; Every identifier position is covered by exactly one `reference.*` pattern, so a site has one kind. A `member.name`
+; pattern may cover the property of a member call as well: the two give one site.
 
 ; --- calls and constructions ---
 (call_expression
@@ -11,39 +12,40 @@
 (new_expression
   constructor: (identifier) @reference.new)
 
-; --- members: the property of every member expression, with the object it is read from. `member.call` marks the callee of a
-; member call: such a site is kept whatever its object, any other only when the object is a variable that holds a module ---
-(member_expression
-  object: (_) @member.object
-  property: (property_identifier) @reference.member)
-
+; --- member calls: the property, whatever it is called on ---
 (call_expression
-  function: (member_expression) @member.call)
+  function: (member_expression
+    property: (property_identifier) @reference.member))
+
+; --- members read from a variable: a site only when the variable holds a module ---
+(member_expression
+  object: (identifier) @member.object
+  property: (property_identifier) @member.name)
 
 ; --- destructuring: a key taken out of a variable, with the name it gets (`member.local`); a key that is taken apart
 ; further gets none ---
 (variable_declarator
   name: (object_pattern
-    (shorthand_property_identifier_pattern) @reference.member @member.local)
+    (shorthand_property_identifier_pattern) @member.name @member.local)
   value: (identifier) @member.object)
 
 (variable_declarator
   name: (object_pattern
     (object_assignment_pattern
-      left: (shorthand_property_identifier_pattern) @reference.member @member.local))
+      left: (shorthand_property_identifier_pattern) @member.name @member.local))
   value: (identifier) @member.object)
 
 (variable_declarator
   name: (object_pattern
     (pair_pattern
-      key: (property_identifier) @reference.member
+      key: (property_identifier) @member.name
       value: (identifier) @member.local))
   value: (identifier) @member.object)
 
 (variable_declarator
   name: (object_pattern
     (pair_pattern
-      key: (property_identifier) @reference.member
+      key: (property_identifier) @member.name
       value: (assignment_pattern
         left: (identifier) @member.local)))
   value: (identifier) @member.object)
@@ -51,7 +53,7 @@
 (variable_declarator
   name: (object_pattern
     (pair_pattern
-      key: (property_identifier) @reference.member
+      key: (property_identifier) @member.name
       value: [
         (object_pattern)
         (array_pattern)

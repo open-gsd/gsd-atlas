@@ -248,15 +248,6 @@
       "text": "require('./member')"
     },
     {
-      "query": "refs",
-      "name": "member.object",
-      "startLine": 5,
-      "startColumn": 15,
-      "endLine": 5,
-      "endColumn": 34,
-      "text": "require('./member')"
-    },
-    {
       "query": "imports",
       "name": "import.path",
       "startLine": 5,
@@ -277,15 +268,6 @@
     {
       "query": "imports",
       "name": "import.named",
-      "startLine": 5,
-      "startColumn": 35,
-      "endLine": 5,
-      "endColumn": 40,
-      "text": "thing"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
       "startLine": 5,
       "startColumn": 35,
       "endLine": 5,
@@ -690,24 +672,6 @@
     },
     {
       "query": "refs",
-      "name": "member.object",
-      "startLine": 34,
-      "startColumn": 4,
-      "endLine": 34,
-      "endColumn": 8,
-      "text": "this"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
-      "startLine": 34,
-      "startColumn": 9,
-      "endLine": 34,
-      "endColumn": 13,
-      "text": "name"
-    },
-    {
-      "query": "refs",
       "name": "reference.read",
       "startLine": 34,
       "startColumn": 16,
@@ -732,24 +696,6 @@
       "endLine": 38,
       "endColumn": 3,
       "text": "speak() {\n    return this.name;\n  }"
-    },
-    {
-      "query": "refs",
-      "name": "member.object",
-      "startLine": 37,
-      "startColumn": 11,
-      "endLine": 37,
-      "endColumn": 15,
-      "text": "this"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
-      "startLine": 37,
-      "startColumn": 16,
-      "endLine": 37,
-      "endColumn": 20,
-      "text": "name"
     },
     {
       "query": "tags",
@@ -815,24 +761,6 @@
       "text": "label"
     },
     {
-      "query": "refs",
-      "name": "member.object",
-      "startLine": 44,
-      "startColumn": 11,
-      "endLine": 44,
-      "endColumn": 15,
-      "text": "this"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
-      "startLine": 44,
-      "startColumn": 16,
-      "endLine": 44,
-      "endColumn": 20,
-      "text": "name"
-    },
-    {
       "query": "tags",
       "name": "definition.method",
       "startLine": 46,
@@ -849,24 +777,6 @@
       "endLine": 46,
       "endColumn": 11,
       "text": "label"
-    },
-    {
-      "query": "refs",
-      "name": "member.object",
-      "startLine": 47,
-      "startColumn": 4,
-      "endLine": 47,
-      "endColumn": 8,
-      "text": "this"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
-      "startLine": 47,
-      "startColumn": 9,
-      "endLine": 47,
-      "endColumn": 13,
-      "text": "name"
     },
     {
       "query": "refs",
@@ -1176,7 +1086,7 @@
     },
     {
       "query": "refs",
-      "name": "reference.member",
+      "name": "member.name",
       "startLine": 64,
       "startColumn": 7,
       "endLine": 64,
@@ -1284,7 +1194,7 @@
     },
     {
       "query": "refs",
-      "name": "reference.member",
+      "name": "member.name",
       "startLine": 65,
       "startColumn": 8,
       "endLine": 65,
@@ -1337,15 +1247,6 @@
       "text": "module"
     },
     {
-      "query": "refs",
-      "name": "member.object",
-      "startLine": 66,
-      "startColumn": 0,
-      "endLine": 66,
-      "endColumn": 14,
-      "text": "module.exports"
-    },
-    {
       "query": "imports",
       "name": "export",
       "startLine": 66,
@@ -1365,7 +1266,7 @@
     },
     {
       "query": "refs",
-      "name": "reference.member",
+      "name": "member.name",
       "startLine": 66,
       "startColumn": 7,
       "endLine": 66,
@@ -1375,15 +1276,6 @@
     {
       "query": "imports",
       "name": "export.name",
-      "startLine": 66,
-      "startColumn": 15,
-      "endLine": 66,
-      "endColumn": 21,
-      "text": "nested"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
       "startLine": 66,
       "startColumn": 15,
       "endLine": 66,
@@ -1455,7 +1347,7 @@
     },
     {
       "query": "refs",
-      "name": "reference.member",
+      "name": "member.name",
       "startLine": 67,
       "startColumn": 7,
       "endLine": 67,

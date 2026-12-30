@@ -87,12 +87,12 @@
     },
     {
       "query": "refs",
-      "name": "member.call",
+      "name": "member.name",
       "startLine": 9,
-      "startColumn": 8,
+      "startColumn": 16,
       "endLine": 9,
       "endColumn": 23,
-      "text": "Promise.resolve"
+      "text": "resolve"
     },
     {
       "query": "refs",
@@ -725,24 +725,6 @@
       "text": "method(): number {\n    return this.field;\n  }"
     },
     {
-      "query": "refs",
-      "name": "member.object",
-      "startLine": 53,
-      "startColumn": 11,
-      "endLine": 53,
-      "endColumn": 15,
-      "text": "this"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
-      "startLine": 53,
-      "startColumn": 16,
-      "endLine": 53,
-      "endColumn": 21,
-      "text": "field"
-    },
-    {
       "query": "tags",
       "name": "definition.method",
       "startLine": 55,
@@ -833,24 +815,6 @@
       "text": "value"
     },
     {
-      "query": "refs",
-      "name": "member.object",
-      "startLine": 61,
-      "startColumn": 11,
-      "endLine": 61,
-      "endColumn": 15,
-      "text": "this"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
-      "startLine": 61,
-      "startColumn": 16,
-      "endLine": 61,
-      "endColumn": 21,
-      "text": "field"
-    },
-    {
       "query": "tags",
       "name": "definition.method",
       "startLine": 63,
@@ -867,24 +831,6 @@
       "endLine": 63,
       "endColumn": 11,
       "text": "value"
-    },
-    {
-      "query": "refs",
-      "name": "member.object",
-      "startLine": 64,
-      "startColumn": 4,
-      "endLine": 64,
-      "endColumn": 8,
-      "text": "this"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
-      "startLine": 64,
-      "startColumn": 9,
-      "endLine": 64,
-      "endColumn": 14,
-      "text": "field"
     },
     {
       "query": "refs",
@@ -1041,24 +987,6 @@
     },
     {
       "query": "refs",
-      "name": "member.object",
-      "startLine": 75,
-      "startColumn": 14,
-      "endLine": 75,
-      "endColumn": 18,
-      "text": "this"
-    },
-    {
-      "query": "refs",
-      "name": "member.call",
-      "startLine": 75,
-      "startColumn": 14,
-      "endLine": 75,
-      "endColumn": 23,
-      "text": "this.area"
-    },
-    {
-      "query": "refs",
       "name": "reference.member",
       "startLine": 75,
       "startColumn": 19,
@@ -1164,24 +1092,6 @@
       "endLine": 82,
       "endColumn": 13,
       "text": "fn"
-    },
-    {
-      "query": "refs",
-      "name": "member.object",
-      "startLine": 82,
-      "startColumn": 14,
-      "endLine": 82,
-      "endColumn": 18,
-      "text": "this"
-    },
-    {
-      "query": "refs",
-      "name": "reference.member",
-      "startLine": 82,
-      "startColumn": 19,
-      "endLine": 82,
-      "endColumn": 24,
-      "text": "value"
     },
     {
       "query": "tags",
