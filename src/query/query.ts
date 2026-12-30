@@ -16,11 +16,16 @@ import { runFind } from './find.ts';
 import type { FindContext, FreshOutcome } from './find.ts';
 import { runContext } from './context.ts';
 import { runImpact } from './impact.ts';
+import { fromOneState } from './one-state.ts';
 import { runRefs } from './refs.ts';
 import { runStatus } from './status.ts';
 import { codeContextSchema, codeExplainSchema, codeFindSchema, codeImpactSchema, codeRefsSchema, repoOnlySchema } from './tools.ts';
 import type { ToolName } from './tools.ts';
 import type { Query, QueryConfig, QueryDeps } from './types.ts';
+
+/** A tool that reads the store many times answers from one state of it (./one-state.ts). */
+const inOneState = <C extends Pick<FindContext, 'reader'>, T>(ctx: C, run: (ctx: C) => Promise<T>): Promise<T> =>
+  fromOneState(ctx.reader, (reader) => run({ ...ctx, reader }));
 
 /** The cap on any message that quotes something the caller supplied. */
 const MESSAGE_MAX_CHARS = 200;
@@ -182,7 +187,7 @@ export function createQuery(deps: QueryDeps): Query {
           cwd: input.cwd,
         }));
         if ('error' in ready) return done(ready.error);
-        return () => (ready.input.kind === ADR_KIND ? runAdrRefs(ready.ctx, ready.input) : runRefs(ready.ctx, ready.input));
+        return () => (ready.input.kind === ADR_KIND ? runAdrRefs(ready.ctx, ready.input) : inOneState(ready.ctx, (ctx) => runRefs(ctx, ready.input)));
       }
       case 'code_context': {
         const ready = await prepare(deps, config, request, 'code_context', codeContextSchema, (input, worktree) => ({
@@ -192,7 +197,7 @@ export function createQuery(deps: QueryDeps): Query {
           path: input.path,
           cwd: input.cwd,
         }));
-        return 'error' in ready ? done(ready.error) : () => runContext(ready.ctx, ready.input);
+        return 'error' in ready ? done(ready.error) : () => inOneState(ready.ctx, (ctx) => runContext(ctx, ready.input));
       }
       case 'code_impact': {
         const ready = await prepare(deps, config, request, 'code_impact', codeImpactSchema, (input, worktree) => ({
@@ -203,7 +208,7 @@ export function createQuery(deps: QueryDeps): Query {
           path: input.path,
           cwd: input.cwd,
         }));
-        return 'error' in ready ? done(ready.error) : () => runImpact(ready.ctx, ready.input);
+        return 'error' in ready ? done(ready.error) : () => inOneState(ready.ctx, (ctx) => runImpact(ctx, ready.input));
       }
       case 'code_explain': {
         // Explain reads what is stored: it has no cursor and takes no fresh paths, so its mode is part of no ranking.

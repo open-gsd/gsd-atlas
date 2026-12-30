@@ -175,7 +175,7 @@ The gap `stale` says that the back-end that answered has not read all changes to
 
 The index does not follow each way in which code takes a name. Thus Atlas also does a text search, as a whole word, in the indexed files for the name of each symbol target. For a file target it looks for the names that the file exports, at most 10 for each file. A match is not a user. It is a place to examine. With `depth` 0 no users are asked for, and the field is absent.
 
-A file that the index does not hold is not examined. Atlas cannot take a file into the index when it is too large, when it is binary, or when it cannot be parsed. A binary file is not examined. Where the index holds the path of one of the other two kinds, the text search reads the file, within its limits, and a name in it puts the file in `check`. The loads of such a file from calculated paths are not known, and they are not counted. While the file has the content that Atlas tried, it is not in `changed` and not in the number of the gap `stale`.
+A file that the index does not hold is not examined. Atlas cannot take a file into the index when it is too large, when it is binary, or when it cannot be parsed. A binary file is not examined. Where the index holds the path of one of the other two kinds, the text search reads the file, within its limits, and a name in it puts the file in `check`. The loads of such a file from calculated paths are not known, and they are not counted. While the file has the content that Atlas tried, it is not in `changed` and not in the number of the gap `stale`. This is not so for a file of which the index holds the facts of an older content. These facts can be wrong. Thus, while Atlas cannot read such a file, it stays in `changed` and in the number of the gap `stale`.
 
 | Field | What it holds |
 |-------|---------------|
@@ -429,7 +429,7 @@ The Code Map is the part of Atlas that `atlas_impact` asks. `code_map` shows wha
 | `reason` | Only when `state` is `failed`: `no_index`, `closed` or `internal_error`. The text of the failure is not given. |
 | `as_of` | `last_request` when the worktree is asleep. The entry is then what it was when the worktree fell asleep. |
 
-A file that Atlas tried and cannot take into the index at its content is not a file that is not read yet. The alpha is `behind` when a file that changed is not read yet, when a first look at the worktree runs, and when nothing watches the worktree. It is also `behind` in a process that does not hold the writer lease, and for a worktree that this process has not used.
+A file that Atlas tried and cannot take into the index at its content is not a file that is not read yet, if the index holds no facts of an older content of it. The alpha is `behind` when a file that changed is not read yet, when a first look at the worktree runs, and when nothing watches the worktree. It is also `behind` in a process that does not hold the writer lease, and for a worktree that this process has not used.
 
 `routing[]` has one entry for each kind of question: `kind`, `languages`, `back_ends` (in the order in which Atlas asks them). Where Atlas also asks a second back-end to compare, the entry has `shadow`. A kind whose languages have different routes has one entry for each. `back_ends` is empty where Atlas has no part for the kind.
 

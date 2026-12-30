@@ -6,6 +6,7 @@ import { SchemaTooNew, StoreClosed } from './errors.ts';
 import { createLease, startTakeover } from './lease.ts';
 import { forgetLastCheck } from './lifecycle.ts';
 import type { Lease } from './lease.ts';
+import { createKeptRows } from './kept.ts';
 import { createProjectContextSource } from './parts.ts';
 import type { LifecycleSettings, StoreParts } from './parts.ts';
 import {
@@ -415,6 +416,7 @@ export async function openFactStore(
     fuzzyTrigram: opened.fuzzyTrigram,
     settings,
     snapshotIds: new Map(),
+    kept: createKeptRows(),
     state: { closed: false, writerTaken: false },
     degradedNow: processDegraded(lifecycle, () => conns.readDb),
   };
@@ -509,6 +511,7 @@ export async function openFactStore(
       conns.writeDb = replaced.writeDb;
       conns.readDb = replaced.readDb;
       parts.snapshotIds.clear(); // a rebuilt store counts its sequence numbers from zero again
+      parts.kept.clear();
     } finally {
       lifecycle.recovering = false;
     }
@@ -580,6 +583,8 @@ export async function openFactStore(
   /** The follower won the lease: put a damaged store right, then report leadership, or give the lease back and try again. */
   const onTakeover = async (held: Lease): Promise<void> => {
     if (parts.state.closed) return;
+    // Nothing that was read while another process led is kept.
+    parts.kept.clear();
     try {
       await recoverAfterTakeover();
     } catch {

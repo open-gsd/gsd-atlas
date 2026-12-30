@@ -13,6 +13,7 @@
 import { posix } from 'node:path';
 import { resolveSpecifier } from '../fact-store/index.ts';
 import type { ComputedLoad, Watermark } from '../facts/index.ts';
+import { breathe } from '../query/index.ts';
 import { codeOf } from './comments.ts';
 import type { CheckPlace, Completeness, IncompleteReason, MapSnapshot, SearchOptions, SourceUses, TextHits } from './types.ts';
 
@@ -274,6 +275,7 @@ export async function completeness(name: string | readonly string[], listed: Lis
     named.set(hit.path, (named.get(hit.path) ?? new Map<string, readonly number[]>()).set(hit.word, hit.lines));
   }
   for (const [file, words] of named) {
+    await breathe();
     // What is not looked at stays: a place too many is examined, a place too few is lost.
     if (signal?.aborted === true) break;
     for (const [word, lines] of words) if (await takesAnother(deps, own, file, word, lines)) words.delete(word);
@@ -293,6 +295,7 @@ export async function completeness(name: string | readonly string[], listed: Lis
       : (known.get(file) ?? []);
   for (const file of snapshot.files.keys()) {
     if (held.has(file) || changed.has(file)) continue;
+    await breathe();
     if (signal?.aborted === true) {
       cut = true;
       break;

@@ -3,6 +3,7 @@
  * repository, which is not trusted: words are compared as they are and no pattern is built from them, no more is read
  * than the caps allow, and the answer holds paths and numbers of lines, never a text of a file.
  */
+import { breathe } from '../../query/index.ts';
 import type { SourceTree } from '../../source-tree/index.ts';
 import type { SearchOptions, TextHit, TextHits } from '../types.ts';
 
@@ -59,6 +60,7 @@ export async function searchSnapshot(deps: SearchDeps, words: readonly string[],
   let cut = false;
   for (const file of picked) {
     if (stale.has(file)) continue;
+    await breathe();
     if (signal?.aborted === true || read >= options.files || bytes >= options.bytes) {
       cut = true;
       break;
@@ -82,6 +84,7 @@ export async function searchSnapshot(deps: SearchDeps, words: readonly string[],
   const hits: TextHit[] = [];
   for (const [file, text] of texts) {
     if (other.has(file)) continue;
+    await breathe();
     // One normal form of Unicode, so a letter that a file writes in two parts is the same letter.
     const lines = text.normalize('NFC').split('\n');
     for (const { word, form } of asked) {
