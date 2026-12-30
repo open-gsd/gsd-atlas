@@ -287,3 +287,6 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `docs/reference/mcp.md`, the row `rule_not_found` | not measured | open | One new sentence on `environment-profile`. |
 | `docs/reference/alpha-limitations.md`, `README.md` and `CHANGELOG.md`, the sentences on what Atlas keeps of the start of a session | not measured | open | Changed: above 2,000 changed files Atlas keeps no path and no hash. |
 | `docs/how-to/see-when-code-changed.md`, the sentences on the commits of a list and on `--path` with `--since` | not measured | open | Changed, as the reviewed texts say. |
+| `HISTORY_GAPS.since_first_seen` and `HISTORY_GAPS.unknown_session` | pass | open | Changed: a session start is kept for 30 days. |
+| `docs/reference/mcp.md`, the section "What changed since a start" and the rows `unknown_session` and `since_first_seen` | not measured | open | Changed: the note is kept for 30 days. |
+| `docs/reference/cli.md`, `docs/reference/alpha-limitations.md`, `docs/how-to/see-when-code-changed.md`, `README.md` and `CHANGELOG.md`, the sentences on how long a session start is kept | not measured | open | Changed: 30 days, in place of no removal. |

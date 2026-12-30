@@ -160,7 +160,9 @@ With `since`, `atlas_history` compares a start with the working tree. Changes th
 
 A session begins, for Atlas, at the first event or question of it that Atlas saw, in that worktree. Atlas then notes the commit and the number of changed files. When at most 2,000 files have changes, it also notes the path and the hash of each.
 
-Atlas does this in every repository where it hears of a session, with a confirmed profile or without one. The note stays in the session ledger on your machine. Atlas does not send it and, at this time, does not remove it. The reply to `session_start`, and to the event before a command, waits at most 1.5 seconds for this note.
+Atlas does this in every repository where it hears of a session, with a confirmed profile or without one. The note stays in the session ledger on your machine. Atlas does not send it. The reply to `session_start`, and to the event before a command, waits at most 1.5 seconds for this note.
+
+Atlas keeps the note for 30 days. A note that is 30 days old is not used. Atlas removes it, for every repository, the next time it opens the session ledger or notes a start. A session that is older than that gets a new note at its next event or question, so its recorded start can be later than the session began.
 
 An edit hook starts no process, so where Atlas first hears of a session before an edit, it keeps the commit only. It also does so where the session can have changed files before the note. A gap then says that files in the list can have older changes. A file that was changed at the start and is the same at the time of the question is not listed.
 
@@ -241,10 +243,10 @@ Each gap has a `code`, `about` (a path, a name, a commit or an empty string) and
 | `symbol_unread` | Atlas could not read the definitions, so the list is that of the file. |
 | `symbol_history_unavailable` | git did not give the history of the lines, so the list is that of the file. |
 | `name_new` | The name is new in the oldest commit of the list. |
-| `unknown_session` | `since`: Atlas has no recorded start for the session in this worktree. |
+| `unknown_session` | `since`: Atlas has no recorded start for the session in this worktree. It keeps a start for 30 days. |
 | `commit_not_found` | `since`: git does not have the commit. |
 | `session_start_files_unknown` | `since`: files in the list can have changes from before the session. |
-| `since_first_seen` | `since`: the start is the first event or question of the session that Atlas saw. |
+| `since_first_seen` | `since`: the start is the first event or question of the session for which Atlas had no start. |
 | `other_line` | `since`: the history of the last commit does not have the start commit. |
 | `merges_not_listed` | The commits shown do not include merge commits. |
 | `links_left_out` | `since`: links and submodules are not listed. |

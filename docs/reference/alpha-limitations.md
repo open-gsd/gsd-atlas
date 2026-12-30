@@ -73,7 +73,7 @@ A language module can declare a `precise.command`. It runs only after the user a
 ## Privacy
 
 - gsd-atlas opens no network connection when it indexes a repository. It sends no telemetry and no usage data. The resident host listens on 127.0.0.1 for the Claude Code hook.
-- For each agent session and worktree that it hears of, gsd-atlas keeps in its session ledger, on this machine, the commit and the number of changed files. When at most 2,000 files have changes, it also keeps the path and a hash of each. Above that number, it keeps only the commit and the number. It sends none of this, and at this time does not remove it ([what changed since a start](mcp.md#what-changed-since-a-start)).
+- For each agent session and worktree that it hears of, gsd-atlas keeps in its session ledger, on this machine, the commit and the number of changed files. When at most 2,000 files have changes, it also keeps the path and a hash of each. Above that number, it keeps only the commit and the number. It sends none of this, and keeps each entry for 30 days ([what changed since a start](mcp.md#what-changed-since-a-start)).
 - Once a person has confirmed a profile that names a Node range, gsd-atlas downloads Node's API data from `https://nodejs.org`. The requests carry no name, path, code or setting of the project. `nodejs-api-data` in `providers.disabled` of [the user configuration](cli.md#environment-and-user-configuration) turns the download off.
 - A check that runs the project's linter loads the repository's ESLint configuration as code (see [the linter](what-atlas-checks.md#the-linter)).
 - Diagnostics are off by default, each data type is approved separately, and a report is a local file. `gsd-atlas bug` writes a bundle on this machine and uploads nothing.
