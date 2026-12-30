@@ -877,6 +877,7 @@ export function createHost(options: HostOptions): Host {
     verdictMetrics,
     stateDir: options.stateDir,
     diffDeadlineMs: options.diffDeadlineMs,
+    diffBeforeWaitMs: options.diffBeforeWaitMs,
     clock,
     cwd: hostCwd,
     // The very path a `code_*` request takes, with the powers of whoever asked.

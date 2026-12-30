@@ -1292,9 +1292,11 @@ async function stalledGit(t: TestContext, files: Record<string, string>) {
   const runner = createRealRunner({ env: { ...process.env, PATH: `${bin.path}${path.delimiter}${process.env['PATH'] ?? ''}` } });
   const tree = createSourceTree({ runner, repoDir: repo.dir, envOverlay: repo.envOverlay });
   const clock = new FakeClock();
-  const world = await checking(t, { tree, worktree: fs.realpathSync.native(repo.dir) }, clock);
+  const at: DiffRepo = { tree, worktree: fs.realpathSync.native(repo.dir) };
+  const world = await checking(t, at, clock);
   return {
     ...world,
+    at,
     repo,
     pids,
     stall(sub: string | null): void {
@@ -1355,7 +1357,9 @@ for (const sub of ['hash-object', 'ls-files', 'worktree', 'ls-tree']) {
 test('twenty looks at once in one repository leave no git process', NEEDS_SHELL, async (t) => {
   const world = await stalledGit(t, { 'src/a.ts': calls(0) });
   world.stall('hash-object');
-  const pids = await world.late(() => Array.from({ length: 20 }, (_, at) => world.before(`c${String(at)}`)), 20);
+  // Each of its own session: commands of one session that begin at once share one look.
+  const looks = Array.from({ length: 20 }, (_, at) => () => world.check.before(world.at, { session_id: `s${String(at)}` }, 'c1').then(({ rest }) => rest));
+  const pids = await world.late(() => looks.map((look) => look()), 20);
   assert.equal(pids.length, 20);
   assert.deepEqual(await left(pids), []);
 });
@@ -1551,6 +1555,19 @@ async function held(t: TestContext, committed: Record<string, string>, files: Re
   const clock = new FakeClock();
   const hold: { listing?: number | undefined; judging?: number | undefined } = {};
   let listings = 0;
+  let waiting = (): void => undefined;
+  const wait = (ms: number): Promise<void> => {
+    const slept = clock.sleep(ms);
+    waiting();
+    return slept;
+  };
+  /** Settles once a look waits for what `hold` says. */
+  let reached = Promise.resolve();
+  const arm = (): void => {
+    reached = new Promise((resolve) => {
+      waiting = resolve;
+    });
+  };
   const wrap = (inner: SourceTree): SourceTree => ({
     ...inner,
     during: (run) => wrap(inner.during(run)),
@@ -1558,7 +1575,7 @@ async function held(t: TestContext, committed: Record<string, string>, files: Re
       listings += 1;
       const ms = hold.listing;
       hold.listing = undefined;
-      if (ms !== undefined) await clock.sleep(ms);
+      if (ms !== undefined) await wait(ms);
       return inner.snapshot(at);
     },
   });
@@ -1566,7 +1583,7 @@ async function held(t: TestContext, committed: Record<string, string>, files: Re
     const ms = file !== null && content !== null ? hold.judging : undefined;
     if (ms !== undefined) {
       hold.judging = undefined;
-      await clock.sleep(ms);
+      await wait(ms);
     }
     return findingsOf(at, file, content);
   };
@@ -1586,17 +1603,19 @@ async function held(t: TestContext, committed: Record<string, string>, files: Re
     clock,
     hold,
     listings: () => listings,
+    arm,
+    reached: () => reached,
     write,
     remove: (file: string) => fs.rmSync(path.join(worktree, file)),
     /** A command that is let go after `WAIT_MS`, while its look waits for what `hold` says. */
     async start(id = 'c1') {
       let let_go = false;
+      arm();
       const starting = world.begin(id).then((started) => {
         let_go = true;
         return started;
       });
-      // The deadline of the look, the wait of the command, and what the look waits for.
-      await until(() => clock.pending() >= 3);
+      await reached;
       await clock.advance(WAIT_MS);
       await until(() => let_go);
       assert.ok(let_go, 'the command starts while the look goes on');
@@ -1678,8 +1697,9 @@ test('a file that the command changed before the look judged it is unchecked, no
 test('two commands at once share one look when no file changed between their starts', async (t) => {
   const world = await held(t, TWO);
   world.hold.listing = LISTING_MS;
+  world.arm();
   const both = [world.begin('c1'), world.begin('c2')];
-  await until(() => world.clock.pending() >= 4);
+  await world.reached();
   await world.clock.advance(WAIT_MS);
   let let_go = false;
   const all = Promise.all(both).then((each) => {
@@ -1699,8 +1719,9 @@ test('two commands at once share one look when no file changed between their sta
 test('a command that begins after an edit of the session or after another command started looks for itself', async (t) => {
   const world = await held(t, TWO);
   world.hold.listing = LISTING_MS;
+  world.arm();
   const first = world.begin('c1');
-  await until(() => world.clock.pending() >= 3);
+  await world.reached();
   await world.letThrough([{ path: 'src/a.ts', text: calls(1) }]);
   world.write('src/a.ts', calls(1));
   await (await world.begin('c2')).rest;
@@ -1722,8 +1743,9 @@ test('at Stop a look before a command that never ended counts as one that did no
   await assert.rejects(started.rest, /deadline/);
   world.write('src/a.ts', calls(1));
   world.hold.listing = 1_000_000;
+  world.arm();
   const after = assert.rejects(world.after(), /deadline/);
-  await until(() => world.clock.pending() >= 2);
+  await world.reached();
   await world.clock.advance(DIFF_CHECK_DEADLINE_MS);
   await after;
   const stop = await world.atStop();
