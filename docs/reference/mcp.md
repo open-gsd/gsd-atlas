@@ -436,16 +436,16 @@ An error answer has schema `gsd-atlas.error/1`, `ok: false`, `data: null` and on
 
 | Code | Condition | Text |
 | --- | --- | --- |
-| `not_indexed` | The repository has no index at all. | `This repository has not been indexed yet. Run "gsd-atlas build" in a terminal inside it, then ask again.` |
+| `not_indexed` | The repository has no index at all. | `Atlas did not index this repository. Run "gsd-atlas build" in a terminal in it. Then ask again.` |
 | `not_indexed` | The repository has an index but this worktree was never built. | `This repository has not been indexed yet. Run "gsd-atlas build" in it, then ask again.` |
 | `not_a_repo` | `repo` is not an existing directory inside a git repository. | `repo must be an existing directory inside a git repository.` |
-| `unknown_worktree` | An intent tool or `atlas_tell` was given a worktree that is not an absolute directory inside a git repository. | `The worktree must be an absolute directory inside a git repository.` |
-| `bad_request` | An intent tool or `atlas_tell` was given a question or an event that the Guide does not accept. | `not a valid question: see <field>` or `not a valid event: see <field>` |
-| `ledger_unavailable` | The host could not open its session ledger. | `This host could not open its session ledger.` |
+| `unknown_worktree` | An intent tool or `atlas_tell` was given a worktree that is not an absolute directory inside a git repository. | `The worktree must be an absolute directory in a git repository.` |
+| `bad_request` | An intent tool or `atlas_tell` was given a question or an event that the Guide does not accept. | `not a correct question: see <field>` or `not a correct event: see <field>` |
+| `ledger_unavailable` | The host could not open its session ledger. | `This host could not open its record of sessions.` |
 | `bad_cursor` | The `more` cursor is malformed, too long or was issued for a different query. | `The "more" cursor is malformed. Pass the value from a previous answer unchanged.`; `The "more" cursor is longer than allowed. Pass the value from a previous answer unchanged.`; `The "more" cursor was issued for a different query. Pass it only with the query that produced it.` |
 | `output_too_large` | A single result is larger than the output ceiling. | `A single result is larger than the output ceiling. Narrow the query with kind or a longer name.` |
 | `store_unavailable` | The index could not be opened. | `The index of this repository could not be opened (<error name>).` |
-| `store_unavailable` | The store closed itself after a failed recovery, or was closed under a request. | `The index of this repository is closed and cannot answer. End this session and start it again to reopen the index.` |
+| `store_unavailable` | The store closed itself after a failed recovery, or was closed under a request. | `The index of this repository is closed and cannot give an answer. To open the index again, stop this session and start it again.` |
 | `schema_too_new` | The index was written by a newer gsd-atlas. | `The index of this repository was written by a newer gsd-atlas. Upgrade gsd-atlas, or remove the index.` |
 | `busy` | The host is busy; the envelope carries `retry_after` in milliseconds. | `The host is busy. Try again in <n> milliseconds.` |
 | `timeout` | The request took too long. | `The request took too long and was stopped.` |
@@ -457,7 +457,7 @@ An error answer has schema `gsd-atlas.error/1`, `ok: false`, `data: null` and on
 | `answer_not_found` | The recorder does not hold that `answer_id`. | `No recorded answer has that id. The recorder keeps only the newest answers of this repository.` |
 | `internal_error` | A bug inside the host; the diagnostic `subject` names the error type. | `The request failed inside the host.` |
 
-`gsd-atlas maintain` returns `not_indexed` with a third text for a worktree that was never built: `This worktree has not been indexed yet, and gsd-atlas process <pid> (version <version>) holds the writer for this repository, so "gsd-atlas build" in a terminal answers lease_held (exit 3). End the agent session that started that process, run "gsd-atlas build" in a terminal, then start the agent again.`
+`gsd-atlas maintain` returns `not_indexed` with a third text for a worktree that was never built: `Atlas did not index this worktree. gsd-atlas process <pid> (version <version>) has the writer lease of this repository. Thus "gsd-atlas build" in a terminal gives lease_held (exit 3). Stop the agent session that started that process. Run "gsd-atlas build" in a terminal. Then start the agent again.`
 
 Only `build` creates an index. No MCP tool creates, opens for writing or changes one.
 
@@ -489,7 +489,7 @@ One process at a time holds the writer lease of a repository's store. That is no
 | `build` and `maintain` | The resident host runs them, also while agent sessions are open. When another process holds the lease: `lease_held`; the command line exits 3. `maintain resolve` does not need the lease while no precise tier is active. |
 | Hand-off | A resident host that does not hold the lease cannot hand a build to the process that does. |
 
-The `lease_held` text is `gsd-atlas process <pid> (version <version>) holds the writer for this repository, so this process cannot index or run maintenance. Handing a build to the process that holds the writer is not available yet: end that process (the agent session that started it), run the command again in a terminal, then start the agent again.` When the holder is not known it reads `another gsd-atlas process`.
+The `lease_held` text is `gsd-atlas process <pid> (version <version>) has the writer lease of this repository. Thus this process cannot index or do maintenance. It cannot give a build to that process. Stop that process (the agent session that started it). Run the command again in a terminal. Then start the agent again.` When the holder is not known it reads `another gsd-atlas process`.
 
 Files in the store directory:
 

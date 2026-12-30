@@ -146,7 +146,7 @@ test('a host that answered a session and gets SIGHUP records signal, and the nex
   assert.ok((stopped?.tells_served ?? 0) >= 1, JSON.stringify(stopped));
 
   const context = await world.sessionStart();
-  assert.match(context, /Atlas was unreachable/);
+  assert.match(context, /Atlas gave no answer/);
   assert.match(context, /host_stopped/);
-  assert.ok(context.includes(`not running from ${stopped?.at ?? ''} to `), context);
+  assert.ok(context.includes(`did not operate from ${stopped?.at ?? ''} to `), context);
 });

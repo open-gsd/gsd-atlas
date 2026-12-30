@@ -151,7 +151,7 @@ const PART_WRITES = [
 
 const PLAIN = "export const farewell = 'bye';\n";
 const WITH_IMPORT = "import { frobnicate } from 'node:widgets';\nexport const farewell = frobnicate();\n";
-const ANY_WAY = 'Use a stable API, or ask a person to allow this one by name.';
+const ANY_WAY = 'Use a stable API, or get the approval of a person for this API.';
 /** How long a slowed run takes: long enough for a second call to arrive, and well under the wait for a shared judgement. */
 const SLOW_MS = 300;
 /** `SHARED_JUDGEMENT_MS`: how long a call waits for another's judgement of the same event. */
@@ -482,7 +482,7 @@ test('an unconfirmed profile advises only', async (t) => {
   const made = await world(t, { confirm: false });
   const output = await write(made, WITH_IMPORT);
   assert.equal(output.permissionDecision, undefined);
-  assert.ok(output.additionalContext?.includes('advising only'), output.additionalContext);
+  assert.ok(output.additionalContext?.includes('Atlas only recommends'), output.additionalContext);
   // What was found is advice.
   const judged = await judgedBy(made, WITH_IMPORT);
   assert.deepEqual([judged.breaks.length, judged.advice.length], [0, 1]);
@@ -777,7 +777,7 @@ test('the third attempt escalates after a restart', async (t) => {
   const made = await world(t);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const reason = (await write(made, WITH_IMPORT)).permissionDecisionReason ?? '';
-    assert.ok(reason.startsWith('Atlas blocked this change.\n'), reason);
+    assert.ok(reason.startsWith('Atlas stopped this change.\n'), reason);
   }
   assert.deepEqual(made.recorder.starts, []);
   await made.restart();
@@ -855,7 +855,7 @@ test('a deprecated API with a replacement is denied, and the retry with the repl
   const made = await world(t, WIDE);
   const denied = await write(made, `${NS}widgets.spinOld();\n`);
   assert.equal(denied.permissionDecision, 'deny');
-  assert.ok(denied.permissionDecisionReason?.includes('Use node:widgets#spinNew instead.'), denied.permissionDecisionReason);
+  assert.ok(denied.permissionDecisionReason?.includes('Use node:widgets#spinNew.'), denied.permissionDecisionReason);
   assert.equal((await write(made, `${NS}widgets.spinNew();\n`)).permissionDecision, undefined);
   assert.deepEqual(made.recorder.starts, []);
 });
@@ -1044,7 +1044,7 @@ test('no edit starts the linter', async (t) => {
   const output = await write(made, content, 'src/run.js');
   assert.equal(output.permissionDecision, undefined);
   // T-05-63: the rule was seen and left to the full lane, and the host started nothing for it.
-  assert.ok(output.additionalContext?.includes('Not judged by the edit hook: repo/no-eval.'), output.additionalContext);
+  assert.ok(output.additionalContext?.includes('Not checked by the edit hook: repo/no-eval.'), output.additionalContext);
   assert.deepEqual(made.recorder.starts, []);
 });
 
@@ -1057,7 +1057,7 @@ test('a deprecated function is denied in favour of the JavaScript built-in its n
   const denied = await write(low, LIST);
   assert.equal(denied.permissionDecision, 'deny', JSON.stringify(denied));
   assert.match(denied.permissionDecisionReason ?? '', /atlas\/deprecated-api/);
-  assert.match(denied.permissionDecisionReason ?? '', /Use global#Array\.isArray instead\./);
+  assert.match(denied.permissionDecisionReason ?? '', /Use global#Array\.isArray\./);
 
   // A use that was there before the change does not hold it up (D-02).
   const kept = await write(low, `${LIST}export const more = 1;\n`, 'src/older.ts');
@@ -1071,5 +1071,5 @@ test('a deprecated function is denied in favour of the JavaScript built-in its n
   const high = await world(t, { engines: '>=24.0.0', lines: PARTS });
   const named = await write(high, JAM);
   assert.equal(named.permissionDecision, 'deny', JSON.stringify(named));
-  assert.match(named.permissionDecisionReason ?? '', /Use global#Error\.isError instead\./);
+  assert.match(named.permissionDecisionReason ?? '', /Use global#Error\.isError\./);
 });

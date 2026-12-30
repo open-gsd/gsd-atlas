@@ -134,7 +134,7 @@ export async function runHookCommand(deps: HookCommandDeps): Promise<number> {
     const payload = await Promise.race([readPayload(deps.stdin, hook.maxBytes), expired]);
     event = payload === TIMED_OUT ? undefined : hook.read(payload);
     if (event === undefined) {
-      note('hook_payload_unreadable: standard input did not hold this hook\'s payload, so nothing was asked.');
+      note('hook_payload_unreadable: standard input did not contain the payload of this hook. Thus Atlas got no event.');
       return 0;
     }
     const answer = await Promise.race([tell(deps, event), expired]);

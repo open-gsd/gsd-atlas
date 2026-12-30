@@ -20,7 +20,7 @@ const ANSWER_REPLY_SCHEMA = 'gsd-atlas.answer/1';
 export const DEFAULT_BUDGET_TOKENS = 2000;
 
 /** Said when nothing is enforced, whatever the rules are. */
-export const NOTHING_ENFORCED = 'No person has confirmed the environment profile, so Atlas enforces nothing here: every rule is advice.';
+export const NOTHING_ENFORCED = 'No person confirmed the environment profile. Thus Atlas stops no change here, and each rule only recommends.';
 
 /** A rule that will be enforced, with its approved way. */
 export interface Requirement extends RuleRef {
@@ -91,8 +91,8 @@ export interface CheckedChange {
 
 /** Said when the linter did not run because of its config files (D-51). */
 export const CONFIG_NOT_COMMITTED =
-  'The ESLint config is not the one of the last commit or could not be compared, so the linter did not run: the commit hook and CI judge the rules that need it.';
-const OLDER_HINT = 'result.older counts the breaks that were there before this change. Ask with include_older to list them.';
+  'The linter did not run. The ESLint config is not the one of the last commit, or Atlas could not compare them. The commit hook and CI check the rules that use the linter.';
+const OLDER_HINT = '`result.older` gives the number of breaks that were there before this change. To see them, ask with `include_older`.';
 
 /** The data of an `ask` reply. The order of the keys is the order a reader meets them. */
 export interface Answer {
@@ -276,7 +276,7 @@ function checkedAnswer(reply: Omit<Envelope<unknown>, 'data'>, result: CheckedCh
     ...(reply.hints ?? []),
     ...(unchecked.some(({ reason }) => reason === 'linter_config_not_committed') ? [CONFIG_NOT_COMMITTED] : []),
     ...(older.count > 0 && !includeOlder ? [OLDER_HINT] : []),
-    ...(omitted === 0 ? [] : [`${String(omitted)} breaks did not fit budget_tokens. Ask again with a larger budget_tokens, or about fewer paths.`]),
+    ...(omitted === 0 ? [] : [`Breaks that Atlas does not show, because \`budget_tokens\` is too small: ${String(omitted)}. Ask again with a larger \`budget_tokens\`, or about a smaller number of paths.`]),
   ];
   const degraded = verdict.kind === 'proceed' ? (verdict.degraded ?? []) : [];
   return {

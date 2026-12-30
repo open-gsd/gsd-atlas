@@ -205,7 +205,7 @@ async function end(world: World, signal: NodeJS.Signals): Promise<number> {
 
 test('host killed: the http hook fails open silently and the next SessionStart shows Atlas was unreachable', { skip: SKIP }, async (t) => {
   const world = await makeWorld(t);
-  assert.doesNotMatch(await world.sessionStart(), /Atlas was unreachable/);
+  assert.doesNotMatch(await world.sessionStart(), /Atlas gave no answer/);
   assert.equal(await world.editHook(), 200);
   // `status` puts its guide part under `data` for a repository that has an index.
   await world.build();
@@ -217,7 +217,7 @@ test('host killed: the http hook fails open silently and the next SessionStart s
   assert.equal(outageLog(world), before);
 
   const context = await world.sessionStart();
-  assert.match(context, /Atlas was unreachable/);
+  assert.match(context, /Atlas gave no answer/);
   assert.match(context, /host_died/);
   const guide = await world.guide();
   assert.notEqual(guide.host.pid, first);
@@ -236,9 +236,9 @@ test('host stopped by a signal after a session is reported next session', { skip
   assert.ok((stopped?.tells_served ?? 0) >= 1, JSON.stringify(stopped));
 
   const context = await world.sessionStart();
-  assert.match(context, /Atlas was unreachable/);
+  assert.match(context, /Atlas gave no answer/);
   assert.match(context, /host_stopped/);
-  assert.ok(context.includes(`not running from ${stopped?.at ?? ''} to `), context);
+  assert.ok(context.includes(`did not operate from ${stopped?.at ?? ''} to `), context);
   const guide = await world.guide();
   assert.equal(guide.outages.last_reason, 'host_stopped');
   assert.deepEqual(guide.host.previous?.exit, { at: stopped?.at, reason: 'signal' });
@@ -254,7 +254,7 @@ test('a drained host is not an outage', { skip: SKIP }, async (t) => {
   await pollUntil(CEILING_MS, `the drained host ${String(pid)} to exit`, () => !alive(pid));
   assert.equal(readHostRecord(world.paths)?.exit?.reason, 'drain');
 
-  assert.doesNotMatch(await world.sessionStart(), /Atlas was unreachable/);
+  assert.doesNotMatch(await world.sessionStart(), /Atlas gave no answer/);
   const guide = await world.guide();
   const exit = guide.host.previous?.exit;
   assert.equal(typeof exit === 'object' ? exit.reason : exit, 'drain');
@@ -334,7 +334,7 @@ test('an edit hook that a paused host never answered shows in status and in the 
   const recorded = JSON.parse(line ?? '') as Record<string, unknown>;
   assert.deepEqual([Object.keys(recorded), recorded['surface'], recorded['reason']], [['at', 'surface', 'reason'], 'hook', 'timeout']);
 
-  assert.match(await world.sessionStart(), new RegExp(`Atlas was unreachable ${String(unanswered)} times? \\(last: timeout, `));
+  assert.match(await world.sessionStart(), new RegExp(`Atlas gave no answer ${String(unanswered)} times? \\(last: timeout, `));
   const told = await world.guide();
   assert.equal(told.host.pid, pid, 'the host that hung is the one that says so');
   assert.partialDeepStrictEqual(told.outages, { count: earlier.count + unanswered, last_reason: 'timeout', pending: { count: 0 } });
@@ -378,7 +378,7 @@ test('a session start whose client gave up is told nothing, so the outage waits 
   await world.guide();
   await sleep(500);
   assert.partialDeepStrictEqual((await world.guide()).outages, { count: 0, pending: { count: 1, last_reason: 'timeout' } });
-  assert.match(await world.sessionStart(), /Atlas was unreachable 1 time \(last: timeout, /);
+  assert.match(await world.sessionStart(), /Atlas gave no answer 1 time \(last: timeout, /);
   const told = await world.guide();
   assert.equal(told.host.pid, pid);
   assert.partialDeepStrictEqual(told.outages, { count: 1, pending: { count: 0 } });

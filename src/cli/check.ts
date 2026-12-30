@@ -137,17 +137,17 @@ function factLine({ statement, citation }: Break['facts'][number]): string {
     `source: ${plain(source)}${url === undefined || url === source ? '' : `, ${plain(url)}`}`,
     ...(read_at === undefined ? [] : [`read ${plain(read_at)}`]),
     ...(read_at_version === undefined ? [] : [`version ${plain(read_at_version)}`]),
-    ...(verified_by === undefined ? [] : [`verified by ${plain(verified_by)}`]),
+    ...(verified_by === undefined ? [] : [`\`verified_by\` ${plain(verified_by)}`]),
   ];
-  return `- ${plain(statement)} (${from.join('; ')})`;
+  return `- ${plain(statement)} (${from.join(', ')})`;
 }
 
 /** One break as a block tells it: the approved way, the rule, where, and the facts with their sources and dates. */
 function breakLines({ rule, approved_way, facts, path: file, key }: Break): string[] {
   const where = [...(file === undefined ? [] : [plain(file)]), ...(key === undefined ? [] : [file === undefined ? plain(key) : `(${plain(key)})`])];
   const verified = [
-    ...(rule.verified_by === undefined ? [] : [`Verified by: ${plain(rule.verified_by)}.`]),
-    ...(rule.status === undefined ? [] : [`Status: ${plain(rule.status)}.`]),
+    ...(rule.verified_by === undefined ? [] : [`\`verified_by\`: ${plain(rule.verified_by)}.`]),
+    ...(rule.status === undefined ? [] : [`\`status\`: ${plain(rule.status)}.`]),
   ];
   return [
     `Approved way: ${plain(approved_way.text)}`,
@@ -171,8 +171,8 @@ function exceptionLines(breaks: readonly Break[], total: number, draftPath: stri
   // The verdict's draft is the first break's. That of another break is not named.
   const draft = at === 0 ? draftPath : undefined;
   const which = total === 1 || (at === 0 && draft === undefined) ? '' : ` to break ${String(at + 1)}`;
-  const where = draft === undefined ? 'under okf/atlas/drafts/exceptions/' : `at ${plain(draft)}`;
-  return [`To ask for an exception${which}, write a draft ${where} that names its author as \`generated.by: agent:<name>\`.`];
+  const where = draft === undefined ? 'in okf/atlas/drafts/exceptions/' : `at ${plain(draft)}`;
+  return [`For an exception${which}, write a draft ${where}. In it, write your name as \`generated.by: agent:<name>\`.`];
 }
 
 function blockLines({ verdict }: Result): string[] {
@@ -181,8 +181,10 @@ function blockLines({ verdict }: Result): string[] {
   const breaks: readonly Break[] = [first, ...more];
   const total = breaks.length + omitted;
   const left =
-    omitted === 0 ? [] : [`${counted(omitted, 'more break is', 'more breaks are')} not shown. Run \`gsd-atlas ask check\` to see ${omitted === 1 ? 'it' : 'them'}.`];
-  return ['Atlas blocked this change.', ...numbered('Break', breaks, total), ...left, ...exceptionLines(breaks, total, draft)];
+    omitted === 0
+      ? []
+      : [`Atlas does not show ${counted(omitted, 'more break', 'more breaks')}. To see ${omitted === 1 ? 'it' : 'them'}, run \`gsd-atlas ask check\`.`];
+  return ['Atlas stopped this change.', ...numbered('Break', breaks, total), ...left, ...exceptionLines(breaks, total, draft)];
 }
 
 function adviceLines({ verdict }: Result): string[] {

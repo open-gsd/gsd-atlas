@@ -86,7 +86,7 @@ describe('hook route: a Claude Code edit', () => {
     await withRoute(createClaudeCodeHookHandler(client).handle, async ({ port, token }) => {
       const reply = await post(port, { token, body: EDIT });
       assert.equal(reply.status, 200);
-      assert.match(reply.body, /"hookEventName":"PreToolUse".*advising only/);
+      assert.match(reply.body, /"hookEventName":"PreToolUse".*Atlas only recommends/);
       assert.equal(requests.length, 1);
       assert.equal(requests[0]?.kind, 'tell');
     });

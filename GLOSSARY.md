@@ -197,6 +197,27 @@ One recorded change in the history of a repository.
 **ADR**:
 A record of one design decision, with its status.
 
+**Exception**:
+A record that a person approves and that permits one use which a rule does not permit.
+
+**Draft**:
+A file that an agent writes to propose a rule or an exception, before a person approves it.
+
+**Planner**:
+The role that writes the plan an agent works from.
+
+**Session context**:
+The short text that Atlas gives an agent at the start of a session and before compaction.
+
+**Checklist**:
+A list of points that a person wrote, which an agent goes through for a task.
+
+**Writer lease**:
+The right of one process to write the index of a repository.
+
+**Required reason**:
+An approved code in a privacy manifest that tells why an app uses one of a group of APIs.
+
 ### Verbs
 
 **Index**:

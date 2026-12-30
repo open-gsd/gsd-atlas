@@ -24,7 +24,7 @@ const fixture = (name: string): string => fs.readFileSync(path.join(FIXTURES, na
 
 const PROCEED = {
   kind: 'proceed',
-  context: 'Atlas session context\nProfile: unconfirmed - Atlas is advising only',
+  context: 'Atlas session context\nProfile: unconfirmed. Atlas only recommends.',
   degraded: ['no_rules', 'profile_unconfirmed'],
   profile: { status: 'unconfirmed', advising_only: true },
 };
@@ -158,7 +158,7 @@ async function holdingHost(world: World): Promise<{ readonly held: Promise<http.
   return { held };
 }
 
-const UNBLOCKED = /nothing is checked, and edits are not blocked/;
+const UNBLOCKED = /does not check edits, and it stops no edit/;
 const START = fixture('session-start-startup.json');
 
 test('no host can be started: the unreachable output, and one outage line', { skip: SKIP }, async (t) => {
@@ -235,7 +235,7 @@ test('pre-compact with no host prints plain unreachable text', { skip: SKIP }, a
   const ran = run(world, 'pre-compact', fixture('pre-compact-auto.json'));
 
   assert.equal(await ran.code, 0);
-  assert.match(ran.out.join(''), /^Atlas was unreachable before this compaction/);
+  assert.match(ran.out.join(''), /^Atlas gave no answer before this compaction/);
   assert.match(ran.out.join(''), UNBLOCKED);
 });
 

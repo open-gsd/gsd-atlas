@@ -113,7 +113,7 @@ test('an event without the action its kind needs is refused with a message that 
   const { guide } = await setup(t);
   for (const kind of ['before_action', 'after_action'] as const) {
     const reply = await guide.tell({ id: 'e_1', kind, session } as unknown as TellEvent);
-    assert.equal(reply.diagnostics[0]?.message, 'not a valid event: see action (before_action and after_action need one)');
+    assert.equal(reply.diagnostics[0]?.message, 'not a correct event: see action (`before_action` and `after_action` must have one)');
   }
 });
 

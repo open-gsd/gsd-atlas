@@ -363,9 +363,4 @@ export const PENDING: readonly string[] = [
   'okf/decisions/alpha-verdict-skills.md',
   'skills/gsd-atlas-module-author/SKILL.md',
   'skills/gsd-atlas/SKILL.md',
-  'src/guide/ask.ts#The ESLint config is',
-  'src/host/guide.ts#{value}; it was not',
-  'src/tenant/messages.ts#notIndexedEnvelope',
-  'src/tenant/messages.ts#leaseHeldEnvelope',
-  'src/tenant/messages.ts#buildNotes',
 ];

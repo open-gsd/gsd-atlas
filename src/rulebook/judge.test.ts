@@ -29,7 +29,7 @@ after(async () => {
 const VERSION = '24.99.0';
 const SOURCE = 'https://docs.example.invalid/api/widgets.json';
 const READ_AT = '2026-12-23T08:00:00.000Z';
-const ANY_WAY = 'Use a stable API, or ask a person to allow this one by name.';
+const ANY_WAY = 'Use a stable API, or get the approval of a person for this API.';
 /** The `engines` range of a test, and the lines it reaches. */
 const RANGE = '>=22.0.0';
 const LINES = [22, 23, 24];
@@ -162,14 +162,14 @@ test('an API that is gone is a break that names what Node names instead', async 
   const gone = api({ added: ['0.0.0'], removed: ['22.0.0'], stability: null, stability_from: null, replacement: 'node:widgets#turn', gone: true });
   const code = `${NS}widgets.spin();\n`;
   const { breaks, advice } = await judged({ [SPIN]: gone, 'node:widgets#turn': api() }, [added(code)]);
-  assert.deepEqual(breaks.map(short), [`api-availability ${SPIN} Use node:widgets#turn instead.`]);
+  assert.deepEqual(breaks.map(short), [`api-availability ${SPIN} Use node:widgets#turn.`]);
   assert.deepEqual(advice, []);
   assert.deepEqual(
     breaks[0]?.facts.map((fact) => fact.statement),
     [`Node no longer has ${SPIN} since 22.0.0. Of what \`engines\` allows, it is missing in >=22.0.0.`],
   );
 
-  const way = 'Node removed this API. Use one that every Node version in the `engines` range has.';
+  const way = 'Node removed this API. Use one that all Node versions in the `engines` range have.';
   // The range lacks a part of what Node names instead, so it is not named.
   const lacked = await told({ [SPIN]: gone, 'node:widgets#turn': api({ added: NEW }) }, code);
   assert.deepEqual(lacked, { breaks: [`api-availability ${SPIN} ${way}`], advice: [] });
@@ -181,7 +181,7 @@ test('a static import is a break whose approved way is to import the module and 
   const apis = { [SPIN]: api({ added: NEW }) };
   const { breaks } = await judged(apis, [added("import { spin } from 'node:widgets';\nif (typeof spin === 'function') spin();\n")]);
   assert.equal(breaks.length, 1);
-  assert.equal(breaks[0]?.approved_way.text, 'Import the module as a whole and test for the member before you use it.');
+  assert.equal(breaks[0]?.approved_way.text, 'Import the full module. Make sure that the member is there before you use it.');
   assert.equal(breaks[0]?.approved_way.example, "import * as api from 'node:widgets';\nif (typeof api.spin !== 'undefined') api.spin;");
 });
 
@@ -233,7 +233,7 @@ test('a member of a module that the range lacks is not sent to a static import',
   // A global has no module.
   assert.deepEqual(await ways(apis, `${LOADS}FrobSignal();\n`), [way('global#FrobSignal', WORDING.availability)]);
   // A removed member still names what Node names instead.
-  assert.deepEqual(await ways(apis, "require('node:gears').spun();\n"), [way('node:gears#spun', 'Use node:widgets#turn instead.')]);
+  assert.deepEqual(await ways(apis, "require('node:gears').spun();\n"), [way('node:gears#spun', 'Use node:widgets#turn.')]);
   // The module is asked about in the range that the use is judged with.
   const tested = (code: string): string => `import semver from 'semver';\nif (semver.gte(process.versions.node, '24.0.0')) {\n  ${code}\n}\n`;
   assert.deepEqual(await ways(apis, tested("(await import('node:gears')).late();")), [way('node:gears#late', WORDING.availability)]);
@@ -338,7 +338,7 @@ test('a missing member names the level of the module that its way loads', async 
     advice: [],
   });
   // A way that loads nothing of the module gains nothing.
-  assert.deepEqual(await said("require('node:gears').spun();\n"), { breaks: ['api-availability node:gears#spun Use node:widgets#turn instead.'], advice: [] });
+  assert.deepEqual(await said("require('node:gears').spun();\n"), { breaks: ['api-availability node:gears#spun Use node:widgets#turn.'], advice: [] });
   assert.deepEqual(await said("require('node:gears').lost();\n"), { breaks: [`api-availability node:gears#lost ${WORDING.gone}`], advice: [] });
   // Neither does a member of a module that is stable or that no fact knows, nor one of a global.
   assert.deepEqual(await said("require('node:widgets').late();\n"), { breaks: [unsaid('node:widgets#late')], advice: [] });
@@ -402,7 +402,7 @@ test("a member that no line of the range describes is told with its module's lev
   // A stable module, a member that a line of the range describes, and a removed API with a way elsewhere gain nothing.
   assert.deepEqual(await said("require('node:widgets').fresh();\n"), NOTHING);
   assert.deepEqual(await said("require('node:gears').unread();\n"), NOTHING);
-  assert.deepEqual(await said("require('node:gears').spun();\n"), { breaks: ['api-availability node:gears#spun Use node:widgets#turn instead.'], advice: [] });
+  assert.deepEqual(await said("require('node:gears').spun();\n"), { breaks: ['api-availability node:gears#spun Use node:widgets#turn.'], advice: [] });
   // It is no replacement to send an agent to.
   assert.deepEqual(await said("require('node:widgets').old();\n"), { breaks: [], advice: [`deprecated-api node:widgets#old ${WORDING.notDeprecated}`] });
 
@@ -600,7 +600,7 @@ test('a deprecated API with a replacement that passes is a break', async () => {
     'node:widgets#turn': api(),
   };
   const { breaks } = await judged(apis, [added(`${NS}widgets.spin();\n`)]);
-  assert.deepEqual(breaks.map(short), [`deprecated-api ${SPIN} Use node:widgets#turn instead.`]);
+  assert.deepEqual(breaks.map(short), [`deprecated-api ${SPIN} Use node:widgets#turn.`]);
   assert.deepEqual(
     breaks[0]?.facts.map((fact) => fact.statement),
     [`${SPIN} is deprecated in Node ${VERSION}.`, `The note on it reads: ${note}`],
@@ -613,12 +613,12 @@ test('a constructor with two replacements names both', async () => {
   const said = (over: Readonly<Record<string, ApiFacts>>, code: string) => told(over, code, { facts: factsOf(over, { globals: ['Buffer'] }) });
   const broken = (key: string, way: string) => ({ breaks: [`deprecated-api ${key} ${way}`], advice: [] });
 
-  assert.deepEqual(await said(apis, 'new Buffer(5);\n'), broken(made, `Use ${from} instead, or ${alloc} for a size.`));
+  assert.deepEqual(await said(apis, 'new Buffer(5);\n'), broken(made, `Use ${from}. For a size, use ${alloc}.`));
   // What makes one of a size is named only where the range has it.
-  assert.deepEqual(await said({ ...apis, [alloc]: api({ added: NEW }) }, 'new Buffer(5);\n'), broken(made, `Use ${from} instead.`));
+  assert.deepEqual(await said({ ...apis, [alloc]: api({ added: NEW }) }, 'new Buffer(5);\n'), broken(made, `Use ${from}.`));
   // And only where the finding is about making one.
   const other = { 'global#Buffer.slow': api({ stability: '0', replacement: from }), [from]: api(), [alloc]: api() };
-  assert.deepEqual(await said(other, 'Buffer.slow(5);\n'), broken('global#Buffer.slow', `Use ${from} instead.`));
+  assert.deepEqual(await said(other, 'Buffer.slow(5);\n'), broken('global#Buffer.slow', `Use ${from}.`));
 });
 
 test('a replacement the target lacks is never recommended', async () => {
@@ -636,7 +636,7 @@ test('a replacement the target lacks is never recommended', async () => {
     };
     const { breaks, advice } = await judged(apis, [added(`${NS}widgets.spin();\n`)]);
     assert.deepEqual(breaks, [], name);
-    assert.deepEqual(advice.map(short), [`deprecated-api ${SPIN} Use an API that Node does not mark as deprecated.`], name);
+    assert.deepEqual(advice.map(short), [`deprecated-api ${SPIN} Use an API that is not deprecated in Node.`], name);
     // The experimental one still blocks, with the general way instead.
     const experimental = { ...apis, [SPIN]: api({ stability: '1', replacement: 'node:widgets#turn' }) };
     assert.deepEqual((await told(experimental, `${NS}widgets.spin();\n`)).breaks, [`experimental-api ${SPIN} ${ANY_WAY}`], name);
@@ -664,8 +664,8 @@ test('a JavaScript built-in is the approved way where every allowed Node has it'
     ['global#Error.isError', '24.0.0'],
   ]);
   const facts: FactsPort = { ...factsOf(apis), builtinSince: (key) => since.get(key) ?? null };
-  const advised = (key: string) => ({ breaks: [], advice: [`deprecated-api ${key} Use an API that Node does not mark as deprecated.`] });
-  const denied = (key: string, way: string) => ({ breaks: [`deprecated-api ${key} Use ${way} instead.`], advice: [] });
+  const advised = (key: string) => ({ breaks: [], advice: [`deprecated-api ${key} Use an API that is not deprecated in Node.`] });
+  const denied = (key: string, way: string) => ({ breaks: [`deprecated-api ${key} Use ${way}.`], advice: [] });
   const code = (name: string): string => `${NS}widgets.${name}(x);\n`;
 
   for (const engines of ['>=22.0.0', '>=24.0.0', null]) {
@@ -682,7 +682,7 @@ test('a JavaScript built-in is the approved way where every allowed Node has it'
   const before = code('isCogList');
   const older = await judged(apis, [{ path: 'src/x.ts', before, after: `${before}export const n = 1;\n` }], { facts });
   assert.deepEqual(older.breaks, []);
-  assert.deepEqual(older.advice.map(short), [`deprecated-api ${IS_LIST} Use global#Array.isArray instead.`]);
+  assert.deepEqual(older.advice.map(short), [`deprecated-api ${IS_LIST} Use global#Array.isArray.`]);
   assert.equal(older.advice[0]?.already_there, true);
 
   // Facts that say nothing of built-ins behave as before.
@@ -691,9 +691,9 @@ test('a JavaScript built-in is the approved way where every allowed Node has it'
 
 test('a deprecated API without a replacement and a Legacy API are advice', async () => {
   const gone = await told({ [SPIN]: api({ stability: '0' }) }, `${NS}widgets.spin();\n`);
-  assert.deepEqual(gone, { breaks: [], advice: [`deprecated-api ${SPIN} Use an API that Node does not mark as deprecated.`] });
+  assert.deepEqual(gone, { breaks: [], advice: [`deprecated-api ${SPIN} Use an API that is not deprecated in Node.`] });
   const legacy = await told({ [SPIN]: api({ stability: '3', replacement: 'node:widgets#turn' }), 'node:widgets#turn': api() }, `${NS}widgets.spin();\n`);
-  assert.deepEqual(legacy, { breaks: [], advice: [`deprecated-api ${SPIN} Prefer a newer API for new code. This one keeps working.`] });
+  assert.deepEqual(legacy, { breaks: [], advice: [`deprecated-api ${SPIN} For new code, use a newer API. This API continues to operate.`] });
 });
 
 test('unknown stability and unknown versions are never a finding', async () => {
@@ -732,7 +732,7 @@ test('a require and a global are judged like an import', async () => {
 const SIGNAL = 'global#FrobSignal';
 const NEW_SIGNAL = 'new FrobSignal();\n';
 const LOADS = "import 'node:widgets';\n";
-const BROWSERS = 'In a file that loads no Node module this is only advice: browsers have this global too.';
+const BROWSERS = 'In a file that loads no Node module, Atlas only recommends this. Browsers also have this global.';
 
 /** A global that is no stable API, one of Node's own, and a stable function of a Node module. */
 const SHARED = { [SIGNAL]: api({ stability: '1' }), 'global#Buffer.frob': api({ stability: '1' }), [SPIN]: api() };
@@ -788,7 +788,7 @@ test('a global that browsers have too blocks only where a Node module is loaded'
   assert.deepEqual(together.map((found) => [found.breaks.length, found.advice.length]), [[0, 1], [1, 0], [0, 1]]);
 });
 
-const META = 'In a file that loads no Node module this is only advice: browsers and bundlers have `import.meta` too.';
+const META = 'In a file that loads no Node module, Atlas only recommends this. Browsers and bundlers also have `import.meta`.';
 
 test('import.meta blocks where a Node module is loaded, and what no browser has blocks everywhere', async () => {
   const meta = (name: string): string => `global#import.meta.${name}`;
@@ -816,7 +816,7 @@ test('a member below a known API is a use of that API', async () => {
   const turn = 'node:widgets#turn';
   const gone = api({ stability: '0', replacement: turn });
   const apis = { [SPIN]: gone, [turn]: api() };
-  const denied = `deprecated-api ${SPIN} Use ${turn} instead.`;
+  const denied = `deprecated-api ${SPIN} Use ${turn}.`;
   const counted = async (code: string): Promise<unknown> =>
     (await judged(apis, [added(`${NS}${code}\n`)])).breaks.map((found) => [found.rule.id, found.key, found.uses]);
   const once = [['atlas/deprecated-api', SPIN, 1]];
@@ -1100,7 +1100,7 @@ test('no agent is sent to an API that is gone, also where the project names no r
   const code = `${NS}widgets.spin();\n`;
   const gone = api({ removed: ['22.0.0'], gone: true });
   const apis = { [SPIN]: api({ stability: '0', replacement: 'node:widgets#turn' }), 'node:widgets#turn': gone };
-  assert.deepEqual(await told(apis, code, { engines: null }), { breaks: [], advice: [`deprecated-api ${SPIN} Use an API that Node does not mark as deprecated.`] });
+  assert.deepEqual(await told(apis, code, { engines: null }), { breaks: [], advice: [`deprecated-api ${SPIN} Use an API that is not deprecated in Node.`] });
 });
 
 test("an assigned global of Node's own is the file's for the built-in rules, and a person's ban still sees it", async () => {

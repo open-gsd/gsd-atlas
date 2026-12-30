@@ -206,7 +206,7 @@ describe('gsd-atlas check: exit codes', () => {
     assert.match(linesOf(ran.out)[0] ?? '', /^Nothing is enforced until a person confirms .*gsd-atlas profile confirm/);
     assert.match(ran.out, /^Advice, not enforced:$/m);
     assert.match(ran.out, /^Approved way: Call the stable function\.$/m);
-    assert.doesNotMatch(ran.out, /Atlas blocked/);
+    assert.doesNotMatch(ran.out, /Atlas stopped/);
   });
 
   it('a host or store failure gives 2, a refused request 1 and a busy host 3', async () => {
@@ -307,14 +307,14 @@ describe('gsd-atlas check: the report', () => {
     const order = [
       'a rule break fails this check',
       'Approvals and exceptions in this change:',
-      'Atlas blocked this change.',
+      'Atlas stopped this change.',
       'Approved way: Call the stable function.',
       'Rule: No experimental API (atlas/experimental-api, a built-in rule of gsd-atlas)',
       'Where: src/a.js (node:widgets#frobnicate)',
       'Facts:',
-      '- node:widgets#frobnicate is experimental (source: doc/api/widgets.md, https://docs.example.invalid/api/widgets.json; read 2026-01-01; version 24.99.0)',
-      'Status: stable.',
-      'To ask for an exception, write a draft at okf/atlas/drafts/exceptions/x.md that names its author as `generated.by: agent:<name>`.',
+      '- node:widgets#frobnicate is experimental (source: doc/api/widgets.md, https://docs.example.invalid/api/widgets.json, read 2026-01-01, version 24.99.0)',
+      '`status`: stable.',
+      'For an exception, write a draft at okf/atlas/drafts/exceptions/x.md. In it, write your name as `generated.by: agent:<name>`.',
       'Advice, not enforced:',
       'Where: src/b.js (node:widgets#frobnicate)',
       'Not checked, 3 rules:',
@@ -333,7 +333,7 @@ describe('gsd-atlas check: the report', () => {
     const first = await run(['check'], reply(data));
     assert.match(first.out, /^Break 1 of 4:$/m);
     assert.match(first.out, /^Break 2 of 4:$/m);
-    assert.match(first.out, /^2 more breaks are not shown\. Run `gsd-atlas ask check` to see them\.$/m);
+    assert.match(first.out, /^Atlas does not show 2 more breaks\. To see them, run `gsd-atlas ask check`\.$/m);
     assert.equal((await run(['check'], reply(data))).out, first.out);
   });
 
@@ -376,7 +376,7 @@ describe('gsd-atlas check: the report', () => {
       const alone = await run(['check'], reply({ verdict: redirect({ rule, draft_path: 'okf/atlas/drafts/rules/x.md' }) }));
       assert.doesNotMatch(alone.out, /exception,/, rule.id);
       const mixed = await run(['check'], reply({ verdict: redirect({ rule, more_breaks: [aBreak({ path: 'src/b.js' })] }) }));
-      assert.match(mixed.out, /^To ask for an exception to break 2, write a draft under /m, rule.id);
+      assert.match(mixed.out, /^For an exception to break 2, write a draft in /m, rule.id);
     }
   });
 

@@ -19,15 +19,18 @@ export interface Nouns {
   readonly target: string;
 }
 
-/** The sentences that the decisions of every SDK say (`policy.ts`), with the nouns of one. */
+/**
+ * The sentences that the decisions of every SDK say (`policy.ts`), with the nouns of one. An exception records a hash of
+ * the sentences of the facts (`factHash`), so a new word in one of them lists every such exception for review.
+ */
 export const policyWords = ({ sdk, target }: Nouns) =>
   ({
-    anyWay: 'Use a stable API, or ask a person to allow this one by name.',
-    replacement: 'Use {replacement} instead.',
-    bySize: 'Use {replacement} instead, or {sized} for a size.',
-    gone: `${sdk} removed this API. Use one that every ${sdk} version in the ${target} range has.`,
-    notDeprecated: `Use an API that ${sdk} does not mark as deprecated.`,
-    legacy: 'Prefer a newer API for new code. This one keeps working.',
+    anyWay: 'Use a stable API, or get the approval of a person for this API.',
+    replacement: 'Use {replacement}.',
+    bySize: 'Use {replacement}. For a size, use {sized}.',
+    gone: `${sdk} removed this API. Use one that all ${sdk} versions in the ${target} range have.`,
+    notDeprecated: `Use an API that is not deprecated in ${sdk}.`,
+    legacy: 'For new code, use a newer API. This API continues to operate.',
     comesFrom: '{api} comes from {module}, which',
     missingFact: `{api} is not in every ${sdk} version that ${target} allows. It is missing in {lacking}.`,
     heldFact: '{api} is held by something that is missing in {lacking}, so it is missing there too.',
@@ -42,14 +45,15 @@ export const policyWords = ({ sdk, target }: Nouns) =>
 /** The sentences as they are said of Node, with those that only Node's description and TypeScript's marks say. */
 export const WORDING = {
   ...policyWords({ sdk: 'Node', target: '`engines`' }),
-  availability: 'Use an API that every Node version in the `engines` range has, or keep this use behind a published availability test.',
-  importThenTest: 'Import the module as a whole and test for the member before you use it.',
+  availability:
+    'Use an API that all Node versions in the `engines` range have. If you must use this API, first make sure that it is there with a published test.',
+  importThenTest: 'Import the full module. Make sure that the member is there before you use it.',
   importThenTestExample: "import * as api from '{module}';\nif (typeof api.{member} !== 'undefined') api.{member};",
   loadThenTest:
-    'Use an API that every Node version in the `engines` range has, or load this module with `await import()` behind a version test.',
-  sharedGlobal: '{way} In a file that loads no Node module this is only advice: browsers have this global too.',
-  sharedMeta: '{way} In a file that loads no Node module this is only advice: browsers and bundlers have `import.meta` too.',
-  notMarked: 'Use an API that is not marked as deprecated.',
+    'Use an API that all Node versions in the `engines` range have. If you must use this one, load the module with `await import()` after a version test.',
+  sharedGlobal: '{way} In a file that loads no Node module, Atlas only recommends this. Browsers also have this global.',
+  sharedMeta: '{way} In a file that loads no Node module, Atlas only recommends this. Browsers and bundlers also have `import.meta`.',
+  notMarked: 'Use an API that is not deprecated.',
   markedFact: '{api} is marked deprecated in the installed declarations of version {version}.',
 } as const;
 
@@ -60,7 +64,7 @@ export const fill = (template: string, slots: Readonly<Record<string, string>>):
 export const BUILTIN_FAMILIES: readonly BuiltinFamily[] = [
   {
     id: 'atlas/api-availability',
-    title: 'Every Node API is in the whole engines range',
+    title: 'All Node APIs are in the full `engines` range',
     platforms: ['node'],
     approved_way: { text: WORDING.availability },
     class: 'exact_fact',
@@ -82,9 +86,9 @@ export const BUILTIN_FAMILIES: readonly BuiltinFamily[] = [
   {
     // Listed for Apple platforms. No Apple facts are built yet, so nothing decides it.
     id: 'atlas/required-reason-api',
-    title: 'A required-reason API has a declared reason',
+    title: 'A required-reason API has a recorded reason',
     platforms: ['ios', 'ipados', 'macos', 'tvos', 'watchos', 'visionos'],
-    approved_way: { text: 'Declare an approved reason in the privacy manifest, or use an API that needs none.' },
+    approved_way: { text: 'Record an approved reason in the privacy manifest, or use an API for which no reason is necessary.' },
     class: 'exact_fact',
   },
 ];
