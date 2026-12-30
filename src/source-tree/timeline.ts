@@ -162,7 +162,7 @@ export function createTimelineStore(): TimelineStore {
             return;
           }
           // The last one who waited: end git, let no later question join this run, and answer once the run is over.
-          running.delete(key);
+          if (running.get(key) === flight) running.delete(key);
           flight.stop.abort();
           const over = (): void => reject(lookIsOver());
           flight.answer.then(over, over);

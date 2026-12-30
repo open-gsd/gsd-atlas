@@ -46,10 +46,7 @@ async function commit(repo: TempGitRepo, message: string): Promise<void> {
   await repo.git(['commit', '--quiet', '--no-verify', '--allow-empty', '--allow-empty-message', '-m', message]);
 }
 
-function walkOf(tree: SourceTree, worktree: string, question: WalkQuestion): AsyncIterable<WalkedCommit> {
-  assert.equal(typeof (tree as Partial<SourceTree>).walk, 'function', 'Source Tree has a walk');
-  return tree.walk(worktree, question);
-}
+const walkOf = (tree: SourceTree, worktree: string, question: WalkQuestion): AsyncIterable<WalkedCommit> => tree.walk(worktree, question);
 
 async function collect(walk: AsyncIterable<WalkedCommit>): Promise<WalkedCommit[]> {
   const found: WalkedCommit[] = [];
@@ -260,6 +257,15 @@ describe('the walk over past commits', () => {
     });
     await assert.rejects(collect(walkOf(stubTree(endless.runner).during({ signal: look.signal }), '/stub', { commit: idOf(1) })), { code: 'git_failed' });
     assert.equal(endless.state.specs.length, 0, 'a look that is over starts nothing');
+
+    const later = new AbortController();
+    await assert.rejects(
+      async () => {
+        for await (const _one of walkOf(stubTree(endless.runner).during({ signal: later.signal }), '/stub', { commit: idOf(1) })) later.abort();
+      },
+      { code: 'git_failed' },
+    );
+    assert.equal(endless.state.kills, 1, 'the run that was going is ended');
   });
 
   it('a cut output ends in an error and not in a commit with half its files', BOUND, async () => {
@@ -288,7 +294,7 @@ describe('the walk over past commits', () => {
     }
   });
 
-  it('memory does not grow with the number of commits', BOUND, async () => {
+  it('memory does not grow with the number of commits', BOUND, async (t) => {
     const commits = 5_000;
     const made = function* (): Generator<string> {
       for (let n = commits; n >= 1; n -= 1) {
@@ -325,7 +331,9 @@ describe('the walk over past commits', () => {
     assert.ok(walked.grown < 8 * MiB, `the walk grew by ${(walked.grown / MiB).toFixed(1)} MiB`);
     // The measure does see commits that are kept.
     const held: WalkedCommit[] = [];
-    assert.ok((await walkThrough(held)).grown > 16 * MiB);
+    const kept = (await walkThrough(held)).grown;
+    t.diagnostic(`grew by ${(walked.grown / MiB).toFixed(1)} MiB; ${(kept / MiB).toFixed(1)} MiB with every commit kept`);
+    assert.ok(kept > 16 * MiB);
     assert.equal(held.length, commits);
   });
 

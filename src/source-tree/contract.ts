@@ -1435,6 +1435,11 @@ export function defineSourceTreeContract(label: string, make: MakeSourceTree): v
           assert.deepEqual(await range(1, 1), ['commit 4']);
           assert.deepEqual(await range(4, 4), ['initial']);
           assert.deepEqual(await range(1, 100), ['commit 4', 'commit 2', 'initial']);
+          // The limit counts the commits that touched the range, not the commits git looked at.
+          const oldest = await tree.timeline(worktree, { commit: head, path: 'new.ts', span: { start: 4, end: 4 }, limit: 1 });
+          assert.deepEqual([subjects(oldest), oldest.ended], [['initial'], true]);
+          const cut = await tree.timeline(worktree, { commit: head, path: 'new.ts', span: { start: 1, end: 100 }, limit: 2 });
+          assert.deepEqual([subjects(cut), cut.ended], [['commit 4', 'commit 2'], false]);
         }),
       );
 

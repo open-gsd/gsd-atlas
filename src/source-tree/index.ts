@@ -11,6 +11,7 @@ export { SOURCE_TREE_CODES, SourceTreeError } from './types.ts';
 export { ATLASIGNORE_FILE, ATLASIGNORE_MAX_BYTES, INDEX_DEFAULT_EXCLUDES, defaultPatterns } from './default-excludes.ts';
 export type { IndexDefaultEcosystem, IndexDefaultExclude } from './default-excludes.ts';
 export type {
+  ChangedFile,
   DirectoryListing,
   DirectoryStatus,
   ExclusionCounts,
@@ -33,6 +34,8 @@ export type {
   Timeline,
   TimelineQuestion,
   TreeEntry,
+  WalkQuestion,
+  WalkedCommit,
   WorktreeInfo,
 } from './types.ts';
 export { createKeptHashes, KEPT_HASHES_MAX } from './kept-hashes.ts';

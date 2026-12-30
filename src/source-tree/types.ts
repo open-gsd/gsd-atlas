@@ -292,6 +292,35 @@ export interface Timeline {
   readonly ended: boolean;
 }
 
+/** One file that a commit of the walk changed. A link and a submodule are not files, as in {@link SourceTree.listTree}. */
+export interface ChangedFile {
+  /** Repo-relative POSIX path, verbatim. */
+  readonly path: string;
+  /** Added, modified (its content or its mode) or deleted. A rename is a deleted path and an added one. */
+  readonly status: 'A' | 'M' | 'D';
+  /** The blob id before the commit, or null when the path was no file then. */
+  readonly before: string | null;
+  /** The blob id after the commit, or null when the path is no file any more. */
+  readonly after: string | null;
+}
+
+/**
+ * One commit of the walk, with what it changed against its parent. A first commit has every file as added, and so does
+ * the oldest commit of a shallow clone, whose parents git does not have.
+ */
+export interface WalkedCommit extends PastCommit {
+  /** In git's order, by path. Empty for a commit that changed no file. */
+  readonly files: readonly ChangedFile[];
+}
+
+/** What {@link SourceTree.walk} is asked. */
+export interface WalkQuestion {
+  /** The full id of the commit to start at. */
+  readonly commit: string;
+  /** With it, at most this many commits: 1 to 999,999. */
+  readonly limit?: number;
+}
+
 /**
  * The Source Tree seam: everything the rest of the system learns from git and the file system.
  *
@@ -455,6 +484,17 @@ export interface SourceTree {
    * fails, takes longer than `TIMELINE_LIMITS.waitMs`, or prints a record that is not whole.
    */
   timeline(worktree: string, question: TimelineQuestion): Promise<Timeline>;
+  /**
+   * `question.commit` and the commits before it that are not merges, newest first in git's order, each with the blob ids
+   * of every file before and after (HIST-04). The one reading of past commits: there is no other walk. It is read from one
+   * `git log` as a stream, one commit after the other, and nothing of it is kept. git has no time limit here, as the
+   * caller sets the pace; leaving the loop ends git before the loop is left. The real runner holds what git has printed and
+   * the caller has not read yet, so a caller that is slower than git holds up to the whole output in memory.
+   *
+   * The iteration throws {@link SourceTreeError}: `invalid_argument` before git starts, `commit_not_found`, or
+   * `git_failed` when git fails, the look is over or the output is cut; a commit that was not read whole is never given.
+   */
+  walk(worktree: string, question: WalkQuestion): AsyncIterable<WalkedCommit>;
 }
 
 /**

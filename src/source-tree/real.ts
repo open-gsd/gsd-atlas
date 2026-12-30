@@ -28,6 +28,7 @@ import { listConfinedDirectory } from './list-directory.ts';
 import { DEFAULT_READ_TEXT_BYTES, readConfinedText } from './read-text.ts';
 import { createTimelineStore, timelineOf } from './timeline.ts';
 import type { TimelineStore } from './timeline.ts';
+import { walkCommits } from './walk.ts';
 import { filterSourceSet, SOURCE_PEEK_BYTES } from './source-set.ts';
 import type { PathAttributes, PeekResult } from './source-set.ts';
 import type {
@@ -46,6 +47,8 @@ import type {
   Timeline,
   TimelineQuestion,
   TreeEntry,
+  WalkQuestion,
+  WalkedCommit,
   WorktreeInfo,
 } from './types.ts';
 import type { WorktreeHashes } from './kept-hashes.ts';
@@ -1208,6 +1211,10 @@ function treeFor(options: SourceTreeOptions, timelines: TimelineStore, look?: So
     );
   }
 
+  function walk(worktree: string, question: WalkQuestion): AsyncIterable<WalkedCommit> {
+    return walkCommits({ runner, repo: repoDir, env, signal: look?.signal, holds: hasObject }, worktree, question);
+  }
+
   return {
     during: (next) => treeFor(options, timelines, next),
     snapshot,
@@ -1230,6 +1237,7 @@ function treeFor(options: SourceTreeOptions, timelines: TimelineStore, look?: So
     mergeBase,
     hooksPath,
     timeline,
+    walk,
   };
 }
 

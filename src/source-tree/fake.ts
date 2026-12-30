@@ -22,9 +22,11 @@ import { defaultsExclude, ignoredByRuleFiles, parseRuleFile } from './fake-rules
 import type { RuleFile } from './fake-rules.ts';
 import { DEFAULT_READ_TEXT_BYTES } from './read-text.ts';
 import { filterSourceSet, SOURCE_PEEK_BYTES } from './source-set.ts';
-import { assertTimelineQuestion } from './timeline.ts';
+import { assertTimelineQuestion, lookIsOver } from './timeline.ts';
+import { assertWalkQuestion } from './walk.ts';
 import type { PathAttributes, PeekResult } from './source-set.ts';
 import type {
+  ChangedFile,
   DirectoryListing,
   DirectoryStatus,
   HashPathsResult,
@@ -44,6 +46,8 @@ import type {
   Timeline,
   TimelineQuestion,
   TreeEntry,
+  WalkQuestion,
+  WalkedCommit,
   WorktreeInfo,
 } from './types.ts';
 import { assertReadArguments, assertRepoRelative, assertRevision, batchPathReason, escapesWorktree, isObjectId, unhashableReason } from './validate.ts';
@@ -259,20 +263,55 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
     return found;
   }
 
+  /** The blob of `rel` in the commit at `index`, or null when it is no file there. */
+  const blobAt = (index: number | null, rel: string): string | null => {
+    const content = index === null ? undefined : all[index]?.files[rel];
+    const mode = index === null ? undefined : modeAt(index, rel);
+    return content === undefined || mode === 'symlink' || mode === 'gitlink' ? null : blobId(content);
+  };
+
+  /** What the commit at `index` changed against its parent, by path. */
+  function changedIn(index: number): ChangedFile[] {
+    const parent = all[index]?.parent ?? null;
+    const paths = new Set([...Object.keys(all[index]?.files ?? {}), ...Object.keys(parent === null ? {} : (all[parent]?.files ?? {}))]);
+    return [...paths].sort(compareCodeUnits).flatMap((rel): ChangedFile[] => {
+      const before = blobAt(parent, rel);
+      const after = blobAt(index, rel);
+      if (before === null) return after === null ? [] : [{ path: rel, status: 'A', before, after }];
+      if (after === null) return [{ path: rel, status: 'D', before, after }];
+      const moded = modeAt(index, rel) !== modeAt(parent ?? index, rel);
+      return before === after && !moded ? [] : [{ path: rel, status: 'M', before, after }];
+    });
+  }
+
+  async function* walkOf(question: WalkQuestion, signal?: AbortSignal): AsyncGenerator<WalkedCommit> {
+    const over = (): void => {
+      if (signal?.aborted === true) throw lookIsOver();
+    };
+    assertWalkQuestion(question);
+    over();
+    let at = commitIndex(question.commit);
+    if (at === null) throw notFound(question.commit);
+    for (let left = question.limit ?? Number.POSITIVE_INFINITY; at !== null && left > 0; left -= 1) {
+      yield { ...pastCommit(at), files: changedIn(at) };
+      over();
+      at = all[at]?.parent ?? null;
+    }
+  }
+
   const tree: SourceTree = {
     // The fake starts no process, so what is left of the rule is that nothing is answered once the look is over.
-    during: ({ signal }) =>
-      Object.fromEntries(
+    during: ({ signal }) => ({
+      ...(Object.fromEntries(
         Object.entries(tree).map(([name, method]) => [
           name,
           NEEDS_NO_GIT.has(name)
             ? method
-            : (...args: unknown[]) =>
-                signal.aborted
-                  ? Promise.reject(new SourceTreeError('git_failed', 'the look at the working tree is over'))
-                  : (method as (...given: unknown[]) => unknown)(...args),
+            : (...args: unknown[]) => (signal.aborted ? Promise.reject(lookIsOver()) : (method as (...given: unknown[]) => unknown)(...args)),
         ]),
-      ) as unknown as SourceTree,
+      ) as unknown as SourceTree),
+      walk: (worktree: string, question: WalkQuestion) => walkOf(question, signal),
+    }),
 
     worktrees(): Promise<readonly WorktreeInfo[]> {
       return Promise.resolve(
@@ -599,6 +638,8 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
       const found = changesOf(index, question.path, question.span);
       return { commits: found.slice(0, question.limit), ended: found.length <= question.limit };
     },
+
+    walk: (_worktree: string, question: WalkQuestion) => walkOf(question),
   };
   return tree;
 }

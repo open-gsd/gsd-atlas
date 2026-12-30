@@ -103,6 +103,7 @@ export function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
     mergeBase: (a, b) => tree.mergeBase(a, b),
     hooksPath: (worktree) => tree.hooksPath(worktree),
     timeline: (worktree, question) => tree.timeline(worktree, question),
+    walk: (worktree, question) => tree.walk(worktree, question),
   });
 }
 
