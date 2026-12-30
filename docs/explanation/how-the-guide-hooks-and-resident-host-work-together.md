@@ -12,6 +12,12 @@ The host is not a system service, and nothing starts it at login. A client that 
 
 For the same reason, the hooks of Claude Code alone do not keep the host running. It ends after a while with no request and no connected Atlas MCP server, and the edits of a session that has only the hooks then go unchecked until something starts a host again.
 
+## When does a changed setting take effect?
+
+With the next host. The resident host reads your [configuration file](../reference/cli.md#environment-and-user-configuration) when it starts, and then looks at it each second. When the file holds other bytes, or was created or deleted, the host ends as soon as no request is in flight. The next request that can start a host starts one, and that host reads the new file. You do not have to restart anything. A file that is written again with the same bytes changes nothing. A file that Atlas cannot use ends the host once, and the next one runs with the defaults. The defaults include the default hook port. So where `init` saved another port, the tool hooks of Claude Code reach nothing until the file is repaired.
+
+A connected Atlas MCP server does not keep a host whose settings changed, but it also starts no host by itself. So until something starts one, the tool hooks of Claude Code and its check at Stop reach nothing, and edits go ahead unchecked. A tool call of an Atlas MCP server, a `gsd-atlas` command, a Codex hook, and the session start or compaction of Claude Code each start a host.
+
 ## When does Atlas block, and when does it only advise?
 
 Atlas blocks a rule break once a person has confirmed the environment profile of the repository. Until then an edit only gets advice, and nothing is looked at around a shell command or at Stop. Atlas proposes the profile from the project's files, and a proposal read from files can have gaps or can contradict itself, so the record on rules proposes that a repository's first session never blocks ([the Rulebook and the rule lifecycle](../adr/32-rulebook-and-rule-lifecycle.md)).

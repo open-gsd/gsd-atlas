@@ -3,7 +3,8 @@
  * The resident host: one per user and major version (ADR 16, Proposed), launched detached by a client as
  * `gsd-atlas-host serve`. It takes the host lease, composes one Host and serves it on the socket. It ends on a drain
  * request, on SIGTERM, SIGINT or SIGHUP, after the Host's idle eviction time with no request and no connected MCP
- * server, or when its socket or lease file is deleted; each way it finishes the requests in flight, records how it ended, closes every tenant and
+ * server, when its socket or lease file is deleted, or, once no request is in flight, when the user's `config.json`
+ * changed; each way it finishes the requests in flight, records how it ended, closes every tenant and
  * releases the lease. A host that starts reads that record and reports a predecessor that died, or stopped after
  * answering a session, through the outage log.
  *
@@ -29,11 +30,11 @@ import { createClaudeCodeHookHandler } from '../hook-adapters/index.ts';
 import type { HostClient } from '../host-client/index.ts';
 import { appendOutage, connectOrElect, recordHostStart, repairTokens, serveHookRoute, serveHostSocket } from '../host-transport/index.ts';
 import type { HostExitReason } from '../host-transport/index.ts';
-import { HOST_DEFAULTS, TELL_KIND, hookPortOf, hookPortRangeOf, hookPortToServe, isHookPortAllowed, loadUserConfig } from '../host/index.ts';
+import { CONFIG_FILE, HOST_DEFAULTS, TELL_KIND, hookPortOf, hookPortRangeOf, hookPortToServe, isHookPortAllowed, loadUserConfig } from '../host/index.ts';
 import type { HookPortState, HookRefusals, RequestContext } from '../host/index.ts';
 import { composeHost, readVersion, residentHostPaths, userDirOf } from './compose.ts';
 import { createHostExit } from './host-exit.ts';
-import { watchHostLifetime } from './host-lifetime.ts';
+import { settingsDigests, watchHostLifetime } from './host-lifetime.ts';
 import { installShutdownHandlers } from './shutdown.ts';
 
 /** How often the host looks at its idle time and at its own files. */
@@ -87,6 +88,11 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
   const refused = (why: Exclude<keyof HookRefusals, 'last_at'>): void => {
     hookRefusals = { ...hookRefusals, [why]: hookRefusals[why] + 1, last_at: new Date(systemClock.now()).toISOString() };
   };
+
+  // The one settings file, the user's own. Its state is taken before the Host reads it, so a change made while this host
+  // starts counts too.
+  const settings = [path.join(userDirOf(options.env, options.home), CONFIG_FILE)];
+  const settingsRead = settingsDigests(settings);
 
   const composed = composeHost({
     cwd: options.cwd,
@@ -171,6 +177,8 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     idleMs: HOST_DEFAULTS.idleEvictMs,
     checkMs: LIFETIME_CHECK_MS,
     files: [paths.lease, paths.socket],
+    settings,
+    settingsRead,
     // The host reads its tokens for each request, so a file damaged while it runs would shut every client out for as
     // long as hooks or requests keep it from ending.
     tend: () => {
@@ -180,7 +188,7 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
         // It can not be written now. The next look tries again.
       }
     },
-    // Deleted files end it the way idleness does: nothing handed over, and no person asked it to drain.
+    // Deleted files and changed settings end it the way idleness does: nothing handed over, and no person asked it to drain.
     expire: () => end('idle'),
   });
 

@@ -240,9 +240,10 @@ describe('the resident host behind gsd-atlas-mcp', { skip: process.platform === 
     assert.equal(await ran(), false, 'nothing is approved yet');
     const sha256 = commandHash({ executable: script[0], args: [script[1]], cwd: '.' }, world.repo.dir);
     assert.ok(sha256 !== null);
-    assert.equal(addAllowEntry(world.userDir, { repo: world.repo.dir, executable: script[0], sha256 }).ok, true);
-    assert.equal(await ran(), true, 'the running host saw the approval');
     assert.equal((await world.host())?.pid, host.pid, 'one host served all of it');
+    // The approval changes the user's settings, so the host that answers next may be a new one.
+    assert.equal(addAllowEntry(world.userDir, { repo: world.repo.dir, executable: script[0], sha256 }).ok, true);
+    assert.equal(await ran(), true, 'the approval is in force');
   });
 
   it("a request that names no repository is answered about the shim's working directory", async (t) => {

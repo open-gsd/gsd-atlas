@@ -110,7 +110,7 @@ Retiring and removing are two changes. A change that only deletes an approved ru
    { "rules": { "sharedDir": "/path/to/shared-rules" } }
    ```
 
-2. The resident host reads this file when it starts. If one is running, it goes on with the old settings until it ends, 30 minutes after its last request with no Atlas MCP server connected.
+2. You do not have to restart anything. A running resident host ends after this file changes, and the next request that starts a host reads the new settings (see [when a changed setting takes effect](../explanation/how-the-guide-hooks-and-resident-host-work-together.md#when-does-a-changed-setting-take-effect)).
 
 3. Write the same kind of file anywhere in that folder. Its id is `shared/` and its path there.
 
