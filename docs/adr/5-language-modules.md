@@ -153,3 +153,20 @@ This amendment is Proposed, like the record it amends. The earlier text stands u
 4. **No code of the repository through the interface.** `runExternalCode` stays unset, so no content mapper that a repository names is run.
 5. **Memory.** The native program counts against the memory budget with its worker. ADR 4's amendment of the same date says how it is read, and that Windows does not measure it.
 6. **The bundled compiler.** Whether it is 6.0.3 or a 7.x release is decided after a trial of both on gsd-core (D-25). Until then it is 6.0.3, and no dependency changes.
+
+## Amendment 2026-12-29: the bundled compiler (Proposed)
+
+Sources: 06-CONTEXT.md D-25; `06-TYPESCRIPT-TRIAL.md` of Phase 6, with its repeat on a quiet machine; `src/project-model/install.ts`, `src/precise-resolver/typescript/compiler.ts` and `src/sdk/typescript/deprecated.ts`.
+
+This amendment is Proposed, like the record it amends. The earlier text stands unedited. It answers point 6 of the amendment above.
+
+1. **The choice.** After the trial of 6.0.3 and 7.1.2 on gsd-core, the Open GSD team chose to keep **TypeScript 6.0.3** as the bundled compiler. No dependency and no version changes. TypeScript 7.1.2 stays a development dependency under the name `typescript-7`.
+2. **Reasons, from the trial.**
+   - On TypeScript files the two gave almost the same answers (2 of about 26,000 answered sites differed), with about the same memory use and no failure.
+   - 7.1.2 loses edges in CommonJS JavaScript that a config includes. A bundled 7.x would do the same for every project that the bundled compiler serves.
+   - A bundled 7.x would not replace 6.0.3. The reader of SDK facts uses the JavaScript API, which 7.1.2's main export does not have, and `typescript-eslint` 8.77.0 accepts only TypeScript below 6.1.0. The installation would grow by a second compiler with a native program for each platform (34.5 MB on macOS on arm64).
+   - The 6.0.3 path is tested. No run used a 7.x release as the bundled compiler.
+   - On a quiet machine 7.1.2 answered the first question sooner and took about 2.7 times as long for a whole pass, so time does not favor either for every use.
+3. **What the choice costs.** A project on 7.0.x, and a project without a compiler that Atlas can use, are read by 6.0.3 and get the `compiler_fallback` message.
+4. **Which projects it concerns.** A project on 6.x, or on 7.1 or later, is answered by its own compiler with either choice (D-28). What the trial found about 7.1.2 and CommonJS holds for those projects on 7.1 or later.
+5. **A later change** needs a release. The compiler version is part of the resolution context, so stored answers of the other version are then no longer read.

@@ -21,7 +21,8 @@ import { createTempGitRepo, installTypeScript7, installTypeScript7Program, makeT
 import type { TempDir, TempGitRepo } from '../../test-kit/index.ts';
 import { definePreciseResolverContract } from '../contract.ts';
 import type { PreciseResolverSubject, RelationCase, RelationRow, UpdateCase } from '../contract.ts';
-import { bundledCompilerDir, createTypeScriptResolver, createTypeScriptTier, mapTarget, resolveWorkerPath, resolveWorkerUrl } from './index.ts';
+import { BUNDLED_VERSION } from '../../project-model/index.ts';
+import { BUNDLED_TYPESCRIPT_VERSION, bundledCompilerDir, createTypeScriptResolver, createTypeScriptTier, mapTarget, resolveWorkerPath, resolveWorkerUrl } from './index.ts';
 import type { PreciseTier, TypeScriptResolver } from './index.ts';
 
 const MODULES = path.resolve(import.meta.dirname, '..', '..', '..', 'modules');
@@ -887,6 +888,19 @@ function precise(envelope: Envelope): boolean {
   const rows = at(refRows(envelope), 'src/user.cts');
   return rows.length === 2 && rows.every((row) => row.tier === 'precise');
 }
+
+describe('the bundled compiler (D-25)', () => {
+  it('the bundled version is the installed one', () => {
+    const packageJson = (dir: string): { version: string; dependencies: Record<string, string> } =>
+      JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) as { version: string; dependencies: Record<string, string> };
+    const installed = packageJson(bundledCompilerDir()).version;
+    const declared = packageJson(path.resolve(import.meta.dirname, '..', '..', '..')).dependencies['typescript'];
+    assert.deepStrictEqual(
+      { worker: BUNDLED_TYPESCRIPT_VERSION, projectModel: BUNDLED_VERSION, declared },
+      { worker: installed, projectModel: installed, declared: installed },
+    );
+  });
+});
 
 describe('compiler selection (D-12, D-13, TSM-02)', () => {
   it('no project compiler uses bundled: compiler_fallback and one fixed diagnostic', async (t) => {

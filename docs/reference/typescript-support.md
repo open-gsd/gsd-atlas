@@ -101,7 +101,24 @@ The host never loads a compiler. It reads `node_modules/typescript/package.json`
 - `project-7-no-program` is found only by the worker, when it starts. The code comes with an answer for which the compiler was asked then; a later answer read from the stored facts may not carry it. `code_explain` reports the compiler chosen from the project's files, so for this case it still names the project's compiler, with case `project-7-sync`.
 - The project's own compiler comes from the repository's `node_modules`: its JavaScript is loaded by the worker, and for 7.x that JavaScript starts the native program of the platform package (`@typescript/typescript-<platform>-<arch>`) as a child of the worker. gsd-atlas names no program path and leaves `runExternalCode` unset, so no content mapper of the repository runs.
 - `code_explain` reports the compiler as `name`, `version`, `source` (`project` or `bundled`), `case` and, for a bundled one, `reason`.
-- The two compiler sides answer the same questions. Where the compiler is asked about a JavaScript file, one difference shows: 7.1 reads a JSDoc `@implements` tag as an `implements` relation, and 6.x does not.
+- The two compiler sides answer the same questions. Their answers can differ, mostly in JavaScript files (see below).
+
+### The bundled compiler
+
+The bundled compiler is TypeScript 6.0.3, the version of the `typescript` dependency of gsd-atlas. The alternative, a 7.1 release, would have added to the installation without replacing 6.0.3, and finds fewer edges in CommonJS JavaScript. The reasons are in [the decision record on language modules](../adr/5-language-modules.md), in its amendment on the bundled compiler.
+
+- It answers in the cases of the table above that name it. A project on 6.x, or on 7.1 or newer with `./sync`, is answered by its own compiler.
+- A project on 7.0.x is answered by 6.0.3, and the answer carries `compiler_fallback` with its message.
+- The compiler version is part of what a stored answer is filed under. An answer that one version computed is not read for another.
+
+### Where 7.1 and 6.x differ
+
+A trial of 6.0.3 and 7.1.2 on one repository gave these results. They apply to a project whose own TypeScript is 7.1 or newer.
+
+- On TypeScript files the answers were almost the same.
+- Where a config includes CommonJS JavaScript (`allowJs`), a name that comes from `module.exports = { name }` leads 7.1 to the entry in the export object, not to the declaration of `name`. The edge to the declaration is then missing.
+- At some members that are assigned onto `module.exports` or a prototype, 7.1 gives no answer where 6.x finds the declaration.
+- 7.1 reads a JSDoc `@implements` tag in a JavaScript file as an `implements` relation, and 6.x does not.
 
 ## Emit mapping
 
