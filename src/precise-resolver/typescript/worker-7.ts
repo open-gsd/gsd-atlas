@@ -15,7 +15,12 @@
  * characters outside ASCII, surrogate pairs, U+2028 and CRLF line ends, so positions.ts reads the text as it is. The
  * shift is still computed from the text, so a release that keeps the mark is converted correctly too.
  *
- * A change to the files ends the native program, and the next question starts a new one over the files on disk.
+ * Each config is held as its own snapshot. An `update` only notes the paths for the programs they belong to; the next
+ * question of such a program makes its next snapshot from the one held, with those paths, and disposes the old one once
+ * the new one is in use (T-06-54). A config that changed is closed, and opened again at its next question.
+ *
+ * The interface reports no count of the files the native program reads, so `reads` is counted here: the files a program
+ * gained, and those it holds that it was told to read again.
  */
 import { existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -25,7 +30,8 @@ import type * as AstIs from 'typescript-7/ast/is';
 import type * as Sync from 'typescript-7/sync';
 import { lineStarts, offsetOf, positionOf, stripBom } from './positions.ts';
 import type { Site, Target } from './protocol.ts';
-import type { CompilerBackend } from './worker.ts';
+import { collectRelationsSeven } from './relations-7.ts';
+import type { BackendFailure, CompilerBackend } from './worker.ts';
 
 /** Declarations one site may report: the same cap as the TypeScript 6 side. */
 const MAX_TARGETS = 64;
@@ -37,10 +43,19 @@ interface FileInfo {
   readonly starts: readonly number[];
 }
 
-/** One config the native program holds open. */
+/** What an `update` told a held program, as absolute file names, applied at its next question. */
+interface Dirty {
+  readonly changed: Set<string>;
+  /** Paths that may be new files to this program. */
+  readonly created: Set<string>;
+  readonly deleted: Set<string>;
+}
+
+/** One config the native program holds open, in a snapshot of its own. */
 interface Held {
-  readonly project: Sync.Project;
-  readonly files: Map<string, FileInfo>;
+  snapshot: Sync.Snapshot;
+  project: Sync.Project;
+  dirty: Dirty | undefined;
 }
 
 /** A running native program and the projects opened in it. */
@@ -117,33 +132,98 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
   }
   const { sync, ast, is } = loaded;
 
+  /** A file that did not change stays the same object from one snapshot to the next, so its line table is kept with it. */
+  const infos = new WeakMap<Ast.SourceFile, FileInfo>();
+  let readsSinceReport = 0;
+
   const shut = (): void => {
     if (current !== undefined) end(current.api);
     current = undefined;
   };
 
-  /** The held project of `config`, opened on first use; undefined when the program has no project for it. */
+  /** Makes the next snapshot of `held` from what it was told; undefined when the program has no project for `file` any more. */
+  const refresh = (held: Held, { changed, created, deleted }: Dirty, file: string): Held | undefined => {
+    const known = new Set<string>(held.project.program.getSourceFileNames());
+    const previous = held.snapshot;
+    const next = previous.update({ fileNotifications: { changed: [...changed], created: [...created], deleted: [...deleted] }, ensurePrograms: true });
+    const project = next.getConfiguredProject(file);
+    held.dirty = undefined;
+    if (project !== undefined) {
+      held.snapshot = next;
+      held.project = project;
+      readsSinceReport += project.program.getSourceFileNames().filter((name) => !known.has(name) || changed.has(name)).length;
+    } else {
+      next.dispose();
+    }
+    // The interface gives the old snapshot back when nothing of it changed.
+    if (next !== previous) previous.dispose();
+    return project === undefined ? undefined : held;
+  };
+
+  /** The held project of `config` as the files are now; undefined when the program has no project for it. */
   const projectOf = (open: Open, config: string): Held | undefined => {
-    let held = open.projects.get(config);
-    if (held !== undefined) return held;
     const file = `${rootPosix}/${config}`;
+    let held = open.projects.get(config);
+    if (held !== undefined) {
+      if (held.dirty !== undefined) held = refresh(held, held.dirty, file);
+      if (held === undefined) open.projects.delete(config);
+      return held;
+    }
     const snapshot = open.api.createSnapshot({ openProjects: [file] });
     const project = snapshot.getConfiguredProject(file);
     if (project === undefined) {
       snapshot.dispose();
       return undefined;
     }
-    held = { project, files: new Map() };
+    held = { snapshot, project, dirty: undefined };
     open.projects.set(config, held);
+    readsSinceReport += project.program.getSourceFileNames().length;
     return held;
   };
 
-  const infoOf = (held: Held, file: Ast.SourceFile): FileInfo => {
-    let info = held.files.get(file.fileName);
+  /**
+   * Notes `changed` and `removed` for the held programs. A program that holds a changed path reads it again. A path that is
+   * new (`added`), or that no program holds, may be a new file to each of the others, which may now include or import it.
+   * A new path is told also when some program holds it: that one may have been opened after the file was written. An edit of
+   * a file that was there before concerns only the programs that hold it. Nothing is read or rebuilt here.
+   */
+  const note = (open: Open, changed: readonly string[], removed: readonly string[], added: ReadonlySet<string>): void => {
+    for (const [config, held] of [...open.projects]) {
+      // A changed config may mean other options or other files: that project is opened again when it is next asked.
+      if (changed.includes(config) || removed.includes(config)) {
+        held.snapshot.dispose();
+        open.projects.delete(config);
+      }
+    }
+    const all = [...open.projects.values()];
+    const holds = (held: Held, file: string): boolean => held.project.program.getSourceFileMetadata(file) !== undefined;
+    const dirtyOf = (held: Held): Dirty => (held.dirty ??= { changed: new Set<string>(), created: new Set<string>(), deleted: new Set<string>() });
+    for (const rel of changed) {
+      const file = `${rootPosix}/${rel}`;
+      const holders = new Set(all.filter((held) => holds(held, file)));
+      for (const held of holders.size === 0 || added.has(rel) ? all : holders) {
+        const dirty = dirtyOf(held);
+        dirty.deleted.delete(file);
+        (holders.has(held) ? dirty.changed : dirty.created).add(file);
+      }
+    }
+    for (const rel of removed) {
+      const file = `${rootPosix}/${rel}`;
+      for (const held of all) {
+        // Noted before and gone again before any question: there is nothing to read.
+        held.dirty?.changed.delete(file);
+        held.dirty?.created.delete(file);
+        if (holds(held, file)) dirtyOf(held).deleted.add(file);
+      }
+    }
+  };
+
+  const infoOf = (file: Ast.SourceFile): FileInfo => {
+    let info = infos.get(file);
     if (info === undefined) {
       const body = stripBom(file.text);
       info = { body, shift: file.text.length - body.length, starts: lineStarts(body) };
-      held.files.set(file.fileName, info);
+      infos.set(file, info);
     }
     return info;
   };
@@ -191,7 +271,7 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
     const file = declaration.getSourceFile();
     const repoPath = repoPathOf(held, file);
     if (repoPath === undefined) return undefined;
-    const info = infoOf(held, file);
+    const info = infoOf(file);
     const startAt = nameNode.getStart(file) - info.shift;
     if (startAt < 0) return undefined;
     const { row, col } = positionOf(info.starts, startAt);
@@ -227,7 +307,7 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
   const resolveSite = (held: Held, site: Site): Target[] => {
     const file = held.project.program.getSourceFile(`${rootPosix}/${site.path}`);
     if (file === undefined) return [];
-    const info = infoOf(held, file);
+    const info = infoOf(file);
     const offset = offsetOf(info.starts, site.row, site.col);
     if (offset === undefined || info.body.slice(offset, offset + site.name.length) !== site.name) return [];
     const node = identifierAt(file, offset + info.shift);
@@ -236,28 +316,51 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
     return symbol === undefined ? [] : targetsOf(held, symbol);
   };
 
+  /** What `work` makes of the held project of `config`, or why the config cannot be answered for. */
+  const ask = <T>(config: string, work: (held: Held) => T): T | BackendFailure => {
+    try {
+      const held = projectOf((current ??= start(loaded)), config);
+      return held === undefined ? { code: 'config_unreadable', message: 'the config could not be read' } : work(held);
+    } catch (error) {
+      // The program may have ended: the next question starts a new one.
+      shut();
+      throw error;
+    }
+  };
+
   return {
-    resolve(config, sites, answer) {
-      try {
-        const held = projectOf((current ??= start(loaded)), config);
-        if (held === undefined) return { code: 'config_unreadable', message: 'the config could not be read' };
+    resolve: (config, sites, answer) =>
+      ask(config, (held) => {
         for (const site of sites) {
           const targets = resolveSite(held, site);
           if (targets.length > 0) answer(site, targets);
         }
         return undefined;
-      } catch (error) {
-        // The program may have ended: the next question starts a new one.
+      }),
+    relations: (config, files, found) =>
+      ask(config, (held) => {
+        const sources = files.flatMap((file) => held.project.program.getSourceFile(`${rootPosix}/${file}`) ?? []);
+        const relations = collectRelationsSeven(held.project, sources, { ast, is, targetOf: (declaration) => targetOf(held, declaration), maxDeclarations: MAX_TARGETS });
+        let answered = 0;
+        for (const ofFile of relations) {
+          if (ofFile.length > 0) answered += 1;
+          for (const relation of ofFile) found(relation);
+        }
+        return { answered };
+      }),
+    update(changed, removed, added = []) {
+      try {
+        if (current !== undefined) note(current, changed, removed, new Set(added));
+      } catch {
+        // The program may have ended: the next question starts a new one over the files as they are.
         shut();
-        throw error;
       }
     },
-    // Relations of a 7.x project are not asked yet (plan 06-24). Saying so fails the request: "none" would be cached as an answer.
-    relations: () => ({ code: 'relations_unsupported', message: 'relations of a TypeScript 7 project are not answered' }),
-    update(changed, removed) {
-      if (changed.length > 0 || removed.length > 0) shut();
+    status() {
+      const reads = readsSinceReport;
+      readsSinceReport = 0;
+      return { programs: current?.projects.size ?? 0, reads };
     },
-    status: () => ({ programs: current?.projects.size ?? 0 }),
     close: shut,
   };
 }

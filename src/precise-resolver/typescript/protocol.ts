@@ -92,6 +92,8 @@ export const RequestSchema = z.discriminatedUnion('t', [
     id: Id,
     changed: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(PRECISE_LIMITS.sitesPerRequest),
     removed: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(PRECISE_LIMITS.sitesPerRequest),
+    /** The paths of `changed` that the overlay did not hold before (plan 06-24); left out when there is none. */
+    added: z.array(z.string().min(1).max(MAX_PATH_CHARS)).max(PRECISE_LIMITS.sitesPerRequest).optional(),
   }),
   z.strictObject({ t: z.literal('ping'), id: Id }),
 ]);
