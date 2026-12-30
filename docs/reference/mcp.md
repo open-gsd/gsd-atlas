@@ -422,6 +422,7 @@ The Code Map is the part of Atlas that `atlas_impact` asks. `code_map` shows wha
 | `version` | The version of the back-end, or `null` when it is not known. The version of the alpha is the version of Atlas. |
 | `tiers[]` | The tiers that answer: `grammar`, `precise`, `platform`. |
 | `synced` | `current`: the store has each change that Atlas was told of. `behind`: it does not, or Atlas can fail to see a change. `none`: the back-end has read nothing of the worktree. |
+| `watermark` | The `seq` of the index that the back-end has read for the worktree. For the alpha it is the `watermark.seq` of an answer of `atlas_impact`, thus the two can be compared. `null` when the back-end has none or it is not known: it is `off` or `failed`, or it has read nothing of the worktree. |
 | `reason` | Only when `state` is `failed`: `no_index`, `closed` or `internal_error`. The text of the failure is not given. |
 | `as_of` | `last_request` when the worktree is asleep. The entry is then what it was when the worktree fell asleep. |
 

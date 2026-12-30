@@ -9,18 +9,19 @@ requires:
     provides: the BackEnd contract with `status(worktree)`, the alpha back-end, the routing table and `pending` content
 provides:
   - "`code_map` in the data of `status --json` and `atlas_status`, and at most 8 text lines of it in `gsd-atlas status`"
+  - "`back_ends[].watermark`: the `seq` that an answer of the back-end gives as its watermark, or `null`"
   - "the gap `stale`, with the number of files not read, on an answer of a back-end that is behind"
   - "`Indexer.unread(worktree)`: the paths the Indexer was told of and has not read, from memory"
   - "`Tenant.mapReading(worktree)`: what is known of a worktree without reading, starting or waking anything"
 affects: [codegraph adapter, atlas_status, atlas_impact]
 
 actuals:
-  tokens: 104920
+  tokens: 114301
   basis: touched
   tasks: 2
-  commits: 4
+  commits: 7
 plan_head_before: 0b45aa837644146ec7977672e235f8bd925366f1
-plan_head_after: 589c52e2545371d0be71071eacc9e15ecda6cb00
+plan_head_after: 05b2f401f50bb69c9b9645f3180c5959f1d29419
 
 tech-stack:
   added: []
@@ -68,14 +69,19 @@ coverage:
         status: pass
     human_judgment: false
   - id: D2
-    description: "Which snapshot a back-end has read is shown as `synced`: current, behind or none. No snapshot id and no watermark number is shown per back-end"
+    description: "Each back-end shows its watermark, the number that an answer gives at a quiet moment, and `synced` compares it with the files: current, behind or none. A sleeping worktree keeps its number"
     requirement: "MAP-02"
     verification:
+      - kind: integration
+        ref: "src/host/host.test.ts#between a change and its indexing the alpha is behind, and an answer says how many files it has not read"
+        status: pass
+      - kind: integration
+        ref: "src/host/host.test.ts#a sleeping worktree is shown as at its last request, and status does not wake it"
+        status: pass
       - kind: unit
         ref: "src/code-map/status.test.ts#a back-end that has read nothing is `none`, also while there is work to do"
         status: pass
-    human_judgment: true
-    rationale: "The plan truth and success criterion 1 speak of the snapshot and the watermark per back-end. A person must decide if the three values meet them"
+    human_judgment: false
   - id: D3
     description: "A back-end that is behind is shown as behind, and its answers carry the gap `stale` with the number of files not read"
     requirement: "MAP-08"
@@ -118,7 +124,7 @@ coverage:
     human_judgment: true
     rationale: "The reviewer result of each new text in 06-STE100-REVIEW.md is open"
 
-duration: 25min
+duration: 29min
 completed: 2026-12-30
 status: complete
 ---
@@ -129,16 +135,17 @@ status: complete
 
 ## Performance
 
-- **Duration:** 25 min
+- **Duration:** 29 min
 - **Started:** 2026-12-30T17:44:45Z
-- **Completed:** 2026-12-30T18:09:18Z
+- **Completed:** 2026-12-30T18:13:58Z
 - **Tasks:** 2
 - **Files modified:** 30
 
 ## Accomplishments
 
 - `code_map` in both ways of asking, made for the asked worktree only (T-06-76)
-- At most 8 lines for a person in `gsd-atlas status`
+- The watermark of each back-end, which a reader can compare with the watermark of an `atlas_impact` answer
+- At most 8 lines for a person in `gsd-atlas status`, without the number
 - The gap `stale` with the number of files not read, and the degraded code `stale`
 - A file whose content `pending` gives is not counted as not read
 
@@ -162,6 +169,9 @@ A sleeping worktree shows the reading taken when it fell asleep. Files that chan
 
 1. **Task 1: The state of each back-end and the table** - `13c94500` (test), `beac3ef7` (feat)
 2. **Task 2: Wire it and mark answers that are behind** - `44afe0b9` (test), `589c52e2` (feat)
+3. **Addition: the watermark per back-end (MAP-02, MAP-08)** - `a20dc7cd` (test), `05b2f401` (fix)
+
+The addition: the test run before the fix had 41 pass and 8 fail (`RED_EVIDENCE_OK`). After the fix, the tests of the touched files and modules gave 1203 tests: 1202 pass, 1 skipped, 0 fail. Typecheck, lint and `schema:check` were clean. The fix also put back three missing spaces in import lists.
 
 ## Verification
 
@@ -236,4 +246,4 @@ A second back-end joins by giving a `status(worktree)` of its own to `mapStatus`
 
 ## Self-Check: PASSED
 
-The four task commits are in the branch, the four created files are there, and the coverage block was read with no error.
+The six test, feat and fix commits are in the branch, the four created files are there, and the coverage block was read with no error.
