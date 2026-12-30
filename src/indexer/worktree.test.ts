@@ -854,3 +854,55 @@ describe('Indexer branch switches: only the changed files are parsed and each br
     assert.equal(engine.sources.length, 3, 'src/main.ts, src/b.ts, and src/b/index.ts once each');
   });
 });
+
+describe('a start that covers no worktree, and one worktree at a time', () => {
+  /** Two linked worktrees, built, and a second Indexer told to cover none of them. */
+  async function twoAsleep(t: TestContext) {
+    const manual = createManualEventSource();
+    const world = await makeWorld(t, { files: THREE_FILES });
+    const roots = [await world.addWorktree('one'), await world.addWorktree('two')] as const;
+    for (const root of roots) await world.indexer.build(root);
+    await world.indexer.stop();
+    const next = world.another({ source: manual.source });
+    await next.start({ worktrees: [] });
+    return { world, manual, roots, next };
+  }
+
+  it('attach covers one, and detach ends that and keeps its overlay', async (t) => {
+    const { world, manual, roots, next } = await twoAsleep(t);
+    const [one, two] = roots;
+    assert.equal(manual.subscriptions(), 0, 'no worktree is watched');
+
+    await next.attach(one);
+    assert.equal(manual.subscriptions(), 1);
+
+    await next.detach(one);
+    assert.equal(manual.subscriptions(), 0);
+    assert.equal(await namesIn(world, one, 'helper'), 1, 'the overlay stays');
+    await next.detach(two);
+    assert.deepEqual(next.status().unwatched, [], 'a root that was never covered is left alone');
+  });
+
+  it('an attach whose Reconcile fails rejects and passes that worktree over', async (t) => {
+    const { world, manual, roots, next } = await twoAsleep(t);
+    const [bad, good] = roots;
+    await damageIndex(world, bad);
+
+    await assert.rejects(next.attach(bad), { code: 'git_failed' });
+    assert.deepEqual(next.status().unwatched, [{ worktree: bad, code: 'git_failed' }]);
+    await next.attach(good);
+    assert.equal(manual.subscriptions(), 1, 'the other one is covered');
+  });
+
+  it('a worktree removed while nothing covers it is dropped when git says the worktrees changed', async (t) => {
+    const { world, manual, roots } = await twoAsleep(t);
+    const [one, two] = roots;
+
+    await world.repo.git(['worktree', 'remove', '--force', one]);
+    manual.emitWorktrees();
+
+    await eventually(async () => (await namesIn(world, one, 'helper')) === null, 'its overlay to be dropped');
+    assert.equal(await namesIn(world, two, 'helper'), 1, 'the other one keeps its own');
+    assert.equal(manual.subscriptions(), 0, 'and nothing was covered for it');
+  });
+});

@@ -80,6 +80,16 @@ const heldReader = (reader: Reader, held: ReturnType<typeof hold>): Reader =>
   });
 
 describe('start-up Reconcile deadline', () => {
+  it('opening a tenant wakes no worktree; Host.warm and src/host/warm.ts open no tenant and call no use', async (t) => {
+    const { open } = await indexedWorld(t);
+    const scripted = scriptedIndexers({ start: 'now' });
+    const tenant = await open({ indexerFactory: scripted.factory });
+    await eventually(async () => (await tenant.status()).startup === 'ready', 'start-up to be ready');
+    await settle(20);
+    assert.deepEqual(scripted.made[0]?.starts, [[]]);
+    assert.deepEqual(scripted.made[0]?.attaches, []);
+  });
+
   it('reconciling: the first request waits for the approved deadline, then is answered degraded; the code stays until start settles', async (t) => {
     const { repo, open } = await indexedWorld(t);
     const fake = new FakeClock(1_000_000);
@@ -88,7 +98,7 @@ describe('start-up Reconcile deadline', () => {
     const tenant = await open({ clock, indexerFactory: scripted.factory });
     assert.equal((await tenant.status()).startup, 'pending');
     await started(scripted);
-    assert.deepEqual(scripted.made[0]?.starts[0], [repo.dir], 'start covers exactly the worktrees the store indexes');
+    assert.deepEqual(scripted.made[0]?.starts[0], [], 'the start covers no worktree');
 
     let settled = false;
     const first = tenant.handle(find('helper', repo.dir), repo.dir).then((reply) => {
@@ -111,6 +121,7 @@ describe('start-up Reconcile deadline', () => {
 
     scripted.releaseStart();
     await eventually(async () => (await tenant.status()).startup === 'ready', 'start-up to be ready');
+    assert.deepEqual(scripted.made[0]?.attaches, [repo.dir], 'the worktree asked about was woken, once');
     const third = await tenant.handle(find('helper', repo.dir), repo.dir);
     assert.equal(third.ok, true);
     assert.equal(reconciling(third), false, 'reconciling ends with the start-up');
@@ -337,5 +348,42 @@ describe('start-up with a worktree git cannot read', () => {
     const status = await tenant.status();
     assert.equal(status.startup, 'ready');
     assert.equal(status.startError, undefined);
+  });
+});
+
+describe('one worktree wakes while another is asked about', () => {
+  it('the wake of another worktree does not mark an answer reconciling', async (t) => {
+    const { repo, tmp, open } = await makeTenantWorld(t);
+    const where = path.join(tmp.path, 'wt-slow');
+    await repo.git(['worktree', 'add', '-b', 'slow', where]);
+    const slow = realPath(where);
+    const first = await open();
+    for (const root of [repo.dir, slow]) assert.equal((await first.build(root)).ok, true);
+    await first.close();
+
+    const clock = new FakeClock(1_000_000);
+    const scripted = scriptedIndexers({ start: 'now' });
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tenant = await open({
+      clock,
+      indexerFactory: (deps) => {
+        const indexer = scripted.factory(deps);
+        const attach = indexer.attach.bind(indexer) as (root: string) => Promise<void>;
+        return Object.assign(indexer, { attach: (root: string) => (root === slow ? held : attach(root)) });
+      },
+    });
+
+    const waiting = tenant.handle(find('helper', slow), slow);
+    const other = await within(tenant.handle(find('helper', repo.dir), repo.dir), 'the answer about the other worktree');
+    assert.equal(other.ok, true, JSON.stringify(other.diagnostics));
+    assert.equal(reconciling(other), false);
+
+    await clock.advance(DEADLINE);
+    await eventually(async () => (await tenant.status()).startup === 'pending', 'the wake to be under way');
+    assert.ok(reconciling(await within(waiting, 'the answer that waited for its own wake')));
+    release();
   });
 });

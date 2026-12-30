@@ -190,6 +190,7 @@ export function scriptedIndexers(options: ScriptedOptions = {}): ScriptedIndexer
         else indexer.attaches.push(...(second ?? []));
         return Promise.resolve();
       },
+      detach: () => Promise.resolve(),
       start(startOptions) {
         indexer.starts.push(startOptions?.worktrees);
         log.push('start');

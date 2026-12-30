@@ -201,6 +201,7 @@ export interface StartOptions {
    * The worktree roots to cover. Absent: every worktree of the repository, and a worktree added later is covered
    * too. Named: only these (a worktree removed later is still dropped); nothing else is indexed without a build.
    * One that is gone, may not be watched or cannot be reconciled is passed over and the others are covered.
+   * Empty: no worktree is covered until `attach`; the writer slot is taken and the common git directory is watched.
    */
   readonly worktrees?: readonly string[];
 }
@@ -224,8 +225,14 @@ export interface Indexer {
    * Cover one more worktree: subscribe its root (and the git directory, once), then Reconcile it. The Tenant calls
    * this after a successful build. Throws `IndexerError` (`unknown_worktree`, `lease_held`, `stopped`). A `stop()`
    * during the Reconcile ends it early and the call still resolves; `stopped` is for a call made after `stop()`.
+   * A Reconcile that fails for this worktree alone rejects with its error and passes it over, as `start` does.
    */
   attach(worktree: string): Promise<void>;
+  /**
+   * End covering one worktree: its subscription is closed, the call waits for its Reconcile in progress, and the
+   * overlay stays in the store. Nothing happens for a root that is not covered, or after `stop()`.
+   */
+  detach(worktree: string): Promise<void>;
   /**
    * Start covering the repository: subscribe the worktrees (see {@link StartOptions}) and the common git
    * directory, Reconcile each worktree at the `indexing` priority, and arm the idle timer. Resolves when the

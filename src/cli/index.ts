@@ -13,8 +13,8 @@ import { createReadStream, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION, guideLines } from '../host-client/index.ts';
-import type { Envelope, GuideStatus, GuidedRefusal, HostClient, IndexStateData, Request } from '../host-client/index.ts';
+import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION, guideLines, worktreeLines } from '../host-client/index.ts';
+import type { Envelope, GuideStatus, GuidedRefusal, HostClient, IndexStateData, Request, WorktreeStateLike } from '../host-client/index.ts';
 import { runAllow } from './allow.ts';
 import { runBug } from './bug.ts';
 import { runCheckCommand } from './check.ts';
@@ -111,6 +111,16 @@ function guideText(data: unknown): string | null {
   return guide === undefined
     ? null
     : guideLines(guide)
+        .map((line) => `gsd-atlas: ${oneLine(line)}\n`)
+        .join('');
+}
+
+/** `health` as text: what each worktree costs now, one line each. */
+function worktreeText(data: unknown): string | null {
+  const states = (data as { readonly states?: readonly WorktreeStateLike[] } | null)?.states;
+  return states === undefined
+    ? null
+    : worktreeLines(states)
         .map((line) => `gsd-atlas: ${oneLine(line)}\n`)
         .join('');
 }
@@ -496,7 +506,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       if (!input.ok) {
         return usageError(io, input.message);
       }
-      const text = command.request === 'status' && values.json !== true ? guideText : undefined;
+      const status = command.request === 'status' && values.json !== true ? guideText : undefined;
+      const text = command.name === 'health' ? worktreeText : status;
       return send(io, requestFor(command, input.input), command.request === 'rate' ? ratedLine : text);
     }
   }

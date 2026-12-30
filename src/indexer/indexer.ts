@@ -584,12 +584,15 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     const listed = await listWorktrees();
     const commonDir = await commonDirOf();
     if (passedOver.size > 0) await coverReturned(listed);
-    // A passed-over root that git no longer lists was removed: its overlay goes like any other.
+    // A passed-over root that git no longer lists was removed: its overlay goes like any other. So does the overlay of
+    // one that nothing covers because nobody asked for it, when only named worktrees are covered.
     const listedRoots = new Set(listed.map((info) => info.path));
+    const stored = coverAll ? [] : (await deps.store.status()).worktrees.map((entry) => entry.worktree);
+    const unlisted = [...passedOver.keys(), ...stored].filter((root) => !listedRoots.has(root));
     await syncWorktrees({
       listed,
       commonDir,
-      covered: [...covered.keys(), ...[...passedOver.keys()].filter((root) => !listedRoots.has(root))],
+      covered: [...new Set([...covered.keys(), ...unlisted])],
       addNew: coverAll,
       subscribe: async (root, gitDirName) => {
         // A passed-over root had its turn above.
@@ -688,6 +691,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           else passedOver.set(root, 'gone');
         }
       }
+      // Told to cover nothing yet: the writer slot is still taken now, so that upkeep cannot take it from a later attach.
+      if (options.worktrees !== undefined && targets.length === 0) takeWriter();
       armIdle();
       // Every subscription first, so an edit made while the first Reconcile runs is not missed.
       await watchGitDir(await commonDirOf());
@@ -730,8 +735,16 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         // In turn with the changes to the worktree set: a retry that fails meanwhile must not uncover what is opening.
         await inTurn(async () => {
           await cover(first, name);
-          // A run that began before the watch opened may have missed an edit.
-          await requestReconcile(first, 'indexing', true).catch(unlessStopped);
+          try {
+            // A run that began before the watch opened may have missed an edit.
+            await requestReconcile(first, 'indexing', true);
+          } catch (error) {
+            if (stopped) return;
+            // As at the start: it is passed over, the idle timer tries it again, and the caller is told. One that is
+            // passed over already stays as it is until that retry.
+            if (!isAboutTheIndexer(error) && !passedOver.has(first)) await passOver(first, error);
+            throw error;
+          }
           passedOver.delete(first);
         });
         return;
@@ -745,6 +758,16 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         }
         unsubscribes.push(unsubscribe);
       }
+    },
+
+    detach(root: string): Promise<void> {
+      if (stopped) return Promise.resolve();
+      return inTurn(async () => {
+        await uncover(root);
+        passedOver.delete(root);
+        const slot = slots.get(root);
+        await Promise.allSettled([slot?.current, slot?.next]);
+      });
     },
 
     refresh(worktree: string): Promise<RefreshOutcome> {

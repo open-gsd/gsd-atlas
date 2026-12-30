@@ -78,22 +78,30 @@ async function twoBuilt(t: TestContext) {
 }
 
 describe('Host: a worktree the start-up passed over', () => {
-  /** It is there again, holding a new file: its answers say `stale` until `notice` makes the Indexer look. */
+  /** It is there again, holding a new file: it is named as unwatched until `notice` makes the Indexer look. */
   async function comesBack(away: string, host: Awaited<ReturnType<typeof restarted>>, world: World, notice: () => Promise<void> | void) {
     writeFiles(away, { 'new.toy': 'fn arrived {\n}\n' });
-    const first = await host.ask('code_find', { name: 'arrived', repo: away });
-    assert.equal(first.ok, true, JSON.stringify(first.diagnostics));
-    assert.doesNotMatch(JSON.stringify(first.data), /new\.toy/);
-    assert.equal(isStale(first), true, 'nothing watches it yet');
+    assert.equal((await host.status()).indexer?.unwatched.length, 1, 'nothing watches it yet');
     assert.equal(isStale(await host.ask('code_find', { name: 'helper', repo: world.repo.dir })), false, 'the other one is watched');
 
     await notice();
-    await eventually(async () => {
-      const found = await host.ask('code_find', { name: 'arrived', repo: away });
-      return JSON.stringify(found.data).includes('new.toy') && !isStale(found);
-    }, 'the worktree to be watched again');
-    assert.deepEqual((await host.status()).indexer?.unwatched, []);
+    await eventually(async () => (await host.status()).indexer?.unwatched.length === 0, 'the worktree to be watched again');
+    const found = await host.ask('code_find', { name: 'arrived', repo: away });
+    assert.match(JSON.stringify(found.data), /new\.toy/, JSON.stringify(found.diagnostics));
+    assert.equal(isStale(found), false);
   }
+
+  it('moved back, the first question about it wakes it and is answered current', async (t) => {
+    const { world, away } = await twoBuilt(t);
+    fs.renameSync(away, `${away}.moved`);
+    const host = await restarted(world);
+    fs.renameSync(`${away}.moved`, away);
+    writeFiles(away, { 'new.toy': 'fn arrived {\n}\n' });
+    const found = await host.ask('code_find', { name: 'arrived', repo: away });
+    assert.match(JSON.stringify(found.data), /new\.toy/, JSON.stringify(found.diagnostics));
+    assert.equal(isStale(found), false);
+    assert.deepEqual((await host.status()).indexer?.unwatched, []);
+  });
 
   it('moved back, it is covered at the next idle tick', async (t) => {
     const { world, clock, away } = await twoBuilt(t);

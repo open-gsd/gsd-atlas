@@ -4,11 +4,12 @@
  * value statistics (tokens saved, calls avoided; value-dashboard ADR decision 10). The stale paths and the failed
  * paths are counted and never listed, and the path the store moved a corrupt file to is reduced to a flag.
  */
+import path from 'node:path';
 import type { DegradedCode, Envelope } from '../facts/index.ts';
 import { okEnvelope } from '../facts/index.ts';
 import { cleanField } from './cite.ts';
 import { ATLAS_STATUS_SCHEMA, errorEnvelope, withDegraded } from './envelope.ts';
-import type { GuideStatus, IndexerStatusLike, PolicyMode, RuleCounts, RuleStatus, StatusPort } from './types.ts';
+import type { GuideStatus, IndexerStatusLike, PolicyMode, RuleCounts, RuleStatus, StatusPort, WorktreeStateLike } from './types.ts';
 
 /**
  * The policy mode until the Policy module lands in Phase 7 (the module does not exist yet). The Host's status port
@@ -24,7 +25,15 @@ export const POLICY_OFF: PolicyMode = 'off';
 export const BUG_HINT = 'something went wrong; run gsd-atlas bug';
 
 /** Why the index is degraded, in the fixed order reasons are reported. */
-export const HEALTH_REASONS = ['follower', 'rebuilding', 'reconciling', 'stale_files', 'watch_fallback', 'indexer_failures'] as const;
+export const HEALTH_REASONS = [
+  'follower',
+  'rebuilding',
+  'reconciling',
+  'stale_files',
+  'watch_fallback',
+  'indexer_failures',
+  'worktree_failed',
+] as const;
 
 export type HealthReason = (typeof HEALTH_REASONS)[number];
 
@@ -41,6 +50,8 @@ export interface StatusSnapshot {
   /** The repository root the request named; null when it named none. */
   readonly repo: string | null;
   readonly worktrees: readonly { readonly worktree: string; readonly seq: number; readonly staleCount: number }[];
+  /** Each known worktree, whether it is asleep, waking or awake, and why (ADR 65 section 1). */
+  readonly states: readonly WorktreeStateLike[];
   readonly store: {
     readonly schemaVersion: number;
     readonly sizeBytes: number;
@@ -232,6 +243,19 @@ export function guideLines(guide: GuideStatus): string[] {
   return [...said, ...refusalLines(guide), outageLine(guide), ...pendingLines(guide)];
 }
 
+/** Why a worktree is in its state, in words. The reasons are a closed list (ADR 65): none holds repository text. */
+const WORKTREE_REASON_WORDS: Readonly<Record<string, string>> = {
+  not_used_yet: 'not used yet',
+  requested: 'asked about',
+  wake_failed: 'could not be woken',
+  follower: 'another process holds the writer',
+};
+
+/** The worktree states as text: one line for each, under the folder's own name. */
+export function worktreeLines(states: readonly WorktreeStateLike[]): string[] {
+  return states.map(({ worktree, state, reason }) => `${path.basename(worktree)}: ${state} (${WORKTREE_REASON_WORDS[reason] ?? reason})`);
+}
+
 const UNAVAILABLE_MESSAGE ='The index status is not available from this host right now.';
 
 const unavailable = (message: string): Envelope => errorEnvelope('unavailable', message);
@@ -245,6 +269,7 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
     const indexer = ports.indexer();
     const governor = ports.governor();
     const worktrees = store.worktrees.map((entry) => ({ worktree: cleanField(entry.worktree), seq: entry.seq, staleCount: entry.stalePaths }));
+    const states = ports.worktreeStates().map(({ worktree, state, reason }) => ({ worktree: cleanField(worktree), state, reason }));
 
     const reasons: HealthReason[] = [];
     const add = (reason: HealthReason, when: boolean): void => {
@@ -256,11 +281,14 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
     add('stale_files', worktrees.some((entry) => entry.staleCount > 0));
     add('watch_fallback', indexer !== null && indexer.watchMode === 'reconcile-only');
     add('indexer_failures', indexer !== null && indexer.failed.length > 0);
+    // A sleeping worktree is no fault; one that could not be woken is.
+    add('worktree_failed', states.some((each) => each.reason === 'wake_failed'));
     const guide = await guideOf(ports, repo);
 
     snapshot = {
       repo: repo === undefined || repo === '' ? null : cleanField(repo),
       worktrees,
+      states,
       store: {
         schemaVersion: store.schemaVersion,
         sizeBytes: store.sizeBytes,
