@@ -416,7 +416,8 @@ describe('Tenant idle round', () => {
     await eventually(() => scripted.made[0]?.starts.length === 1, 'the start-up Indexer');
     assert.equal(clock.active(), 0, 'nothing is armed before the first request');
     await tenant.handle(find('helper', repo.dir), repo.dir);
-    assert.equal(clock.active(), 1);
+    // The idle timer, and the look for unused worktrees that runs while one is awake.
+    assert.deepEqual(clock.activeDelays().sort((a, b) => a - b), [IDLE, 60_000]);
     await fake.advance(IDLE);
     await eventually(async () => (await tenant.status()).idle.rounds === 1, 'the idle round to finish');
     await settle();

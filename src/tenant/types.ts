@@ -34,6 +34,10 @@ export interface TenantTuning {
   readonly maintenanceSliceMs: number;
   /** The longest the first request waits for the start-up Reconcile before it is answered `reconciling`. */
   readonly startupReconcileDeadlineMs: number;
+  /** A worktree that no request has named for longer than this falls asleep (D-03). */
+  readonly worktreeSleepAfterMs: number;
+  /** The longest a request waits for its sleeping worktree to wake before it is answered `reconciling` (D-05). */
+  readonly wakeWaitMs: number;
   /** Quiet time (no request) before the Tenant runs one idle maintenance round. */
   readonly idleAfterMs: number;
   /** A follower retries the writer lease after a jittered delay between these two bounds. */
