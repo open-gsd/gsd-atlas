@@ -77,7 +77,9 @@ test('project-7-sync with the real alias: the typescript-7 package.json copied i
   const install = await detectTypeScriptInstall(fakeFs({ [ROOT_PACKAGE]: text }).fs, '');
   assert.equal(install.case, 'project-7-sync');
   assert.equal(install.version, '7.1.2');
-  assert.deepEqual(selectCompiler(install), { source: 'bundled', version: '6.0.3', reason: 'project compiler is 7.x with the sync layout', case: 'project-7-sync' });
+  const choice = selectCompiler(install);
+  assert.deepEqual(choice, { source: 'project', version: '7.1.2', dir: 'node_modules/typescript', case: 'project-7-sync' });
+  assert.equal(compilerFallbackDiagnostic(choice), undefined, 'a project compiler is no fallback');
 });
 
 test('project-7-unknown-layout fixture: neither subpath', async () => {
@@ -89,9 +91,40 @@ test('project-7-unknown-layout fixture: neither subpath', async () => {
   assert.deepEqual(noExports.exportKeys, []);
 });
 
-test('project-7: the unstable subpath wins when both are present', async () => {
-  const both = JSON.stringify({ version: '7.1.0', exports: { './sync': './a.js', './unstable/sync': './b.js' } });
-  assert.equal((await detectTypeScriptInstall(fakeFs({ [ROOT_PACKAGE]: both }).fs, '')).case, 'project-7-unstable');
+/** The choice for a project whose package has this version and these `exports` subpaths. */
+async function choiceFor(version: string, subpaths: readonly string[]) {
+  const text = JSON.stringify({ name: 'typescript', version, exports: Object.fromEntries(['.', ...subpaths].map((subpath) => [subpath, './x.js'])) });
+  return selectCompiler(await detectTypeScriptInstall(fakeFs({ [ROOT_PACKAGE]: text }).fs, ''));
+}
+
+const UNSTABLE_CHOICE = { source: 'bundled', version: '6.0.3', reason: 'project compiler is 7.x with the unstable layout', case: 'project-7-unstable' };
+
+test('7.0 keeps the bundled compiler', async () => {
+  assert.deepEqual(await choiceFor('7.0.2', ['./unstable/sync', './unstable/async']), UNSTABLE_CHOICE);
+});
+
+test('7.0 with a published sync interface keeps the bundled compiler', async () => {
+  assert.deepEqual(await choiceFor('7.0.9', ['./sync']), UNSTABLE_CHOICE);
+  assert.deepEqual(await choiceFor('7.0.9', ['./sync', './unstable/sync']), UNSTABLE_CHOICE);
+  assert.deepEqual(await choiceFor('7.0.0-beta', ['./sync']), UNSTABLE_CHOICE);
+});
+
+test("7.1 uses the project's compiler", async () => {
+  for (const [version, subpaths] of [
+    ['7.1.0', ['./sync']],
+    ['7.1.0', ['./sync', './unstable/sync']],
+    ['7.1.0-dev.20260801', ['./sync']],
+    ['7.2.0-dev', ['./sync']],
+  ] as const) {
+    assert.deepEqual(await choiceFor(version, subpaths), { source: 'project', version, dir: 'node_modules/typescript', case: 'project-7-sync' }, `${version} ${subpaths.join(' ')}`);
+  }
+});
+
+test('a later 7 without the sync interface keeps the bundled compiler, and another major does too', async () => {
+  assert.equal((await choiceFor('7.1.0', ['./unstable/sync'])).case, 'project-7-unstable');
+  assert.equal((await choiceFor('7.3.0', [])).case, 'project-7-unknown-layout');
+  assert.equal((await choiceFor('8.0.0', ['./sync'])).case, 'project-other');
+  assert.equal((await choiceFor('8.0.0', ['./sync'])).source, 'bundled');
 });
 
 test('project-other: another major falls back to the bundled compiler', async () => {

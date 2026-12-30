@@ -109,7 +109,10 @@ export interface PreciseFacts {
    * `precise_unavailable`.
    */
   requiresOwner(path: string): boolean;
+  /** The project's compiler. */
   readonly compiler: CompilerFacts;
+  /** The compiler of one config, where packages of the repository have their own; absent when there is one only. */
+  compilerOf?(config: string): CompilerFacts;
   /** Repository-relative paths of the configs that were read, in lexical order. */
   readonly configs: readonly string[];
 }

@@ -151,6 +151,8 @@ export type TypeScriptInstallCase =
   | 'project-7-unstable'
   | 'project-7-sync'
   | 'project-7-unknown-layout'
+  /** A 7.1 whose program does not start. Reading package.json cannot show it; the compiler process finds it. */
+  | 'project-7-no-program'
   | 'project-other';
 
 /** What reading `node_modules/typescript/package.json` showed. Nothing was loaded or run. */
@@ -191,6 +193,11 @@ export interface ProjectDescription {
   /** The one config that owns `path`, or undefined when no config covers it. */
   ownerOf(path: string): string | undefined;
   readonly compiler: CompilerChoice;
+  /**
+   * The compiler of one config, where packages of the repository have their own (D-28): `compiler` for every other.
+   * Absent from a model that knows one compiler only.
+   */
+  compilerOf?(configPath: string): CompilerChoice;
   readonly diagnostics: readonly Diagnostic[];
   /**
    * Where the configs write the output of the overlay's sources (TSM-03). Computed on first use, so a caller that

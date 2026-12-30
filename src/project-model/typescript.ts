@@ -3,6 +3,7 @@ import { buildContext } from './context.ts';
 import { createFileSetMatcher, dirOf, hasHigherPriorityExtension } from './globs.ts';
 import type { FileSetMatcher } from './globs.ts';
 import { compilerFallbackDiagnostic, detectTypeScriptInstall, selectCompiler } from './install.ts';
+import type { CompilerChoice, TypeScriptInstall } from './types.ts';
 import { chooseOwner } from './owners.ts';
 import { buildEmitMap } from './emit.ts';
 import { createReadContext, discoverConfigs, effectiveConfig } from './tsconfig.ts';
@@ -39,6 +40,31 @@ function uniqueDiagnostics(all: readonly Diagnostic[]): Diagnostic[] {
     out.push(d);
   }
   return out;
+}
+
+/** A project's own TypeScript 7.1 or later, which answers through another interface than every other compiler. */
+const isOwnSeven = (choice: CompilerChoice): boolean => choice.source === 'project' && choice.case === 'project-7-sync';
+
+/**
+ * The configs that need another compiler than `primary`, the project's (D-28). Each config's own TypeScript is the one
+ * nearest its folder; it is used where it or the project's is a 7.1, because neither can answer for the other's package.
+ * Every other difference keeps the one compiler of the project.
+ */
+async function otherCompilers(fs: ProjectFs, configPaths: readonly string[], primary: CompilerChoice): Promise<Map<string, CompilerChoice>> {
+  const byDir = new Map<string, TypeScriptInstall>();
+  const others = new Map<string, CompilerChoice>();
+  for (const configPath of configPaths) {
+    const dir = dirOf(configPath);
+    let install = byDir.get(dir);
+    if (install === undefined) {
+      install = await detectTypeScriptInstall(fs, dir);
+      byDir.set(dir, install);
+    }
+    const own = selectCompiler(install);
+    const same = own.version === primary.version && own.source === primary.source;
+    if (!same && (isOwnSeven(own) || isOwnSeven(primary))) others.set(configPath, own);
+  }
+  return others;
 }
 
 /**
@@ -103,18 +129,20 @@ export function createTypeScriptProjectModel(defaultFs?: ProjectFs, options: Typ
       const firstOwner = configPaths.find((candidate) => overlay.some((p) => matches(candidate, p) && ownerOf(p) === candidate));
       const install = await detectTypeScriptInstall(fs, firstOwner === undefined ? '' : dirOf(firstOwner));
       const compiler = selectCompiler(install);
-      const fallback = compilerFallbackDiagnostic(compiler);
+      const others = await otherCompilers(fs, configPaths, compiler);
+      const fallbacks = [compiler, ...others.values()].map((choice) => compilerFallbackDiagnostic(choice)).filter((note) => note !== undefined);
 
       const configFiles = new Map<string, string>();
       for (const e of effective) for (const [file, hash] of e.hashes) configFiles.set(file, hash);
       let emit: EmitMap | undefined;
       return {
-        context: buildContext(compiler, effective.map((e) => e.hashes)),
+        context: buildContext(compiler, effective.map((e) => e.hashes), others),
         configs,
         matches,
         ownerOf,
         compiler,
-        diagnostics: uniqueDiagnostics([...ctx.diagnostics, ...install.diagnostics, ...(fallback === undefined ? [] : [fallback])]),
+        compilerOf: (configPath) => others.get(configPath) ?? compiler,
+        diagnostics: uniqueDiagnostics([...ctx.diagnostics, ...install.diagnostics, ...fallbacks]),
         // Computed on first use: the file-set differential never asks, and building it walks every source once.
         get emit(): EmitMap {
           emit ??= buildEmitMap(configs, overlay, matches);

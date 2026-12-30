@@ -12,8 +12,10 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
-import { createTempGitRepo, makeTempDir, realPath } from '../src/test-kit/index.ts';
+import { allowAll, compilerWorkerShape, createRealRunner } from '../src/command-runner/index.ts';
+import type { PreciseFacts, RefSiteKey, ResolutionContext, ResolvedEdge, SymbolLookup } from '../src/facts/index.ts';
+import { createTypeScriptResolver, resolveWorkerPath } from '../src/precise-resolver/typescript/index.ts';
+import { createTempGitRepo, installTypeScript7, installTypeScript7Program, makeTempDir, realPath } from '../src/test-kit/index.ts';
 import type { TempDir, TempGitRepo } from '../src/test-kit/index.ts';
 import { CLI_BIN, maskNonce } from './test-helpers/fixture-repo.ts';
 import { pinTestHookPort } from './test-helpers/hook-port.ts';
@@ -372,6 +374,118 @@ describe('precise refs over the real stdio server (D-07)', () => {
       });
     } finally {
       tmpPid.cleanup();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// TypeScript 7.1 (plan 06-23, D-28): the project's own compiler answers, through its published API, in the worker.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * The installed TypeScript 7.1.2 and its native program in `root/node_modules`, as `npm ci` would lay them out. Returns
+ * the compiler package's folder.
+ */
+function installSeven(root: string): string {
+  installTypeScript7Program(root);
+  return installTypeScript7(root);
+}
+
+/** Makes the copied compiler append a line to `marker` whenever a process loads its API. */
+function markLoads(compiler: string, marker: string): void {
+  fs.appendFileSync(
+    path.join(compiler, 'dist', 'api', 'sync', 'api.js'),
+    `\nimport { appendFileSync as markLoad } from 'node:fs';\nmarkLoad(${JSON.stringify(marker)}, 'loaded\\n');\n`,
+  );
+}
+
+describe('a project that has TypeScript 7 (plan 06-23, D-28)', () => {
+  it('a TypeScript 7.1 project is answered by its own compiler', async () => {
+    await withFixture(await makeFixture({ ...FILES, '.gitignore': 'node_modules/\n' }), async (fixture) => {
+      const marker = path.join(fixture.tmp.path, 'loaded.log');
+      markLoads(installSeven(fixture.dir), marker);
+      const built = await fixture.cli(['build', '--repo', fixture.dir]);
+      assert.equal(built.code, 0, built.stderr);
+      const server = fixture.mcp();
+      await server.initialize();
+      const { call } = await refsOverMcp(server, fixture);
+      const envelope = call.envelope as unknown as Envelope;
+      assert.equal(envelope.ok, true);
+      for (const code of envelope.degraded ?? []) assert.equal(code, 'reconciling', JSON.stringify(envelope.diagnostics));
+      const rows = inUser(envelope);
+      assert.equal(rows.length, 2, JSON.stringify(rowsOf(envelope)));
+      for (const row of rows) {
+        assert.equal(row.tier, 'precise');
+        assert.equal(row.confidence, 'EXTRACTED');
+      }
+      const explained = await server.callTool('code_explain', { answer_id: envelope['answer_id'], repo: fixture.dir });
+      const { compiler } = (explained.envelope.data as { tiers: { compiler: { version: string; source: string; case: string } } }).tiers;
+      assert.deepStrictEqual({ version: compiler.version, source: compiler.source, case: compiler.case }, { version: '7.1.2', source: 'project', case: 'project-7-sync' });
+      assert.ok(fs.existsSync(marker), "the worker loaded the project's own compiler");
+      const exit = await server.close();
+      assert.equal(exit.exitCode, 0, server.stderrText());
+    });
+  });
+
+  it('a compiler folder that is a link out of the repository keeps the bundled compiler and its diagnostic', async () => {
+    await withFixture(await makeFixture({ ...FILES, '.gitignore': 'node_modules/\n' }), async (fixture) => {
+      const outside = path.dirname(createRequire(import.meta.url).resolve('typescript-7/package.json'));
+      fs.mkdirSync(path.join(fixture.dir, 'node_modules'));
+      fs.symlinkSync(outside, path.join(fixture.dir, 'node_modules', 'typescript'), 'junction');
+      const built = await fixture.cli(['build', '--repo', fixture.dir]);
+      assert.equal(built.code, 0, built.stderr);
+      const server = fixture.mcp();
+      await server.initialize();
+      const { call } = await refsOverMcp(server, fixture);
+      const envelope = call.envelope as unknown as Envelope;
+      assert.ok((envelope.degraded ?? []).includes('compiler_fallback'), JSON.stringify(envelope.degraded));
+      assert.deepStrictEqual(
+        envelope.diagnostics.filter((entry) => entry.code === 'compiler_fallback').map((entry) => entry.message),
+        ['the project has no TypeScript compiler; the bundled 6.0.3 was used'],
+      );
+      assert.equal(inUser(envelope).filter((row) => row.tier === 'precise').length, 2);
+      const exit = await server.close();
+      assert.equal(exit.exitCode, 0, server.stderrText());
+    });
+  });
+
+  it('a TypeScript 7.1 worker reports what it loaded and skips an identifier with another name at the asked position', async () => {
+    const tmp = makeTempDir();
+    const root = realPath(tmp.path);
+    for (const [rel, text] of Object.entries(FILES)) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), text);
+    }
+    installSeven(root);
+    const facts: PreciseFacts = {
+      ownerOf: () => 'tsconfig.json',
+      requiresOwner: () => true,
+      compiler: { source: 'project', version: '7.1.2', dir: 'node_modules/typescript', case: 'project-7-sync' },
+      configs: ['tsconfig.json'],
+    };
+    const runner = createRealRunner({ builtinShapes: [compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() })] });
+    const resolver = createTypeScriptResolver({ runner, worktree: root, project: () => facts });
+    try {
+      const symbols: SymbolLookup = {
+        find: async () => [],
+        findIn: async (p, name) => [{ repo: 'r', path: p, qualifiedName: name, kind: 'function', span: { startLine: 0, startColumn: 7, endLine: 2, endColumn: 1 } }],
+      };
+      const context: ResolutionContext = { id: 'ctx-7', configHashes: [] };
+      const at = (column: number, name: string): RefSiteKey => ({ path: 'src/user.cts', span: { startLine: 6, startColumn: column, endLine: 6, endColumn: column + name.length }, name });
+      // Columns 9 and 22 of line 6 hold `compute` and `calc`. The last site asks column 9 for a name that is not there.
+      const edges: ResolvedEdge[] = [];
+      for await (const answer of resolver.resolve({ id: 'overlay-7', pathToHash: new Map() }, context, [at(9, 'compute'), at(22, 'calc'), at(9, 'another')], symbols)) {
+        if ('site' in answer) edges.push(answer);
+      }
+      assert.deepStrictEqual(edges.map((edge) => [edge.site.name, edge.target.path, edge.target.qualifiedName]), [
+        ['compute', 'src/lib.cts', 'compute'],
+        ['calc', 'src/lib.cts', 'compute'],
+      ]);
+      const compiler = resolver.info()?.compiler;
+      assert.deepStrictEqual({ version: compiler?.version, source: compiler?.source }, { version: '7.1.2', source: 'project' });
+    } finally {
+      await resolver.close();
+      tmp.cleanup();
     }
   });
 });
