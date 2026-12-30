@@ -1494,6 +1494,75 @@ export function defineSourceTreeContract(label: string, make: MakeSourceTree): v
       );
     });
 
+    describe('walk', () => {
+      const all = async (walk: ReturnType<SourceTree['walk']>) => {
+        const found = [];
+        for await (const one of walk) found.push(one);
+        return found;
+      };
+      const added = (files: Readonly<Record<string, string>>) =>
+        Object.entries(files)
+          .sort(byPath)
+          .map(([path, content]) => ({ path, status: 'A', before: null, after: blobId(content) }));
+
+      it(
+        'gives each commit newest first with the blobs of every file before and after, and no link or submodule',
+        withTree(HISTORY_WORLD, async ({ tree, worktree }) => {
+          const [head = '', first = ''] = await idsOfRevisions(tree, ['HEAD', 'HEAD~1']);
+          const found = await all(tree.walk(worktree, { commit: head }));
+          assert.deepEqual(found.map((one) => [one.id, one.subject, Date.parse(one.date)]), [
+            [head, 'commit 2', COMMIT_INSTANT],
+            [first, 'initial', COMMIT_INSTANT],
+          ]);
+          assert.deepEqual(found[0]?.files, [
+            { path: 'a.ts', status: 'M', before: blobId('export const a = 1;\n'), after: blobId('export const a = 2;\n') },
+            { path: 'old.ts', status: 'D', before: blobId('export const old = 1;\n'), after: null },
+            { path: 'tool.sh', status: 'A', before: null, after: blobId(HISTORY_SECOND['tool.sh'] ?? '') },
+          ]);
+          assert.deepEqual(found[1]?.files, added(HISTORY_FIRST));
+        }),
+      );
+
+      it(
+        'shows a rename as one file added and one deleted, and keeps to its limit',
+        withTree(TIMELINE_WORLD, async ({ tree, worktree }) => {
+          const [head = ''] = await idsOfRevisions(tree, ['HEAD']);
+          const found = await all(tree.walk(worktree, { commit: head }));
+          assert.deepEqual(found.map((one) => one.subject), ['commit 4', 'commit 3', 'commit 2', 'initial']);
+          const moved = blobId('one\nTWO\nthree\n');
+          assert.deepEqual(found[1]?.files, [
+            { path: 'new.ts', status: 'A', before: null, after: moved },
+            { path: 'old.ts', status: 'D', before: moved, after: null },
+          ]);
+          const two = await all(tree.walk(worktree, { commit: head, limit: 2 }));
+          assert.deepEqual(two, found.slice(0, 2));
+        }),
+      );
+
+      it(
+        'follows the parents of the commit it starts at',
+        withTree(BRANCH_WORLD, async ({ tree, worktree }) => {
+          const [topic = ''] = await idsOfRevisions(tree, ['topic']);
+          const found = await all(tree.walk(worktree, { commit: topic }));
+          assert.deepEqual(found.map((one) => one.subject), ['topic 1', 'topic 0', 'commit 2', 'initial']);
+        }),
+      );
+
+      it(
+        'refuses what git could read as something else, a commit that is not there and a look that is over',
+        withTree(TIMELINE_WORLD, async ({ tree, worktree }) => {
+          const [head = ''] = await idsOfRevisions(tree, ['HEAD']);
+          for (const question of [{ commit: 'HEAD' }, { commit: '--all' }, { commit: head, limit: 0 }, { commit: head, limit: 1.5 }, { commit: head, limit: 1_000_000 }]) {
+            await assert.rejects(all(tree.walk(worktree, question)), { code: 'invalid_argument' }, JSON.stringify(question));
+          }
+          await assert.rejects(all(tree.walk(worktree, { commit: '1'.repeat(head.length) })), { code: 'commit_not_found' });
+          const over = tree.during({ signal: AbortSignal.abort() });
+          await assert.rejects(all(over.walk(worktree, { commit: head })), { code: 'git_failed' });
+          await assert.rejects(over.timeline(worktree, { commit: head, path: 'new.ts', limit: 1 }), { code: 'git_failed' });
+        }),
+      );
+    });
+
     describe('the staged content', () => {
       it(
         'lists what is staged, not what is in the working tree',
