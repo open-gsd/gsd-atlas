@@ -757,6 +757,7 @@ describe('Indexer ensureFresh, the hash and parse race, failures and status', ()
       lastReconcile: null,
       nestedDropped: 0,
       unwatched: [],
+      unreadable: [],
     });
     await world.indexer.build(world.dir);
     assert.equal(world.indexer.status().lastIndexedAt, 1000, 'the injected clock, not the wall clock');
@@ -780,6 +781,7 @@ describe('Indexer ensureFresh, the hash and parse race, failures and status', ()
       lastReconcile: null,
       nestedDropped: 0,
       unwatched: [],
+      unreadable: [],
     });
 
     const manual = createManualEventSource();

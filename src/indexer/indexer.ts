@@ -211,7 +211,9 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     return work;
   };
 
+  /** The writer slot. Never after a stop: a caller that was still starting would take it and nothing would give it back. */
   function takeWriter(): Writer {
+    assertRunning();
     if (writer !== undefined) return writer;
     try {
       writer = deps.store.writer();
@@ -882,6 +884,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           const startedAt = deps.clock.now();
           let processed = 0;
           for (let from = 0; from < stale.length; from += REFRESH_CHUNK) {
+            assertRunning();
             const results = await processBatch(ctx, refreshing, worktree, stale.slice(from, from + REFRESH_CHUNK), {
               job: { cls: 'maintenance' },
               force: true,
