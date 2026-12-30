@@ -20,7 +20,7 @@ import { createManualEventSource } from '../../indexer/index.ts';
 import { createTempGitRepo, installTypeScript7, installTypeScript7Program, makeTempDir, realPath } from '../../test-kit/index.ts';
 import type { TempDir, TempGitRepo } from '../../test-kit/index.ts';
 import { definePreciseResolverContract } from '../contract.ts';
-import type { PreciseResolverSubject, RelationCase, RelationRow } from '../contract.ts';
+import type { PreciseResolverSubject, RelationCase, RelationRow, UpdateCase } from '../contract.ts';
 import { bundledCompilerDir, createTypeScriptResolver, createTypeScriptTier, mapTarget, resolveWorkerPath, resolveWorkerUrl } from './index.ts';
 import type { PreciseTier, TypeScriptResolver } from './index.ts';
 
@@ -611,6 +611,44 @@ function relationCases(generation: Generation): readonly RelationCase[] {
   ];
 }
 
+/** A project that imports one module that exists and one that does not yet, and a file the config leaves out. */
+const UPDATE_FILES: Readonly<Record<string, string>> = {
+  'src/up/use.cts': lines("import { helper } from './helper.cjs';", "import * as later from './later.cjs';", 'export const used = helper(1);', 'export const late = later.arrive(2);'),
+  'src/up/helper.cts': lines('export function helper(n: number): number {', '  return n;', '}'),
+  'src/up/real.cts': lines('export function helper(n: number): number {', '  return n + 1;', '}'),
+  'extra/use.cts': lines("import { helper } from '../src/up/helper.cjs';", 'export const extra = helper(3);'),
+};
+
+const configText = (include: readonly string[]): string =>
+  JSON.stringify({ compilerOptions: { module: 'nodenext', moduleResolution: 'nodenext', strict: true, target: 'es2022', allowJs: true }, include });
+
+const HELPER = site('src/up/use.cts', 2, 20, 'helper');
+
+const UPDATE_CASES: readonly UpdateCase[] = [
+  {
+    title: 'an edit of one file is in the next answer',
+    site: HELPER,
+    changes: { 'src/up/helper.cts': lines("export { helper } from './real.cjs';") },
+    before: ['src/up/helper.cts'],
+    after: ['src/up/real.cts'],
+  },
+  { title: 'a removed file is no target any more', site: HELPER, changes: { 'src/up/helper.cts': null }, before: ['src/up/helper.cts'], after: [] },
+  {
+    title: 'a new file that makes a failed import resolve is found',
+    site: site('src/up/use.cts', 3, 26, 'arrive'),
+    changes: { 'src/up/later.cts': lines('export function arrive(n: number): number {', '  return n;', '}') },
+    before: [],
+    after: ['src/up/later.cts'],
+  },
+  {
+    title: 'a changed tsconfig.json opens the project again',
+    site: site('extra/use.cts', 1, 21, 'helper'),
+    changes: { 'tsconfig.json': configText(['src', 'extra']) },
+    before: [],
+    after: ['src/up/helper.cts'],
+  },
+];
+
 /**
  * The store's lookup for a project on disk: the classes, interfaces, functions and members of a file with their extents,
  * read with the bundled compiler whichever compiler the resolver under test uses.
@@ -658,8 +696,7 @@ function contractProject(generation: Generation): { readonly root: string; reado
   projects.push(tmp);
   const holder = realPath(tmp.path);
   const root = path.join(holder, 'repo');
-  const config = JSON.stringify({ compilerOptions: { module: 'nodenext', moduleResolution: 'nodenext', strict: true, target: 'es2022', allowJs: true }, include: ['src'] });
-  const files = { ...FIXTURE, ...RELATION_FILES, 'tsconfig.json': config };
+  const files = { ...FIXTURE, ...RELATION_FILES, ...UPDATE_FILES, 'tsconfig.json': configText(['src']) };
   writeFiles(root, files);
   writeFiles(holder, { 'outside/types.d.ts': lines('export declare class Outside {', '  reach(): void;', '}') });
   if (generation === 'typescript 7') {
@@ -692,7 +729,11 @@ function contractSubject(generation: Generation): () => PreciseResolverSubject {
       findIn: async (p, name) => [{ repo: 'r', path: p, qualifiedName: name, kind: 'function', span: span(0, 7, 2, 1) }],
     };
     const declarations = declarationsOn(root);
-    const overlay: OverlaySnapshot = { id: 'contract-1', pathToHash: new Map(Object.keys(files).map((rel) => [rel, `h0:${rel}`])) };
+    // What the Indexer would hash: every file, a new hash for each version of it.
+    const hashes = new Map(Object.keys(files).map((rel) => [rel, `h0:${rel}`]));
+    let version = 0;
+    let configHashes: readonly string[] = CONTEXT.configHashes;
+    const overlay = (): OverlaySnapshot => ({ id: `contract-${String(version)}`, pathToHash: new Map(hashes) });
     return {
       // The subject's environment supplies the lookup the store would pass, whatever the contract passes.
       resolver: {
@@ -700,8 +741,22 @@ function contractSubject(generation: Generation): () => PreciseResolverSubject {
         resolve: (given, context, sites) => resolver.resolve(given, context, sites, everything),
         relations: (given, context, asked) => resolver.relations?.(given, context, asked, declarations) as AsyncIterable<ResolvedRelation>,
       },
-      overlay,
+      overlay: overlay(),
       context: CONTEXT,
+      change(changes) {
+        version += 1;
+        for (const [rel, text] of Object.entries(changes)) {
+          if (text === null) {
+            fs.rmSync(path.join(root, rel));
+            hashes.delete(rel);
+          } else {
+            writeFiles(root, { [rel]: text });
+            hashes.set(rel, `h${String(version)}:${rel}`);
+            if (rel === 'tsconfig.json') configHashes = [`h${String(version)}`];
+          }
+        }
+        return { overlay: overlay(), context: { id: CONTEXT.id, configHashes: [...configHashes] } };
+      },
       resolvable: [site('src/user.cts', 6, 9, 'compute'), site('src/user.cts', 6, 22, 'calc')],
       unresolvable: site('src/user.cts', 0, 0, 'nothing'),
       closeCount: () => closes,
@@ -711,7 +766,7 @@ function contractSubject(generation: Generation): () => PreciseResolverSubject {
 }
 
 for (const generation of ['typescript 6', 'typescript 7'] as const) {
-  definePreciseResolverContract(generation, contractSubject(generation), { relations: relationCases(generation) });
+  definePreciseResolverContract(generation, contractSubject(generation), { relations: relationCases(generation), updates: UPDATE_CASES });
 }
 
 describe('contract suite', () => {

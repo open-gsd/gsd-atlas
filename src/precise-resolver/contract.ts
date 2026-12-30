@@ -20,6 +20,8 @@ export interface PreciseResolverSubject {
   closeCount(): number;
   /** Ends what the subject started, after each case. */
   dispose?(): Promise<void>;
+  /** Writes `changes` (null removes a file) and gives the overlay and context of the result; for the update cases. */
+  change?(changes: Readonly<Record<string, string | null>>): { readonly overlay: OverlaySnapshot; readonly context: ResolutionContext };
 }
 
 /** One relation a resolver reports, each end written `path#qualifiedName`. */
@@ -34,9 +36,20 @@ export interface RelationCase {
   readonly rows: readonly RelationRow[];
 }
 
+/** One site asked before and after files change, on the same resolver. */
+export interface UpdateCase {
+  readonly title: string;
+  readonly site: RefSiteKey;
+  readonly changes: Readonly<Record<string, string | null>>;
+  /** The paths of the site's targets before and after the change. */
+  readonly before: readonly string[];
+  readonly after: readonly string[];
+}
+
 /** The cases that need a fixture of their own: they run for an adapter whose subject has them. */
 export interface PreciseResolverCases {
   readonly relations?: readonly RelationCase[];
+  readonly updates?: readonly UpdateCase[];
 }
 
 /**
@@ -180,6 +193,21 @@ export function definePreciseResolverContract(label: string, make: () => Precise
       );
       assert.equal(subject.closeCount(), 1);
     });
+
+    for (const example of cases.updates ?? []) {
+      it(`update: ${example.title}`, async () => {
+        const subject = fresh();
+        assert.ok(subject.change !== undefined, 'the subject cannot change its files');
+        const targets = async (overlay: OverlaySnapshot, context: ResolutionContext): Promise<string[]> => {
+          const out: string[] = [];
+          for await (const edge of subject.resolver.resolve(overlay, context, [example.site])) out.push(edge.target.path);
+          return out;
+        };
+        assert.deepEqual(await targets(subject.overlay, subject.context), example.before);
+        const next = subject.change(example.changes);
+        assert.deepEqual(await targets(next.overlay, next.context), example.after);
+      });
+    }
 
     for (const example of cases.relations ?? []) {
       it(`relations: ${example.title}`, async () => {
