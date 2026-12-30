@@ -196,6 +196,25 @@ export const BRANCH_WORLD: SourceTreeWorld = {
   },
 };
 
+/**
+ * A history for the timeline: a line changed, the file renamed with its content as it was, then a line added above. The
+ * real harness commits these with the messages `initial`, `commit 2`, `commit 3` and `commit 4`, and the fake says the same.
+ */
+export const TIMELINE_WORLD: SourceTreeWorld = {
+  committed: { 'new.ts': 'zero\none\nTWO\nthree\n', 'other.ts': 'other, edited\n' },
+  working: {},
+  ignored: [],
+  commits: [
+    { 'old.ts': 'one\ntwo\nthree\n', 'other.ts': 'other\n' },
+    { 'old.ts': 'one\nTWO\nthree\n', 'other.ts': 'other\n' },
+    { 'new.ts': 'one\nTWO\nthree\n', 'other.ts': 'other\n' },
+    { 'new.ts': 'zero\none\nTWO\nthree\n', 'other.ts': 'other, edited\n' },
+  ],
+};
+
+/** The date every commit of a realised world has; a fake commit says it has the same. */
+const COMMIT_INSTANT = Date.parse('2026-01-01T00:00:00Z');
+
 /** The full ids of the named revisions, each of which must exist. */
 async function idsOfRevisions(tree: SourceTree, revisions: readonly string[]): Promise<string[]> {
   const ids = await Promise.all(revisions.map((rev) => tree.resolveCommit(rev)));
@@ -1374,6 +1393,103 @@ export function defineSourceTreeContract(label: string, make: MakeSourceTree): v
             await assert.rejects(() => tree.mergeBase(head, bad), { code: 'invalid_argument' }, JSON.stringify(bad));
           }
           await assert.rejects(() => tree.mergeBase(head, '1'.repeat(40)), { code: 'git_failed' });
+        }),
+      );
+    });
+
+    describe('timeline', () => {
+      const subjects = (found: { readonly commits: ReadonlyArray<{ readonly subject: string }> }): string[] => found.commits.map((one) => one.subject);
+
+      it(
+        'gives the commits of a file newest first, across a rename, with ids and dates, and says that the history ended',
+        withTree(TIMELINE_WORLD, async ({ tree, worktree }) => {
+          const ids = await idsOfRevisions(tree, ['HEAD', 'HEAD~1', 'HEAD~2', 'HEAD~3']);
+          const found = await tree.timeline(worktree, { commit: ids[0] ?? '', path: 'new.ts', limit: 10 });
+          assert.deepEqual(subjects(found), ['commit 4', 'commit 3', 'commit 2', 'initial']);
+          assert.deepEqual(found.commits.map((one) => one.id), ids);
+          assert.deepEqual(found.commits.map((one) => Date.parse(one.date)), ids.map(() => COMMIT_INSTANT));
+          assert.equal(found.ended, true);
+        }),
+      );
+
+      it(
+        'keeps to its limit, and `ended` says whether commits were left out',
+        withTree(TIMELINE_WORLD, async ({ tree, worktree }) => {
+          const [head = ''] = await idsOfRevisions(tree, ['HEAD']);
+          const question = { commit: head, path: 'new.ts' };
+          const two = await tree.timeline(worktree, { ...question, limit: 2 });
+          assert.deepEqual(subjects(two), ['commit 4', 'commit 3']);
+          assert.equal(two.ended, false);
+          assert.equal((await tree.timeline(worktree, { ...question, limit: 3 })).ended, false);
+          assert.equal((await tree.timeline(worktree, { ...question, limit: 4 })).ended, true);
+        }),
+      );
+
+      it(
+        'follows a line range through a rename and through lines added above it',
+        withTree(TIMELINE_WORLD, async ({ tree, worktree }) => {
+          const [head = ''] = await idsOfRevisions(tree, ['HEAD']);
+          const range = async (start: number, end: number): Promise<string[]> =>
+            subjects(await tree.timeline(worktree, { commit: head, path: 'new.ts', span: { start, end }, limit: 10 }));
+          assert.deepEqual(await range(3, 3), ['commit 2', 'initial']);
+          assert.deepEqual(await range(1, 1), ['commit 4']);
+          assert.deepEqual(await range(4, 4), ['initial']);
+          assert.deepEqual(await range(1, 100), ['commit 4', 'commit 2', 'initial']);
+        }),
+      );
+
+      it(
+        'gives the history of a deleted file, and no line range of a file that the commit does not have',
+        withTree(TIMELINE_WORLD, async ({ tree, worktree }) => {
+          const [head = '', first = ''] = await idsOfRevisions(tree, ['HEAD', 'HEAD~3']);
+          assert.deepEqual(subjects(await tree.timeline(worktree, { commit: head, path: 'old.ts', limit: 10 })), ['commit 3', 'commit 2', 'initial']);
+          const empty = { commits: [], ended: true };
+          const span = { start: 1, end: 1 };
+          assert.deepEqual(await tree.timeline(worktree, { commit: head, path: 'old.ts', span, limit: 10 }), empty);
+          for (const [commit, rel] of [[head, 'never/was.ts'], [first, 'new.ts']] as const) {
+            assert.deepEqual(await tree.timeline(worktree, { commit, path: rel, limit: 10 }), empty, rel);
+            assert.deepEqual(await tree.timeline(worktree, { commit, path: rel, span, limit: 10 }), empty, rel);
+          }
+        }),
+      );
+
+      it(
+        'follows the parents of the commit it is asked at',
+        withTree(BRANCH_WORLD, async ({ tree, worktree }) => {
+          const [topic = ''] = await idsOfRevisions(tree, ['topic']);
+          const found = await tree.timeline(worktree, { commit: topic, path: 'a.ts', limit: 10 });
+          assert.deepEqual(subjects(found), ['topic 1', 'topic 0', 'commit 2', 'initial']);
+        }),
+      );
+
+      it(
+        'refuses what git could read as something else, a start beyond the file and a commit that is not there',
+        withTree(TIMELINE_WORLD, async ({ tree, worktree }) => {
+          const [head = ''] = await idsOfRevisions(tree, ['HEAD']);
+          const good = { commit: head, path: 'new.ts', limit: 10 };
+          const bad = [
+            { commit: 'HEAD' },
+            { commit: head.slice(0, 12) },
+            { commit: '--all' },
+            { path: '' },
+            { path: '../new.ts' },
+            { path: '/etc/passwd' },
+            { path: 'a\0b' },
+            { limit: 0 },
+            { limit: 1001 },
+            { limit: 1.5 },
+            { span: { start: 0, end: 1 } },
+            { span: { start: 2, end: 1 } },
+            { span: { start: 1, end: 1.5 } },
+            { span: { start: 1, end: 1_000_000_000 } },
+          ];
+          for (const change of bad) {
+            await assert.rejects(tree.timeline(worktree, { ...good, ...change }), { code: 'invalid_argument' }, JSON.stringify(change));
+          }
+          await assert.rejects(tree.timeline(worktree, { ...good, span: { start: 9, end: 9 } }), { code: 'git_failed' });
+          const unknown = { ...good, commit: '1'.repeat(head.length) };
+          await assert.rejects(tree.timeline(worktree, unknown), { code: 'commit_not_found' });
+          await assert.rejects(tree.timeline(worktree, { ...unknown, span: { start: 1, end: 1 } }), { code: 'commit_not_found' });
         }),
       );
     });
