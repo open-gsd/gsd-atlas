@@ -12,8 +12,17 @@ import type { TestContext } from 'node:test';
 
 import { composeHost } from '../src/bin/compose.ts';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
+import type { CommandRunner } from '../src/command-runner/index.ts';
+import { systemClock } from '../src/facts/index.ts';
+import { createGovernor } from '../src/governor/index.ts';
+import { createGrammarEngine } from '../src/grammar-engine/index.ts';
 import { PROTOCOL_VERSION } from '../src/host-client/index.ts';
-import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
+import { createHost } from '../src/host/index.ts';
+import type { Host } from '../src/host/index.ts';
+import { createManualEventSource } from '../src/indexer/index.ts';
+import type { EventSource } from '../src/indexer/index.ts';
+import { createTempGitRepo, makeTempDir, realPath } from '../src/test-kit/index.ts';
+import type { TempGitRepo } from '../src/test-kit/index.ts';
 import { startMcp } from './test-helpers/mcp-client.ts';
 import type { Envelope, McpClient } from './test-helpers/mcp-client.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
@@ -382,4 +391,381 @@ test('atlas_impact answers over files that are not written yet, and the next ans
   const after = await asked({});
   assert.deepEqual(after, before);
   assert.equal('pending' in after, false);
+});
+
+// Branches and worktrees (MAP-08). Each wait is for a state, and no case depends on the speed of the machine.
+
+/** `main.ts` uses `load`; `idle.ts` uses nothing until a test makes it a user. */
+const BASE: Readonly<Record<string, string>> = {
+  'a.ts': 'export function load(): number {\n  return 1;\n}\n',
+  'main.ts': "import { load } from './a';\nload();\n",
+  'idle.ts': 'export const idle = 1;\n',
+};
+const USES = "import { load } from './a';\nload();\n";
+/** Another version of the function, which only `there.ts` uses. */
+const ELSEWHERE: Readonly<Record<string, string>> = {
+  'a.ts': '// another version\nexport function load(n = 2): number {\n  return n;\n}\n',
+  'main.ts': 'export const main = 1;\n',
+  'there.ts': "import { load } from './a';\nload(3);\n",
+};
+
+/** Test-only ceiling on how long a state may take to come about on a busy machine. */
+const CEILING_MS = 60_000;
+
+async function until(label: string, check: () => boolean | Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + CEILING_MS;
+  while (!(await check())) {
+    assert.ok(Date.now() < deadline, `timed out waiting for ${label}`);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 25);
+    });
+  }
+}
+
+function write(dir: string, files: Readonly<Record<string, string>>): void {
+  for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text);
+}
+
+async function commit(repo: TempGitRepo, dir: string, files: Readonly<Record<string, string>>): Promise<void> {
+  write(dir, files);
+  await repo.git(['-C', dir, 'add', '-A']);
+  await repo.git(['-C', dir, 'commit', '-m', 'change']);
+}
+
+/** A repository with `BASE` in its main worktree and `ELSEWHERE` over it in a linked one. */
+async function twoWorktrees(tmp: string): Promise<{ readonly repo: TempGitRepo; readonly main: string; readonly other: string }> {
+  const repo = await createTempGitRepo({ runner: createRealRunner({ decide: allowAll }), world: { committed: BASE } });
+  const where = path.join(tmp, 'other');
+  await repo.git(['worktree', 'add', '-b', 'other', where]);
+  const other = realPath(where);
+  await commit(repo, other, ELSEWHERE);
+  return { repo, main: repo.dir, other };
+}
+
+interface Seen {
+  readonly users: readonly string[];
+  /** The line of each definition that was found. */
+  readonly lines: ReadonlyArray<number | undefined>;
+  readonly gaps: readonly string[];
+  readonly degraded: readonly string[];
+  /** The files that the answer names as changed since they were read. */
+  readonly changed: readonly string[];
+  readonly result: Touched;
+}
+
+function seenIn(envelope: Envelope): Seen {
+  const result = touched(envelope);
+  const { incomplete } = result as Touched & { readonly incomplete?: { readonly changed?: readonly string[] } };
+  return {
+    users: filesOf(result.users.items),
+    lines: result.targets.map((target) => target.line),
+    gaps: result.gaps.map((gap) => gap.code),
+    degraded: (envelope as { readonly degraded?: readonly string[] }).degraded ?? [],
+    changed: incomplete?.changed ?? [],
+    result,
+  };
+}
+
+const marked = (seen: Seen): boolean => seen.gaps.includes('stale') && seen.degraded.includes('stale');
+/** Nothing of the answer says that it can be behind the files. */
+const current = (seen: Seen): boolean => !seen.gaps.includes('stale') && !seen.degraded.includes('reconciling') && seen.changed.length === 0;
+const same = (a: readonly string[], b: readonly string[]): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** An MCP server over two built worktrees, with the file watcher of the product. */
+async function servedWorktrees(t: TestContext) {
+  const tmp = makeTempDir();
+  const world = await twoWorktrees(tmp.path);
+  const env: Record<string, string> = { ...world.repo.envOverlay, GSD_ATLAS_USER_DIR: path.join(tmp.path, 'user') };
+  let server: McpClient | undefined;
+  t.after(async () => {
+    server?.kill();
+    await server?.exit();
+    await stopResidentHost(env);
+    tmp.cleanup();
+    world.repo.cleanup();
+  });
+  const composed = composeHost({ cwd: tmp.path, env: { ...process.env, ...env }, home: env['HOME'] as string, stderr: { write: () => true } });
+  try {
+    for (const dir of [world.main, world.other]) {
+      const built = await composed.client.handle({ protocol: PROTOCOL_VERSION, kind: 'build', args: { repo: dir } });
+      assert.equal(built.ok, true, JSON.stringify(built.diagnostics));
+    }
+  } finally {
+    await composed.dispose();
+  }
+  server = startMcp({ cwd: world.main, env });
+  await server.initialize();
+  const client = server;
+  const ask = async (worktree: string): Promise<Seen> => seenIn((await client.callTool('atlas_impact', { symbols: ['load'], worktree })).envelope);
+  /** The answer of `worktree` once it names `users` and nothing says that it can be behind. */
+  const reaches = async (worktree: string, users: readonly string[]): Promise<Seen> => {
+    let last = await ask(worktree);
+    await until(`the users ${users.join()} in ${path.basename(worktree)}`, async () => {
+      last = await ask(worktree);
+      return same(last.users, users) && current(last);
+    });
+    return last;
+  };
+  return { ...world, ask, reaches };
+}
+
+test('two worktrees get their own answers at the same moment', async (t) => {
+  const { main, other, ask } = await servedWorktrees(t);
+  const answers = await Promise.all([main, other, main, other].map(ask));
+  for (const [at, seen] of answers.entries()) {
+    const linked = at % 2 === 1;
+    assert.deepEqual(seen.users, linked ? ['there.ts'] : ['main.ts'], String(at));
+    // The definition that was read is the one of that worktree.
+    assert.deepEqual(seen.lines, linked ? [2] : [1], String(at));
+    assert.deepEqual(seen.gaps, [], String(at));
+    for (const dir of [main, other]) assert.equal(JSON.stringify(seen.result).includes(dir), false, dir);
+  }
+});
+
+test('a commit, a change of branch and an edit in one worktree reach its answer and leave the other as it was', async (t) => {
+  const { repo, main, other, ask, reaches } = await servedWorktrees(t);
+  const untouched = await reaches(main, ['main.ts']);
+  await reaches(other, ['there.ts']);
+
+  await commit(repo, other, { 'idle.ts': USES });
+  await reaches(other, ['idle.ts', 'there.ts']);
+  assert.deepEqual((await ask(main)).result, untouched.result, 'the commit changed nothing here');
+
+  await repo.git(['switch', '-c', 'next']);
+  await commit(repo, main, { 'main.ts': 'export const main = 2;\n', 'idle.ts': USES });
+  await repo.git(['switch', '-']);
+  await reaches(main, ['main.ts']);
+  await repo.git(['switch', 'next']);
+  await reaches(main, ['idle.ts']);
+
+  // An edit that is in no commit adds a user, in a file that Atlas holds and in one that is new.
+  write(main, { 'main.ts': USES });
+  await reaches(main, ['idle.ts', 'main.ts']);
+  write(main, { 'late.ts': USES });
+  await reaches(main, ['idle.ts', 'late.ts', 'main.ts']);
+  assert.deepEqual((await ask(other)).users, ['idle.ts', 'there.ts']);
+});
+
+/**
+ * A runner whose `git ls-files` waits while `hold` is in force. Only a look at a whole worktree runs that command, so the
+ * look after a change of HEAD stays unfinished, and a question is answered in the meantime.
+ */
+function heldListing() {
+  const real = createRealRunner();
+  let gate: Promise<void> = Promise.resolve();
+  let release = (): void => {};
+  let waiting = 0;
+  const runner: CommandRunner = {
+    run: async (spec, context) => {
+      if (spec.args.includes('ls-files')) {
+        waiting += 1;
+        await gate;
+      }
+      return real.run(spec, context);
+    },
+    stream: (spec, context) => real.stream(spec, context),
+  };
+  return {
+    runner,
+    hold(): void {
+      waiting = 0;
+      gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    },
+    release: (): void => release(),
+    waiting: (): number => waiting,
+  };
+}
+
+/** A Host in this process whose file watcher reports only what a test tells it to. */
+async function drivenHost(t: TestContext) {
+  const tmp = makeTempDir();
+  const world = await twoWorktrees(tmp.path);
+  const manual = createManualEventSource();
+  const listing = heldListing();
+  const engine = createGrammarEngine();
+  /** The roots with a file watcher now. */
+  const watched = new Set<string>();
+  const source: EventSource = {
+    ...manual.source,
+    subscribe: async (root, handler) => {
+      const stop = await manual.source.subscribe(root, handler);
+      watched.add(root);
+      return async () => {
+        watched.delete(root);
+        await stop();
+      };
+    },
+  };
+  let host: Host | undefined;
+  const start = async (): Promise<void> => {
+    await host?.close();
+    host = createHost({
+      roots: {
+        repoRoot: world.main,
+        userDir: path.join(tmp.path, 'user'),
+        builtinDir: path.resolve(import.meta.dirname, '..', 'modules'),
+        npmRoots: [],
+      },
+      engine,
+      runner: listing.runner,
+      gitEnv: world.repo.envOverlay,
+      governor: createGovernor({ clock: systemClock }),
+      clock: systemClock,
+      cwd: world.main,
+      userDir: path.join(tmp.path, 'user'),
+      cacheRoot: path.join(tmp.path, 'cache'),
+      stateDir: path.join(tmp.path, 'state'),
+      config: {},
+      eventSource: () => source,
+    });
+  };
+  t.after(async () => {
+    listing.release();
+    await host?.close();
+    await engine.dispose();
+    tmp.cleanup();
+    world.repo.cleanup();
+  });
+  await start();
+  const handle = async (kind: string, args: Record<string, unknown>): Promise<Envelope> =>
+    (await (host as Host).handle({ protocol: PROTOCOL_VERSION, kind, args })) as unknown as Envelope;
+  const build = async (dir: string): Promise<void> => {
+    const built = await handle('build', { repo: dir });
+    assert.equal(built.ok, true, JSON.stringify(built.diagnostics));
+  };
+  for (const dir of [world.main, world.other]) await build(dir);
+  const ask = async (worktree: string): Promise<Seen> => seenIn(await handle('ask', { intent: 'impact', symbols: ['load'], repo: worktree }));
+  const settled = async (worktree: string): Promise<Seen> => {
+    let last = await ask(worktree);
+    await until(`an answer of ${path.basename(worktree)} that is not behind`, async () => {
+      last = await ask(worktree);
+      return current(last);
+    });
+    return last;
+  };
+  /** `next` moves the use of `load` from `main.ts` to `idle.ts`; `added` adds a user in a new file. */
+  const branches = async (): Promise<void> => {
+    for (const [branch, files] of [
+      ['next', { 'main.ts': 'export const main = 2;\n', 'idle.ts': USES }],
+      ['added', { 'late.ts': USES }],
+    ] as const) {
+      await world.repo.git(['switch', '-c', branch]);
+      await commit(world.repo, world.main, files);
+      await world.repo.git(['switch', '-']);
+    }
+    manual.emitHead(world.main);
+    await settled(world.main);
+  };
+  return { ...world, manual, listing, watched, start, handle, build, ask, settled, branches };
+}
+
+test('after git switch the next answer is that of the new branch or is marked stale', async (t) => {
+  const { repo, main, manual, listing, ask, settled, branches } = await drivenHost(t);
+  await branches();
+
+  listing.hold();
+  await repo.git(['switch', 'next']);
+  manual.emitHead(main);
+  await until('the look after the change of HEAD', () => listing.waiting() > 0);
+  const during = await ask(main);
+  // The store still holds the old branch here, so the answer must say so.
+  assert.deepEqual(during.users, ['main.ts']);
+  assert.equal(marked(during), true, JSON.stringify(during));
+
+  listing.release();
+  const after = await settled(main);
+  assert.deepEqual(after.users, ['idle.ts']);
+});
+
+test('before the watcher reports a change of files that Atlas holds, the answer names them as changed', async (t) => {
+  const { repo, main, ask, branches } = await drivenHost(t);
+  await branches();
+
+  write(main, { 'idle.ts': USES });
+  const edited = await ask(main);
+  assert.deepEqual(edited.changed, ['idle.ts'], JSON.stringify(edited));
+
+  write(main, { 'idle.ts': BASE['idle.ts'] as string });
+  await repo.git(['switch', 'next']);
+  const switched = await ask(main);
+  assert.deepEqual(switched.changed, ['idle.ts', 'main.ts'], JSON.stringify(switched));
+});
+
+test(
+  'before the watcher reports a new file, the answer does not look current',
+  { todo: 'A back-end learns of a new file only from the watcher, and until then the answer has no mark.' },
+  async (t) => {
+    const { repo, main, ask, branches } = await drivenHost(t);
+    await branches();
+
+    await repo.git(['switch', 'added']);
+    const seen = await ask(main);
+    assert.equal(seen.users.includes('late.ts') || !current(seen), true, JSON.stringify(seen));
+  },
+);
+
+test('of two changes in quick order the later one counts', async (t) => {
+  const { main, manual, ask, settled } = await drivenHost(t);
+  const emit = (file: string): void => manual.emit(main, file);
+  assert.deepEqual((await ask(main)).users, ['main.ts']);
+
+  write(main, { 'idle.ts': USES });
+  emit('idle.ts');
+  write(main, { 'idle.ts': 'export const idle = 3;\n', 'main.ts': 'export const main = 3;\n', 'late.ts': USES });
+  for (const file of ['idle.ts', 'main.ts', 'late.ts']) emit(file);
+  assert.deepEqual((await settled(main)).users, ['late.ts']);
+});
+
+test('two worktrees at one commit give the same answers', async (t) => {
+  const { repo, main, settled } = await drivenHost(t);
+  const where = path.join(path.dirname(main), 'twin');
+  await repo.git(['worktree', 'add', '--detach', where]);
+  const [first, twin] = [await settled(main), await settled(realPath(where))];
+  assert.deepEqual(twin.users, ['main.ts']);
+  assert.deepEqual(twin.result, first.result);
+});
+
+test('a worktree with no files answers with empty lists and no failure', async (t) => {
+  const { repo, main, settled } = await drivenHost(t);
+  const where = path.join(path.dirname(main), 'bare');
+  await repo.git(['worktree', 'add', '--detach', where]);
+  await repo.git(['-C', where, 'rm', '-r', '-q', '.']);
+  const { result, gaps } = await settled(realPath(where));
+  assert.deepEqual(result.targets, []);
+  for (const group of ['users', 'tests', 'distant', 'subsystems', 'sdk'] as const) assert.deepEqual(result[group].items, [], group);
+  assert.deepEqual(gaps, ['not_found']);
+});
+
+test('status shows one watcher for each awake worktree', async (t) => {
+  const { repo, main, other, manual, watched, start, handle, build, ask } = await drivenHost(t);
+  const where = path.join(path.dirname(main), 'idle-tree');
+  await repo.git(['worktree', 'add', '--detach', where]);
+  const third = realPath(where);
+  await build(third);
+  // A new host has no worktree awake.
+  await start();
+  const states = async (): Promise<Array<[string, string]>> => {
+    const reply = await handle('atlas_status', { repo: main });
+    assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+    const { states: listed } = reply.data as { readonly states: ReadonlyArray<{ readonly worktree: string; readonly state: string }> };
+    return listed.map((each): [string, string] => [each.worktree, each.state]).sort(([a], [b]) => a.localeCompare(b));
+  };
+  assert.deepEqual([...watched], []);
+
+  for (const dir of [main, other, main, other]) await ask(dir);
+  await until('a watcher for each awake worktree', () => watched.size === 2);
+  assert.deepEqual([...watched].sort(), [main, other].sort());
+  assert.equal(manual.subscriptions(), 2, 'no worktree has a second watcher');
+  assert.deepEqual(
+    await states(),
+    (
+      [
+        [main, 'awake'],
+        [other, 'awake'],
+        [third, 'asleep'],
+      ] as Array<[string, string]>
+    ).sort(([a], [b]) => a.localeCompare(b)),
+  );
 });
