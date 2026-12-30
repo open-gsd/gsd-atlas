@@ -433,6 +433,15 @@ A session that has Atlas's hooks and no Atlas MCP server does not keep the resid
 - **Same environment.** The terminal that runs `init` and Claude Code must agree on `GSD_ATLAS_USER_DIR` and `XDG_CACHE_HOME`, or the hooks find another configuration or another token.
 - **Windows is not supported.** The resident host has no transport on Windows yet, so `init` there installs the skills and no hooks, and reports `settings.json` as `skipped` with `unsupported_platform`.
 
+`init` checks these files before it writes anything of Claude Code. When one is refused, nothing of Claude Code is changed, its host entry reports `skipped` with `another_claude_file_refused`, and the run exits 2. After `hook_port_outside_range`, the run changes no other host either:
+
+- `settings.json` that is not valid JSON, or whose `hooks` or one of the six events above has another shape;
+- `settings_in_repository`: a symbolic link leads `settings.json` into a git repository, where the token could be committed;
+- a `config.json` that Atlas cannot read, or a `GSD_ATLAS_USER_DIR` that is not an absolute path;
+- `hook_port_outside_range`: the port given with `--hook-port` is outside `host.hookPortRange`;
+- `no_free_hook_port`: no free port was found. Without a range, give one with `--hook-port`. With a range, the message names it: free one of its ports, or change the range;
+- `hook.token` in the host folder that does not hold a token.
+
 ##### Hook port range
 
 `host.hookPortRange` in the [configuration file](#environment-and-user-configuration) limits the hook port, for a firewall or a policy that allows some ports only:
@@ -457,15 +466,6 @@ With `--dry-run`, the `change` of the configuration file names the range.
 A range set while a saved port lies outside it does not move the port. The resident host goes on listening on the saved port, and [`status`](#gsd-atlas-status) says to run `init` (`hook_port_hint`). When no port is saved and 46375 lies outside the range, the host opens no hook port: `hook_port` is `off`.
 
 A release of Atlas without this key, `0.1.0-alpha.1` and earlier, ignores the whole configuration file that has it. It then applies its [defaults](#environment-and-user-configuration), so it does not use your saved port.
-
-`init` checks these files before it writes anything of Claude Code. When one is refused, nothing of Claude Code is changed, its host entry reports `skipped` with `another_claude_file_refused`, and the run exits 2. After `hook_port_outside_range`, the run changes no other host either:
-
-- `settings.json` that is not valid JSON, or whose `hooks` or one of the six events above has another shape;
-- `settings_in_repository`: a symbolic link leads `settings.json` into a git repository, where the token could be committed;
-- a `config.json` that Atlas cannot read, or a `GSD_ATLAS_USER_DIR` that is not an absolute path;
-- `hook_port_outside_range`: the port given with `--hook-port` is outside `host.hookPortRange`;
-- `no_free_hook_port`: no free port was found. Without a range, give one with `--hook-port`. With a range, the message names it: free one of its ports, or change the range;
-- `hook.token` in the host folder that does not hold a token.
 
 #### Hooks for Codex
 
