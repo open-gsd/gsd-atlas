@@ -25,6 +25,8 @@ export { CURSOR_REFUSED, HISTORY_GAPS } from './history/messages.ts';
 export type { HistoryGapCode } from './history/messages.ts';
 export { MAX_LISTS, PAGE_COMMITS, definitionsIn, whenChanged } from './history/timeline.ts';
 export type { ChangeList, ChangeQuestion, Defined, HistoryDeps, HistoryGap, TimelineTree, WhenChanged } from './history/timeline.ts';
+export { differences, headOf, workingFiles } from './history/working.ts';
+export type { Working, WorkingTree } from './history/working.ts';
 export type { TouchOptions } from './touch.ts';
 export { MapClosed, NotInRepo } from './types.ts';
 export type {

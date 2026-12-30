@@ -9,7 +9,7 @@ import { allowAll, createRealRunner, createRecordingRunner, eslintWorkerShape } 
 import { catalogFile, openCatalog } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, okEnvelope, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
-import { INTENTS } from '../guide/index.ts';
+import { INTENTS, openLedger } from '../guide/index.ts';
 import { createSocketHostClient, hostPaths } from '../host-client/index.ts';
 import { serveHostSocket } from '../host-transport/index.ts';
 import type { ProjectFs } from '../project-model/index.ts';
@@ -1317,6 +1317,12 @@ function countedGuide(t: TestContext, profile: ProfileReading) {
     resolveRepo: () => Promise.resolve(repo),
     freshness: () => Promise.resolve('fresh'),
     readProfile: () => Promise.resolve(profile),
+    // The session is noted already, so that what is counted is only what the command and the Stop ask. The look that
+    // notes a start is made under every profile (plan 06-39) and has its own cases in session-start.test.ts.
+    openLedger: async (given) => ({
+      ...(await openLedger(given)),
+      sessionStart: () => ({ commit: null, changed: 0, files: [], startedAt: 0 }),
+    }),
     rulebook: {
       judgeEvent: () => Promise.resolve(undefined),
       findingsOf: (_repo, file, content) => {

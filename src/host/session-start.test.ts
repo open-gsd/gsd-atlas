@@ -11,10 +11,12 @@ import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
 import { openLedger } from '../guide/index.ts';
 import type { SessionStart } from '../guide/index.ts';
-import { openDatabase } from '../sqlite/index.ts';
+import { createSourceTree } from '../source-tree/index.ts';
 import { makeTempDir } from '../test-kit/index.ts';
+import { composeGuide } from './guide.ts';
 import { makeWorld, THREE_FILES, writeFiles } from './harness.test.ts';
 import type { World } from './harness.test.ts';
+import type { Resolved } from './route.ts';
 
 interface Noting {
   readonly world: World;
@@ -124,6 +126,14 @@ test('a write that comes right after the session start waits for the note', asyn
   assert.deepEqual(pathsOf(await now()), []);
 });
 
+test('a session first seen after it wrote is noted without a list of files', async (t) => {
+  const { world, root, tell, noted } = await noting(t);
+  writeFiles(root, { 'a.toy': 'fn written_by_the_session {\n}\n' });
+  await tell({ id: 'stop-1', kind: 'stop', session: sessionIn(root) });
+  const start = await noted();
+  assert.deepEqual([start.commit, start.changed, start.files], [await headOf(world), null, null]);
+});
+
 test('two sessions are noted apart', async (t) => {
   const { root, tell, noted } = await noting(t);
   await tell(started(root));
@@ -144,16 +154,33 @@ test('a session in a repository without a commit is noted with no commit, and it
   assert.deepEqual(pathsOf(start), Object.keys(THREE_FILES).sort());
 });
 
-test('a note that can not be written does not fail the event', async (t) => {
-  const { root, file, tell, now } = await noting(t);
-  (await openLedger({ file, clock: systemClock })).close();
-  const db = await openDatabase(file, { timeoutMs: 1000 });
-  db.exec("CREATE TRIGGER no_note BEFORE INSERT ON session_starts BEGIN SELECT RAISE(ABORT, 'invented'); END");
-  db.close();
+test('a note that can not be written does not fail the event, and no later state is noted as the start', async (t) => {
+  const state = makeTempDir();
+  t.after(() => state.cleanup());
+  const world = await makeWorld(t);
+  const root = world.repo.dir;
+  let tries = 0;
+  const tree = createSourceTree({ runner: world.runner, repoDir: root, envOverlay: world.repo.envOverlay });
+  const guide = composeGuide({
+    stateDir: state.path,
+    clock: systemClock,
+    cwd: root,
+    query: () => assert.fail('an event asks no code tool'),
+    resolveRepo: () => Promise.resolve({ worktree: root, tree, identity: { rootCommit: null } } as unknown as Resolved),
+    freshness: () => Promise.resolve('fresh'),
+    openLedger: async (given) => ({
+      ...(await openLedger(given)),
+      noteSessionStart: () => {
+        tries += 1;
+        throw new Error('invented');
+      },
+    }),
+  });
+  t.after(() => guide.close());
 
-  for (const event of [started(root), before('e1', root, 'edit')]) {
-    const reply = await tell(event);
-    assert.equal((reply.data as { readonly kind: string }).kind, 'proceed');
+  for (const event of [started(root), before('e1', root, 'edit'), before('e2', root, 'edit')]) {
+    const reply = await guide.tell({ protocol: PROTOCOL_VERSION, kind: 'tell', args: event }, { origin: 'mcp', allowBuild: false });
+    assert.equal((reply.data as { readonly kind: string }).kind, 'proceed', JSON.stringify(reply.diagnostics));
   }
-  assert.equal(await now(), undefined);
+  assert.equal(tries, 1);
 });

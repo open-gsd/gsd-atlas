@@ -75,6 +75,7 @@ import { ruleStatus } from './rule-status.ts';
 import { factsFrom, landingOf, landsOn } from './rulebook.ts';
 import type { HostRulebook } from './rulebook.ts';
 import type { RuleSets } from './rules.ts';
+import { createSessionStarts } from './session-start.ts';
 import type { HookPortState, HookRefusals, RequestContext } from './types.ts';
 import { countDecided } from './verdict-metrics.ts';
 import type { VerdictMetrics } from './verdict-metrics.ts';
@@ -96,6 +97,18 @@ const CONTEXT_EVENTS: ReadonlySet<EventKind> = new Set(['session_start', 'before
  * once, and again with the stored verdict.
  */
 const DECIDED_EVERY_TIME: ReadonlySet<EventKind> = new Set(['session_start', 'before_compaction', 'after_action', 'stop']);
+
+/**
+ * The events that may come after the session wrote. A session first seen at one of them has no list of the files that
+ * were changed before it began.
+ */
+const AFTER_A_CHANGE: ReadonlySet<EventKind> = new Set(['after_action', 'stop', 'before_compaction', 'session_end']);
+
+/** Settles at the next turn: after the reply, where nothing says when the reply arrived. */
+const nextTurn = (): Promise<void> =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 
 /** The one-time notice that the rules are in force (D-37), as the ledger keeps it for a repository. */
 const RULES_NOTICE = 'rules_in_force';
@@ -856,6 +869,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
   const looksUnderWay: LooksUnderWay = new Map();
   /** The file hashes of the last looks, for the looks to come. */
   const keptHashes = createKeptHashes();
+  /** Where each session began. */
+  const starts = createSessionStarts({ clock, hashes: keptHashes, waitMs: options.diffBeforeWaitMs });
 
   /** The diff check of one request: uses are counted under the profile read for it. */
   function diffCheckFor(reading: ProfileReading, ledgerOf: () => Promise<Ledger | undefined>): DiffCheck<Resolved> | undefined {
@@ -1101,6 +1116,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     markHeldAtStop: () => undefined,
     clearHeldAtStop: () => undefined,
     noteFiles: () => undefined,
+    noteSessionStart: () => undefined,
   });
 
   /** The working tree's profile is not confirmed and the committed one could not be read. */
@@ -1135,6 +1151,12 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         changesState = fromHook;
       }
       const own = changesState ? ledger : unchanged(ledger);
+      // Where the session began (HIST-02). An event before a write holds its reply until that is noted.
+      if (changesState) {
+        const { kind, action, session } = parsed.data;
+        if (kind === 'before_action' && action !== 'search') await starts.beforeWrite(ledger, repo, session.session_id);
+        else starts.note(ledger, repo, session.session_id, context?.delivered ?? nextTurn(), AFTER_A_CHANGE.has(kind));
+      }
       const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...own, get: () => undefined } : own;
       const reading = await readingOf(readProfile, repo);
       if (reading !== undefined) options.onReading?.(reading, repo);
@@ -1219,7 +1241,11 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const reading = await readingOf(readProfile, repo);
       const today = new Date(clock.now()).toISOString().slice(0, 10);
       const rulesFor = options.asking === undefined ? undefined : rulesOf(options.asking, repo, reading, directory, today);
-      return guideFor(ledger, repo, reading, { backends, rulesFor }).ask({ ...parsed.data, worktree: repo.worktree });
+      const reply = await guideFor(ledger, repo, reading, { backends, rulesFor }).ask({ ...parsed.data, worktree: repo.worktree });
+      // Noted after the answer, so a first question about the session says that nothing was noted before it.
+      const asking = parsed.data.session;
+      if (asking !== undefined) starts.note(ledger, repo, asking.session_id, context.delivered ?? nextTurn());
+      return reply;
     },
 
     async statusParts(repo) {
@@ -1244,6 +1270,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       closed = true;
       // A look that goes on beside a command still writes its record, and each ends by its deadline.
       await Promise.all([...looksUnderWay.values()].map((look) => look.rest.catch(() => undefined)));
+      await starts.settled();
       const ledger = await opening?.catch(() => undefined);
       opening = undefined;
       ledger?.close();
