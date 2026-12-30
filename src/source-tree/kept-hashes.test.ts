@@ -4,10 +4,10 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { TestContext } from 'node:test';
 import { allowAll, createRealRunner, createRecordingRunner } from '../command-runner/index.ts';
-import type { CommandRunner, RecordedSpec, RecordingRunner } from '../command-runner/index.ts';
+import type { CommandResult, CommandRunner, CommandSpec, RecordedSpec, RecordingRunner } from '../command-runner/index.ts';
 import { createTempGitRepo } from '../test-kit/index.ts';
 import type { TempGitRepo, TempGitRepoOptions } from '../test-kit/index.ts';
-import { createKeptHashes, createSourceTree } from './index.ts';
+import { createKeptHashes, createSourceTree, SOURCE_TREE_CODES } from './index.ts';
 import type { KeptHashes, SnapshotResult, SourceTree } from './index.ts';
 import { stampOf } from './real.ts';
 
@@ -249,6 +249,110 @@ describe('a hash kept from one look to the next (plan 05-69)', () => {
     const rest = await agrees(made, kept);
     assert.equal(rest.length, FILES - first);
     assert.deepEqual(await agrees(made, kept), []);
+  });
+});
+
+/**
+ * git as it was before 2.42: `var -l` does not name the attribute files outside the worktree, and nothing that is newer
+ * is taken. With `refuses`, git answers no run of those subcommands either.
+ */
+function olderGit(refuses: readonly string[] = []): CommandRunner {
+  const real = createRealRunner();
+  const failed = (spec: CommandSpec): CommandResult => ({
+    ok: false,
+    exitCode: 129,
+    signal: null,
+    stdout: new Uint8Array(),
+    stderr: new TextEncoder().encode(`error: unknown option (${spec.args.join(' ')})`),
+    truncated: false,
+    timedOut: false,
+    diagnostics: [],
+  });
+  return {
+    run: async (spec, ctx) => {
+      if (spec.args.some((arg) => arg.startsWith('--source') || arg.startsWith('--attr-source')) || refuses.some((sub) => spec.args.includes(sub))) return failed(spec);
+      const result = await real.run(spec, ctx);
+      if (!spec.args.includes('var')) return result;
+      const listed = new TextDecoder().decode(result.stdout).split('\n');
+      return { ...result, stdout: new TextEncoder().encode(listed.filter((line) => !line.startsWith('GIT_ATTR_')).join('\n')) };
+    },
+    stream: (spec, ctx) => real.stream(spec, ctx),
+  };
+}
+
+describe('hashes are kept with a git older than 2.42 too (plan 06-12)', () => {
+  const CRLF = 'one\r\ntwo\r\n';
+
+  it('git 2.34 keeps hashes too', async (t) => {
+    const FILES = 3_000;
+    const files = Object.fromEntries(Array.from({ length: FILES }, (_, i) => [`src/f${String(i).padStart(4, '0')}.ts`, `export const n = ${String(i)};\n`]));
+    const made = await world(t, { files }, olderGit());
+    const kept = later();
+    assert.equal((await agrees(made, kept)).length, FILES);
+    assert.deepEqual(await agrees(made, kept), []);
+    assert.equal(kept.size, FILES);
+  });
+
+  const OUTSIDE: ReadonlyArray<readonly [string, (repo: TempGitRepo) => Promise<void> | void, readonly string[]]> = [
+    ["the user's attribute file that core.attributesFile names", async (repo) => {
+      const file = path.join(repo.envOverlay['HOME'] as string, 'attributes-of-the-user');
+      fs.writeFileSync(file, '*.txt text eol=lf\n');
+      await repo.git(['config', 'core.attributesFile', file]);
+    }, ['a.txt', 'sub/c.txt', 'top.txt']],
+    ["the repository's own attribute file under .git", (repo) => {
+      fs.mkdirSync(path.join(repo.dir, '.git', 'info'), { recursive: true });
+      fs.writeFileSync(path.join(repo.dir, '.git', 'info', 'attributes'), '*.txt text eol=lf\n');
+    }, ['a.txt', 'sub/c.txt', 'top.txt']],
+    ['an attribute file of one directory', (repo) => repo.write('sub/.gitattributes', '*.txt text eol=lf\n'), ['sub/.gitattributes', 'sub/c.txt']],
+    ['a filter driver', async (repo) => void (await repo.git(['config', 'filter.upper.clean', 'tr a-z A-Z'])), ['a.txt', 'sub/c.txt', 'top.txt']],
+  ];
+
+  for (const [version, runner] of [['git 2.34', () => olderGit()], ['the git that is here', () => createRealRunner()]] as const) {
+    for (const [name, set, again] of OUTSIDE) {
+      it(`${version}: a change of ${name} has the files it is about hashed again`, async (t) => {
+        const made = await world(t, { files: { 'a.txt': CRLF, 'sub/c.txt': CRLF, 'top.txt': 'top\n' } }, runner());
+        const kept = later();
+        await made.look(kept);
+        await set(made.repo);
+        assert.deepEqual(await agrees(made, kept), [...again]);
+        assert.deepEqual(await agrees(made, kept), []);
+      });
+    }
+
+    it(`${version}: an edit of the user's attribute file that stands where git looks for it has the files hashed again`, async (t) => {
+      const made = await world(t, { files: { 'a.txt': CRLF, 'b.ts': 'b\n' } }, runner());
+      const file = path.join(made.repo.envOverlay['XDG_CONFIG_HOME'] as string, 'git', 'attributes');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const kept = later();
+      const before = await made.look(kept);
+      fs.writeFileSync(file, '*.txt text eol=lf\n');
+      const view = made.tree.during({ signal: new AbortController().signal, kept });
+      assert.notEqual((await view.snapshot(made.repo.dir)).files.get('a.txt'), before.files.get('a.txt'));
+    });
+
+    it(`${version}: a file written just now is hashed again`, async (t) => {
+      const made = await world(t, { files: { 'a.ts': 'a\n' } }, runner());
+      const kept = createKeptHashes();
+      assert.deepEqual(await agrees(made, kept), ['a.ts']);
+      assert.deepEqual(await agrees(made, kept), ['a.ts']);
+      assert.equal(kept.size, 0);
+    });
+  }
+
+  it('hashes everything, and says so in the result, when neither way tells what the attributes are', async (t) => {
+    const made = await world(t, { files: { 'a.ts': 'a\n', 'b.ts': 'b\n' } }, olderGit(['check-attr']));
+    const kept = later();
+    const said = (result: SnapshotResult): number => result.diagnostics.filter(({ code }) => code === SOURCE_TREE_CODES.hashesNotKept).length;
+    for (const look of [1, 2]) {
+      made.recording.reset();
+      const got = await made.look(kept);
+      assert.deepEqual(made.hashed().flat().sort(), ['a.ts', 'b.ts'], `look ${String(look)}`);
+      const plain = await createSourceTree({ runner: setupRunner, repoDir: made.repo.dir, envOverlay: made.repo.envOverlay }).snapshot(made.repo.dir);
+      assert.deepEqual(got.files, plain.files);
+      assert.equal(said(got), 1, `look ${String(look)}`);
+      assert.equal(said(plain), 0);
+    }
+    assert.equal(kept.size, 0);
   });
 });
 
