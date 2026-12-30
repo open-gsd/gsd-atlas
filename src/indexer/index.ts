@@ -39,6 +39,7 @@ export type {
   IndexerErrorCode,
   IndexerNotice,
   IndexerStatus,
+  IndexerUnread,
   LastReconcile,
   OutputFilter,
   ReconcileOutcome,

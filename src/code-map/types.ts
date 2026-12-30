@@ -189,6 +189,8 @@ export type GapCode =
   | 'back_end_failed'
   | 'back_end_unavailable'
   | 'sdk_facts_missing'
+  // A back-end that answered has not read the files as they are. The same word as the degraded code of an answer.
+  | 'stale'
   // The gaps of a question by kind (./ask.ts).
   | 'needs_symbol'
   | 'precise_tier_missing'

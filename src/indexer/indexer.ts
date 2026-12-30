@@ -25,6 +25,7 @@ import type {
   IndexerDeps,
   IndexerNotice,
   IndexerStatus,
+  IndexerUnread,
   LastReconcile,
   ReconcileOutcome,
   RefreshOutcome,
@@ -80,6 +81,8 @@ const isAboutTheIndexer = (error: unknown): boolean => error instanceof IndexerE
 interface ReconcileSlot {
   current?: Promise<ReconcileOutcome>;
   next?: Promise<ReconcileOutcome>;
+  /** The run in progress is the check of the idle timer, which no change asked for. */
+  periodic?: boolean;
 }
 
 /** A worktree the Indexer covers: the name of its git directory and its file subscription, when it has one. */
@@ -161,6 +164,20 @@ export function createIndexer(deps: IndexerDeps): Indexer {
   const slots = new Map<string, ReconcileSlot>();
   /** For each worktree with a Reconcile running: the paths other jobs committed since it began. */
   const touchedPaths = new Map<string, Set<string>>();
+  /** For each worktree: the paths that an event named and that nothing has read since. */
+  const heard = new Map<string, Set<string>>();
+
+  /** Queue an event of `path`, and remember it until the path was read. */
+  function hear(worktree: string, path: string): void {
+    const paths = heard.get(worktree) ?? new Set<string>();
+    heard.set(worktree, paths.add(path));
+    queue.submit(worktree, path);
+  }
+
+  /** `path` was read. One that changed again meanwhile is still to be read. */
+  function wasRead(worktree: string, path: string): void {
+    if (!queue.holds(worktree, path)) heard.get(worktree)?.delete(path);
+  }
 
   /** A listener that throws must not stop the queue. */
   const notify = (notice: IndexerNotice): void => {
@@ -263,7 +280,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       roots = indexRoots(listed.filter((info) => !info.prunable).map((info) => info.path));
     }
     for (const { worktree, path } of dropped.values()) {
-      if (!stopped && !belongsToAnother(worktree, path, roots)) queue.submit(worktree, path);
+      if (!stopped && !belongsToAnother(worktree, path, roots)) hear(worktree, path);
     }
     return listed;
   }
@@ -300,6 +317,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         continue;
       }
       failures.delete(key);
+      wasRead(worktree, result.path);
       if (result.outcome === 'skipped') continue;
       lastIndexedAt = now;
       notify({ kind: 'indexed', worktree, path: result.path, lagMs: Math.max(0, now - (firstAt.get(result.path) ?? startedAt)) });
@@ -326,6 +344,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     if (stopped) return;
     // Looked at again: the files of a worktree added just now are reported before git is asked for the list.
     const paths = queuedPaths.filter((path) => !dropNested(worktree, path));
+    // What was dropped is not a path of this worktree.
+    for (const path of queuedPaths) if (!paths.includes(path)) wasRead(worktree, path);
     if (paths.length === 0) return;
     const startedAt = deps.clock.now();
     try {
@@ -353,7 +373,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
 
   function submit(worktree: string, path: string): void {
     if (stopped || !isRepoRelative(path) || dropNested(worktree, path)) return;
-    queue.submit(worktree, path);
+    hear(worktree, path);
   }
 
   async function ensureFresh(worktree: string, paths: readonly string[], waitMs: number = config.ensureFreshWaitMs): Promise<FreshResult> {
@@ -442,9 +462,14 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         },
         observe: (results, departed) => {
           account(worktree, results, taken, startedAt);
-          for (const rel of departed) failures.delete(keyOf(worktree, rel));
+          for (const rel of departed) {
+            failures.delete(keyOf(worktree, rel));
+            wasRead(worktree, rel);
+          }
         },
       });
+      // The run looked at these too, also where it found nothing to change.
+      for (const rel of taken.keys()) wasRead(worktree, rel);
       lastReconcile = {
         at: deps.clock.now(),
         changed: report.changed,
@@ -494,6 +519,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           }),
       );
       slot.current = run;
+      slot.periodic = priority === 'maintenance';
       return run;
     };
     if (slot.current === undefined) return begin();
@@ -718,6 +744,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           return;
         }
         passedOver.delete(root);
+        heard.delete(root);
         deps.onUnlisted?.(root);
       },
     });
@@ -919,7 +946,15 @@ export function createIndexer(deps: IndexerDeps): Indexer {
 
     status,
 
-    unread: () => ({ paths: [], checking: false, watched: false }),
+    unread(worktree: string): IndexerUnread {
+      const failed = [...failures.values()].filter((each) => each.worktree === worktree).map((each) => each.path);
+      const slot = slots.get(worktree);
+      return {
+        paths: [...new Set([...(heard.get(worktree) ?? []), ...failed])].sort(compareCodeUnits),
+        checking: slot !== undefined && (slot.next !== undefined || (slot.current !== undefined && slot.periodic !== true)),
+        watched: covered.get(worktree)?.unsubscribe !== undefined,
+      };
+    },
 
     stop(): Promise<void> {
       if (stopping !== undefined) return stopping;

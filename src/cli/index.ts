@@ -13,8 +13,8 @@ import { createReadStream, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION, guideLines, worktreeLines } from '../host-client/index.ts';
-import type { Envelope, GuideStatus, GuidedRefusal, HostClient, IndexStateData, Request, WorktreeStateLike } from '../host-client/index.ts';
+import { INDEX_STATE_SCHEMA, MAX_BODY_BYTES, PROTOCOL_VERSION, codeMapLines, guideLines, worktreeLines } from '../host-client/index.ts';
+import type { CodeMapState, Envelope,GuideStatus, GuidedRefusal, HostClient, IndexStateData, Request, WorktreeStateLike } from '../host-client/index.ts';
 import { runAllow } from './allow.ts';
 import { runBug } from './bug.ts';
 import { runCheckCommand } from './check.ts';
@@ -105,14 +105,11 @@ function rootsFrom(flags: RootFlags): Record<string, unknown> | undefined {
   return Object.keys(roots).length === 0 ? undefined : roots;
 }
 
-/** `status` as text: what the resident host's part of the reply says, one line each. A reply without it adds nothing. */
-function guideText(data: unknown): string | null {
-  const guide = (data as { readonly guide?: GuideStatus } | null)?.guide;
-  return guide === undefined
-    ? null
-    : guideLines(guide)
-        .map((line) => `gsd-atlas: ${oneLine(line)}\n`)
-        .join('');
+/** `status` as text: the resident host's part of the reply, then the Code Map, one line each. A reply without both adds nothing. */
+function statusText(data: unknown): string | null {
+  const { guide, code_map: codeMap } = (data ?? {}) as { readonly guide?: GuideStatus; readonly code_map?: CodeMapState };
+  const lines = [...(guide === undefined ? [] : guideLines(guide)), ...(codeMap === undefined ? [] : codeMapLines(codeMap))];
+  return lines.length === 0 ? null : lines.map((line) => `gsd-atlas: ${oneLine(line)}\n`).join('');
 }
 
 /** `health` as text: what each worktree costs now, one line each. */
@@ -506,7 +503,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       if (!input.ok) {
         return usageError(io, input.message);
       }
-      const status = command.request === 'status' && values.json !== true ? guideText : undefined;
+      const status = command.request === 'status' && values.json !== true ? statusText : undefined;
       const text = command.name === 'health' ? worktreeText : status;
       return send(io, requestFor(command, input.input), command.request === 'rate' ? ratedLine : text);
     }

@@ -168,6 +168,8 @@ Atlas does not use an item when no language module reads its kind of file, such 
 
 Only the alpha back-end of the Code Map reads `pending`. Where Atlas would ask codegraph, it asks the alpha instead, and the answer has the gap `pending_answered_by_alpha`. At this time, the alpha back-end gives each answer.
 
+The gap `stale` says that the back-end that answered has not read all changes to the files. `about` is the number of files that Atlas has not read. It is empty when the number is not known, for example when nothing watches the worktree. The answer then also has the degraded code `stale`. A file that Atlas read from `pending` is not in the number. The state of each back-end is in [`code_map`](#code-map) of `atlas_status`.
+
 #### The incomplete field
 
 The index does not follow each way in which code takes a name. Thus Atlas also does a text search, as a whole word, in the indexed files for the name of each symbol target. For a file target it looks for the names that the file exports, at most 10 for each file. A match is not a user. It is a place to examine. With `depth` 0 no users are asked for, and the field is absent.
@@ -405,6 +407,27 @@ Result `data`:
 | `health` | `ok` or `degraded`. |
 | `reasons[]` | Why the index is degraded, in this order: `follower`, `rebuilding`, `reconciling`, `stale_files`, `watch_fallback`, `indexer_failures`, `worktree_failed` (a worktree has the reason `wake_failed`; a sleeping worktree is no fault). |
 | `guide` | Present when the resident host answers: the profile status, the host, the hook port, the hook calls it refused and the outages; `rules`, the rules of the repository; `surfaces`, when each agent host was last seen; and `counts`, what the rules did in the last 7 days. The members are those of [`data.guide` of `gsd-atlas status`](cli.md#gsd-atlas-status). It adds no health reason and no degraded code. |
+| `code_map` | The back-ends of the Code Map and the routing table, for the worktree asked about: see [Code Map](#code-map). It adds no health reason and no degraded code. |
+
+#### Code Map
+
+The Code Map is the part of Atlas that `atlas_impact` asks. `code_map` shows what answers it, from what the host holds in memory and in the counts of the store. To show it, Atlas reads no file of the repository, and starts no index, compiler or back-end. `data.code_map` of [`gsd-atlas status`](cli.md#gsd-atlas-status) has the same two lists.
+
+`back_ends[]` has one entry for each back-end that is there or that the routing table names.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | `alpha` or `codegraph`. The alpha is the index that Atlas makes itself. |
+| `state` | `ready`, `behind`, `starting`, `not_installed`, `failed` or `off`. |
+| `version` | The version of the back-end, or `null` when it is not known. The version of the alpha is the version of Atlas. |
+| `tiers[]` | The tiers that answer: `grammar`, `precise`, `platform`. |
+| `synced` | `current`: the store has each change that Atlas was told of. `behind`: it does not, or Atlas can fail to see a change. `none`: the back-end has read nothing of the worktree. |
+| `reason` | Only when `state` is `failed`: `no_index`, `closed` or `internal_error`. The text of the failure is not given. |
+| `as_of` | `last_request` when the worktree is asleep. The entry is then what it was when the worktree fell asleep. |
+
+The alpha is `behind` when a file that changed is not read yet, when a first look at the worktree runs, and when nothing watches the worktree. It is also `behind` in a process that does not hold the writer lease, and for a worktree that this process has not used.
+
+`routing[]` has one entry for each kind of question: `kind`, `languages`, `back_ends` (in the order in which Atlas asks them). Where Atlas also asks a second back-end to compare, the entry has `shadow`. A kind whose languages have different routes has one entry for each. `back_ends` is empty where Atlas has no part for the kind.
 
 #### Worktree states
 

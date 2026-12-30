@@ -22,7 +22,7 @@ describe('Indexer.unread', () => {
     assert.deepEqual(world.indexer.unread(world.dir).paths, ['README.md', 'a.toy']);
 
     await clock.advance(60_000);
-    await eventually(() => world.indexer.unread(world.dir).paths.length === 0, 'the changes to be read');
+    await eventually(() => Promise.resolve(world.indexer.unread(world.dir).paths.length === 0), 'the changes to be read');
   });
 
   it('forgets the paths that a Reconcile read, and says while one runs', async (t) => {

@@ -233,3 +233,7 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `src/code-map/messages.ts`, `GAPS.pending_answered_by_alpha` | pass | open | New. |
 | `src/code-map/messages.ts`, `GAPS.pending_not_read` | pass | open | New. |
 | `docs/reference/mcp.md`, the row `pending` of the input table, the fields `pending` of the answer and of an item, and the section "Content that is not written" | not measured | open | New. |
+| `src/code-map/messages.ts`, `GAPS.stale` | pass | open | New. |
+| `src/query/status.ts`, the lines of `codeMapLines` that `gsd-atlas status` writes | not measured | open | New. A line is joined from the back-end, its state, its tiers and what it has read. |
+| `docs/reference/mcp.md`, the paragraph about the gap `stale`, the row `code_map` of `atlas_status` and the section "Code Map" | not measured | open | New. |
+| `docs/reference/cli.md`, the bullet `data.code_map`, the lines of the Code Map without `--json`, and the row `--json` of the options table | not measured | open | New, and one changed sentence. |

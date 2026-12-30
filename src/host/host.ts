@@ -41,7 +41,7 @@ import { HOST_DEFAULTS } from './defaults.ts';
 import { DIAGNOSTICS_KIND, factsFromStatus, handleDiagnostics, platformFactsOf } from './diagnostics.ts';
 import type { DiagnosticsDeps, RepoFacts } from './diagnostics.ts';
 import { NODE_DATA_PROVIDER, createFactsKeeper, factsRange } from './facts.ts';
-import { codeMapFor, openSdk } from './code-map.ts';
+import { codeMapFor, codeMapState, openSdk } from './code-map.ts';
 import type { ImpactQuestion } from './code-map.ts';
 import { ASK_KIND, TELL_KIND, composeGuide, statusGuide } from './guide.ts';
 import { HISTORY_KIND, runHistory } from './history.ts';
@@ -231,6 +231,9 @@ export function createHost(options: HostOptions): Host {
   const rootsOf = (repoDir: string): HostOptions['roots'] =>
     options.npmRootsPerRepo === true ? { ...options.roots, npmRoots: [repoDir] } : options.roots;
 
+  /** The version the Code Map names as its alpha's. */
+  const atlasVersion = options.version ?? '0.0.0';
+
   function tenantFor(resolved: Resolved): Promise<Tenant> {
     const key = resolved.identity.storeId;
     const known = tenants.get(key);
@@ -257,6 +260,7 @@ export function createHost(options: HostOptions): Host {
         ? {}
         : { guide: (worktree?: string) => guideStatus({ ...resolved, worktree: worktree ?? resolved.worktree }) }),
       ...(options.version === undefined ? {} : { version: options.version }),
+      codeMap: (worktree, reading) => codeMapState(worktree, reading, atlasVersion),
       ...(options.metrics === undefined ? {} : { metrics: options.metrics }),
       ...(options.eventSource === undefined ? {} : { eventSource: options.eventSource }),
       ...(options.indexerFactory === undefined ? {} : { indexerFactory: options.indexerFactory }),
@@ -467,6 +471,11 @@ export function createHost(options: HostOptions): Host {
       reply = { ...answered, data: { ...data, ...report, ...(shown === undefined ? {} : { guide: shown }) } };
     } else if (answered.data !== null && shown !== undefined) {
       reply = { ...answered, data: { ...(answered.data as object), guide: shown } };
+    }
+    if (reply.data !== null) {
+      // The same section as `atlas_status` gives. Nothing is woken for it.
+      const codeMap = await codeMapState(resolved.worktree, () => tenant.mapReading(resolved.worktree), atlasVersion);
+      reply = { ...reply, data: { ...(reply.data as object), code_map: codeMap } };
     }
     return withHookPortWarning(reply);
   }
@@ -899,7 +908,7 @@ export function createHost(options: HostOptions): Host {
     const made: Made = (tenant, root, turn, repo) => {
       // The Node lines of the confirmed profile and the type packages that were read. Nothing is requested for them.
       const sdkOf = async () => openSdk(catalogFile(cacheRoot), await factsRangeOf(repo), facts.typesOf(repo) ?? []);
-      return codeMapFor(tenant, sdkOf).touch(request, root, turn, question);
+      return codeMapFor(tenant, sdkOf, atlasVersion).touch(request, root, turn, question);
     };
     return stampAnswer(request.kind, await repoRequest(request, 'code_impact', context, made));
   }

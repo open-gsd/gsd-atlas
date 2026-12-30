@@ -106,7 +106,7 @@ describe('an answer of a back-end that is behind', () => {
   async function gapsOf(over: Partial<AlphaState>, handed?: readonly string[]): Promise<readonly Gap[]> {
     const alpha = { ...alphaWith(over), answer: undefined } as unknown as BackEnd;
     const gaps: Gap[] = [];
-    const result = await askRoute({ backEnds: { alpha } }, 'impact', 'typescript', '/w', () => Promise.resolve('answered'), gaps, handed);
+    const result = await askRoute({ backEnds: { alpha }, routing: ROUTING }, 'impact', 'typescript', '/w', () => Promise.resolve('answered'), gaps, handed);
     assert.equal(result?.answered, 'answered');
     return gaps;
   }
