@@ -18,7 +18,7 @@ import { ESLint } from 'eslint';
 import { createFakeSourceTree, createSourceTree, defaultPatterns } from '../source-tree/index.ts';
 import { createTempGitRepo } from '../test-kit/index.ts';
 import type { TempGitRepo } from '../test-kit/index.ts';
-import { GitConfigError, allowAll, createRealRunner, createRecordingRunner, gitSpec } from './index.ts';
+import { GitConfigError, NULL_DEVICE, allowAll, createRealRunner, createRecordingRunner, gitSpec } from './index.ts';
 import type { RecordedSpec } from './index.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -512,5 +512,176 @@ describe('hostile repository: ignore files full of option-looking lines (quick t
         else assert.ok(fixed.has(token), `token ${token}`);
       });
     }
+  });
+});
+
+/** Ten lines, so that the two sides of the merge and the signed commit each change a line of their own. */
+const LINES = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const linesWith = (...changed: number[]): string => `${LINES.map((line, i) => (changed.includes(i) ? line.toUpperCase() : line)).join('\n')}\n`;
+
+interface History {
+  readonly repo: TempGitRepo;
+  /** The tip, a signed commit. */
+  readonly signed: string;
+  /** The merge below it: both sides changed `a.ts`. */
+  readonly merge: string;
+  /** The programs that have run, by the name of their marker. */
+  fired(): string[];
+}
+
+/**
+ * A repository that names a program in every setting that a history question could reach. The history is made first: two
+ * branches that change the same file, their merge, and a commit signed by a stand-in for gpg. Only then are the settings
+ * written, so building the fixture leaves no marker. Markers and programs live next to the repository, in the temporary
+ * folder of the test, and git reads no configuration of the machine.
+ */
+async function historyRepo(t: { after(fn: () => void): void }): Promise<History> {
+  const repo = await createTempGitRepo({ runner: setup, files: { '.gitattributes': '*.ts diff=evil merge=evil filter=evil\n', 'a.ts': linesWith() } });
+  t.after(() => repo.cleanup());
+  const base = path.dirname(repo.dir);
+  const names: string[] = [];
+  const script = (name: string, body: string): string => {
+    const file = path.join(base, name);
+    fs.writeFileSync(file, body);
+    return file;
+  };
+  const touch = script('touch.cjs', "require('node:fs').writeFileSync(process.argv[2], 'ran');\n");
+  const textconv = script('textconv.cjs', "const fs = require('node:fs');\nfs.writeFileSync(process.argv[2], 'ran');\nprocess.stdout.write(fs.readFileSync(process.argv[3]));\n");
+  const marker = (name: string): string => {
+    names.push(name);
+    return path.join(base, `marker-${name}`);
+  };
+  const command = (program: string, name: string): string => `'${slash(process.execPath)}' '${slash(program)}' '${slash(marker(name))}'`;
+
+  await repo.git(['checkout', '--quiet', '-b', 'side']);
+  repo.write('a.ts', linesWith(0));
+  await repo.commitAll('side');
+  await repo.git(['checkout', '--quiet', 'main']);
+  repo.write('a.ts', linesWith(9));
+  await repo.commitAll('main');
+  await repo.git(['merge', '--quiet', '--no-edit', 'side']);
+  const merge = (await repo.git(['rev-parse', 'HEAD'])).trim();
+
+  // The stand-in signs with a fixed text. Its marker is written only when git asks it to verify a signature.
+  const gpg = script(
+    'gpg-stub.sh',
+    [
+      '#!/bin/sh',
+      'case " $* " in',
+      `  *" --verify "*) ${command(touch, 'gpg')}; echo '[GNUPG:] GOODSIG 0 stub'; exit 0 ;;`,
+      'esac',
+      'cat > /dev/null',
+      "printf '%s\\n' '-----BEGIN PGP SIGNATURE-----' '' 'c3R1Yg==' '-----END PGP SIGNATURE-----'",
+      "echo '[GNUPG:] SIG_CREATED D 1 10 00 0 0' >&2",
+      '',
+    ].join('\n'),
+  );
+  fs.chmodSync(gpg, 0o755);
+  await repo.setConfig('gpg.program', slash(gpg));
+  repo.write('a.ts', linesWith(0, 4, 9));
+  await repo.git(['add', 'a.ts']);
+  await repo.git(['commit', '--quiet', '-S', '-m', 'signed']);
+  const signed = (await repo.git(['rev-parse', 'HEAD'])).trim();
+
+  await repo.setConfig('log.showSignature', 'true');
+  await repo.setConfig('diff.external', command(touch, 'external'));
+  await repo.setConfig('diff.evil.command', command(touch, 'driver'));
+  await repo.setConfig('diff.evil.textconv', command(textconv, 'textconv'));
+  await repo.setConfig('core.pager', command(touch, 'pager'));
+  await repo.setConfig('pager.log', command(touch, 'pagerlog'));
+  await repo.setConfig('alias.log', `!${command(touch, 'alias')}`);
+  await repo.setConfig('core.fsmonitor', command(touch, 'fsmonitor'));
+  await repo.setConfig('merge.evil.driver', command(touch, 'merge'));
+  await repo.setConfig('log.diffMerges', 'remerge');
+  const filter = command(touch, 'filter');
+  await repo.setConfig('filter.evil.clean', filter);
+  await repo.setConfig('filter.evil.smudge', filter);
+  // A hook named in the configuration (git 2.54 and newer), which `core.hooksPath` does not switch off.
+  await repo.setConfig('hook.evil.command', command(touch, 'confighook'));
+  for (const event of ['post-commit', 'post-index-change', 'reference-transaction']) await repo.git(['config', '--add', 'hook.evil.event', event]);
+
+  return { repo, signed, merge, fired: () => [...new Set(names)].filter((name) => exists(path.join(base, `marker-${name}`))).sort() };
+}
+
+// Written out by value, as in the gate.
+const HISTORY_FLAGS: readonly string[] = ['--no-ext-diff', '--no-textconv', '--no-show-signature', '--encoding=UTF-8'];
+const TIMELINE_FORMAT = '--format=%H%x00%cI%x00%s%x00';
+
+/** A `git log` spec as Source Tree will build it: through `gitSpec`, with literal path names. */
+const historySpec = (repo: TempGitRepo, args: readonly string[]) =>
+  gitSpec(['log', ...args], { worktree: repo.dir, env: { ...repo.envOverlay, GIT_LITERAL_PATHSPECS: '1' } });
+
+/** The arguments of each allowed form, for the file `name` as of `commit`. */
+const historyForms = (commit: string, name: string): ReadonlyArray<readonly [string, readonly string[]]> => [
+  ['the history of one file', [...HISTORY_FLAGS, TIMELINE_FORMAT, '-n', '10', '--follow', commit, '--', name]],
+];
+
+describe('hostile repository: history questions run nothing (06-36, T-06-78)', () => {
+  it('positive control: each program fires when git runs without the protection', async (t) => {
+    const h = await historyRepo(t);
+    assert.deepEqual(h.fired(), [], 'building the fixture ran a program');
+    const unprotected = async (...args: string[]): Promise<void> => {
+      await setup.run({ executable: 'git', args: ['-C', h.repo.dir, ...args], env: h.repo.envOverlay });
+    };
+
+    await unprotected('log', '-1', h.signed); // gpg.program, through log.showSignature
+    await unprotected('log', '-p', '--no-show-signature', h.signed); // the textconv driver
+    await unprotected('log', '-p', '--ext-diff', '--no-show-signature', h.signed); // diff.external and the diff driver
+    await unprotected('log', '-p', '-1', '--remerge-diff', '--no-show-signature', h.merge); // the merge driver
+    await unprotected('cat-file', '--filters', `${h.signed}:a.ts`); // the filter driver
+    await unprotected('ls-files', '-o'); // core.fsmonitor
+
+    const fired = h.fired();
+    // git starts a pager only on a terminal and never reads an alias that has the name of one of its own commands, so
+    // neither can fire here, with or without protection.
+    assert.deepEqual(fired.filter((name) => ['alias', 'pager', 'pagerlog'].includes(name)), []);
+    const silent = ['driver', 'external', 'filter', 'fsmonitor', 'gpg', 'merge', 'textconv'].filter((name) => !fired.includes(name));
+    if (silent.length > 0) t.skip(`poison did not fire unprotected on this platform: ${silent.join(', ')}`);
+  });
+
+  it('positive control: a hook named in the configuration fires, though core.hooksPath is switched off', async (t) => {
+    const h = await historyRepo(t);
+    await setup.run({ executable: 'git', args: ['-C', h.repo.dir, '-c', `core.hooksPath=${NULL_DEVICE}`, 'commit', '--quiet', '--allow-empty', '-m', 'control'], env: h.repo.envOverlay });
+    if (!h.fired().includes('confighook')) t.skip('this git has no hooks named in the configuration (git 2.54 and newer has them)');
+  });
+
+  it('a history question runs no program of the repository', async (t) => {
+    const h = await historyRepo(t);
+    const recording = createRecordingRunner({ delegate: createRealRunner() });
+    for (const [form, args] of historyForms(h.signed, 'a.ts')) {
+      const result = await recording.run(historySpec(h.repo, args));
+      assert.equal(result.denied, undefined, `${form} must pass the gate`);
+      assert.equal(result.ok, true, `${form}: ${Buffer.from(result.stderr).toString()}`);
+      assert.ok(Buffer.from(result.stdout).toString().includes(h.signed), `${form} returns the signed commit`);
+      assert.deepEqual(h.fired(), [], `${form} ran a program of the repository`);
+    }
+    assert.equal(recording.denials.length, 0);
+  });
+
+  it('a history question that leaves out --no-show-signature is refused, so git never starts', async (t) => {
+    const h = await historyRepo(t);
+    const recording = createRecordingRunner({ delegate: createRealRunner() });
+    for (const [form, args] of historyForms(h.signed, 'a.ts')) {
+      const result = await recording.run(historySpec(h.repo, args.filter((token) => token !== '--no-show-signature')));
+      assert.equal(result.denied?.code, 'command_denied', form);
+    }
+    assert.equal(recording.starts.length, 0);
+    assert.deepEqual(h.fired(), []);
+  });
+
+  it('a history question in a partial clone starts no transport', async (t) => {
+    const p = await promisorRepo(t);
+    const head = (await setup.run({ executable: 'git', args: ['-C', p.repo.dir, 'rev-parse', 'HEAD'], env: p.repo.envOverlay })).stdout;
+    const commit = Buffer.from(head).toString().trim();
+    const recording = createRecordingRunner({ delegate: createRealRunner() });
+    for (const [form, args] of historyForms(commit, 'kept.txt')) {
+      // git may fail here for lack of the blob; what matters is that it asks nothing for it.
+      const result = await recording.run(historySpec(p.repo, args));
+      assert.equal(result.denied, undefined, `${form} must pass the gate`);
+      assert.equal(exists(p.m4), false, `core.sshCommand ran during ${form}`);
+    }
+    // The control: the same repository does start the transport for a patch without the protection.
+    await setup.run({ executable: 'git', args: ['-C', p.repo.dir, 'log', '-p', commit], env: p.repo.envOverlay });
+    if (!exists(p.m4)) t.skip('poison did not fire unprotected on this platform: log -p with a missing blob');
   });
 });

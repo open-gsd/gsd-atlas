@@ -257,3 +257,84 @@ describe('production git rule: one read goes without the hooks-path override (05
     assert.equal(allowed({ ...base, env: { ...base.env, GIT_ALLOW_PROTOCOL: 'file' } }), false);
   });
 });
+
+describe('production git rule: log is exact forms and nothing else (06-36, HIST-04)', () => {
+  const id = 'a'.repeat(40);
+  const long = 'c'.repeat(64);
+  // Written out by value, as in the gate, so that a change of a flag or a format is made in two places on purpose.
+  const FLAGS = ['--no-ext-diff', '--no-textconv', '--no-show-signature', '--encoding=UTF-8'] as const;
+  const TIMELINE = '--format=%H%x00%cI%x00%s%x00';
+  const WALK = '--format=%x00%H%x00%cI%x00%s';
+  const COMMON: readonly string[] = [...FLAGS, TIMELINE];
+  const LITERAL: Readonly<Record<string, string>> = { GIT_LITERAL_PATHSPECS: '1' };
+
+  const log = (args: readonly string[], env: Readonly<Record<string, string>> = LITERAL): boolean =>
+    decide(gitSpec(['log', ...args], { worktree: '/work/repo', env }), {}).allowed;
+  const file = ({ commit = id, name = 'a.ts', count = '10', common = COMMON } = {}): string[] => [...common, '-n', count, '--follow', commit, '--', name];
+
+  const assertAllowed = (cases: ReadonlyArray<readonly string[]>): void => {
+    for (const args of cases) assert.equal(log(args), true, JSON.stringify(args));
+  };
+  const assertRefused = (cases: ReadonlyArray<readonly string[]>): void => {
+    for (const args of cases) assert.equal(log(args), false, JSON.stringify(args));
+  };
+  /** Every way to drop, double or move one of the common flags of an allowed list, or to add an option to it. */
+  const spoiled = (allowed: readonly string[]): string[][] => {
+    const out: string[][] = [];
+    for (let at = 0; at < COMMON.length; at += 1) {
+      out.push(allowed.toSpliced(at, 1));
+      out.push(allowed.toSpliced(at, 0, allowed[at] as string));
+    }
+    out.push(allowed.toSpliced(0, 2, allowed[1] as string, allowed[0] as string));
+    for (const extra of ['--output=x', '--ext-diff', '--textconv', '--show-signature', '--all', '-p', '-M', '--']) {
+      for (const at of [0, COMMON.length, allowed.length]) out.push(allowed.toSpliced(at, 0, extra));
+    }
+    return out;
+  };
+
+  it('the history of one file passes, with a full commit id and one path', () => {
+    assertAllowed([
+      file(),
+      file({ commit: long }),
+      file({ count: '1' }),
+      file({ count: '1001' }),
+      file({ count: '999999' }),
+      file({ common: [...FLAGS, WALK] }),
+      // A path is any text that is not empty and holds no NUL: behind `--`, and taken by its letters, it names one file.
+      ...['src/[id].ts', '-x', '--', '--output=x', ':(exclude)a.ts', '*.ts', 'a b:c.ts', 'line\nbreak.ts', 'tab\there.ts', 'ü.ts'].map((name) => file({ name })),
+    ]);
+  });
+
+  it('every other form of the file history is refused', () => {
+    assertRefused([
+      [],
+      ['HEAD', '--', 'a.ts'],
+      ['main', '--', 'a.ts'],
+      [id, '--', 'a.ts', 'b.ts'],
+      [id],
+      // A name of a branch or a tag, a short id, an expression and a range are no full commit id.
+      ...['HEAD', 'main', 'v1.0', 'a'.repeat(12), 'a'.repeat(41), 'A'.repeat(40), `${id}^`, `${id}~1`, `^${id}`, `${id}..${id}`, `${id}:a.ts`, `${id}\n`, '--all', ''].map((commit) => file({ commit })),
+      ...['', 'a\0b'].map((name) => file({ name })),
+      [...file(), 'b.ts'],
+      file().slice(0, -1),
+      file().slice(0, -2),
+      file().filter((token) => token !== '--follow'),
+      file().flatMap((token) => (token === '--follow' ? [token, token] : [token])),
+      // The count is digits alone, in its own token.
+      ...['-1', '1e3', '1000000', '', ' 5', '5 ', '+5', '0x10', '--all'].map((count) => file({ count })),
+      [...COMMON, '--follow', id, '--', 'a.ts'],
+      [...COMMON, '-n10', '--follow', id, '--', 'a.ts'],
+      [...COMMON, '--max-count=10', '--follow', id, '--', 'a.ts'],
+      // No other format: neither one with a name of a person or a signature check, nor a named one of the settings.
+      ...['--format=%an %ae', '--format=%G?', '--format=%H', `${TIMELINE}%an`, '--format=oneline', '--pretty=%H', '--oneline'].map((format) => file({ common: [...FLAGS, format] })),
+      ...spoiled(file()),
+    ]);
+  });
+
+  it('log needs GIT_LITERAL_PATHSPECS=1, so that no path is read as a pattern', () => {
+    assert.equal(log(file()), true);
+    assert.equal(log(file(), {}), false);
+    for (const value of ['0', '', 'true', 'yes', '1 ']) assert.equal(log(file(), { GIT_LITERAL_PATHSPECS: value }), false, JSON.stringify(value));
+    assert.equal(log(file(), { git_literal_pathspecs: '1' }), false);
+  });
+});
