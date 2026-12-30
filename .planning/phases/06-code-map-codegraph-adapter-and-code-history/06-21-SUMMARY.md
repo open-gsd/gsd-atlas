@@ -11,16 +11,16 @@ provides:
   - rewritten evidence, open questions and body of the 13 alpha verdict records
   - new text of the environment profile, in the template and in this repository's profile
   - tests that a new profile text keeps the confirmation
-  - review record rows for 14 texts, with the reviewer result open
+  - review record rows for 14 texts, with the reviewer result pass
   - an empty pending list
 affects: [06-22, 06-65, verify-work]
 
 actuals:
-  tokens: 28600
-  tasks: 2
-  commits: 5
+  tokens: 33200
+  tasks: 3
+  commits: 7
 plan_head_before: b153a87dff30084aab05f4d9eed8ab53c2382428
-plan_head_after: d3287e56009e69aed168c9e55a36477e0103998a
+plan_head_after: 7da6261be156ae51327d24720f0801c27e2bf982
 
 tech-stack:
   added: []
@@ -65,16 +65,16 @@ coverage:
     requirement: "FOUND-08"
     verification: []
     human_judgment: true
-    rationale: "No review has happened. The writer compared the statements with the old texts, which is not a review."
+    rationale: "A reviewer checked the 14 texts and the points were applied. The reviewer did not read the texts again after the corrections."
 
-duration: 14min
+duration: 20min
 completed: 2026-12-30
-status: blocked
+status: complete
 ---
 
 # Phase 6 Plan 21: The decision concepts and the profile text Summary
 
-The 13 alpha verdict records and the environment profile text are rewritten and pass the measured limits. The plan is blocked for one reason only: the independent review of Task 3 is not done.
+The 13 alpha verdict records and the environment profile text are rewritten, pass the measured limits and are reviewed. The reviewer did not read them again after the corrections.
 
 ## Commits
 
@@ -85,6 +85,8 @@ The 13 alpha verdict records and the environment profile text are rewritten and 
 | 2 (GREEN) | 95fb5d03 | rewrite the text of the environment profile |
 | 1 (correction) | da172a21 | say in full what each installation tells the other host |
 | 3 | d3287e56 | review rows, with the reviewer result open |
+| summary | 731c07dd | summary, blocked until the review |
+| 3 (review) | 7da6261b | apply the review to the decision concepts |
 
 ## Verification
 
@@ -99,26 +101,36 @@ The 13 alpha verdict records and the environment profile text are rewritten and 
 | `src/rulebook/linter/worker.test.ts` with the packages linked into the worktree for the run | 20 pass, 0 fail |
 | `npm run schema:check` | pass |
 
+After the review corrections, these ran again: the three task commands (110, 95 and 44 pass, 0 fail), `docs-reference.test.ts` (29 pass, 0 fail), typecheck, lint and `schema:check` (all pass).
+
 `npm test` was not run.
 
 ## Length
 
-The 14 texts had 1694 words and 11535 characters. They now have 2112 words and 13562 characters. The count covers titles, evidence, open questions and bodies of the records, and the title and body of the profile. The growth comes from splitting long sentences and from replacing short words that are not allowed with longer phrases.
+The 14 texts had 1694 words and 11535 characters. They now have 2059 words and 13322 characters (2112 and 13562 before the review). The count covers titles, evidence, open questions and bodies of the records, and the title and body of the profile. The growth comes from splitting long sentences and from replacing short words that are not allowed with longer phrases.
 
-## For the reviewer
+## What the review found
 
-Compare these points first, because a change of strength or scope is most likely there:
+Nine rows passed and five had points. All points were applied:
 
-- "no longer" is "previously ..., but not at this time" (`bin`, `cli`, `ci-gates`, `skills`).
-- "Should ...?" is "Is it better to ...?". "must" would be stronger.
-- `host`: the two points of D-20 now have "must". "with different powers" is "lets each do different operations". "answered in part" is "has an answer for only a part of it".
-- `host-client`: "drain each other when requests alternate" is now two sentences about each installation that tells the other host to complete its requests and stop.
-- `command-runner`: "kept its approval model" is "The approval model of this part did not change".
-- `query`: "unchanged in kind" is "did not change in type". "busy machine" is "the computer has much work".
+- `host`: two questions started with "This question", which pointed to the question before them. They start with "One more question".
+- `host-client`: the condition of the drain question was lost. It is back. "selects or starts" read as a choice among hosts, and is "connects to the resident host or starts it", as `joinOrLaunch` in `src/host-client/socket.ts` does. "load" of the user configuration is "read".
+- `project-model`: "effective" was lost. The sentence names the `extends` chain again.
+- `mcp-shim`: "small" did not mean "thin". "thin" is back.
+- `ci-gates`: one sentence pair contradicted itself and is one list. The question on the removal no longer says "must".
+
+The proposed cuts were applied too. The main one puts the proposal of each of the 13 records in one sentence, which still says that the Open GSD team is to examine it.
+
+Where the applied text differs from the proposed text:
+
+- `project-model`: "that a configuration file and its `extends` chain give", not "that the `extends` chain gives". The values of the file itself count too.
+- `host`: the later question says "Atlas tells no person or agent", because the proposed form had one word too many for the limit.
+- `host`: the first question keeps "The Open GSD team got ..." and then says "The team gave", not the reverse order.
+- `ci-gates`: the body with the new proposal sentence was over the limit, so it is two sentences.
 
 ## Open words
 
-These words stay although the standard does not allow them, or gives them a different sense: "exact" (`command-runner`), "real" (`cli`), "registers" and "registered", "retire" and "retired" (verdict value), "word" in "Word for word", "surface", "shape", "process", "request", "question" and "answer" for a question to the team. Software names such as resident host, socket, seam, shim, envelope, cursor, citation, hook, wrapper, launcher and marker are technical names with no glossary entry.
+These words stay although the standard does not allow them, or gives them a different sense: "exact" (`command-runner`), "real" (`cli`), "registers" and "registered", "retire" and "retired" (verdict value), "word" in "Word for word", "own" (`host`, `host-client`), "authors" (`skills`), "case" (`host`), "thin" (`mcp-shim`, in the sense of little logic), "surface", "shape", "process", "request", "question" and "answer" for a question to the team. Software names such as resident host, socket, seam, shim, envelope, cursor, citation, hook, wrapper, launcher and marker are technical names with no glossary entry.
 
 ## Decisions Made
 
@@ -149,8 +161,8 @@ None.
 
 ## Next Phase Readiness
 
-The reviewer must check the 14 rows in `06-STE100-REVIEW.md`. After the findings are applied, the reviewer results and the status of this summary can change. Plan 06-22 has `node-sqlite.md`.
+Plan 06-22 has `node-sqlite.md`. The pending list is empty.
 
 ## Self-Check: PASSED
 
-The created files and the five commits exist. The coverage block is accepted, with D3 left to a reviewer.
+The created files and the commits in the table exist. The coverage block is accepted, with D3 left to human judgment.
