@@ -59,6 +59,8 @@ interface RunOptions {
   readonly renameFile?: (from: string, to: string) => Promise<void>;
   /** What the bin supplies for installing Atlas into Claude Code. Absent: init changes only the MCP entries. */
   readonly claude?: ClaudeInstall;
+  /** The environment init is given. Absent: an empty one. */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 interface Rig {
@@ -134,7 +136,7 @@ function makeRig(): Rig {
                 home,
                 cwd: options.cwd ?? cwd,
                 platform: options.platform ?? process.platform,
-                env: {},
+                env: options.env ?? {},
                 mcp: { command: options.command ?? NODE, args: [options.entry ?? ENTRY] },
                 skillsSource: SKILLS,
                 ...(options.beforeWrite === undefined ? {} : { beforeWrite: options.beforeWrite }),
@@ -1988,5 +1990,87 @@ describe('gsd-atlas init and the skills of Codex', () => {
     assert.equal(out.code, 2);
     assert.deepEqual(out.envelope().data.files, []);
     assert.ok(!fs.existsSync(path.join(refused.home, '.agents')));
+  });
+});
+
+describe('gsd-atlas init --remove and the Codex folder', () => {
+  const THEIRS = 'model = "o3"\n';
+
+  /** Every file of a folder with its bytes, so a change of any of them shows. */
+  const contents = (folder: string): Array<[string, string]> =>
+    fs
+      .readdirSync(folder)
+      .sort()
+      .map((name) => [name, fs.readFileSync(path.join(folder, name), 'utf8')]);
+
+  /** Two Codex folders: the default one under the home, and one of its own for `CODEX_HOME`. */
+  function twoFolders(): { readonly rig: Rig; readonly usual: string; readonly other: string; readonly claude: ClaudeInstall } {
+    const rig = makeRig();
+    const usual = path.join(rig.home, '.codex');
+    const other = path.join(path.dirname(rig.home), 'codex-home');
+    seed(rig, '.codex/config.toml', THEIRS);
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, 'config.toml'), THEIRS);
+    return { rig, usual, other, claude: claudeInstall(rig) };
+  }
+
+  const INSTALL = ['init', '--agent', 'codex'];
+  const REMOVE = [...INSTALL, '--remove'];
+
+  it('remove with CODEX_HOME leaves the default folder alone', async () => {
+    const { rig, usual, other, claude } = twoFolders();
+    const env = { CODEX_HOME: other };
+    const config = path.join(other, 'config.toml');
+    assert.equal((await rig.run(INSTALL, { claude })).code, 0);
+    const before = contents(usual);
+
+    const installed = await rig.run(INSTALL, { claude, env });
+    assert.equal(installed.code, 0);
+    assert.deepEqual(installed.envelope().data.hosts, [{ agent: 'codex', file: config, action: 'updated' }]);
+    assert.deepEqual(contents(usual), before);
+
+    const removed = await rig.run(REMOVE, { claude, env });
+    assert.equal(removed.code, 0);
+    assert.deepEqual(removed.envelope().data.hosts, [{ agent: 'codex', file: config, action: 'removed' }]);
+    assert.equal(fs.readFileSync(config, 'utf8'), THEIRS);
+    assert.deepEqual(contents(usual), before);
+  });
+
+  for (const [name, env] of [
+    ['without CODEX_HOME', {}],
+    ['with an empty CODEX_HOME', { CODEX_HOME: '' }],
+  ] as const) {
+    it(`install and remove use the default folder ${name}`, async () => {
+      const { rig, usual, other, claude } = twoFolders();
+      const config = path.join(usual, 'config.toml');
+      assert.equal((await rig.run(INSTALL, { claude, env: { CODEX_HOME: other } })).code, 0);
+      const before = contents(other);
+
+      const installed = await rig.run(INSTALL, { claude, env });
+      assert.deepEqual(installed.envelope().data.hosts, [{ agent: 'codex', file: config, action: 'updated' }]);
+      const removed = await rig.run(REMOVE, { claude, env });
+      assert.deepEqual(removed.envelope().data.hosts, [{ agent: 'codex', file: config, action: 'removed' }]);
+
+      assert.equal(fs.readFileSync(config, 'utf8'), THEIRS);
+      assert.deepEqual(contents(other), before);
+    });
+  }
+
+  it('remove --dry-run names the file that the real run changes', async () => {
+    const { rig, usual, other } = twoFolders();
+    const env = { CODEX_HOME: other };
+    const config = path.join(other, 'config.toml');
+    await rig.run(INSTALL);
+    await rig.run(INSTALL, { env });
+    const before = [contents(usual), contents(other)];
+
+    const dry = await rig.run([...REMOVE, '--dry-run'], { env });
+    assert.deepEqual(dry.envelope().data.hosts, [{ agent: 'codex', file: config, action: 'removed' }]);
+    assert.deepEqual([contents(usual), contents(other)], before, 'a dry run writes nothing');
+
+    const real = await rig.run(REMOVE, { env });
+    assert.deepEqual(real.envelope().data.hosts, dry.envelope().data.hosts);
+    assert.equal(fs.readFileSync(config, 'utf8'), THEIRS);
+    assert.deepEqual(contents(usual), before[0]);
   });
 });
