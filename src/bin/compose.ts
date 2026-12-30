@@ -91,6 +91,8 @@ export interface ComposeOptions {
   readonly resident?: boolean;
   /** What Node's API data is downloaded through. The entry points pass the process's `fetch`; absent, nothing is. */
   readonly fetch?: HostOptions['fetch'];
+  /** TEST HOOK. See `HostOptions.diffDeadlineMs`. */
+  readonly diffDeadlineMs?: number;
   /** TEST HOOK. See `HostOptions.diffBeforeWaitMs`. */
   readonly diffBeforeWaitMs?: number;
   /** This process stays, so it loads ahead and rechecks Node's data. Only the resident host sets it. Default false. */
@@ -185,6 +187,7 @@ export function composeHost(options: ComposeOptions): Composed {
     ...(options.tuning === undefined ? {} : { tuning: options.tuning }),
     ...(options.npmRootsPerRepo === undefined ? {} : { npmRootsPerRepo: options.npmRootsPerRepo }),
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    ...(options.diffDeadlineMs === undefined ? {} : { diffDeadlineMs: options.diffDeadlineMs }),
     ...(options.diffBeforeWaitMs === undefined ? {} : { diffBeforeWaitMs: options.diffBeforeWaitMs }),
     ...(options.background === undefined ? {} : { background: options.background }),
   });

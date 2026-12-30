@@ -21,6 +21,7 @@ import { catalogFile, defaultCacheRoot, openCatalog } from '../src/fact-store/in
 import { claudeHookOutputSchema, claudeStopOutputSchema, toTellEvent } from '../src/hook-adapters/index.ts';
 import { PROTOCOL_VERSION, createSocketHostClient } from '../src/host-client/index.ts';
 import type { Envelope, HostClient } from '../src/host-client/index.ts';
+import { DIFF_CHECK_DEADLINE_MS } from '../src/host/diff-check.ts';
 import { readToken } from '../src/host-transport/index.ts';
 import { parseNodeApi } from '../src/sdk/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
@@ -168,9 +169,10 @@ async function loaded(made: World): Promise<void> {
 
 /**
  * A repository with a confirmed profile, the synthetic Node API data in the catalog, and a resident host serving them.
- * `more` adds that many committed files, a hundred to a directory.
+ * `more` adds that many committed files, a hundred to a directory. `diffDeadlineMs` is how long one look of the diff
+ * check may take: by default so long that the speed of the machine decides no case.
  */
-async function world(t: TestContext, more = 0): Promise<World> {
+async function world(t: TestContext, more = 0, diffDeadlineMs = 60_000): Promise<World> {
   const repo = await createTempGitRepo({ runner: createRealRunner({ decide: allowAll }) });
   repo.write('package.json', `${JSON.stringify({ name: 'demo', type: 'module', engines: { node: '>=24.0.0' } })}\n`);
   repo.write('src/greet.ts', GREETING);
@@ -202,7 +204,8 @@ async function world(t: TestContext, more = 0): Promise<World> {
   const serve = async () => {
     // A case changes files the moment its command is let go. No case here is about how long a command waits, so it waits
     // for the whole look, and a busy machine does not decide one.
-    const started = await serveResidentHost({ env, home, cwd: repo.dir, stderr: { write: () => true }, onStopped: () => {}, diffBeforeWaitMs: 60_000 });
+    const stderr = { write: () => true };
+    const started = await serveResidentHost({ env, home, cwd: repo.dir, stderr, onStopped: () => {}, diffBeforeWaitMs: 60_000, diffDeadlineMs });
     assert.ok(started.role === 'serving', `the host serves: ${started.role}`);
     return started;
   };
@@ -426,7 +429,8 @@ function generated(file: number): string {
 }
 
 test('with hundreds of uncommitted files a break is told from the first command on, and soon far into them', async (t) => {
-  const made = await world(t);
+  // This case is about how far looks get in the time they have, so it keeps the deadline of the product.
+  const made = await world(t, 0, DIFF_CHECK_DEADLINE_MS);
   fs.mkdirSync(path.join(made.repo, 'installed'));
   const files = Array.from({ length: UNCOMMITTED }, (_, at) => `installed/part${String(at).padStart(3, '0')}.ts`);
   // Written one second apart, the first one longest ago: a look gets to it last.
@@ -452,31 +456,25 @@ test('with hundreds of uncommitted files a break is told from the first command 
   }
 });
 
-/** More commands than the looks need to be complete once in a repository of 20,000 files. */
-const FEW_COMMANDS = 10;
-
 test('in a repository of 20,000 files a command that changes nothing brings no line, and a break it writes is told', async (t) => {
   const made = await world(t, 20_000);
-  // A first look may not get through the tree. It keeps what it hashed, so a few commands finish it.
-  let told = 'none yet';
-  for (let at = 0; at < FEW_COMMANDS && told !== ''; at += 1) told = await command(made);
-  assert.equal(told, '', 'the looks are complete within a few commands');
+  // The first command of the session may name what the repository has no facts for. That is said once.
+  assert.doesNotMatch(await command(made), /look_unfinished/);
+  assert.equal(await command(made), '');
 
-  // Listing this many files takes a good part of the time a look has, so on a busy machine any one look can run out of
-  // it, also after complete ones. It says so then, and the next command is looked at anew.
-  let broken = 'look_unfinished';
-  for (let at = 0; at < FEW_COMMANDS && !ALREADY_WRITTEN.test(broken); at += 1) {
-    assert.match(broken, /look_unfinished/, 'a break that is not told is never passed over in silence');
-    broken = await command(made, () => put(made, `src/farewell${String(at)}.ts`, BROKEN));
-  }
-  assert.match(broken, ALREADY_WRITTEN);
-  assert.match(broken, /widgets/);
+  const told = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  assert.match(told, ALREADY_WRITTEN);
+  assert.match(told, /widgets/);
 
-  // Commands that change nothing bring no break, and their looks get through the tree as well.
-  let quiet = 'look_unfinished';
-  for (let at = 0; at < FEW_COMMANDS && quiet.includes('look_unfinished'); at += 1) {
-    quiet = await command(made);
-    assert.doesNotMatch(quiet, ALREADY_WRITTEN);
-  }
+  const quiet = await command(made);
+  assert.doesNotMatch(quiet, ALREADY_WRITTEN);
   assert.doesNotMatch(quiet, /look_unfinished/);
+});
+
+test('a look that runs out of time says so, and does not pass over a break in silence', async (t) => {
+  // No look can list the files in one millisecond.
+  const made = await world(t, 0, 1);
+  const told = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  assert.match(told, /^Atlas did not check atlas\/experimental-api \(look_unfinished\)\.$/m);
+  assert.doesNotMatch(told, ALREADY_WRITTEN);
 });
