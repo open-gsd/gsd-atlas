@@ -330,17 +330,20 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
   }
 
   /** What one run printed; `git_failed` where it did not end well. */
-  function said(result: CommandResult, label: string): string {
+  function said(result: CommandResult, label: string, unreadable?: typeof SOURCE_TREE_CODES.indexUnreadable): string {
     if (!result.ok) {
       const why = result.denied?.message ?? result.spawnError?.message ?? decoder.decode(result.stderr).trim();
-      throw new SourceTreeError('git_failed', `git ${label} failed: ${why || `exit ${String(result.exitCode)}`}`);
+      throw new SourceTreeError('git_failed', `git ${label} failed: ${why || `exit ${String(result.exitCode)}`}`, unreadable);
     }
     return decoder.decode(result.stdout);
   }
 
   /** One `git ls-files -z <args>` run: no pathspec, nothing on stdin, a bounded timeout. Returns its NUL-separated output. */
-  const listing = (worktree: string, args: readonly string[], label: string): Promise<string> =>
-    gitText(spec(['ls-files', '-z', ...args], worktree, { maxStdoutBytes: BIG_OUTPUT_BYTES, timeoutMs: GIT_TIMEOUT_MS }), label);
+  const listing = async (worktree: string, args: readonly string[], label: string): Promise<string> => {
+    const result = await run(spec(['ls-files', '-z', ...args], worktree, { maxStdoutBytes: BIG_OUTPUT_BYTES, timeoutMs: GIT_TIMEOUT_MS }));
+    // 128 is git refusing. It has read the config by now, so what it cannot read is the index.
+    return said(result, label, result.exitCode === 128 ? SOURCE_TREE_CODES.indexUnreadable : undefined);
+  };
 
   /** The tracked paths the tracked defaults remove. No run at all when no default applies to tracked files. */
   const droppedByTrackedDefaults = (worktree: string): Promise<string> =>

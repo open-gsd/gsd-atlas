@@ -257,6 +257,7 @@ const WORKTREE_REASON_WORDS: Readonly<Record<string, string>> = {
   requested: 'asked about',
   wake_failed: 'could not be woken',
   follower: 'another process holds the writer',
+  git_unreadable: 'git cannot read it',
 };
 
 /** The worktree states as text: one line for each, under the folder's own name. */

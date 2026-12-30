@@ -52,7 +52,7 @@ import {
 import type { LeaseHolderName } from './messages.ts';
 import { createOutputFilter, createTenantProjectProvider, preciseAdapterIds } from './project.ts';
 import type { ProjectProvider } from './project.ts';
-import { createStatusPort } from './status-port.ts';
+import { createStatusPort, mayBeBehind } from './status-port.ts';
 import { createWorkingSet } from './working-set.ts';
 import type { Usable } from './working-set.ts';
 import { BUILD_SCHEMA, MAINTAIN_SCHEMA, STATUS_SCHEMA } from './types.ts';
@@ -338,8 +338,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     return indexer;
   }
 
-  /** Whether the Indexer was to cover `worktree` and does not. */
-  const unwatched = (worktree: string): boolean => indexer?.status().unwatched.some((each) => each.worktree === worktree) === true;
+  /** Whether the Indexer was to cover `worktree` and does not, or git cannot read it: either way its facts may be old. */
+  const unwatched = (worktree: string): boolean => mayBeBehind(indexer?.status(), worktree);
 
   /** Who holds the writer lease, when the store can say (`lease.json`); never throws. */
   const holderName = async (): Promise<LeaseHolderName | undefined> => {

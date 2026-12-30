@@ -649,7 +649,7 @@ async function twoWorktrees(t: Parameters<typeof makeWorld>[0]) {
 }
 
 describe('a worktree git cannot read is told (MAP-14)', () => {
-  const toldOf = (world: World): number => world.indexer.status().unreadable?.length ?? 0;
+  const toldOf = (world: World): number => world.indexer.status().unreadable.length;
 
   it('a damaged git index is told and clears once it is readable', async (t) => {
     const { world, other, index } = await twoWorktrees(t);
