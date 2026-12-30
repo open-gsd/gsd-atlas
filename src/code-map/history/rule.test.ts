@@ -334,6 +334,14 @@ describe('a rule of the shared folder', () => {
   it('says so where the settings name no folder', BOUND, async (t) => {
     assertNotKnown(await answered(await world(t), 'shared/team'), 'rule_shared_not_set');
   });
+
+  it('says so where git refuses the folder', BOUND, async (t) => {
+    const { where, dir } = await shared(t, (repo) => path.join(path.dirname(repo.dir), 'loose'));
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, '.git'), 'gitdir: nowhere\n');
+    fs.writeFileSync(path.join(dir, 'team.md'), rule({ approved: [2] }));
+    assertNotKnown(await answered(where, 'shared/team'), 'rule_shared_unavailable');
+  });
 });
 
 describe('pages', () => {

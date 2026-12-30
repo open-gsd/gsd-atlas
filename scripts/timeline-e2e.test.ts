@@ -499,6 +499,15 @@ test('the history of a rule through the tool', async (t) => {
   // A subject is in the fence alone, and neither a person nor a word of the rule is in the answer.
   assert.doesNotMatch(JSON.stringify(answer.data), /approve it again|owner-id|Zelda|example\.invalid|old logger|team logger/);
 
+  // A budget that the whole list does not fit gives fewer changes and a cursor for the rest.
+  const small = await history(server, { rule: named, budget_tokens: 350 });
+  const { changes: fewer, cursor } = ruleAnswer(small) as RuleAnswer & { readonly cursor?: string };
+  assert.ok(fewer !== null && fewer.length > 0 && fewer.length < 4 && cursor !== undefined, JSON.stringify(small.data));
+  assert.deepEqual(
+    ruleAnswer(await history(server, { rule: named, cursor })).changes?.map((row) => row.id),
+    ids.slice(fewer.length, 4),
+  );
+
   const profile = ruleAnswer(await history(server, { rule: 'environment-profile' }));
   assert.equal(profile.total, 2);
   assert.deepEqual(profile.changes?.[0]?.keys, ['approval', 'confirmation', 'generated', 'profile']);
