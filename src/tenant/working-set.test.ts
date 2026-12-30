@@ -154,10 +154,23 @@ const asleep = (worktree: string): WorktreeState => ({ worktree, state: 'asleep'
 const awake = (worktree: string): WorktreeState => ({ worktree, state: 'awake', reason: 'requested' });
 const USABLE = { usable: true, settled: true } as const;
 
-/** Wait for work that is already in flight. */
-async function turns(): Promise<void> {
-  for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+/**
+ * Waits for `done`, and fails with `what` when it does not come. The set asks the file system for the real path of a root
+ * it has not read yet, so no number of turns of the event loop says that it has got so far.
+ */
+async function until(done: () => boolean, what: string): Promise<void> {
+  const end = Date.now() + 10_000;
+  while (!done()) {
+    if (Date.now() > end) assert.fail(what);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
 }
+
+/**
+ * Lets every pending microtask run. Only for a place where the set has no file system work left, as when it has read the
+ * real paths of all roots that the test names.
+ */
+const microtasks = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 describe('Working Set', () => {
   it('host start wakes none', async () => {
@@ -184,7 +197,7 @@ describe('Working Set', () => {
     const release = hold('/w/a');
     const first = set.use('/w/a');
     const second = set.use('/w/a');
-    await turns();
+    await until(() => set.status()[0]?.state === 'waking', 'the wake begins');
     assert.deepEqual(set.status(), [{ worktree: '/w/a', state: 'waking', reason: 'requested' }]);
     const third = set.use('/w/a');
     release();
@@ -252,7 +265,7 @@ describe('Working Set', () => {
     await w.set.use('/w/a');
     const release = w.hold('/w/b');
     const waking = w.set.use('/w/b');
-    await turns();
+    await until(() => w.calls.includes('wake /w/b'), 'the second wake runs');
     w.leader = false;
     await w.set.tidy();
     release();
@@ -348,24 +361,25 @@ describe('Working Set: sleep, wake and the bounded wait', () => {
     const release = w.hold('/w/a');
     const first = w.set.use('/w/a');
     const firstSeen = watch(first);
-    await turns();
+    await until(() => w.clock.pending() === 1, 'the first request waits with a deadline');
     await w.clock.advance(1500);
     const second = w.set.use('/w/a');
     const secondSeen = watch(second);
-    await turns();
+    // The tidy read the path of the one root, so only microtasks are left until the second request waits too.
+    await microtasks();
     await w.clock.advance(499);
-    await turns();
+    // The deadline runs on the test's clock, and only microtasks follow it.
+    await microtasks();
     assert.equal(firstSeen.done, false);
     await w.clock.advance(1);
-    await turns();
-    assert.deepEqual([firstSeen.done, secondSeen.done], [true, true], 'both stop waiting at 2,000 ms');
+    await until(() => firstSeen.done && secondSeen.done, 'both stop waiting at 2,000 ms');
     assert.deepEqual(answerOf(await first), { usable: true, settled: false });
     assert.deepEqual(answerOf(await second), { usable: true, settled: false });
     assert.deepEqual(w.set.status(), [{ worktree: '/w/a', state: 'waking', reason: 'requested' }], 'the wake goes on');
     assert.deepEqual(answerOf(await w.set.use('/w/a')), { usable: true, settled: false }, 'no new wait');
     await w.clock.advance(3000);
     release();
-    await turns();
+    await until(() => w.set.status()[0]?.state === 'awake', 'the wake ends');
     assert.deepEqual(await request(w.set, '/w/a'), { usable: true, settled: true });
     assert.deepEqual(w.calls, ['wake /w/a'], 'one wake');
     assert.equal(w.clock.pending(), 0);
@@ -378,10 +392,9 @@ describe('Working Set: sleep, wake and the bounded wait', () => {
     w.startingWaitMs = 1500;
     w.hold('/w/a');
     const seen = watch(w.set.use('/w/a'));
-    await turns();
+    await until(() => w.clock.pending() === 1, 'the request waits with a deadline');
     await w.clock.advance(1500);
-    await turns();
-    assert.equal(seen.done, true);
+    await until(() => seen.done, 'it stops waiting at 1,500 ms');
   });
 
   it('a request during a sleep wakes the worktree again, after the sleep has ended', async () => {
@@ -390,10 +403,11 @@ describe('Working Set: sleep, wake and the bounded wait', () => {
     const release = w.holdSleep('/w/a');
     await w.clock.advance(SLEEP_AFTER + 1);
     const tidied = w.set.tidy();
-    await turns();
+    await until(() => w.calls.includes('sleep /w/a'), 'the sleep begins');
     assert.deepEqual(w.calls, ['wake /w/a', 'sleep /w/a']);
     const used = w.set.use('/w/a');
-    await turns();
+    // A wake is noted as `waking` in the step that would call it, so by now a wake that did not wait is in the calls.
+    await until(() => w.set.status()[0]?.state !== 'asleep', 'the request reaches the wake');
     assert.deepEqual(w.calls, ['wake /w/a', 'sleep /w/a'], 'no wake while the sleep runs');
     release();
     await tidied;
@@ -408,10 +422,11 @@ describe('Working Set: sleep, wake and the bounded wait', () => {
     const release = w.holdSleep('/w/a');
     await w.clock.advance(SLEEP_AFTER + 1);
     const tidied = w.set.tidy();
-    await turns();
+    await until(() => w.calls.includes('sleep /w/a'), 'the sleep begins');
     const holding = w.set.hold('/w/a');
     const seen = watch(holding);
-    await turns();
+    // A hold of a known root asks no file system: only microtasks could end it.
+    await microtasks();
     assert.equal(seen.done, false);
     release();
     await tidied;
@@ -446,15 +461,10 @@ describe('Working Set: sleep, wake and the bounded wait', () => {
     w.hold('/w/b');
     const waiting = [w.set.use('/w/a'), w.set.use('/w/b')];
     const seen = waiting.map(watch);
-    await turns();
-    assert.equal(w.clock.pending(), 2);
+    await until(() => w.clock.pending() === 2, 'each request waits with a deadline');
     await w.set.close();
-    await turns();
     assert.equal(w.clock.pending(), 0);
-    assert.deepEqual(
-      seen.map((each) => each.done),
-      [true, true],
-    );
+    await until(() => seen.every((each) => each.done), 'both requests are answered');
   });
 });
 
@@ -521,13 +531,13 @@ describe('Working Set: the first index of a worktree (D-02)', () => {
     const w = builtWorld();
     const release = w.hold('/w/new');
     const both = [w.set.use('/w/new'), w.set.use('/w/new')];
-    await turns();
+    await until(() => w.set.status()[0]?.state === 'waking', 'the first index begins');
     assert.deepEqual(w.set.status(), [indexing('/w/new')]);
     await w.clock.advance(WAKE_WAIT);
     const first = { usable: true, settled: false, first: true };
     assert.deepEqual((await Promise.all(both)).map(answerOf), [first, first]);
     release();
-    await turns();
+    await until(() => w.set.status()[0]?.state === 'awake', 'the first index ends');
     assert.deepEqual(await request(w.set, '/w/new'), USABLE);
     assert.deepEqual(w.calls, ['index /w/new'], 'one index');
   });
@@ -786,10 +796,11 @@ describe('Working Set: forgetting (ADR 65 section 2)', () => {
     used(w, '/w/a', FORGET_AFTER + 1);
     const release = w.holdForget('/w/a');
     const tidying = w.set.tidy();
-    await turns();
+    await until(() => w.calls.includes('forget /w/a'), 'the forgetting begins');
     const asked = w.set.use('/w/a');
     const seen = watch(asked);
-    await turns();
+    // The tidy read the path of the one root, so only microtasks could answer the request.
+    await microtasks();
     assert.equal(seen.done, false);
     release();
     await tidying;
