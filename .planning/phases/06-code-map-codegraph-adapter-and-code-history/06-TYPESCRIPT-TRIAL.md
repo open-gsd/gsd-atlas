@@ -31,7 +31,7 @@ node --max-old-space-size=16384 scripts/typescript-trial.ts --every-file --out <
 
 Milliseconds. "First question" starts the worker and builds the program. The edit appends one line to `src/state.cts`; "question after the edit" is one site of that file. The load is that of the machine before the run (1, 5 and 15 minutes).
 
-**The machine was shared with other test runs, and its load moved between 4.8 and 22.** The runs of one side differ by as much as a factor of ten (7.1.2, whole pass, as Atlas does: 3,010 to 31,918 ms). The direction of most comparisons holds in every pair of runs; **how much** faster or slower one compiler is cannot be read from these numbers. A run of the script on a quiet machine would answer that.
+**The machine was shared with other test runs, and its load moved between 4.8 and 22.** The runs of one side differ by as much as a factor of ten (7.1.2, whole pass, as Atlas does: 3,010 to 31,918 ms). The direction of most comparisons holds in every pair of runs; **how much** faster or slower one compiler is cannot be read from the numbers of this section. The [repeat on a quiet machine](#repeat-on-a-quiet-machine-2026-12-30) gives amounts for the question as Atlas asks it.
 
 As Atlas does:
 
@@ -75,6 +75,31 @@ Over the nine pairs of runs in these three tables:
 | Relations | slower in 8 of 9 |
 | Question after the edit (tens of milliseconds) | slower in 8 of 9 |
 | First question | faster in 8 of 9 |
+
+## Repeat on a quiet machine (2026-12-30)
+
+The trial was run again with nothing else running, on the same system, repository and commit, for the question **as Atlas does** only, three runs for each side. The every-file question was not repeated.
+
+| Run | Side | Load before | First question | Whole pass | Relations | Question after the edit | Pass after the edit |
+|---|---|---|---|---|---|---|---|
+| 1 | 6.0.3 | 10.09, 13.23, 11.38 | 695 | 1068 | 40 | 27 | 927 |
+| 1 | 7.1.2 | 9.52, 13.06, 11.33 | 471 | 2765 | 90 | 36 | 2529 |
+| 2 | 6.0.3 | 8.84, 12.85, 11.27 | 658 | 1003 | 41 | 28 | 950 |
+| 2 | 7.1.2 | 8.21, 12.66, 11.21 | 167 | 2773 | 92 | 34 | 2502 |
+| 3 | 6.0.3 | 7.63, 12.46, 11.15 | 681 | 1012 | 38 | 27 | 937 |
+| 3 | 7.1.2 | 7.74, 12.41, 11.14 | 163 | 2782 | 93 | 37 | 2519 |
+
+Memory, in MB, read as in [Memory](#memory):
+
+| Run | 6.0.3 `info()` | 6.0.3 sampled | 7.1.2 `info()` | 7.1.2 sampled |
+|---|---|---|---|---|
+| 1 | 678 | 749 | 682 | 682 |
+| 2 | 645 | 715 | 709 | 709 |
+| 3 | 647 | 718 | 698 | 698 |
+
+- The runs of one side now agree closely for the whole pass and the pass after the edit. The first question of 7.1.2 took 471 ms in its first run and under 170 ms after that.
+- 7.1.2 took about 2.6 to 2.8 times as long as 6.0.3 for a whole pass and for the pass after the edit. It answered the first question sooner, and a question after the edit in 34 to 37 ms against 27 to 28 ms.
+- The differences in the answers were the same as in [Differences](#differences), and there was no failure.
 
 ## Memory
 
@@ -210,7 +235,7 @@ What each package accepts, according to its own `package.json` as installed:
 - **Linux and Windows.** The trial ran on Darwin arm64 only. It has no time, memory or difference numbers for another system. The tests of plans 06-23 to 06-25 run on Linux when the pull request of this block is open. The reading of native memory on Linux was tested only against an injected `/proc`, and on Windows it was not measured.
 - One repository. Its TypeScript is `.cts` only, in one config. No project with project references, several configs, `.tsx` or ESM was compared.
 - 7.1.2 as the **bundled** compiler: it ran only as the clone's own.
-- A quiet machine (see Time).
+- A quiet machine for the every-file question (see Time). The question as Atlas asks it was repeated on one.
 
 ## What each choice changes
 
@@ -222,7 +247,7 @@ The bundled compiler serves a project without a TypeScript of its own, a project
 | Answers in CommonJS JavaScript that a config includes | as now | names taken from `module.exports = { ... }` lead to the export entry, and their edges are lost (20 % of edges in the every-file question) |
 | `@implements` in JavaScript | not read as a relation | read as a relation |
 | Projects on 7.0.x | read by another major than they build with, with the `compiler_fallback` message | read by the same major |
-| Time | as now | in these runs: faster to the first answer, slower over a whole pass; amounts not reliable |
+| Time | as now | faster to the first answer, slower over a whole pass; on a quiet machine, 163 to 471 ms against 658 to 695 ms for the first question and 2,765 to 2,782 ms against 1,003 to 1,068 ms for the whole pass |
 | Memory | as now | about the same here; a native process whose memory is read once a second, so a short peak can be missed |
 | Installation | `typescript` 24.3 MB | 34.5 MB here for 7.1.2 and its native program, a different package for each platform, **and** 6.0.3 still needed (58.8 MB) |
 | Why 6.0.3 cannot just be removed | | `src/sdk/typescript/deprecated.ts` (line 104) uses the JavaScript API of `typescript`, which 7.1.2's main export does not have (it exports `version` and `versionMajorMinor`); `typescript-eslint` and Atlas's own lint and type check need it too |
@@ -237,4 +262,4 @@ Three facts bear on it and were not known before this trial:
 
 1. 7.1.2 loses edges in CommonJS JavaScript, and projects with their own 7.1 get that today.
 2. Bundling 7.1.2 adds to the installation; it does not replace 6.0.3.
-3. The time numbers show a direction, not an amount.
+3. The time numbers of the shared machine show a direction, not an amount. The repeat on a quiet machine gives the amounts for the question as Atlas asks it.
