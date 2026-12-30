@@ -6,6 +6,7 @@
  * worktree or of two, point at one `answer_sets` row. A set is never changed after it is written; merging more rows gives
  * another set and moves the pointer of the snapshot that asked. Only the storage is shared. A snapshot points only at a
  * set that holds what was asked for its own file, contents and context, and no question is answered from another's set.
+ * The store's upkeep removes the sets no pointer names any more (`collectAnswerSets`).
  *
  * The rows of a set do not repeat its path: the pointer names the file, and the path is part of the hash, so two files
  * never share a set. Internal; not exported from index.ts.
@@ -259,13 +260,22 @@ function storeSet(db: Db, set: SetRows): number {
   return setId;
 }
 
-/** Delete a set no pointer names. The caller's savepoint holds the look and the four deletes together. */
-function dropIfUnused(db: Db, setId: number): void {
-  if (db.prepare('SELECT 1 AS found FROM snapshot_answer_sets WHERE set_id = ? LIMIT 1').get(setId) !== undefined) return;
-  for (const table of ['answer_set_edges', 'answer_set_asked', 'answer_set_relations']) {
-    db.prepare(`DELETE FROM ${table} WHERE set_id = ?`).run(setId);
+/**
+ * Delete, of these sets, those no pointer names, with their rows, and return how many went. Each statement repeats the
+ * look, and the caller's transaction or savepoint holds them together, so a set goes whole or not at all.
+ */
+function deleteUnused(db: Db, setIds: readonly number[]): number {
+  const unused = 'NOT EXISTS (SELECT 1 FROM snapshot_answer_sets WHERE set_id = ?)';
+  const removeRows = ['answer_set_edges', 'answer_set_asked', 'answer_set_relations'].map((table) =>
+    db.prepare(`DELETE FROM ${table} WHERE set_id = ? AND ${unused}`),
+  );
+  const removeSet = db.prepare(`DELETE FROM answer_sets WHERE id = ? AND ${unused}`);
+  let removed = 0;
+  for (const setId of setIds) {
+    for (const remove of removeRows) remove.run(setId, setId);
+    removed += Number(removeSet.run(setId, setId).changes);
   }
-  db.prepare('DELETE FROM answer_sets WHERE id = ?').run(setId);
+  return removed;
 }
 
 /**
@@ -294,7 +304,7 @@ export function mergeIntoSet(db: Db, key: SetKey, rows: AnswerRows): void {
       key.path,
       next,
     );
-    if (previous !== undefined) dropIfUnused(db, previous);
+    if (previous !== undefined) deleteUnused(db, [previous]);
   });
 }
 
@@ -305,11 +315,32 @@ export interface CollectParts {
   readonly settings: { readonly chunkSize: number };
 }
 
-/** Delete the sets no pointer names. Not built yet. */
+/**
+ * Delete the sets no pointer of any snapshot and context names, a chunk of `chunkSize` sets in each transaction. After a
+ * chunk the call stops when the budget is spent, so a call always does at least one chunk, and the next one goes on: what
+ * is deleted is not found again. A set that a question points at after it was picked stays, because every delete repeats
+ * the look (T-06-25). Writer connection only.
+ */
 export function collectAnswerSets(parts: CollectParts, budgetMs: number): { readonly removed: number; readonly complete: boolean } {
-  void parts;
-  void budgetMs;
-  return { removed: 0, complete: true };
+  const db = parts.writeDb;
+  const { clock } = parts.deps;
+  const { chunkSize } = parts.settings;
+  const started = clock.now();
+  const pick = db.prepare(
+    `SELECT id FROM answer_sets WHERE id > ? AND NOT EXISTS (SELECT 1 FROM snapshot_answer_sets WHERE set_id = answer_sets.id)
+     ORDER BY id LIMIT ?`,
+  );
+  let removed = 0;
+  let after = 0;
+  for (;;) {
+    const picked = pick.all(after, chunkSize).map((row) => Number(row.id));
+    const last = picked.at(-1);
+    if (last === undefined) return { removed, complete: true };
+    removed += db.transaction(() => deleteUnused(db, picked));
+    after = last;
+    if (picked.length < chunkSize) return { removed, complete: true };
+    if (clock.now() - started >= budgetMs) return { removed, complete: false };
+  }
 }
 
 /** The columns of a relation of a set, under the names `resolved_relations` has. */

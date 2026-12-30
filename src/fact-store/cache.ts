@@ -194,17 +194,28 @@ export function writeAsked(db: Db, snapshot: string, contextId: number, sites: r
 
 /**
  * Delete the rows of the earlier tables, and the pointers at answer sets, of every snapshot that no live overlay has any
- * more. All go in one pass: a marker never outlives the snapshot it describes. A set that no snapshot points at any more
- * stays, and a later answer with the same content points at it again.
+ * more. All rows of one snapshot go together, so a marker never outlives the answers it describes. With `spent`, the call
+ * stops after a snapshot when it says so and returns false; a later call goes on. A set that no snapshot points at any
+ * more stays here: the upkeep removes it (`collectAnswerSets`), and until then an answer with the same content points at
+ * it again. Call it inside a transaction, with `live` read in the same one.
  */
-export function pruneEdges(db: Db, live: ReadonlySet<string>): void {
-  for (const table of ['resolved_edges', 'resolved_asked', 'resolved_relations', 'relations_asked', 'snapshot_answer_sets']) {
-    const remove = db.prepare(`DELETE FROM ${table} WHERE snapshot = ?`);
+export function pruneEdges(db: Db, live: ReadonlySet<string>, spent: () => boolean = () => false): boolean {
+  const tables = ['resolved_edges', 'resolved_asked', 'resolved_relations', 'relations_asked', 'snapshot_answer_sets'];
+  const gone = new Set<string>();
+  for (const table of tables) {
     for (const row of db.prepare(`SELECT DISTINCT snapshot FROM ${table}`).all()) {
       const snapshot = String(row.snapshot);
-      if (!live.has(snapshot)) remove.run(snapshot);
+      if (!live.has(snapshot)) gone.add(snapshot);
     }
   }
+  const removes = tables.map((table) => db.prepare(`DELETE FROM ${table} WHERE snapshot = ?`));
+  let left = gone.size;
+  for (const snapshot of gone) {
+    for (const remove of removes) remove.run(snapshot);
+    left -= 1;
+    if (left > 0 && spent()) return false;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------------------
