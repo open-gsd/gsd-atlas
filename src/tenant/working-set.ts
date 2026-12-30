@@ -4,6 +4,9 @@
  * request has named it for a while. It starts nothing by itself: the Tenant passes the functions that wake and put to
  * sleep, and what the store and git know, and calls `tidy` when unused worktrees are to be put to sleep.
  *
+ * In a repository that somebody built, a worktree that git lists and the store does not know is indexed by the first
+ * request that names it (D-02). It is kept under the path git reports.
+ *
  * A request waits a bounded time for a wake. The wake goes on after that, and the answer says that it was not waited for.
  *
  * One folder has one name. A worktree may be named through a link, in another letter case or with an accented letter in
@@ -16,7 +19,7 @@ import type { WorktreeInfo } from '../source-tree/index.ts';
 import type { TenantTuning } from './types.ts';
 
 /** Why a worktree is in its state. A closed list of words: no file name and no error text ever goes into a reason. */
-export const WORKTREE_REASONS = ['not_used_yet', 'requested', 'idle', 'wake_failed', 'sleep_failed', 'follower'] as const;
+export const WORKTREE_REASONS = ['not_used_yet', 'requested', 'first_index', 'idle', 'wake_failed', 'sleep_failed', 'follower'] as const;
 export type WorktreeReason = (typeof WORKTREE_REASONS)[number];
 
 export interface WorktreeState {
@@ -33,6 +36,8 @@ type Outcome = { readonly usable: true } | { readonly usable: false; readonly re
 export type Usable = Outcome & {
   /** False when the wait ran out: the wake goes on, and an answer given now may lag the working tree. */
   readonly settled: boolean;
+  /** Set when the worktree has had no whole index yet: its first one still runs (`usable`) or has failed. */
+  readonly first?: true;
   /** The request is done. The time to sleep counts from here. Safe to call twice. */
   release(): void;
 };
@@ -45,6 +50,10 @@ export interface WorkingSetDeps {
   startingWaitMs?(): number | undefined;
   /** Start work for the root: watch it and Reconcile it. */
   wake(root: string): Promise<void>;
+  /** Index a root the store does not know, then watch it. */
+  index(root: string): Promise<void>;
+  /** Whether somebody built this repository: only then is a worktree the store does not know indexed. */
+  built(): Promise<boolean>;
   /** End the work for the root. */
   sleep(root: string): Promise<void>;
   /** The worktree roots the store knows. */
@@ -97,6 +106,8 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
   const roots = new Map<string, string>();
   /** The known roots that git did not list when it was last asked. */
   const unlisted = new Set<string>();
+  /** The real path of each root that a request named for its first index, until one succeeded. Also in `roots`. */
+  const firsts = new Map<string, string>();
   /** A root without an entry is asleep and was not used yet. */
   const states = new Map<string, Omit<WorktreeState, 'worktree'>>();
   /** The wake in progress of each root, by the store's spelling. */
@@ -121,6 +132,7 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
       losses += 1;
       states.clear();
       wakes.clear();
+      firsts.clear();
     }
     following = follows;
   }
@@ -131,16 +143,21 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
     const there = new Set(listed.map((each) => each.path));
     unlisted.clear();
     for (const root of roots.keys()) if (!there.has(root)) unlisted.add(root);
+    // One that went away before its first index is forgotten.
+    for (const root of [...firsts.keys()]) if (!there.has(root) && !wakes.has(root)) firsts.delete(root);
   }
 
   /** Read what the store knows. Git is asked when that changed, or when `always` is set. */
   async function refresh(always: boolean): Promise<void> {
-    const known = await deps.known();
-    const same = known.length === roots.size && known.every((root) => roots.has(root));
+    const known = new Set(await deps.known());
+    for (const root of firsts.keys()) known.add(root);
+    const same = known.size === roots.size && [...known].every((root) => roots.has(root));
     if (!same) {
-      const reals = await Promise.all(known.map(async (root) => [root, roots.get(root) ?? (await realOf(root))] as const));
+      const reals = await Promise.all([...known].map(async (root) => [root, roots.get(root) ?? (await realOf(root))] as const));
       roots.clear();
       for (const [root, real] of reals) roots.set(root, real);
+      // One that was named for its first index while the paths were read stays.
+      for (const [root, real] of firsts) roots.set(root, real);
       for (const root of [...states.keys()]) if (!roots.has(root)) states.delete(root);
       for (const root of [...unlisted]) if (!roots.has(root)) unlisted.delete(root);
     }
@@ -152,6 +169,25 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
     if (roots.has(asked)) return asked;
     const real = await realOf(asked);
     return [...roots.keys()].sort(compareCodeUnits).find((root) => roots.get(root) === real);
+  }
+
+  /**
+   * The root git lists for the folder `asked`, noted for its first index, or undefined: nobody built the repository, or
+   * git does not list the folder among the worktrees that may be watched, or git cannot be asked.
+   */
+  async function newRootOf(asked: string): Promise<string | undefined> {
+    if (!(await deps.built())) return undefined;
+    const listed = await deps.listed();
+    if (listed === null) return undefined;
+    const real = await realOf(asked);
+    const paths = listed.map((each) => each.path).sort(compareCodeUnits);
+    const root = paths[(await Promise.all(paths.map(realOf))).indexOf(real)];
+    // Another request may have noted it while this one asked. Nothing is awaited from here on.
+    if (root !== undefined && !roots.has(root)) {
+      roots.set(root, real);
+      firsts.set(root, real);
+    }
+    return root;
   }
 
   /** One piece of work in the folder `key` begins; the result ends it. */
@@ -171,13 +207,14 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
 
   async function wake(root: string): Promise<Outcome> {
     const before = losses;
-    states.set(root, { state: 'waking', reason: 'requested' });
+    const first = firsts.has(root);
+    states.set(root, { state: 'waking', reason: first ? 'first_index' : 'requested' });
     try {
       // A sleep that runs ends first, so that nobody is answered by a half-stopped Indexer.
       const falling = sleeps.get(root);
       if (falling !== undefined) await falling;
       if (before !== losses) return unusable('follower');
-      await deps.wake(root);
+      await (first ? deps.index(root) : deps.wake(root));
     } catch {
       // The error's text may quote the repository: only the fixed word is kept.
       if (before !== losses) return unusable('follower');
@@ -185,6 +222,7 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
       return unusable('wake_failed');
     }
     if (before !== losses) return unusable('follower');
+    firsts.delete(root);
     states.set(root, { state: 'awake', reason: 'requested' });
     return USABLE;
   }
@@ -223,7 +261,7 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
     await lookAtLease();
     await refresh(false);
     if (following) return { ...unusable('follower'), settled: true, release: ignore };
-    const root = await rootOf(asked);
+    const root = (await rootOf(asked)) ?? (await newRootOf(asked));
     if (root === undefined) return { ...unusable('not_used_yet'), settled: true, release: ignore };
     // Counted before anything else is waited for, so that it cannot fall asleep under this request.
     const release = begin(roots.get(root) ?? root);
@@ -232,7 +270,8 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
       if (states.get(root)?.state === 'awake') return { ...USABLE, settled: true, release };
       const waking = wakes.get(root) ?? startWaking(root);
       const outcome = await Promise.race([waking.work, waking.late.then(() => undefined)]);
-      return outcome === undefined ? { ...USABLE, settled: false, release } : { ...outcome, settled: true, release };
+      const first = firsts.has(root) ? ({ first: true } as const) : {};
+      return outcome === undefined ? { ...USABLE, ...first, settled: false, release } : { ...outcome, ...first, settled: true, release };
     } catch (error) {
       release();
       throw error;

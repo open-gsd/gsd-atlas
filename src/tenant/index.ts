@@ -12,7 +12,14 @@ export { createFollowerFresh, createOverlayReader } from './follower-overlay.ts'
 export type { FollowerFreshDeps, OverlayContext, Patch } from './follower-overlay.ts';
 export { createIdleMaintainer } from './idle.ts';
 export type { IdleMaintainer, IdleMaintainerOptions } from './idle.ts';
-export { leaseHeldEnvelope, notIndexedEnvelope, notIndexedNoStore, storeUnavailableEnvelope } from './messages.ts';
+export {
+  firstIndexFailed,
+  leaseHeldEnvelope,
+  notIndexedEnvelope,
+  notIndexedNoStore,
+  storeUnavailableEnvelope,
+  worktreeBeingIndexed,
+} from './messages.ts';
 export type { LeaseHolderName } from './messages.ts';
 export { CURRENT_FILE as FLIGHT_FILE, PREVIOUS_FILE as FLIGHT_PREVIOUS_FILE, createFlightRecorder } from './flight.ts';
 export type { FlightEvent, FlightEventInput, FlightFs, FlightRecorder, FlightRecorderOptions } from './flight.ts';

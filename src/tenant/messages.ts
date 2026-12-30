@@ -81,6 +81,19 @@ export function buildNotes(skipped: readonly Diagnostic[], resolverTimedOut: boo
   return resolverTimedOut ? [...notes, diagnostic('resolver_timeout', 'info', RESOLVER_TIMEOUT_NOTE)] : notes;
 }
 
+/** The hint of an answer for a worktree whose first index still runs (D-02). Fixed words. */
+export function worktreeBeingIndexed(): string {
+  return 'Atlas now indexes this worktree for the first time. The results are not complete yet. Ask again later.';
+}
+
+/** The first index of a worktree failed (D-02): the fixed reason word, and what to do. No error text. */
+export function firstIndexFailed(): Envelope {
+  return errorEnvelope(
+    'not_indexed',
+    'The first index of this worktree failed (wake_failed). Ask again to start a new index. If it fails again, run "gsd-atlas build" in this worktree.',
+  );
+}
+
 /** The store closed itself (after a failed recovery) or was closed under a request. */
 export function storeUnavailableEnvelope(): Envelope {
   return errorEnvelope(

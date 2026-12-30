@@ -307,8 +307,9 @@ export function createHost(options: HostOptions): Host {
 
   /**
    * The ONE predicate that says whether a repository has an index to read: a tenant is already open for it, or the
-   * shared location rules find a store file that holds an index (or one written by a newer gsd-atlas, which a tenant
-   * reports as `schema_too_new`). It opens no tenant, takes no lease and writes nothing; the read gate of every
+   * shared location rules find a store file that holds an index, or one that somebody built and that holds none now,
+   * whose worktree a question indexes (D-02), or one written by a newer gsd-atlas, which a tenant reports as
+   * `schema_too_new`. It opens no tenant, takes no lease and writes nothing; the read gate of every
    * non-build request and the `index_state` request both ask it, so they can never disagree. A probe that fails
    * throws, and each caller turns that into its own error envelope.
    */
@@ -317,7 +318,7 @@ export function createHost(options: HostOptions): Host {
     const existing = findExistingStore(locationInput(resolved));
     if (existing === undefined) return false;
     const state = await probeStore(existing);
-    return state === 'indexed' || state === 'newer_schema';
+    return state === 'indexed' || state === 'built_empty' || state === 'newer_schema';
   }
 
   async function repoRequest(request: Request, kind: RepoKind, context: RequestContext): Promise<Envelope> {

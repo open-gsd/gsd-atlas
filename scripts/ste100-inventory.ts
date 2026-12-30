@@ -22,7 +22,15 @@ import { passingContext, sessionSaid, stopSaid } from '../src/hook-adapters/comm
 import { FAILURE_TEXT, SERVER_INSTRUCTIONS } from '../src/mcp-shim/server.ts';
 import { TOOLS } from '../src/query/tools.ts';
 import { BUILTIN_FAMILIES, WORDING } from '../src/rulebook/families/wording.ts';
-import { buildNotes, leaseHeldEnvelope, notIndexedEnvelope, notIndexedNoStore, storeUnavailableEnvelope } from '../src/tenant/messages.ts';
+import {
+  buildNotes,
+  firstIndexFailed,
+  leaseHeldEnvelope,
+  notIndexedEnvelope,
+  notIndexedNoStore,
+  storeUnavailableEnvelope,
+  worktreeBeingIndexed,
+} from '../src/tenant/messages.ts';
 import { measureText } from './ste100.ts';
 import type { TextForm } from './ste100.ts';
 
@@ -294,9 +302,13 @@ function tenantTexts(): AgentText[] {
     notIndexedEnvelope: notIndexedEnvelope(holder),
     leaseHeldEnvelope: leaseHeldEnvelope(holder),
     storeUnavailableEnvelope: storeUnavailableEnvelope(),
+    firstIndexFailed: firstIndexFailed(),
     buildNotes: { diagnostics: buildNotes([], true) },
   };
-  return Object.entries(envelopes).map(([name, { diagnostics }]) => fixed(`src/tenant/messages.ts#${name}`, diagnostics?.[0]?.message ?? ''));
+  return [
+    ...Object.entries(envelopes).map(([name, { diagnostics }]) => fixed(`src/tenant/messages.ts#${name}`, diagnostics?.[0]?.message ?? '')),
+    fixed('src/tenant/messages.ts#worktreeBeingIndexed', worktreeBeingIndexed()),
+  ];
 }
 
 function ruleTexts(): AgentText[] {
