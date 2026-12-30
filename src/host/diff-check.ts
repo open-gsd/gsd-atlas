@@ -5,7 +5,10 @@
  *
  * A session is held only to uses it added. A use is counted per rule and key, and over all files a command changed, so
  * that a move adds none. A file that matches HEAD after a command brings no break: what it holds is committed, so commit
- * and CI judge it, and HEAD may have moved because the command brought commits in.
+ * and CI judge it, and HEAD may have moved because the command brought commits in. A file whose bytes are those HEAD has
+ * matches it, also where git would convert its line endings into another blob: nobody changed it.
+ *
+ * A use that only advises is counted the same way. One the command added is given as advice, and holds nobody.
  *
  * What the rules could not tell is asked per rule: a use is not counted where a count that was recorded before the command
  * is of a rule that was not loaded, or of a source of facts that was missing. So a use of a rule that was not loaded
@@ -53,6 +56,8 @@ export const DIFF_CHECK_DEADLINE_MS = 1_500;
 export const BEFORE_WAIT_MS = 300;
 /** How far behind the clock the time a file system gives a change may be: some step in ticks of the kernel. */
 const FILE_TIME_SLACK_MS = 20;
+/** The largest file that is compared with HEAD byte for byte: git is not asked for a larger blob. */
+const CONVERTED_MAX_BYTES = 2 * 1024 * 1024;
 /** The part of its time that a look before a command leaves for writing its record. */
 const WRITING_SHARE = 0.2;
 /** How many files that sessions changed are remembered for the order of a look: the oldest is dropped first. */
@@ -88,6 +93,8 @@ export interface DiffResult extends StopResult {
   readonly changes: readonly FileChange[];
   /** The breaks the command added. */
   readonly breaks: readonly JudgedBreak[];
+  /** The uses the command added that a rule only advises on. */
+  readonly advice: readonly JudgedBreak[];
 }
 
 /** A file as a tool call leaves it; a null text is one that is deleted or moved away. */
@@ -144,13 +151,13 @@ export interface DiffCheck<R extends DiffRepo> {
 }
 
 /**
- * A use as it is counted. `advice_only`: it is counted like any other and never told as a break, as a global that
- * browsers have too is in a file that loads no Node module (D-54).
+ * A use as it is counted. `advice_only`: it is counted like any other and never told as a break, as a use of an advising
+ * rule is, and a global that browsers have too in a file that loads no Node module (D-54).
  */
 export type FoundUse = JudgedBreak & { readonly advice_only?: true };
 
 /**
- * Every use in a text that a rule would block, and every one that only advises in such a file, one entry for each use,
+ * Every use in a text that a rule would block, and every one that it only advises on, one entry for each use,
  * and the rules that could not tell: nothing is known of what the file has for those. Null findings: nothing is known of
  * the file at all. Asked without a text, the rules name themselves as unchecked for the file, and without a file for
  * every one.
@@ -213,7 +220,7 @@ interface State {
   readonly slow: ReadonlySet<string>;
 }
 
-const NOTHING: DiffResult = { changes: [], breaks: [], open: [], unread: [], resolved: [], unchecked: [], elsewhere: [] };
+const NOTHING: DiffResult = { changes: [], breaks: [], advice: [], open: [], unread: [], resolved: [], unchecked: [], elsewhere: [] };
 
 /** Keys of a record that name no file: a path from the worktree root never starts with `/`. */
 const MARK: Snapshot[string] = { hash: null, breaks: null };
@@ -402,6 +409,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     const entries = head === null ? [] : (await tree.listTree(head)).entries;
     const committed = new Map(entries.filter((each) => each.type === 'blob').map((each) => [each.path, each.oid]));
     const hashes = new Map<string, string | null>(snapshot.files);
+    for (const file of await unconverted(repo, hashes, committed)) hashes.set(file, committed.get(file) as string);
     const slow = new Set(snapshot.slowPaths);
     const unlisted = [...new Set([...committed.keys(), ...remembered])].filter((file) => !snapshot.files.has(file) && !slow.has(file));
     if (unlisted.length > 0) {
@@ -413,6 +421,31 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     const dirty = [...hashes].filter(([file, hash]) => (committed.get(file) ?? null) !== hash).map(([file]) => file);
     deps.expecting?.(repo, dirty.filter(isCodeFile), changedIn(repo));
     return { hashes, dirty: dirty.sort(order), committed, slow };
+  }
+
+  /**
+   * The files of `hashes` that hold the bytes HEAD has and have another id: git converts line endings as it hashes, so a
+   * file that was committed with both kinds looks changed on a fresh clone. Only a file with a carriage return can, and
+   * git is asked for no other blob.
+   */
+  async function unconverted(repo: R, hashes: State['hashes'], committed: State['committed']): Promise<readonly string[]> {
+    const read: { readonly file: string; readonly id: string; readonly bytes: Buffer }[] = [];
+    // One after the other: a repository may have very many changed files.
+    for (const [file, hash] of hashes) {
+      const id = committed.get(file);
+      if (id === undefined || hash === null || hash === id) continue;
+      try {
+        const at = path.join(repo.worktree, file);
+        const stats = await fs.lstat(at);
+        const bytes = stats.isFile() && stats.size <= CONVERTED_MAX_BYTES ? await fs.readFile(at) : undefined;
+        if (bytes?.includes('\r') === true) read.push({ file, id, bytes });
+      } catch {
+        // A file that can not be read is taken as its hash says.
+      }
+    }
+    if (read.length === 0) return [];
+    const { blobs } = await deps.sourceTree(repo).readBlobs([...new Set(read.map(({ id }) => id))]);
+    return read.flatMap(({ file, id, bytes }) => (bytes.equals(blobs.get(id) ?? new Uint8Array()) ? [file] : []));
   }
 
   /** How many of the remembered files that sessions changed are of this worktree. */
@@ -588,7 +621,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     state: State,
     counts: (file: string) => boolean,
     expired: () => boolean,
-  ): Promise<Pick<DiffResult, 'changes' | 'breaks' | 'unchecked'> & { readonly paths: readonly string[] }> {
+  ): Promise<Pick<DiffResult, 'changes' | 'breaks' | 'advice' | 'unchecked'> & { readonly paths: readonly string[] }> {
     const entryOf = (file: string) => (Object.hasOwn(record, file) ? record[file] : undefined);
     // A file that was not hashed before the command has nothing to be compared by here.
     const every = differingIn(record, state).filter((file) => !Object.hasOwn(record, slowKey(file)));
@@ -656,14 +689,16 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       for (const [counter, { count }] of is) add(now, counter, count);
     }
     let breaks: JudgedBreak[] = [];
+    let advice: JudgedBreak[] = [];
     for (const { was, is } of counted) {
       const held = new Map(was.map(({ rule, key, count }) => [counterOf(rule, key), count]));
       for (const [counter, { finding, count }] of is) {
         const grown = (now.get(counter) ?? 0) - (before.get(counter) ?? 0);
         const had = held.get(counter) ?? 0;
         // A use that moved in from another file of the command is not one it added.
-        if (grown > 0 && count > had && finding.advice_only !== true) {
-          breaks.push({ ...finding, baseline: Math.max(had, count - grown), moment: 'after' });
+        if (grown > 0 && count > had) {
+          const { advice_only: advised, ...use } = finding;
+          (advised === true ? advice : breaks).push({ ...use, baseline: Math.max(had, count - grown), moment: 'after' });
         }
       }
     }
@@ -678,12 +713,13 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       if (entryOf(file)?.hash === null && state.hashes.get(file) === null) gone.push(file);
       else if (state.hashes.has(file)) paths.push(file);
     }
-    if (breaks.length > 0 && (givenAway || mayComeFromUnreached(record, every, texts))) {
-      unchecked.push(...breaks.map(({ rule }) => ({ rule_id: rule.id, reason: 'look_unfinished' as const })));
+    if (breaks.length + advice.length > 0 && (givenAway || mayComeFromUnreached(record, every, texts))) {
+      unchecked.push(...[...breaks, ...advice].map(({ rule }) => ({ rule_id: rule.id, reason: 'look_unfinished' as const })));
       breaks = [];
+      advice = [];
     }
     for (const broken of await guardedIn(repo, state, paths)) breaks.push({ ...broken, baseline: 0, moment: 'after' });
-    return { changes, breaks, paths: [...paths, ...gone], unchecked };
+    return { changes, breaks, advice, paths: [...paths, ...gone], unchecked };
   }
 
   /**
@@ -744,6 +780,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     const known = ledger.knownFiles(repo.worktree, session);
     const paths = new Set<string>();
     const breaks: JudgedBreak[] = [];
+    const advice: JudgedBreak[] = [];
     const unchecked: Unchecked[number][] = [];
     let changes: readonly FileChange[] = [];
     let unread = false;
@@ -778,11 +815,12 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       if (commandId === current) changes = found.changes;
       for (const file of found.paths) paths.add(file);
       breaks.push(...found.breaks);
+      advice.push(...found.advice);
       unchecked.push(...found.unchecked);
     }
     if (off) for (const file of state.dirty) paths.add(file);
     if (unread) unchecked.push(...(await notLooked(repo, null)));
-    return { changes, breaks: eachOnce(breaks, identityOf), paths, unchecked };
+    return { changes, breaks: eachOnce(breaks, identityOf), advice: eachOnce(advice, identityOf), paths, unchecked };
   }
 
   /** The records to finish, oldest first: of the command that was just looked at, and of those no look has finished. */
@@ -933,7 +971,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         const due = [...found.filter((each) => each !== own), ...marked];
         const state = await stateOf(repo, due.flatMap(({ snapshot }) => filesOf(snapshot)));
         noteLeft(ledger, repo, id, due, state, commandId);
-        const { changes, breaks, paths, unchecked } = await finish(repo, ledger, id, due, state, expired, commandId);
+        const { changes, breaks, advice, paths, unchecked } = await finish(repo, ledger, id, due, state, expired, commandId);
         rememberChanged(repo, id, changes.map((change) => change.path));
         const mine = await noted(repo, state, [...paths]);
         if (expired()) return NOTHING;
@@ -941,7 +979,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         const open = await stillOpen(repo, ledger, id, state, 'after', expired);
         const elsewhere = await elsewhereIn(repo, ledger, id, state, paths, expired);
         if (!expired()) drop(ledger, repo, id, due);
-        return { changes, breaks, ...open, unchecked: onceEach([...unchecked, ...open.unchecked]), elsewhere };
+        return { changes, breaks, advice, ...open, unchecked: onceEach([...unchecked, ...open.unchecked]), elsewhere };
       }),
 
     atStop: (repo, session) =>

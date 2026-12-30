@@ -374,13 +374,14 @@ test('Stop still holds after a restart', async (t) => {
   assert.match(String(first.reason), ALREADY_WRITTEN);
 });
 
-test('a global that browsers have too is told after a command only in a file that loads a Node module', async (t) => {
+test('a global that browsers have too holds after a command only in a file that loads a Node module, and is advised elsewhere', async (t) => {
   const made = await world(t);
   const BARE = 'new Sprocket();\n';
   const NODE = `import 'node:fs';\n${BARE}`;
 
-  // The answer may still name rules that could not be checked, so it is only asked not to name the global.
-  assert.doesNotMatch(await command(made, () => put(made, 'src/page.ts', BARE)), /Sprocket/);
+  const page = await command(made, () => put(made, 'src/page.ts', BARE));
+  assert.match(page, /^Advised, not enforced: .*global#Sprocket in src\/page\.ts: /m);
+  assert.doesNotMatch(page, ALREADY_WRITTEN);
   assert.deepEqual(await atStop(made), {});
 
   // The use was counted before, so loading a Node module later makes it no new one.

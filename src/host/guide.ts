@@ -879,10 +879,10 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       if (diffCheck === undefined) return undefined;
       const found =
         event.kind === 'stop'
-          ? { breaks: [], ...(await diffCheck.atStop(at, event.session)) }
+          ? { breaks: [], advice: [], ...(await diffCheck.atStop(at, event.session)) }
           : await diffCheck.after(at, event.session, event.id);
-      const { breaks, open, unread, resolved, unchecked, elsewhere } = found;
-      const looked = { breaks, open, unread, elsewhere, advice: [], unchecked, checked: [] };
+      const { breaks, advice, open, unread, resolved, unchecked, elsewhere } = found;
+      const looked = { breaks, open, unread, elsewhere, advice, unchecked, checked: [] };
       if (reading === undefined || !maybeInForce(reading)) return { ...looked, resolved };
       // The committed profile may be in force: nothing is proved gone and no rule counts as decided.
       const undecided = await everyRule(at, reading, 'rule_unreadable');
