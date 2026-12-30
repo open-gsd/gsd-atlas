@@ -39,6 +39,8 @@ export {
   RATING_SCOPES,
   RATING_VALUES,
   hookPortOf,
+  hookPortRangeOf,
+  isHookPortAllowed,
   loadUserConfig,
   takesException,
   writeHookPortSetting,

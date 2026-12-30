@@ -52,6 +52,14 @@ const indexerSchema = z
     }
   });
 
+/** A port the host can listen on: below 1024 a port needs privileges it does not have. */
+const hookPort = z.int().min(1024).max(65535);
+
+/** The ports the person allows the hook port to be, both ends included (D-26). */
+const hookPortRangeSchema = z.strictObject({ from: hookPort, to: hookPort }).superRefine((value, context) => {
+  if (value.to < value.from) context.addIssue({ code: 'custom', message: 'to must not be below from', path: ['to'] });
+});
+
 /** The strict schema of the whole file. Exported so the allow-entry writer validates its result with the loader's own rules. */
 export const USER_CONFIG_SCHEMA = z.strictObject({
   store: z.strictObject({ dir: absolutePath.optional() }).optional(),
@@ -73,14 +81,30 @@ export const USER_CONFIG_SCHEMA = z.strictObject({
   // SEC-02: first-party providers run by default; this list turns them off by id (`typescript` today). An id nobody knows
   // is accepted and has no effect, so a configuration written for a newer version still loads here.
   providers: z.strictObject({ disabled: z.array(z.string()).optional() }).optional(),
-  // The port the resident host serves agent hooks on. Below 1024 a port needs privileges the host does not have.
-  host: z.strictObject({ hookPort: z.int().min(1024).max(65535).optional() }).optional(),
+  // The port the resident host serves agent hooks on, and the range `init` keeps it in.
+  host: z.strictObject({ hookPort: hookPort.optional(), hookPortRange: hookPortRangeSchema.optional() }).optional(),
   // D-24: the folder of the rules a person shares over their repositories. Only this file names it, never a repository.
   rules: z.strictObject({ sharedDir: absolutePath.optional() }).optional(),
 });
 
 /** The one place a hook port is chosen: the resident host listens on it and `init` writes it into the agent's settings. */
 export const hookPortOf = (config: UserConfig): number => config.host?.hookPort ?? DEFAULT_HOOK_PORT;
+
+/** The range the person set for the hook port, or undefined when it may be any port. */
+export const hookPortRangeOf = (config: UserConfig): NonNullable<UserConfig['host']>['hookPortRange'] => config.host?.hookPortRange;
+
+/** Whether the person allows `port` to be the hook port: any port without a range, else one of it, both ends included. */
+export const isHookPortAllowed = (port: number, range: ReturnType<typeof hookPortRangeOf>): boolean =>
+  range === undefined || (port >= range.from && port <= range.to);
+
+/**
+ * The port a resident host opens for the hooks, or undefined when it opens none. A saved port is opened as it is, so that
+ * the hooks that name it go on working until `init` replaces it. A port nobody saved is not opened outside the range.
+ */
+export const hookPortToServe = (config: UserConfig): number | undefined => {
+  const port = hookPortOf(config);
+  return config.host?.hookPort !== undefined || isHookPortAllowed(port, hookPortRangeOf(config)) ? port : undefined;
+};
 
 export type BoundedRead = { readonly kind: 'ok'; readonly text: string } | { readonly kind: 'missing' } | { readonly kind: 'refused'; readonly why: string };
 

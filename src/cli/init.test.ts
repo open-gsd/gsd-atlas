@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -1748,6 +1749,146 @@ describe('gsd-atlas init and the hook port', { skip: process.platform === 'win32
       seen.add(port);
     }
     assert.ok(seen.size > 100, 'the port is random');
+  });
+
+  const RANGE = { from: 40000, to: 40010 };
+  const inRange = (port: unknown): boolean => typeof port === 'number' && port >= RANGE.from && port <= RANGE.to;
+  /** The real draw over the range init hands to it, with no port listened on: `taken` says which another program holds. */
+  const drawFrom =
+    (taken: (port: number) => boolean = () => false): NonNullable<ClaudeInstall['pickPort']> =>
+    (range) =>
+      pickHookPort({ ...(range === undefined ? {} : { range }), isFree: async (port) => !taken(port) });
+  const bytesOf = (...files: readonly string[]): Buffer[] => files.map((file) => fs.readFileSync(file));
+  const assertNothingInstalled = (at: ReturnType<typeof setup>): void => {
+    assert.ok(!fs.existsSync(at.settings));
+    assert.ok(!fs.existsSync(path.join(at.claude.hostPaths.dir, HOOK_TOKEN_FILE)));
+    assert.ok(!fs.existsSync(path.join(at.rig.home, '.claude', 'skills')));
+  };
+
+  it('a port outside the range is refused and nothing is written', async () => {
+    const at = setup({ pickPort: drawFrom() });
+    const claudeJson = seedClaude(at.rig);
+    const cursor = seed(at.rig, '.cursor/mcp.json', '{}\n');
+    writeConfig(at.claude, { host: { hookPortRange: RANGE } });
+    const untouched = bytesOf(at.config, claudeJson, cursor);
+
+    // A run for every host writes nothing either: the person asked for a port that can not be.
+    for (const args of [ARGS, ['init']]) {
+      const done = await at.rig.run([...args, '--hook-port', '50000'], { claude: at.claude });
+      assert.equal(done.code, 2, args.join(' '));
+      assert.match(done.stderr.join(''), /hook_port_outside_range: --hook-port 50000 .* 40000 to 40010/);
+      assert.deepEqual(bytesOf(at.config, claudeJson, cursor), untouched, args.join(' '));
+      assert.deepEqual(fs.readdirSync(at.claude.userDir), ['config.json']);
+      assertNothingInstalled(at);
+    }
+
+    // The same over an installation that is there already.
+    assert.equal((await at.rig.run(ARGS, { claude: at.claude })).code, 0);
+    const installed = bytesOf(at.config, at.settings, claudeJson);
+    const refused = await at.rig.run([...ARGS, '--hook-port', '50000', '--rotate-hook-token'], { claude: at.claude });
+    assert.equal(refused.code, 2);
+    assert.deepEqual(bytesOf(at.config, at.settings, claudeJson), installed);
+  });
+
+  it('both ends of the range may be given, and the ports beyond them may not', async () => {
+    const at = setup({ pickPort: noPick });
+    writeConfig(at.claude, { host: { hookPortRange: RANGE } });
+    for (const port of [RANGE.from, RANGE.to]) {
+      const done = await at.rig.run([...ARGS, '--hook-port', String(port)], { claude: at.claude });
+      assert.equal(done.code, 0, String(port));
+      assert.equal(savedPort(at.config), port);
+      assert.equal(urlOf(at.settings), url(port));
+    }
+    const installed = bytesOf(at.config, at.settings);
+    for (const port of [RANGE.from - 1, RANGE.to + 1]) {
+      const done = await at.rig.run([...ARGS, '--hook-port', String(port)], { claude: at.claude });
+      assert.equal(done.code, 2, String(port));
+      assert.match(done.stderr.join(''), /hook_port_outside_range/);
+      assert.deepEqual(bytesOf(at.config, at.settings), installed);
+    }
+  });
+
+  it('a saved port outside a later range is replaced', async (t) => {
+    const at = setup({ pickPort: async () => 25000 });
+    fs.mkdirSync(path.join(at.rig.home, '.codex'));
+    assert.equal((await at.rig.run(['init'], { claude: at.claude })).code, 0);
+    assert.equal(savedPort(at.config), 25000);
+    writeConfig(at.claude, { host: { hookPort: 25000, hookPortRange: RANGE } });
+
+    // Stands for a host that runs: it says who it is on the socket of this user, and records the request to stop.
+    const asked: string[] = [];
+    const server = http.createServer((request, response) => {
+      asked.push(`${String(request.method)} ${String(request.url)}`);
+      response.end(JSON.stringify({ protocol: 1, build: '9.9.9-test', pid: process.pid }));
+    });
+    const socketDir = path.dirname(at.claude.hostPaths.socket);
+    fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+    await new Promise<void>((resolve) => server.listen(at.claude.hostPaths.socket, resolve));
+    t.after(async () => {
+      await new Promise((resolve) => server.close(resolve));
+      if (socketDir !== at.claude.hostPaths.dir) fs.rmSync(socketDir, { recursive: true, force: true });
+    });
+
+    const done = await at.rig.run(['init'], { claude: { ...at.claude, pickPort: drawFrom() } });
+
+    assert.equal(done.code, 0);
+    const port = savedPort(at.config) as number;
+    assert.ok(inRange(port), String(port));
+    assert.equal(urlOf(at.settings), url(port));
+    const { host } = JSON.parse(fs.readFileSync(at.config, 'utf8')) as { host: { hookPortRange: unknown } };
+    assert.deepEqual(host.hookPortRange, RANGE);
+    assert.ok(done.envelope().data.files.some((each) => each.agent === 'codex' && each.file.endsWith('hooks.json')));
+    assert.match(done.stderr.join(''), /the running Atlas host was asked to stop/);
+    assert.deepEqual(asked, ['GET /v1/hello', 'POST /v1/drain']);
+  });
+
+  it('refuses, naming the range and writing nothing, when no port of the range is free', async () => {
+    let tries = 0;
+    const at = setup({ pickPort: drawFrom(() => ((tries += 1), true)) });
+    const claudeJson = seedClaude(at.rig);
+    writeConfig(at.claude, { host: { hookPort: 25000, hookPortRange: RANGE } });
+    const untouched = bytesOf(at.config, claudeJson);
+
+    const done = await at.rig.run(ARGS, { claude: at.claude });
+
+    assert.equal(done.code, 2);
+    assert.match(done.stderr.join(''), /no_free_hook_port: none of the ports from 40000 to 40010 was free/);
+    assert.equal(tries, 11);
+    assert.deepEqual(bytesOf(at.config, claudeJson), untouched);
+    assertNothingInstalled(at);
+  });
+
+  it('--remove takes the hooks and the port out and keeps the range', async () => {
+    const at = setup({ pickPort: drawFrom() });
+    writeConfig(at.claude, { host: { hookPortRange: RANGE } });
+    await at.rig.run(ARGS, { claude: at.claude });
+    assert.ok(inRange(savedPort(at.config)));
+
+    assert.equal((await at.rig.run([...ARGS, '--remove'], { claude: at.claude })).code, 0);
+
+    assert.equal(urlOf(at.settings), undefined);
+    assert.deepEqual(JSON.parse(fs.readFileSync(at.config, 'utf8')), { host: { hookPortRange: RANGE } });
+  });
+
+  it('a dry run names the range and writes nothing', async () => {
+    // With no saved port, with one outside the range, which counts as none, and with one inside it.
+    for (const [saved, change] of [
+      [undefined, /^choose a free hook port from 40000 to 40010 and save it$/],
+      [25000, /^choose a free hook port from 40000 to 40010 and save it$/],
+      [40003, /^saved hook port 40003, in the range 40000 to 40010$/],
+    ] as const) {
+      const at = setup({ pickPort: noPick });
+      writeConfig(at.claude, { host: { ...(saved === undefined ? {} : { hookPort: saved }), hookPortRange: RANGE } });
+      const untouched = bytesOf(at.config);
+
+      const done = await at.rig.run([...ARGS, '--dry-run'], { claude: at.claude });
+
+      assert.equal(done.code, 0, String(saved));
+      const files = done.envelope().data.files as ReadonlyArray<{ readonly file: string; readonly change?: string }>;
+      assert.match(files.find((each) => each.file === at.config)?.change ?? '', change, String(saved));
+      assert.deepEqual(bytesOf(at.config), untouched);
+      assertNothingInstalled(at);
+    }
   });
 
   it('rejects a port that the configuration cannot hold, and --remove with an install flag', async () => {

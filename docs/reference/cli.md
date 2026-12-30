@@ -85,7 +85,7 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | `--agent` | `claude`, `cursor`, `codex` or `xcode-claude` | `init` | Repeatable. Default: `claude`, `cursor` and `codex`; `xcode-claude` only when named. |
 | `--dry-run` | none | `init` | Report what would happen and write nothing. |
 | `--remove` | none | `init` | Take out what `init` put there, and nothing else. |
-| `--hook-port` | port from 1024 to 65535 | `init` | Save this port for Claude Code's hooks. Default: the saved `host.hookPort`, else a free port chosen at random. |
+| `--hook-port` | port from 1024 to 65535 | `init` | Save this port for Claude Code's hooks. A port outside [`host.hookPortRange`](#hook-port-range) is refused. Default: the saved `host.hookPort`, else a free port chosen at random. |
 | `--rotate-hook-token` | none | `init` | Replace the token Claude Code's hooks send. |
 
 ### Reports and approvals
@@ -319,9 +319,10 @@ gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   
     - An event that is delivered again, and a commit check of the same base and files, is counted once. A break that was corrected with a shell command is not counted as followed. The counts are kept on this machine, in `guide/metrics/<store id>.db` below the state folder, and `status` creates no such file.
   - `host`: `transport`, `pid`, `started_at` and `previous`: `null` when no host before it is known, else its `started_at` and `exit`, which is `{ at, reason }` (`idle`, `signal` or `drain`) or `none_recorded` when it ended without saying so.
   - `hook_port`: `listening`, `in_use` or `off`.
+  - `hook_port_hint`: present only while the host's port lies outside [`host.hookPortRange`](#hook-port-range): `hook_port_outside_range: The hook port is outside host.hookPortRange. Run gsd-atlas init to choose a port inside it.` It adds no health reason.
   - `hook_refusals`: the calls to the hook port that this host refused since it started: `token_rejected` (no token, or not the current one), `token_unreadable` (the token file held no token), `malformed` (the call was not an edit it could read) and `last_at`, the time of the last one or `null`. Claude Code goes on with an edit whose hook call was refused, so that edit was not checked. A call refused for its token is answered with a status that is not 2xx, which Claude Code counts as a failed hook and reports to the person with a `hook failed` notice ([hooks](https://code.claude.com/docs/en/hooks)). A `malformed` call is answered with an empty success, so no notice is shown. The session context does not name refused calls; these counts do. Only counts are kept, never what a call sent.
   - `outages`: `count`, `last_reason`, `last_at` and `since`, the start of the latest window with no host. `count` is the number this host has told a session about, and starts again at 0 with each host. An outage counts as told once the answer that names it has been sent to the client. When the client has gone before that, for example a `SessionStart` hook whose 3 seconds were over, the outage goes on waiting and the next session start is told. The other three describe the last outage told, which is kept in `last-outage.json` in the host directory and so outlives a restart. `pending` holds the same four keys for the outages no session has been told of yet: they wait in the outage log, and `status` reads them there without taking them. A host that ends between sending an answer and noting it leaves its outages waiting, so a session can be told of them again.
-- Without `--json`, stderr also carries lines for these, in this order: the profile, the rules, the rule counts, the host, each agent host, refused hook calls when there were any, the outages and, last, `outages no session has been told of yet: ...` when some wait. The outages line of a host that has told none names the last one an earlier host told. stdout is the same envelope either way.
+- Without `--json`, stderr also carries lines for these, in this order: the profile, the rules, the rule counts, the host, `hook_port_hint` when present, each agent host, refused hook calls when there were any, the outages and, last, `outages no session has been told of yet: ...` when some wait. The outages line of a host that has told none names the last one an earlier host told. stdout is the same envelope either way.
   - The profile line ends `; a change to it waits for a person (<pending>), and the committed one applies` when `pending` is present.
   - The rule lines give `<n> enforced, <m> advice only` and the state of Node's facts, then name each unreadable file and each list that has entries.
   - The count lines are `rule verdicts: ...` by moment, `rules followed: <n> at once, <n> after a redirect; breaks that reached a commit: <n>`, `a person overruled a rule: <n> (uses allowed <n>, rules lowered <n>)`, `advice committed unchanged: <n>` and `rules not checked: ...` by reason. With nothing counted there is one line, `rule counts: none yet`. Where nothing is recorded, a line reads `rule counts: not recording (<reason>)`.
@@ -427,18 +428,44 @@ No entry sets `onFailure`, so a hook that fails or gets no answer does not stop 
 A session that has Atlas's hooks and no Atlas MCP server does not keep the resident host running. After 30 minutes without a request, and with no other Atlas MCP server connected, the host ends, and that session's edits are not checked until something starts a host again: the next session start or compaction, a `gsd-atlas` command, or a tool call of an Atlas MCP server. `status` and the next session then report `host_stopped`.
 
 - **Token.** Each `http` entry holds a token that reaches only the hook routes: it gives no access to the index or to commands. Because the token is written into `settings.json`, `init` takes the group's and other users' permissions off that file and keeps no backup of a copy that holds Atlas's hooks. Do not publish or sync the file without removing the token. `--rotate-hook-token` replaces it; a running host accepts the new one and refuses the old one at once. When the settings are then refused, the file keeps the old token and its hooks are rejected until `init` is run again, and the refusal says so. Where `settings.json` itself is inside a git repository, such as a home folder or `~/.claude` kept in git, `init` warns on stderr that the token may be committed.
-- **Port.** Each user gets a port of their own, saved as `host.hookPort` in the [configuration file](#environment-and-user-configuration). A new port is chosen at random from 20000 to 32767. A random port is harder to guess, not secret: while the host runs, another account on the same computer can find the port, and once the host stops it can listen there, receive the token and the proposed edits, and answer as Atlas. Such an answer can deny an edit, give the agent text to read, and may approve an edit without the usual prompt. This risk is accepted for the alpha; take it into account on a computer you share.
+- **Port.** Each user gets a port of their own, saved as `host.hookPort` in the [configuration file](#environment-and-user-configuration). A new port is chosen at random from 20000 to 32767, or from your [port range](#hook-port-range) when you set one. A random port is harder to guess, not secret: while the host runs, another account on the same computer can find the port, and once the host stops it can listen there, receive the token and the proposed edits, and answer as Atlas. Such an answer can deny an edit, give the agent text to read, and may approve an edit without the usual prompt. This risk is accepted for the alpha; take it into account on a computer you share.
 - **A changed port.** The host reads the port when it starts, so `init` asks a running host to stop after it changes the port. `init` starts no host for this. Until a session starts, a compaction or a `gsd-atlas` command starts one again, edits are not checked.
 - **Same environment.** The terminal that runs `init` and Claude Code must agree on `GSD_ATLAS_USER_DIR` and `XDG_CACHE_HOME`, or the hooks find another configuration or another token.
 - **Windows is not supported.** The resident host has no transport on Windows yet, so `init` there installs the skills and no hooks, and reports `settings.json` as `skipped` with `unsupported_platform`.
 
-`init` checks these files before it writes anything of Claude Code. When one is refused, nothing of Claude Code is changed, its host entry reports `skipped` with `another_claude_file_refused`, and the run exits 2:
+`init` checks these files before it writes anything of Claude Code. When one is refused, nothing of Claude Code is changed, its host entry reports `skipped` with `another_claude_file_refused`, and the run exits 2. After `hook_port_outside_range`, the run changes no other host either:
 
 - `settings.json` that is not valid JSON, or whose `hooks` or one of the six events above has another shape;
 - `settings_in_repository`: a symbolic link leads `settings.json` into a git repository, where the token could be committed;
 - a `config.json` that Atlas cannot read, or a `GSD_ATLAS_USER_DIR` that is not an absolute path;
-- `no_free_hook_port`: no free port was found; give one with `--hook-port`;
+- `hook_port_outside_range`: the port given with `--hook-port` is outside `host.hookPortRange`;
+- `no_free_hook_port`: no free port was found. Without a range, give one with `--hook-port`. With a range, the message names it: free one of its ports, or change the range;
 - `hook.token` in the host folder that does not hold a token.
+
+##### Hook port range
+
+`host.hookPortRange` in the [configuration file](#environment-and-user-configuration) limits the hook port, for a firewall or a policy that allows some ports only:
+
+<!-- verified-by: test: src/host/config.test.ts -->
+```json
+{ "host": { "hookPortRange": { "from": 40000, "to": 40010 } } }
+```
+
+Both ends are included. Each is a whole number from 1024 to 65535, and `to` is not below `from`. A range of one port is allowed. Only the user configuration file sets the range, never a file of a repository. Without the key, any port is allowed.
+
+| Port | What `init` does when a range is set |
+| --- | --- |
+| Given with `--hook-port`, inside the range | Saves it. `init` does not test whether it is free. |
+| Given with `--hook-port`, outside the range | Refuses with `hook_port_outside_range`. Nothing is written for any host, and the run exits 2. |
+| Saved as `host.hookPort`, inside the range | Keeps it. |
+| Saved as `host.hookPort`, outside the range | Chooses a new one inside the range, saves it, writes it into the hooks and asks a running host to stop. |
+| None saved | Chooses one inside the range. Every port of the range is tried once, in a random order, until a free one is found. When none is free, `init` refuses with `no_free_hook_port`. |
+
+With `--dry-run`, the `change` of the configuration file names the range.
+
+A range set while a saved port lies outside it does not move the port. The resident host goes on listening on the saved port, and [`status`](#gsd-atlas-status) says to run `init` (`hook_port_hint`). When no port is saved and 46375 lies outside the range, the host opens no hook port: `hook_port` is `off`.
+
+A release of Atlas without this key, `0.1.0-alpha.1` and earlier, ignores the whole configuration file that has it. It then applies its [defaults](#environment-and-user-configuration), so it does not use your saved port.
 
 #### Hooks for Codex
 
@@ -482,7 +509,7 @@ Every entry is a `command` hook. None holds a token or a port. What each command
 
 #### Removing
 
-`init --remove` takes the `gsd-atlas` entry out of each selected host's file (in a Codex file, the table and its sub-tables), takes Atlas's hook entries out of `~/.claude/settings.json` and out of Codex's [`hooks.json`](#hooks-for-codex), deletes the two skill folders of each selected host and takes `host.hookPort` out of the configuration file, so a later install chooses a new port. A running host is asked to stop. Every other entry stays. It can be combined with `--agent` and `--dry-run`.
+`init --remove` takes the `gsd-atlas` entry out of each selected host's file (in a Codex file, the table and its sub-tables), takes Atlas's hook entries out of `~/.claude/settings.json` and out of Codex's [`hooks.json`](#hooks-for-codex), deletes the two skill folders of each selected host and takes `host.hookPort` out of the configuration file, so a later install chooses a new port. `host.hookPortRange` stays. A running host is asked to stop. Every other entry stays. It can be combined with `--agent` and `--dry-run`.
 
 After a registration that is not a dry run and has no refusal, `init` prints `gsd-atlas: to index <repo>, run `gsd-atlas build` inside it` on stderr when a git repository is found above the working directory and has no index.
 
@@ -1012,7 +1039,8 @@ The configuration file is `<user-dir>/config.json`, read only from there and nev
 | `indexer.maxWaitMs` | positive whole number | Longest a changed path waits before indexing; not below `debounceMs`. Default 500. |
 | `gc.graceMs` | whole number, 0 or more | How long a retired file version is kept when git does not have its blob. Default 24 hours. |
 | `permissions.allow` | array of `{ repo, executable, argsPrefix?, sha256? }` | Commands the command runner may start beyond its built-in read-only git rule. `repo` is an absolute path. `sha256` binds the entry to one exact command (executable, arguments and working directory); `gsd-atlas allow` writes entries of the form `{ repo, executable, sha256 }`. |
-| `host.hookPort` | whole number from 1024 to 65535 | The port the resident host serves agent hooks on, read when it starts. `gsd-atlas init` writes it; without it the host listens on 46375. |
+| `host.hookPort` | whole number from 1024 to 65535 | The port the resident host serves agent hooks on, read when it starts. `gsd-atlas init` writes it; without it the host listens on 46375, unless a `host.hookPortRange` leaves that port out. |
+| `host.hookPortRange` | `{ from, to }`, whole numbers from 1024 to 65535 | The ports `host.hookPort` may be, both ends included; `to` is not below `from`. See [Hook port range](#hook-port-range). |
 | `rules.sharedDir` | absolute path | The folder of the rules you share over your repositories, read beside each repository's `okf/` folder (see [gsd-atlas rules](#gsd-atlas-rules)). Only this file names it, never a repository. |
 | `providers.disabled` | array of strings | Ids of built-in providers to turn off. `typescript` turns off the compiler (precise) tier; `nodejs-api-data` turns off the download of Node's API data from nodejs.org; `typescript-eslint` turns off the run of the project's linter. An id nobody knows is accepted and has no effect. |
 

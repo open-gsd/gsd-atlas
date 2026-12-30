@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { makeTempDir, realPath } from '../test-kit/index.ts';
 import { DEFAULT_HOOK_PORT } from '../host-transport/index.ts';
-import { CONFIG_FILE, hookPortOf, loadUserConfig, writeHookPortSetting } from './config.ts';
+import { CONFIG_FILE, hookPortOf, hookPortRangeOf, hookPortToServe, loadUserConfig, writeHookPortSetting } from './config.ts';
 
 const HASH = 'a'.repeat(64);
 
@@ -181,6 +181,72 @@ describe('host.hookPort: the one source of the hook port', () => {
         assert.equal(fs.readFileSync(file, 'utf8'), content);
         assert.deepEqual(fs.readdirSync(userDir), [CONFIG_FILE]);
       }, content);
+    }
+  });
+});
+
+describe('host.hookPortRange: the ports a person allows the hook port to be (D-26)', () => {
+  const range = { from: 40000, to: 40010 };
+
+  it('a range loads, and there is none until the user sets one', () => {
+    for (const hookPortRange of [range, { from: 40000, to: 40000 }, { from: 1024, to: 65535 }]) {
+      const loaded = load({ host: { hookPortRange } });
+      assert.deepEqual(loaded.diagnostics, []);
+      assert.deepEqual(hookPortRangeOf(loaded.config), hookPortRange);
+    }
+    assert.equal(hookPortRangeOf({}), undefined);
+    assert.equal(hookPortRangeOf({ host: { hookPort: 47001 } }), undefined);
+    // A saved port outside the range is a valid file: `init` replaces the port, and until then the host keeps it.
+    const outside = load({ host: { hookPort: 25000, hookPortRange: range } });
+    assert.deepEqual(outside.diagnostics, []);
+    assert.equal(hookPortOf(outside.config), 25000);
+  });
+
+  it('a range that is not two whole ports in order rejects the whole file', () => {
+    const refused: ReadonlyArray<readonly [string, unknown]> = [
+      ['from above to', { from: 40010, to: 40000 }],
+      ['below the first port without privileges', { from: 1023, to: 40000 }],
+      ['above the last port', { from: 40000, to: 65536 }],
+      ['a fraction', { from: 40000.5, to: 40010 }],
+      ['a text', { from: '40000', to: 40010 }],
+      ['one end only', { from: 40000 }],
+      ['an unknown key', { ...range, step: 2 }],
+      ['a list', [40000, 40010]],
+    ];
+    for (const [what, hookPortRange] of refused) {
+      const loaded = load({ gc: { graceMs: 5 }, host: { hookPortRange } });
+      assert.deepEqual(loaded.config, {}, what);
+      assert.equal(loaded.ignored, true, what);
+      assert.equal(loaded.diagnostics.length, 1, what);
+      assert.equal(loaded.diagnostics[0]?.code, 'user_config_ignored', what);
+    }
+    const [order] = load({ host: { hookPortRange: { from: 40010, to: 40000 } } }).diagnostics;
+    assert.match(order?.message ?? '', /was ignored: host\.hookPortRange\.to: to must not be below from\./);
+  });
+
+  it('a resident host opens a saved port as it is, and no other port outside the range', () => {
+    assert.equal(hookPortToServe({}), DEFAULT_HOOK_PORT);
+    assert.equal(hookPortToServe({ host: { hookPort: 25000 } }), 25000);
+    // A saved port stays until `init` replaces it.
+    assert.equal(hookPortToServe({ host: { hookPort: 25000, hookPortRange: range } }), 25000);
+    // Nobody saved the default port, so a range that does not hold it closes it.
+    assert.equal(hookPortToServe({ host: { hookPortRange: range } }), undefined);
+    assert.equal(hookPortToServe({ host: { hookPortRange: { from: DEFAULT_HOOK_PORT, to: DEFAULT_HOOK_PORT } } }), DEFAULT_HOOK_PORT);
+  });
+
+  it('writeHookPortSetting keeps the range when it writes the port and when it removes it', () => {
+    const tmp = makeTempDir();
+    try {
+      const file = path.join(tmp.path, CONFIG_FILE);
+      const read = (): unknown => JSON.parse(fs.readFileSync(file, 'utf8'));
+      fs.writeFileSync(file, JSON.stringify({ host: { hookPortRange: range } }));
+      assert.deepEqual(writeHookPortSetting(tmp.path, undefined), { ok: true, status: 'unchanged' });
+      assert.deepEqual(writeHookPortSetting(tmp.path, 40005), { ok: true, status: 'written' });
+      assert.deepEqual(read(), { host: { hookPortRange: range, hookPort: 40005 } });
+      assert.deepEqual(writeHookPortSetting(tmp.path, undefined), { ok: true, status: 'written' });
+      assert.deepEqual(read(), { host: { hookPortRange: range } });
+    } finally {
+      tmp.cleanup();
     }
   });
 });

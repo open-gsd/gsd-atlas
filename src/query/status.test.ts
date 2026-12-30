@@ -7,7 +7,7 @@ import type { GovernorStatus } from '../governor/index.ts';
 import { createHarness } from './harness.test.ts';
 import type { Harness } from './harness.test.ts';
 import type { GuideStatus, IndexerStatusLike, RuleCounts, RuleStatus, StatusPort } from './index.ts';
-import { BUG_HINT, guideLines, worktreeLines } from './status.ts';
+import { BUG_HINT, HOOK_PORT_HINT, guideLines, worktreeLines } from './status.ts';
 
 async function world(t: TestContext): Promise<Harness> {
   const harness = await createHarness();
@@ -426,6 +426,25 @@ describe('status: the resident host part', () => {
     const one = guideLines({ ...guide, hook_refusals: { token_rejected: 0, token_unreadable: 0, malformed: 1, last_at } });
     assert.match(one[2] ?? '', /^hook calls this host refused: 1 that it could not read as an edit; last at /);
     assert.equal(one.length, 4, 'the outages stay last');
+  });
+
+  it('says that the hook port is outside the range and to run init, while the host stays healthy', async (t) => {
+    const h = await world(t);
+    const envelope = await h.query({ status: resident(h, { hook_port_hint: HOOK_PORT_HINT }) }).ask(statusRequest(h));
+    const snapshot = envelope.data as { health: string; reasons: readonly string[]; guide: GuideStatus };
+    assert.equal(snapshot.health, 'ok');
+    assert.deepEqual(snapshot.reasons, []);
+    assert.equal(snapshot.guide.hook_port_hint, HOOK_PORT_HINT);
+    assert.match(HOOK_PORT_HINT, /^hook_port_outside_range: .*Run gsd-atlas init/);
+    // Right after the line of the host, which says where the port stands.
+    assert.equal(guideLines(snapshot.guide)[2], HOOK_PORT_HINT);
+  });
+
+  it('has no word of a range while the host says nothing of one', async (t) => {
+    const h = await world(t);
+    const guide = await guideOf(h, resident(h));
+    assert.equal(guide.hook_port_hint, undefined);
+    assert.ok(!guideLines(guide).some((line) => line.includes('hook_port_outside_range')));
   });
 
   it('writes one line each for the profile, the host and the outages', async (t) => {

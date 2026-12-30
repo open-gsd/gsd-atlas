@@ -60,6 +60,8 @@ export interface ComposeOptions {
   readonly hookPort?: HostOptions['hookPort'];
   /** The hook calls this process refused, for `status`. */
   readonly hookRefusals?: HostOptions['hookRefusals'];
+  /** Whether this process's hook port lies outside the person's range, for `status`. */
+  readonly hookPortOutsideRange?: HostOptions['hookPortOutsideRange'];
   /** This process's start and the host before it, for `status`. Only the resident host records them. */
   readonly hostStart?: HostOptions['hostStart'];
   /** TEST HOOK. Takes every runner this composition builds and returns the one the Host is to use. Production omits it. */
@@ -157,6 +159,7 @@ export function composeHost(options: ComposeOptions): Composed {
     ...(options.resident === true ? { ...resident, outageLog: residentHostPaths(options.env, home) } : {}),
     ...(options.hookPort === undefined ? {} : { hookPort: options.hookPort }),
     ...(options.hookRefusals === undefined ? {} : { hookRefusals: options.hookRefusals }),
+    ...(options.hookPortOutsideRange === undefined ? {} : { hookPortOutsideRange: options.hookPortOutsideRange }),
     ...(options.hostStart === undefined ? {} : { hostStart: options.hostStart }),
     roots,
     engine,
