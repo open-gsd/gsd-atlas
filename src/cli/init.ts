@@ -865,16 +865,6 @@ async function changeCodex(
   return { files, stderr: [...refused.stderr, ...stderr], diagnostics: refused.diagnostics };
 }
 
-/**
- * With `--remove`, take out the entry an earlier version wrote to the usual place although the environment names another.
- * Nothing is said when that place holds none.
- */
-async function removeEarlierEntry(target: Target, options: InitOptions, env: InitEnvironment): Promise<HostOutcome | null> {
-  if (options.remove !== true || path.resolve(target.file(env.home, env.env)) === path.resolve(target.file(env.home))) return null;
-  const outcome = await registerWith(target, options, { ...env, env: {} });
-  return outcome.result.action === 'removed' || outcome.result.action === 'refused' ? outcome : null;
-}
-
 /** What a person should know after init worked on a host it changes only when named. */
 function namedHostNotes(target: Target, options: InitOptions, action: InitAction): string[] {
   if (action === 'skipped' || action === 'refused' || action === 'unchanged' || options.dryRun) return [];
@@ -952,13 +942,6 @@ export async function runInit(options: InitOptions, env: InitEnvironment): Promi
     hosts.push(outcome.result);
     stderrLines.push(...outcome.stderr);
     if (target.onlyWhenNamed !== undefined) stderrLines.push(...namedHostNotes(target, options, outcome.result.action));
-    const earlier = await removeEarlierEntry(target, options, env);
-    if (earlier !== null) {
-      hosts.push(earlier.result);
-      stderrLines.push(...earlier.stderr);
-      const { action, reason = 'refused', file } = earlier.result;
-      if (action === 'refused') diagnostics.push({ code: 'config_refused', severity: 'error', message: `${target.agent}: ${reason}`, subject: file });
-    }
     if (outcome.result.action === 'refused') {
       diagnostics.push({
         code: 'config_refused',
