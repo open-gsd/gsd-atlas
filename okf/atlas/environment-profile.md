@@ -3,11 +3,13 @@ type: Environment Profile
 title: Environment profile
 status: stable
 generated:
-  by: gsd-atlas/0.1.0-alpha.0
-  at: 2026-12-25T20:24:38.837Z
+  by: gsd-atlas/0.1.0-alpha.1
+  at: 2026-12-30T14:00:07.035Z
 verified:
   - by: human:open-gsd-team
     at: 2026-12-25T20:24:38.837Z
+  - by: human:open-gsd-team
+    at: 2026-12-30T14:00:07.035Z
 x-atlas-profile:
   platforms:
     - node
@@ -29,7 +31,7 @@ x-atlas-profile:
       file: package.json
       key: engines.node
       raw: ">=24.16.0"
-      file-sha256: 6e9e6d3e4ccba87d4c978828eabb1e84a2cd862409943d454be89f97b63f92ef
+      file-sha256: 82c793791cd00fc6e77c87d5bb6b538b057c10a9fe045d02c6982bddc229879a
     - field: typescript
       file: node_modules/typescript/package.json
       key: version
@@ -39,7 +41,7 @@ x-atlas-profile:
       file: package.json
       key: dependencies.typescript
       raw: 6.0.3
-      file-sha256: 6e9e6d3e4ccba87d4c978828eabb1e84a2cd862409943d454be89f97b63f92ef
+      file-sha256: 82c793791cd00fc6e77c87d5bb6b538b057c10a9fe045d02c6982bddc229879a
     - field: types_node
       file: node_modules/@types/node/package.json
       key: version
@@ -49,7 +51,7 @@ x-atlas-profile:
       file: package.json
       key: devDependencies.@types/node
       raw: 24.19.5
-      file-sha256: 6e9e6d3e4ccba87d4c978828eabb1e84a2cd862409943d454be89f97b63f92ef
+      file-sha256: 82c793791cd00fc6e77c87d5bb6b538b057c10a9fe045d02c6982bddc229879a
     - field: ts_target
       file: tsconfig.json
       key: compilerOptions.target
@@ -58,8 +60,8 @@ x-atlas-profile:
       chain:
         - tsconfig.json
 x-atlas-confirmation:
-  inputs-sha256: 671c49e92f79ee5e6a47f109beb60e7a139621543bd312d6a11d1a744c6f9af1
-  content-sha256: a130bdeb4d804784b2cfaae098c08e69b0e4b9c9ffa416308a15a7ffdb801dfe
+  inputs-sha256: fed268619fa8ff4ee6b9ba6b482fb2fcb1128ea6319a2e2e9bf7523162765778
+  content-sha256: 141a618af5636e598cee4a9c42e996ed8b3a5cbe9aaf10d02045c23facd8c7c9
 ---
 
 This is the environment profile for this repository. A person confirmed it. Atlas only recommends until a person confirms this concept.
