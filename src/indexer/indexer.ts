@@ -919,6 +919,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
 
     status,
 
+    unread: () => ({ paths: [], checking: false, watched: false }),
+
     stop(): Promise<void> {
       if (stopping !== undefined) return stopping;
       stopped = true;

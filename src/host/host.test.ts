@@ -12,7 +12,8 @@ import { createIndexer, createManualEventSource } from '../indexer/index.ts';
 import type { Indexer, IndexerDeps } from '../indexer/index.ts';
 import { createSocketHostClient, hostPaths } from '../host-client/index.ts';
 import { serveHostSocket } from '../host-transport/index.ts';
-import { createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
+import type { CodeMapState } from '../query/index.ts';
+import { createTempGitRepo, FakeClock, makeTempDir } from '../test-kit/index.ts';
 import { makeWorld, setupRunner, storeIdOf, toyModules, writeFiles } from './harness.test.ts';
 import type { World } from './harness.test.ts';
 import { addAllowEntry, loadUserConfig, permissionsFor } from './index.ts';
@@ -755,5 +756,107 @@ describe('Host: every request carries its own origin', () => {
     assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
     const types = (reply.data as { types: Array<{ id: string; fields: Array<{ name: string; value: unknown }> }> }).types;
     assert.equal(types.find((type) => type.id === 'agent_setup')?.fields.find((field) => field.name === 'transport')?.value, 'unix-socket');
+  });
+});
+
+describe('Host: the Code Map in status', () => {
+  const codeMapOf = (reply: Envelope): CodeMapState | undefined => (reply.data as { readonly code_map?: CodeMapState } | null)?.code_map;
+  const alphaOf = async (world: World, host = world.host): Promise<CodeMapState['back_ends'][number] | undefined> => {
+    const reply = await host.handle({ protocol: PROTOCOL_VERSION, kind: 'status', args: { repo: world.repo.dir } });
+    return codeMapOf(reply)?.back_ends[0];
+  };
+  async function until(check: () => Promise<boolean>, what: string): Promise<void> {
+    const end = Date.now() + 10_000;
+    while (!(await check())) {
+      if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+  }
+
+  /** The real Indexer, with each call that starts work written down. */
+  function counted(calls: string[]): (deps: IndexerDeps) => Indexer {
+    return (deps) => {
+      const real = createIndexer(deps);
+      return {
+        ...real,
+        build: (worktree) => (calls.push('build'), real.build(worktree)),
+        attach: ((first: string) => (calls.push('attach'), real.attach(first))) as Indexer['attach'],
+        start: (options) => (calls.push(`start:${String(options?.worktrees?.length ?? 'all')}`), real.start(options)),
+      };
+    };
+  }
+
+  const quiet = { metrics: false, tuning: { idleAfterMs: 1_000_000_000, worktreeSleepAfterMs: 1000 } } as const;
+
+  it('status and atlas_status give the same code_map', async (t) => {
+    const world = await makeWorld(t, { host: { version: '9.9.9' } });
+    await built(world);
+
+    const status = codeMapOf(await world.ask('status', { repo: world.repo.dir }));
+
+    assert.deepEqual(status?.back_ends, [{ id: 'alpha', state: 'ready', version: '9.9.9', tiers: ['grammar'], synced: 'current' }]);
+    assert.equal(status?.routing[0]?.kind, 'definitions');
+    assert.deepEqual(codeMapOf(await world.ask('atlas_status', { repo: world.repo.dir })), status);
+  });
+
+  it('between a change and its indexing the alpha is behind, and an answer says how many files it has not read', async (t) => {
+    const clock = new FakeClock(1_000_000);
+    // A question of the Code Map needs the record of sessions, which is a file below `stateDir`.
+    const state = makeTempDir();
+    t.after(() => state.cleanup());
+    const world = await makeWorld(t, { host: { clock, metrics: false, stateDir: state.path, tuning: { idleAfterMs: 1_000_000_000 } } });
+    await built(world);
+    const impact =async (): Promise<{ readonly gaps: (readonly [string, string])[]; readonly degraded: readonly string[] }> => {
+      const reply = await world.ask('ask', { intent: 'impact', symbols: ['boot'], repo: world.repo.dir });
+      const { gaps } = (reply.data as { readonly result: { readonly gaps: { readonly code: string; readonly about: string }[] } }).result;
+      return { gaps: gaps.map((gap) => [gap.code, gap.about] as const), degraded: reply.degraded ?? [] };
+    };
+    assert.equal((await impact()).gaps.some(([code]) => code === 'stale'), false);
+
+    writeFiles(world.repo.dir, { 'a.toy': 'fn main {\n}\nfn boot {\n}\n' });
+    world.manual.emit(world.repo.dir, 'a.toy');
+
+    const behind = await alphaOf(world);
+    assert.deepEqual([behind?.state, behind?.synced], ['behind', 'behind']);
+    const lagging = await impact();
+    assert.deepEqual(lagging.gaps.filter(([code]) => code === 'stale'), [['stale', '1']]);
+    assert.equal(lagging.degraded.includes('stale'), true);
+
+    await clock.advance(60_000);
+    await until(async () => (await alphaOf(world))?.synced === 'current', 'the change to be read');
+    assert.equal((await impact()).gaps.some(([code]) => code === 'stale'), false);
+  });
+
+  it('a sleeping worktree is shown as at its last request, and status does not wake it', async (t) => {
+    const clock = new FakeClock(1_000_000);
+    const calls: string[] = [];
+    const world = await makeWorld(t, { host: { clock, ...quiet, indexerFactory: counted(calls) } });
+    await built(world);
+    assert.equal((await world.ask('code_find', { name: 'helper', repo: world.repo.dir })).ok, true);
+    await clock.advance(60_000);
+    await until(() => Promise.resolve(world.manual.subscriptions() === 0), 'the worktree to sleep');
+    calls.length = 0;
+
+    const alpha = await alphaOf(world);
+
+    assert.deepEqual([alpha?.state, alpha?.synced, alpha?.as_of], ['ready', 'current', 'last_request']);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(calls, []);
+    assert.equal(world.manual.subscriptions(), 0);
+  });
+
+  it('status of a process that has not used the worktree starts no index, and does not call the store current', async (t) => {
+    const calls: string[] = [];
+    const world = await makeWorld(t);
+    await built(world);
+    await world.host.close();
+    const fresh = world.anotherHost({ ...quiet, indexerFactory: counted(calls) });
+
+    const alpha = await alphaOf(world, fresh);
+
+    assert.deepEqual([alpha?.state, alpha?.synced], ['behind', 'behind']);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(calls.filter((call) => call !== 'start:0'), []);
+    assert.equal(world.manual.subscriptions(), 0);
   });
 });

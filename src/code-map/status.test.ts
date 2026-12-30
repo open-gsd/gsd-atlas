@@ -7,8 +7,9 @@ import type { AlphaState } from './alpha/adapter.ts';
 import { ROUTING } from './routing.ts';
 import type { RoutingTable } from './routing.ts';
 import { mapStatus } from './status.ts';
+import { askRoute } from './touch.ts';
 import { MapClosed, NotInRepo, QUESTION_KINDS } from './types.ts';
-import type { BackEnd } from './types.ts';
+import type { BackEnd, Gap } from './types.ts';
 
 const HELD: AlphaState = { version: '1.2.3', tiers: ['grammar'], stored: true, unread: [], unsure: false };
 
@@ -97,5 +98,34 @@ describe('mapStatus', () => {
     const { back_ends } = await mapStatus({ backEnds: { codegraph } }, '/w');
     assert.deepEqual(asked, ['/w']);
     assert.deepEqual(back_ends.at(-1), { id: 'codegraph', state: 'not_installed', version: null, tiers: [], synced: 'none' });
+  });
+});
+
+describe('an answer of a back-end that is behind', () => {
+  /** The gaps of one question to the alpha in this state, with `handed` as the files of `pending`. */
+  async function gapsOf(over: Partial<AlphaState>, handed?: readonly string[]): Promise<readonly Gap[]> {
+    const alpha = { ...alphaWith(over), answer: undefined } as unknown as BackEnd;
+    const gaps: Gap[] = [];
+    const result = await askRoute({ backEnds: { alpha } }, 'impact', 'typescript', '/w', () => Promise.resolve('answered'), gaps, handed);
+    assert.equal(result?.answered, 'answered');
+    return gaps;
+  }
+
+  it('has the gap `stale` with the number of paths that were not read', async () => {
+    assert.deepEqual(await gapsOf({ unread: ['a.ts', 'b.ts'] }), [{ code: 'stale', about: '2' }]);
+  });
+
+  it('gives no number when a change could have been missed', async () => {
+    assert.deepEqual(await gapsOf({ unsure: true }), [{ code: 'stale', about: '' }]);
+    assert.deepEqual(await gapsOf({ unsure: true, unread: ['a.ts'] }), [{ code: 'stale', about: '' }]);
+  });
+
+  it('does not count a file whose content `pending` gives', async () => {
+    assert.deepEqual(await gapsOf({ unread: ['a.ts', 'b.ts'] }, ['a.ts']), [{ code: 'stale', about: '1' }]);
+    assert.deepEqual(await gapsOf({ unread: ['a.ts'] }, ['a.ts']), []);
+  });
+
+  it('has no gap when it has read the files as they are', async () => {
+    assert.deepEqual(await gapsOf({}), []);
   });
 });
