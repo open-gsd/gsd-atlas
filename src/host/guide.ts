@@ -60,8 +60,8 @@ import type { ActiveException, ActiveRule, ApiFacts, FactsPort, FileChange, Prof
 import { originalOf } from '../sdk/index.ts';
 import { CHECK_SCHEMA, CheckRefused, runCheck } from './check.ts';
 import type { CheckRequestDeps } from './check.ts';
-import { noTargetAnswer, refsOf } from './code-map.ts';
-import type { ImpactQuestion } from './code-map.ts';
+import { noHistoryTarget, noTargetAnswer, refsOf } from './code-map.ts';
+import type { ImpactQuestion, WhenQuestion } from './code-map.ts';
 import { createDiffCheck } from './diff-check.ts';
 import type { LooksUnderWay, DiffCheck, LeftFile } from './diff-check.ts';
 import { createKeptHashes } from '../source-tree/index.ts';
@@ -130,6 +130,8 @@ export interface ComposeGuideOptions {
    * is not built.
    */
   readonly impact?: ((question: ImpactQuestion, context: RequestContext) => Promise<Envelope>) | undefined;
+  /** The commits of files and symbols of one repository, behind the gates of a code request. Absent: `history` is not built. */
+  readonly whenChanged?: ((question: WhenQuestion, context: RequestContext) => Promise<Envelope>) | undefined;
   /** The repository around `directory`, or null when there is none. */
   resolveRepo(directory: string): Promise<Resolved | null>;
   /** Brings `paths` (worktree-relative) up to date as far as it can. It never creates a store. */
@@ -418,6 +420,19 @@ function howBackend(query: Query): AskBackend {
     }
     const whole = replies.length === 1 ? (replies[0] as Envelope) : together(replies);
     return symbols.length === named.length ? whole : { ...whole, hints: [...(whole.hints ?? []), MORE_SYMBOLS] };
+  };
+}
+
+/** `ask history` is when each file or symbol that the question names last changed (HIST-01). */
+function historyBackend(whenChanged: (question: WhenQuestion) => Promise<Envelope>, repo: Resolved, directory: string): AskBackend {
+  return async (asked) => {
+    const symbols = [...new Set(asked.symbols ?? [])];
+    const named = symbols.slice(0, MAX_SYMBOLS);
+    const rooted = (file: string): string => fromRoot(repo, directory, [file])[0] as string;
+    const refs = refsOf(named, asked.paths ?? [], rooted);
+    if (refs.length === 0) return noHistoryTarget();
+    const reply = await whenChanged({ worktree: repo.worktree, refs, cursor: asked.cursor, budgetTokens: asked.budget_tokens });
+    return !reply.ok || symbols.length === named.length ? reply : { ...reply, hints: [...(reply.hints ?? []), MORE_SYMBOLS] };
   };
 }
 
@@ -1194,9 +1209,11 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       if (repo === null) return unknownWorktree();
       const query: Query = (asked) => options.query(asked, context);
       const touch = options.impact;
+      const { whenChanged } = options;
       const backends: Partial<Record<BuiltIntent, AskBackend>> = {
         how: howBackend(query),
         ...(touch === undefined ? {} : { impact: impactBackend((question) => touch(question, context), repo, directory) }),
+        ...(whenChanged === undefined ? {} : { history: historyBackend((question) => whenChanged(question, context), repo, directory) }),
         ...(options.asking === undefined ? {} : { check: checkBackend(options.asking, repo, directory) }),
       };
       const reading = await readingOf(readProfile, repo);

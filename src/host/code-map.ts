@@ -1,23 +1,32 @@
 /**
  * The Host's end of the Code Map (ADR 34, proposed): the map over the read that a Tenant lends for one question, and the
- * envelope of what it answers. `ask impact` is the caller (D-13).
+ * envelope of what it answers. `ask impact` (D-13) and `ask history` (HIST-01) are the callers.
  */
 import fs from 'node:fs';
 
 import {
+  CURSOR_REFUSED,
   GAPS,
+  HISTORY_GAPS,
   INCOMPLETE_LINE,
   INCOMPLETE_WHY,
   MapClosed,
   NotInRepo,
+  PAGE_COMMITS,
   createAlphaBackEnd,
   createAlphaStatus,
   createCodeMap,
+  definitionsIn,
   mapStatus,
+  whenChanged,
 } from '../code-map/index.ts';
 import type {
+  ChangeList,
+  ChangeQuestion,
   CheckPlace,
   Gap,
+  HistoryDeps,
+  HistoryGap,
   IncompleteReason,
   MapUse,
   PendingPaths,
@@ -392,4 +401,73 @@ export function codeMapFor(tenant: Tenant, sdkOf: () => Promise<OpenedSdk>, vers
       );
     },
   };
+}
+
+export const CODE_MAP_WHEN_SCHEMA = 'gsd-atlas.when-changed/1';
+
+/** The most characters of a commit message that an answer shows. */
+const MESSAGE_CHARS = 200;
+
+/** What `ask history` asks. */
+export type WhenQuestion = ChangeQuestion & { readonly budgetTokens?: number | undefined };
+
+/**
+ * The answer of the lists with at most `size` commits in each. A message is text that anybody who committed has written,
+ * so it stands in the fence alone, under the id of its commit.
+ */
+function renderPage(lists: readonly ChangeList[], whole: readonly HistoryGap[], size: number): Envelope {
+  const nonce = newNonce();
+  const messages = new Map<string, string>();
+  const gaps: HistoryGap[] = [...whole];
+  let cut = false;
+  const shown = lists.map((list) => {
+    const page = list.commits.slice(0, size);
+    cut ||= page.length < list.commits.length;
+    const commits = page.map(({ id, date, subject }) => {
+      if (cleanField(subject) === '') return { id, date };
+      const fenced = fenceText(subject, nonce, MESSAGE_CHARS);
+      messages.set(id, fenced);
+      const shortened = fenceText(subject, nonce, Number.MAX_SAFE_INTEGER).length > fenced.length;
+      return { id, date, text_ref: id, ...(shortened ? { cut: true } : {}) };
+    });
+    // With the file, so that two lists of one name are told apart.
+    const about = list.symbol === undefined ? list.path : `${list.symbol} (${list.path})`;
+    gaps.push(...list.gaps.map((code) => ({ code, about })));
+    const cursor = list.after(page.length);
+    return {
+      path: cleanField(list.path),
+      ...(list.symbol === undefined ? {} : { symbol: cleanField(list.symbol) }),
+      commits,
+      total: list.total,
+      uncommitted: list.uncommitted,
+      ...(cursor === undefined ? {} : { cursor }),
+    };
+  });
+  const data = { lists: shown, gaps: gaps.map(({ code, about }) => ({ code, about: cleanField(about), text: HISTORY_GAPS[code] })) };
+  const entries = [...messages].map(([ref, text]) => ({ ref, text }));
+  return okEnvelope(CODE_MAP_WHEN_SCHEMA, data, [], {
+    ...(entries.length === 0 ? {} : { untrusted_text: { nonce, entries } }),
+    ...(cut || gaps.some((gap) => gap.code === 'capped') ? { truncated: true } : {}),
+    tier: lists.some((list) => list.symbol !== undefined) ? 'grammar' : 'none',
+  });
+}
+
+/** The answer to a history question that names nothing: nothing is read for it, so it needs no index. */
+export const noHistoryTarget = (): Envelope => renderPage([], [{ code: 'no_target', about: '' }], PAGE_COMMITS);
+
+/** `ask history` of one worktree. The Tenant keeps the worktree awake while git runs, and marks the answer. */
+export function historyFor(tenant: Tenant, deps: Omit<HistoryDeps, 'definitions'>) {
+  return (request: Request, worktree: string, turn: Turn, question: WhenQuestion): Promise<Envelope> =>
+    tenant.withReader(request, worktree, turn, async (view) => {
+      const found = await whenChanged({ ...deps, definitions: definitionsIn(view.at(worktree), worktree, view.config) }, question);
+      if (found.refused !== undefined) return errorEnvelope('bad_cursor', CURSOR_REFUSED);
+      const { defaultBudgetTokens, hardCeilingTokens } = view.config;
+      const budget = Math.min(question.budgetTokens ?? defaultBudgetTokens, hardCeilingTokens);
+      // Fewer commits in each list, until the answer fits; each list's cursor goes on after what it shows.
+      for (let size = PAGE_COMMITS; size > 0; size -= 1) {
+        const reply = renderPage(found.lists, found.gaps, size);
+        if (estimateTokens(reply) <= budget) return reply;
+      }
+      return errorEnvelope('output_too_large', OUTPUT_TOO_LARGE_MESSAGE);
+    });
 }

@@ -46,7 +46,8 @@ The server instructions, sent to the client at `initialize`:
 ```
 gsd-atlas gives answers to questions about a repository from a local index of its code, with citations.
 Ask before you edit. `atlas_how` shows how the code that you will change operates. `atlas_impact` shows the effects of a change to that code. Before you commit, check your change with `atlas_check`. It gives the same verdict as the commit hook and CI.
-`atlas_history`, `atlas_plan` and `atlas_review` give no result at this time. Their answer has `not_built`.
+`atlas_history` tells when a file or a symbol changed.
+`atlas_plan` and `atlas_review` give no result at this time. Their answer has `not_built`.
 Use `atlas_tell` to tell Atlas about an event, for example an edit or a decision. It gives a verdict. Until a person confirms the environment profile, Atlas only recommends and stops no change.
 Lookups:
 `code_find` finds the definition of a symbol.
@@ -91,14 +92,14 @@ Every input schema is strict: an argument that is not listed is refused. Each to
 | `symbols` | array of string | no | The symbol names asked about. At most 5 are answered. `atlas_how` also reads a name as a Node API: `module.member`, `node:module`, a global, or a bare member name that at most 3 modules have. |
 | `paths` | array of string | no | Paths relative to the session's directory. A single path narrows each symbol to the definition in that file. For `atlas_how` they also select the rules. |
 | `budget_tokens` | integer, greater than 0 | no | Largest answer wanted. The default is 2000. `atlas_how` spends it on the rules first; the symbols share what is left. |
-| `cursor` | string | no | The `more` value of an earlier answer about one symbol. |
+| `cursor` | string | no | The `more` value of an earlier answer about one symbol. For `atlas_history`: the `cursor` of one list of an earlier answer to the same question. |
 | `worktree` | string | no | The repository or worktree to ask about; without it, the working directory. |
 | `session` | object | no | Who is asking: `surface`, `session_id`, `agent_id`, `caller` (`agent` or `person`) and `worktree`. |
 | `base` | string | no | For `atlas_check`: a commit, branch or tag. The working tree is compared with its merge base in place of the last commit. |
 | `include_older` | boolean | no | For `atlas_check`: also list the breaks that were there before the change. |
 | `pending` | array of object | no | For `atlas_impact` only; the other intents refuse it. Files as you will write them. See [content that is not written](#content-that-is-not-written). |
 
-Result `data`: `rules`, `approved_way`, `facts`, `result` and `profile` (`status`, `advising_only`), and for `atlas_how` the fields of [its rules](#the-rules-in-an-atlas_how-answer). For `atlas_check` see [its answer](#the-answer-of-atlas_check). In an `atlas_impact` answer `rules` and `facts` are empty and `approved_way` is `null`. For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. An `atlas_how` question that names no symbol has `result` `null` and a hint that asks for one; `degraded` has `no_rules` when the answer names no rule. For `atlas_impact`, `result` is described in [the answer of atlas_impact](#the-answer-of-atlas_impact). `atlas_history`, `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
+Result `data`: `rules`, `approved_way`, `facts`, `result` and `profile` (`status`, `advising_only`), and for `atlas_how` the fields of [its rules](#the-rules-in-an-atlas_how-answer). For `atlas_check` see [its answer](#the-answer-of-atlas_check). In an `atlas_impact` answer `rules` and `facts` are empty and `approved_way` is `null`. For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. An `atlas_how` question that names no symbol has `result` `null` and a hint that asks for one; `degraded` has `no_rules` when the answer names no rule. For `atlas_impact`, `result` is described in [the answer of atlas_impact](#the-answer-of-atlas_impact). For `atlas_history`, `rules` and `facts` are empty, and `result` gives in `lists` the 10 newest commits of each file in `paths` or name in `symbols`, newest first, with the commit messages in `untrusted_text`. `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
 
 The envelope's `tier` is the one of the code tool that answered. An answer about several symbols has the weakest of theirs, and one from `code_find` is `grammar`. An `atlas_impact` answer has the weakest `tier` of its sections that hold a file.
 
@@ -557,7 +558,7 @@ Every answer of a `code_` tool, of `atlas_status` and of `lang_list`, an error a
 | `needs_approval` | A tier exists but its command is not approved for this repository. A command that was denied at run time also leaves a `warning` diagnostic with the same code. |
 | `profile_unconfirmed` | No person has confirmed the environment profile, so every finding only advises. `atlas_tell` reports it, also for an event after a command and at Stop, where nothing is looked at without a confirmed profile; an intent tool shows the same state in `data.profile`. |
 | `no_rules` | No rule applies, or none exists yet, so nothing can block. `atlas_tell` reports it, and so does `atlas_how` with no symbol, or `atlas_impact` with no symbol and no path. `atlas_tell` also reports it for an event after a command and at Stop without a confirmed profile, since nothing is looked at there. |
-| `not_built` | The request is one the schema names, but the part that answers it is not built yet. `atlas_history`, `atlas_plan` and `atlas_review` report it, and so does `atlas_tell` for a `grilling_answer`, `decision` or `external_event`. |
+| `not_built` | The request is one the schema names, but the part that answers it is not built yet. `atlas_plan` and `atlas_review` report it, and so does `atlas_tell` for a `grilling_answer`, `decision` or `external_event`. |
 
 When the Host cannot answer, the result is the fixed text ``gsd-atlas: the Host could not give an answer. Try again. If this occurs again, run `gsd-atlas health` in the repository.`` with `isError: true`.
 

@@ -59,7 +59,7 @@ If the answer has `not_built`, Atlas added nothing to memory. Then also write th
 
 - `atlas_how`: how do you do this work here?
 - `atlas_impact`: what is the effect of a change to these files or symbols?
-- `atlas_history`: what occurred to this code or decision, and what caused it?
+- `atlas_history`: when did this file or symbol change?
 - `atlas_check`: do the changes obey the rules?
 - `atlas_plan`: which items must a plan for this task include?
 - `atlas_review`: which parts of this change must you examine?
@@ -67,7 +67,9 @@ If the answer has `not_built`, Atlas added nothing to memory. Then also write th
 
 Before you commit, ask `atlas_check`. It checks the changes, as the commit hook and CI do. Obey its `redirect` as you obey a `redirect` from a hook. Atlas does not count your question.
 
-`atlas_history`, `atlas_plan` and `atlas_review` give no result at this time. Their answer has `not_built`. Thus, read the code or ask the person.
+`atlas_history` gives the 10 newest commits of each file or symbol. It does not tell why a change was made.
+
+`atlas_plan` and `atlas_review` give no result at this time. Their answer has `not_built`. Thus, read the code or ask the person.
 
 You can continue to use the `code_find`, `code_refs`, `code_context`, `code_impact` and `code_explain` lookups. `atlas_status` and `lang_list` are also available. To find an ADR or the comments that refer to it, give `kind: adr` to `code_find` or `code_refs`. `code_explain` tells you where a fact came from. `not_indexed` shows that these lookups have no index. Tell the person, and read the files.
 

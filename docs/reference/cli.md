@@ -218,6 +218,7 @@ gsd-atlas ask <how|impact|history|check|plan|review> [--question <text>] [--symb
 ```
 
 - Asks the Guide with one intent and prints the envelope of the `atlas_<intent>` MCP tool.
+- `ask history` tells when a file or a symbol changed. `--path` and `--symbol` name them. `--cursor` takes the `cursor` of one list of an earlier answer to the same question. It is not [`gsd-atlas history`](#gsd-atlas-history), which reads the code as of a commit.
 - Options: `--repo`, `--cwd`, `--question`, `--symbol`, `--path`, `--budget`, `--cursor`. `--repo` names the worktree asked about, and `--cwd` does when `--repo` is not given.
 - Takes exactly one intent. An unknown intent, none or two is a usage error (exit 1).
 - Result schema: `gsd-atlas.answer/1`. The arguments and the fields of `data` are in [the MCP reference](mcp.md#the-intent-tools).
@@ -238,7 +239,7 @@ gsd-atlas tell --event <file | ->
 ### gsd-atlas history
 
 ```
-gsd-atlas history <find|refs|context|impact> <name> --at <revision> [--path <file>] [--kind <kind>] [--mode exact|prefix|fuzzy|auto] [--depth <hops>] [--limit <n>] [--budget <tokens>] [--repo <dir>] [--cwd <dir>]   (the code as of a commit, from git alone; never writes to the index)
+gsd-atlas history <find|refs|context|impact> <name> --at <revision> [--path <file>] [--kind <kind>] [--mode exact|prefix|fuzzy|auto] [--depth <hops>] [--limit <n>] [--budget <tokens>] [--repo <dir>] [--cwd <dir>]   (the code as of a commit, from git alone; never writes to the index; to ask when code changed, use ask history)
 ```
 
 - Tools: `find`, `refs`, `context`, `impact`, with the result data of the command of the same name.

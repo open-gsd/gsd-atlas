@@ -184,7 +184,7 @@ export const COMMANDS: readonly Command[] = [
     positional: 'tool name',
     flags: [...SELECTION, 'budget', 'limit', 'at', 'path', 'kind', 'mode', 'depth'],
     usage:
-      'gsd-atlas history <find|refs|context|impact> <name> --at <revision> [--path <file>] [--kind <kind>] [--mode exact|prefix|fuzzy|auto] [--depth <hops>] [--limit <n>] [--budget <tokens>] [--repo <dir>] [--cwd <dir>]   (the code as of a commit, from git alone; never writes to the index)',
+      'gsd-atlas history <find|refs|context|impact> <name> --at <revision> [--path <file>] [--kind <kind>] [--mode exact|prefix|fuzzy|auto] [--depth <hops>] [--limit <n>] [--budget <tokens>] [--repo <dir>] [--cwd <dir>]   (the code as of a commit, from git alone; never writes to the index; to ask when code changed, use ask history)',
   },
   {
     name: 'health',
@@ -199,7 +199,7 @@ export const COMMANDS: readonly Command[] = [
     kind: 'guide',
     positional: 'intent',
     flags: [...SELECTION, 'question', 'symbol', 'path', 'budget', 'cursor'],
-    usage: `gsd-atlas ask <${ASK_INTENTS.join('|')}> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--repo <dir>] [--cwd <dir>]   (ask the Guide: the atlas_<intent> tool)`,
+    usage: `gsd-atlas ask <${ASK_INTENTS.join('|')}> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--repo <dir>] [--cwd <dir>]   (ask the Guide: the atlas_<intent> tool; ask history tells when a file or a symbol changed)`,
   },
   {
     name: 'tell',
