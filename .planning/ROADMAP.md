@@ -243,7 +243,7 @@ Plans:
 **Evaluation item (PRD 14.2 item 1, alpha indexer vs codegraph):** run the shadow comparison on gsd-core at a recorded commit, by question kind, against the TypeScript compiler tier and the files that import a name (ADR 60 decision 9) as references, recording agreement, gaps, freshness catch-up in events, database size and peak memory per worktree, and report it to the Open GSD team. The alpha back-end stays behind the seam; no winner is declared, and changing routing after the team's call is configuration. The Swift half runs in Phase 9.
 **Evaluation item (ADR 60, what else has to change):** run the commit cases on gsd-core and this repository, each up to a recorded commit: the eight published commits of issue 60 come first and have to give their author's lists, then a person reads the keys of twenty cases, and once both back-ends answer `touch` the four answerers take the same cases and the report goes to the Open GSD team beside the comparison above. It changes no routing and fails no check, and a report that says which cases could not be answered completes it.
 **Research needed at plan time:** HIGH. The codegraph child-process host on its bundled Node; database location per worktree (SUMMARY open question 7); whether `sync` works on a database copied from a sibling worktree; the node-kind vocabulary map; identity stability across re-index; re-index cost per worktree; which daemon switch the codegraph library honours; what it costs codegraph and the alpha back-end to move to each case's parent commit, and how an answerer is kept from seeing later commits.
-**Plans:** 41/65 plans executed
+**Plans:** 42/65 plans executed
 
 Plans:
 **Wave 1**
@@ -324,7 +324,7 @@ Plans:
 - [x] 06-40-PLAN.md — Answer when a rule changed (wave 18)
 
 **Wave 19** *(blocked on Wave 18 completion)*
-- [ ] 06-42-PLAN.md — Finish the Code Map and history block: equal surfaces, docs and the amendment to ADR 34 (wave 19)
+- [x] 06-42-PLAN.md — Finish the Code Map and history block: equal surfaces, docs and the amendment to ADR 34 (wave 19)
 
 **Wave 20** *(blocked on Wave 19 completion)*
 - [ ] 06-43-PLAN.md — Give the Command Runner a program that stays (wave 20)
@@ -490,7 +490,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 |-------|----------------|--------|-----------|
 | 4. Resident Guide, Hook Path and Environment Profile | 29/29 | Complete    | 2026-12-23 |
 | 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 69/69 | Complete    | 2026-12-25 |
-| 6. Code Map, codegraph Adapter and Code History | 41/65 | In Progress | - |
+| 6. Code Map, codegraph Adapter and Code History | 42/65 | In Progress | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
 | 8. Grilling and Completeness through gsd-core | 0/TBD | Not started | - |
 | 9. Apple SDK Set: Exact Facts and the Parser Tier | 0/TBD | Not started | - |
