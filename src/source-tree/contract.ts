@@ -212,6 +212,23 @@ export const TIMELINE_WORLD: SourceTreeWorld = {
   ],
 };
 
+/** A file of ten lines, so that git finds a copy of it with one line changed. */
+const TEMPLATE = Array.from({ length: 10 }, (_, n) => `template line ${String(n)}\n`).join('');
+const FROM_TEMPLATE = TEMPLATE.replace('line 4', 'line four');
+
+/** `b.ts` begins as a nearly equal copy of `a.ts`, which stays, `c.ts` as an equal one; then `b.ts` is moved. */
+export const COPY_WORLD: SourceTreeWorld = {
+  committed: { 'a.ts': TEMPLATE, 'c.ts': TEMPLATE, 'moved.ts': FROM_TEMPLATE },
+  working: {},
+  ignored: [],
+  commits: [
+    { 'a.ts': TEMPLATE },
+    { 'a.ts': TEMPLATE, 'b.ts': FROM_TEMPLATE },
+    { 'a.ts': TEMPLATE, 'b.ts': FROM_TEMPLATE, 'c.ts': TEMPLATE },
+    { 'a.ts': TEMPLATE, 'c.ts': TEMPLATE, 'moved.ts': FROM_TEMPLATE },
+  ],
+};
+
 /** The date every commit of a realised world has; a fake commit says it has the same. */
 const COMMIT_INSTANT = Date.parse('2026-01-01T00:00:00Z');
 
@@ -1454,6 +1471,21 @@ export function defineSourceTreeContract(label: string, make: MakeSourceTree): v
           for (const [commit, rel] of [[head, 'never/was.ts'], [first, 'new.ts']] as const) {
             assert.deepEqual(await tree.timeline(worktree, { commit, path: rel, limit: 10 }), empty, rel);
             assert.deepEqual(await tree.timeline(worktree, { commit, path: rel, span, limit: 10 }), empty, rel);
+          }
+        }),
+      );
+
+      it(
+        'ends at the commit that added a file as a copy, and follows a move',
+        withTree(COPY_WORLD, async ({ tree, worktree }) => {
+          const [head = ''] = await idsOfRevisions(tree, ['HEAD']);
+          for (const [rel, expected] of [
+            ['moved.ts', ['commit 4', 'commit 2']],
+            ['c.ts', ['commit 3']],
+            ['a.ts', ['initial']],
+          ] as const) {
+            const found = await tree.timeline(worktree, { commit: head, path: rel, limit: 10 });
+            assert.deepEqual([subjects(found), found.ended], [expected, true], rel);
           }
         }),
       );
