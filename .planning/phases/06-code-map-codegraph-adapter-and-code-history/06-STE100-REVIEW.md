@@ -155,3 +155,18 @@ The test result below is from `node --test scripts/ste100.test.ts`. A reviewer w
 | `okf/atlas/drafts/exceptions/node-sqlite.md`, the new text of `okf/atlas/exceptions/node-sqlite.md` | pass | pass | Short sentences in the active voice. "may" in the title is "is permitted to", and `node:sqlite` is in code marks. "through the module that comes with Node" is "with the module, which is a part of Node". "so that the package needs no native build to work" is "to make sure that it is not necessary to compile native code for the package to operate". "choice" is "decision". "used behind one adapter" is "In `src`, only the adapter in `src/sqlite` uses the module". "tests the driver" is "does a test of the driver". "A second driver is kept working behind the same interface" is "Atlas also makes sure that a second driver with the same interface continues to operate". "is therefore met in one folder" is "it is sufficient to change the code in one folder". "asks for nothing outside it" is "is applicable only to `src/sqlite`". After the review: the last sentence names `src/sqlite`, "with the same interface" stands with the second driver, "Only one adapter, in `src/sqlite`," is "only the adapter in `src/sqlite`", and "selection" is "decision". "In `src`" was added with the third change, because scripts outside `src` also import the module. |
 
 Words that stay as technical names with no entry in `GLOSSARY.md`: "store", "driver", "database", "interface", "module", "folder", "native code" and `ADR 8 (Proposed)`, where "Proposed" is the status of the record. "adapter" is a term of `GLOSSARY.md`, but the entry there is about a question to a different program. Here it is the code between Atlas and a database driver.
+
+## Results of plan 06-28: the answer of `atlas_impact`
+
+The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts yet.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `atlas_impact`, the description before the shared paragraphs | pass | open | The answer is now the definitions and the code that uses them directly. A file in `paths` can be named. A sentence on `gaps` is new. |
+| `src/code-map/messages.ts`, `GAPS.not_found` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.ambiguous` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.capped` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.no_target` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.not_routed` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.back_end_failed` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.back_end_unavailable` | pass | open | New. |

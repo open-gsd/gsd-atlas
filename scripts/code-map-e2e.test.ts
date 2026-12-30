@@ -109,6 +109,25 @@ test('atlas_impact gives the targets and their direct users, and code_impact ans
     [['not_found', 'nothingHasThisName']],
   );
 
+  // A path with a line names what is defined there. With a symbol, one path keeps to the definitions in that file.
+  const byLine = touched(await asked({ paths: ['a.ts:2'] }));
+  assert.deepEqual(
+    byLine.targets.map((row) => row.name),
+    ['load'],
+  );
+  assert.deepEqual(filesOf(byLine.users.items), ['b.ts', 'c.ts']);
+  assert.deepEqual(touched(await asked({ symbols: ['load'], paths: ['b.ts'] })).targets, []);
+
+  // The budget cuts users from the end; their number and a gap say so.
+  const small = await asked({ symbols: ['load'], budget_tokens: 1 });
+  const cut = touched(small);
+  assert.equal(cut.users.items.length < cut.users.total, true);
+  assert.equal(cut.users.total, result.users.total);
+  assert.deepEqual(
+    cut.gaps.map((gap) => [gap.code, gap.about]),
+    [['capped', 'users']],
+  );
+
   // A path that leaves the repository is only looked up in the index, and no answer says where the repository is.
   const outside = await asked({ paths: ['../../etc/passwd'] });
   assert.deepEqual(touched(outside).targets, []);
