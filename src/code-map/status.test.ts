@@ -11,7 +11,7 @@ import { askRoute } from './touch.ts';
 import { MapClosed, NotInRepo, QUESTION_KINDS } from './types.ts';
 import type { BackEnd, Gap } from './types.ts';
 
-const HELD: AlphaState = { version: '1.2.3', tiers: ['grammar'], stored: true, unread: [], unsure: false };
+const HELD: AlphaState = { version: '1.2.3', tiers: ['grammar'], stored: true, seq: 7, unread: [], unsure: false };
 
 const alphaWith = (over: Partial<AlphaState> = {}) => createAlphaStatus(() => Promise.resolve({ ...HELD, ...over }));
 
@@ -26,7 +26,7 @@ function onlyStatus(status: BackEnd['status']): BackEnd {
 describe('mapStatus', () => {
   it('shows the alpha back-end alone: ready, with the version of Atlas and its tiers', async () => {
     assert.deepEqual(await shown({ tiers: ['grammar', 'precise'] }), [
-      { id: 'alpha', state: 'ready', version: '1.2.3', tiers: ['grammar', 'precise'], synced: 'current' },
+      { id: 'alpha', state: 'ready', version: '1.2.3', tiers: ['grammar', 'precise'], synced: 'current', watermark: 7 },
     ]);
   });
 
@@ -41,9 +41,9 @@ describe('mapStatus', () => {
 
   it('a back-end that has read nothing is `none`, also while there is work to do', async () => {
     const [idle] = await shown({ stored: false });
-    assert.deepEqual([idle?.state, idle?.synced], ['ready', 'none']);
+    assert.deepEqual([idle?.state, idle?.synced, idle?.watermark], ['ready', 'none', null]);
     const [busy] = await shown({ stored: false, unsure: true });
-    assert.deepEqual([busy?.state, busy?.synced], ['behind', 'none']);
+    assert.deepEqual([busy?.state, busy?.synced, busy?.watermark], ['behind', 'none', null]);
   });
 
   it('says when the state is that of the last request', async () => {
@@ -70,7 +70,7 @@ describe('mapStatus', () => {
   it('shows a back-end that the table names and that is not there as off', async () => {
     const table: RoutingTable = [{ kind: 'impact', language: 'typescript', route: { backEnds: ['codegraph', 'alpha'] } }];
     const { back_ends } = await mapStatus({ backEnds: { alpha: alphaWith() }, routing: table }, '/w');
-    assert.deepEqual(back_ends[1], { id: 'codegraph', state: 'off', version: null, tiers: [], synced: 'none' });
+    assert.deepEqual(back_ends[1], { id: 'codegraph', state: 'off', version: null, tiers: [], synced: 'none', watermark: null });
   });
 
   it('shows a back-end that throws in `status` as failed with a code, and the rest of the answer comes', async () => {
@@ -82,7 +82,7 @@ describe('mapStatus', () => {
     for (const { error, reason } of cases) {
       const codegraph = onlyStatus(() => Promise.reject(error));
       const map = await mapStatus({ backEnds: { alpha: alphaWith(), codegraph } }, '/w');
-      assert.deepEqual(map.back_ends[1], { id: 'codegraph', state: 'failed', version: null, tiers: [], synced: 'none', reason });
+      assert.deepEqual(map.back_ends[1], { id: 'codegraph', state: 'failed', version: null, tiers: [], synced: 'none', watermark: null, reason });
       assert.equal(map.back_ends[0]?.state, 'ready');
       assert.equal(map.routing.length > 0, true);
       assert.equal(JSON.stringify(map).includes('Users'), false, 'the text of the failure is not repeated');
@@ -97,7 +97,7 @@ describe('mapStatus', () => {
     });
     const { back_ends } = await mapStatus({ backEnds: { codegraph } }, '/w');
     assert.deepEqual(asked, ['/w']);
-    assert.deepEqual(back_ends.at(-1), { id: 'codegraph', state: 'not_installed', version: null, tiers: [], synced: 'none' });
+    assert.deepEqual(back_ends.at(-1), { id: 'codegraph', state: 'not_installed', version: null, tiers: [], synced: 'none', watermark: null });
   });
 });
 

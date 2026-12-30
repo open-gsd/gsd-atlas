@@ -793,8 +793,11 @@ describe('Host: the Code Map in status', () => {
     await built(world);
 
     const status = codeMapOf(await world.ask('status', { repo: world.repo.dir }));
+    const health = (await world.ask('atlas_status', { repo: world.repo.dir })).data as { readonly worktrees: { readonly seq: number }[] };
 
-    assert.deepEqual(status?.back_ends, [{ id: 'alpha', state: 'ready', version: '9.9.9', tiers: ['grammar'], synced: 'current' }]);
+    const watermark = health.worktrees[0]?.seq;
+    assert.equal(typeof watermark, 'number');
+    assert.deepEqual(status?.back_ends, [{ id: 'alpha', state: 'ready', version: '9.9.9', tiers: ['grammar'], synced: 'current', watermark }]);
     assert.equal(status?.routing[0]?.kind, 'definitions');
     assert.deepEqual(codeMapOf(await world.ask('atlas_status', { repo: world.repo.dir })), status);
   });
@@ -806,25 +809,34 @@ describe('Host: the Code Map in status', () => {
     t.after(() => state.cleanup());
     const world = await makeWorld(t, { host: { clock, metrics: false, stateDir: state.path, tuning: { idleAfterMs: 1_000_000_000 } } });
     await built(world);
-    const impact =async (): Promise<{ readonly gaps: (readonly [string, string])[]; readonly degraded: readonly string[] }> => {
+    const impact = async (): Promise<{ readonly gaps: (readonly [string, string])[]; readonly degraded: readonly string[]; readonly seq: number | undefined }> => {
       const reply = await world.ask('ask', { intent: 'impact', symbols: ['boot'], repo: world.repo.dir });
       const { gaps } = (reply.data as { readonly result: { readonly gaps: { readonly code: string; readonly about: string }[] } }).result;
-      return { gaps: gaps.map((gap) => [gap.code, gap.about] as const), degraded: reply.degraded ?? [] };
+      return { gaps: gaps.map((gap) => [gap.code, gap.about] as const), degraded: reply.degraded ?? [], seq: reply.watermark?.seq };
     };
-    assert.equal((await impact()).gaps.some(([code]) => code === 'stale'), false);
+    // At a quiet moment `status` and an answer give one number.
+    const shown = (await alphaOf(world))?.watermark;
+    const first = await impact();
+    assert.equal(first.gaps.some(([code]) => code === 'stale'), false);
+    assert.equal(typeof first.seq, 'number');
+    assert.equal(shown, first.seq);
 
     writeFiles(world.repo.dir, { 'a.toy': 'fn main {\n}\nfn boot {\n}\n' });
     world.manual.emit(world.repo.dir, 'a.toy');
 
     const behind = await alphaOf(world);
-    assert.deepEqual([behind?.state, behind?.synced], ['behind', 'behind']);
+    assert.deepEqual([behind?.state, behind?.synced, behind?.watermark], ['behind', 'behind', first.seq]);
     const lagging = await impact();
     assert.deepEqual(lagging.gaps.filter(([code]) => code === 'stale'), [['stale', '1']]);
     assert.equal(lagging.degraded.includes('stale'), true);
 
     await clock.advance(60_000);
     await until(async () => (await alphaOf(world))?.synced === 'current', 'the change to be read');
-    assert.equal((await impact()).gaps.some(([code]) => code === 'stale'), false);
+    const indexed = (await alphaOf(world))?.watermark ?? 0;
+    assert.ok(indexed > (first.seq ?? 0), `${String(indexed)} is higher than ${String(first.seq)}`);
+    const after = await impact();
+    assert.equal(after.gaps.some(([code]) => code === 'stale'), false);
+    assert.equal(after.seq, indexed);
   });
 
   it('a sleeping worktree is shown as at its last request, and status does not wake it', async (t) => {
@@ -833,13 +845,15 @@ describe('Host: the Code Map in status', () => {
     const world = await makeWorld(t, { host: { clock, ...quiet, indexerFactory: counted(calls) } });
     await built(world);
     assert.equal((await world.ask('code_find', { name: 'helper', repo: world.repo.dir })).ok, true);
+    const awake = (await alphaOf(world))?.watermark;
+    assert.equal(typeof awake, 'number');
     await clock.advance(60_000);
     await until(() => Promise.resolve(world.manual.subscriptions() === 0), 'the worktree to sleep');
     calls.length = 0;
 
     const alpha = await alphaOf(world);
 
-    assert.deepEqual([alpha?.state, alpha?.synced, alpha?.as_of], ['ready', 'current', 'last_request']);
+    assert.deepEqual([alpha?.state, alpha?.synced, alpha?.as_of, alpha?.watermark], ['ready', 'current', 'last_request', awake]);
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.deepEqual(calls, []);
     assert.equal(world.manual.subscriptions(), 0);

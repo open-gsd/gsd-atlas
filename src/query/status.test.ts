@@ -678,7 +678,7 @@ describe('atlas_status worktree states (ADR 65)', () => {
 });
 
 const CODE_MAP: CodeMapState = {
-  back_ends: [{ id: 'alpha', state: 'ready', version: '1.2.3', tiers: ['grammar', 'precise'], synced: 'current' }],
+  back_ends: [{ id: 'alpha', state: 'ready', version: '1.2.3', tiers: ['grammar', 'precise'], synced: 'current', watermark: 12 }],
   routing: [
     { kind: 'definitions', languages: ['typescript', 'javascript'], back_ends: ['alpha'] },
     { kind: 'dead_code', languages: ['typescript', 'javascript'], back_ends: [] },
@@ -731,7 +731,7 @@ describe('status: the lines of the Code Map', () => {
   });
 
   it('gives words for a state that is not ready and for why a back-end failed, never a bare code', () => {
-    const off = { version: null, tiers: [], synced: 'none' } as const;
+    const off = { version: null, tiers: [], synced: 'none', watermark: null } as const;
     assert.equal(linesOf({ ...off, state: 'not_installed' })[0], 'code map: alpha: not installed');
     assert.equal(linesOf({ ...off, state: 'failed', reason: 'internal_error' })[0], 'code map: alpha: failed, because of an internal error');
     assert.equal(linesOf({ ...off, state: 'failed', reason: 'no_index' })[0], 'code map: alpha: failed, because it has no index for this worktree');
