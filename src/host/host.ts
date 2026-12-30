@@ -830,6 +830,7 @@ export function createHost(options: HostOptions): Host {
     resolve: (selection) => resolveRepository(selection, hostCwd, makeTree),
     facts,
     factsRangeOf,
+    readingOf,
     held: (job) => held('rules', classFor('allow'), job),
   };
 

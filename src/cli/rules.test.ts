@@ -373,7 +373,7 @@ describe('gsd-atlas rules refresh', () => {
 
     const empty = harness({ replies: [refreshReply({ off: true, repaired: true, built: [], kept: [], failed: [] })] });
     assert.equal(await empty.run(['rules', 'refresh']), EXIT_OK);
-    for (const part of ['damaged', 'removed', 'nothing', "Node's data is missing", 'nodejs-api-data']) assert.ok(empty.out().includes(part), empty.out());
+    for (const part of ['damaged', 'removed', 'nothing to build it from', "Node's data is missing", 'nodejs-api-data']) assert.ok(empty.out().includes(part), empty.out());
     assert.ok(!empty.out().includes('built again'), empty.out());
 
     const failed = harness({ replies: [refreshReply({ off: true, repaired: true, built: [], kept: [], failed: [{ source: source('c'), reason: 'not_readable' }] })] });

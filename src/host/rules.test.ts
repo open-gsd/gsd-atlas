@@ -591,6 +591,7 @@ describe('the rules_ requests', () => {
         resolve: () => Promise.resolve(made.resolved),
         facts: { refresh: () => Promise.reject(new Error('nothing is downloaded by a listing')), typesOf: () => null },
         factsRangeOf: () => Promise.resolve(null),
+        readingOf: () => Promise.resolve(null),
         held: (job) => job(),
       });
 
@@ -631,6 +632,7 @@ function requests(made: Made, sets: RuleSets) {
     resolve: (selection) => Promise.resolve(selection.repo === made.repo.dir ? made.resolved : null),
     facts: { refresh: () => Promise.reject(new Error('a change downloads nothing')), typesOf: () => null },
     factsRangeOf: () => Promise.resolve('>=24.0.0'),
+    readingOf: () => Promise.resolve(null),
     held: (job) => job(),
   };
   return (kind: string, args: Record<string, unknown>, origin: HostOrigin = 'cli') =>

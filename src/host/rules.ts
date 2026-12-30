@@ -48,7 +48,7 @@ import {
   PROJECT_PLATFORM,
   withTypeFacts,
 } from '../rulebook/index.ts';
-import type { ActiveRule, ApiUse, ApplyRefusal, ApplyRefusalReason, ApplyRequest, Bundle, BundleProblem, BundleReader, PreviewInput, RuleSet } from '../rulebook/index.ts';
+import type { ActiveRule, ApiUse, ApplyRefusal, ApplyRefusalReason, ApplyRequest, Bundle, BundleProblem, BundleReader, PreviewInput, ProfileReading, RuleSet } from '../rulebook/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import type { FactsKeeper } from './facts.ts';
 import { atHead, stampOf } from './head.ts';
@@ -609,6 +609,8 @@ export interface RulesRequestDeps {
   readonly facts: Pick<FactsKeeper, 'refresh' | 'typesOf'>;
   /** The Node range `repo` needs facts for. Null: none. */
   factsRangeOf(repo: Resolved): Promise<string | null>;
+  /** The profile of the repository as it stands. Null: it can not be read. */
+  readingOf(repo: Resolved): Promise<ProfileReading | null>;
   /** Run a job in the interactive slot. */
   held(job: () => Promise<Envelope>): Promise<Envelope>;
   /** Where what a person overruled is counted. Absent: nowhere. */
@@ -696,8 +698,12 @@ async function refreshRequest(request: Request, deps: RulesRequestDeps): Promise
   const repo = await deps.resolve(parsed.data);
   if (repo === null && parsed.data.repo !== undefined) return errorEnvelope('not_a_repo', NOT_A_REPO);
   const range = repo === null ? null : await deps.factsRangeOf(repo);
-  const report = await deps.facts.refresh(range ?? undefined);
-  return okEnvelope(REFRESH_SCHEMA, 'off' in report ? REFRESH_OFF : report);
+  const reading = repo === null ? null : await deps.readingOf(repo);
+  const project = repo === null || reading === null ? undefined : { worktree: repo.worktree, reading };
+  const report = await deps.facts.refresh(range ?? undefined, project);
+  // With the download off and a catalog that needed nothing, the reply says only that the download is off.
+  const untouched = 'off' in report && !report.repaired && report.failed.length === 0;
+  return okEnvelope(REFRESH_SCHEMA, untouched ? REFRESH_OFF : report);
 }
 
 type Allowed = Extract<ApplyRequest, { readonly op: 'allow' }>;

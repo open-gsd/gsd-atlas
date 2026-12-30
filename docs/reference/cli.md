@@ -760,12 +760,13 @@ gsd-atlas rules refresh [--json] [--repo <dir>] [--cwd <dir>]
 
 - Reads Node's API data from nodejs.org again for the Node lines from the lowest one the repository declares to the newest, and line 20 too for a repository that starts above it ([which lines are read](what-atlas-checks.md#where-the-facts-come-from)), and waits until that is done. It approves nothing, so it asks for no id.
 - It needs a terminal on standard input and standard error. Without one it sends no request, prints `gsd-atlas: error rules_needs_terminal: …` on stderr and exits 1.
-- To turn the download off, add `nodejs-api-data` to `providers.disabled` in [the user configuration](#environment-and-user-configuration). The command then says so, names the setting and exits 0.
+- To turn the download off, add `nodejs-api-data` to `providers.disabled` in [the user configuration](#environment-and-user-configuration). The command then requests nothing, says so, names the setting and exits 0.
+- With the download turned off, the command still removes a damaged SDK catalog. It then builds the TypeScript facts of the repository into a new one, from the compiler and the type packages that the repository has installed. This needs a confirmed environment profile. Node's data is missing until you allow the download.
 - Options: `--repo`, `--cwd`, `--json`.
 - The report on stdout counts the sources that were built, kept and failed, then has one line for each failed source with its name and reason. One failure hides no other.
 - The catalog records which parser read each release. After an upgrade of gsd-atlas with a corrected parser, the releases it holds are downloaded and read again, by this command and by the resident host's next recheck. Until a download succeeds, the earlier facts stay in use.
 - A Node line whose data has fewer than half as many rows of a kind (classes, methods, properties, events or instance members) as the line before it is kept and listed as failed, with the reason `fewer_rows_than_line_before`: it can mean that nodejs.org writes a shape this version does not read.
-- With `--json`, stdout holds the envelope `gsd-atlas.rules-refresh/1`, whose `data` holds `built`, `kept`, `failed` (each entry `source` and `reason`) and, when the download is turned off, `off`.
+- With `--json`, stdout holds the envelope `gsd-atlas.rules-refresh/1`, whose `data` holds `built`, `kept`, `failed` (each entry `source` and `reason`) and, when the download is turned off, `off`. When the command removed a damaged catalog with the download off, `data` also holds `repaired`.
 - Exit codes: 0 no source failed; 1 usage error or no terminal; 2 a source failed, or `not_a_repo`; 3 `busy`.
 
 ### gsd-atlas check

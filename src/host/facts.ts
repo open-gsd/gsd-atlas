@@ -6,7 +6,8 @@
  * process that stays rechecks at its start and then once a day, and a person refreshes on demand. A build that failed
  * waits for one of those two, so that no event repeats it. A range is waited for only until its own lines are there or
  * have failed: what a build reads after them holds nobody. With the download turned off, or with nothing to download
- * through, nothing is requested.
+ * through, nothing is requested. A refresh with the download off still removes a damaged catalog and builds into a new
+ * one what needs no download.
  *
  * The catalog is opened for one job at a time and closed after it. It is a cache: a refresh removes a file that is
  * damaged or no database and builds a new one. A file of a newer Atlas, a busy one and one that may not be read stay.
@@ -40,6 +41,19 @@ export function factsRange(reading: ProfileReading): string | null {
   return effectiveRange({ declared: typeof declared === 'string' ? declared : null, floor: reading.profile['deployment-targets']['node'] ?? null });
 }
 
+/** A repository whose installed compiler and type packages facts are built from. */
+export interface FactsProject {
+  readonly worktree: string;
+  readonly reading: ProfileReading;
+}
+
+/** What a refresh did with the download turned off: it requested nothing. */
+export interface FactsRefresh extends BuildReport {
+  readonly off: true;
+  /** A damaged catalog was removed, and what needs no download was built into a new one. */
+  readonly repaired: boolean;
+}
+
 export interface FactsKeeperOptions {
   /** The SDK catalog's file. */
   readonly catalog: { readonly file: string };
@@ -55,8 +69,11 @@ export interface FactsKeeperOptions {
 export interface FactsKeeper {
   /** The facts of `range` are wanted: what the catalog lacks of them is built. It never waits. */
   want(range: string): void;
-  /** A person asks: recheck now, with the lines of `range` among them, and say what each source gave. */
-  refresh(range?: string): Promise<BuildReport | { readonly off: true }>;
+  /**
+   * A person asks: recheck now, with the lines of `range` among them, and say what each source gave. With the download
+   * turned off, only a damaged catalog is dealt with, with the facts of `project` built into the new one.
+   */
+  refresh(range?: string, project?: FactsProject): Promise<BuildReport | FactsRefresh>;
   /** Wait for the facts of `range`, joining the build that runs or starting the missing one. A failed build is not repeated. */
   ready(range: string): Promise<'ready' | 'missing' | 'off'>;
   state(range: string): FactsState;
@@ -292,6 +309,46 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
     }
   }
 
+  /** The TypeScript facts of what `worktree` installed. They are read from its own files: nothing is downloaded. */
+  const typesFrom = (worktree: string, { lib, target }: { readonly lib: readonly string[] | null; readonly target: string | null }) =>
+    withCatalog((catalog) => buildTypescriptFacts({ catalog, projectRoot: worktree, lib, target, clock }));
+
+  /**
+   * A refresh with the download turned off requests nothing. A damaged catalog is removed all the same, and the
+   * TypeScript facts of `project` are built into a new one. A sound file stays, none is made where there is none, and one
+   * that can not be opened for another reason is left and said to be unavailable.
+   */
+  async function repairNow(project: FactsProject | undefined): Promise<FactsRefresh> {
+    const untouched: FactsRefresh = { off: true, repaired: false, ...EMPTY };
+    const unavailable: FactsRefresh = { ...untouched, failed: NO_CATALOG.failed };
+    if (!fs.existsSync(file)) return untouched;
+    try {
+      await look();
+      return untouched;
+    } catch (error) {
+      if (!isCorruptionError(error)) return unavailable;
+    }
+    let repaired = false;
+    try {
+      removeCatalog();
+      repaired = true;
+      types.clear();
+      await look();
+      if (project === undefined || project.reading.status === 'unconfirmed') return { ...untouched, repaired };
+      const { built, kept, failed } = await typesFrom(project.worktree, project.reading.profile['language-levels'].typescript);
+      return { off: true, repaired, built, kept, failed };
+    } catch {
+      return { ...unavailable, repaired };
+    }
+  }
+
+  /** It waits for the builds of TypeScript facts, so that none writes the file while it is removed. */
+  function repair(project: FactsProject | undefined): Promise<FactsRefresh> {
+    const run = typing.then(() => repairNow(project));
+    typing = run.then(ignore, ignore);
+    return run;
+  }
+
   function tick(): void {
     if (closed) return;
     cancelRecheck = wakeUp(clock, FACTS_RECHECK_MS, tick);
@@ -329,8 +386,7 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
     typing = typing
       .then(async () => {
         if (closed || types.get(worktree) !== entry) return;
-        const built = await withCatalog((catalog) => buildTypescriptFacts({ catalog, projectRoot: worktree, lib, target, clock }));
-        entry.sdks = built.sdks;
+        entry.sdks = (await typesFrom(worktree, { lib, target })).sdks;
       })
       .catch(ignore);
   }
@@ -339,7 +395,7 @@ export function createFactsKeeper(options: FactsKeeperOptions): FactsKeeper {
     want,
 
     // A refresh may have removed a damaged catalog, so the next want reads the installed versions anew.
-    refresh: (range) => (disabled ? Promise.resolve({ off: true }) : queued(() => refreshNow(range)).finally(() => types.clear())),
+    refresh: (range, project) => (disabled ? repair(project) : queued(() => refreshNow(range)).finally(() => types.clear())),
 
     async ready(range) {
       if (disabled) return 'off';
