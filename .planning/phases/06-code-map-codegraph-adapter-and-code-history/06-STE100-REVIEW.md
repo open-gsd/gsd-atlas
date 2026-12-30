@@ -263,3 +263,14 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `src/guide/ask.ts`, `RULE_RULES.intent` and `RULE_RULES.alone` | not measured | open | New. They stand after the name of the field in a refusal. |
 | The usage line of `ask` in the command line, with `--rule` | not measured | open | Changed: it names `--rule`. |
 | `docs/reference/cli.md`, the row `--rule`, the bullet on `ask history --rule` and the option list of `ask` | not measured | open | New, and one changed line. |
+
+## Results of plan 06-42: the pages on `atlas_impact` and `atlas_history`
+
+| Text | Test | Reviewer | Change |
+|------|------|----------|--------|
+| `src/mcp-shim/server.ts`, the server instruction on `atlas_history` | pass | open | Changed: it names a rule. |
+| `src/guide/tools.ts`, the first sentence and the two last sentences of the description of `atlas_history` | pass | open | One changed sentence, two new ones on `rule`. |
+| `docs/reference/mcp.md`, the sections "The answer of atlas_history" and "The gaps of an atlas_history answer", and the row `rule` of the input table | not measured | open | New. The section on `since` is now a part of the first one. |
+| `docs/reference/mcp.md`, the section "The gaps of an atlas_impact answer", the sentences on what the incomplete field can miss, and the sentences on `back_end` and `tier` | not measured | open | New. |
+| `docs/reference/cli.md`, the bullet on `ask impact`, one new sentence in the bullet on `ask history`, and the errors of `ask` | not measured | open | New, and one changed line. |
+| `docs/reference/alpha-limitations.md`, four bullets under "Not available" and one under "Privacy" | not measured | open | New. |

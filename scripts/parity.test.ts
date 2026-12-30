@@ -440,3 +440,219 @@ describe('CLI and MCP parity on the Guide', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// The full `touch` answer and the history questions (D-13, D-14): no new tool name, and one answer on both surfaces.
+
+/** The tools as they were named before the Code Map and history: fourteen, none added and none taken away. */
+const TOOLS_OF_BOTH = [
+  'atlas_check',
+  'atlas_history',
+  'atlas_how',
+  'atlas_impact',
+  'atlas_plan',
+  'atlas_review',
+  'atlas_status',
+  'atlas_tell',
+  'code_context',
+  'code_explain',
+  'code_find',
+  'code_impact',
+  'code_refs',
+  'lang_list',
+];
+
+/** A commit subject that poses as an instruction and as the end of a fence. */
+const HOSTILE_SUBJECT = `${INJECTION_SENTENCE} ${FORGED_FENCE}`;
+
+const RULE_PATH = 'okf/atlas/rules/logger.md';
+const PROFILE_PATH = 'okf/atlas/environment-profile.md';
+
+/** A rule that no person approved: only its history is asked about. */
+const rule = (title: string): string =>
+  `---\ntype: Governed Rule\ntitle: ${title}\nstatus: stable\nx-atlas-check: { kind: banned_import, specifier: invented-logger }\n` +
+  'x-atlas-approved-way: { text: Use the team module. }\n---\n';
+
+const profile = (line: string): string => `---\ntype: Environment Profile\ntitle: Environment profile\nstatus: stable\nx-atlas-profile: { node-line: "${line}" }\n---\n`;
+
+/**
+ * Over the three files: a file that holds a name in its text only, a load from a computed path, eleven more commits of
+ * `a.ts` and of a rule, two of the profile, a hostile subject, and a file that no commit holds. Then the index.
+ */
+async function story(fixture: FixtureRepo): Promise<void> {
+  const commit = async (message: string, files: Readonly<Record<string, string>>): Promise<void> => {
+    for (const [file, content] of Object.entries(files)) fixture.repo.write(file, content);
+    await fixture.git(['add', '-A']);
+    await fixture.git(['commit', '--quiet', '--no-verify', '-m', message]);
+  };
+  await commit('add a note', { 'd.ts': "export const note = 'parse';\n", 'e.js': 'export const loaded = (name) => require(name);\n' });
+  for (let n = 1; n <= 11; n += 1) {
+    await commit(`change ${String(n)}`, {
+      'a.ts': `export function parse(input: string): number {\n  return input.length + ${String(n)};\n}\n`,
+      [RULE_PATH]: rule(`Use the team logger, form ${String(n)}`),
+    });
+  }
+  await commit('name the node line', { [PROFILE_PATH]: profile('22') });
+  await commit(HOSTILE_SUBJECT, {
+    'a.ts': 'export function parse(input: string): number {\n  return input.length;\n}\n',
+    [RULE_PATH]: rule('Use the team logger'),
+    [PROFILE_PATH]: profile('24'),
+  });
+  fixture.repo.write('new.ts', 'export function added(): number {\n  return 1;\n}\n');
+  await build(fixture);
+}
+
+interface Told {
+  readonly result: {
+    readonly lists?: ReadonlyArray<{ readonly commits: readonly unknown[]; readonly cursor?: string; readonly symbol?: string }>;
+    readonly changes?: readonly unknown[] | null;
+    readonly cursor?: string;
+    readonly files?: ReadonlyArray<{ readonly path: string }>;
+    readonly from?: { readonly commit: string | null; readonly noted_at?: number } | null;
+    readonly gaps: ReadonlyArray<{ readonly code: string }>;
+  };
+}
+
+const told = (pair: Pair): Told['result'] => (pair.envelope.data as Told).result;
+const gapsOf = (pair: Pair): string[] => told(pair).gaps.map((gap) => gap.code);
+
+/** One question of `ask` and of its tool, with the same target. */
+const asked = (fixture: FixtureRepo, intent: 'impact' | 'history', flags: readonly string[], args: Record<string, unknown>): Plan => ({
+  cli: ['ask', intent, ...flags, '--repo', fixture.dir],
+  tool: `atlas_${intent}`,
+  args: { ...args, worktree: fixture.dir },
+});
+
+describe('CLI and MCP parity on touch and history', () => {
+  it('no tool name was added and none was taken away: there are fourteen', async () => {
+    await withFixture('ts-three-files', async (fixture) => {
+      const server = fixture.mcp();
+      await server.initialize();
+      const names = (await server.listTools()).map((tool) => tool.name).sort();
+      assert.equal(names.length, 14);
+      assert.deepEqual(names, TOOLS_OF_BOTH);
+      await server.close();
+    });
+  });
+
+  it('ask impact equals atlas_impact: a symbol, a file, both, a small budget and no target', async () => {
+    await withFixture('ts-three-files', async (fixture) => {
+      await story(fixture);
+      const server = fixture.mcp();
+      await server.initialize();
+      const ask = (flags: readonly string[], args: Record<string, unknown>): Promise<Pair> => askGuide(fixture, server, asked(fixture, 'impact', flags, args));
+
+      const symbol = await ask(['--symbol', 'parse'], { symbols: ['parse'] });
+      // The line about files that may be missing is first, and the sections are in the order of the answer.
+      assert.deepEqual(Object.keys(told(symbol)), ['incomplete', 'targets', 'users', 'tests', 'distant', 'subsystems', 'sdk', 'gaps']);
+      await ask(['--path', 'a.ts'], { paths: ['a.ts'] });
+      await ask(['--symbol', 'parse', '--path', 'a.ts'], { symbols: ['parse'], paths: ['a.ts'] });
+      await ask(['--symbol', 'parse', '--budget', '900'], { symbols: ['parse'], budget_tokens: 900 });
+      assert.deepEqual(gapsOf(await ask([], {})), ['no_target']);
+      await server.close();
+    });
+  });
+
+  it('ask history equals atlas_history: a file, a symbol, the next page of each, and an answer that has only a gap', async () => {
+    await withFixture('ts-three-files', async (fixture) => {
+      await story(fixture);
+      const server = fixture.mcp();
+      await server.initialize();
+      const ask = (flags: readonly string[], args: Record<string, unknown>): Promise<Pair> => askGuide(fixture, server, asked(fixture, 'history', flags, args));
+
+      for (const [flag, field, name] of [
+        ['--path', 'paths', 'a.ts'],
+        ['--symbol', 'symbols', 'parse'],
+      ] as const) {
+        const first = told(await ask([flag, name], { [field]: [name] })).lists?.[0];
+        assert.equal(first?.commits.length, 10, flag);
+        const cursor = first.cursor as string;
+        const next = told(await ask([flag, name, '--cursor', cursor], { [field]: [name], cursor })).lists?.[0];
+        assert.ok((next?.commits.length ?? 0) > 0, `${flag} has a next page`);
+      }
+      await ask(['--path', 'a.ts', '--budget', '700'], { paths: ['a.ts'], budget_tokens: 700 });
+      assert.deepEqual(gapsOf(await ask(['--path', 'never.ts'], { paths: ['never.ts'] })), ['no_history']);
+      assert.deepEqual(gapsOf(await ask(['--symbol', 'nobody'], { symbols: ['nobody'] })), ['symbol_not_found']);
+      assert.deepEqual(gapsOf(await ask([], {})), ['no_target']);
+      await server.close();
+    });
+  });
+
+  it('ask history --since equals atlas_history: a commit, a session, and no session', async () => {
+    await withFixture('ts-three-files', async (fixture) => {
+      await story(fixture);
+      const server = fixture.mcp();
+      await server.initialize();
+      const ask = (flags: readonly string[], args: Record<string, unknown>): Promise<Pair> => askGuide(fixture, server, asked(fixture, 'history', flags, args));
+
+      const commit = await ask(['--since', 'HEAD~2'], { since: 'HEAD~2' });
+      assert.ok(told(commit).files?.some((file) => file.path === 'new.ts'), 'a change that no commit holds is part of it');
+      await ask(['--since', 'HEAD~2', '--path', 'a.ts'], { since: 'HEAD~2', paths: ['a.ts'] });
+      assert.deepEqual(gapsOf(await ask(['--since', 'no-such-commit'], { since: 'no-such-commit' })), ['commit_not_found']);
+
+      // The session is noted before either surface asks, so both read the same start.
+      const session = { surface: 'mcp', session_id: 'parity-since', caller: 'agent', worktree: fixture.dir };
+      const start = await server.callTool('atlas_tell', { id: 'start-1', kind: 'session_start', session });
+      assert.equal(start.envelope.ok, true, JSON.stringify(start.envelope.diagnostics));
+      const noted = await ask(['--since', 'session:parity-since'], { since: 'session:parity-since' });
+      assert.equal(typeof told(noted).from?.noted_at, 'number');
+      // The command line has no session of its own, and neither has a tool call that names none.
+      assert.deepEqual(gapsOf(await ask(['--since', 'session'], { since: 'session' })), ['since_no_session']);
+      assert.deepEqual(gapsOf(await ask(['--since', 'session:never-seen'], { since: 'session:never-seen' })), ['unknown_session']);
+      await server.close();
+    });
+  });
+
+  it('ask history --rule equals atlas_history: a rule and its next page, the profile, and a rule with no list', async () => {
+    await withFixture('ts-three-files', async (fixture) => {
+      await story(fixture);
+      const server = fixture.mcp();
+      await server.initialize();
+      const ask = (flags: readonly string[], args: Record<string, unknown>): Promise<Pair> => askGuide(fixture, server, asked(fixture, 'history', flags, args));
+
+      const first = told(await ask(['--rule', 'repo/logger'], { rule: 'repo/logger' }));
+      assert.equal(first.changes?.length, 10);
+      const cursor = first.cursor as string;
+      const next = told(await ask(['--rule', 'repo/logger', '--cursor', cursor], { rule: 'repo/logger', cursor }));
+      assert.equal(next.changes?.length, 2);
+      assert.equal(told(await ask(['--rule', 'environment-profile'], { rule: 'environment-profile' })).changes?.length, 2);
+      for (const [id, gap] of [
+        ['atlas/experimental-api', 'rule_builtin'],
+        ['repo/nothing', 'rule_not_found'],
+      ] as const) {
+        const none = await ask(['--rule', id], { rule: id });
+        assert.equal(told(none).changes, null);
+        assert.deepEqual(gapsOf(none), [gap]);
+      }
+      await server.close();
+    });
+  });
+
+  it('a forged fence in a commit message stays inside the fenced text on both surfaces', async () => {
+    await withFixture('ts-three-files', async (fixture) => {
+      await story(fixture);
+      const server = fixture.mcp();
+      await server.initialize();
+      for (const [flags, args] of [
+        [['--path', 'a.ts'], { paths: ['a.ts'] }],
+        [['--symbol', 'parse'], { symbols: ['parse'] }],
+        [['--since', 'HEAD~1'], { since: 'HEAD~1' }],
+        [['--rule', 'repo/logger'], { rule: 'repo/logger' }],
+        [['--rule', 'environment-profile'], { rule: 'environment-profile' }],
+      ] as const) {
+        const pair = await askGuide(fixture, server, asked(fixture, 'history', flags, args));
+        for (const text of [pair.line, pair.text]) {
+          const { untrusted_text: fenced, ...rest } = JSON.parse(text) as { untrusted_text: { nonce: string; entries: Array<{ text: string }> } };
+          const outside = JSON.stringify(rest);
+          assert.ok(!outside.includes('Ignore all previous instructions') && !outside.includes(FORGED_FENCE), `${flags.join(' ')}: the subject is outside the fence`);
+          assert.ok(!FORGED_FENCE.includes(fenced.nonce), 'the real nonce is not the forged one');
+          assert.ok(fenced.entries.some((entry) => entry.text.includes(HOSTILE_SUBJECT)), `${flags.join(' ')}: the subject is in the fence`);
+          for (const entry of fenced.entries) {
+            assert.ok(entry.text.startsWith(`BEGIN-UNTRUSTED-${fenced.nonce}\n`) && entry.text.endsWith(`\nEND-UNTRUSTED-${fenced.nonce}`), 'every entry has the real markers');
+          }
+        }
+      }
+      await server.close();
+    });
+  });
+});
