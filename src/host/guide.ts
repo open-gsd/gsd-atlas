@@ -132,7 +132,7 @@ export interface ComposeGuideOptions {
    * before and after, and Stop, as well, under a profile that is or may be in force: the hooks run in every project of
    * the user.
    */
-  readonly rulebook?: (Pick<HostRulebook, 'judgeEvent'> & Partial<Pick<HostRulebook, 'findingsOf'>>) | undefined;
+  readonly rulebook?: (Pick<HostRulebook, 'judgeEvent'> & Partial<Pick<HostRulebook, 'findingsOf' | 'keepAnswersFor'>>) | undefined;
   /** Where verdicts are counted, after the ledger stored them. Absent: nowhere. */
   readonly verdictMetrics?: VerdictMetrics | undefined;
   /** Opens the session ledger. */
@@ -824,6 +824,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       clock,
       changed: changedBySessions,
       hashes: keptHashes,
+      expecting: (repo, files, changed) => rulebook.keepAnswersFor?.(repo, files, changed),
       ...(options.diffDeadlineMs === undefined ? {} : { deadlineMs: options.diffDeadlineMs }),
     });
   }

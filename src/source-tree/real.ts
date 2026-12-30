@@ -177,6 +177,8 @@ const RACY_MS = 3_000;
 /** A look that keeps hashes asks git for them in batches of at most this many files and bytes, and keeps each. */
 const HASH_BATCH_FILES = 500;
 const HASH_BATCH_BYTES = 8 * 1024 * 1024;
+/** The least time a batch of a look is given: git alone takes a good part of it to start. */
+const SLOW_SHARE_MS = 100;
 /** `git var -l` prints who would commit and when, which changes from call to call; a fixed name spares a host lookup. */
 const NOBODY: Readonly<Record<string, string>> = {
   GIT_AUTHOR_NAME: 'atlas',
@@ -262,6 +264,22 @@ function attributeStamps(worktree: string, readAt: number): AttributeKey {
   return (rel) => of(rel.slice(0, Math.max(rel.lastIndexOf('/'), 0)));
 }
 
+/** `due` in its order, in batches of at most {@link HASH_BATCH_FILES} files and {@link HASH_BATCH_BYTES} bytes. */
+function batchesOf(due: readonly string[], sizeOf: (rel: string) => number): string[][] {
+  const batches: string[][] = [];
+  let bytes = 0;
+  for (const rel of due) {
+    bytes += sizeOf(rel);
+    let batch = batches.at(-1);
+    if (batch === undefined || batch.length >= HASH_BATCH_FILES || bytes > HASH_BATCH_BYTES) {
+      batches.push((batch = []));
+      bytes = sizeOf(rel);
+    }
+    batch.push(rel);
+  }
+  return batches;
+}
+
 /** The directory a linked worktree shares with the others; its own git directory otherwise. */
 function commonGitDir(gitDir: string): string {
   try {
@@ -308,7 +326,11 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
   }
 
   async function gitText(s: CommandSpec, label: string): Promise<string> {
-    const result = await run(s);
+    return said(await run(s), label);
+  }
+
+  /** What one run printed; `git_failed` where it did not end well. */
+  function said(result: CommandResult, label: string): string {
     if (!result.ok) {
       const why = result.denied?.message ?? result.spawnError?.message ?? decoder.decode(result.stderr).trim();
       throw new SourceTreeError('git_failed', `git ${label} failed: ${why || `exit ${String(result.exitCode)}`}`);
@@ -488,13 +510,13 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     const hashable = await vetPaths(worktree, [...candidates].sort(compareCodeUnits), diagnostics, seen && { readAt, stamps: seen });
 
     // 6. One batched hash over everything that is left; a look that keeps hashes asks only for what it does not have.
-    const { files, untold } = await hashAll(worktree, hashable, filterNames, memory, seen, readAt);
+    const { files, slow, untold } = await hashAll(worktree, hashable, filterNames, memory, seen, readAt);
     const excluded = { byDefaults, byAtlasignore };
     diagnostics.push(...exclusionNotes(excluded, unusable));
     if (untold) {
       skip(SOURCE_TREE_CODES.hashesNotKept, 'info', 'git does not tell what the hash of a file depends on, so every file was hashed again', undefined);
     }
-    return { files, diagnostics, excluded };
+    return { files, diagnostics, excluded, ...(slow.length === 0 ? {} : { slowPaths: slow }) };
   }
 
   /**
@@ -583,29 +605,42 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     return hashable;
   }
 
-  /** ONE `hash-object --stdin-paths` over vetted paths, one per line; ids come back in input order. */
-  async function hashBatch(worktree: string, hashable: readonly string[], filterNames: readonly string[]): Promise<Map<string, string>> {
-    const files = new Map<string, string>();
-    if (hashable.length === 0) return files;
-    const out = await gitText(
-      spec(['hash-object', '--stdin-paths'], worktree, {
-        filterNames,
-        stdin: hashable.join('\n') + '\n',
-        maxStdoutBytes: BIG_OUTPUT_BYTES,
-        timeoutMs: GIT_HASH_BATCH_TIMEOUT_MS,
-      }),
-      'hash-object --stdin-paths',
-    );
-    const ids = out.split('\n');
-    if (ids[ids.length - 1] === '') ids.pop();
-    if (ids.length !== hashable.length || !ids.every(isObjectId)) {
-      throw new SourceTreeError(
-        SOURCE_TREE_CODES.hashOutputMismatch,
-        `git hash-object returned ${ids.length} ids for ${hashable.length} paths`,
-      );
+  /**
+   * One `hash-object --stdin-paths` over vetted paths, one per line; ids come back in input order. With `timeMs`, a run
+   * that does not finish in it is `late`, and the ids git had printed by then stand for the first paths.
+   */
+  async function hashRun(
+    worktree: string,
+    paths: readonly string[],
+    filterNames: readonly string[],
+    timeMs?: number,
+  ): Promise<{ readonly ids: readonly string[]; readonly late: boolean }> {
+    const asked = spec(['hash-object', '--stdin-paths'], worktree, {
+      filterNames,
+      stdin: paths.join('\n') + '\n',
+      maxStdoutBytes: BIG_OUTPUT_BYTES,
+      timeoutMs: timeMs ?? GIT_HASH_BATCH_TIMEOUT_MS,
+    });
+    const result = await run(asked);
+    if (timeMs !== undefined && result.timedOut) {
+      // git flushes each id into a pipe; what is after the last line break is empty or was cut off.
+      const printed = decoder.decode(result.stdout).split('\n').slice(0, -1);
+      const cut = printed.findIndex((line) => !isObjectId(line));
+      return { ids: printed.slice(0, Math.min(paths.length, cut === -1 ? printed.length : cut)), late: true };
     }
-    hashable.forEach((rel, i) => files.set(rel, ids[i] as string));
-    return files;
+    const ids = said(result, 'hash-object --stdin-paths').split('\n');
+    if (ids[ids.length - 1] === '') ids.pop();
+    if (ids.length !== paths.length || !ids.every(isObjectId)) {
+      throw new SourceTreeError(SOURCE_TREE_CODES.hashOutputMismatch, `git hash-object returned ${ids.length} ids for ${paths.length} paths`);
+    }
+    return { ids, late: false };
+  }
+
+  /** ONE run over every path, when there is one. */
+  async function hashBatch(worktree: string, hashable: readonly string[], filterNames: readonly string[]): Promise<Map<string, string>> {
+    if (hashable.length === 0) return new Map();
+    const { ids } = await hashRun(worktree, hashable, filterNames);
+    return new Map(hashable.map((rel, i) => [rel, ids[i] as string]));
   }
 
   /**
@@ -619,14 +654,15 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     memory: Memory,
     seen: ReadonlyMap<string, Stamp> | undefined,
     readAt: number,
-  ): Promise<{ readonly files: Map<string, string>; readonly untold: boolean }> {
+  ): Promise<{ readonly files: Map<string, string>; readonly slow: readonly string[]; readonly untold: boolean }> {
+    let untold = memory === 'untold';
     if (memory !== null && memory !== 'untold' && seen !== undefined) {
       memory.hashes.prune(hashable);
       const attributes = await attributeKeys(worktree, hashable, memory.outsideStamped, readAt);
-      if (attributes !== 'untold') return { files: await hashMissing(worktree, hashable, filterNames, memory.hashes, seen, attributes), untold: false };
-      return { files: await hashBatch(worktree, hashable, filterNames), untold: true };
+      if (attributes !== 'untold') return { ...(await hashMissing(worktree, hashable, filterNames, memory.hashes, seen, attributes)), untold: false };
+      untold = true;
     }
-    return { files: await hashBatch(worktree, hashable, filterNames), untold: memory === 'untold' };
+    return { files: await hashBatch(worktree, hashable, filterNames), slow: [], untold };
   }
 
   /**
@@ -659,6 +695,9 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
    * The hashes of `hashable`, worked out only where none is kept that still holds. What is left is asked of git in
    * batches, the small files first, and each batch that comes back is kept: a look that ends before it has them all
    * leaves the next one that much less to do.
+   *
+   * In a look with a time of its own each batch has its share of what is left. A batch of several that runs out is split
+   * where git stopped: the files after that one first, then that one alone. A file that runs out of time alone is `slow`.
    */
   async function hashMissing(
     worktree: string,
@@ -667,8 +706,9 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     hashes: WorktreeHashes,
     seen: ReadonlyMap<string, Stamp>,
     attributes: AttributeKey,
-  ): Promise<Map<string, string>> {
+  ): Promise<{ readonly files: Map<string, string>; readonly slow: readonly string[] }> {
     const found = new Map<string, string>();
+    const slow: string[] = [];
     const stamped = (rel: string): Stamp => seen.get(rel) as Stamp;
     const missing = (rel: string): boolean => {
       const hash = hashes.get(rel, stamped(rel).text, attributes(rel).text);
@@ -676,24 +716,30 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
       found.set(rel, hash);
       return false;
     };
+    const keep = (rel: string, hash: string): void => {
+      found.set(rel, hash);
+      const above = attributes(rel);
+      if (!stamped(rel).unsure && !above.unsure) hashes.set(rel, stamped(rel).text, above.text, hash);
+    };
     const due = hashable.filter(missing).sort((a, b) => stamped(a).size - stamped(b).size || compareCodeUnits(a, b));
-    for (let at = 0; at < due.length; ) {
+    const queue = batchesOf(due, (rel) => stamped(rel).size);
+    for (let batch = queue.shift(); batch !== undefined; batch = queue.shift()) {
       inTime();
-      const batch: string[] = [];
-      for (let bytes = 0; at < due.length && batch.length < HASH_BATCH_FILES; at += 1) {
-        const rel = due[at] as string;
-        bytes += stamped(rel).size;
-        if (bytes > HASH_BATCH_BYTES && batch.length > 0) break;
-        batch.push(rel);
-      }
       // Another look at the same tree may have worked some of these out meanwhile.
-      for (const [rel, hash] of await hashBatch(worktree, batch.filter(missing), filterNames)) {
-        found.set(rel, hash);
-        const above = attributes(rel);
-        if (!stamped(rel).unsure && !above.unsure) hashes.set(rel, stamped(rel).text, above.text, hash);
-      }
+      const asked = batch.filter(missing);
+      if (asked.length === 0) continue;
+      const left = look?.timeLeft?.();
+      // This batch and every one that waits has a share of the time, and one share is for the rest of the look.
+      const share = left === undefined ? undefined : Math.max(Math.floor(left / (queue.length + 2)), SLOW_SHARE_MS);
+      const { ids, late } = await hashRun(worktree, asked, filterNames, share);
+      ids.forEach((hash, i) => keep(asked[i] as string, hash));
+      const [stuck, ...rest] = asked.slice(ids.length);
+      if (!late || stuck === undefined) continue;
+      if (asked.length === 1) slow.push(stuck);
+      else queue.unshift(...(rest.length === 0 ? [[stuck]] : [rest, [stuck]]));
     }
-    return new Map(hashable.map((rel) => [rel, found.get(rel) as string]));
+    const files = new Map(hashable.flatMap((rel) => (found.has(rel) ? [[rel, found.get(rel) as string] as const] : [])));
+    return { files, slow: slow.sort(compareCodeUnits) };
   }
 
   async function hashPaths(worktree: string, paths: readonly string[]): Promise<HashPathsResult> {
@@ -704,8 +750,8 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     if (hashable.length === 0) return { files: new Map(), diagnostics };
     // Filter drivers are enumerated on every call, never cached, so a driver added since the last call is neutralised.
     const filterNames = await filtersOf(worktree);
-    const { files } = await hashAll(worktree, hashable, filterNames, await memoryOf(worktree, readAt), seen, readAt);
-    return { files, diagnostics };
+    const { files, slow } = await hashAll(worktree, hashable, filterNames, await memoryOf(worktree, readAt), seen, readAt);
+    return { files, diagnostics, ...(slow.length === 0 ? {} : { slowPaths: slow }) };
   }
 
   /**

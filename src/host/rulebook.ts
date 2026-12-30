@@ -112,6 +112,11 @@ export interface HostRulebook {
    * its code files are unchecked. It is `failed`, so the same event is judged anew.
    */
   judgeUnread(repo: Resolved, event: TellEvent, profile: ProfileReading): Promise<HostJudged>;
+  /**
+   * A look at the worktree of `repo` asks `findingsOf` of `files`, and of `changed` files that its sessions changed, so
+   * that the answers are kept for all of them, however many they are.
+   */
+  keepAnswersFor(repo: Resolved, files: readonly string[], changed: number): void;
   close(): Promise<void>;
 }
 
@@ -867,7 +872,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     };
     // A judgement that failed, or that had no facts, says nothing about the next one.
     if (key !== undefined && faults.count === 0 && !unchecked.some(({ reason }) => WITHOUT_FACTS.has(reason))) {
-      answers.set(key, answer);
+      answers.set(key, answer, { worktree: repo.worktree, file });
     }
     return answered(answer);
   }
@@ -903,6 +908,7 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
       shared(JSON.stringify(eventKey(event, repo.worktree)), () => judgeOnce(repo, event, profile)),
     judgeChanges: (repo, changes, profile, lane, extras) => judgeChanges(repo, changes, profile, lane, extras?.tooLarge, { extras }),
     findingsOf,
+    keepAnswersFor: (repo, files, changed) => answers.expect(repo.worktree, files, changed),
 
     async close() {
       closed = true;

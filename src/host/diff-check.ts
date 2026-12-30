@@ -19,6 +19,11 @@
  * as the command left them, or as the session itself left them since, are counted then. After its time is over a look
  * judges no further file.
  *
+ * A file that git does not hash within its share of a look's time is left out of that look alone, and the next one tries
+ * it again. The record of a look before a command notes what lstat tells of it. Where the command changed such a file, or
+ * that can not be told, the rules are unchecked for it and count no use in it. Where it also held something before the
+ * command, no use of another file is told as new, since the use may have come from there.
+ *
  * The protected files are not counted: any change of one that the command leaves differing from HEAD is a break. A file
  * Atlas wrote because a person asked is not the command's (plan 05-29).
  */
@@ -31,6 +36,7 @@ import type { Clock } from '../facts/index.ts';
 import type { Judged, JudgedBreak, Ledger, OpenBreak, Snapshot } from '../guide/index.ts';
 import { isCodeFile, PROFILE_CONCEPT_PATH, PROTECTED_RULE_ID, protectedFindings } from '../rulebook/index.ts';
 import type { FileChange, Finding } from '../rulebook/index.ts';
+import { stampOf } from '../source-tree/index.ts';
 import type { KeptHashes, SourceTree } from '../source-tree/index.ts';
 import { writtenForPerson } from './person-writes.ts';
 
@@ -139,8 +145,16 @@ export interface DiffCheckDeps<R extends DiffRepo> {
   readonly deadlineMs?: number;
   /** The files that sessions changed, where the host keeps them from one request to the next. */
   readonly changed?: Set<string>;
-  /** The file hashes the host keeps from one request to the next, so that a look reads only what changed. */
+  /**
+   * The file hashes the host keeps from one request to the next, so that a look reads only what changed. With them, a
+   * file that can not be hashed in time holds up no other one.
+   */
   readonly hashes?: KeptHashes;
+  /**
+   * Told before a look asks `findingsOf`: it asks of `files`, the uncommitted code files, and `changed` more answers are
+   * about files that sessions changed in this worktree. So that the host can keep them all.
+   */
+  readonly expecting?: (repo: R, files: readonly string[], changed: number) => void;
 }
 
 type Counts = NonNullable<Snapshot[string]['breaks']>;
@@ -156,6 +170,8 @@ interface State {
   readonly dirty: readonly string[];
   /** The blob id of each file HEAD has. */
   readonly committed: ReadonlyMap<string, string>;
+  /** The files that were not hashed in time: of their content this look knows nothing. They are in none of the above. */
+  readonly slow: ReadonlySet<string>;
 }
 
 const NOTHING: DiffResult = { changes: [], breaks: [], open: [], unread: [], resolved: [], unchecked: [], elsewhere: [] };
@@ -180,6 +196,12 @@ const leftKey = (file: string): string => `${LEFT}/${file}`;
 /** `/unreached/<path>`: the look before the command did not judge this uncommitted file. */
 const UNREACHED = '/unreached/';
 const unreachedKey = (file: string): string => `${UNREACHED}${file}`;
+/**
+ * `/slow/<path>`: the look before the command could not hash this file in time. Its `hash` is what lstat told of it, and
+ * null where that says nothing.
+ */
+const SLOW = '/slow/';
+const slowKey = (file: string): string => `${SLOW}${file}`;
 const filesOf = (record: Snapshot): string[] => Object.keys(record).filter((key) => !key.startsWith('/'));
 
 /**
@@ -293,7 +315,8 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
    */
   async function bounded<T>(repo: R, work: (at: R, expired: () => boolean) => Promise<T>): Promise<T> {
     const over = new AbortController();
-    const kept = deps.hashes === undefined ? {} : { kept: deps.hashes };
+    const started = clock.now();
+    const kept = deps.hashes === undefined ? {} : { kept: deps.hashes, timeLeft: () => deadlineMs - (clock.now() - started) };
     const at: R = { ...repo, tree: deps.sourceTree(repo).during({ signal: over.signal, ...kept }) };
     let cancel = (): void => undefined;
     const late = new Promise<never>((_resolve, reject) => {
@@ -319,14 +342,51 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     const entries = head === null ? [] : (await tree.listTree(head)).entries;
     const committed = new Map(entries.filter((each) => each.type === 'blob').map((each) => [each.path, each.oid]));
     const hashes = new Map<string, string | null>(snapshot.files);
-    const unlisted = [...new Set([...committed.keys(), ...remembered])].filter((file) => !snapshot.files.has(file));
+    const slow = new Set(snapshot.slowPaths);
+    const unlisted = [...new Set([...committed.keys(), ...remembered])].filter((file) => !snapshot.files.has(file) && !slow.has(file));
     if (unlisted.length > 0) {
-      const { files: present } = await tree.hashPaths(repo.worktree, unlisted);
+      const present = await tree.hashPaths(repo.worktree, unlisted);
+      for (const file of present.slowPaths ?? []) slow.add(file);
       // A path that is on disk and not listed is left out on purpose: it is not looked at.
-      for (const file of unlisted) if (!present.has(file)) hashes.set(file, null);
+      for (const file of unlisted) if (!present.files.has(file) && !slow.has(file)) hashes.set(file, null);
     }
     const dirty = [...hashes].filter(([file, hash]) => (committed.get(file) ?? null) !== hash).map(([file]) => file);
-    return { hashes, dirty: dirty.sort(order), committed };
+    deps.expecting?.(repo, dirty.filter(isCodeFile), changedIn(repo));
+    return { hashes, dirty: dirty.sort(order), committed, slow };
+  }
+
+  /** How many of the remembered files that sessions changed are of this worktree. */
+  function changedIn(repo: R): number {
+    const start = `${JSON.stringify([repo.worktree]).slice(0, -1)},`;
+    return [...changed].filter((key) => key.startsWith(start)).length;
+  }
+
+  /** What lstat tells of a file, and null where it is gone or that says nothing of what it holds. */
+  async function stampNow(repo: R, file: string): Promise<string | null> {
+    try {
+      const stamp = stampOf(await fs.lstat(path.join(repo.worktree, file), { bigint: true }), deps.hashes?.now() ?? systemClock.now());
+      return stamp.unsure ? null : stamp.text;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The files that the record or this look has no hash of, and that are not proved to be as before the command. `held`:
+   * it had content then.
+   */
+  async function unhashed(repo: R, record: Snapshot, state: State): Promise<ReadonlyArray<{ readonly file: string; readonly held: boolean }>> {
+    const found: { readonly file: string; readonly held: boolean }[] = [];
+    for (const [key, { hash: then }] of Object.entries(record)) {
+      if (!key.startsWith(SLOW)) continue;
+      const file = key.slice(SLOW.length);
+      if (then === null || (await stampNow(repo, file)) !== then) found.push({ file, held: true });
+    }
+    for (const file of state.slow) {
+      if (Object.hasOwn(record, slowKey(file))) continue;
+      found.push({ file, held: Object.hasOwn(record, file) && record[file]?.hash !== null });
+    }
+    return found;
   }
 
   /** The texts of the blobs git has, by id. */
@@ -470,7 +530,8 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     expired: () => boolean,
   ): Promise<Pick<DiffResult, 'changes' | 'breaks' | 'unchecked'> & { readonly paths: readonly string[] }> {
     const entryOf = (file: string) => (Object.hasOwn(record, file) ? record[file] : undefined);
-    const every = differingIn(record, state);
+    // A file that was not hashed before the command has nothing to be compared by here.
+    const every = differingIn(record, state).filter((file) => !Object.hasOwn(record, slowKey(file)));
     const differing = every.filter(counts);
     const unchecked: Unchecked[number][] = [];
     const texts = await committedTexts(repo, record, every);
@@ -546,7 +607,14 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         }
       }
     }
-    if (breaks.length > 0 && mayComeFromUnreached(record, every, texts)) {
+    let givenAway = false;
+    for (const { file, held } of await unhashed(repo, record, state)) {
+      unchecked.push(...(await judge(file, undefined)).unchecked);
+      if (mayBeProtected(file)) unchecked.push({ rule_id: PROTECTED_RULE_ID, reason: 'look_unfinished' });
+      givenAway ||= held && isCodeFile(file);
+      if (state.hashes.has(file)) paths.push(file);
+    }
+    if (breaks.length > 0 && (givenAway || mayComeFromUnreached(record, every, texts))) {
       unchecked.push(...breaks.map(({ rule }) => ({ rule_id: rule.id, reason: 'look_unfinished' as const })));
       breaks = [];
     }
@@ -687,6 +755,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
               if (!inGit.has(hash)) unread.push(file);
             }
           }
+          for (const file of state.slow) made[slowKey(file)] = { hash: await stampNow(at, file), breaks: null };
           record = made;
           for (const file of await inTurn(at, id, unread)) {
             if (expired() || clock.now() - started >= deadlineMs * (1 - WRITING_SHARE)) break;

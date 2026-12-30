@@ -7,8 +7,13 @@
  * works those out; this module only holds what they name. It holds no text of any file, and no more than its limits say.
  */
 
-/** The hashes of this many files at most, of every worktree together. */
-const MAX_ENTRIES = 250_000;
+/** This many hashes may always be kept, of every worktree together. */
+const KEPT_FLOOR = 250_000;
+/**
+ * How many hashes may be kept while a worktree lists `listed` files: never fewer than it lists, so that a look finds what
+ * the last one worked out however large the repository is (plan 06-12).
+ */
+export const KEPT_HASHES_MAX = (listed: number, floor: number = KEPT_FLOOR): number => Math.max(floor, listed);
 const MAX_WORKTREES = 32;
 /** A worktree that no look has asked about for this long is forgotten. */
 const IDLE_MS = 3_600_000;
@@ -19,7 +24,7 @@ export interface WorktreeHashes {
   get(rel: string, stamp: string, attributes: string): string | undefined;
   set(rel: string, stamp: string, attributes: string, hash: string): void;
   delete(rel: string): void;
-  /** When nothing more can be kept: forgets every path that is not among `paths`. */
+  /** Says which files the worktree lists, and when nothing more can be kept, forgets every path that is not among them. */
   prune(paths: readonly string[]): void;
 }
 
@@ -34,6 +39,7 @@ export interface KeptHashes {
 
 export interface KeptHashesOptions {
   readonly now?: () => number;
+  /** The floor of {@link KEPT_HASHES_MAX}. */
   readonly maxEntries?: number;
   readonly maxWorktrees?: number;
   readonly idleMs?: number;
@@ -49,18 +55,21 @@ interface Slot {
   readonly basis: string;
   readonly files: Map<string, Entry>;
   used: number;
+  /** How many files the worktree listed last. */
+  listed: number;
   /** False once it was dropped: a look that still holds it adds nothing more. */
   live: boolean;
 }
 
 export function createKeptHashes(options: KeptHashesOptions = {}): KeptHashes {
   const now = options.now ?? Date.now;
-  const maxEntries = options.maxEntries ?? MAX_ENTRIES;
   const maxWorktrees = options.maxWorktrees ?? MAX_WORKTREES;
   const idleMs = options.idleMs ?? IDLE_MS;
   /** By worktree, the one used longest ago first. */
   const slots = new Map<string, Slot>();
   let size = 0;
+
+  const most = (slot: Slot): number => KEPT_HASHES_MAX(slot.listed, options.maxEntries);
 
   function drop(worktree: string, slot: Slot): void {
     slot.live = false;
@@ -72,10 +81,10 @@ export function createKeptHashes(options: KeptHashesOptions = {}): KeptHashes {
   /** Room for one more hash of `slot`, made by giving up other worktrees. False when it fills the memory itself. */
   function room(slot: Slot): boolean {
     for (const [worktree, other] of slots) {
-      if (size < maxEntries) break;
+      if (size < most(slot)) break;
       if (other !== slot) drop(worktree, other);
     }
-    return size < maxEntries;
+    return size < most(slot);
   }
 
   const hashesOf = (slot: Slot): WorktreeHashes => ({
@@ -95,7 +104,8 @@ export function createKeptHashes(options: KeptHashesOptions = {}): KeptHashes {
       if (slot.files.delete(rel)) size -= 1;
     },
     prune(paths) {
-      if (size < maxEntries) return;
+      slot.listed = paths.length;
+      if (size < most(slot)) return;
       const wanted = new Set(paths);
       for (const rel of slot.files.keys()) {
         if (!wanted.has(rel) && slot.files.delete(rel)) size -= 1;
@@ -110,7 +120,7 @@ export function createKeptHashes(options: KeptHashesOptions = {}): KeptHashes {
       for (const [other, slot] of slots) if (at - slot.used > idleMs) drop(other, slot);
       const before = slots.get(worktree);
       if (before !== undefined && before.basis !== basis) drop(worktree, before);
-      const slot = slots.get(worktree) ?? { basis, files: new Map<string, Entry>(), used: at, live: true };
+      const slot = slots.get(worktree) ?? { basis, files: new Map<string, Entry>(), used: at, listed: 0, live: true };
       slot.used = at;
       slots.delete(worktree);
       slots.set(worktree, slot);
