@@ -1,14 +1,18 @@
 /**
  * What a list of users may miss (D-15, MAP-19). The list comes from the index, which does not follow every way of taking
  * a name. So a whole-word text search for the name runs over the indexed files, and what it finds beside the list is named
- * as places to examine. A text match is never a user. Files that load a module from a computed path are named too, since
- * such a file can use the name without holding it.
+ * as places to examine. A text match is never a user.
+ *
+ * A file that loads a module from a computed path can use a target without holding a name of it. Where the path is certain
+ * to end in a name, the load counts only when that name could load a file of the targets, and the file is named. A load
+ * with no such end could take anything: its file is counted and not named, unless it holds a name.
  *
  * The files are text of a repository, which is not trusted: names are compared as they are, no pattern is built from one,
  * and the result holds paths and numbers of lines, never a text of a file.
  */
+import { posix } from 'node:path';
 import { resolveSpecifier } from '../fact-store/index.ts';
-import type { Watermark } from '../facts/index.ts';
+import type { ComputedLoad, Watermark } from '../facts/index.ts';
 import { codeOf } from './comments.ts';
 import type { CheckPlace, Completeness, IncompleteReason, MapSnapshot, SearchOptions, SourceUses, TextHits } from './types.ts';
 
@@ -62,10 +66,12 @@ export interface CompletenessDeps {
   /** True when the file at `path` defines `name`. */
   readonly defines: (path: string, name: string) => Promise<boolean>;
   /**
-   * For each file that loads a module from a computed path, the lines of those loads, counted from 0, in one read.
-   * Without it, or where it gives nothing, `sourceOf` is asked for each file.
+   * For each file that loads a module from a computed path, those loads, in one read. Without it, or where it gives
+   * nothing, `sourceOf` is asked for each file.
    */
-  readonly computed?: (() => Promise<ReadonlyMap<string, readonly number[]> | undefined>) | undefined;
+  readonly computed?: (() => Promise<ReadonlyMap<string, readonly ComputedLoad[]> | undefined>) | undefined;
+  /** The name of the folder of the repository, which a path can end in to load the repository itself. */
+  readonly root?: string | undefined;
   /** The text of a file. Without it, no file is taken away and no file gets the mark `inTextOnly`. */
   readonly readText?: ((path: string) => Promise<string | null>) | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -145,6 +151,80 @@ async function inTextOnly(deps: CompletenessDeps, file: string, names: readonly 
   return code !== null && code !== undefined && names.every((name) => !code.includes(name));
 }
 
+/** A path as a file system that does not tell upper case from lower case, or one form of a letter from another, has it. */
+const folded = (value: string): string => value.normalize('NFC').toLowerCase();
+
+/** True when `main` of a package in `folder` names one of `targets`, or names something that can not be told. */
+function mainNames(text: string, folder: string, targets: ReadonlySet<string>): boolean {
+  let main: unknown;
+  try {
+    main = (JSON.parse(text) as { main?: unknown } | null)?.main;
+  } catch {
+    return false;
+  }
+  if (typeof main !== 'string' || main === '') return false;
+  if (posix.isAbsolute(main)) return true;
+  const specifier = /^\.\.?(?:\/|$)/.test(main) ? main : `./${main}`;
+  return resolveSpecifier(posix.join(folder, '_'), folded(specifier), targets).length > 0;
+}
+
+/**
+ * Whether a path that ends in `name` could load a file of `own`. A target that is wrongly left out is a user that nobody
+ * examines, so only the last name is compared, and no folder before it:
+ *
+ * - the file itself, or the file without its extension, or the source of a `.js` path (the rule of `resolveSpecifier`);
+ * - the folder of an index file;
+ * - a folder with a `package.json`: what its `main` names, and each file of the folder, which `main` may be built from.
+ */
+function couldLoad(deps: CompletenessDeps, own: ReadonlySet<string>): (name: string) => Promise<boolean> {
+  const targets = new Set([...own].map(folded));
+  /** Each folder of the snapshot, by its name in lower case. */
+  let folders: Map<string, string[]> | undefined;
+  const foldersNamed = (name: string): readonly string[] => {
+    if (folders === undefined) {
+      folders = new Map();
+      const all = new Set<string>();
+      for (const file of deps.snapshot.files.keys()) {
+        for (let dir = posix.dirname(file); dir !== '.' && !all.has(dir); dir = posix.dirname(dir)) all.add(dir);
+      }
+      for (const dir of all) {
+        const last = folded(posix.basename(dir));
+        folders.set(last, [...(folders.get(last) ?? []), dir]);
+      }
+    }
+    const root = deps.root !== undefined && folded(deps.root) === name ? [''] : [];
+    return [...root, ...(folders.get(name) ?? [])];
+  };
+
+  const loadsFolder = async (folder: string): Promise<boolean> => {
+    if (resolveSpecifier(posix.join(folder, '_'), '.', targets).length > 0) return true;
+    const inside = folder === '' || [...targets].some((target) => target.startsWith(`${folded(folder)}/`));
+    if (deps.readText === undefined) return inside;
+    const text = await deps.readText(posix.join(folder, 'package.json'));
+    return text !== null && (inside || mainNames(text, folded(folder), targets));
+  };
+
+  const ask = async (name: string): Promise<boolean> => {
+    for (const target of targets) {
+      // From the folder of the target, and from the one above it, where the name is that of an index file's folder.
+      const dir = posix.dirname(target);
+      for (const from of [dir, posix.dirname(dir)]) {
+        if (resolveSpecifier(posix.join(from, '_'), `./${name}`, targets).length > 0) return true;
+      }
+    }
+    for (const folder of foldersNamed(name)) if (await loadsFolder(folder)) return true;
+    return false;
+  };
+
+  const known = new Map<string, Promise<boolean>>();
+  return (name) => {
+    const key = folded(name);
+    const answer = known.get(key) ?? ask(key);
+    known.set(key, answer);
+    return answer;
+  };
+}
+
 /**
  * Compare a list of users of `name` with a text search. The caller takes the snapshot first and the list after it. The
  * search gets that snapshot and gives back what changed since.
@@ -182,11 +262,16 @@ export async function completeness(name: string | readonly string[], listed: Lis
     if (words.size === 0) named.delete(file);
   }
 
-  const computed = new Map<string, readonly number[]>();
+  /** For each file beside the list, the lines of its loads that could take a target, and of those that could take anything. */
+  const loading = new Map<string, number[]>();
+  const anywhere = new Map<string, number[]>();
+  const fits = couldLoad(deps, own);
   const known = signal?.aborted === true ? undefined : await deps.computed?.();
-  const startsOf = async (file: string): Promise<readonly number[]> =>
+  const loadsOf = async (file: string): Promise<readonly ComputedLoad[]> =>
     known === undefined
-      ? ((await deps.sourceOf(file))?.imports ?? []).filter((site) => site.computed === true).map((site) => site.span.startLine)
+      ? ((await deps.sourceOf(file))?.imports ?? [])
+          .filter((site) => site.computed === true)
+          .map((site) => ({ line: site.span.startLine, ...(site.fixedEnd === undefined ? {} : { fixedEnd: site.fixedEnd }) }))
       : (known.get(file) ?? []);
   for (const file of snapshot.files.keys()) {
     if (held.has(file) || changed.has(file)) continue;
@@ -194,12 +279,15 @@ export async function completeness(name: string | readonly string[], listed: Lis
       cut = true;
       break;
     }
-    const lines = (await startsOf(file)).map((line) => line + 1);
-    if (lines.length > 0) computed.set(file, lines);
+    for (const load of await loadsOf(file)) {
+      // Without a file of the targets there is nothing to compare an end with.
+      const of = load.fixedEnd === undefined || own.size === 0 ? anywhere : (await fits(load.fixedEnd)) ? loading : undefined;
+      of?.set(file, [...(of.get(file) ?? []), load.line + 1]);
+    }
   }
 
   if (named.size > 0) why.add('name_found_in_text');
-  if (computed.size > 0) why.add('computed_path');
+  if (loading.size > 0 || anywhere.size > 0) why.add('computed_path');
   if (listed.moreNames === true) why.add('more_names');
   if (listed.unknownNames === true) why.add('names_not_searched');
   if (listed.capped === true) why.add('list_capped');
@@ -207,16 +295,17 @@ export async function completeness(name: string | readonly string[], listed: Lis
   if (changed.size > 0) why.add('files_changed');
   if (listed.watermark !== undefined && listed.watermark.seq !== snapshot.watermark.seq) why.add('snapshot_moved');
 
-  // A file that holds the name says more than one that only loads from a computed path, so it is chosen first. A large
-  // repository has hundreds of the second kind. The chosen ones are given in the order of their paths.
-  const paths = [...[...named.keys()].sort(byText), ...[...computed.keys()].filter((file) => !named.has(file)).sort(byText)];
+  // A file that holds the name says more than one that only loads from a computed path, so it is chosen first. The chosen
+  // ones are given in the order of their paths.
+  const paths = [...[...named.keys()].sort(byText), ...[...loading.keys()].filter((file) => !named.has(file)).sort(byText)];
   const told = new Set(listed.told);
   const check: CheckPlace[] = [];
   for (const file of paths.slice(0, COMPLETE_LIMITS.check).sort(byText)) {
     const words = named.get(file);
-    const all = [...(words === undefined ? [] : [...words.values()].flat()), ...(computed.get(file) ?? [])];
+    const loads = [...(loading.get(file) ?? []), ...(anywhere.get(file) ?? [])];
+    const all = [...(words === undefined ? [] : [...words.values()].flat()), ...loads];
     const lines = [...new Set(all)].sort((a, b) => a - b);
-    const text = words !== undefined && !computed.has(file) && !told.has(file) && (await inTextOnly(deps, file, [...words.keys()]));
+    const text = words !== undefined && loads.length === 0 && !told.has(file) && (await inTextOnly(deps, file, [...words.keys()]));
     check.push({ path: file, lines, ...(text ? { inTextOnly: true } : {}) });
   }
 
@@ -225,6 +314,7 @@ export async function completeness(name: string | readonly string[], listed: Lis
     why: REASONS.filter((reason) => why.has(reason)),
     check,
     total: paths.length,
+    computed: [...anywhere.keys()].filter((file) => !named.has(file) && !loading.has(file)).length,
     changed: [...changed].sort(byText),
     watermark: snapshot.watermark,
     cut: cut || paths.length > check.length,

@@ -31,7 +31,7 @@ export const INCOMPLETE_LINE = {
 /** Why the line is there, one sentence or two for each reason. */
 export const INCOMPLETE_WHY: Readonly<Record<IncompleteReason, string>> = {
   name_found_in_text: 'Files that are not in this list contain the name.',
-  computed_path: 'A file loads a module from a path that the program calculates.',
+  computed_path: 'A file loads a module from a path that the program calculates. `computed_total` counts such files that are not in `check`.',
   name_too_short: 'Atlas did not look for a name of one or two letters.',
   names_not_searched: 'Atlas did not look for all the names.',
   more_names: 'The file exports more than 10 names. Atlas looked for 10 of them.',

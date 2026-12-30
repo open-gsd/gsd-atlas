@@ -107,7 +107,7 @@ function writeFactRows(db: Db, fileId: number, facts: FileFacts, trigram: boolea
   });
 
   const insertImport = db.prepare(
-    'INSERT INTO imports (file_id, ord, path, style, start_line, start_col, end_line, end_col) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO imports (file_id, ord, path, style, fixed_end, start_line, start_col, end_line, end_col) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   const insertBinding = db.prepare(
     'INSERT INTO import_bindings (file_id, import_ord, ord, imported, local_name) VALUES (?, ?, ?, ?, ?)',
@@ -118,6 +118,7 @@ function writeFactRows(db: Db, fileId: number, facts: FileFacts, trigram: boolea
       ord,
       site.path,
       site.style ?? null,
+      site.fixedEnd ?? null,
       site.span.startLine,
       site.span.startColumn,
       site.span.endLine,

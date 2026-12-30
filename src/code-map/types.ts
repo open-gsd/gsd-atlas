@@ -2,7 +2,7 @@
  * The words of the Code Map (ADR 34, proposed): what a caller names, what a back-end reads and what an answer holds.
  * Each result is in Atlas's own symbol identity and repository-relative paths; no id of a back-end leaves it.
  */
-import type { Confidence, DegradedCode, ExportSite, ImportSite, RefKind, RefSite, Span, SymbolIdentity, Watermark } from '../facts/index.ts';
+import type { ComputedLoad, Confidence, DegradedCode, ExportSite, ImportSite, RefKind, RefSite, Span, SymbolIdentity, Watermark } from '../facts/index.ts';
 import type { LookupResult, SymbolFacts } from '../sdk/index.ts';
 
 export type BackEndId = 'alpha' | 'codegraph';
@@ -211,7 +211,10 @@ export type IncompleteReason =
 /** A file that a list does not hold and that a person or an agent has to examine. It is a place, not a user. */
 export interface CheckPlace {
   readonly path: string;
-  /** The lines, counted from 1, that hold a searched name or load a module from a computed path. */
+  /**
+   * The lines, counted from 1, that hold a searched name, or load a module from a computed path that could name a file of
+   * the targets.
+   */
   readonly lines: readonly number[];
   /** True when the searched names stand only in comments and strings of the file. */
   readonly inTextOnly?: true;
@@ -226,6 +229,11 @@ export interface Completeness {
   readonly check: readonly CheckPlace[];
   /** The number of files to examine, also those that `check` does not name. */
   readonly total: number;
+  /**
+   * The number of files, not among those of `total`, that load a module from a computed path with no known end. Such a
+   * load could take any file.
+   */
+  readonly computed: number;
   /** Every searched file that is another one than in the snapshot, by path. */
   readonly changed: readonly string[];
   /** That of the snapshot that the list was compared with; absent when there was none. */
@@ -405,10 +413,10 @@ export interface BackEnd {
   /** The imports and reference sites of one indexed file. Only the alpha back-end has this. */
   sourceOf?(worktree: string, path: string): Promise<SourceRead>;
   /**
-   * The lines, counted from 0, of each file that loads a module from a computed path; undefined where one read can not
-   * give them. Only the alpha back-end has this.
+   * The loads of each file that loads a module from a computed path; undefined where one read can not give them. Only the
+   * alpha back-end has this.
    */
-  computedImports?(worktree: string): Promise<ReadonlyMap<string, readonly number[]> | undefined>;
+  computedImports?(worktree: string): Promise<ReadonlyMap<string, readonly ComputedLoad[]> | undefined>;
 }
 
 /** The repository of the question has no index that the Code Map can read. */

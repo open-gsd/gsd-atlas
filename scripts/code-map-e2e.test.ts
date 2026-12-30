@@ -229,6 +229,30 @@ interface Incomplete {
   readonly watermark?: { readonly seq: number };
 }
 
+test('atlas_impact names a computed load that could take a target, and counts one that could take anything', async (t) => {
+  const world = await ruleWorld(t, {
+    profile: {
+      files: {
+        'package.json': PACKAGE,
+        'src/load.js': 'export const load = () => 1;\n',
+        'src/any.js': 'export const any = (name) => import(name);\n',
+        'src/named.js': "export const named = () => import(new URL('.', import.meta.url).pathname + '/load.js');\n",
+        'src/other.js': "export const other = () => import(new URL('.', import.meta.url).pathname + '/other.js');\n",
+      },
+    },
+  });
+  const agent = await world.agent();
+  const envelope = (await agent.callTool('atlas_impact', { symbols: ['load'], worktree: world.repo.dir })).envelope;
+  const { incomplete } = touched(envelope) as Touched & { readonly incomplete?: Incomplete & { readonly computed_total: number } };
+  assert.deepEqual(incomplete?.check, [{ path: 'src/named.js', lines: [1] }]);
+  assert.deepEqual([incomplete?.check_total, incomplete?.computed_total], [1, 1]);
+  // `named.js` also holds the word, in the path that it loads.
+  assert.deepEqual(
+    incomplete?.why.map((why) => why.code),
+    ['name_found_in_text', 'computed_path'],
+  );
+});
+
 test('atlas_impact puts the files to check first, when its users may be incomplete', async (t) => {
   const world = await ruleWorld(t, {
     profile: {
