@@ -133,3 +133,80 @@ _Avoid_: savings (unqualified)
 **Context kept out**:
 An estimate of how much file content an agent did not have to read because an atlas answer replaced a search or read.
 _Avoid_: tokens saved
+
+## Technical names and verbs in agent text
+
+Agent text may use these names and verbs as they stand. The other terms of this glossary are technical names too. Words from code, such as a command, a tool name or a key, stand in code marks.
+
+### Names
+
+**Worktree**:
+One checked-out folder of a repository, with its own files and its own place in the history.
+
+**Index**:
+The stored facts about the files of a worktree, which answers are built from.
+
+**Overlay**, **Watermark**:
+As defined under [Code facts](#code-facts).
+
+**Blast radius**:
+The callers, referrers and importing files that a change to a symbol can reach.
+
+**Code map**:
+The answers about how code connects: definitions, references, callers and imports.
+
+**Adapter**:
+The code that lets Atlas ask another program a question and read its answer in Atlas's own form.
+
+**Citation**:
+The file, line and column, or the source, that shows where a fact comes from.
+
+**Environment profile**:
+The record of the platforms and versions a project targets, which a person confirms.
+
+**Rule**:
+A statement that a change is checked against, with its source.
+
+**Break**:
+One place where a change does not follow a rule.
+
+**Approved way**:
+What a rule says to do in place of a break.
+
+**Verdict**:
+The answer of a check: the change can proceed, it gets a redirect or it must escalate.
+
+**Hook**:
+A command that a coding tool runs at a set moment, such as before an edit or a commit.
+
+**Session**:
+One run of an agent, from its start to its end.
+
+**Commit**:
+One recorded change in the history of a repository.
+
+**ADR**:
+A record of one design decision, with its status.
+
+### Verbs
+
+**Index**:
+Read files and store the facts about them.
+
+**Reconcile**:
+Compare the stored facts with the files as they are now, and correct the facts.
+
+**Redirect**:
+Stop a change and name the approved way, so that the agent can try again.
+
+**Escalate**:
+Stop a change and give the decision to a person.
+
+**Check**:
+Compare a change with the rules.
+
+**Commit**:
+Record a change in the history of a repository.
+
+**Lint**:
+Run the linter of a project on its code.
