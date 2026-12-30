@@ -163,6 +163,34 @@ describe('git spawns for writes in a nested worktree (MAP-17)', () => {
   });
 });
 
+describe('git spawns for writes in an ignored folder', () => {
+  it('a batch of 50 events costs one ignore verdict, and the same paths again cost none', async (t) => {
+    const manual = createManualEventSource();
+    let runner: RecordingRunner | undefined;
+    const world = await makeWorld(t, {
+      files: { ...THREE_FILES, '.gitignore': 'scratch/\n' },
+      source: manual.source,
+      wrapRunner: (real) => {
+        runner = createRecordingRunner({ delegate: real });
+        return runner;
+      },
+    });
+    assert.ok(runner !== undefined, 'the runner was wrapped');
+    await world.indexer.start({ worktrees: [world.dir] });
+    const paths = FIFTY.map((n) => `scratch/f${String(n)}.toy`);
+    writeFiles(world.dir, Object.fromEntries(paths.map((rel) => [rel, 'fn built {\n}\n'])));
+    runner.reset();
+
+    for (const expected of [['ls-files', 'ls-files'], []]) {
+      for (const rel of paths) manual.emit(world.dir, rel);
+      await world.clock.advance(DEFAULT_INDEXER_CONFIG.debounceMs);
+      await drained(world);
+      assert.deepEqual(sequence(runner), expected);
+      runner.reset();
+    }
+  });
+});
+
 describe('git spawns of the regular check', () => {
   it('with no worktree awake, one round starts one git process, however many worktrees there are', async (t) => {
     const { world, runner } = await nestedWorld(t);

@@ -18,7 +18,7 @@ import type { Governor, Job } from '../governor/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
-import type { SourceTree } from '../source-tree/index.ts';
+import type { KeptHashes, SourceTree } from '../source-tree/index.ts';
 import { FakeClock, createTempGitRepo, makeTempDir, realPath } from '../test-kit/index.ts';
 import type { TempGitRepo } from '../test-kit/index.ts';
 import { createIndexer } from './index.ts';
@@ -70,8 +70,8 @@ export const newLog = (): TreeLog => ({ hashPaths: [], snapshots: 0, unignored: 
 /** Wraps a Source Tree so a test can see which paths were hashed and read. */
 export function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
   return (tree) => ({
-    // The Indexer takes no look; only the diff check does.
-    during: (look) => tree.during(look),
+    // A Reconcile takes its snapshot through a look, so a look is recorded as the tree is.
+    during: (look) => recordingTree(log)(tree.during(look)),
     snapshot: (worktree) => {
       log.snapshots += 1;
       return tree.snapshot(worktree);
@@ -196,6 +196,8 @@ export interface WorldOptions {
   readonly onNotice?: (notice: IndexerNotice) => void;
   /** The event source the Indexer is built with. Absent: the Indexer runs reconcile-only. */
   readonly source?: EventSource;
+  /** Makes the hashes the Indexer keeps for a worktree. Default: the Indexer's own, told by the system clock. */
+  readonly keptHashes?: () => KeptHashes;
 }
 
 export interface World {
@@ -249,6 +251,7 @@ export async function makeWorld(t: TestContext, options: WorldOptions): Promise<
       governor,
       clock,
       ...(source === undefined ? {} : { source }),
+      ...(options.keptHashes === undefined ? {} : { keptHashes: options.keptHashes }),
       ...(options.config === undefined ? {} : { config: options.config }),
       ...(options.onNotice === undefined ? {} : { onNotice: options.onNotice }),
     });

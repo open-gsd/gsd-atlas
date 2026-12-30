@@ -110,6 +110,34 @@ describe('PathFilter.keep: the ignore verdict is one pathspec-free listing', () 
     assert.equal(listings(runner), 2, 'the memory answered');
   });
 
+  it('a batch in an ignored folder lists the tree once', async (t) => {
+    const { repo } = await categoriesRepo(t);
+    repo.write('.gitignore', 'scratch/\n');
+    const many = Array.from({ length: 50 }, (_, n) => `scratch/f${String(n)}.ts`);
+    for (const rel of many) repo.write(rel, rel);
+    const { tree, runner } = recorded(repo);
+    const asked: number[] = [];
+    const filter = createPathFilter({
+      ...tree,
+      unignoredPaths: (worktree, paths) => {
+        asked.push(paths.length);
+        return tree.unignoredPaths(worktree, paths);
+      },
+    });
+
+    assert.equal((await filter.keep(repo.dir, many)).dropped.length, 50);
+    assert.deepEqual(asked, [50], 'one verdict for all of them');
+    // The one verdict is two concurrent ls-files runs: the tree's list and the tracked paths the defaults remove.
+    assert.equal(listings(runner), 2);
+    assert.equal((await filter.keep(repo.dir, many)).dropped.length, 50);
+    assert.equal(listings(runner), 2, 'the memory answered');
+
+    // A change of an ignore file throws the kept answers away.
+    repo.write('.gitignore', '*.log\n');
+    assert.equal((await filter.keep(repo.dir, ['.gitignore', ...many])).dropped.length, 0);
+    assert.equal(listings(runner), 4);
+  });
+
   it('editing a .gitignore clears the memory', async (t) => {
     const { repo } = await categoriesRepo(t);
     const { tree, runner } = recorded(repo);
