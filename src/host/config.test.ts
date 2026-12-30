@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { makeTempDir, realPath } from '../test-kit/index.ts';
 import { DEFAULT_HOOK_PORT } from '../host-transport/index.ts';
-import { CONFIG_FILE, hookPortOf, hookPortRangeOf, loadUserConfig, writeHookPortSetting } from './config.ts';
+import { CONFIG_FILE, hookPortOf, hookPortRangeOf, hookPortToServe, loadUserConfig, writeHookPortSetting } from './config.ts';
 
 const HASH = 'a'.repeat(64);
 
@@ -222,6 +222,16 @@ describe('host.hookPortRange: the ports a person allows the hook port to be (D-2
     }
     const [order] = load({ host: { hookPortRange: { from: 40010, to: 40000 } } }).diagnostics;
     assert.match(order?.message ?? '', /was ignored: host\.hookPortRange\.to: to must not be below from\./);
+  });
+
+  it('a resident host opens a saved port as it is, and no other port outside the range', () => {
+    assert.equal(hookPortToServe({}), DEFAULT_HOOK_PORT);
+    assert.equal(hookPortToServe({ host: { hookPort: 25000 } }), 25000);
+    // A saved port stays until `init` replaces it.
+    assert.equal(hookPortToServe({ host: { hookPort: 25000, hookPortRange: range } }), 25000);
+    // Nobody saved the default port, so a range that does not hold it closes it.
+    assert.equal(hookPortToServe({ host: { hookPortRange: range } }), undefined);
+    assert.equal(hookPortToServe({ host: { hookPortRange: { from: DEFAULT_HOOK_PORT, to: DEFAULT_HOOK_PORT } } }), DEFAULT_HOOK_PORT);
   });
 
   it('writeHookPortSetting keeps the range when it writes the port and when it removes it', () => {

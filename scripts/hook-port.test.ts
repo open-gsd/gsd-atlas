@@ -6,11 +6,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import type { TestContext } from 'node:test';
 
 import { HOOK_PORT_RANGE, HOOK_PORT_TRIES, pickHookPort } from '../src/cli/init-port.ts';
+import { residentHostPaths } from '../src/bin/compose.ts';
+import { serveResidentHost } from '../src/bin/gsd-atlas-host.ts';
+import type { ResidentHost } from '../src/bin/gsd-atlas-host.ts';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
+import { PROTOCOL_VERSION } from '../src/facts/index.ts';
+import { readToken } from '../src/host-transport/index.ts';
+import type { GuideStatus } from '../src/query/index.ts';
 import { makeTempDir } from '../src/test-kit/index.ts';
-import { pinTestHookPort } from './test-helpers/hook-port.ts';
+import { claimHookPort, pinTestHookPort } from './test-helpers/hook-port.ts';
+import { socketRequest } from './test-helpers/socket-request.ts';
 
 /** Enough that two processes drawing at random from twenty thousand ports without a look at each other share some. */
 const HOSTS = 300;
@@ -113,4 +121,80 @@ test('without a range no more than the usual number of ports is tried', async ()
   assert.equal(await pickHookPort({ draw: seeded(1), isFree: none.isFree }), undefined);
   assert.equal(none.ports.length, HOOK_PORT_TRIES);
   assert.deepEqual(none.ports.filter((port) => port < HOOK_PORT_RANGE.from || port >= HOOK_PORT_RANGE.below), []);
+});
+
+/** One user with a repository, whose resident hosts are started here, one after another. */
+async function resident(t: TestContext) {
+  const tmp = makeTempDir();
+  const repo = path.join(tmp.path, 'repo');
+  fs.mkdirSync(repo);
+  const git = await createRealRunner({ decide: allowAll }).run({ executable: 'git', args: ['init', '-q'], cwd: repo });
+  assert.equal(git.exitCode, 0);
+  const env = {
+    ...process.env,
+    XDG_CACHE_HOME: path.join(tmp.path, 'c'),
+    XDG_CONFIG_HOME: path.join(tmp.path, 'g'),
+    XDG_DATA_HOME: path.join(tmp.path, 'd'),
+    XDG_STATE_HOME: path.join(tmp.path, 's'),
+    XDG_RUNTIME_DIR: path.join(tmp.path, 'r'),
+    GSD_ATLAS_USER_DIR: path.join(tmp.path, 'user'),
+    GSD_ATLAS_STATE_DIR: undefined,
+    GSD_ATLAS_STORE_DIR: undefined,
+  };
+  fs.mkdirSync(env.GSD_ATLAS_USER_DIR);
+  const paths = residentHostPaths(env, tmp.path);
+  let running: Extract<ResidentHost, { role: 'serving' }> | undefined;
+  const stop = async (): Promise<void> => {
+    await running?.stop();
+    running = undefined;
+  };
+  t.after(async () => {
+    await stop();
+    tmp.cleanup();
+  });
+  return {
+    settings: (host: object): void => fs.writeFileSync(path.join(env.GSD_ATLAS_USER_DIR, 'config.json'), JSON.stringify({ host })),
+    /** A new host, which reads the settings as they are now. */
+    async start(): Promise<void> {
+      await stop();
+      const started = await serveResidentHost({ env, home: tmp.path, cwd: tmp.path, stderr: { write: () => true }, onStopped: () => {} });
+      assert.equal(started.role, 'serving');
+      if (started.role === 'serving') running = started;
+    },
+    async status(): Promise<GuideStatus> {
+      const reply = await socketRequest(paths.socket, {
+        method: 'POST',
+        path: '/v1/handle',
+        token: readToken(paths.clientToken),
+        headers: { 'content-type': 'application/json', 'x-atlas-origin': 'cli' },
+        body: JSON.stringify({ protocol: PROTOCOL_VERSION, kind: 'atlas_status', args: { repo } }),
+      });
+      // The repository has no index, so the host's part is beside the refusal.
+      const { guide } = reply.body as { guide?: GuideStatus };
+      assert.ok(guide !== undefined, JSON.stringify(reply.body));
+      return guide;
+    },
+  };
+}
+
+test('status says to run init while the port of the host is outside the range', { skip: process.platform === 'win32' }, async (t) => {
+  const user = await resident(t);
+  const port = claimHookPort();
+  user.settings({ hookPort: port });
+  await user.start();
+  assert.equal((await user.status()).hook_port_hint, undefined, 'no range, no hint');
+
+  // A range set while the host runs is said at once. The host keeps its port and goes on listening.
+  user.settings({ hookPort: port, hookPortRange: { from: 40000, to: 40010 } });
+  const outside = await user.status();
+  assert.match(outside.hook_port_hint ?? '', /^hook_port_outside_range: .*Run gsd-atlas init/);
+  assert.equal(outside.hook_port, 'listening');
+
+  // What `init` does: a port inside the range is saved, and a new host takes it.
+  const next = claimHookPort();
+  user.settings({ hookPort: next, hookPortRange: { from: next, to: next } });
+  await user.start();
+  const after = await user.status();
+  assert.equal(after.hook_port_hint, undefined);
+  assert.equal(after.hook_port, 'listening');
 });
