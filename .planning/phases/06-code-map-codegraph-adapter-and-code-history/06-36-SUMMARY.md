@@ -16,12 +16,12 @@ provides:
 affects: [06-37, history answers, commit cases, replay]
 
 actuals:
-  tokens: 52000
+  tokens: 61000
   basis: touched
   tasks: 3
-  commits: 6
+  commits: 11
 plan_head_before: a6e0171673d59a0f837020822a4580130472cddb
-plan_head_after: 2f5eca01a62fdba9b284ee24de73743d9ff25298
+plan_head_after: 1fa80aee9c3a9b4016e5bad3b68183e0ba480719
 
 tech-stack:
   added: []
@@ -43,6 +43,7 @@ key-decisions:
   - "Either of the two formats passes with any of the three forms."
   - "A line number of `-L` has at most nine digits; a count has one to six."
   - "`LOG_FORMATS` is exported from the module index so that Source Tree can use the gate's two texts."
+  - "The walk requires `--root` right after `--no-renames`, and the line range requires `-M` right after `--no-patch` (decision of the orchestrator)."
 
 requirements-completed: [HIST-04]
 
@@ -85,8 +86,25 @@ coverage:
         status: pass
     human_judgment: true
     rationale: "The test checks that the older text is unchanged, not that the amendment says the right things."
+  - id: D5
+    description: "log.showRoot=false does not change the walk, diff.renames=false changes neither the line range nor the file form across a rename, and diff.renames=copies changes none of the three"
+    requirement: "HIST-04"
+    verification:
+      - kind: integration
+        ref: "src/command-runner/git-allowlist.test.ts#log.showRoot=false: the walk names the files of a first commit"
+        status: pass
+      - kind: integration
+        ref: "src/command-runner/git-allowlist.test.ts#diff.renames=false: a line range follows its lines across a rename"
+        status: pass
+      - kind: integration
+        ref: "src/command-runner/git-allowlist.test.ts#diff.renames=false: the history of a file follows a rename"
+        status: pass
+      - kind: integration
+        ref: "src/command-runner/git-allowlist.test.ts#diff.renames=copies changes no result of the three forms"
+        status: pass
+    human_judgment: false
 
-duration: 12min
+duration: 17min
 completed: 2026-12-30
 status: complete
 ---
@@ -97,17 +115,40 @@ status: complete
 
 ## Performance
 
-- Duration: about 12 min
+- Duration: about 17 min over two rounds (plan, then the two gaps)
 - Started: 2026-12-30T14:07Z (worktree created)
-- Completed: 2026-12-30T14:19Z
+- Completed: 2026-12-30T14:25Z
 - Tasks: 3 of 3
 - Files modified: 6
+
+## The final forms
+
+Every form is `log` followed by these tokens in this order. The gate (`matchLog`) refuses a missing, doubled, moved or added token.
+
+Common to all three:
+
+1. `--no-ext-diff`
+2. `--no-textconv`
+3. `--no-show-signature`
+4. `--encoding=UTF-8`
+5. `--format=%H%x00%cI%x00%s%x00` (`LOG_FORMATS.timeline`) or `--format=%x00%H%x00%cI%x00%s` (`LOG_FORMATS.walk`)
+
+Then:
+
+| Form | Tokens 6 onward |
+|------|-----------------|
+| one file | `-n` `<count>` `--follow` `<commit>` `--` `<path>` |
+| a line range | `-n` `<count>` `--no-patch` `-M` `-L<start>,<end>:<path>` `<commit>` |
+| the walk | `--no-merges` `--no-renames` `--root` `--raw` `-z` `--no-abbrev` `<commit>` |
+| the walk with a limit | `-n` `<count>`, then the walk's tokens |
+
+`<commit>` is 40 or 64 lower-case hex characters. `<count>` is one to six digits. `<start>` and `<end>` are 1 or more, at most nine digits, with start not after end. `<path>` is not empty and has no NUL byte. The environment must hold `GIT_LITERAL_PATHSPECS=1`.
 
 ## Accomplishments
 
 - `matchLog` compares the arguments token by token. `log` has no entry in the table of options.
-- The common arguments are `--no-ext-diff --no-textconv --no-show-signature --encoding=UTF-8 --format=<one of LOG_FORMATS>`.
-- The hostile fixture has a signed commit with a stand-in for gpg, a merge, and drivers, settings and a config hook that each write their own marker.
+- The hostile fixture has a signed commit with a stand-in for gpg, a merge, and drivers, settings and a config hook that each write their own marker. All forms, with the final flags, leave no marker.
+- `log.showRoot=false` and `diff.renames=false` no longer change the walk or the line range.
 - `diff-tree`, `diff` and `show` stay refused.
 
 ## Task commits
@@ -122,19 +163,26 @@ status: complete
    - `c8e7e9ad` docs
 4. A test for the must-have on literal paths, after the three tasks
    - `2f5eca01` test
+   - `f61809e8` docs (first form of this summary)
+5. The two gaps
+   - `ff2feac7` test (RED)
+   - `f3fa8c3d` fix (GREEN)
+   - `7e61ae11`, `1fa80aee` docs (the amendment, corrected in place; it was not published)
 
 ## TDD record
 
 - Task 1 RED: 4 of 36 tests failed. `check tdd-red-evidence` gave RED_EVIDENCE_OK for `a history question runs no program of the repository`; it failed because the gate denied `log`.
 - Task 2 RED: 6 of 100 tests failed. RED_EVIDENCE_OK for `the history of a line range passes, with a start and an end line and one path`; it failed on the assertion that the gate allows it.
+- Gaps RED: 12 of 106 tests failed. RED_EVIDENCE_OK for `diff.renames=false: a line range follows its lines across a rename`; the gate refused the form with `-M`. `diff.renames=false: the history of a file follows a rename` passed before the change, as expected.
 - The tracer gate: the Task 1 verify passed on the committed code (mode end-of-phase, automated only), so the run was not repeated and the expansion went on.
 
 ## Verification
 
-- Task 1 verify (hostile-repo, git-allowlist, decide, typecheck, lint): 210 pass, 0 fail, 0 skipped; typecheck and lint exit 0.
-- Task 2 verify (git-allowlist, git-spec, hostile-repo, decide, typecheck, lint): 273 pass, 0 fail, 0 skipped; typecheck and lint exit 0.
-- Task 3 verify (`node --test scripts/adr.test.ts`): 83 pass, 0 fail.
-- At the end, all of `src/command-runner` with `scripts/adr.test.ts`: 524 pass, 0 fail, 0 skipped. `npm run schema:check`: current.
+After the two gaps were closed:
+
+- Task 1 and 2 verify (git-allowlist, git-spec, hostile-repo, decide): 279 pass, 0 fail, 0 skipped. `npm run typecheck` and `npm run lint`: exit 0.
+- Task 3 verify (`node --test scripts/adr.test.ts`): 83 pass, 0 fail, 0 skipped.
+- All of `src/command-runner` with `scripts/adr.test.ts`: 529 pass, 0 fail, 0 skipped. `npm run schema:check`: current.
 - `npm test` and `gsd-atlas check` were not run; the orchestrator runs them.
 
 ## The markers without the protection
@@ -156,30 +204,40 @@ git was run directly in the test's own repository.
 
 The test asserts that the last two rows do not fire.
 
-## Against plan 06-37
+## Settings that still change an answer
 
-The three forms are the ones 06-37 describes. These points differ from what its behaviour list expects, and 06-37 does not list `decide.ts` among its files:
+Found by running each final form under one setting at a time, on a small history with a rename and a merge (git 2.54.0). Nothing was widened for these. None starts a program.
 
-1. **A first commit can come without its files.** With `log.showRoot=false` in the settings, the walk names no file for it (checked on git 2.54.0). 06-37 expects all its files as added. `--root` in the walk form would settle it.
-2. **A line range can stop at a rename.** With `diff.renames=false`, `-L` reports the rename commit and nothing older. 06-37 and HIST-04 speak of following renames. `-M` in the line range form would settle it. The file form (`--follow`) is not affected.
-3. **A missing path differs by form.** The file form answers with nothing and exit code 0. The line range form ends with exit code 128, `There is no path ... in the commit`.
-4. **The subject is git's `%s`:** the first paragraph with its lines joined by a space, not always the first line.
+1. **`log.showRoot=false`, file form.** `--follow` leaves out the first commit of the repository, also when that commit added the file. `--root` in the file form restores it (run by hand). The line range form and the walk are not affected.
+2. **A small `diff.renameLimit`, file form and line range.** With the value 1, both stop at a commit that renamed and edited the file while other files were candidates. The walk is not affected. In the range form, `-l0` and `-l1000` did not restore the answer; `-c diff.renameLimit=0` before `log` restored both forms (run by hand). The gate does not allow that setting today.
 
-Neither 1 nor 2 starts a program. The forms were built as the plan says and were not widened.
+The other settings tried changed no result, among them `diff.algorithm`, `log.follow`, `log.diffMerges`, `diff.noPrefix`, `diff.relative`, `log.date`, `color.ui`, `core.abbrev`, `i18n.logOutputEncoding`, `format.pretty`, and a `binary` attribute on the files. This is not a full list of git's settings.
 
 ## What 06-37 has to do
 
+- Send the forms in the table above. `-M` is part of the line range and `--root` is part of the walk.
 - Pass `GIT_LITERAL_PATHSPECS: '1'` in the `env` option of `gitSpec`. The builder does not set it.
 - Use `LOG_FORMATS` from `src/command-runner/index.ts`.
   - `timeline`: `id NUL date NUL subject NUL LF` for each commit.
   - `walk`: `NUL id NUL date NUL subject`, then git's `-z` record end, then the raw entries. The first raw entry of a commit starts with a line feed. The leading NUL gives an empty field where a commit starts.
-- Put `-n <count>` right after the format.
+- With `--root`, the walk names every file of a first commit as added.
+- A missing path differs by form. The file form answers with nothing and exit code 0. The line range form ends with exit code 128, `There is no path ... in the commit`.
+- The subject is git's `%s`: the first paragraph with its lines joined by a space, not always the first line.
+- Do not promise that the file and line range histories are complete in every repository (see the two settings above). `decide.ts` is not among the files of 06-37, so closing them needs a change to its plan.
 
 ## Decisions Made
 
 Those in the frontmatter.
 
 ## Deviations from Plan
+
+### Decision of the orchestrator
+
+**1. Two more required flags, after the three tasks were done**
+- The plan's forms let `log.showRoot=false` hide the files of a first commit from the walk, and `diff.renames=false` stop a line range at a rename. HIST-04 promises history across renames, and the forms had no users yet.
+- The walk now requires `--root` and the line range requires `-M`. A form without its flag is refused, as is a doubled or moved one. Nothing else got wider.
+- Files: `src/command-runner/decide.ts`, the three test files, `docs/adr/4-command-runner.md`.
+- Commits: `ff2feac7`, `f3fa8c3d`, `7e61ae11`, `1fa80aee`.
 
 ### Auto-fixed Issues
 
@@ -190,7 +248,7 @@ Those in the frontmatter.
 - `src/command-runner/git-allowlist.test.ts` runs `src/[id].ts` beside `src/i.ts` against real git.
 - Committed in `2f5eca01`.
 
-**Total:** 2, both small. No dependency and no version changed. The process list in `builtins.ts` is unchanged.
+No dependency and no version changed. The process list in `builtins.ts` is unchanged.
 
 The amendment's heading carries the date the plan names, 2026-12-29.
 
@@ -207,8 +265,8 @@ The amendment's heading carries the date the plan names, 2026-12-29.
 
 ## Next Phase Readiness
 
-06-37 can build on the gate. HIST-04 is shared with 06-37 and is not complete with this plan alone. Points 1 and 2 above need a decision before or during 06-37.
+06-37 can build on the gate. HIST-04 is shared with 06-37 and is not complete with this plan alone. The two settings that still change an answer are open for a decision.
 
 ## Self-Check: PASSED
 
-The changed files are there, the six commits are ancestors of HEAD, and the coverage block classifies without errors.
+The changed files are there, the commits named above are ancestors of HEAD, and the coverage block classifies without errors.
