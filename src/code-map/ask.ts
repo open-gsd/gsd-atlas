@@ -12,7 +12,7 @@ import { DEFAULT_QUERY_CONFIG, compareRanked, decodeCursor, encodeCursor, pageAf
 import type { CursorPayload, CursorProblem, Keyed, SortKey } from '../query/index.ts';
 import { NOT_COMPARED, compare, handOn, namesOf, searcherOf, withSnapshot } from './checked.ts';
 import { languageOf } from './routing.ts';
-import { askBackEnd, askRoute, labelOf, orderFiles, timed } from './touch.ts';
+import { askBackEnd, askRoute, labelOf, noteNotIndexed, orderFiles, timed } from './touch.ts';
 import type { Reached, TouchDeps } from './touch.ts';
 import { MapClosed, NotInRepo } from './types.ts';
 import type {
@@ -307,6 +307,9 @@ export async function askMap(deps: TouchDeps, question: MapQuestion, options: As
           failed();
         }
       }
+    }
+    if (answered?.gaps.some((gap) => gap.code === 'not_found') === true) {
+      await noteNotIndexed(deps.backEnds.alpha, { worktree: options.worktree, snapshot, signal: time.signal }, gaps);
     }
     if (time.signal.aborted) gaps.push({ code: 'capped', about: 'time' });
   } finally {

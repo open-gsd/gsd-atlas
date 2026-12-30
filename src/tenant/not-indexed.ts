@@ -14,8 +14,8 @@ export interface NotIndexedParts {
   readonly maxBytes: number;
   /** Those of `paths` that are the emit output of an indexed source, which the Indexer leaves out. */
   readonly outputs?: ((worktree: string, paths: readonly string[]) => Promise<ReadonlySet<string>>) | undefined;
-  /** The paths that the Indexer tried and could not index. It knows of them, so they are not new. */
-  readonly failed: (worktree: string) => ReadonlySet<string>;
+  /** The files that the Indexer tried and left out, each with the hash of the content it tried. */
+  readonly leftOut: (worktree: string) => ReadonlyMap<string, string>;
   /** Tells the Indexer of a file as an event of the watcher would. It waits for nothing. */
   readonly hand: (worktree: string, path: string) => void;
 }
@@ -23,7 +23,8 @@ export interface NotIndexedParts {
 /**
  * The files of `worktree` that the Indexer would index and that are not among `held`, in the order of their paths. The
  * rules are the Indexer's own: the listing of Source Tree (ignore rules, `.atlasignore`, the defaults), then its source
- * set (claimed extension, generated and vendored, binary, size; a file that can not be opened is not one).
+ * set (claimed extension, generated and vendored, binary, size; a file that can not be opened is not one). A file that
+ * the Indexer left out is not one of them while it has the content that was tried.
  */
 export type NotIndexed = (worktree: string, held: ReadonlyMap<string, string>, signal: AbortSignal) => Promise<readonly string[]>;
 
@@ -33,14 +34,19 @@ export function createNotIndexed(parts: NotIndexedParts): NotIndexed {
     const tree = parts.tree.during({ signal });
     const extensions = parts.extensions();
     const claimed = new Set(extensions);
-    const failed = parts.failed(worktree);
-    const unknown = [...(await tree.listPaths(worktree))].filter((file) => !held.has(file) && claimed.has(extensionOf(file)) && !failed.has(file));
+    const unknown = [...(await tree.listPaths(worktree))].filter((file) => !held.has(file) && claimed.has(extensionOf(file)));
     if (unknown.length === 0) return [];
     const outputs = (await parts.outputs?.(worktree, unknown)) ?? new Set<string>();
-    // No file is hashed: the source set looks at the names, the attributes and the first bytes.
+    // The source set looks at the names, the attributes and the first bytes, and needs no hash.
     const names = new Map(unknown.filter((file) => !outputs.has(file)).map((file) => [file, '']));
     const { files } = await tree.sourceSet(worktree, names, { extensions, maxBytes: parts.maxBytes });
-    const found = [...files.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    // Only the files that were left out before are hashed, to tell whether their content is still the one that was tried.
+    const left = parts.leftOut(worktree);
+    const tried = [...files.keys()].filter((file) => left.has(file));
+    const now = tried.length === 0 ? new Map<string, string>() : (await tree.hashPaths(worktree, tried)).files;
+    const found = [...files.keys()]
+      .filter((file) => !left.has(file) || now.get(file) !== left.get(file))
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     for (const file of found) parts.hand(worktree, file);
     return found;
   };

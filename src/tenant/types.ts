@@ -251,6 +251,8 @@ export interface ReadView {
   readonly config: QueryConfig;
   /** The source files that a worktree has now and that `held`, the files of the index, does not have (./not-indexed.ts). */
   readonly notIndexed?: NotIndexed;
+  /** The files that were tried and left out of the index, each with the hash of the content tried. */
+  readonly leftOut?: (worktree: string) => ReadonlyMap<string, string>;
 }
 
 /**

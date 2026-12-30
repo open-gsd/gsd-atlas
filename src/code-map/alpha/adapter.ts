@@ -24,7 +24,9 @@ export interface AlphaDeps {
   readonly config?: QueryConfig;
   /** The source files of a worktree that are not among `held`. Without it no listing of the worktree is taken. */
   readonly notIndexed?: ((worktree: string, held: ReadonlyMap<string, string>, signal: AbortSignal) => Promise<readonly string[]>) | undefined;
-  /** What is known of a worktree without reading it. Without it the alpha says `ready` and no more. */
+  /** See `SearchDeps.leftOut`. */
+  readonly leftOut?: ((worktree: string) => ReadonlyMap<string, string>) | undefined;
+  /** What is known of a worktree without reading it.Without it the alpha says `ready` and no more. */
   readonly state?: (worktree: string) => Promise<AlphaState>;
 }
 
@@ -187,7 +189,8 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
         const listed = await deps.reader(worktree).files();
         return { watermark: listed.watermark, files: listed.data };
       }),
-    searchText: (worktree, words, options) => mapped(() => searchSnapshot({ tree: deps.tree, worktree }, words, options)),
+    searchText: (worktree, words, options) =>
+      mapped(() => searchSnapshot({ tree: deps.tree, worktree, leftOut: deps.leftOut?.(worktree) }, words, options)),
     sourceOf: (worktree, file) =>
       mapped(async () => {
         const facts = await deps.reader(worktree).fileFacts(file);

@@ -545,19 +545,21 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
 
   // While a first index runs, the worktree reads as empty until the store holds something of it (D-02).
   const readerAt = (worktree: string) => (indexingFirst.has(worktree) ? emptyUntilStored(store.at(worktree)) : store.at(worktree));
+  /** See {@link Indexer.leftOut}. A follower has no Indexer, and knows of no such file. */
+  const leftOut = (worktree: string): ReadonlyMap<string, string> => indexer?.leftOut(worktree) ?? new Map<string, string>();
   const notIndexedFiles = createNotIndexed({
     tree,
     extensions: () => followerModulesLazy.extensions(),
     maxBytes: maxFileBytes,
     ...(projectProvider === undefined ? {} : { outputs: createOutputFilter(projectProvider).exclude }),
-    failed: (worktree) => new Set(indexer?.status().failed.flatMap((each) => (each.worktree === worktree ? [each.path] : []))),
+    leftOut: (worktree) => leftOut(worktree),
     // A follower has no Indexer. A wake and a first index read the whole worktree, so they need no telling.
     hand: (worktree, file) => {
       if (!leaseLost && !waking.has(worktree) && !indexingFirst.has(worktree)) indexer?.submit(worktree, file);
     },
   });
   /** What `withReader` lends: what Query reads through. */
-  const view: ReadView = { at: readerAt, text: tree, config: resolveQueryConfig(undefined), notIndexed: notIndexedFiles };
+  const view: ReadView = { at: readerAt, text: tree, config: resolveQueryConfig(undefined), notIndexed: notIndexedFiles, leftOut };
 
   /** What a worktree's Code Map was when it fell asleep: what `status` shows of it until it is woken. */
   const rested = new Map<string, MapReading>();
@@ -574,6 +576,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     // Any path does: the watermark of every read lists the files whose facts are old or not there yet.
     const old = entry === undefined || entry.stalePaths === 0 ? [] : (await store.at(root).fileFacts('')).watermark.stalePaths;
     const known = indexer?.unread(root);
+    // A file that was tried at its content and left out of the index is not one that waits to be read.
+    const left = leftOut(root);
     const unsure =
       known === undefined ||
       !known.watched ||
@@ -587,7 +591,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       tiers: activeTiers(),
       stored: entry !== undefined,
       ...(entry === undefined ? {} : { seq: entry.seq }),
-      unread: [...new Set([...old, ...(known?.paths ?? [])])],
+      unread: [...new Set([...old.filter((file) => !left.has(file)), ...(known?.paths ?? [])])],
       unsure,
     };
   }

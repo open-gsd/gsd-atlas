@@ -41,6 +41,12 @@ import type {
  */
 const REFRESH_CHUNK = 256;
 
+/**
+ * The failures that only other content can change: the file is over the cap, or its parse ends without facts. A parse
+ * that ran out of time, a read that failed, a file that did not stand still: there another try can succeed.
+ */
+const CONTENT_FAILURES: ReadonlySet<string> = new Set<string>([SOURCE_TREE_CODES.sourceTooLarge, 'parse_failed', 'match_limit_exceeded']);
+
 const finiteAtLeast0 = (value: number): boolean => Number.isFinite(value) && value >= 0;
 const integerAtLeast0 = (value: number): boolean => Number.isInteger(value) && value >= 0;
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -152,6 +158,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
   const unsubscribes: Array<() => Promise<void>> = [];
   const problems = new Map<string, WatchProblemRecord>();
   const failures = new Map<string, FailedPath>();
+  /** For the paths of `failures` where it is known: the hash of the content that was tried. */
+  const tried = new Map<string, string>();
   const counters: ProcessCounters = { batched: 0, running: 0 };
   /** The worktrees `start` and `attach` cover, by root. */
   const covered = new Map<string, Covered>();
@@ -313,6 +321,10 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       if (result.outcome === 'failed') {
         const code = result.code ?? 'internal_error';
         failures.set(key, { worktree, path: result.path, code });
+        if (result.tried === undefined) tried.delete(key);
+        else tried.set(key, result.tried);
+        // One that another try can not change was read: it is left out of the index, not waiting to be read.
+        if (CONTENT_FAILURES.has(code) && result.tried !== undefined) wasRead(worktree, result.path);
         notify({ kind: 'failed', worktree, path: result.path, code });
         continue;
       }
@@ -769,6 +781,18 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     });
   }
 
+  /** See {@link Indexer.leftOut}. */
+  function leftOut(worktree: string): ReadonlyMap<string, string> {
+    const left = new Map<string, string>();
+    for (const [key, each] of failures) {
+      const hash = tried.get(key);
+      if (each.worktree !== worktree || hash === undefined || !CONTENT_FAILURES.has(each.code)) continue;
+      // A path that an event named since is to be read again.
+      if (heard.get(worktree)?.has(each.path) !== true) left.set(each.path, hash);
+    }
+    return left;
+  }
+
   function status(): IndexerStatus {
     return {
       queued: queue.pending() + Math.max(0, counters.batched - counters.running),
@@ -946,8 +970,11 @@ export function createIndexer(deps: IndexerDeps): Indexer {
 
     status,
 
+    leftOut,
+
     unread(worktree: string): IndexerUnread {
-      const failed = [...failures.values()].filter((each) => each.worktree === worktree).map((each) => each.path);
+      const left = leftOut(worktree);
+      const failed = [...failures.values()].filter((each) => each.worktree === worktree && !left.has(each.path)).map((each) => each.path);
       const slot = slots.get(worktree);
       return {
         paths: [...new Set([...(heard.get(worktree) ?? []), ...failed])].sort(compareCodeUnits),

@@ -247,3 +247,4 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `docs/reference/mcp.md`, the server instructions, the row `cursor`, the paragraph on the result of the intent tools and the row `not_built` | not measured | open | Changed. |
 | `docs/reference/cli.md`, the bullet on `ask history` and the usage line of `gsd-atlas history` | not measured | open | One new bullet, one changed line. |
 | `README.md` and `docs/reference/alpha-limitations.md`, the sentence on the questions that give no result | not measured | open | Changed: `atlas_history` is not in it. |
+| `docs/reference/mcp.md`, the sentences on new files and on files that the index cannot take, at the gap `stale`, in the incomplete field and at `behind` | not measured | open | New. |

@@ -231,7 +231,7 @@ function couldLoad(deps: CompletenessDeps, own: ReadonlySet<string>): (name: str
 }
 
 /** What `work` gives; undefined where the time of the question is over before it ends. */
-function unlessLate<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
+export function unlessLate<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
   if (signal === undefined) return work;
   const late = new Promise<undefined>((resolve) => {
     if (signal.aborted) resolve(undefined);

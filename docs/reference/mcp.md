@@ -169,11 +169,13 @@ Atlas does not use an item when no language module reads its kind of file, such 
 
 Only the alpha back-end of the Code Map reads `pending`. Where Atlas would ask codegraph, it asks the alpha instead, and the answer has the gap `pending_answered_by_alpha`. At this time, the alpha back-end gives each answer.
 
-The gap `stale` says that the back-end that answered has not read all changes to the files. `about` is the number of files that Atlas has not read. It is empty when the number is not known, for example when nothing watches the worktree. The answer then also has the degraded code `stale`. A file that Atlas read from `pending` is not in the number. The state of each back-end is in [`code_map`](#code-map) of `atlas_status`.
+The gap `stale` says that the back-end that answered has not read all changes to the files. `about` is the number of files that Atlas has not read. It is empty when the number is not known, for example when nothing watches the worktree. The answer then also has the degraded code `stale`. A file that Atlas read from `pending` is not in the number. A target that is not found can be in a new source file. Thus Atlas then also looks for the source files that the index can take and does not hold yet, and `about` gives their number. The state of each back-end is in [`code_map`](#code-map) of `atlas_status`.
 
 #### The incomplete field
 
 The index does not follow each way in which code takes a name. Thus Atlas also does a text search, as a whole word, in the indexed files for the name of each symbol target. For a file target it looks for the names that the file exports, at most 10 for each file. A match is not a user. It is a place to examine. With `depth` 0 no users are asked for, and the field is absent.
+
+A file that the index does not hold is not examined. Atlas cannot take a file into the index when it is too large, when it is binary, or when it cannot be parsed. A binary file is not examined. Where the index holds the path of one of the other two kinds, the text search reads the file, within its limits, and a name in it puts the file in `check`. The loads of such a file from calculated paths are not known, and they are not counted. While the file has the content that Atlas tried, it is not in `changed` and not in the number of the gap `stale`.
 
 | Field | What it holds |
 |-------|---------------|
@@ -182,7 +184,7 @@ The index does not follow each way in which code takes a name. Thus Atlas also d
 | `check` | At most 20 files to examine, by path. Each holds a name, or loads a module from a calculated path that could name a file of the targets. Each has `path`, at most 5 `lines`, and `in_text_only: true` where the names are only in comments and strings of the file. Where there are more than 20 files, those that hold a name are chosen first. |
 | `check_total` | The number of files to examine, also those that `check` does not name. |
 | `computed_total` | The number of files, not counted in `check_total`, that load a module from a calculated path whose end Atlas does not know. Such a path can name any file. |
-| `changed` | The files that changed after Atlas read the index, by path. A new source file that the index does not hold is one of them. |
+| `changed` | The files that changed after Atlas read the index, by path. A new source file that the index can take and does not hold yet is one of them. |
 | `changed_total` | The number of those files. |
 | `watermark` | `seq` of the index that the lists were compared with. |
 
@@ -427,7 +429,7 @@ The Code Map is the part of Atlas that `atlas_impact` asks. `code_map` shows wha
 | `reason` | Only when `state` is `failed`: `no_index`, `closed` or `internal_error`. The text of the failure is not given. |
 | `as_of` | `last_request` when the worktree is asleep. The entry is then what it was when the worktree fell asleep. |
 
-The alpha is `behind` when a file that changed is not read yet, when a first look at the worktree runs, and when nothing watches the worktree. It is also `behind` in a process that does not hold the writer lease, and for a worktree that this process has not used.
+A file that Atlas tried and cannot take into the index at its content is not a file that is not read yet. The alpha is `behind` when a file that changed is not read yet, when a first look at the worktree runs, and when nothing watches the worktree. It is also `behind` in a process that does not hold the writer lease, and for a worktree that this process has not used.
 
 `routing[]` has one entry for each kind of question: `kind`, `languages`, `back_ends` (in the order in which Atlas asks them). Where Atlas also asks a second back-end to compare, the entry has `shadow`. A kind whose languages have different routes has one entry for each. `back_ends` is empty where Atlas has no part for the kind.
 
