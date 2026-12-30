@@ -9,8 +9,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import v8 from 'node:v8';
 import vm from 'node:vm';
-import { DEFAULT_MAX_STDOUT_BYTES, allowAll, createRealRunner } from '../command-runner/index.ts';
-import { bufferedStdoutBytes } from '../command-runner/real.ts';
+import { DEFAULT_MAX_STDOUT_BYTES, allowAll, bufferedStdoutBytes, createRealRunner } from '../command-runner/index.ts';
 import type { CommandResult, CommandRunner, CommandSpec, CommandStream } from '../command-runner/index.ts';
 import { createTempGitRepo } from '../test-kit/index.ts';
 import type { TempGitRepo } from '../test-kit/index.ts';
@@ -379,6 +378,14 @@ describe('the walk over past commits', () => {
     t.diagnostic(`most unread bytes of ${String(Buffer.concat(runner.walks[0]?.printed ?? []).length)} printed: ${String(most)}`);
     assert.ok(most <= bound, `${String(most)} bytes waited for the reader`);
     assert.equal((await runner.walks[0]?.result)?.ok, true);
+
+    // Leaving the walk while git waits for its reader ends git too.
+    for await (const one of walkOf(treeOf(repo, runner), repo.dir, { commit: at })) {
+      assert.equal(one.id, at);
+      while ((runner.walks[1] as Watched).unread() <= MiB) await new Promise((resolve) => setTimeout(resolve, 5));
+      break;
+    }
+    assert.equal((await runner.walks[1]?.result)?.ok, false);
   });
 
   it('reads a history of 6,000 commits whole', BOUND, async (t) => {

@@ -3,8 +3,8 @@
  * before and after. The history answers, the commit cases and Replay read this walk and no other.
  *
  * git's output is read as a stream and taken apart at the NUL bytes, part by part, so no more than the commit that is
- * being read is held here. A commit is given when the next one begins, or when git has ended well: a cut output never
- * gives a commit with half its files.
+ * being read is held here, and the runner holds at most about 1 MiB that was not read yet. A commit is given when the
+ * next one begins, or when git has ended well: a cut output never gives a commit with half its files.
  */
 import type { CommandRunner } from '../command-runner/index.ts';
 import { commitNotFound, gitRefused, historyFailure, historySpec, lookIsOver } from './timeline.ts';
@@ -14,6 +14,8 @@ import { isObjectId } from './validate.ts';
 
 /** The largest number the gate takes after `-n`. */
 const MOST_COMMITS = 999_999;
+/** How much of git's output may wait for a caller that is slower than git; then git waits. */
+const MOST_UNREAD_BYTES = 1024 * 1024;
 /** The longest one field (a subject or a path) may be before the output is taken for broken. */
 const MOST_FIELD_BYTES = 16 * 1024 * 1024;
 
@@ -140,7 +142,10 @@ export async function* walkCommits(source: WalkSource, worktree: string, questio
   const { commit, limit } = question;
   const form = [...(limit === undefined ? [] : ['-n', String(limit)]), '--no-merges', '--no-renames', '--root', '--raw', '-z', '--no-abbrev', commit];
   // The whole history is read in parts, so the runner's cap on what a command prints does not apply to it.
-  const spec = historySpec('walk', form, { worktree, env: source.env, maxStdoutBytes: Number.MAX_SAFE_INTEGER });
+  const spec = {
+    ...historySpec('walk', form, { worktree, env: source.env, maxStdoutBytes: Number.MAX_SAFE_INTEGER }),
+    maxUnreadBytes: MOST_UNREAD_BYTES,
+  };
   const stream = source.runner.stream(spec, { repo: source.repo, ...(signal === undefined ? {} : { signal }) });
   try {
     const reader = createReader();

@@ -487,9 +487,10 @@ export interface SourceTree {
   /**
    * `question.commit` and the commits before it that are not merges, newest first in git's order, each with the blob ids
    * of every file before and after (HIST-04). The one reading of past commits: there is no other walk. It is read from one
-   * `git log` as a stream, one commit after the other, and nothing of it is kept. git has no time limit here, as the
-   * caller sets the pace; leaving the loop ends git before the loop is left. The real runner holds what git has printed and
-   * the caller has not read yet, so a caller that is slower than git holds up to the whole output in memory.
+   * `git log` as a stream, one commit after the other, and nothing of it is kept. The caller sets the pace: at most about
+   * 1 MiB of git's output waits for it, and git waits beyond that, so memory does not grow with the history. git has no
+   * time limit here. Leaving a `for await` ends git before the loop is left; a caller that takes the walk by hand has to
+   * call `return()` if it stops early, or git stays.
    *
    * The iteration throws {@link SourceTreeError}: `invalid_argument` before git starts, `commit_not_found`, or
    * `git_failed` when git fails, the look is over or the output is cut; a commit that was not read whole is never given.

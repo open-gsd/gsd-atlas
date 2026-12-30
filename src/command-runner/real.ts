@@ -8,7 +8,8 @@
  * Limits: a spec's `timeoutMs` ends the child with SIGKILL (diagnostic `timeout`; `run()` applies
  * {@link DEFAULT_RUN_TIMEOUT_MS} to a spec that sets none, `stream()` never does); stdout past its cap
  * ends it too (diagnostic `output_cap_exceeded`, error); stderr past its cap is truncated and the child
- * keeps running (`output_cap_exceeded`, warning).
+ * keeps running (`output_cap_exceeded`, warning). A streamed spec with `maxUnreadBytes` also bounds what waits for the
+ * reader: the runner pauses the stdout pipe, never the process, so it works the same on every system.
  *
  * One thing starts outside that path: {@link launchDetached}, for the resident host launcher shape and nothing else.
  */
@@ -76,23 +77,44 @@ export const DEFAULT_RUN_TIMEOUT_MS = 60000;
 /** After a kill, how long to wait for the child's pipes to close before abandoning them (a grandchild may hold them open). */
 const PIPE_GRACE_MS = 1000;
 
+/** How a bounded queue holds back the pipe that feeds it. */
+interface Bound {
+  readonly maxBytes: number;
+  pause(): void;
+  resume(): void;
+  /** The consumer left the loop: nobody will take what is still to come. */
+  abandon(): void;
+}
+
 /** An async queue of byte chunks that backs `CommandStream.stdout`. */
 class ByteQueue implements AsyncIterable<Uint8Array> {
   private items: Uint8Array[] = [];
   private waiters: Array<(r: IteratorResult<Uint8Array>) => void> = [];
   private ended = false;
+  private abandoned = false;
+  /** The bytes of `items`, kept as a sum so that many parts cost no more to count than one. */
+  private held = 0;
+  private readonly bound: Bound | undefined;
+
+  constructor(bound?: Bound) {
+    this.bound = bound;
+  }
 
   push(chunk: Uint8Array): void {
+    if (this.abandoned) return;
     const waiter = this.waiters.shift();
-    if (waiter !== undefined) waiter({ value: chunk, done: false });
-    else this.items.push(chunk);
+    if (waiter !== undefined) {
+      waiter({ value: chunk, done: false });
+      return;
+    }
+    this.items.push(chunk);
+    this.held += chunk.length;
+    if (this.bound !== undefined && this.held > this.bound.maxBytes) this.bound.pause();
   }
 
   /** Bytes delivered by the child but not yet taken by the consumer. */
   get bufferedBytes(): number {
-    let total = 0;
-    for (const item of this.items) total += item.length;
-    return total;
+    return this.held;
   }
 
   end(): void {
@@ -104,12 +126,21 @@ class ByteQueue implements AsyncIterable<Uint8Array> {
     return {
       next: (): Promise<IteratorResult<Uint8Array>> => {
         const item = this.items.shift();
-        if (item !== undefined) return Promise.resolve({ value: item, done: false });
+        if (item !== undefined) {
+          this.held -= item.length;
+          if (this.bound !== undefined && this.held <= this.bound.maxBytes / 2) this.bound.resume();
+          return Promise.resolve({ value: item, done: false });
+        }
         if (this.ended) return Promise.resolve({ value: undefined, done: true });
         return new Promise((resolve) => this.waiters.push(resolve));
       },
       return: (): Promise<IteratorResult<Uint8Array>> => {
         this.items = [];
+        this.held = 0;
+        if (this.bound !== undefined) {
+          this.abandoned = true;
+          this.bound.abandon();
+        }
         return Promise.resolve({ value: undefined, done: true });
       },
     };
@@ -216,7 +247,26 @@ export function createRealRunner(opts: RealRunnerOptions = {}): CommandRunner {
 
     const maxOut = spec.maxStdoutBytes ?? DEFAULT_MAX_STDOUT_BYTES;
     const maxErr = spec.maxStderrBytes ?? DEFAULT_MAX_STDERR_BYTES;
-    const queue = streaming ? new ByteQueue() : undefined;
+    const unreadBound =
+      spec.maxUnreadBytes !== undefined && Number.isFinite(spec.maxUnreadBytes) && spec.maxUnreadBytes > 0 ? spec.maxUnreadBytes : undefined;
+    /** Set by kill(): from then on the pipe is drained, so that it can close. */
+    let killing = false;
+    const queue = streaming
+      ? new ByteQueue(
+          unreadBound === undefined
+            ? undefined
+            : {
+                maxBytes: unreadBound,
+                pause: () => {
+                  if (!killing) stdout.pause();
+                },
+                resume: () => {
+                  if (stdout.isPaused()) stdout.resume();
+                },
+                abandon: () => kill(),
+              },
+        )
+      : undefined;
     const outChunks: Buffer[] = [];
     const errChunks: Buffer[] = [];
     const diagnostics: Diagnostic[] = [];
@@ -263,6 +313,9 @@ export function createRealRunner(opts: RealRunnerOptions = {}): CommandRunner {
 
     const kill = (): void => {
       if (finished) return;
+      killing = true;
+      // A paused pipe would never report its end.
+      if (stdout.isPaused()) stdout.resume();
       child.kill('SIGKILL');
       grace ??= setTimeout(() => {
         // A grandchild can keep the pipes open after the direct child is gone; stop waiting for them.
@@ -328,6 +381,8 @@ export function createRealRunner(opts: RealRunnerOptions = {}): CommandRunner {
     const limit = own ?? (streaming ? undefined : defaultTimeoutMs);
     if (limit !== undefined) {
       timer = setTimeout(() => {
+        // Only a bounded stream is ever paused. Its child may have ended long ago and only the reader be missing.
+        if (stdout.isPaused() && (child.exitCode !== null || child.signalCode !== null)) return;
         timedOut = true;
         diagnostics.push(
           diagnostic(COMMAND_CODES.timeout, 'error', `${spec.executable} was stopped after ${limit} ms`, spec.executable),
