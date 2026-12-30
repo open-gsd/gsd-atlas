@@ -145,3 +145,13 @@ Words that stay although the standard does not allow them, or gives them a diffe
 No term was added to `GLOSSARY.md`. Software names such as seam, envelope, cursor, wrapper, shim and marker are technical names with no entry.
 
 `okf/atlas/exceptions/node-sqlite.md` is not in this table. Plan 06-22 has it.
+
+## Results of plan 06-22: the `node:sqlite` exception
+
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the text checked it and required no correction. Four optional changes from the review were then made. The reviewer did not read the text again after them.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `okf/atlas/drafts/exceptions/node-sqlite.md`, the new text of `okf/atlas/exceptions/node-sqlite.md` | pass | pass | Short sentences in the active voice. "may" in the title is "is permitted to", and `node:sqlite` is in code marks. "through the module that comes with Node" is "with the module, which is a part of Node". "so that the package needs no native build to work" is "to make sure that it is not necessary to compile native code for the package to operate". "choice" is "decision". "used behind one adapter" is "In `src`, only the adapter in `src/sqlite` uses the module". "tests the driver" is "does a test of the driver". "A second driver is kept working behind the same interface" is "Atlas also makes sure that a second driver with the same interface continues to operate". "is therefore met in one folder" is "it is sufficient to change the code in one folder". "asks for nothing outside it" is "is applicable only to `src/sqlite`". After the review: the last sentence names `src/sqlite`, "with the same interface" stands with the second driver, "Only one adapter, in `src/sqlite`," is "only the adapter in `src/sqlite`", and "selection" is "decision". "In `src`" was added with the third change, because scripts outside `src` also import the module. |
+
+Words that stay as technical names with no entry in `GLOSSARY.md`: "store", "driver", "database", "interface", "module", "folder", "native code" and `ADR 8 (Proposed)`, where "Proposed" is the status of the record. "adapter" is a term of `GLOSSARY.md`, but the entry there is about a question to a different program. Here it is the code between Atlas and a database driver.
