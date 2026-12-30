@@ -364,6 +364,27 @@ describe('gsd-atlas rules refresh', () => {
     for (const part of ['turned off', 'providers.disabled', 'nodejs-api-data']) assert.ok(off.out().includes(part), off.out());
   });
 
+  it('a repaired catalog is named, with what was built and what is missing while the download is off', async () => {
+    const repaired = harness({ replies: [refreshReply({ off: true, repaired: true, built: [source('a'), source('b')], kept: [], failed: [] })] });
+    assert.equal(await repaired.run(['rules', 'refresh']), EXIT_OK);
+    for (const part of ['damaged', 'built again', '2 built', "Node's data is missing", 'providers.disabled', 'nodejs-api-data']) {
+      assert.ok(repaired.out().includes(part), repaired.out());
+    }
+
+    const empty = harness({ replies: [refreshReply({ off: true, repaired: true, built: [], kept: [], failed: [] })] });
+    assert.equal(await empty.run(['rules', 'refresh']), EXIT_OK);
+    for (const part of ['damaged', 'removed', 'nothing', "Node's data is missing", 'nodejs-api-data']) assert.ok(empty.out().includes(part), empty.out());
+    assert.ok(!empty.out().includes('built again'), empty.out());
+
+    const failed = harness({ replies: [refreshReply({ off: true, repaired: true, built: [], kept: [], failed: [{ source: source('c'), reason: 'not_readable' }] })] });
+    assert.equal(await failed.run(['rules', 'refresh']), EXIT_FAILURE);
+    assert.ok(failed.out().includes(`${source('c')}: not_readable`), failed.out());
+
+    const off = harness({ replies: [refreshReply({ off: true, built: [], kept: [], failed: [] })] });
+    assert.equal(await off.run(['rules', 'refresh']), EXIT_OK);
+    assert.ok(off.out().includes('missing until the download is allowed'), off.out());
+  });
+
   it('--json prints the reply, with the same exit code', async () => {
     const reply = refreshReply({ built: [], kept: [], failed: [{ source: source('a'), reason: 'offline' }] });
     const h = harness({ replies: [reply] });
