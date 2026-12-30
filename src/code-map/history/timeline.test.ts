@@ -236,6 +236,10 @@ describe('the commits of a symbol', () => {
     const list = await onlyList({ ...where, deps: { ...where.deps, tree: without } }, symbol('beta'));
     assert.deepEqual(ids(list), []);
     assert.deepEqual(list.gaps, ['history_unavailable']);
+
+    // The same where Atlas can not read the definitions of the commit.
+    const unread = await onlyList({ ...where, deps: { ...where.deps, tree: without, parse: () => Promise.resolve(undefined) } }, symbol('beta'));
+    assert.deepEqual([ids(unread), unread.gaps], [[], ['history_unavailable']]);
   });
 
   it('pages a symbol ten at a time', BOUND, async (t) => {

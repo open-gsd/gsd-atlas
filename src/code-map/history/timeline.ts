@@ -358,7 +358,11 @@ async function symbolList(reading: Reading, sought: Sought): Promise<Found> {
     gaps: [...more, ...(history.failed === undefined ? [] : [history.failed]), ...gaps],
   });
   const none: History = { commits: [], ended: true };
-  const ofTheFile = async (why: HistoryGapCode): Promise<Found> => found(await historyOf(reading, path), why);
+  /** The history of the file in place of the symbol's. Where git gives that neither, no list is there for `why` to name. */
+  const ofTheFile = async (why: HistoryGapCode): Promise<Found> => {
+    const whole = await historyOf(reading, path);
+    return whole.failed === undefined ? found(whole, why) : found(whole);
+  };
 
   const content = await reading.content(commit, path);
   if (content === 'absent') return found(none, 'symbol_not_committed');
@@ -370,11 +374,7 @@ async function symbolList(reading: Reading, sought: Sought): Promise<Found> {
   if (symbol === undefined) return found(none, 'symbol_not_committed');
 
   const history = await historyOf(reading, path, linesOf(symbol));
-  if (history.failed === 'history_unavailable') {
-    const whole = await historyOf(reading, path);
-    // Where git gives no history of the file either, the list is not that one.
-    return whole.failed === undefined ? found(whole, 'symbol_history_unavailable') : found(whole);
-  }
+  if (history.failed === 'history_unavailable') return ofTheFile('symbol_history_unavailable');
   const kept = await commitsWithName(reading, path, qualifiedName, history.commits);
   // An empty list is not one of a different definition.
   if (kept === undefined) return found(history, ...(history.commits.length === 0 ? [] : unsure));
