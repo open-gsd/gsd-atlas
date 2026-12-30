@@ -7,7 +7,7 @@
 import type { Diagnostic, FileFacts } from '../facts/index.ts';
 import { extractFileFacts } from '../grammar-engine/index.ts';
 import type { GrammarEngine, GrammarRunResult, LoadedGrammar } from '../grammar-engine/index.ts';
-import { grammarVersionOf, readModuleInputs, resolveModules } from '../lang/index.ts';
+import { grammarVersionOf, readGrammarVersion, readModuleInputs, resolveModules } from '../lang/index.ts';
 import type { ModuleEntry, Roots } from '../lang/index.ts';
 
 export type ExtractOutcome =
@@ -17,6 +17,12 @@ export type ExtractOutcome =
   /** The module could not load or the engine could not run; `code` is stable (`parse_timeout`, `wasm_hash_mismatch`, ...). */
   | { readonly kind: 'failed'; readonly code: string };
 
+/** The version one module writes facts with now. */
+export interface ModuleVersion {
+  readonly module: string;
+  readonly grammarVersion: string;
+}
+
 export interface ModuleHost {
   /** Lower-case extensions with the dot (`.ts`) that a loaded module claims and serves, sorted. */
   extensions(): readonly string[];
@@ -24,6 +30,12 @@ export interface ModuleHost {
   extract(path: string, text: string, contentHash: string): Promise<ExtractOutcome>;
   /** Release every grammar this host loaded. Safe to call twice. */
   dispose(): Promise<void>;
+}
+
+/** A host that also says which version each of its modules writes facts with now: what an Indexer needs to mark older facts. */
+export interface VersionedModuleHost extends ModuleHost {
+  /** One entry for each module that serves an extension; a module whose version cannot be read is left out. */
+  versions(): readonly ModuleVersion[];
 }
 
 export interface ModuleHostOptions {
@@ -54,7 +66,7 @@ function codeOf(error: unknown, fallback: string): string {
   return typeof code === 'string' && code !== '' ? code : fallback;
 }
 
-export function createModuleHost(options: ModuleHostOptions): ModuleHost {
+export function createModuleHost(options: ModuleHostOptions): VersionedModuleHost {
   const { modules } = resolveModules(options.roots);
   const byExtension = new Map<string, ModuleEntry>();
   for (const entry of modules) {
@@ -86,6 +98,12 @@ export function createModuleHost(options: ModuleHostOptions): ModuleHost {
 
   return {
     extensions: () => claimed,
+
+    versions: () =>
+      [...new Set(byExtension.values())].flatMap((entry) => {
+        const grammarVersion = readGrammarVersion(entry.dir);
+        return grammarVersion === undefined ? [] : [{ module: entry.name, grammarVersion }];
+      }),
 
     async extract(path, text, contentHash): Promise<ExtractOutcome> {
       const entry = byExtension.get(extensionOf(path));

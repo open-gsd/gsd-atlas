@@ -211,7 +211,13 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     return work;
   };
 
-  /** The writer slot. Never after a stop: a caller that was still starting would take it and nothing would give it back. */
+  /** Done when the writer taken last has marked the facts that another version of a module wrote. */
+  let marked: Promise<unknown> = Promise.resolve();
+
+  /**
+   * The writer slot. Never after a stop: a caller that was still starting would take it and nothing would give it back.
+   * Taking it marks the facts behind that another version of a module wrote, before anything is written with it.
+   */
   function takeWriter(): Writer {
     assertRunning();
     if (writer !== undefined) return writer;
@@ -223,7 +229,18 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       }
       throw error;
     }
-    return writer;
+    const taken = writer;
+    marked = Promise.all(host.versions().map((version) => taken.markStale(version)));
+    // A failure reaches the callers that wait for the marking.
+    marked.catch(() => {});
+    return taken;
+  }
+
+  /** The writer slot, once the marking that came with it is done. */
+  async function writerAfterMarking(): Promise<Writer> {
+    const taken = takeWriter();
+    await marked;
+    return taken;
   }
 
   /** Ask git for the worktrees again and remember them by root. */
@@ -417,7 +434,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     let taken: ReadonlyMap<string, number> = new Map();
     const kept = keptFor(worktree);
     try {
-      const report = await reconcileWorktree(ctx, takeWriter(), { worktree, ref }, priority, {
+      const report = await reconcileWorktree(ctx, await writerAfterMarking(), { worktree, ref }, priority, {
         touched,
         ...(kept === undefined ? {} : { kept }),
         covering: (paths) => {
@@ -757,7 +774,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           const info = await resolveWorktree(worktree, true);
           const ref = info.branch ?? info.head ?? 'HEAD';
           const startedAt = deps.clock.now();
-          return runBuild(ctx, takeWriter(), { worktree, ref }, (results, departed) => {
+          return runBuild(ctx, await writerAfterMarking(), { worktree, ref }, (results, departed) => {
             account(worktree, results, new Map(), startedAt);
             for (const rel of departed) failures.delete(keyOf(worktree, rel));
           });
@@ -785,7 +802,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         }
       }
       // Told to cover nothing yet: the writer slot is still taken now, so that upkeep cannot take it from a later attach.
-      if (options.worktrees !== undefined && targets.length === 0) takeWriter();
+      if (options.worktrees !== undefined && targets.length === 0) await writerAfterMarking();
       armIdle();
       // Every subscription first, so an edit made while the first Reconcile runs is not missed.
       await watchGitDir(await commonDirOf());

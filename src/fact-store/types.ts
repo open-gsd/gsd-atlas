@@ -412,8 +412,9 @@ export interface Writer {
    * Attach an existing content hash to a path without new facts: branch switches and renames re-use facts
    * the store already holds. `committed` when the path now maps to `hash`; `unchanged` when it already did
    * (idempotent); `rejected` with the diagnostic code `hash_unknown` when the store holds no facts for
-   * `hash` (a collected or never-committed hash), in which case nothing is written. Advances the watermark
-   * only on `committed`.
+   * `hash` (a collected or never-committed hash), and with `facts_stale` when the facts it holds are marked
+   * stale, also for a path that maps to them already: the caller extracts the file instead. A rejected link
+   * writes nothing. Advances the watermark only on `committed`.
    */
   link(worktree: WorktreeId, path: string, hash: string): Promise<CommitResult>;
 
@@ -429,8 +430,9 @@ export interface Writer {
   dropOverlay(worktree: WorktreeId): Promise<void>;
 
   /**
-   * Mark every file extracted by `module` at an older `grammarVersion` as stale, so it is re-indexed lazily
-   * while its still-valid facts keep serving with `degraded: ['stale']`. Returns how many files were marked.
+   * Mark every file extracted by `module` at another `grammarVersion` as stale, so it is re-indexed lazily
+   * while its still-valid facts keep serving with `degraded: ['stale']`. A retired file is marked too.
+   * Returns how many files were marked.
    */
   markStale(selector: { readonly module: string; readonly grammarVersion: string }): Promise<number>;
 

@@ -11,6 +11,7 @@ import { createGrammarEngine } from './engine.ts';
 import { extractFileFacts, scanAdrMentions } from './extract.ts';
 import { createFakeGrammarEngine } from './fake.ts';
 import { GRAMMAR_LIMITS } from './limits.ts';
+import type { FileFacts } from '../facts/index.ts';
 import type { Capture, GrammarRunResult, QueryKind } from './types.ts';
 
 /** Scripted captures exercise the capture-name vocabulary independent of any grammar. */
@@ -1253,6 +1254,216 @@ describe('scanAdrMentions', () => {
         predicate.test(text);
         assert.ok(Date.now() - started < 1000, `${moduleName}: wall clock smoke check`);
       }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Names read from a variable that holds a module (plan 06-31, MAP-19)
+
+const MODULE_NAMES = ['typescript', 'javascript'] as const;
+
+/** The member sites of the facts as `name@line:column`, with `from <path>` when the site has an origin. */
+function memberSites(facts: FileFacts): string[] {
+  return facts.refSites
+    .filter((site) => site.kind === 'member')
+    .map(
+      (site) =>
+        `${site.name}@${String(site.span.startLine)}:${String(site.span.startColumn)}${site.importPath === undefined ? '' : ` from ${site.importPath}`}`,
+    );
+}
+
+/** The sites of one name, as `kind from <path>`. */
+function sitesOf(facts: FileFacts, name: string): string[] {
+  return facts.refSites
+    .filter((site) => site.name === name)
+    .map((site) => `${String(site.kind)} from ${site.importPath ?? 'nowhere'}`);
+}
+
+describe('extractFileFacts: names read from a variable that holds a module (real grammars)', () => {
+  const reads = [
+    'use(limits.MAX);',
+    'limits.MIN = 1;',
+    "use('café \u{1F600}', limits.STEP);",
+    'use(limits.deep.other, limits?.LAST);',
+    'limits.clamp(1);',
+  ];
+  const expected = ['MAX@1:11', 'MIN@2:7', 'STEP@3:22', 'deep@4:11', 'LAST@4:31', 'clamp@5:7'].map((site) => `${site} from ./limits`);
+
+  it('a member read from a module variable is a reference', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      for (const binding of ["const limits = require('./limits');", "import * as limits from './limits';"]) {
+        const { facts, diagnostics } = await extractWithModule(moduleName, [binding, ...reads, ''].join('\n'));
+        assert.deepEqual(diagnostics, []);
+        assert.deepEqual(memberSites(facts), expected, `${moduleName}: ${binding}`);
+        assert.deepEqual(validateFileFacts(facts), []);
+      }
+    }
+    const equals = await extractWithModule('typescript', ["import limits = require('./limits');", ...reads, ''].join('\n'));
+    assert.deepEqual(memberSites(equals.facts), expected, 'import x = require()');
+  });
+
+  it('a read stays when the variable is given a new value later', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      const source = ["let limits = require('./limits');", 'limits = other;', 'use(limits.MAX);', ''].join('\n');
+      const { facts } = await extractWithModule(moduleName, source);
+      assert.deepEqual(memberSites(facts), ['MAX@2:11 from ./limits'], moduleName);
+    }
+  });
+
+  it('a name taken out of a module variable by destructuring is a reference, and uses of its alias follow it', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      const source = [
+        "const limits = require('./limits');",
+        'const { MAX } = limits;',
+        'const { MIN: least, STEP = 1, TOP: most = 2 } = limits;',
+        'use(MAX, least, STEP, most);',
+        'function again() { const { MAX } = limits; return MAX; }',
+        '',
+      ].join('\n');
+      const { facts } = await extractWithModule(moduleName, source);
+      assert.deepEqual(
+        memberSites(facts),
+        ['MAX@1:8', 'MIN@2:8', 'STEP@2:20', 'TOP@2:30', 'MAX@4:27'].map((site) => `${site} from ./limits`),
+        moduleName,
+      );
+      assert.deepEqual(sitesOf(facts, 'least'), ['read from ./limits'], moduleName);
+      assert.deepEqual(sitesOf(facts, 'most'), ['read from ./limits'], moduleName);
+      assert.deepEqual(
+        facts.imports.map((site) => site.bindings),
+        [
+          [
+            { imported: '*', local: 'limits' },
+            { imported: 'MAX', local: 'MAX' },
+            { imported: 'MIN', local: 'least' },
+            { imported: 'STEP', local: 'STEP' },
+            { imported: 'TOP', local: 'most' },
+          ],
+        ],
+        `${moduleName}: the names are bound once, in the import of the module`,
+      );
+      assert.deepEqual(validateFileFacts(facts), []);
+    }
+  });
+
+  it('a member of another object is none', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      const source = [
+        "const limits = require('./limits');",
+        'const box = { MAX: 1 };',
+        'use(box.MAX, this.MAX, make().MAX, limits.sub.MAX);',
+        'const { MAX } = box;',
+        'use(MAX);',
+        'box.fill();',
+        '',
+      ].join('\n');
+      const { facts } = await extractWithModule(moduleName, source);
+      assert.deepEqual(memberSites(facts), ['sub@2:42 from ./limits', 'fill@5:4'], `${moduleName}: a member call stays, without an origin`);
+      assert.deepEqual(facts.imports.map((site) => site.bindings), [[{ imported: '*', local: 'limits' }]], moduleName);
+    }
+  });
+
+  it('one destructuring is followed and a second one is not', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      const source = [
+        "const config = require('./config');",
+        'const { nested } = config;',
+        'use(nested.depth);',
+        'const { deeper } = nested;',
+        'use(deeper.none);',
+        '',
+      ].join('\n');
+      const { facts } = await extractWithModule(moduleName, source);
+      assert.deepEqual(
+        memberSites(facts),
+        ['nested@1:8', 'depth@2:11', 'deeper@3:8'].map((site) => `${site} from ./config`),
+        moduleName,
+      );
+    }
+  });
+
+  it('a default import gives a read its origin, and a name taken out of it is not bound to the module', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      const source = ["import cfg from './cfg';", 'const { port } = cfg;', 'use(cfg.host, port);', ''].join('\n');
+      const { facts } = await extractWithModule(moduleName, source);
+      assert.deepEqual(memberSites(facts), ['port@1:8 from ./cfg', 'host@2:8 from ./cfg'], moduleName);
+      assert.deepEqual(facts.imports.map((site) => site.bindings), [[{ imported: 'default', local: 'cfg' }]], moduleName);
+    }
+  });
+
+  it('a module whose queries capture no member reads keeps each of its member sites', () => {
+    const { facts } = extract(runOf([cap('refs', 0, 'reference.member', [1, 4, 1, 7], 'run')]));
+    assert.deepEqual(memberSites(facts), ['run@1:4']);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Imports with a computed path (plan 06-31, MAP-19)
+
+describe('extractFileFacts: imports with a computed path (real grammars)', () => {
+  /** The imports of the facts as `style path` or `style computed`, with the number of bindings. */
+  const importsOf = (facts: FileFacts): string[] =>
+    facts.imports.map((site) => `${String(site.style)} ${site.computed === true ? 'computed' : site.path} ${String(site.bindings?.length ?? 0)}`);
+
+  it('a require or import() with a computed path is an import site with its span and no path', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      const source = [
+        'require(name);',
+        "require('./' + name);",
+        'require(`./locales/${name}`);',
+        "require('./' + name + '.js');",
+        'const made = require(paths.of(name));',
+        'async function later() { await import(name); }',
+        "const chosen = require(flag ? './a' : './b');",
+        '',
+      ].join('\n');
+      const { facts, diagnostics } = await extractWithModule(moduleName, source);
+      assert.deepEqual(diagnostics, [], moduleName);
+      assert.deepEqual(
+        importsOf(facts),
+        ['cjs computed 0', 'cjs computed 0', 'cjs computed 0', 'cjs computed 0', 'cjs computed 0', 'es computed 0', 'cjs computed 0'],
+        moduleName,
+      );
+      assert.deepEqual(
+        facts.imports.map((site) => [site.path, site.span.startLine, site.span.startColumn]),
+        [
+          ['', 0, 0],
+          ['', 1, 0],
+          ['', 2, 0],
+          ['', 3, 0],
+          ['', 4, 13],
+          ['', 5, 31],
+          ['', 6, 15],
+        ],
+        `${moduleName}: no path is guessed`,
+      );
+      assert.deepEqual(validateFileFacts(facts), []);
+    }
+  });
+
+  it('a path that is one literal is not computed, and another function is no import', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      const source = [
+        "require('./a');",
+        'require("./b");',
+        'require(`./c`);',
+        'myRequire(name);',
+        'loader.require(name);',
+        "require.resolve(name);",
+        'require();',
+        "async function later() { await import('./d'); }",
+        '',
+      ].join('\n');
+      const { facts } = await extractWithModule(moduleName, source);
+      assert.deepEqual(importsOf(facts), ['cjs ./a 0', 'cjs ./b 0'], moduleName);
+    }
+  });
+
+  it('a variable bound to a computed require is not a module variable', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      const source = ['const plugin = require(name);', 'use(plugin.run);', ''].join('\n');
+      const { facts } = await extractWithModule(moduleName, source);
+      assert.deepEqual(memberSites(facts), [], moduleName);
     }
   });
 });
