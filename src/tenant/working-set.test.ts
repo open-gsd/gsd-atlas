@@ -6,8 +6,9 @@ import type { TestContext } from 'node:test';
 
 import { FakeClock, makeTempDir, realPath } from '../test-kit/index.ts';
 import type { WorktreeInfo } from '../source-tree/index.ts';
+import { DEFAULT_TENANT_TUNING } from './defaults.ts';
 import { createWorkingSet } from './working-set.ts';
-import type { WorkingSet, WorktreeState } from './working-set.ts';
+import type { Usable, WorkingSet, WorktreeState } from './working-set.ts';
 
 const info = (root: string): WorktreeInfo => ({ path: root, bare: false, prunable: false }) as WorktreeInfo;
 
@@ -26,25 +27,36 @@ interface World {
   hold(root: string): (error?: Error) => void;
   /** Make every wake of `root` fail until `heal` is called. */
   break(root: string): { heal(): void };
+  readonly clock: FakeClock;
+  /** Make the next sleeps of `root` wait; call the result to end them. */
+  holdSleep(root: string): (error?: Error) => void;
+  /** What the set is told about a process that is still starting. */
+  startingWaitMs: number | undefined;
 }
 
 function world(...roots: string[]): World {
   const held = new Map<string, Promise<void>>();
+  const heldSleeps = new Map<string, Promise<void>>();
   const broken = new Set<string>();
+  const gateIn = (into: Map<string, Promise<void>>, root: string): ((error?: Error) => void) => {
+    let end: (error?: Error) => void = () => {};
+    const gate = new Promise<void>((resolve, reject) => {
+      end = (error) => (error === undefined ? resolve() : reject(error));
+    });
+    gate.catch(() => {});
+    into.set(root, gate);
+    return end;
+  };
   const state: World = {
     calls: [],
     known: roots,
     listed: undefined,
     leader: true,
     asked: 0,
-    hold(root) {
-      let end: (error?: Error) => void = () => {};
-      const gate = new Promise<void>((resolve, reject) => {
-        end = (error) => (error === undefined ? resolve() : reject(error));
-      });
-      held.set(root, gate);
-      return end;
-    },
+    hold: (root) => gateIn(held, root),
+    holdSleep: (root) => gateIn(heldSleeps, root),
+    clock: new FakeClock(1_000_000),
+    startingWaitMs: undefined,
     break(root) {
       broken.add(root);
       return { heal: () => void broken.delete(root) };
@@ -53,15 +65,17 @@ function world(...roots: string[]): World {
   };
   Object.assign(state, {
     set: createWorkingSet({
-      clock: new FakeClock(1_000_000),
+      clock: state.clock,
+      limits: DEFAULT_TENANT_TUNING,
+      startingWaitMs: () => state.startingWaitMs,
       wake: async (root) => {
         state.calls.push(`wake ${root}`);
         await held.get(root);
         if (broken.has(root)) throw new Error(`secret text about ${root}`);
       },
-      sleep: (root) => {
+      sleep: async (root) => {
         state.calls.push(`sleep ${root}`);
-        return Promise.resolve();
+        await heldSleeps.get(root);
       },
       known: () => {
         state.asked += 1;
@@ -190,6 +204,179 @@ describe('Working Set', () => {
     assert.deepEqual(w.set.status(), [asleep('/w/a'), asleep('/w/b')]);
     await w.set.use('/w/a');
     assert.deepEqual(w.calls, ['wake /w/a', 'wake /w/b', 'wake /w/a']);
+  });
+});
+
+const SLEEP_AFTER = 30 * 60 * 1000;
+const WAKE_WAIT = 2000;
+
+/** The result without its release function. */
+const answerOf = (used: Usable): Record<string, unknown> => Object.fromEntries(Object.entries(used).filter(([key]) => key !== 'release'));
+
+/** One request that is answered and done. */
+async function request(set: WorkingSet, root: string): Promise<Record<string, unknown>> {
+  const used = await set.use(root);
+  used.release?.();
+  return answerOf(used);
+}
+
+/** Whether `work` has settled yet. */
+function watch<T>(work: Promise<T>): { done: boolean } {
+  const seen = { done: false };
+  const mark = (): void => {
+    seen.done = true;
+  };
+  work.then(mark, mark);
+  return seen;
+}
+
+const idle = (worktree: string): WorktreeState => ({ worktree, state: 'asleep', reason: 'idle' });
+const sleepsOf = (calls: readonly string[]): string[] => calls.filter((call) => call.startsWith('sleep '));
+
+describe('Working Set: sleep, wake and the bounded wait', () => {
+  it('falls asleep after 30 minutes without a request (D-03), and not at the limit', async () => {
+    const w = world('/w/a', '/w/b');
+    await request(w.set, '/w/a');
+    await w.clock.advance(SLEEP_AFTER);
+    await w.set.tidy();
+    assert.deepEqual(sleepsOf(w.calls), [], 'at the limit to the millisecond it stays awake');
+    assert.deepEqual(w.set.status(), [awake('/w/a'), asleep('/w/b')]);
+    await w.clock.advance(1);
+    await w.set.tidy();
+    assert.deepEqual(sleepsOf(w.calls), ['sleep /w/a'], 'one millisecond later it sleeps');
+    assert.deepEqual(w.set.status(), [idle('/w/a'), asleep('/w/b')]);
+    await w.set.tidy();
+    assert.deepEqual(sleepsOf(w.calls), ['sleep /w/a'], 'and is not put to sleep again');
+    assert.equal(DEFAULT_TENANT_TUNING.worktreeSleepAfterMs, SLEEP_AFTER);
+  });
+
+  it('a request in flight keeps its worktree awake, and the time counts from its end', async () => {
+    const w = world('/w/a');
+    const used = await w.set.use('/w/a');
+    await w.clock.advance(31 * 60 * 1000);
+    await w.set.tidy();
+    assert.deepEqual(sleepsOf(w.calls), [], 'a request is in flight');
+    used.release?.();
+    used.release?.();
+    await w.clock.advance(SLEEP_AFTER);
+    await w.set.tidy();
+    assert.deepEqual(sleepsOf(w.calls), [], 'the time counts from the end of the request');
+    await w.clock.advance(1);
+    await w.set.tidy();
+    assert.deepEqual(sleepsOf(w.calls), ['sleep /w/a']);
+  });
+
+  it('work that holds a worktree keeps it awake without waking it', async () => {
+    const w = world('/w/a', '/w/b');
+    await request(w.set, '/w/a');
+    const first = await w.set.hold('/w/a');
+    const second = await w.set.hold('/w/a');
+    await w.set.hold('/w/b');
+    await w.clock.advance(SLEEP_AFTER + 1);
+    await w.set.tidy();
+    first();
+    first();
+    await w.set.tidy();
+    assert.deepEqual(w.calls, ['wake /w/a'], 'one hold is left, and a hold wakes nothing');
+    second();
+    await w.clock.advance(SLEEP_AFTER + 1);
+    await w.set.tidy();
+    assert.deepEqual(w.calls, ['wake /w/a', 'sleep /w/a']);
+  });
+
+  it('an answer waits at most 2,000 ms for a wake (D-05); a second request waits only the rest', async () => {
+    const w = world('/w/a');
+    const release = w.hold('/w/a');
+    const first = w.set.use('/w/a');
+    const firstSeen = watch(first);
+    await turns();
+    await w.clock.advance(1500);
+    const second = w.set.use('/w/a');
+    const secondSeen = watch(second);
+    await turns();
+    await w.clock.advance(499);
+    await turns();
+    assert.equal(firstSeen.done, false);
+    await w.clock.advance(1);
+    await turns();
+    assert.deepEqual([firstSeen.done, secondSeen.done], [true, true], 'both stop waiting at 2,000 ms');
+    assert.deepEqual(answerOf(await first), { usable: true, settled: false });
+    assert.deepEqual(answerOf(await second), { usable: true, settled: false });
+    assert.deepEqual(w.set.status(), [{ worktree: '/w/a', state: 'waking', reason: 'requested' }], 'the wake goes on');
+    assert.deepEqual(answerOf(await w.set.use('/w/a')), { usable: true, settled: false }, 'no new wait');
+    await w.clock.advance(3000);
+    release();
+    await turns();
+    assert.deepEqual(await request(w.set, '/w/a'), { usable: true, settled: true });
+    assert.deepEqual(w.calls, ['wake /w/a'], 'one wake');
+    assert.equal(w.clock.pending(), 0);
+    assert.equal(DEFAULT_TENANT_TUNING.wakeWaitMs, WAKE_WAIT);
+  });
+
+  it('a process that is still starting waits the shorter time', async () => {
+    const w = world('/w/a');
+    w.startingWaitMs = 1500;
+    w.hold('/w/a');
+    const seen = watch(w.set.use('/w/a'));
+    await turns();
+    await w.clock.advance(1500);
+    await turns();
+    assert.equal(seen.done, true);
+  });
+
+  it('a request during a sleep wakes the worktree again, after the sleep has ended', async () => {
+    const w = world('/w/a');
+    await request(w.set, '/w/a');
+    const release = w.holdSleep('/w/a');
+    await w.clock.advance(SLEEP_AFTER + 1);
+    const tidied = w.set.tidy();
+    await turns();
+    assert.deepEqual(w.calls, ['wake /w/a', 'sleep /w/a']);
+    const used = w.set.use('/w/a');
+    await turns();
+    assert.deepEqual(w.calls, ['wake /w/a', 'sleep /w/a'], 'no wake while the sleep runs');
+    release();
+    await tidied;
+    assert.deepEqual(answerOf(await used), { usable: true, settled: true });
+    assert.deepEqual(w.calls, ['wake /w/a', 'sleep /w/a', 'wake /w/a']);
+    assert.deepEqual(w.set.status(), [awake('/w/a')]);
+  });
+
+  it('two tidies at once put each worktree to sleep once', async () => {
+    const w = world('/w/a', '/w/b');
+    await request(w.set, '/w/a');
+    await request(w.set, '/w/b');
+    await w.clock.advance(SLEEP_AFTER + 1);
+    await Promise.all([w.set.tidy(), w.set.tidy()]);
+    assert.deepEqual(sleepsOf(w.calls).sort(), ['sleep /w/a', 'sleep /w/b']);
+  });
+
+  it('a failed sleep is named, and the next worktree is still put to sleep', async () => {
+    const w = world('/w/a', '/w/b');
+    await request(w.set, '/w/a');
+    await request(w.set, '/w/b');
+    w.holdSleep('/w/a')(new Error('secret text about /w/a'));
+    await w.clock.advance(SLEEP_AFTER + 1);
+    await w.set.tidy();
+    assert.deepEqual(w.set.status(), [{ worktree: '/w/a', state: 'asleep', reason: 'sleep_failed' }, idle('/w/b')]);
+    assert.deepEqual(await request(w.set, '/w/a'), { usable: true, settled: true }, 'the next request wakes it');
+  });
+
+  it('close cancels every pending wait', async () => {
+    const w = world('/w/a', '/w/b');
+    w.hold('/w/a');
+    w.hold('/w/b');
+    const waiting = [w.set.use('/w/a'), w.set.use('/w/b')];
+    const seen = waiting.map(watch);
+    await turns();
+    assert.equal(w.clock.pending(), 2);
+    await w.set.close();
+    await turns();
+    assert.equal(w.clock.pending(), 0);
+    assert.deepEqual(
+      seen.map((each) => each.done),
+      [true, true],
+    );
   });
 });
 
