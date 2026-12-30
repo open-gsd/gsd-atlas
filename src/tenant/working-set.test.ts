@@ -881,6 +881,7 @@ describe('Working Set: forgetting (ADR 65 section 2)', () => {
     name.end();
     assert.deepEqual(answerOf(await asked), { usable: false, reason: 'follower', settled: true });
     assert.deepEqual(w.calls, []);
+    assert.deepEqual(w.set.status(), [{ worktree: '/w/a', state: 'asleep', reason: 'follower' }], 'the new one is not noted');
   });
 
   for (const [name, stop] of [

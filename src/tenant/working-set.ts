@@ -232,6 +232,8 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
   let following = false;
   /** How often the lease was lost: a wake that ends after a loss records nothing. */
   let losses = 0;
+  /** How often the roots were replaced or lost one: a read of the store that began before such a change is stale. */
+  let changes = 0;
 
   async function lookAtLease(): Promise<void> {
     const follows = !(await deps.leader());
@@ -273,19 +275,24 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
 
   /** Read what the store knows. Git is asked when that changed, or when `always` is set. */
   async function refresh(always: boolean): Promise<Look | null> {
-    const known = new Set(await deps.known());
-    for (const root of firsts.keys()) known.add(root);
-    const same = known.size === roots.size && [...known].every((root) => roots.has(root));
-    if (!same) {
-      const reals = await Promise.all([...known].map(async (root) => [root, roots.get(root) ?? (await realOf(root))] as const));
-      roots.clear();
-      for (const [root, real] of reals) roots.set(root, real);
-      // One that was named for its first index while the paths were read stays.
-      for (const [root, real] of firsts) roots.set(root, real);
-      for (const root of [...states.keys()]) if (!roots.has(root)) states.delete(root);
-      for (const root of [...unlisted]) if (!roots.has(root)) unlisted.delete(root);
+    for (;;) {
+      const before = changes;
+      const known = await deps.known();
+      const reals = new Map(await Promise.all(known.map(async (root) => [root, roots.get(root) ?? (await realOf(root))] as const)));
+      // A forgetting or a newer read has landed meanwhile: what was read may name a worktree that is gone, or lack one.
+      if (before !== changes) continue;
+      // Nothing is awaited from here to the change. Those that await their first index are taken as they are now.
+      for (const [root, real] of firsts) reals.set(root, real);
+      const same = reals.size === roots.size && [...reals.keys()].every((root) => roots.has(root));
+      if (!same) {
+        changes += 1;
+        roots.clear();
+        for (const [root, real] of reals) roots.set(root, real);
+        for (const root of [...states.keys()]) if (!roots.has(root)) states.delete(root);
+        for (const root of [...unlisted]) if (!roots.has(root)) unlisted.delete(root);
+      }
+      return !same || always ? askGit() : null;
     }
-    return !same || always ? askGit() : null;
   }
 
   /** The known root that names the same folder as `asked`. */
@@ -309,8 +316,9 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
       .map((each) => each.path)
       .sort(compareCodeUnits);
     const root = paths[(await Promise.all(paths.map(realOf))).indexOf(real)];
-    // Another request may have noted it while this one asked. Nothing is awaited from here on.
-    if (root !== undefined && !roots.has(root)) {
+    // Another request may have noted it while this one asked. Nothing is awaited from here on. A lease lost meanwhile
+    // notes nothing: a follower indexes nothing.
+    if (root !== undefined && !following && !roots.has(root)) {
       roots.set(root, real);
       firsts.set(root, real);
     }
@@ -405,6 +413,11 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
     const release = begin(roots.get(root) ?? root);
     try {
       if (unlisted.has(root)) await askGit();
+      // The lease may have been lost since it was looked at: then this is asked again, and answered as a follower.
+      if (following) {
+        release();
+        return use(asked);
+      }
       if (states.get(root)?.state === 'awake') return { ...USABLE, settled: true, release };
       const waking = wakes.get(root) ?? startWaking(root);
       const outcome = await Promise.race([waking.work, waking.late.then(() => undefined)]);
@@ -456,6 +469,7 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
       lastUsedAt.delete(roots.get(root) ?? root);
       written.delete(root);
       roots.delete(root);
+      changes += 1;
       states.delete(root);
       unlisted.delete(root);
       firsts.delete(root);
@@ -484,9 +498,10 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
     const recorded = new Map((await deps.worktreeUse()).map((each) => [each.worktree, each]));
     const entries: WorktreeUseEntry[] = [];
     for (const root of [...checked].sort(compareCodeUnits)) {
-      if (closed || following) break;
       const listed = found.get(root);
       const gone = listed !== undefined && (listed.prunable || (await folderGone(root)));
+      // Asked after the wait: a set that was closed or lost the lease meanwhile forgets nothing.
+      if (closed || following) break;
       // Nothing is awaited from here to the start of a forgetting, so that no request can come in between.
       const key = roots.get(root);
       if (key === undefined || firsts.has(root) || forgetting.has(root)) continue;
