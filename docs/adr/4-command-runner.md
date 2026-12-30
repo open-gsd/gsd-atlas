@@ -201,8 +201,10 @@ Atlas is to answer from git which commits changed a file or a line range, and to
    | Form | Arguments after the common ones |
    |------|---------------------------------|
    | one file | `-n <count> --follow <commit> -- <path>` |
-   | a line range | `-n <count> --no-patch -L<start>,<end>:<path> <commit>` |
-   | the walk | `--no-merges --no-renames --raw -z --no-abbrev <commit>`, with `-n <count>` before these or without it |
+   | a line range | `-n <count> --no-patch -M -L<start>,<end>:<path> <commit>` |
+   | the walk | `--no-merges --no-renames --root --raw -z --no-abbrev <commit>`, with `-n <count>` before these or without it |
+
+   Two of the required arguments keep a setting of the repository from changing an answer. `-M` makes a line range follow a rename though `diff.renames=false`. `--root` makes the walk name the files of a first commit though `log.showRoot=false`.
 
    A commit is a full id of 40 or 64 hexadecimal characters. A count is one to six digits. A line number starts at 1 and has at most nine digits, and the start is not after the end. A path is not empty and holds no NUL byte. Every other argument list is denied: one with an argument missing, doubled, moved or added, with the name of a branch or a tag, or with two paths.
 2. **Why a form and not an entry in the table of options.** The table of the amendment of 2026-10-17 lets every argument pass that does not start with a dash, and it requires none. `log` is safe only when all of its flags are there, and the name of a branch would pass the table.
@@ -214,6 +216,6 @@ Atlas is to answer from git which commits changed a file or a line range, and to
    The other ways are closed by what the gate already required of every git command: the `core.fsmonitor` and `core.hooksPath` settings, and `GIT_NO_LAZY_FETCH` and `GIT_ALLOW_PROTOCOL` against a transport in a partial clone. No form asks for a patch, so the merge driver that `log.diffMerges=remerge` reaches is not started. git starts no pager on a pipe and reads no alias that has the name of one of its own commands.
 4. **Paths are taken by their letters.** Every form requires `GIT_LITERAL_PATHSPECS=1`. Without it, git reads a path as a pattern: `src/[id].ts` also matches `src/i.ts`, and a path that starts with `:(` is an instruction.
 5. **`diff-tree` stays refused,** as `diff`, `show` and `shortlog` do. The raw entries of the walk, with `ls-tree`, give what this phase needs. So the rule of HIST-04 on `diff-tree` holds: no form of it can leave out a flag.
-6. **Limits of the gate.** It checks the shape of an id, not the object behind it: in a SHA-1 repository git reads 64 hexadecimal characters as a name, as it does for `merge-base`. A setting of the repository can still change an answer, without starting anything. With `log.showRoot=false` the walk names no file for a first commit, and with `diff.renames=false` a line range is not followed across a rename.
+6. **Limits of the gate.** It checks the shape of an id, not the object behind it: in a SHA-1 repository git reads 64 hexadecimal characters as a name, as it does for `merge-base`. A setting of the repository can still change an answer, without starting anything. Two are known. With `log.showRoot=false` the history of one file leaves out the first commit of the repository. With a small `diff.renameLimit` the history of one file and of a line range can stop at a commit that renamed the file, edited it and removed or held other files.
 
 Sources: [PRD](../PRD.md); plan 06-36; `src/command-runner/decide.ts`, `src/command-runner/hostile-repo.test.ts`.
