@@ -63,3 +63,32 @@ The reviewer also asked for cuts, because agents read these texts at every start
 - `atlas_history`, `atlas_plan` and `atlas_review` keep the paragraph on source text. A test asks each question tool for it.
 
 The terms that these texts need are in `GLOSSARY.md`, for the team to read at the phase review. "prompt injection" is a technical name and needs no entry.
+
+## Results of plan 06-19: hook, session and refusal messages
+
+The test result below is from `node --test scripts/ste100.test.ts`. The reviewer result is open: the author of these texts does not review them.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| Session context (`CONTEXT_WORDS` in `src/guide/context.ts`) | pass | open | One sentence for each part, with no semicolon. "advising only" is "Atlas only recommends." "Not built yet" is "Tools not available". "Open findings" and "Open checklist items" are "Breaks to correct" and "Checklist items to complete". An empty list of breaks is "none recorded", which claims no more than the record holds. The rule notice, the rule problems and the states of the facts are full sentences. |
+| Lines of a verdict (`VERDICT_WORDS` in `src/guide/blocks.ts`) | pass | open | "Carry on" is "Continue". "Report to" is "Give", with "what you tried" and "the full command for an exception". "Advised, not enforced" is "Atlas only recommends". "Not judged by the edit hook" is "Not checked by the edit hook". |
+| Block of a break (`BLOCK_WORDS` in `src/hook-adapters/block-text.ts`) | pass | open | "blocked" and "held" are "stopped". "already in the file" is "in the file". The parts of a source are joined by commas. `verified_by` and `status` are in code marks. The count of breaks that are not shown is in the active voice. The request for an exception is two sentences. |
+| Block of a break in `gsd-atlas check` (`src/cli/check.ts`) | not measured | open | The same words as the block above, so that the report holds the block of an edit. |
+| Titles and approved ways (`src/rulebook/families/wording.ts`) | pass | open | "ask a person to allow this one by name" is "get the approval of a person for this API". "instead" is deleted. "Every" and "whole" are "All" and "full". "mark as deprecated" is "is not deprecated". "keeps working" is "continues to operate". "Prefer" is "use". "Declare" is "Record". The sentences of a file that loads no Node module use "Atlas only recommends". |
+| Sentences of the facts (`src/rulebook/families/wording.ts`) | pass | open | No change. An exception records a hash of these sentences, so a new word in one of them lists every such exception for review. Words that the standard does not allow can stay in them. The team must decide how to change them. |
+| Adapter lines (`src/hook-adapters/common.ts`) | pass | open | "so Atlas is advising only" is its own sentence. "judge" is "check". "unreachable" is "does not give an answer" and "gave no answer". The result and the command to find the cause are separate sentences. |
+| Messages of the command hooks (`src/bin/hook-command.ts`) | pass | open | "did not hold" is "did not contain". "nothing was asked" is "Atlas got no event". |
+| Sentences and hints of `ask` (`src/guide/ask.ts`) | pass | open | Short sentences. "enforces nothing" is "stops no change". "judge" is "check". Field names are in code marks. The number of breaks that the budget leaves out comes after the reason. |
+| Refusals of `tell` (`src/guide/tell.ts`) | pass | open | "valid" is "correct". "need one" is "must have one". |
+| Notes and sentences of the Host (`src/host/guide.ts`) | pass | open | Short sentences. "advises" is "recommends". "session ledger" is "record of sessions". "page through" is "get the other results". "was unreachable" is "gave no answer". "was not running" is "did not operate", with no semicolon. |
+| Refusals of the Tenant: `notIndexedNoStore`, `notIndexedEnvelope`, `leaseHeldEnvelope` | pass | open | Short sentences. "holds the writer" is "has the writer lease". "answers lease_held" is "gives lease_held". "End" is "Stop". "not available yet" is "It cannot give a build to that process." The commands and the exit code do not change. |
+| `storeUnavailableEnvelope` and the resolver note of a build | pass | open | "cannot answer" is "cannot give an answer". "End" is "stop". "did not finish within its time bound" is "did not complete its work after the build in its time limit". |
+| `worktreeBeingIndexed` | pass | open | "Atlas now indexes" is "Atlas indexes". "not complete yet" is "do not include all files". "later" is "after a short time". |
+| `firstIndexFailed` | pass | open | "failed" is "Atlas could not make". "If it fails again" is "If this occurs again". |
+
+Words that the reviewer should examine with care:
+
+- "published" stays in "with a published test". No allowed word was found that keeps the sense of a test that is documented for this purpose.
+- "reason" stays only in "required-reason API" and its privacy manifest entry. It is now a term of `GLOSSARY.md`.
+
+`GLOSSARY.md` has the new terms Exception, Draft, Planner, Session context, Checklist, Writer lease and Required reason.
