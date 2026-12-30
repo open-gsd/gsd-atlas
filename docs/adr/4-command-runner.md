@@ -173,3 +173,19 @@ The check around a shell command now keeps file hashes in the host's memory, so 
 4. **What Atlas does with the output.** It is hashed together with the stamps of those attribute files, and dropped. It is not logged, stored or sent. The configuration can hold credentials.
 
 Sources: plan 05-69; `src/command-runner/decide.ts`, `src/source-tree/real.ts`, `src/source-tree/kept-hashes.ts`.
+
+## Amendment 2026-12-29: a process list for the memory of a native program (Proposed)
+
+Status of this amendment: Proposed, as the whole record is. Sources: plan 06-25; [5-language-modules](5-language-modules.md), amendment of the same date.
+
+With TypeScript 7.1 or newer, the compiler worker's program is checked by a native program that the compiler package starts, and nearly all of the memory is there. The worker's own watch (amendment of 2026-10-18, point 3) sees the worker alone. That point says that a watch kept in the parent would be a further amendment. This is that amendment. The decisions above and the earlier amendments stand unedited.
+
+1. **One more built-in shape, `process-list`, on macOS only.** The executable is `/bin/ps` by its absolute path, and the arguments are exactly three: `-A`, `-o` and `pid=,ppid=,rss=`. No environment key is allowed. It is exact because every part of it is a literal: nothing that a repository, a configuration or a message of a worker says can reach it, and another program, column, argument, order or variable is denied with nothing started. The composition root puts it into the table on macOS and on no other system.
+2. **What Atlas does with the list.** It names every process of the machine by process id, parent id and resident size, with no name, argument or user. The host takes the compiler worker and every process below it by parent id, keeps two sums (the worker, and what is below it) and drops the rest.
+3. **Linux starts nothing.** The host reads the parent id and the resident size from `/proc/<pid>/status`.
+4. **Windows is not measured.** No process list is in the table there, and Atlas says that the memory of the native program is not measured. The same holds on any system where the list or `/proc` cannot be read.
+5. **The host watches, and only for a worker with a native program.** It reads once a second while a question runs, never two reads at once, and once when the question ends. When the two sums are over the worker's budget, the host ends the worker through the handle the runner gave it, as it does for a protocol violation.
+6. **The native program is not started by the runner.** The TypeScript 7 package starts it itself, inside the worker, from the platform package installed beside it. It inherits the worker's minimal environment. Its end follows from the end of the worker: the worker closes the compiler interface when it ends in the normal way, and when the worker is killed, the program's standard input closes.
+7. **No process is ended by its number.** A process id from a worker's message or from the list is used to add up sizes and for nothing else. The runner ends what it started, through its own handle.
+
+Sources: [PRD](../PRD.md); plan 06-25; `src/command-runner/builtins.ts`, `src/precise-resolver/typescript/native-memory.ts`, `src/precise-resolver/typescript/client.ts`.

@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { compilerWorkerShape, createRealRunner, decide, eslintWorkerShape } from '../command-runner/index.ts';
+import { compilerWorkerShape, createRealRunner, decide, eslintWorkerShape, processListShape } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
 import { SchemaTooNew, catalogFile, findExistingStore, probeStore } from '../fact-store/index.ts';
 import type { ResolveStoreLocationInput } from '../fact-store/index.ts';
@@ -135,10 +135,12 @@ export function createHost(options: HostOptions): Host {
   const grantedTo = (context: RequestContext): UserPermissions | undefined => permissionsFor(context.origin, context.allowBuild, userList());
   const transport = options.transport ?? (composedContext.origin === 'cli' ? 'in-process' : 'stdio');
   // The compiler and linter workers are started only through the runner's exact built-in shapes (plans 03-19 and 05-28),
-  // built here from the running Node and the package's own worker files. A Host given its own runner was composed with them.
+  // built here from the running Node and the package's own worker files; on macOS the process list is one too (plan 06-25).
+  // A Host given its own runner was composed with them.
   const builtinShapes = (): ReturnType<typeof compilerWorkerShape>[] => [
     compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() }),
     eslintWorkerShape({ execPath: process.execPath, workerPath: resolveLinterWorkerPath() }),
+    ...(process.platform === 'darwin' ? [processListShape()] : []),
   ];
   // Git and the built-in workers: this runner needs no user list.
   const getRunner = (): CommandRunner => (runner ??= createRealRunner({ builtinShapes: builtinShapes() }));

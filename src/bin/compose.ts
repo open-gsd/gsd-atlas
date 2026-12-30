@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { compilerWorkerShape, createRealRunner, eslintWorkerShape, hostLauncherShape, launchDetached } from '../command-runner/index.ts';
+import { compilerWorkerShape, createRealRunner, eslintWorkerShape, hostLauncherShape, launchDetached, processListShape } from '../command-runner/index.ts';
 import type { CommandRunner, UserPermissions } from '../command-runner/index.ts';
 import { defaultCacheRoot } from '../fact-store/index.ts';
 import { diagnostic, systemClock } from '../facts/index.ts';
@@ -338,6 +338,8 @@ export interface RunnerOptions {
   readonly origin?: HostOrigin | undefined;
   /** `--allow-build`: an MCP server may use the user's list. Default false. */
   readonly allowBuild?: boolean | undefined;
+  /** Which system's built-ins the runner gets. Defaults to `process.platform`; tests set it. */
+  readonly platform?: NodeJS.Platform | undefined;
 }
 
 /**
@@ -350,11 +352,12 @@ export function makeRunner(options: RunnerOptions): CommandRunner {
   const user = permissionsFor(options.origin ?? 'cli', options.allowBuild === true, options.permissions);
   return createRealRunner({
     env: options.env,
-    // The non-git built-ins (plans 03-19, 03-23 and 05-28): the compiler and linter workers, each accepted only as its
-    // exact shape.
+    // The non-git built-ins (plans 03-19, 03-23, 05-28 and 06-25): the compiler and linter workers, and on macOS the
+    // process list, each accepted only as its exact shape.
     builtinShapes: [
       compilerWorkerShape({ execPath: process.execPath, workerPath: resolveWorkerPath() }),
       eslintWorkerShape({ execPath: process.execPath, workerPath: resolveLinterWorkerPath() }),
+      ...((options.platform ?? process.platform) === 'darwin' ? [processListShape()] : []),
     ],
     ...(user === undefined ? {} : { user }),
   });
