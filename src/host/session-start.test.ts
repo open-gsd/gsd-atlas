@@ -190,3 +190,42 @@ test('a note that can not be written does not fail the event, and no later state
   }
   assert.equal(tries, 1);
 });
+
+test('a session that lives longer than 30 days gets a new start at its next event', async (t) => {
+  const state = makeTempDir();
+  t.after(() => state.cleanup());
+  const world = await makeWorld(t);
+  const root = world.repo.dir;
+  const tree = createSourceTree({ runner: world.runner, repoDir: root, envOverlay: world.repo.envOverlay });
+  let ahead = 0;
+  const clock = { ...systemClock, now: () => systemClock.now() + ahead };
+  const guide = composeGuide({
+    stateDir: state.path,
+    clock,
+    cwd: root,
+    query: () => assert.fail('an event asks no code tool'),
+    resolveRepo: () => Promise.resolve({ worktree: root, tree, identity: { rootCommit: null } } as unknown as Resolved),
+    freshness: () => Promise.resolve('fresh'),
+    diffBeforeWaitMs: 60_000,
+  });
+  t.after(() => guide.close());
+  const tell = (event: object) => guide.tell({ protocol: PROTOCOL_VERSION, kind: 'tell', args: event }, { origin: 'mcp', allowBuild: false });
+  const kept = async (): Promise<SessionStart | undefined> => {
+    const ledger = await openLedger({ file: path.join(state.path, 'guide', 'ledger.db'), clock });
+    try {
+      return ledger.sessionStart(root, 's1');
+    } finally {
+      ledger.close();
+    }
+  };
+
+  await tell(started(root));
+  const first = await kept();
+  assert.deepEqual(pathsOf(first), []);
+  writeFiles(root, { 'made.txt': 'x\n' });
+  ahead = 30 * 24 * 60 * 60 * 1000;
+  await tell(before('e1', root, 'command'));
+  const second = await kept();
+  assert.deepEqual(pathsOf(second), ['made.txt']);
+  assert.ok((second?.startedAt ?? 0) >= (first?.startedAt ?? 0) + ahead);
+});
