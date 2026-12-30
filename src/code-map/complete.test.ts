@@ -3,6 +3,7 @@
 // real repository with the real index and the real search; where a case is about a cap, a made-up tree stands in.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -18,8 +19,9 @@ import type { SourceTree } from '../source-tree/index.ts';
 import { FakeClock, createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
 import { completeness } from './complete.ts';
 import type { CompletenessDeps, Listed } from './complete.ts';
-import { createAlphaBackEnd } from './index.ts';
-import type { BackEnd, Completeness } from './types.ts';
+import { createAlphaBackEnd, createCodeMap } from './index.ts';
+import type { MapAnswer, MapQuestion, TouchOptions } from './index.ts';
+import type { BackEnd, Completeness, TargetRef, TouchAnswer } from './types.ts';
 
 const MODULES_DIR = path.resolve(import.meta.dirname, '..', '..', 'modules');
 
@@ -344,3 +346,327 @@ test('a default export with no name of its own is not searched as a word', async
   assert.deepEqual(answer.why, ['names_not_searched']);
   assert.deepEqual(searched, []);
 });
+
+// The line in the answers of the Code Map.
+
+interface Mapped {
+  /** Puts another back-end in the place of the real one, to make something happen at a known time. */
+  readonly wrap?: (real: BackEnd, repo: Awaited<ReturnType<typeof indexed>>['repo']) => BackEnd;
+  readonly tree?: (real: SourceTree) => Pick<SourceTree, 'readText' | 'hashPaths'>;
+}
+
+async function mapped(t: TestContext, files: Readonly<Record<string, string>>, made: Mapped = {}) {
+  const world = await indexed(t, files);
+  const real = createAlphaBackEnd({ reader: () => world.reader, tree: made.tree?.(world.tree) ?? world.tree });
+  const map = createCodeMap({
+    backEnds: { alpha: made.wrap?.(real, world.repo) ?? real },
+    readText: async (worktree, file) => {
+      const read = await world.tree.readText(worktree, file);
+      return read.kind === 'ok' ? read.text : null;
+    },
+  });
+  const at = { worktree: world.repo.dir, waitMs: 60_000 };
+  return {
+    ...world,
+    real,
+    map,
+    touch: (refs: readonly TargetRef[], options: Omit<TouchOptions, 'worktree'> = {}) => map.touch(refs, { ...at, ...options }),
+    ask: (question: MapQuestion) => map.ask(question, at),
+  };
+}
+
+const LIMIT_REF: readonly TargetRef[] = [{ symbol: 'LIMIT', path: 'limits.ts' }];
+const MEMBER = 'export const read = (bag: any): number => bag.limits.LIMIT;\n';
+
+const usersOf = (answer: TouchAnswer): string[] =>
+  [...answer.users.items, ...answer.tests.items.filter((file) => file.places.length > 0), ...answer.distant.items].map((file) => file.path);
+const toCheck = (answer: TouchAnswer | MapAnswer): string[] => (answer.complete?.check ?? []).map((place) => place.path);
+
+describe('the line in touch', () => {
+  test('it is the first field, before the targets', async (t) => {
+    const world = await mapped(t, { ...FOUR, 'f.ts': MEMBER });
+    const answer = await world.touch(LIMIT_REF);
+    assert.deepEqual(Object.keys(answer).slice(0, 2), ['complete', 'targets']);
+    assert.equal(answer.complete?.complete, false);
+    assert.deepEqual(toCheck(answer), ['f.ts']);
+  });
+
+  test('a list with every file that names the symbol is complete', async (t) => {
+    const world = await mapped(t, FOUR);
+    const answer = await world.touch(LIMIT_REF);
+    assert.deepEqual(usersOf(answer).sort(), LISTED);
+    assert.equal(answer.complete?.complete, true);
+  });
+
+  test('a list without users and no text match says that nobody uses the name', async (t) => {
+    const world = await mapped(t, { 'limits.ts': LIMITS_FILE, 'a.ts': 'export const a = 1;\n' });
+    const answer = await world.touch(LIMIT_REF);
+    assert.deepEqual([usersOf(answer), answer.complete?.complete], [[], true]);
+  });
+
+  test('depth 0 asks for no users, so there is nothing to compare', async (t) => {
+    const world = await mapped(t, { ...FOUR, 'f.ts': MEMBER });
+    assert.equal((await world.touch(LIMIT_REF, { depth: 0 })).complete, undefined);
+  });
+
+  test('a search that is not done in the time of the question is told as cut', async (t) => {
+    const late = new AbortController();
+    const world = await mapped(t, { ...FOUR, 'f.ts': MEMBER }, {
+      wrap: (real) => ({
+        ...real,
+        searchText: (worktree, words, options) => {
+          late.abort();
+          return real.searchText!(worktree, words, options);
+        },
+      }),
+    });
+    const answer = await world.touch(LIMIT_REF, { signal: late.signal });
+    assert.equal(answer.complete?.complete, false);
+    assert.ok(answer.complete.why.includes('search_cut'), answer.complete.why.join());
+  });
+
+  test('a change during the search does not mix two snapshots', async (t) => {
+    let change: (() => void) | undefined;
+    const world = await mapped(t, { ...FOUR, 'f.ts': 'export const f = 1;\n' }, {
+      wrap: (real, repo) => {
+        change = () => repo.write('f.ts', MEMBER);
+        return {
+          ...real,
+          searchText: (worktree, words, options) => {
+            change?.();
+            change = undefined;
+            return real.searchText!(worktree, words, options);
+          },
+        };
+      },
+    });
+    const before = (await world.real.snapshot!(world.repo.dir)).watermark;
+    const answer = await world.touch(LIMIT_REF);
+    assert.equal(answer.complete?.watermark?.seq, before.seq);
+    assert.deepEqual(answer.complete.changed, ['f.ts']);
+    assert.ok(answer.complete.why.includes('files_changed'), answer.complete.why.join());
+    assert.deepEqual(toCheck(answer), []);
+
+    await world.rebuild();
+    const next = await world.touch(LIMIT_REF);
+    assert.deepEqual([next.complete?.changed, toCheck(next)], [[], ['f.ts']]);
+  });
+
+  test('every file that changed is listed', async (t) => {
+    let changed = false;
+    const world = await mapped(t, { ...FOUR, 'f.ts': MEMBER, 'g.ts': MEMBER, 'h.ts': 'export const h = 1;\n' }, {
+      wrap: (real, repo) => ({
+        ...real,
+        searchText: (worktree, words, options) => {
+          if (!changed) for (const file of ['h.ts', 'g.ts', 'f.ts']) repo.write(file, `${file === 'h.ts' ? 'export const h = 2;\n' : MEMBER}// new\n`);
+          changed = true;
+          return real.searchText!(worktree, words, options);
+        },
+      }),
+    });
+    const answer = await world.touch(LIMIT_REF);
+    assert.deepEqual(answer.complete?.changed, ['f.ts', 'g.ts', 'h.ts']);
+    assert.deepEqual(toCheck(answer), []);
+    assert.equal(answer.complete.complete, false);
+  });
+
+  /** A back-end whose walk reads an index that is one step further, `times` times. */
+  const moving = (times: number, counted: { snapshots: number }) => (real: BackEnd): BackEnd => {
+    let left = times;
+    return {
+      ...real,
+      snapshot: (worktree) => {
+        counted.snapshots += 1;
+        return real.snapshot!(worktree);
+      },
+      dependents: async (targets, options) => {
+        const found = await real.dependents(targets, options);
+        if (left === 0) return found;
+        left -= 1;
+        return { ...found, watermark: { ...found.watermark, seq: found.watermark.seq + 1 } };
+      },
+    };
+  };
+
+  test('an index that moves on once between the snapshot and the list is asked again', async (t) => {
+    const counted = { snapshots: 0 };
+    const world = await mapped(t, FOUR, { wrap: moving(1, counted) });
+    const answer = await world.touch(LIMIT_REF);
+    assert.deepEqual([counted.snapshots, answer.complete?.complete], [2, true]);
+    assert.deepEqual(usersOf(answer).sort(), LISTED);
+  });
+
+  test('an index that moves on again is asked no third time, and the list is not complete', async (t) => {
+    const counted = { snapshots: 0 };
+    const world = await mapped(t, FOUR, { wrap: moving(Number.POSITIVE_INFINITY, counted) });
+    const answer = await world.touch(LIMIT_REF);
+    assert.equal(counted.snapshots, 2);
+    assert.deepEqual(answer.complete?.why, ['snapshot_moved']);
+  });
+
+  test('a list that the walk cut is not complete', async (t) => {
+    const world = await mapped(t, FOUR, {
+      wrap: (real) => ({ ...real, dependents: async (targets, options) => ({ ...(await real.dependents(targets, options)), capped: true }) }),
+    });
+    assert.deepEqual((await world.touch(LIMIT_REF)).complete?.why, ['list_capped']);
+  });
+
+  test('a file that a section does not show is named by the line', async (t) => {
+    const world = await mapped(t, { 'limits.ts': LIMITS_FILE, 'b.ts': USE('./limits'), 'c.ts': USE('./limits') });
+    const answer = await world.touch(LIMIT_REF, { files: 1 });
+    assert.deepEqual(usersOf(answer), ['b.ts']);
+    assert.deepEqual([answer.complete?.why, toCheck(answer)], [['name_found_in_text', 'list_capped'], ['c.ts']]);
+  });
+
+  test('a test that names the file of the target keeps one mark', async (t) => {
+    const world = await mapped(t, {
+      ...FOUR,
+      'c2.ts': '// LIMIT\nexport const two = 2;\n',
+      'tests/run.test.ts': "// LIMIT\nexport const script = 'limits';\n",
+    });
+    const answer = await world.touch(LIMIT_REF);
+    assert.deepEqual(
+      answer.tests.items.map((file) => [file.path, file.namedInText, file.lines]),
+      [['tests/run.test.ts', true, [2]]],
+    );
+    assert.deepEqual(
+      answer.complete?.check.map((place) => [place.path, place.lines, place.inTextOnly === true]),
+      [
+        ['c2.ts', [1], true],
+        ['tests/run.test.ts', [1], false],
+      ],
+    );
+  });
+
+  test('one question reads each file once for its text searches', async (t) => {
+    const reads = new Map<string, number>();
+    const world = await mapped(t, { ...FOUR, 'f.ts': MEMBER, 'tests/run.test.ts': "export const script = 'limits';\n" }, {
+      tree: (real) => ({
+        hashPaths: (worktree, paths) => real.hashPaths(worktree, paths),
+        readText: (worktree, file, options) => {
+          reads.set(file, (reads.get(file) ?? 0) + 1);
+          return real.readText(worktree, file, options);
+        },
+      }),
+    });
+    await world.touch(LIMIT_REF);
+    assert.deepEqual([...reads.values()].filter((count) => count > 1), []);
+    assert.ok(reads.has('f.ts') && reads.has('tests/run.test.ts'), [...reads.keys()].join());
+  });
+
+  test('a list of another back-end is compared with the snapshot taken before it', async (t) => {
+    const world = await indexed(t, { ...FOUR, 'f.ts': MEMBER });
+    const real = createAlphaBackEnd({ reader: () => world.reader, tree: world.tree });
+    const other: BackEnd = {
+      id: 'codegraph',
+      status: () => Promise.resolve({ id: 'codegraph', state: 'ready' }),
+      resolve: async (worktree, ref) => ({ ...(await real.resolve(worktree, ref)), watermark: { seq: 999, stalePaths: [] } }),
+      dependents: async (targets, options) => ({ ...(await real.dependents(targets, options)), watermark: { seq: 999, stalePaths: [] } }),
+    };
+    const map = createCodeMap({
+      backEnds: { alpha: real, codegraph: other },
+      routing: [{ kind: 'impact', language: 'typescript', route: { backEnds: ['codegraph'] } }],
+    });
+    const answer = await map.touch(LIMIT_REF, { worktree: world.repo.dir, waitMs: 60_000 });
+    assert.equal(answer.users.back_end, 'codegraph');
+    assert.deepEqual([answer.complete?.why, toCheck(answer)], [['name_found_in_text'], ['f.ts']]);
+  });
+});
+
+describe('a target that is a file', () => {
+  const names = Array.from({ length: 12 }, (_, at) => `limit${String(at + 1).padStart(2, '0')}`);
+  const WIDE = names.map((name) => `export const ${name} = 1;\n`).join('');
+
+  test('its exported names are searched, at most ten, and the line says when there are more', async (t) => {
+    const world = await mapped(t, {
+      'wide.ts': WIDE,
+      'a.ts': 'export const read = (bag: any) => bag.limit11;\n',
+      'b.ts': 'export const read = (bag: any) => bag.limit02;\n',
+    });
+    const answer = await world.touch([{ path: 'wide.ts' }]);
+    assert.deepEqual(toCheck(answer), ['b.ts']);
+    assert.deepEqual(answer.complete?.why, ['name_found_in_text', 'more_names']);
+  });
+
+  test('the names of a CommonJS export are searched', async (t) => {
+    const world = await mapped(t, {
+      'made.js': 'function makeThing() {}\nfunction dropThing() {}\nmodule.exports = { makeThing, dropThing };\n',
+      'f.js': 'exports.value = (bag) => bag.dropThing();\n',
+    });
+    const answer = await world.touch([{ path: 'made.js' }]);
+    assert.deepEqual(toCheck(answer), ['f.js']);
+  });
+});
+
+describe('the line in the questions by kind', () => {
+  const FILES: Readonly<Record<string, string>> = {
+    'limits.ts': 'export function limitOf(): number {\n  return 1;\n}\n',
+    'b.ts': "import { limitOf } from './limits';\nlimitOf();\n",
+    'c.ts': "import { limitOf } from './limits';\nlimitOf();\n",
+    'd.ts': "import { limitOf } from './limits';\nexport const table = [limitOf];\n",
+    'e.ts': 'export const read = (bag: any) => bag.all.limitOf();\n',
+  };
+  const target = { symbol: 'limitOf', path: 'limits.ts' };
+
+  test('references and callers give it first, with the files that their list does not hold', async (t) => {
+    const world = await mapped(t, FILES);
+    const references = await world.ask({ kind: 'references', target });
+    assert.equal(Object.keys(references)[0], 'complete');
+    assert.deepEqual(toCheck(references), ['e.ts']);
+    const callers = await world.ask({ kind: 'callers', target });
+    assert.equal(Object.keys(callers)[0], 'complete');
+    // `d.ts` passes the function on. It is no caller, and it is a place to examine.
+    assert.deepEqual(toCheck(callers), ['d.ts', 'e.ts']);
+    assert.deepEqual(toCheck(await world.ask({ kind: 'impact', target })), ['e.ts']);
+  });
+
+  test('each page gives the same line, and no file of another page is in it', async (t) => {
+    const world = await mapped(t, FILES);
+    const first = await world.ask({ kind: 'references', target, limit: 1 });
+    assert.ok(first.more !== undefined);
+    const second = await world.ask({ kind: 'references', target, limit: 1, cursor: first.more });
+    assert.deepEqual([toCheck(first), toCheck(second)], [['e.ts'], ['e.ts']]);
+  });
+
+  test('a question about no users has no line', async (t) => {
+    const world = await mapped(t, FILES);
+    for (const kind of ['definitions', 'callees', 'hierarchy', 'imports'] as const) {
+      assert.equal((await world.ask({ kind, target })).complete, undefined, kind);
+    }
+  });
+});
+
+interface PublishedCase {
+  readonly id: string;
+  readonly name: string;
+  readonly definedIn: string;
+  readonly users: readonly string[];
+  readonly files: Readonly<Record<string, string>>;
+}
+
+const PUBLISHED = (
+  JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '__fixtures__', 'complete', 'published-cases.json'), 'utf8')) as {
+    readonly cases: readonly PublishedCase[];
+  }
+).cases;
+
+test('the fixtures hold the eight published cases', () => {
+  assert.deepEqual(
+    PUBLISHED.map((each) => each.id),
+    ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7', 'b8'],
+  );
+});
+
+for (const each of PUBLISHED) {
+  test(`published case ${each.id}: each file that uses the name is in the list or in the line`, async (t) => {
+    const world = await mapped(t, each.files);
+    const answer = await world.touch([{ symbol: each.name, path: each.definedIn }]);
+    assert.equal(answer.targets.length, 1, 'the name is found');
+    const told = new Set([...usersOf(answer), ...toCheck(answer)]);
+    assert.deepEqual(
+      each.users.filter((file) => !told.has(file)),
+      [],
+    );
+    if (each.users.some((file) => !usersOf(answer).includes(file))) assert.equal(answer.complete?.complete, false);
+  });
+}

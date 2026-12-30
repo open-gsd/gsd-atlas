@@ -141,6 +141,8 @@ const CASES: readonly Case[] = [
     question: { kind: 'callees', target: { symbol: 'run' } },
     of: (answer) => itemsOf(answer).map((item) => [item.name, item.path]),
     expected: [['load', 'a.ts']],
+    // The alpha list never has the calls of a name that the function declares itself.
+    whole: false,
   },
   {
     title: 'hierarchy gives the class that extends a class',
@@ -462,6 +464,14 @@ test('callees come from inside the function', async (t) => {
   assert.deepEqual(gapsOf(await world.ask({ kind: 'callees', target: { path: 'main.ts' } })), ['needs_symbol']);
 });
 
+test('callees are never told as the whole list, because a call of an own name is not in it', async (t) => {
+  const world = await indexed(t, CALLS);
+  for (const symbol of ['main', 'other']) {
+    const answer = await world.ask({ kind: 'callees', target: { symbol } });
+    assert.deepEqual([gapsOf(answer), answer.last], [['local_calls_missing'], undefined], symbol);
+  }
+});
+
 const SHAPES: Readonly<Record<string, string>> = {
   'base.ts': 'export class Base {\n  run(): void {}\n}\nexport interface Runs {\n  run(): void;\n}\n',
   'mid.ts': "import { Base } from './base';\nimport type { Runs } from './base';\nexport class Mid extends Base implements Runs {\n  run(): void {}\n}\n",
@@ -483,6 +493,14 @@ test('without the compiler, a hierarchy comes from the heritage names and says p
   assert.deepEqual(hierarchyOf(runs), [['Mid', 'subtype', 'implements', 'grammar', 'INFERRED']]);
   const method = await world.ask({ kind: 'hierarchy', target: { symbol: 'run', path: 'mid.ts' } });
   assert.deepEqual([hierarchyOf(method), gapsOf(method)], [[], ['precise_tier_missing']]);
+});
+
+test('without the compiler, a class whose heritage is an expression says precise_tier_missing', async (t) => {
+  const world = await indexed(t, {
+    'm.ts': 'export function mixin(): new () => object {\n  return class {};\n}\nexport class Mixed extends mixin() {}\n',
+  });
+  const answer = await world.ask({ kind: 'hierarchy', target: { symbol: 'Mixed' } });
+  assert.deepEqual([hierarchyOf(answer), gapsOf(answer), answer.last], [[], ['precise_tier_missing'], undefined]);
 });
 
 /** A compiler that knows the relations of `SHAPES`. */

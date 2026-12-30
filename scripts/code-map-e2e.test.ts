@@ -221,6 +221,40 @@ const WORLD: Readonly<Record<string, string>> = {
   ].join('\n'),
 };
 
+interface Incomplete {
+  readonly text: string;
+  readonly why: ReadonlyArray<{ readonly code: string; readonly text: string }>;
+  readonly check: ReadonlyArray<{ readonly path: string; readonly lines: readonly number[]; readonly in_text_only?: boolean }>;
+  readonly check_total: number;
+  readonly watermark?: { readonly seq: number };
+}
+
+test('atlas_impact puts the files to check first, when its users may be incomplete', async (t) => {
+  const world = await ruleWorld(t, {
+    profile: {
+      files: {
+        'package.json': PACKAGE,
+        'src/load.js': 'export const load = () => 1;\n',
+        'src/main.js': "import { load } from './load.js';\nload();\n",
+        'src/table.js': 'export const read = (bag) => bag.all.load();\n',
+      },
+    },
+  });
+  const agent = await world.agent();
+  const envelope = (await agent.callTool('atlas_impact', { symbols: ['load'], worktree: world.repo.dir })).envelope;
+  const result = touched(envelope) as Touched & { readonly incomplete?: Incomplete };
+  assert.equal(Object.keys(result)[0], 'incomplete');
+  assert.deepEqual(filesOf(result.users.items), ['src/main.js']);
+  assert.deepEqual(result.incomplete?.check, [{ path: 'src/table.js', lines: [1], in_text_only: true }]);
+  assert.equal(result.incomplete?.check_total, 1);
+  assert.deepEqual(
+    result.incomplete?.why.map((why) => why.code),
+    ['name_found_in_text'],
+  );
+  assert.equal(typeof result.incomplete?.watermark?.seq, 'number');
+  assert.match(result.incomplete?.text ?? '', /check/);
+});
+
 test('the five groups come as users, tests, distant files, subsystems and SDK uses', async (t) => {
   const world = await ruleWorld(t, { profile: { files: WORLD } });
   const agent = await world.agent();
