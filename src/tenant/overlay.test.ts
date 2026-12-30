@@ -766,3 +766,29 @@ describe('follower overlay: paths the index excludes (quick task 261021-re7, D-0
     assert.equal(resultsOf(found).length, 1);
   });
 });
+
+describe('follower overlay: the files of the index', () => {
+  it('a parsed path has the hash of its new content, and a hidden path is not there', async () => {
+    const stored = new Map([['a.toy', 'old-a'], ['b.toy', 'old-b'], ['c.toy', 'old-c']]);
+    const base = {
+      files: () => Promise.resolve({ data: stored, watermark: { seq: 4, stalePaths: [] } }),
+    } as unknown as Reader;
+    const parsed = (filePath: string): FileFacts => ({ path: filePath, contentHash: `new-${filePath}` }) as unknown as FileFacts;
+    const patch = new Map([
+      ['a.toy', parsed('a.toy')],
+      ['b.toy', null],
+      ['d.toy', parsed('d.toy')],
+    ]);
+    const reader = createOverlayReader(base, patch, { repo: 'r', clock: systemClock, extensions: ['.toy'] });
+
+    assert.equal(typeof reader.files, 'function', 'the overlay reader lists the files');
+    const listed = await reader.files();
+    assert.deepEqual(
+      [...listed.data].sort(),
+      [['a.toy', 'new-a.toy'], ['c.toy', 'old-c'], ['d.toy', 'new-d.toy']],
+    );
+    assert.equal(listed.watermark.seq, 4);
+    assert.deepEqual(listed.degraded, ['follower']);
+    assert.equal(stored.size, 3, 'the store read is left as it was');
+  });
+});
