@@ -177,8 +177,8 @@ const RACY_MS = 3_000;
 /** A look that keeps hashes asks git for them in batches of at most this many files and bytes, and keeps each. */
 const HASH_BATCH_FILES = 500;
 const HASH_BATCH_BYTES = 8 * 1024 * 1024;
-/** The least time a batch of a look is given: git alone takes a good part of it to start. */
-const SLOW_SHARE_MS = 100;
+/** The least time a batch of a look is given. git alone needs part of it to start, and more on a machine that is busy. */
+const SLOW_SHARE_MS = 250;
 /** `git var -l` prints who would commit and when, which changes from call to call; a fixed name spares a host lookup. */
 const NOBODY: Readonly<Record<string, string>> = {
   GIT_AUTHOR_NAME: 'atlas',
