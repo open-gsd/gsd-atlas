@@ -1396,3 +1396,74 @@ describe('extractFileFacts: names read from a variable that holds a module (real
     assert.deepEqual(memberSites(facts), ['run@1:4']);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Imports with a computed path (plan 06-31, MAP-19)
+
+describe('extractFileFacts: imports with a computed path (real grammars)', () => {
+  /** The imports of the facts as `style path` or `style computed`, with the number of bindings. */
+  const importsOf = (facts: FileFacts): string[] =>
+    facts.imports.map((site) => `${String(site.style)} ${site.computed === true ? 'computed' : site.path} ${String(site.bindings?.length ?? 0)}`);
+
+  it('a require or import() with a computed path is an import site with its span and no path', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      const source = [
+        'require(name);',
+        "require('./' + name);",
+        'require(`./locales/${name}`);',
+        "require('./' + name + '.js');",
+        'const made = require(paths.of(name));',
+        'async function later() { await import(name); }',
+        "const chosen = require(flag ? './a' : './b');",
+        '',
+      ].join('\n');
+      const { facts, diagnostics } = await extractWithModule(moduleName, source);
+      assert.deepEqual(diagnostics, [], moduleName);
+      assert.deepEqual(
+        importsOf(facts),
+        ['cjs computed 0', 'cjs computed 0', 'cjs computed 0', 'cjs computed 0', 'cjs computed 0', 'es computed 0', 'cjs computed 0'],
+        moduleName,
+      );
+      assert.deepEqual(
+        facts.imports.map((site) => [site.path, site.span.startLine, site.span.startColumn]),
+        [
+          ['', 0, 0],
+          ['', 1, 0],
+          ['', 2, 0],
+          ['', 3, 0],
+          ['', 4, 13],
+          ['', 5, 31],
+          ['', 6, 15],
+        ],
+        `${moduleName}: no path is guessed`,
+      );
+      assert.deepEqual(validateFileFacts(facts), []);
+    }
+  });
+
+  it('a path that is one literal is not computed, and another function is no import', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      const source = [
+        "require('./a');",
+        'require("./b");',
+        'require(`./c`);',
+        'myRequire(name);',
+        'loader.require(name);',
+        "require.resolve(name);",
+        'require();',
+        "async function later() { await import('./d'); }",
+        '',
+      ].join('\n');
+      const { facts } = await extractWithModule(moduleName, source);
+      assert.deepEqual(importsOf(facts), ['cjs ./a 0', 'cjs ./b 0'], moduleName);
+    }
+  });
+
+  it('a variable bound to a computed require is not a module variable', async () => {
+    for (const moduleName of MODULE_NAMES) {
+      const source = ['const plugin = require(name);', 'use(plugin.run);', ''].join('\n');
+      const { facts } = await extractWithModule(moduleName, source);
+      assert.deepEqual(memberSites(facts), [], moduleName);
+    }
+  });
+});

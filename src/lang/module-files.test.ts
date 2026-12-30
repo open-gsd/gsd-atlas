@@ -68,12 +68,12 @@ describe('readModuleInputs: the toy module', () => {
 describe('readGrammarVersion: the version facts are written with (post-eval fix)', () => {
   const typescriptDir = path.resolve(import.meta.dirname, '..', '..', 'modules', 'typescript');
 
-  it('is the pinned upstream ref for an upstream grammar, never the manifest version, and equals what the module host uses', () => {
+  it('is the pinned upstream ref and the manifest version for an upstream grammar, and equals what the module host uses', () => {
     const inputs = readModuleInputs(typescriptDir);
     assert.equal(inputs.ok, true);
     if (!inputs.ok) throw new Error('unreachable');
-    assert.equal(inputs.manifest.version, '0.1.0', 'the manifest version is the module version');
-    assert.equal(readGrammarVersion(typescriptDir), '0.23.2');
+    assert.equal(inputs.manifest.version, '0.2.0', 'the manifest version is the module version');
+    assert.equal(readGrammarVersion(typescriptDir), '0.23.2+0.2.0', 'a new module version on the same grammar is a new version');
     assert.equal(readGrammarVersion(typescriptDir), grammarVersionOf(inputs.lock, inputs.manifest));
   });
 
@@ -83,7 +83,10 @@ describe('readGrammarVersion: the version facts are written with (post-eval fix)
     if (!inputs.ok) throw new Error('unreachable');
     assert.equal(readGrammarVersion(toyDir), '0.1.0');
     const upstream = { ...inputs.lock, source: { type: 'upstream', url: 'https://example.invalid/g.tgz', ref: 'v2.3.4', archiveSha256: 'a'.repeat(64) } } as unknown as typeof inputs.lock;
-    assert.equal(grammarVersionOf(upstream, inputs.manifest), '2.3.4');
+    assert.equal(grammarVersionOf(upstream, inputs.manifest), '2.3.4+0.1.0');
+    const unversioned = { ...inputs.manifest };
+    delete (unversioned as { version?: string }).version;
+    assert.equal(grammarVersionOf(upstream, unversioned), '2.3.4');
   });
 
   it('is undefined, not a throw, when the module folder or its lock cannot be read', () => {

@@ -868,6 +868,32 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
       });
     });
 
+    it('link refuses facts marked stale, a retired file is marked too, and its next commit replaces them', async () => {
+      await withStore(driver, async (fx) => {
+        const writer = fx.store.writer();
+        const computed: ImportSite = { path: '', span: span(1, 0, 1, 13), style: 'cjs', computed: true };
+        await put(writer, 'main', 'src/a.ts', 1);
+        await put(writer, 'main', 'src/gone.ts', 2);
+        await writer.commitFile({ worktree: 'main', path: 'src/gone.ts', hash: H(2), facts: null });
+
+        assert.equal(await writer.markStale({ module: 'typescript', grammarVersion: '0.24.0' }), 2, 'the live file and the retired one');
+        const before = await fx.store.at('main').find('parse');
+        for (const [path, hash] of [['src/copy.ts', H(1)], ['src/back.ts', H(2)]] as const) {
+          const linked = await writer.link('main', path, hash);
+          assert.equal(linked.status, 'rejected', path);
+          assert.deepStrictEqual(linked.diagnostics.map((d) => d.code), ['facts_stale']);
+          assert.equal(linked.seq, before.watermark.seq);
+        }
+
+        const facts = { ...parseFacts('src/back.ts', H(2)), grammarVersion: '0.24.0', imports: [computed] };
+        assert.equal((await writer.commitFile({ worktree: 'main', path: 'src/back.ts', hash: H(2), facts })).status, 'committed');
+        const stored = await fx.store.at('main').fileFacts('src/back.ts');
+        assert.deepStrictEqual(stored.data?.imports, [computed], 'a computed import keeps its mark');
+        assert.equal((await writer.link('main', 'src/again.ts', H(2))).status, 'committed');
+        writer.release();
+      });
+    });
+
     it('markStale marks live files of a module at another grammar version, returns the count, and their facts keep serving as stalePaths', async () => {
       await withStore(driver, async (fx) => {
         const writer = fx.store.writer();
