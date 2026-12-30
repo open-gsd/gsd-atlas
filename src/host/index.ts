@@ -6,7 +6,7 @@
 export { ALLOW_KIND, ALLOW_SCHEMA, addAllowEntry, applyAllow, needsApprovalFrom, permissionsFor, previewAllow } from './allow.ts';
 export type { AddResult, AllowDeps, AllowEntry, AllowInput, AllowPreview, AllowResult, AllowWritten } from './allow.ts';
 export { BUG_KIND, BUG_REPORTS_PATH, BUG_SCHEMA, BUNDLE_FILE, PREVIEW_FILE } from './bug.ts';
-export { hookPortOf, hookPortRangeOf, loadUserConfig, writeHookPortSetting } from './config.ts';
+export { hookPortOf, hookPortRangeOf, hookPortToServe, isHookPortAllowed, loadUserConfig, writeHookPortSetting } from './config.ts';
 export type { HookPortWrite } from './config.ts';
 export { HOST_DEFAULTS } from './defaults.ts';
 export { ASK_KIND, TELL_KIND } from './guide.ts';

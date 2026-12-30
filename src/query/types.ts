@@ -112,6 +112,8 @@ export interface GuideStatus {
   /** Why the worktree's profile waits for a person, while the committed one applies. A reason code of Atlas's own. */
   readonly pending?: string;
   readonly hook_port: 'listening' | 'in_use' | 'off';
+  /** Present while the port lies outside the person's range: what to run. It adds no health reason. */
+  readonly hook_port_hint?: string;
   /**
    * The hook calls this host refused since it started: a token that is not the current one, a token file it could not
    * read, a payload it could not read as an edit. The agent hears nothing of them and its edits go on unchecked. Counts

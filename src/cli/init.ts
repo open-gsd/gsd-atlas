@@ -19,6 +19,7 @@ import {
   ensureTokens,
   hookPortOf,
   hookPortRangeOf,
+  isHookPortAllowed,
   loadUserConfig,
   rotateHookToken,
   writeHookPortSetting,
@@ -460,8 +461,6 @@ function hookValues(install: ClaudeInstall, env: InitEnvironment, port: number, 
 
 const rangeText = (range: AllowedPorts): string => `${String(range.from)} to ${String(range.to)}`;
 
-const isAllowed = (port: number, range: AllowedPorts | undefined): boolean => range === undefined || (port >= range.from && port <= range.to);
-
 /** The draw of a user who has no port that may be used. A string says why none was found. */
 async function choosePort(install: ClaudeInstall, range: AllowedPorts | undefined): Promise<number | string> {
   const pick = install.pickPort ?? ((allowed?: AllowedPorts) => pickHookPort(allowed === undefined ? {} : { range: allowed }));
@@ -469,7 +468,7 @@ async function choosePort(install: ClaudeInstall, range: AllowedPorts | undefine
   if (port !== undefined) return port;
   return range === undefined
     ? `no_free_hook_port: none of the ports tried between ${String(HOOK_PORT_RANGE.from)} and ${String(HOOK_PORT_RANGE.below - 1)} was free; give one with --hook-port`
-    : `no_free_hook_port: none of the ports from ${rangeText(range)} was free; free one of them, or change host.hookPortRange in this file`;
+    : `no_free_hook_port: none of the ports from ${rangeText(range)} was free. Free one of them, or change host.hookPortRange in this file.`;
 }
 
 /** Everything that can be wrong with the hooks is found here, and nothing is written. */
@@ -495,15 +494,15 @@ async function planHooks(options: InitOptions, env: InitEnvironment, install: Cl
   }
   const saved = loaded.config.host?.hookPort;
   const range = hookPortRangeOf(loaded.config);
-  if (options.hookPort !== undefined && range !== undefined && !isAllowed(options.hookPort, range)) {
+  if (options.hookPort !== undefined && range !== undefined && !isHookPortAllowed(options.hookPort, range)) {
     return new Refusal(
       configFile(install),
-      `hook_port_outside_range: --hook-port ${String(options.hookPort)} is outside host.hookPortRange, ${rangeText(range)}; give a port inside it, or change the range`,
+      `hook_port_outside_range: --hook-port ${String(options.hookPort)} is outside host.hookPortRange, ${rangeText(range)}. Give a port inside it, or change the range.`,
       true,
     );
   }
   // A saved port outside a range that was set later counts as none: another is drawn, saved and written into the hooks.
-  let port = options.hookPort ?? (saved !== undefined && isAllowed(saved, range) ? saved : undefined);
+  let port = options.hookPort ?? (saved !== undefined && isHookPortAllowed(saved, range) ? saved : undefined);
   if (port === undefined && !options.dryRun) {
     const chosen = await choosePort(install, range);
     if (typeof chosen === 'string') return new Refusal(configFile(install), chosen);

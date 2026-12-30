@@ -24,6 +24,12 @@ export const POLICY_OFF: PolicyMode = 'off';
  */
 export const BUG_HINT = 'something went wrong; run gsd-atlas bug';
 
+/**
+ * What `status` says while the port of the resident host lies outside the person's `host.hookPortRange` (D-26). Fixed
+ * text: it names no port and no file.
+ */
+export const HOOK_PORT_HINT = 'hook_port_outside_range: The hook port is outside host.hookPortRange. Run gsd-atlas init to choose a port inside it.';
+
 /** Why the index is degraded, in the fixed order reasons are reported. */
 export const HEALTH_REASONS = [
   'follower',
@@ -239,7 +245,9 @@ function countLines(counts: RuleCounts | undefined): string[] {
  * session has been told of.
  */
 export function guideLines(guide: GuideStatus): string[] {
-  const said = [profileLine(guide), ...ruleLines(guide), ...countLines(guide.counts), hostLine(guide), ...surfaceLines(guide)];
+  const said = [profileLine(guide), ...ruleLines(guide), ...countLines(guide.counts), hostLine(guide)];
+  if (guide.hook_port_hint !== undefined) said.push(guide.hook_port_hint);
+  said.push(...surfaceLines(guide));
   return [...said, ...refusalLines(guide), outageLine(guide), ...pendingLines(guide)];
 }
 

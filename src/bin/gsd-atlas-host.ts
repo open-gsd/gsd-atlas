@@ -7,8 +7,9 @@
  * releases the lease. A host that starts reads that record and reports a predecessor that died, or stopped after
  * answering a session, through the outage log.
  *
- * Beside the socket it serves the agent hook route on 127.0.0.1, on the port `hookPortOf` gives for the user's
- * configuration. A port another program holds is recorded for `status`; the socket serves all the same.
+ * Beside the socket it serves the agent hook route on 127.0.0.1, on the port `hookPortToServe` gives for the user's
+ * configuration. A port another program holds is recorded for `status`; the socket serves all the same. A saved port
+ * outside `host.hookPortRange` is served still, and `status` says to run `init`.
  *
  * Its standard streams are ignored by the launcher. Each request carries its own origin in its headers, and the Host
  * decides its powers from that; `--allow-build` counts only from an `mcp` client. The Host is composed with the least
@@ -28,9 +29,9 @@ import { createClaudeCodeHookHandler } from '../hook-adapters/index.ts';
 import type { HostClient } from '../host-client/index.ts';
 import { appendOutage, connectOrElect, recordHostStart, repairTokens, serveHookRoute, serveHostSocket } from '../host-transport/index.ts';
 import type { HostExitReason } from '../host-transport/index.ts';
-import { HOST_DEFAULTS, TELL_KIND, hookPortOf } from '../host/index.ts';
+import { HOST_DEFAULTS, TELL_KIND, hookPortOf, hookPortRangeOf, hookPortToServe, isHookPortAllowed, loadUserConfig } from '../host/index.ts';
 import type { HookPortState, HookRefusals, RequestContext } from '../host/index.ts';
-import { composeHost, readVersion, residentHostPaths } from './compose.ts';
+import { composeHost, readVersion, residentHostPaths, userDirOf } from './compose.ts';
 import { createHostExit } from './host-exit.ts';
 import { watchHostLifetime } from './host-lifetime.ts';
 import { installShutdownHandlers } from './shutdown.ts';
@@ -98,6 +99,11 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     hookPort: () => hookPortState,
     hookRefusals: () => hookRefusals,
+    // The port is the one of this start. The range is read each time, so one set while this host runs is said at once.
+    hookPortOutsideRange: () => {
+      const now = loadUserConfig(userDirOf(options.env, options.home), options.env).config;
+      return !isHookPortAllowed(hookPortOf(composed.config ?? {}), hookPortRangeOf(now));
+    },
     hostStart: started,
     ...(options.wrapRunner === undefined ? {} : { wrapRunner: options.wrapRunner }),
     ...(options.wrapEngine === undefined ? {} : { wrapEngine: options.wrapEngine }),
@@ -181,20 +187,23 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     handle: (request) => answer(request, { origin: 'hook', allowBuild: false }),
   };
   const handler = createClaudeCodeHookHandler(hooks, { onMalformed: () => refused('malformed') });
-  hookRoute = serveHookRoute({
-    port: hookPortOf(composed.config ?? {}),
-    hookTokenFile: paths.hookToken,
-    handle: (surface, event, body) => tracked(() => handler.handle(surface, event, body)),
-    onRefused: refused,
-    // A host that hung, then ran again: Claude Code had given the call up and let the edit go on. It has no process of
-    // its own to record that, so this host does (GUIDE-12). A command hook that times out records its own.
-    onUnanswered: () => appendOutage(paths, { surface: 'hook', reason: 'timeout' }),
-  });
-  try {
-    hookPortState = (await hookRoute).listening ? 'listening' : 'in_use';
-  } catch (error) {
-    // The socket serves every other surface; a port that can not be opened costs the hooks alone.
-    options.stderr.write(`gsd-atlas-host: warning hook_route_failed: ${error instanceof Error ? error.message : String(error)}\n`);
+  const port = hookPortToServe(composed.config ?? {});
+  if (port !== undefined) {
+    hookRoute = serveHookRoute({
+      port,
+      hookTokenFile: paths.hookToken,
+      handle: (surface, event, body) => tracked(() => handler.handle(surface, event, body)),
+      onRefused: refused,
+      // A host that hung, then ran again: Claude Code had given the call up and let the edit go on. It has no process of
+      // its own to record that, so this host does (GUIDE-12). A command hook that times out records its own.
+      onUnanswered: () => appendOutage(paths, { surface: 'hook', reason: 'timeout' }),
+    });
+    try {
+      hookPortState = (await hookRoute).listening ? 'listening' : 'in_use';
+    } catch (error) {
+      // The socket serves every other surface; a port that can not be opened costs the hooks alone.
+      options.stderr.write(`gsd-atlas-host: warning hook_route_failed: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
   }
   // Both ways in are open. What the first call would wait for is loaded now, and Node's data is rechecked; a call that
   // comes meanwhile waits a bounded time for the load and never for a download.

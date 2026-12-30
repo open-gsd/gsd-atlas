@@ -120,6 +120,8 @@ export interface HostOptions {
   readonly hostStart?: Pick<HostStart, 'record' | 'previous'>;
   /** Where the hook route of the process that composed this Host stands, asked when `status` is. Default: `off`. */
   readonly hookPort?: () => HookPortState;
+  /** Whether that process's hook port lies outside the person's range now, asked when `status` is. Default: it does not. */
+  readonly hookPortOutsideRange?: () => boolean;
   /** The hook calls that process refused so far, asked when `status` is. Default: none. */
   readonly hookRefusals?: () => HookRefusals;
   /** The transport reports name. Default: `in-process` for a `cli` Host, `stdio` for another. */

@@ -5,7 +5,7 @@
 export { DEFAULT_QUERY_CONFIG, resolveQueryConfig } from './defaults.ts';
 export { ERROR_SCHEMA, errorEnvelope, weakestTier } from './envelope.ts';
 export { createQuery } from './query.ts';
-export { BUG_HINT, HEALTH_REASONS, POLICY_OFF, guideLines, worktreeLines } from './status.ts';
+export { BUG_HINT, HEALTH_REASONS, HOOK_PORT_HINT, POLICY_OFF, guideLines, worktreeLines } from './status.ts';
 export { cleanField } from './cite.ts';
 export { fenceText, newNonce, replaceInvisible } from './fence.ts';
 export type { HealthReason, StatusSnapshot } from './status.ts';

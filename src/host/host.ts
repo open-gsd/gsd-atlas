@@ -25,7 +25,7 @@ import type { IndexerConfig, ModuleHost } from '../indexer/index.ts';
 import { resolveModules } from '../lang/index.ts';
 import { resolveWorkerPath } from '../precise-resolver/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
-import { ERROR_SCHEMA, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
+import { ERROR_SCHEMA, HOOK_PORT_HINT, TOOL_NAMES, errorEnvelope } from '../query/index.ts';
 import type { GuideStatus, GuidedRefusal, RuleCounts } from '../query/index.ts';
 import { resolveLinterWorkerPath } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
@@ -438,7 +438,8 @@ export function createHost(options: HostOptions): Host {
       readProfile: profiles.read,
       ...(await guide.statusParts(repo)),
     });
-    return counted === undefined ? shown : { ...shown, counts: counted };
+    const hinted = options.hookPortOutsideRange?.() === true ? { ...shown, hook_port_hint: HOOK_PORT_HINT } : shown;
+    return counted === undefined ? hinted : { ...hinted, counts: counted };
   }
 
   const withHookPortWarning = (reply: Envelope): Envelope =>

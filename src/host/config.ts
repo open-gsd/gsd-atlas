@@ -93,6 +93,19 @@ export const hookPortOf = (config: UserConfig): number => config.host?.hookPort 
 /** The range the person set for the hook port, or undefined when it may be any port. */
 export const hookPortRangeOf = (config: UserConfig): NonNullable<UserConfig['host']>['hookPortRange'] => config.host?.hookPortRange;
 
+/** Whether the person allows `port` to be the hook port: any port without a range, else one of it, both ends included. */
+export const isHookPortAllowed = (port: number, range: ReturnType<typeof hookPortRangeOf>): boolean =>
+  range === undefined || (port >= range.from && port <= range.to);
+
+/**
+ * The port a resident host opens for the hooks, or undefined when it opens none. A saved port is opened as it is, so that
+ * the hooks that name it go on working until `init` replaces it. A port nobody saved is not opened outside the range.
+ */
+export const hookPortToServe = (config: UserConfig): number | undefined => {
+  const port = hookPortOf(config);
+  return config.host?.hookPort !== undefined || isHookPortAllowed(port, hookPortRangeOf(config)) ? port : undefined;
+};
+
 export type BoundedRead = { readonly kind: 'ok'; readonly text: string } | { readonly kind: 'missing' } | { readonly kind: 'refused'; readonly why: string };
 
 /** Read the file through a bounded buffer, so a huge file is never loaded whole. The allow-entry writer reads with it too. */

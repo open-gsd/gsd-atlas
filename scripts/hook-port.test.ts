@@ -198,3 +198,12 @@ test('status says to run init while the port of the host is outside the range', 
   assert.equal(after.hook_port_hint, undefined);
   assert.equal(after.hook_port, 'listening');
 });
+
+test('a host with no saved port opens none outside the range', { skip: process.platform === 'win32' }, async (t) => {
+  const user = await resident(t);
+  user.settings({ hookPortRange: { from: 40000, to: 40010 } });
+  await user.start();
+  const guide = await user.status();
+  assert.equal(guide.hook_port, 'off');
+  assert.match(guide.hook_port_hint ?? '', /Run gsd-atlas init/);
+});
