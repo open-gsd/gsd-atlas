@@ -361,6 +361,4 @@ export const PENDING: readonly string[] = [
   'okf/decisions/alpha-verdict-mcp-shim.md',
   'okf/decisions/alpha-verdict-query.md',
   'okf/decisions/alpha-verdict-skills.md',
-  'skills/gsd-atlas-module-author/SKILL.md',
-  'skills/gsd-atlas/SKILL.md',
 ];

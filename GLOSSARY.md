@@ -218,6 +218,9 @@ The right of one process to write the index of a repository.
 **Required reason**:
 An approved code in a privacy manifest that tells why an app uses one of a group of APIs.
 
+**Plan**:
+The document that says which work an agent does for a task, and in which steps.
+
 ### Verbs
 
 **Index**:
@@ -270,3 +273,27 @@ State as a person that a record, for example the environment profile, is correct
 
 **Depend on**:
 Use another part of the code, and thus change with it.
+
+**Plan**:
+Decide the steps of a piece of work before you do it.
+
+**Deny**:
+Refuse an edit or a command, as a hook of a coding tool does.
+
+**Implement**:
+Give the code for what an interface declares.
+
+**Compile**:
+Make a program, or a file that a computer can run, from source code.
+
+**Parse**:
+Read source code and find its structure.
+
+**Capture**:
+Of a query, select a part of the code and give it a name.
+
+**Import**, **Export**:
+Use a name from a different file, or give a name that a different file can use.
+
+**Pass**, **Fail**:
+Of a check, a test or a command, end without an error, or end with an error.
