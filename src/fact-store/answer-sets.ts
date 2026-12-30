@@ -310,3 +310,61 @@ const RELATION_OF_SET = `p.file_path AS from_path, r.from_qualified_name AS from
 export const SET_RELATIONS_TO = `SELECT ${RELATION_OF_SET}
   FROM answer_set_relations r CROSS JOIN snapshot_answer_sets p ON p.set_id = r.set_id
   WHERE r.to_path = ? AND r.to_qualified_name = ? AND r.to_kind = ? AND r.to_discriminator = ? AND p.snapshot = ? AND p.context_id = ?`;
+
+// The reads below start at the one pointer of a file. Parameters: snapshot, context, file path, then what each names.
+const AT_FILE = 'p.snapshot = ? AND p.context_id = ? AND p.file_path = ?';
+const AT_SITE = (row: string): string =>
+  `${row}.start_line = ? AND ${row}.start_column = ? AND ${row}.end_line = ? AND ${row}.end_column = ? AND ${row}.name = ?`;
+
+/** The relations whose `from` is declared in a file, in the order of the key of `resolved_relations`. */
+export const SET_RELATIONS_FROM = `SELECT ${RELATION_OF_SET}
+  FROM snapshot_answer_sets p CROSS JOIN answer_set_relations r ON r.set_id = p.set_id
+  WHERE ${AT_FILE}
+  ORDER BY r.from_qualified_name, r.from_kind, r.from_discriminator, r.to_path, r.to_qualified_name, r.to_kind,
+           r.to_discriminator, r.relation`;
+
+/** The edges of one site (start line and column, end line and column, name), in target order. */
+export const SET_EDGES_AT = `SELECT e.target_path, e.target_qualified_name, e.target_kind, e.target_discriminator, e.resolver
+  FROM snapshot_answer_sets p CROSS JOIN answer_set_edges e ON e.set_id = p.set_id
+  WHERE ${AT_FILE} AND ${AT_SITE('e')}
+  ORDER BY e.target_path, e.target_qualified_name, e.target_kind, e.target_discriminator`;
+
+/** A row when one site is marked as asked. */
+export const SET_ASKED_AT = `SELECT 1 AS found
+  FROM snapshot_answer_sets p CROSS JOIN answer_set_asked a ON a.set_id = p.set_id
+  WHERE ${AT_FILE} AND ${AT_SITE('a')}`;
+
+/** A row when the relations of a file were asked. */
+export const SET_RELATIONS_ASKED = `SELECT 1 AS found
+  FROM snapshot_answer_sets p CROSS JOIN answer_sets s ON s.id = p.set_id
+  WHERE ${AT_FILE} AND s.relations_asked = 1`;
+
+/**
+ * False on a store that an earlier build made and no writer of this one has opened: a follower reads such a store from the
+ * four earlier tables alone.
+ */
+export function hasAnswerSets(db: Db): boolean {
+  return db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'snapshot_answer_sets'").get() !== undefined;
+}
+
+/**
+ * Every stored answer row of every snapshot, whether it is in a set or in a table of an earlier build, under the columns
+ * of that table. Each is a subquery for a `FROM` clause, for what looks at the store from beside the cache: the tests and
+ * `scripts/relations-check.ts`.
+ */
+export const STORED_ROWS = {
+  resolved_edges: `(SELECT p.snapshot, p.context_id, p.file_path AS site_path, e.start_line, e.start_column, e.end_line,
+      e.end_column, e.name, e.target_path, e.target_qualified_name, e.target_kind, e.target_discriminator, e.resolver
+    FROM snapshot_answer_sets p JOIN answer_set_edges e ON e.set_id = p.set_id
+    UNION SELECT * FROM resolved_edges)`,
+  resolved_asked: `(SELECT p.snapshot, p.context_id, p.file_path AS site_path, a.start_line, a.start_column, a.end_line,
+      a.end_column, a.name
+    FROM snapshot_answer_sets p JOIN answer_set_asked a ON a.set_id = p.set_id
+    UNION SELECT * FROM resolved_asked)`,
+  resolved_relations: `(SELECT p.snapshot, p.context_id, ${RELATION_OF_SET}
+    FROM snapshot_answer_sets p JOIN answer_set_relations r ON r.set_id = p.set_id
+    UNION SELECT * FROM resolved_relations)`,
+  relations_asked: `(SELECT p.snapshot, p.context_id, p.file_path
+    FROM snapshot_answer_sets p JOIN answer_sets s ON s.id = p.set_id WHERE s.relations_asked = 1
+    UNION SELECT * FROM relations_asked)`,
+} as const;

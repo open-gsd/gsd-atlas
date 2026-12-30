@@ -13,6 +13,7 @@ import type { ScriptedEdge } from '../precise-resolver/index.ts';
 import { loadDriver, openDatabase, selfTest } from '../sqlite/index.ts';
 import type { Db, DriverName } from '../sqlite/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
+import { STORED_ROWS } from './answer-sets.ts';
 import { overlaySnapshotId } from './cache.ts';
 import { SchemaTooNew, StoreClosed, UnknownWorktree, WriterBusy } from './errors.ts';
 import { openFactStore } from './open.ts';
@@ -1757,7 +1758,7 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
           await seedAmbiguous(writer);
           const peek = await fx.peek();
           const reader = fx.store.at('main');
-          const rows = (): number => Number(peek.prepare('SELECT count(*) AS n FROM resolved_edges').get()?.n);
+          const rows = (): number => Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_edges}`).get()?.n);
 
           const first = await reader.refs(RUN_CJS);
           assert.equal(calls.count, 1);
@@ -1767,7 +1768,7 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
           );
           const stored = peek
             .prepare(
-              'SELECT snapshot, context_id, site_path, start_line, name, target_path, target_kind, resolver FROM resolved_edges ORDER BY start_line',
+              `SELECT snapshot, context_id, site_path, start_line, name, target_path, target_kind, resolver FROM ${STORED_ROWS.resolved_edges} ORDER BY start_line`,
             )
             .get();
           assert.equal(stored?.snapshot, expected, 'the key is the hash of the sorted (path, hash) pairs');
@@ -1785,7 +1786,7 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
           const third = await reader.refs(RUN_CJS);
           assert.equal(calls.count, 2, 'a content change changes the snapshot id, so the cache misses');
           assert.deepStrictEqual(third.data, first.data);
-          const snapshots = peek.prepare('SELECT DISTINCT snapshot FROM resolved_edges').all();
+          const snapshots = peek.prepare(`SELECT DISTINCT snapshot FROM ${STORED_ROWS.resolved_edges}`).all();
           assert.equal(snapshots.length, 1, 'edges of the superseded snapshot are dropped');
           assert.notEqual(snapshots[0]?.snapshot, expected);
           writer.release();
@@ -1805,7 +1806,7 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
           await seedAmbiguous(writer, 'wt-a');
           await seedAmbiguous(writer, 'wt-b');
           const peek = await fx.peek();
-          const rows = (): number => Number(peek.prepare('SELECT count(*) AS n FROM resolved_edges').get()?.n);
+          const rows = (): number => Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_edges}`).get()?.n);
 
           const inA = await fx.store.at('wt-a').refs(RUN_CJS);
           const inB = await fx.store.at('wt-b').refs(RUN_CJS);
@@ -1837,7 +1838,7 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
           refs.data.map((record) => [record.span.startLine, record.tier, record.confidence, record.candidates]),
           [[3, 'grammar', 'INFERRED', 2], [6, 'grammar', 'INFERRED', 2]],
         );
-        assert.equal(Number(peek.prepare('SELECT count(*) AS n FROM resolved_edges').get()?.n), 0);
+        assert.equal(Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_edges}`).get()?.n), 0);
         writer.release();
       });
     });
@@ -1900,10 +1901,10 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
             slow.data.map((record) => [record.span.startLine, record.tier, record.confidence]),
             [[3, 'grammar', 'INFERRED'], [6, 'grammar', 'INFERRED']],
           );
-          assert.equal(Number(peek.prepare('SELECT count(*) AS n FROM resolved_edges').get()?.n), 0);
+          assert.equal(Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_edges}`).get()?.n), 0);
 
           door.open();
-          await until(() => Number(peek.prepare('SELECT count(*) AS n FROM resolved_edges').get()?.n) === 2, 'the background fill');
+          await until(() => Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_edges}`).get()?.n) === 2, 'the background fill');
           const warm = await reader.refs(RUN_CJS, { timeoutMs: 50 });
           assert.equal(warm.degraded, undefined);
           assert.deepStrictEqual(warm.data.map((record) => record.tier), ['precise', 'precise']);
@@ -1947,7 +1948,7 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
               [[3, 'grammar', 'INFERRED'], [6, 'grammar', 'INFERRED']],
               label,
             );
-            assert.equal(Number(peek.prepare('SELECT count(*) AS n FROM resolved_edges').get()?.n), 0, label);
+            assert.equal(Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_edges}`).get()?.n), 0, label);
             writer.release();
           },
           {},
@@ -1968,7 +1969,7 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
           const refs = await fx.store.at('main').refs(RUN_CJS);
           assert.deepStrictEqual(refs.degraded, ['cache_unavailable']);
           assert.deepStrictEqual(refs.data.map((record) => record.tier), ['precise', 'grammar']);
-          assert.equal(Number(peek.prepare('SELECT count(*) AS n FROM resolved_edges').get()?.n), 0);
+          assert.equal(Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_edges}`).get()?.n), 0);
           assert.equal(Number(peek.prepare('SELECT count(*) AS n FROM resolution_contexts').get()?.n), 0);
           await fx.store.at('main').refs(RUN_CJS);
           assert.equal(calls.count, 2, 'nothing was cached, so the next call computes again');
@@ -1991,7 +1992,7 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
           const [one, two] = await Promise.all([reader.refs(RUN_CJS), reader.refs(RUN_CJS)]);
           assert.deepStrictEqual(one.data, two.data);
           assert.deepStrictEqual(one.data.map((record) => record.tier), ['precise', 'grammar']);
-          assert.equal(Number(peek.prepare('SELECT count(*) AS n FROM resolved_edges').get()?.n), 1);
+          assert.equal(Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_edges}`).get()?.n), 1);
           writer.release();
         },
         {},
@@ -2014,7 +2015,7 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
             [[3, 'grammar'], [6, 'precise']],
             'only the valid edge for site 2 applies',
           );
-          assert.equal(Number(peek.prepare('SELECT count(*) AS n FROM resolved_edges').get()?.n), 1);
+          assert.equal(Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_edges}`).get()?.n), 1);
           const cts = await reader.refs(RUN_CTS);
           assert.deepStrictEqual(cts.data.map((record) => record.span.startLine), [3], 'site 2 now belongs to foo.cjs');
           writer.release();
@@ -2047,7 +2048,7 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
           const reader = fx.store.at('main');
           const first = await reader.refs(RUN_CJS);
           assert.deepStrictEqual(askedSites.sort(), [3, 6], 'both call sites are asked on the first read');
-          assert.equal(Number(peek.prepare('SELECT count(*) AS n FROM resolved_asked').get()?.n), 2);
+          assert.equal(Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_asked}`).get()?.n), 2);
           const second = await reader.refs(RUN_CJS);
           assert.deepStrictEqual(second.data, first.data);
           assert.deepStrictEqual(askedSites.sort(), [3, 6], 'the second read asks about nothing: the site with no edge is settled too');
@@ -2103,8 +2104,8 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
           assert.equal(first.complete, true);
           assert.equal(first.processed, 3, 'the three reference sites of c.cjs, with or without an edge');
           assert.deepStrictEqual([...askedSites].sort((a, b) => a - b), [3, 6, 12]);
-          assert.equal(Number(peek.prepare('SELECT count(*) AS n FROM resolved_asked').get()?.n), 3);
-          assert.equal(Number(peek.prepare('SELECT count(*) AS n FROM resolved_edges').get()?.n), 1);
+          assert.equal(Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_asked}`).get()?.n), 3);
+          assert.equal(Number(peek.prepare(`SELECT count(*) AS n FROM ${STORED_ROWS.resolved_edges}`).get()?.n), 1);
           const refs = await fx.store.at('main').refs(RUN_CJS);
           assert.deepStrictEqual(refs.data.map((record) => [record.span.startLine, record.tier]), [[3, 'precise'], [6, 'grammar']]);
           assert.equal(askedSites.length, 3, 'the read after the pass is served from the cache');

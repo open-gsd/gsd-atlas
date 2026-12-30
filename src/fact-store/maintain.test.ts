@@ -777,7 +777,9 @@ for (const driver of ['node:sqlite', 'better-sqlite3'] as const satisfies readon
     it('second chance: free pages returned first can push the rest over the empty-space threshold in the same call', async () => {
       await withRig(driver, async (rig) => {
         const store = await rig.open();
-        await scatteredEdits(store, 600, 540);
+        // Sized so that the two preconditions below hold. The tables and indexes of the answer sets (plan 06-10) start empty,
+        // and at 600 files their nine pages alone took this store past a third empty inside.
+        await scatteredEdits(store, 660, 594);
         await store.collect({ budgetMs: 60_000 });
         const free = Number(await rig.pragma('freelist_count'));
         const pages = Number(await rig.pragma('page_count'));

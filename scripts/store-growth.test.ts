@@ -85,7 +85,7 @@ describe('store growth for each worktree', () => {
       assert.equal(step.sizes, 'dbstat');
       assert.ok(step.fileBytes > 0);
       assert.equal(step.unfinished, 0, 'every compiler pass ended');
-      for (const table of ['files', 'symbols', 'overlays', 'overlay_files', 'resolved_edges', 'resolved_asked']) {
+      for (const table of ['files', 'symbols', 'overlays', 'overlay_files', 'answer_set_edges', 'answer_set_asked']) {
         assert.ok((step.tables[table]?.bytes ?? 0) > 0, `bytes of ${table}`);
         assert.ok(rowsOf(step, table) > 0, `rows of ${table}`);
       }
@@ -96,10 +96,11 @@ describe('store growth for each worktree', () => {
     assert.equal(report.steps[2]?.added?.worktrees, 1);
   });
 
-  it('shows the compiler answers of one changed line apart: the full set again', () => {
+  it('shows the compiler answers of one changed line apart: equal answers add a pointer and no row', () => {
     const [one, two] = report.steps as [GrowthStep, GrowthStep];
-    assert.ok(rowsOf(one, 'resolved_asked') > 0);
-    for (const table of ['resolved_asked', 'resolved_edges']) assert.equal(rowsOf(two, table), 2 * rowsOf(one, table), table);
+    assert.ok(rowsOf(one, 'answer_set_asked') > 0);
+    for (const table of ['answer_sets', 'answer_set_asked', 'answer_set_edges']) assert.equal(rowsOf(two, table), rowsOf(one, table), table);
+    assert.equal(rowsOf(two, 'snapshot_answer_sets'), 2 * rowsOf(one, 'snapshot_answer_sets'), 'the changed line is a comment, so each file points at the set it had');
     assert.equal(two.added?.compilerAnswers.rows, answerRows(two) - answerRows(one));
     assert.ok((two.added?.compilerAnswers.bytes ?? 0) >= 0);
     const all = Object.keys(two.tables).reduce((sum, table) => sum + rowsOf(two, table) - rowsOf(one, table), 0);
