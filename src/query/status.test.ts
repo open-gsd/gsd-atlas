@@ -7,7 +7,7 @@ import type { GovernorStatus } from '../governor/index.ts';
 import { createHarness } from './harness.test.ts';
 import type { Harness } from './harness.test.ts';
 import type { GuideStatus, IndexerStatusLike, RuleCounts, RuleStatus, StatusPort } from './index.ts';
-import { BUG_HINT, guideLines } from './status.ts';
+import { BUG_HINT, guideLines, worktreeLines } from './status.ts';
 
 async function world(t: TestContext): Promise<Harness> {
   const harness = await createHarness();
@@ -590,6 +590,65 @@ describe('status: the counts part', () => {
       'rule counts: not recording (queue_full)',
       'rule verdicts: at stop: 1 escalate',
       'rules not checked: none',
+    ]);
+  });
+});
+
+describe('atlas_status worktree states (ADR 65)', () => {
+  const root = (name: string): string => `/work/repo/${name}`;
+  const withStates = (h: Harness, states: ReturnType<StatusPort['worktreeStates']>): StatusPort => ({
+    ...ports(h),
+    worktreeStates: () => states,
+  });
+  const asked = { worktree: root('main'), state: 'awake', reason: 'requested' } as const;
+  const resting = { worktree: root('wt-a'), state: 'asleep', reason: 'not_used_yet' } as const;
+
+  it('each known worktree is listed with its state and reason, under its full root', async (t) => {
+    const h = await world(t);
+
+    const envelope = await h.query({ status: withStates(h, [asked, resting]) }).ask(statusRequest(h));
+
+    assert.deepEqual(snapshotOf(envelope).states, [asked, resting]);
+  });
+
+  it('a sleeping worktree is no fault', async (t) => {
+    const h = await world(t);
+    const all = [resting, { ...resting, worktree: root('wt-b') }];
+
+    const envelope = await h.query({ status: withStates(h, all) }).ask(statusRequest(h));
+
+    assert.equal(snapshotOf(envelope).health, 'ok');
+    assert.deepEqual(snapshotOf(envelope).reasons, []);
+    assert.equal('degraded' in envelope, false);
+  });
+
+  it('a worktree that could not be woken adds worktree_failed and leaves the others as they are', async (t) => {
+    const h = await world(t);
+    const failed = { worktree: root('wt-b'), state: 'asleep', reason: 'wake_failed' } as const;
+
+    const envelope = await h.query({ status: withStates(h, [asked, resting, failed]) }).ask(statusRequest(h));
+
+    assert.equal(snapshotOf(envelope).health, 'degraded');
+    assert.deepEqual(snapshotOf(envelope).reasons, ['worktree_failed']);
+    assert.equal('degraded' in envelope, false, 'this reason has no degraded code');
+    assert.deepEqual(snapshotOf(envelope).states, [asked, resting, failed]);
+  });
+
+  it('the text form is one line for each worktree: its name, its state and why', () => {
+    const lines = worktreeLines([
+      asked,
+      resting,
+      { worktree: root('wt-b'), state: 'asleep', reason: 'wake_failed' },
+      { worktree: root('wt-c'), state: 'asleep', reason: 'follower' },
+      { worktree: root('wt-d'), state: 'waking', reason: 'requested' },
+    ]);
+
+    assert.deepEqual(lines, [
+      'main: awake (asked about)',
+      'wt-a: asleep (not used yet)',
+      'wt-b: asleep (could not be woken)',
+      'wt-c: asleep (another process holds the writer)',
+      'wt-d: waking (asked about)',
     ]);
   });
 });

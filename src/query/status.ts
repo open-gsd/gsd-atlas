@@ -234,6 +234,11 @@ export function guideLines(guide: GuideStatus): string[] {
   return [...said, ...refusalLines(guide), outageLine(guide), ...pendingLines(guide)];
 }
 
+/** The worktree states as the text of `status`: one line for each. */
+export function worktreeLines(_states: readonly WorktreeStateLike[]): string[] {
+  return [];
+}
+
 const UNAVAILABLE_MESSAGE ='The index status is not available from this host right now.';
 
 const unavailable = (message: string): Envelope => errorEnvelope('unavailable', message);
