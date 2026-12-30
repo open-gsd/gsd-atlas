@@ -222,6 +222,21 @@ async function isIndexed(store: FactStore, worktree: string, rel: string): Promi
   }
 }
 
+/**
+ * The hash of the content that was tried and failed; undefined where the store holds facts of other content. Such a file
+ * is not one that is left out of the index: it stays one that waits to be read, so that no answer gives the old facts
+ * with no mark.
+ */
+export async function triedHash(store: FactStore, worktree: string, rel: string, hash: string | undefined): Promise<string | undefined> {
+  try {
+    const held = (await store.hashesAt(worktree, [rel])).get(rel);
+    return held === undefined || held === hash ? hash : undefined;
+  } catch (error) {
+    if (error instanceof UnknownWorktree) return hash;
+    throw error;
+  }
+}
+
 /** Remove `path` from the overlay. With `onlyIfIndexed` a path the overlay never held costs no write at all. */
 async function removePath(
   ctx: ProcessContext,
@@ -255,14 +270,14 @@ async function indexPath(
   }
 
   const read = await ctx.tree.readText(worktree, rel, { maxBytes: ctx.config.maxFileBytes });
-  if (read.kind === 'too_large') return failed(rel, SOURCE_TREE_CODES.sourceTooLarge, hash);
+  if (read.kind === 'too_large') return failed(rel, SOURCE_TREE_CODES.sourceTooLarge, await triedHash(ctx.store, worktree, rel, hash));
   if (read.kind !== 'ok') return removePath(ctx, writer, worktree, rel, false);
   // STO-02: the stamp after the read must equal the stamp before the hash, or the text may not be what was hashed.
   if (!sameStamp(stamp, await stampOf(worktree, rel))) return raced(rel);
 
   const extracted = await ctx.host.extract(rel, read.text, hash);
   if (extracted.kind === 'unclaimed') return removePath(ctx, writer, worktree, rel, true);
-  if (extracted.kind === 'failed') return failed(rel, extracted.code, hash);
+  if (extracted.kind === 'failed') return failed(rel, extracted.code, await triedHash(ctx.store, worktree, rel, hash));
 
   const commit = await writer.commitFile({ worktree, path: rel, hash, facts: extracted.facts });
   if (commit.status === 'rejected') return failed(rel, commit.diagnostics[0]?.code ?? 'commit_rejected');
@@ -368,7 +383,9 @@ async function attemptBatch(
     });
   }
 
-  for (const [rel, hash] of prepared.oversize) settle(rel, failed(rel, SOURCE_TREE_CODES.sourceTooLarge, hash));
+  for (const [rel, hash] of prepared.oversize) {
+    settle(rel, failed(rel, SOURCE_TREE_CODES.sourceTooLarge, await triedHash(ctx.store, worktree, rel, hash)));
+  }
 
   // Units of work: files that share a hash form one unit, so the first is parsed and the rest are linked to its
   // facts after it commits. Units start in order of their first path, so the order never depends on arrival order.

@@ -302,7 +302,9 @@ export interface Indexer {
   unread(worktree: string): IndexerUnread;
   /**
    * The files that were tried and that only other content can put into the index, each with the hash of the content
-   * that was tried. {@link Indexer.unread} does not list them. It reads nothing and starts nothing.
+   * that was tried. {@link Indexer.unread} does not list them. A file of which the store still holds facts of other
+   * content is not one of them: it stays unread, so that those facts are not given with no mark. It reads nothing and
+   * starts nothing.
    */
   leftOut(worktree: string): ReadonlyMap<string, string>;
   /**

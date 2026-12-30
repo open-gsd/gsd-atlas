@@ -26,7 +26,7 @@ export interface AlphaDeps {
   readonly notIndexed?: ((worktree: string, held: ReadonlyMap<string, string>, signal: AbortSignal) => Promise<readonly string[]>) | undefined;
   /** See `SearchDeps.leftOut`. */
   readonly leftOut?: ((worktree: string) => ReadonlyMap<string, string>) | undefined;
-  /** What is known of a worktree without reading it.Without it the alpha says `ready` and no more. */
+  /** What is known of a worktree without reading it. Without it the alpha says `ready` and no more. */
   readonly state?: (worktree: string) => Promise<AlphaState>;
 }
 

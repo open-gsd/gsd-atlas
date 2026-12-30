@@ -29,7 +29,7 @@ import type { Diagnostic } from '../facts/index.ts';
 import { CITATION_COMMENT_TOO_LONG } from '../grammar-engine/index.ts';
 import { SOURCE_TREE_CODES } from '../source-tree/index.ts';
 import type { ExclusionCounts, KeptHashes, SourceTree } from '../source-tree/index.ts';
-import { compareCodeUnits, emitOutputsAmong, processBatch, runJob } from './process.ts';
+import { compareCodeUnits, emitOutputsAmong, processBatch, runJob, triedHash } from './process.ts';
 import type { PathResult, ProcessContext } from './process.ts';
 import { IndexerError } from './types.ts';
 import type { FailedPath, ReconcileOutcome } from './types.ts';
@@ -234,9 +234,11 @@ export async function reconcileWorktree(
   if (hooks.touched !== undefined && hooks.touched.size > 0) await applyTouched(ctx, worktree, overlay, hooks.touched);
   const finalOverlay = new Map([...overlay].sort(([a], [b]) => compareCodeUnits(a, b)));
   await writer.setOverlay(worktree, ref, finalOverlay);
-  const tooLarge = oversize.map(
-    (path): PathResult => ({ path, outcome: 'failed', code: SOURCE_TREE_CODES.sourceTooLarge, tried: snapshot.files.get(path) as string }),
-  );
+  const tooLarge: PathResult[] = [];
+  for (const path of oversize) {
+    const tried = await triedHash(ctx.store, worktree, path, snapshot.files.get(path));
+    tooLarge.push({ path, outcome: 'failed', code: SOURCE_TREE_CODES.sourceTooLarge, ...(tried === undefined ? {} : { tried }) });
+  }
   hooks.observe?.([...results, ...tooLarge], departed);
 
   const failures: FailedPath[] = [
