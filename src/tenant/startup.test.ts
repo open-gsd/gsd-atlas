@@ -16,6 +16,7 @@ import {
   find,
   makeCompilerWorld,
   makeTenantWorld,
+  request,
   scriptedIndexers,
   settle,
   within,
@@ -349,6 +350,47 @@ describe('start-up with a worktree git cannot read', () => {
     const status = await tenant.status();
     assert.equal(status.startup, 'ready');
     assert.equal(status.startError, undefined);
+  });
+
+  it('marks an awake worktree stale and names it in status while git cannot read it, and no other one', async (t) => {
+    const { repo, tmp, open } = await makeTenantWorld(t);
+    const where = path.join(tmp.path, 'wt-other');
+    await repo.git(['worktree', 'add', '-b', 'other', where]);
+    const other = realPath(where);
+    const first = await open();
+    for (const root of [repo.dir, other]) assert.equal((await first.build(root)).ok, true);
+    await first.close();
+
+    const clock = new FakeClock(1_000_000);
+    const tenant = await open({ clock });
+    await eventually(async () => (await tenant.status()).startup !== 'pending', 'the start-up to settle');
+    const asked = async (root: string): Promise<boolean> => stale(await tenant.handle(find('helper', root), root));
+    const reasonOf = async (root: string): Promise<string | undefined> => {
+      const reply = await tenant.handle(request('atlas_status', {}), repo.dir);
+      const { states } = reply.data as { states: readonly { worktree: string; state: string; reason: string }[] };
+      const found = states.find((each) => each.worktree === root);
+      return found === undefined ? undefined : `${found.state} ${found.reason}`;
+    };
+    for (const root of [repo.dir, other]) assert.equal(await asked(root), false);
+    assert.equal(await reasonOf(other), 'awake requested');
+
+    const index = path.join(repo.dir, '.git', 'worktrees', 'wt-other', 'index');
+    const kept = fs.readFileSync(index);
+    fs.writeFileSync(index, 'not an index\n');
+    // The manual source tells of no edit, so only the mark says that the answer may be old.
+    fs.writeFileSync(path.join(other, 'new.toy'), 'fn arrived {\n}\n');
+    await clock.advance(DEFAULT_INDEXER_CONFIG.idleReconcileIntervalMs);
+    await eventually(() => asked(other), 'the answers to be marked stale');
+
+    assert.equal(await reasonOf(other), 'awake git_unreadable');
+    assert.equal(await asked(repo.dir), false);
+    assert.equal(await reasonOf(repo.dir), 'awake requested');
+
+    fs.writeFileSync(index, kept);
+    await clock.advance(DEFAULT_INDEXER_CONFIG.idleReconcileIntervalMs);
+    await eventually(async () => !(await asked(other)), 'the mark to clear');
+    assert.equal(await reasonOf(other), 'awake requested');
+    assert.match(JSON.stringify((await tenant.handle(find('arrived', other), other)).data), /new\.toy/);
   });
 });
 

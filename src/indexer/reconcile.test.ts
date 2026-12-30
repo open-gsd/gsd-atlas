@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { MAX_CITATIONS_PER_FILE } from '../facts/index.ts';
+import { MAX_CITATIONS_PER_FILE, diagnostic } from '../facts/index.ts';
 import { createGovernor } from '../governor/index.ts';
 import { GRAMMAR_LIMITS } from '../grammar-engine/index.ts';
 import { createRecordingRunner } from '../command-runner/index.ts';
@@ -637,5 +637,73 @@ describe('a Reconcile keeps the hashes of a covered worktree (MAP-08)', () => {
     await world.indexer.attach(world.dir);
 
     assert.deepEqual(hashed(), EVERY_FILE);
+  });
+});
+
+/** A covered repository with one linked worktree, `other`, and the file git keeps the index of `other` in. */
+async function twoWorktrees(t: Parameters<typeof makeWorld>[0]) {
+  const world = await makeWorld(t, { files: THREE_FILES });
+  const other = await world.addWorktree('other');
+  await world.indexer.start();
+  return { world, other, index: path.join(world.dir, '.git', 'worktrees', 'wt-other', 'index') };
+}
+
+describe('a worktree git cannot read is told (MAP-14)', () => {
+  const toldOf = (world: World): number => world.indexer.status().unreadable?.length ?? 0;
+
+  it('a damaged git index is told and clears once it is readable', async (t) => {
+    const { world, other, index } = await twoWorktrees(t);
+    const kept = fs.readFileSync(index);
+    fs.writeFileSync(index, 'not an index\n');
+    // No event tells of either edit.
+    writeFiles(other, { 'a.toy': 'fn missed {\n}\n' });
+    writeFiles(world.dir, { 'a.toy': 'fn seen {\n}\n' });
+
+    await world.clock.advance(idleReconcileIntervalMs);
+    await eventually(() => Promise.resolve(toldOf(world) > 0), 'the next check to fail');
+    await eventually(async () => (await world.reader.find('seen')).data.length === 1, 'the other worktree to be checked');
+    assert.deepEqual(world.indexer.status().unreadable, [{ worktree: other, code: 'git_index_unreadable' }]);
+    assert.equal((await world.store.at(other).find('missed')).data.length, 0);
+
+    fs.writeFileSync(index, kept);
+    await world.clock.advance(idleReconcileIntervalMs);
+    await eventually(() => Promise.resolve(toldOf(world) === 0), 'the next check to succeed');
+    assert.equal((await world.store.at(other).find('missed')).data.length, 1);
+  });
+
+  it('a git that cannot start is told as git_unavailable', async (t) => {
+    let broken = false;
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      wrapRunner: (real) => ({
+        run: async (spec, ctx) => {
+          const result = await real.run(spec, ctx);
+          if (!broken) return result;
+          return { ...result, ok: false, exitCode: null, spawnError: diagnostic('spawn_failed', 'error', 'git did not start') };
+        },
+        stream: (spec, ctx) => real.stream(spec, ctx),
+      }),
+    });
+    await world.indexer.start();
+
+    broken = true;
+    await world.clock.advance(idleReconcileIntervalMs);
+    await eventually(() => Promise.resolve(toldOf(world) > 0), 'the next check to fail');
+    assert.deepEqual(world.indexer.status().unreadable, [{ worktree: world.dir, code: 'git_unavailable' }]);
+
+    broken = false;
+    await world.clock.advance(idleReconcileIntervalMs);
+    await eventually(() => Promise.resolve(toldOf(world) === 0), 'the next check to succeed');
+  });
+
+  it('a worktree that is no longer covered is not told as unreadable', async (t) => {
+    const { world, other, index } = await twoWorktrees(t);
+    fs.writeFileSync(index, 'not an index\n');
+    await assert.rejects(world.indexer.reconcile(other));
+    assert.equal(toldOf(world), 1);
+
+    await world.indexer.detach(other);
+
+    assert.deepEqual(world.indexer.status().unreadable, []);
   });
 });
