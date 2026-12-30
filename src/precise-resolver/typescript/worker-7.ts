@@ -25,7 +25,8 @@ import type * as AstIs from 'typescript-7/ast/is';
 import type * as Sync from 'typescript-7/sync';
 import { lineStarts, offsetOf, positionOf, stripBom } from './positions.ts';
 import type { Site, Target } from './protocol.ts';
-import type { CompilerBackend } from './worker.ts';
+import { collectRelationsSeven } from './relations-7.ts';
+import type { BackendFailure, CompilerBackend } from './worker.ts';
 
 /** Declarations one site may report: the same cap as the TypeScript 6 side. */
 const MAX_TARGETS = 64;
@@ -236,24 +237,38 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
     return symbol === undefined ? [] : targetsOf(held, symbol);
   };
 
+  /** What `work` makes of the held project of `config`, or why the config cannot be answered for. */
+  const ask = <T>(config: string, work: (held: Held) => T): T | BackendFailure => {
+    try {
+      const held = projectOf((current ??= start(loaded)), config);
+      return held === undefined ? { code: 'config_unreadable', message: 'the config could not be read' } : work(held);
+    } catch (error) {
+      // The program may have ended: the next question starts a new one.
+      shut();
+      throw error;
+    }
+  };
+
   return {
-    resolve(config, sites, answer) {
-      try {
-        const held = projectOf((current ??= start(loaded)), config);
-        if (held === undefined) return { code: 'config_unreadable', message: 'the config could not be read' };
+    resolve: (config, sites, answer) =>
+      ask(config, (held) => {
         for (const site of sites) {
           const targets = resolveSite(held, site);
           if (targets.length > 0) answer(site, targets);
         }
         return undefined;
-      } catch (error) {
-        // The program may have ended: the next question starts a new one.
-        shut();
-        throw error;
-      }
-    },
-    // Relations of a 7.x project are not asked yet (plan 06-24). Saying so fails the request: "none" would be cached as an answer.
-    relations: () => ({ code: 'relations_unsupported', message: 'relations of a TypeScript 7 project are not answered' }),
+      }),
+    relations: (config, files, found) =>
+      ask(config, (held) => {
+        const sources = files.flatMap((file) => held.project.program.getSourceFile(`${rootPosix}/${file}`) ?? []);
+        const relations = collectRelationsSeven(held.project, sources, { ast, is, targetOf: (declaration) => targetOf(held, declaration), maxDeclarations: MAX_TARGETS });
+        let answered = 0;
+        for (const ofFile of relations) {
+          if (ofFile.length > 0) answered += 1;
+          for (const relation of ofFile) found(relation);
+        }
+        return { answered };
+      }),
     update(changed, removed) {
       if (changed.length > 0 || removed.length > 0) shut();
     },

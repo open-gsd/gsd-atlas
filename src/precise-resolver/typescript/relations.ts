@@ -40,6 +40,22 @@ export interface FoundRelation {
   readonly relation: RelationName;
 }
 
+/** The relations found so far, each pair once. `add` takes undefined for an end that is not reported. Needs no compiler type. */
+export function relationSet(): { readonly found: FoundRelation[]; add(from: Target | undefined, to: Target | undefined, relation: RelationName): void } {
+  const found: FoundRelation[] = [];
+  const seen = new Set<string>();
+  return {
+    found,
+    add(from, to, relation) {
+      if (from === undefined || to === undefined) return;
+      const key = [relation, from.path, from.row, from.col, to.path, to.row, to.col].join('\u0000');
+      if (seen.has(key)) return;
+      seen.add(key);
+      found.push({ from, to, relation });
+    },
+  };
+}
+
 export interface RelationHelpers {
   /** The loaded compiler API. */
   readonly api: Api;
@@ -51,16 +67,7 @@ export interface RelationHelpers {
 
 export function collectRelations(checker: Checker, sourceFile: SourceFile, helpers: RelationHelpers): FoundRelation[] {
   const { api } = helpers;
-  const found: FoundRelation[] = [];
-  const seen = new Set<string>();
-
-  const add = (from: Target | undefined, to: Target | undefined, relation: RelationName): void => {
-    if (from === undefined || to === undefined) return;
-    const key = [relation, from.path, from.row, from.col, to.path, to.row, to.col].join('\u0000');
-    if (seen.has(key)) return;
-    seen.add(key);
-    found.push({ from, to, relation });
-  };
+  const { found, add } = relationSet();
 
   /** The class and interface declarations a type is made of: one for a class or an interface, several for an intersection (a mixin). */
   const declarationsOfType = (type: CompilerType): Declaration[] => {
