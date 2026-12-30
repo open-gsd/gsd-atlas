@@ -94,6 +94,26 @@ export interface FileUse {
   readonly places: readonly UsePlace[];
 }
 
+/** One test file that a change may break. */
+export interface TestFile {
+  readonly path: string;
+  /** As in {@link FileUse}; absent where no walk reaches the file. */
+  readonly hop?: number;
+  readonly uses: number;
+  /** The targets that the file uses or names. */
+  readonly of: readonly Target[];
+  readonly places: readonly UsePlace[];
+  /** True when the file is here only because its text holds the name of a target's file. */
+  readonly namedInText?: true;
+  /** With `namedInText`: the lines that hold it, counted from 1. */
+  readonly lines?: readonly number[];
+}
+
+/** The affected tests, with the fixed words that say what the list may miss. */
+export interface TestSection extends Section<TestFile> {
+  readonly note: string;
+}
+
 /** What an answer lacks. The words of each code are in ./messages.ts. */
 export type GapCode =
   | 'not_found'
@@ -117,6 +137,8 @@ export interface TouchAnswer {
   readonly targets: readonly Target[];
   /** The files that use a target directly. In the order of `orderFiles` (./touch.ts), as `distant` is. */
   readonly users: Section<FileUse>;
+  /** The test files among those that use a target, and those that name its file. */
+  readonly tests: TestSection;
   /** The files that use a target only through other files. */
   readonly distant: Section<FileUse>;
   readonly gaps: readonly Gap[];

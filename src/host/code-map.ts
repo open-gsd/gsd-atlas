@@ -3,7 +3,7 @@
  * envelope of what it answers. `ask impact` is the caller (D-13).
  */
 import { GAPS, MapClosed, NotInRepo, createAlphaBackEnd, createCodeMap } from '../code-map/index.ts';
-import type { FileUse, Gap, MapUse, Target, TargetRef, TouchAnswer } from '../code-map/index.ts';
+import type { Gap, MapUse, Target, TargetRef, TestFile, TouchAnswer } from '../code-map/index.ts';
 import { StoreClosed } from '../fact-store/index.ts';
 import { okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Envelope, Request, Span } from '../facts/index.ts';
@@ -26,16 +26,16 @@ import type { ReadView, Tenant, Turn } from '../tenant/index.ts';
 
 export const CODE_MAP_TOUCH_SCHEMA = 'gsd-atlas.code-map-touch/1';
 
-/** The most uses of one file that an answer shows; the row of the file has their number. */
+/** The most uses of one file, and lines that name a target, that an answer shows; the row has the number of uses. */
 const PLACES_SHOWN = 5;
 
 /** The sections of files, in the order of D-14. */
-const SECTIONS = ['users', 'distant'] as const;
+const SECTIONS = ['users', 'tests', 'distant'] as const;
 type SectionName = (typeof SECTIONS)[number];
 
 interface Shown {
   readonly section: SectionName;
-  readonly file: FileUse;
+  readonly file: TestFile;
 }
 
 /** What `ask impact` asks the Code Map. */
@@ -106,14 +106,21 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
 
     const targets: object[] = [];
     for (const target of answer.targets) targets.push({ ...named(target), path: cleanField(target.path), ...at(target), ...(await cite(target)) });
-    const rows: Record<SectionName, object[]> = { users: [], distant: [] };
+    const rows: Record<SectionName, object[]> = { users: [], tests: [], distant: [] };
     for (const { section, file } of kept) {
       const places: object[] = [];
       for (const use of file.places.slice(0, PLACES_SHOWN)) {
         const inside = use.inside === true ? { inside: true } : {};
         places.push({ ...named(use), ...at(use), via: use.via, confidence: use.confidence, ...inside, ...(await cite(use)) });
       }
-      rows[section].push({ path: cleanField(file.path), hop: file.hop, uses: file.uses, of: file.of.map(labelOf), places });
+      rows[section].push({
+        path: cleanField(file.path),
+        ...(file.hop === undefined ? {} : { hop: file.hop }),
+        uses: file.uses,
+        of: file.of.map(labelOf),
+        places,
+        ...(file.namedInText === true ? { named_in_text: true, lines: file.lines?.slice(0, PLACES_SHOWN) } : {}),
+      });
     }
 
     const cut = SECTIONS.filter((section) => rows[section].length < answer[section].items.length);
@@ -124,8 +131,11 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
         .map((section) => ({ code: 'capped' as const, about: section })),
     ];
     const gaps = told.map((gap) => ({ code: gap.code, about: cleanField(gap.about), text: GAPS[gap.code] }));
+    // A test that only names the file of a target in its text refers to nothing in the index.
     const unused =
-      SECTIONS.every((section) => answer[section].total === 0) &&
+      answer.users.total === 0 &&
+      answer.distant.total === 0 &&
+      answer.tests.items.every((file) => file.places.length === 0) &&
       !answer.gaps.some((gap) => gap.code === 'depth_zero') &&
       answer.targets.some((target) => target.identity !== null);
     const codes: DegradedCode[] = [...answer.degraded, ...(cites.lacksText() ? (['stale'] as const) : [])];
@@ -136,7 +146,8 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
       const { back_end, tier: of, total } = answer[name];
       return { items: rows[name], back_end, tier: of, total };
     };
-    const data = { targets, users: sectionOf('users'), distant: sectionOf('distant'), gaps };
+    const tests = { ...sectionOf('tests'), note: answer.tests.note };
+    const data = { targets, users: sectionOf('users'), tests, distant: sectionOf('distant'), gaps };
     const envelope = okEnvelope(CODE_MAP_TOUCH_SCHEMA, data, [], {
       ...(cites.citations.length === 0 ? {} : { citations: cites.citations }),
       ...(answer.watermark === undefined ? {} : { watermark: answer.watermark }),

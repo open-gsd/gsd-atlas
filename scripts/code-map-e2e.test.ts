@@ -18,12 +18,14 @@ import { startMcp } from './test-helpers/mcp-client.ts';
 import type { Envelope, McpClient } from './test-helpers/mcp-client.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
 
-/** `b.ts` and `c.ts` use `load`; `d.ts` uses it only through `run`. */
+/** `b.ts` and `c.ts` use `load`; `d.ts` uses it only through `run`. One test imports it, one only names its file. */
 const FILES: Readonly<Record<string, string>> = {
   'a.ts': 'export function load(): number {\n  return 1;\n}\n',
   'b.ts': "import { load } from './a';\nexport function run(): number {\n  return load();\n}\n",
   'c.ts': "import { load } from './a';\nexport function main(): number {\n  return load();\n}\n",
   'd.ts': "import { run } from './b';\nexport function other(): number {\n  return run();\n}\n",
+  'load.test.ts': "import { load } from './a';\nload();\n",
+  'test/start.ts': "export const script = 'node ./a.ts';\n",
 };
 
 interface Row {
@@ -52,6 +54,10 @@ interface Files {
 interface Touched {
   readonly targets: readonly Row[];
   readonly users: Files;
+  readonly tests: Omit<Files, 'items'> & {
+    readonly note: string;
+    readonly items: ReadonlyArray<FileRow & { readonly named_in_text?: boolean; readonly lines?: readonly number[] }>;
+  };
   readonly distant: Files;
   readonly gaps: ReadonlyArray<{ readonly code: string; readonly about: string; readonly text: string }>;
 }
@@ -103,6 +109,16 @@ test('atlas_impact gives the targets and the files that use them, and code_impac
   );
   assert.deepEqual(filesOf(result.users.items), ['b.ts', 'c.ts']);
   assert.deepEqual(filesOf(result.distant.items), ['d.ts']);
+  // The order of D-14, in the files and in the fields of the answer.
+  assert.deepEqual(Object.keys(result), ['targets', 'users', 'tests', 'distant', 'gaps']);
+  assert.deepEqual(
+    result.tests.items.map((file) => [file.path, file.named_in_text ?? false, file.lines]),
+    [
+      ['load.test.ts', false, undefined],
+      ['test/start.ts', true, [1]],
+    ],
+  );
+  assert.equal(result.tests.note, 'A test can be missing from this list.');
   assert.deepEqual(result.users.items[0]?.of, ['load']);
   assert.equal(result.users.back_end, 'alpha');
   assert.equal(result.users.tier, 'grammar');
@@ -111,7 +127,7 @@ test('atlas_impact gives the targets and the files that use them, and code_impac
   const cited = (bySymbol as { readonly citations?: ReadonlyArray<{ readonly id: string; readonly path: string }> }).citations;
   const citations = new Map((cited ?? []).map((each) => [each.id, each.path]));
   for (const row of result.targets) assert.equal(citations.get(row.citation as string), row.path, row.name);
-  for (const file of [...result.users.items, ...result.distant.items]) {
+  for (const file of [...result.users.items, ...result.tests.items, ...result.distant.items]) {
     for (const place of file.places) assert.equal(citations.get(place.citation as string), file.path, place.name);
   }
 
@@ -148,6 +164,7 @@ test('atlas_impact gives the targets and the files that use them, and code_impac
     cut.gaps.map((gap) => [gap.code, gap.about]),
     [
       ['capped', 'users'],
+      ['capped', 'tests'],
       ['capped', 'distant'],
     ],
   );

@@ -9,8 +9,8 @@ import type { SourceTree } from '../source-tree/index.ts';
 import { createAlphaBackEnd, createCodeMap } from './index.ts';
 import type { BackEnd, MapUse, Target, TargetRef } from './types.ts';
 
-const MAY_BE_MISSING = 'This list can be incomplete. A test can be missing from it.';
-const NOT_SEARCHED = 'Atlas did not search some test files.';
+const MAY_BE_MISSING = 'A test can be missing from this list.';
+const NOT_SEARCHED = 'Atlas did not examine all test files.';
 
 const span = (line: number) => ({ startLine: line, startColumn: 0, endLine: line, endColumn: 1 });
 

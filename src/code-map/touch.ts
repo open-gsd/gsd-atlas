@@ -6,10 +6,26 @@
 import { symbolKey } from '../facts/index.ts';
 import type { DegradedCode, SymbolIdentity, Watermark } from '../facts/index.ts';
 import { DEFAULT_QUERY_CONFIG, weakestTier } from '../query/index.ts';
+import { affectedTests, isTestPath } from './affected-tests.ts';
+import type { AffectedTests, TestSearch } from './affected-tests.ts';
+import { TEST_NOTES } from './messages.ts';
 import { languageOf, routeFor } from './routing.ts';
 import type { Language, RoutingTable } from './routing.ts';
 import { MapClosed, NotInRepo } from './types.ts';
-import type { BackEnd, BackEndId, BackEndRead, FileUse, Gap, MapUse, Section, Target, TargetRef, TouchAnswer, UsePlace } from './types.ts';
+import type {
+  BackEnd,
+  BackEndId,
+  BackEndRead,
+  FileUse,
+  Gap,
+  MapUse,
+  Section,
+  Target,
+  TargetRef,
+  TestFile,
+  TouchAnswer,
+  UsePlace,
+} from './types.ts';
 
 export interface TouchDeps {
   readonly backEnds: Readonly<Partial<Record<BackEndId, BackEnd>>>;
@@ -18,6 +34,9 @@ export interface TouchDeps {
 
 /** The time a question may take where its caller names none. */
 export const DEFAULT_WAIT_MS = 5000;
+
+/** The most test files, and bytes of their text, that one question searches. */
+const TEST_SEARCH = { files: 2000, bytes: 16 * 1024 * 1024 } as const;
 
 export interface TouchOptions {
   readonly worktree: string;
@@ -76,13 +95,14 @@ export const compareFiles = (a: Ranked, b: Ranked): number =>
 
 export interface OrderedFiles {
   readonly users: readonly FileUse[];
+  readonly tests: readonly FileUse[];
   readonly distant: readonly FileUse[];
 }
 
-/** A target is no use of itself, and a file that is a target neither imports nor uses itself. */
+/** A target is no use of itself, a file neither imports nor uses itself, and a test is no affected test of itself. */
 function isItself({ use, target }: Reached): boolean {
   if (use.path !== target.path) return false;
-  if (target.identity === null) return true;
+  if (target.identity === null || isTestPath(target.path)) return true;
   return use.identity === null ? use.via === 'import' : symbolKey(use.identity) === symbolKey(target.identity);
 }
 
@@ -116,7 +136,12 @@ export function orderFiles(reached: readonly Reached[]): OrderedFiles {
     places: [...file.places.values()].sort((a, b) => byPlace(a, b) || byText(a.name, b.name)),
   }));
   files.sort(compareFiles);
-  return { users: files.filter((file) => file.hop === 1), distant: files.filter((file) => file.hop > 1) };
+  const others = files.filter((file) => !isTestPath(file.path));
+  return {
+    users: others.filter((file) => file.hop === 1),
+    tests: files.filter((file) => isTestPath(file.path)),
+    distant: others.filter((file) => file.hop > 1),
+  };
 }
 
 /** What one back-end said about the refs of one language. */
@@ -202,6 +227,21 @@ function timed(options: TouchOptions): { readonly signal: AbortSignal; stop(): v
 /** Each gap once, in the order in which it was first found. */
 const once = (gaps: readonly Gap[]): Gap[] => [...new Map(gaps.map((gap) => [`${gap.code}\u0000${gap.about}`, gap])).values()];
 
+/**
+ * The search of the test files, by the alpha back-end, whichever back-end gave the list: over a snapshot taken for this
+ * question. `seen` gets the watermark of that snapshot.
+ */
+function testSearch(deps: TouchDeps, asking: Asking, seen: (read: Watermark) => void): TestSearch | undefined {
+  const alpha = deps.backEnds.alpha;
+  if (alpha?.snapshot === undefined || alpha.searchText === undefined) return undefined;
+  return async (words) => {
+    const snapshot = await alpha.snapshot!(asking.worktree);
+    seen(snapshot.watermark);
+    const paths = [...snapshot.files.keys()].filter(isTestPath);
+    return alpha.searchText!(asking.worktree, words, { ...TEST_SEARCH, snapshot, paths, signal: asking.signal });
+  };
+}
+
 export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options: TouchOptions): Promise<TouchAnswer> {
   const targets = new Map<string, Target>();
   const reached: Reached[] = [];
@@ -219,21 +259,38 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   const byLanguage = new Map<Language, TargetRef[]>();
   for (const ref of refs) byLanguage.set(languageOf(ref), [...(byLanguage.get(languageOf(ref)) ?? []), ref]);
 
+  const later = (read: Watermark): void => {
+    if (watermark === undefined || read.seq > watermark.seq) watermark = read;
+  };
+
   const time = timed(options);
+  const asking: Asking = { worktree: options.worktree, depth, signal: time.signal };
+  let files: OrderedFiles;
+  let tests: AffectedTests;
   try {
     for (const [language, ofLanguage] of byLanguage) {
-      const result = await askRoute(deps, language, ofLanguage, { worktree: options.worktree, depth, signal: time.signal }, gaps);
+      const result = await askRoute(deps, language, ofLanguage, asking, gaps);
       if (result === undefined) continue;
       const { id, answered } = result;
       answeredBy ??= id;
       gaps.push(...answered.gaps);
       reached.push(...answered.reached);
       for (const read of answered.reads) {
-        if (watermark === undefined || read.watermark.seq > watermark.seq) watermark = read.watermark;
+        later(read.watermark);
         for (const code of read.degraded) degraded.add(code);
       }
       for (const target of answered.targets) targets.set(keyOf(target), target);
     }
+    files = orderFiles(reached);
+    const sought = depth === 0 ? [] : [...targets.values()].sort(byPlace);
+    try {
+      tests = await affectedTests(files.tests, testSearch(deps, asking, later), sought);
+    } catch (error) {
+      if (error instanceof NotInRepo || error instanceof MapClosed) throw error;
+      gaps.push({ code: 'back_end_failed', about: 'alpha' });
+      tests = await affectedTests(files.tests, undefined, sought);
+    }
+    if (tests.cut) gaps.push({ code: 'capped', about: 'tests' });
     if (time.signal.aborted) gaps.push({ code: 'capped', about: 'time' });
   } finally {
     time.stop();
@@ -242,8 +299,7 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   if (targets.size > 0 && depth === 0) gaps.push({ code: 'depth_zero', about: '' });
   if (targets.size > 0 && wanted > impactMaxDepth) gaps.push({ code: 'depth_reduced', about: '' });
 
-  const files = orderFiles(reached);
-  const section = (name: 'users' | 'distant', all: readonly FileUse[]): Section<FileUse> => {
+  const section = <T extends TestFile>(name: 'users' | 'tests' | 'distant', all: readonly T[]): Section<T> => {
     if (all.length > limit) gaps.push({ code: 'capped', about: name });
     return {
       items: all.slice(0, limit),
@@ -253,10 +309,13 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
     };
   };
   const users = section('users', files.users);
+  const note = tests.unsearched ? `${TEST_NOTES.may_be_missing} ${TEST_NOTES.not_searched}` : TEST_NOTES.may_be_missing;
+  const affected = { ...section('tests', tests.items), note };
   const distant = section('distant', files.distant);
   return {
     targets: [...targets.values()].sort(byPlace),
     users,
+    tests: affected,
     distant,
     gaps: once(gaps),
     degraded: [...degraded],
