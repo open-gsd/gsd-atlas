@@ -781,17 +781,41 @@ test('a file that is too large and that the store holds as not read does not nam
   assert.deepEqual(other.changed, ['large.ts'], JSON.stringify(other));
 });
 
-test('an indexed file that grows past the cap is not behind once it was tried', async (t) => {
-  const { main, manual, ask, settled, handle } = await drivenHost(t);
-  await settled(main);
-  write(main, { 'main.ts': LARGE });
-  manual.emit(main, 'main.ts');
-  await until('the file to be tried', async () => current(await ask(main)));
-  assert.equal(await syncedOf(handle, main), 'current');
+/** The answer stays marked: the store holds facts of a content that the file does not have any more. */
+async function markedAsOld(host: Awaited<ReturnType<typeof drivenHost>>, restart: boolean): Promise<void> {
+  const { main, ask, handle, start, build } = host;
+  const marked = async (): Promise<void> => {
+    const seen = await ask(main);
+    assert.deepEqual([seen.changed, seen.gaps.includes('stale')], [['main.ts'], true], JSON.stringify(seen));
+    assert.equal(await syncedOf(handle, main), 'behind');
+  };
+  await until('the file to be tried', async () => /"failed":\[\{/.test(JSON.stringify(await handle('status', { repo: main }))));
+  await marked();
+  // A new start of the Host reads and tries it again, and finds the same.
+  if (!restart) return;
+  await start();
+  await build(main);
+  await marked();
+}
 
-  // No event: the text of the file is compared with the content that was tried.
-  write(main, { 'main.ts': `${LARGE}// more\n` });
-  assert.deepEqual((await ask(main)).changed, ['main.ts']);
+test('an indexed file that grows past the cap stays marked, because its old facts are held', async (t) => {
+  const host = await drivenHost(t);
+  await host.settled(host.main);
+  write(host.main, { 'main.ts': LARGE });
+  host.manual.emit(host.main, 'main.ts');
+  await markedAsOld(host, true);
+
+  write(host.main, { 'main.ts': USES });
+  host.manual.emit(host.main, 'main.ts');
+  await host.settled(host.main);
+});
+
+test('an indexed file that can not be parsed any more stays marked', async (t) => {
+  const host = await drivenHost(t, failingOn);
+  await host.settled(host.main);
+  write(host.main, { 'main.ts': 'export const main = 3; // parse_failed\n' });
+  host.manual.emit(host.main, 'main.ts');
+  await markedAsOld(host, false);
 });
 
 test('a file that could not be parsed is not behind,and one whose parse ran out of time is', async (t) => {
