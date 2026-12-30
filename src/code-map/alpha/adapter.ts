@@ -7,7 +7,7 @@ import path from 'node:path';
 import { symbolKey } from '../../facts/index.ts';
 import { StoreClosed, UnknownWorktree } from '../../fact-store/index.ts';
 import type { Reader } from '../../fact-store/index.ts';
-import { DEFAULT_QUERY_CONFIG, MAX_TARGETS, breathe, findTargets, walkDependents } from '../../query/index.ts';
+import { DEFAULT_QUERY_CONFIG, MAX_TARGETS, breathe, findTargets, fromOneState, walkDependents } from '../../query/index.ts';
 import type { QueryConfig } from '../../query/index.ts';
 import type { SourceTree } from '../../source-tree/index.ts';
 import { MapClosed, NotInRepo } from '../types.ts';
@@ -78,8 +78,7 @@ async function mapped<T>(work: () => Promise<T>): Promise<T> {
 export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
   const config = deps.config ?? DEFAULT_QUERY_CONFIG;
 
-  async function resolve(worktree: string, ref: TargetRef): Promise<Resolution> {
-    const reader = deps.reader(worktree);
+  async function resolve(reader: Reader, worktree: string, ref: TargetRef): Promise<Resolution> {
     if ('symbol' in ref) {
       const search = await findTargets(reader, { worktree, config }, { name: ref.symbol, path: ref.path }, MAX_TARGETS);
       return {
@@ -98,8 +97,7 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
     return { targets: [record === undefined ? fileTarget(file) : targetOf(record)], capped: false, ...reads.get() };
   }
 
-  async function dependents(targets: readonly Target[], options: DependentsOptions): Promise<Dependents> {
-    const reader = deps.reader(options.worktree);
+  async function dependents(reader: Reader, targets: readonly Target[], options: DependentsOptions): Promise<Dependents> {
     const reads = seen();
     const uses = new Map<string, MapUse>();
     let capped = false;
@@ -182,9 +180,15 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
   return {
     id: 'alpha',
     status: deps.state === undefined ? () => Promise.resolve({ id: 'alpha', state: 'ready' }) : createAlphaStatus(deps.state).status,
-    resolve: (worktree, ref) => mapped(() => resolve(worktree, ref)),
-    dependents: (targets, options) => mapped(() => dependents(targets, options)),
-    answer: (question) => mapped(() => answerByKind({ reader: deps.reader(question.worktree), config, resolve }, question)),
+    resolve: (worktree, ref) => mapped(() => fromOneState(deps.reader(worktree), (reader) => resolve(reader, worktree, ref))),
+    dependents: (targets, options) => mapped(() => fromOneState(deps.reader(options.worktree), (reader) => dependents(reader, targets, options))),
+    answer: (question) =>
+      mapped(() =>
+        fromOneState(deps.reader(question.worktree), (reader) =>
+          // What a question resolves itself is read by the same reader, so it is of the same state.
+          answerByKind({ reader, config, resolve: (worktree, ref) => resolve(reader, worktree, ref) }, question),
+        ),
+      ),
     snapshot: (worktree) =>
       mapped(async () => {
         const listed = await deps.reader(worktree).files();

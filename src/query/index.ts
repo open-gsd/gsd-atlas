@@ -15,6 +15,7 @@ export { NO_REFERRER_HINT, walkDependents } from './impact.ts';
 export { MAX_TARGETS, findTargets, gatherRefs } from './refs.ts';
 // A loop of the Code Map that reads the store lets the event loop turn with this.
 export { breathe } from './breathe.ts';
+export { fromOneState } from './one-state.ts';
 export type { RefItem } from './refs.ts';
 // What the Code Map's answers by kind share with the code tools: the order of items and the pages with their cursor.
 export { decodeCursor, encodeCursor, queryHash } from './cursor.ts';

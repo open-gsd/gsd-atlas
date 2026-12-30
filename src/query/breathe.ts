@@ -5,6 +5,13 @@
  * which lets the event loop turn when the last time is `SLICE_MS` ago.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+const still = new AsyncLocalStorage<true>();
+
+/** Do `work` with no turn of the event loop from its loops (./one-state.ts). */
+export const withoutTurns = <T>(work: () => T): T => still.run(true, work);
+
 /** The longest that a loop of reads goes on without a turn of the event loop, one read not counted. */
 export const SLICE_MS = 25;
 
@@ -13,7 +20,7 @@ export type Breathe = () => Promise<void>;
 export function createBreather(now: () => number = () => performance.now()): Breathe {
   let turned = now();
   return async () => {
-    if (now() - turned < SLICE_MS) return;
+    if (still.getStore() === true || now() - turned < SLICE_MS) return;
     await new Promise<void>((resolve) => setImmediate(resolve));
     turned = now();
   };
