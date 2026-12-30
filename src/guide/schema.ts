@@ -48,6 +48,8 @@ const text = z.string().min(1);
 
 /** A commit name or a session id is far shorter. */
 const SINCE_MAX_CHARS = 512;
+/** An id of a concept has at most 512 characters, and `shared/` comes before it. */
+const RULE_MAX_CHARS = 520;
 
 /**
  * A file that a question brings along before it is written: its content, or null for a file that is taken away. The
@@ -93,6 +95,13 @@ export const askRequestSchema = z.strictObject({
     .optional()
     .describe(
       'Only `atlas_history` reads this: the start to compare with. Give a commit, or `session` for the start of the session in your `session` argument, or `session:` and the id of a session. The answer gives the changed files, the changed definitions and the new commits. It includes changes that are not committed. Give files or folders in `paths` to get only their changes.',
+    ),
+  /** Only `history` reads it (plan 06-40). Caller text: whoever reads it must not make a path of it. */
+  rule: text
+    .max(RULE_MAX_CHARS)
+    .optional()
+    .describe(
+      'Only `atlas_history` reads this: a rule, to get the commits that changed it. Give its id as a verdict gives it, such as `repo/` and the name, or `environment-profile`. The answer names the keys that changed. It does not give their values. Do not give `paths`, `symbols` or `since` with it.',
     ),
 });
 

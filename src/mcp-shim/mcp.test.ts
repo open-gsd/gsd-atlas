@@ -95,7 +95,7 @@ interface CallResult {
 }
 
 /** The arguments of each question to the Guide. */
-const ASKED: readonly string[] = ['base', 'budget_tokens', 'cursor', 'include_older', 'paths', 'pending', 'question', 'session', 'since', 'symbols', 'worktree'];
+const ASKED: readonly string[] = ['base', 'budget_tokens', 'cursor', 'include_older', 'paths', 'pending', 'question', 'rule', 'session', 'since', 'symbols', 'worktree'];
 
 /** Every tool and its arguments, written out: a change of words changes no name. */
 const WRITTEN: Readonly<Record<string, readonly string[]>> = {

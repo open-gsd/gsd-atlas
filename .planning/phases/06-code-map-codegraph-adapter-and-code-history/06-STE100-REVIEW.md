@@ -259,3 +259,7 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `docs/reference/mcp.md`, the row `since` of the input table and the section "What changed since a start" | not measured | open | New. |
 | The 10 new sentences of `HISTORY_GAPS` for the history of a rule, from `rule_not_found` to `rule_same` | pass | open | New. |
 | `RULE_TEXTS.builtin_version` in the messages of the history | pass | open | New. |
+| `src/guide/schema.ts`, the description of `rule` in the question tools | pass | open | New. |
+| `src/guide/ask.ts`, `RULE_RULES.intent` and `RULE_RULES.alone` | not measured | open | New. They stand after the name of the field in a refusal. |
+| The usage line of `ask` in the command line, with `--rule` | not measured | open | Changed: it names `--rule`. |
+| `docs/reference/cli.md`, the row `--rule`, the bullet on `ask history --rule` and the option list of `ask` | not measured | open | New, and one changed line. |

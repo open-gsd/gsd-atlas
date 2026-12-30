@@ -453,7 +453,9 @@ function historyBackend(
     const named = symbols.slice(0, MAX_SYMBOLS);
     const rooted = (file: string): string => fromRoot(repo, directory, [file])[0] as string;
     const refs = refsOf(named, asked.paths ?? [], rooted);
-    const { since: text } = asked;
+    const { since: text, rule } = asked;
+    // The Guide refuses a rule together with anything else to ask about.
+    if (rule !== undefined) return whenChanged({ worktree: repo.worktree, refs: [], rule, cursor: asked.cursor, budgetTokens: asked.budget_tokens });
     if (text !== undefined) {
       if (asked.cursor !== undefined) return errorEnvelope('bad_cursor', CURSOR_REFUSED);
       if (symbols.length > 0) return noSinceAnswer('since_no_symbols');

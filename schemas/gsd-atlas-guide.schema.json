@@ -125,6 +125,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512
+        },
+        "rule": {
+          "description": "Only `atlas_history` reads this: a rule, to get the commits that changed it. Give its id as a verdict gives it, such as `repo/` and the name, or `environment-profile`. The answer names the keys that changed. It does not give their values. Do not give `paths`, `symbols` or `since` with it.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 520
         }
       },
       "required": [
