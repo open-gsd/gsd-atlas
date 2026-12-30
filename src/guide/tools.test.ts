@@ -82,10 +82,10 @@ describe('GUIDE_TOOLS', () => {
   it('says what check compares and that it can run the project’s ESLint, and calls only the unbuilt intents so', () => {
     const about = Object.fromEntries(GUIDE_TOOLS.map((tool) => [tool.intent, tool.description]));
     assert.match(about.check ?? '', /compares the working tree with the last commit/);
-    assert.match(about.check ?? '', /With `base`, it compares the working tree with the merge base of `base`/);
+    assert.match(about.check ?? '', /With `base`, it compares the working tree with the merge base of `base` and `HEAD`/);
     assert.match(about.check ?? '', /can run the ESLint of the project/);
-    for (const built of ['how', 'impact', 'check']) assert.doesNotMatch(about[built] ?? '', /not built/i, built);
-    for (const unbuilt of ['history', 'plan', 'review']) assert.match(about[unbuilt] ?? '', /not built yet/, unbuilt);
+    for (const built of ['how', 'impact', 'check']) assert.doesNotMatch(about[built] ?? '', /does not have this tool/, built);
+    for (const unbuilt of ['history', 'plan', 'review']) assert.match(about[unbuilt] ?? '', /does not have this tool yet/, unbuilt);
   });
 
   it('promises rules, the approved way and facts only for a tool that Atlas has', () => {

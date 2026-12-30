@@ -38,21 +38,21 @@ For each text:
 
 | Text | Test result | Reviewer result | What was changed |
 |------|-------------|-----------------|------------------|
-| `atlas_how` | pass | open: not reviewed | Four short sentences in place of one. Words that all question tools share are in paragraphs of their own, with code marks. |
-| `atlas_impact` | pass | open: not reviewed | Short sentences. "walk outward" is now "directly or indirectly". |
-| `atlas_history` | pass | open: not reviewed | The question and the "not built" note are separate paragraphs. |
-| `atlas_check` | pass | open: not reviewed | Two paragraphs: what is compared, and when the linter runs. |
-| `atlas_plan` | pass | open: not reviewed | "has to" is now "must". |
-| `atlas_review` | pass | open: not reviewed | The question names who reviews the change. |
-| `atlas_tell` and its `action` argument | pass | open: not reviewed | Short sentences. The examples of an event and the rule for an event id are separate. The argument is not changed. |
-| `code_find` and its arguments | pass | open: not reviewed | Short sentences in the tool, `kind`, `mode`, `limit`, `cwd`, `budget_tokens`, `more` and `fresh`. No semicolon. |
-| `code_refs` and its arguments | pass | open: not reviewed | Short sentences in the tool, `kind` and `path`. |
-| `code_context` | pass | open: not reviewed | Two sentences in place of one. |
-| `code_impact` and its arguments | pass | open: not reviewed | "Walk outward" is now "Follow". `depth` has no semicolon. |
-| `atlas_status` | pass | open: not reviewed | Two sentences in place of a list after a colon. |
-| `lang_list` | pass | open: not reviewed | The end of the sentence is clearer. |
-| `code_explain` and its arguments | pass | open: not reviewed | Short sentences in five paragraphs. `handle` and `answer_id` are shorter sentences. |
-| Server instructions | pass | open: not reviewed | One paragraph for each subject, and one line for each lookup. |
-| Failure text of the server | pass | open: not reviewed | The semicolon is now the end of a sentence. |
+| `atlas_how` | pass | Checked: each point but the words. No finding. Words: open. | Four short sentences in place of one. Words that all question tools share are in paragraphs of their own, with code marks. |
+| `atlas_impact` | pass | Checked: each point but the words. No finding. Words: open. | Short sentences. "walk outward" is now "directly or indirectly". |
+| `atlas_history` | pass | Checked: each point but the words. Findings corrected after the review. Words: open. | The question and the "not built" note are separate paragraphs. After the review: New title. "Atlas does not have this tool yet." No promise of rules, the approved way or facts. |
+| `atlas_check` | pass | Checked: each point but the words. Findings corrected after the review. Words: open. | Two paragraphs: what is compared, and when the linter runs. After the review: New title. The comparison with `base` names `HEAD`. The sentence on a question is in the active voice. |
+| `atlas_plan` | pass | Checked: each point but the words. Findings corrected after the review. Words: open. | "has to" is now "must". After the review: "Atlas does not have this tool yet." No promise of rules, the approved way or facts. |
+| `atlas_review` | pass | Checked: each point but the words. Findings corrected after the review. Words: open. | The question names who reviews the change. After the review: "Atlas does not have this tool yet." No promise of rules, the approved way or facts. |
+| `atlas_tell` and its `action` argument | pass | Checked: each point but the words. Findings corrected after the review. Words: open. | Short sentences. The examples of an event and the rule for an event id are separate. The argument is not changed. After the review: The examples of an event are one sentence. |
+| `code_find` and its arguments | pass | Checked: each point but the words. Findings corrected after the review. Words: open. | Short sentences in the tool, `kind`, `mode`, `limit`, `cwd`, `budget_tokens`, `more` and `fresh`. No semicolon. After the review: "the definition of a symbol". `mode` says when `auto` uses `fuzzy`. |
+| `code_refs` and its arguments | pass | Checked: each point but the words. No finding. Words: open. | Short sentences in the tool, `kind` and `path`. |
+| `code_context` | pass | Checked: each point but the words. No finding. Words: open. | Two sentences in place of one. |
+| `code_impact` and its arguments | pass | Checked: each point but the words. No finding. Words: open. | "Walk outward" is now "Follow". `depth` has no semicolon. |
+| `atlas_status` | pass | Checked: each point but the words. No finding. Words: open. | Two sentences in place of a list after a colon. |
+| `lang_list` | pass | Checked: each point but the words. No finding. Words: open. | The end of the sentence is clearer. |
+| `code_explain` and its arguments | pass | Checked: each point but the words. Findings corrected after the review. Words: open. | Short sentences in five paragraphs. `handle` and `answer_id` are shorter sentences. After the review: "if the store has a precise edge". |
+| Server instructions | pass | Checked: each point but the words. Findings corrected after the review. Words: open. | One paragraph for each subject, and one line for each lookup. After the review: The tools that Atlas does not have, and "the definition of a symbol". |
+| Failure text of the server | pass | Checked: each point but the words. No finding. Words: open. | The semicolon is now the end of a sentence. |
 
-The rows above have no reviewer result, so no text of these rows is called conformant.
+For the rows above, a reviewer went through each point of the checklist but the choice of words. The copy of the standard was not at its place. The reviewer has not seen the corrected texts. No text of these rows is called conformant.
