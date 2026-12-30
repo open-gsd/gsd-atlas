@@ -174,7 +174,7 @@ describe('gitSpec: every git command is built here', () => {
     const id = 'a'.repeat(40);
     const flags = ['--no-ext-diff', '--no-textconv', '--no-show-signature', '--encoding=UTF-8'];
     const forms: ReadonlyArray<readonly string[]> = [
-      ['log', ...flags, `--format=${LOG_FORMATS.timeline}`, '-n', '10', '--follow', id, '--', 'src/[id].ts'],
+      ['log', ...flags, `--format=${LOG_FORMATS.timeline}`, '-n', '10', '--root', '--follow', id, '--', 'src/[id].ts'],
       ['log', ...flags, `--format=${LOG_FORMATS.timeline}`, '-n', '10', '--no-patch', '-M', '-L12,30:src/a.ts', id],
       ['log', ...flags, `--format=${LOG_FORMATS.walk}`, '--no-merges', '--no-renames', '--root', '--raw', '-z', '--no-abbrev', id],
       ['log', ...flags, `--format=${LOG_FORMATS.walk}`, '-n', '10', '--no-merges', '--no-renames', '--root', '--raw', '-z', '--no-abbrev', id],

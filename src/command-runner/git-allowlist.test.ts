@@ -270,7 +270,7 @@ describe('production git rule: log is exact forms and nothing else (06-36, HIST-
 
   const log = (args: readonly string[], env: Readonly<Record<string, string>> = LITERAL): boolean =>
     decide(gitSpec(['log', ...args], { worktree: '/work/repo', env }), {}).allowed;
-  const file = ({ commit = id, name = 'a.ts', count = '10', common = COMMON } = {}): string[] => [...common, '-n', count, '--follow', commit, '--', name];
+  const file = ({ commit = id, name = 'a.ts', count = '10', common = COMMON } = {}): string[] => [...common, '-n', count, '--root', '--follow', commit, '--', name];
   const range = ({ commit = id, token = '-L12,30:src/a.ts', count = '10', common = COMMON } = {}): string[] => [...common, '-n', count, '--no-patch', '-M', token, commit];
   const WALK_FLAGS: readonly string[] = ['--no-merges', '--no-renames', '--root', '--raw', '-z', '--no-abbrev'];
   const walk = ({ commit = id, count = undefined as string | undefined, common = [...FLAGS, WALK] as readonly string[] } = {}): string[] => [
@@ -332,9 +332,9 @@ describe('production git rule: log is exact forms and nothing else (06-36, HIST-
       file().filter((token) => token !== '--follow'),
       file().flatMap((token) => (token === '--follow' ? [token, token] : [token])),
       ...NOT_COUNTS.map((count) => file({ count })),
-      [...COMMON, '--follow', id, '--', 'a.ts'],
-      [...COMMON, '-n10', '--follow', id, '--', 'a.ts'],
-      [...COMMON, '--max-count=10', '--follow', id, '--', 'a.ts'],
+      [...COMMON, '--root', '--follow', id, '--', 'a.ts'],
+      [...COMMON, '-n10', '--root', '--follow', id, '--', 'a.ts'],
+      [...COMMON, '--max-count=10', '--root', '--follow', id, '--', 'a.ts'],
       // No other format: neither one with a name of a person or a signature check, nor a named one of the settings.
       ...['--format=%an %ae', '--format=%G?', '--format=%H', `${TIMELINE}%an`, '--format=oneline', '--pretty=%H', '--oneline'].map((format) => file({ common: [...FLAGS, format] })),
       ...spoiled(file()),
@@ -423,7 +423,7 @@ describe('production git rule: log is exact forms and nothing else (06-36, HIST-
     ]);
   });
 
-  it('the walk is refused without --root and the line range without -M, or with either doubled or moved', () => {
+  it('the walk and the file form are refused without --root and the line range without -M, or with either doubled or moved', () => {
     /** The list without `flag`, with it twice, and with it in every other place. */
     const misplaced = (allowed: readonly string[], flag: string): string[][] => {
       const home = allowed.indexOf(flag);
@@ -432,13 +432,14 @@ describe('production git rule: log is exact forms and nothing else (06-36, HIST-
       const moved = allowed.map((_, at) => without.toSpliced(at, 0, flag)).filter((_, at) => at !== home);
       return [without, allowed.toSpliced(home, 0, flag), ...moved];
     };
-    for (const allowed of [walk(), walk({ count: '10' })]) assertRefused(misplaced(allowed, '--root'));
+    for (const allowed of [walk(), walk({ count: '10' }), file()]) assertRefused(misplaced(allowed, '--root'));
     assertRefused(misplaced(range(), '-M'));
     // No other spelling stands for either of them.
     assertRefused(['-M50%', '-M100%', '--find-renames', '--find-renames=50%', '-C', '--find-copies'].map((other) => range().map((token) => (token === '-M' ? other : token))));
-    assertRefused(['--roo', '--root=true', '--no-root'].map((other) => walk().map((token) => (token === '--root' ? other : token))));
-    // The file form takes neither.
-    assertRefused(['--root', '-M'].flatMap((flag) => file().map((_, at) => file().toSpliced(at, 0, flag))));
+    assertRefused([walk(), file()].flatMap((allowed) => ['--roo', '--root=true', '--no-root'].map((other) => allowed.map((token) => (token === '--root' ? other : token)))));
+    // -M is no part of the file form, and --root no part of the line range.
+    assertRefused(file().map((_, at) => file().toSpliced(at, 0, '-M')));
+    assertRefused(range().map((_, at) => range().toSpliced(at, 0, '--root')));
   });
 
   it('every form needs GIT_LITERAL_PATHSPECS=1', () => {
@@ -472,7 +473,7 @@ describe('production git rule: a path of a history question is taken by its lett
 
     const common = ['--no-ext-diff', '--no-textconv', '--no-show-signature', '--encoding=UTF-8', `--format=${LOG_FORMATS.timeline}`, '-n', '10'];
     const questions: ReadonlyArray<readonly string[]> = [
-      ['log', ...common, '--follow', tip, '--', 'src/[id].ts'],
+      ['log', ...common, '--root', '--follow', tip, '--', 'src/[id].ts'],
       ['log', ...common, '--no-patch', '-M', '-L1,1:src/[id].ts', tip],
     ];
     for (const sub of questions) {
@@ -521,7 +522,7 @@ describe('production git rule: a setting of the repository does not change a his
   // Written out by value, as Source Tree will send them.
   const FLAGS = ['--no-ext-diff', '--no-textconv', '--no-show-signature', '--encoding=UTF-8'];
   const WALK_FLAGS = ['--no-merges', '--no-renames', '--root', '--raw', '-z', '--no-abbrev'];
-  const fileForm = (commit: string, name: string): string[] => [...FLAGS, `--format=${LOG_FORMATS.timeline}`, '-n', '10', '--follow', commit, '--', name];
+  const fileForm = (commit: string, name: string): string[] => [...FLAGS, `--format=${LOG_FORMATS.timeline}`, '-n', '10', '--root', '--follow', commit, '--', name];
   const rangeForm = (commit: string, name: string): string[] => [...FLAGS, `--format=${LOG_FORMATS.timeline}`, '-n', '10', '--no-patch', '-M', `-L1,5:${name}`, commit];
   const walkForm = (commit: string, ...limit: string[]): string[] => [...FLAGS, `--format=${LOG_FORMATS.walk}`, ...limit, ...WALK_FLAGS, commit];
 
@@ -542,6 +543,20 @@ describe('production git rule: a setting of the repository does not change a his
     for (const limit of [[], ['-n', '10']]) assert.ok((await ask(h.repo, walkForm(h.tip, ...limit))).includes(added), `the walk ${limit.join(' ')}`);
     // The control: without --root the setting hides the file.
     assert.ok(!(await h.repo.git(['log', '--raw', '-z', '--format=%H', h.tip])).includes(added));
+  });
+
+  it('log.showRoot=false: the history of a file reaches a first commit', async (t) => {
+    const h = await renamedRepo(t);
+    await h.repo.setConfig('log.showRoot', 'false');
+    assert.deepEqual(ids(await ask(h.repo, fileForm(h.tip, 'new.ts'))), [h.tip, h.after, h.moved, h.edited, h.first]);
+    // The control: without --root the setting hides the first commit, though that commit added the file.
+    assert.deepEqual(lines(await h.repo.git(['log', '--format=%H', '--follow', h.tip, '--', 'new.ts'])), [h.tip, h.after, h.moved, h.edited]);
+  });
+
+  it('log.showRoot=false: a line range reaches a first commit', async (t) => {
+    const h = await renamedRepo(t);
+    await h.repo.setConfig('log.showRoot', 'false');
+    assert.deepEqual(ids(await ask(h.repo, rangeForm(h.tip, 'new.ts'))), [h.after, h.edited, h.first]);
   });
 
   it('diff.renames=false: a line range follows its lines across a rename', async (t) => {

@@ -616,7 +616,7 @@ const WALK_FLAGS: readonly string[] = ['--no-merges', '--no-renames', '--root', 
 
 /** The arguments of each allowed form, for the file `name` and its lines `range` as of `commit`. */
 const historyForms = (commit: string, name: string, range: string): ReadonlyArray<readonly [string, readonly string[]]> => [
-  ['the history of one file', [...HISTORY_FLAGS, TIMELINE_FORMAT, '-n', '10', '--follow', commit, '--', name]],
+  ['the history of one file', [...HISTORY_FLAGS, TIMELINE_FORMAT, '-n', '10', '--root', '--follow', commit, '--', name]],
   ['the history of a line range', [...HISTORY_FLAGS, TIMELINE_FORMAT, '-n', '10', '--no-patch', '-M', `-L${range}:${name}`, commit]],
   ['the walk', [...HISTORY_FLAGS, WALK_FORMAT, ...WALK_FLAGS, commit]],
   ['the walk with a limit', [...HISTORY_FLAGS, WALK_FORMAT, '-n', '10', ...WALK_FLAGS, commit]],
