@@ -110,13 +110,13 @@ export const cutTo =
     cut(value, room);
 
 function profileLine({ status, advising_only }: ProfileStatus): string {
-  return `Atlas: the environment profile is ${status}${advising_only ? ', so Atlas is advising only' : ''}.`;
+  return `Atlas: the environment profile is ${status}.${advising_only ? ' Atlas only recommends.' : ''}`;
 }
 
 /** The most files of others a message names, and the most characters of one of their paths. */
 const ELSEWHERE_MAX = 10;
 const PATH_MAX_CHARS = 200;
-const JUDGED_LATER = 'Commit and CI judge these files.';
+const JUDGED_LATER = 'The commit check and CI check these files.';
 
 /** The changed files that are not this session's (D-29), on one line. Undefined: there are none. */
 function elsewhereLine({ elsewhere = [] }: Verdict): string | undefined {
@@ -160,13 +160,13 @@ export function stopSaid(verdict: Verdict, blockOf: BlockOf): { readonly holds: 
 
 /** The reason comes last, so that a cut never takes what the agent needs to know. */
 function unreachableText(lead: string, reason: string): string {
-  return `${lead}: nothing is checked, and edits are not blocked. Run \`gsd-atlas status\` to see why. (${reason})`;
+  return `${lead}. It checks no change and stops no edit. To see the cause, run \`gsd-atlas status\`. (${reason})`;
 }
 
 /** A block's text, or the verdict's context, which the Guide renders, or at least where the profile stands. */
 export function sessionSaid(eventName: 'SessionStart' | 'PreCompact', input: SessionOutputInput, blockOf: BlockOf): Render {
   if ('unreachable' in input) {
-    const lead = eventName === 'SessionStart' ? 'Atlas is unreachable' : 'Atlas was unreachable before this compaction';
+    const lead = eventName === 'SessionStart' ? 'Atlas does not give an answer' : 'Atlas gave no answer before this compaction';
     return cutTo(unreachableText(lead, input.unreachable));
   }
   if (input.kind !== 'proceed') return blockOf(input);

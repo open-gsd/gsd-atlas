@@ -53,7 +53,7 @@ function intentTools(built: boolean): string[] {
 /** The refusal of a malformed input. It names the field and the rule it breaks, if given, never what the caller sent. */
 export function badRequest<T>(what: string, error: z.ZodError, rule?: string): Envelope<T> {
   const where = error.issues[0]?.path.join('.') ?? '';
-  const message = `not a valid ${what}${where === '' ? '' : `: see ${where}`}${rule === undefined ? '' : ` (${rule})`}`;
+  const message = `not a correct ${what}${where === '' ? '' : `: see ${where}`}${rule === undefined ? '' : ` (${rule})`}`;
   return failEnvelope(ERROR_SCHEMA, [diagnostic('bad_request', 'error', message)]);
 }
 
@@ -228,7 +228,7 @@ export async function tell(deps: GuideDeps, input: TellEvent): Promise<Envelope<
   if (!parsed.success) {
     // The published tool schema cannot say this, so the refusal does.
     const noAction = parsed.error.issues[0]?.path[0] === 'action' && input.action === undefined;
-    return badRequest('event', parsed.error, noAction ? 'before_action and after_action need one' : undefined);
+    return badRequest('event', parsed.error, noAction ? '`before_action` and `after_action` must have one' : undefined);
   }
   const event = parsed.data;
 

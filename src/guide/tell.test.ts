@@ -113,7 +113,7 @@ test('an event without the action its kind needs is refused with a message that 
   const { guide } = await setup(t);
   for (const kind of ['before_action', 'after_action'] as const) {
     const reply = await guide.tell({ id: 'e_1', kind, session } as unknown as TellEvent);
-    assert.equal(reply.diagnostics[0]?.message, 'not a valid event: see action (before_action and after_action need one)');
+    assert.equal(reply.diagnostics[0]?.message, 'not a correct event: see action (`before_action` and `after_action` must have one)');
   }
 });
 
@@ -246,9 +246,9 @@ for (const kind of WITH_CONTEXT) {
     const { guide } = await setup(t);
     const data = await proceed(guide, eventOf(kind));
     assert.ok(data.kind === 'proceed' && data.context !== undefined);
-    assert.match(data.context, /^Profile: unconfirmed - Atlas is advising only$/m);
-    assert.match(data.context, /^Open findings: none$/m);
-    assert.match(data.context, /^Open checklist items: none$/m);
+    assert.match(data.context, /^Profile: unconfirmed\. Atlas only recommends\.$/m);
+    assert.match(data.context, /^Breaks to correct: none recorded$/m);
+    assert.match(data.context, /^Checklist items to complete: none recorded$/m);
     for (const name of INTENT_TOOL_NAMES) assert.ok(data.context.includes(name), name);
     assert.doesNotMatch(data.context, /unreachable/);
   });
@@ -457,8 +457,8 @@ test('advice is said and not enforced', async (t) => {
     ],
   );
   assert.deepEqual(data.context?.split('\n'), [
-    `Advised, not enforced: ${RULE} for node:widgets#frobnicate in src/a.ts: Use a stable API.`,
-    `Advised, not enforced: ${RULE} for node:widgets#polish in src/b.ts: Use a stable API.`,
+    `Atlas only recommends: ${RULE} for node:widgets#frobnicate in src/a.ts: Use a stable API.`,
+    `Atlas only recommends: ${RULE} for node:widgets#polish in src/b.ts: Use a stable API.`,
   ]);
   assert.equal(data.degraded, undefined);
 });
@@ -470,7 +470,7 @@ test('more than five items of advice are cut to five and counted', async (t) => 
   assert.equal(data.advice?.length, 5);
   const lines = data.context?.split('\n') ?? [];
   assert.equal(lines.length, 6);
-  assert.equal(lines[5], 'Advised, not enforced: 3 more, not listed here.');
+  assert.equal(lines[5], 'Atlas does not show 3 more here.');
 });
 
 test('a value of the judgement cannot start a line of its own', async (t) => {
@@ -489,8 +489,8 @@ test('rules that could not be checked are listed with their reasons and are no b
   assert.deepEqual(data.unchecked, unchecked);
   assert.equal(data.checked, 0);
   assert.deepEqual(data.context?.split('\n'), [
-    `Not checked: ${RULE} (sdk_facts_missing).`,
-    'Not checked: atlas/api-availability (engines_range_missing).',
+    `Atlas did not check ${RULE} (sdk_facts_missing).`,
+    'Atlas did not check atlas/api-availability (engines_range_missing).',
   ]);
 });
 
@@ -505,7 +505,7 @@ test('a block lists the rules that could not be checked too', async (t) => {
 test('a rule for the full lane says who judges it', async (t) => {
   const data = await passing(t, { unchecked: [{ rule_id: RULE, reason: 'full_lane_only' }] });
   assert.ok(data.kind === 'proceed');
-  assert.equal(data.context, `Not judged by the edit hook: ${RULE}. An ask with the intent check, the check at commit and CI judge this rule.`);
+  assert.equal(data.context, `The edit hook does not check ${RULE}. \`ask check\`, the commit check and CI check this rule.`);
 });
 
 test('a change nothing is said about carries no context', async (t) => {
@@ -537,7 +537,7 @@ test('an unconfirmed profile turns breaks into advice and counts nothing', async
       data.advice?.map((each) => each.path),
       ['src/a.ts', 'src/b.ts'],
     );
-    assert.match(data.context ?? '', /not enforced/);
+    assert.match(data.context ?? '', /only recommends/);
   }
   assert.deepEqual(ledger.repeats('/repo', 's1', RULE, 'src/a.ts'), { target: 0, rule: 0 });
 });
@@ -747,7 +747,7 @@ test('advice is told after a shell command', async (t) => {
   const advised = await told(guide, commanded('c_1'));
   assert.ok(advised.kind === 'proceed');
   assert.deepEqual(advised.advice?.map((each) => each.path), ['src/a.ts']);
-  assert.match(String(advised.context), /^Advised, not enforced: .*in src\/a\.ts: /);
+  assert.match(String(advised.context), /^Atlas only recommends: .*in src\/a\.ts: /);
   assert.deepEqual(openIn(ledger), [], 'advice holds nothing');
 
   judgement.current = { ...nothing, breaks: [added('src/b.ts')], advice: [added()], checked: [RULE] };

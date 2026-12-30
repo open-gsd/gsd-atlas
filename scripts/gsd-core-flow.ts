@@ -252,7 +252,7 @@ async function pickFor(rule: FamilyId, keys: readonly string[], judging: Judging
 async function approvedFor(key: string, found: Finding, keys: readonly string[], judging: Judging): Promise<string | null> {
   const { text, example } = found.approved_way;
   if (example !== undefined) return (await clean(`${example}\n`, judging)) ? `${example}\n` : null;
-  const named = /^Use (\S+) instead\.$/.exec(text)?.[1];
+  const named = /^Use (\S+)\.$/.exec(text)?.[1];
   if (named !== undefined) {
     const replaced = useOf(named);
     return (await clean(replaced, judging)) ? replaced : null;

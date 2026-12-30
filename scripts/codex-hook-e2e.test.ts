@@ -76,11 +76,11 @@ const THREE_FILES = [
 ].join('\n');
 
 /** What a text says of a change that is in the file already (D-27). */
-const ALREADY_WRITTEN = /This change is already in the file\./;
+const ALREADY_WRITTEN = /This change is in the file\./;
 /** The first words of an escalation (D-19). */
 const ESCALATION = /Stop this change\./;
 const NOT_OWN = 'Not from this session:';
-const LATER = 'Commit and CI judge these files.';
+const LATER = 'The commit check and CI check these files.';
 
 interface World {
   readonly repo: string;
@@ -262,7 +262,7 @@ function passes(stdout: string): void {
   const { hookSpecificOutput } = claudeHookOutputSchema.parse(JSON.parse(stdout));
   const { additionalContext, ...rest } = hookSpecificOutput as { additionalContext?: string };
   assert.deepEqual(rest, { hookEventName: 'PreToolUse' });
-  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Not checked: /);
+  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Atlas did not check /);
 }
 
 /** The two events of one shell command around what it does, and the text the second one gets beside its result. */

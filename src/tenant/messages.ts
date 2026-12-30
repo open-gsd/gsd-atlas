@@ -20,7 +20,7 @@ export interface LeaseHolderName {
 }
 
 const NOT_INDEXED_NO_STORE =
-  'This repository has not been indexed yet. Run "gsd-atlas build" in a terminal inside it, then ask again.';
+  'Atlas did not index this repository. Run "gsd-atlas build" in a terminal in it. Then ask again.';
 
 /** The repository has no index at all (the Host, plan 02-41): the exact command to run. */
 export function notIndexedNoStore(): Envelope {
@@ -37,8 +37,8 @@ const who = (holder: LeaseHolderName | undefined): string =>
 export function notIndexedEnvelope(holder: LeaseHolderName | undefined): Envelope {
   return errorEnvelope(
     'not_indexed',
-    `This worktree has not been indexed yet, and ${who(holder)} holds the writer for this repository, so "gsd-atlas build" in a terminal answers lease_held (exit 3). ` +
-      'End the agent session that started that process, run "gsd-atlas build" in a terminal, then start the agent again.',
+    `Atlas did not index this worktree. ${who(holder)} has the writer lease of this repository. Thus "gsd-atlas build" in a terminal gives lease_held (exit 3). ` +
+      'Stop the agent session that started that process. Run "gsd-atlas build" in a terminal. Then start the agent again.',
   );
 }
 
@@ -46,8 +46,8 @@ export function notIndexedEnvelope(holder: LeaseHolderName | undefined): Envelop
 export function leaseHeldEnvelope(holder: LeaseHolderName | undefined): Envelope {
   return errorEnvelope(
     'lease_held',
-    `${who(holder)} holds the writer for this repository, so this process cannot index or run maintenance. ` +
-      'Handing a build to the process that holds the writer is not available yet: end that process (the agent session that started it), run the command again in a terminal, then start the agent again.',
+    `${who(holder)} has the writer lease of this repository. Thus this process cannot index or do maintenance. ` +
+      'It cannot give a build to that process at this time. Stop that process (the agent session that started it). Run the command again in a terminal. Then start the agent again.',
   );
 }
 
@@ -68,7 +68,7 @@ export const BUILD_NOTE_CODES: readonly string[] = [
 
 /** The Tenant's own note when the eager pass after a build ran out of its bound. Fixed words: nothing from the repository. */
 const RESOLVER_TIMEOUT_NOTE =
-  'The compiler pass that follows a build did not finish within its time bound. The index is complete; run "gsd-atlas maintain resolve" to continue the pass, or let the first questions fill it in.';
+  'After the build, the compiler did not complete its work in its time limit. Atlas completed the index. To continue that work, run "gsd-atlas maintain resolve", or let the first questions do it.';
 
 /**
  * The `diagnostics` of a build envelope: the notes of `skipped` whose code is on the allow-list and that have no `subject`
@@ -83,14 +83,14 @@ export function buildNotes(skipped: readonly Diagnostic[], resolverTimedOut: boo
 
 /** The hint of an answer for a worktree whose first index still runs (D-02). Fixed words. */
 export function worktreeBeingIndexed(): string {
-  return 'Atlas now indexes this worktree for the first time. The results are not complete yet. Ask again later.';
+  return 'Atlas indexes this worktree for the first time. The results do not include all files. Ask again after a short time.';
 }
 
 /** The first index of a worktree failed (D-02): the fixed reason word, and what to do. No error text. */
 export function firstIndexFailed(): Envelope {
   return errorEnvelope(
     'not_indexed',
-    'The first index of this worktree failed (wake_failed). Ask again to start a new index. If it fails again, run "gsd-atlas build" in this worktree.',
+    'Atlas could not make the first index of this worktree (wake_failed). Ask again to start a new index. If this occurs again, run "gsd-atlas build" in this worktree.',
   );
 }
 
@@ -98,6 +98,6 @@ export function firstIndexFailed(): Envelope {
 export function storeUnavailableEnvelope(): Envelope {
   return errorEnvelope(
     'store_unavailable',
-    'The index of this repository is closed and cannot answer. End this session and start it again to reopen the index.',
+    'The index of this repository is closed and cannot give an answer. To open the index again, stop this session and start it again.',
   );
 }

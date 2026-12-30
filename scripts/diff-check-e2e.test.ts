@@ -48,11 +48,11 @@ const PLAIN = "export const farewell = 'bye';\n";
 const BROKEN = "import { frobnicate } from 'node:widgets';\nexport const farewell = frobnicate();\n";
 const GREETING = "export const greeting = 'hi';\n";
 /** What a text says of a change that is in the file already (D-27). */
-const ALREADY_WRITTEN = /This change is already in the file\./;
+const ALREADY_WRITTEN = /This change is in the file\./;
 /** The first words of an escalation (D-19). */
 const ESCALATION = /Stop this change\./;
 const NOT_OWN = 'Not from this session:';
-const LATER = 'Commit and CI judge these files.';
+const LATER = 'The commit check and CI check these files.';
 
 interface Hook {
   readonly url: string;
@@ -131,7 +131,7 @@ function passes(body: string): void {
   const { hookSpecificOutput } = claudeHookOutputSchema.parse(JSON.parse(body));
   const { additionalContext, ...rest } = hookSpecificOutput;
   assert.deepEqual(rest, { hookEventName: 'PreToolUse' });
-  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Not checked: /);
+  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Atlas did not check /);
 }
 
 const put = (made: World, file: string, content: string): void => fs.writeFileSync(path.join(made.repo, file), content);
@@ -289,11 +289,11 @@ test('what a command added and a rule only advises on is told after it, once', a
   await made.lower('atlas/experimental-api');
 
   const told = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
-  assert.match(told, /^Advised, not enforced: atlas\/experimental-api for node:widgets#frobnicate in src\/farewell\.ts: /m);
+  assert.match(told, /^Atlas only recommends: atlas\/experimental-api for node:widgets#frobnicate in src\/farewell\.ts: /m);
   assert.doesNotMatch(told, ALREADY_WRITTEN);
 
   const again = await command(made, () => put(made, 'src/farewell.ts', `${BROKEN}// again\n`));
-  assert.doesNotMatch(again, /Advised, not enforced:/);
+  assert.doesNotMatch(again, /Atlas only recommends:/);
   assert.equal((await atStop(made)).decision, undefined);
 });
 
@@ -380,7 +380,7 @@ test('a global that browsers have too holds after a command only in a file that 
   const NODE = `import 'node:fs';\n${BARE}`;
 
   const page = await command(made, () => put(made, 'src/page.ts', BARE));
-  assert.match(page, /^Advised, not enforced: .*global#Sprocket in src\/page\.ts: /m);
+  assert.match(page, /^Atlas only recommends: .*global#Sprocket in src\/page\.ts: /m);
   assert.doesNotMatch(page, ALREADY_WRITTEN);
   assert.deepEqual(await atStop(made), {});
 
@@ -401,7 +401,7 @@ test('a global that browsers have too holds after a command only in a file that 
   // The edit hook says the same of the same two texts.
   const advised = await written(made, 'src/view.ts', BARE);
   assert.doesNotMatch(advised, /permissionDecision/);
-  assert.match(advised, /global#Sprocket in src\/view\.ts: .*browsers have this global too\./);
+  assert.match(advised, /global#Sprocket in src\/view\.ts: .*Browsers also have this global\./);
   assert.match(await written(made, 'src/worker.ts', NODE), /"permissionDecision":"deny"/);
 });
 

@@ -164,8 +164,8 @@ test('the session context calls a tool not built exactly when the Host answers i
   const told = await send(world, 'tell', { id: 'start-1', kind: 'session_start', session: sessionIn(dir) });
   const lines = (told.data as { readonly context: string }).context.split('\n');
   assert.deepEqual(
-    lines.filter((line) => /^(Atlas tools|Not built yet):/.test(line)),
-    [`Atlas tools: ${built.join(', ')}`, ...(notBuilt.length === 0 ? [] : [`Not built yet: ${notBuilt.join(', ')}`])],
+    lines.filter((line) => /^(Atlas tools|Tools not available):/.test(line)),
+    [`Atlas tools: ${built.join(', ')}`, ...(notBuilt.length === 0 ? [] : [`Tools not available: ${notBuilt.join(', ')}`])],
   );
 });
 
@@ -801,7 +801,7 @@ test('ask how names what the hook enforces, the exceptions that matter and what 
   assert.deepEqual(server.ids, ['repo/logger', 'repo/no-eval', ...BUILT_IN]);
   const [logger, noEval, availability] = server.data.rules;
   assert.equal(logger?.approved_way.text, 'Use the team module.');
-  assert.match(noEval?.note ?? '', /a check, the commit hook and CI judge it.*edit hook does not/);
+  assert.match(noEval?.note ?? '', /`ask check`, the commit hook and CI check this rule with the linter\. The edit hook does not\./);
   assert.match(availability?.note ?? '', />=24\.0\.0/);
   assert.equal(server.reply.degraded, undefined);
   assert.deepEqual(
@@ -829,7 +829,7 @@ test('ask how names what the hook enforces, the exceptions that matter and what 
   );
   // A member of a module that the range lacks has the way of the module, as its finding does.
   const turned = await about({ symbols: ['gears.turn'] });
-  assert.match(turned.data.approved_way?.text ?? '', /^Do not use node:gears#turn\b.*load this module with `await import\(\)` behind a version test\.$/);
+  assert.match(turned.data.approved_way?.text ?? '', /^Do not use node:gears#turn\b.*load the module with `await import\(\)` after a version test\.$/);
 
   // A link below the exception's folder that lands elsewhere is not in it, as for the judgement.
   fs.mkdirSync(path.join(made.root, 'src', 'server'), { recursive: true });
@@ -878,7 +878,7 @@ test('ask how finds an API by each of its names', async (t) => {
   assert.deepEqual(named(await about('node:sys#gleam'), 'gleam'), ['node:sys#gleam']);
 
   const global = await about('Sprocket');
-  assert.match(global.approved_way?.text ?? '', /In a file that loads no Node module this is only advice: browsers have this global too\.$/);
+  assert.match(global.approved_way?.text ?? '', /In a file that loads no Node module, Atlas only recommends this\. Browsers also have this global\.$/);
 });
 
 /** An entry of the page of deprecations: the constructor of an invented class, and an invented function that is gone. */
@@ -927,18 +927,18 @@ test('ask how answers for a constructor, import.meta and a removed API', async (
     const data = reply.data as RuleData;
     return { way: data.approved_way?.text ?? null, facts: data.facts.map(({ statement }) => statement).join(' ') };
   };
-  const usable = 'Use it: every Node version that the confirmed `engines` range allows has it.';
+  const usable = 'Use it. All Node versions in the confirmed `engines` range have it.';
 
   for (const symbol of ['new widgets.Gear', 'new widgets.Gear(1)', 'new Gear']) {
-    assert.equal((await about(symbol)).way, 'Use node:widgets#polish instead.', symbol);
+    assert.equal((await about(symbol)).way, 'Use node:widgets#polish.', symbol);
   }
   assert.equal((await about('widgets.Gear')).way, usable);
   assert.equal(
     (await about('import.meta.spin')).way,
-    'Use a stable API, or ask a person to allow this one by name. In a file that loads no Node module this is only advice: browsers and bundlers have `import.meta` too.',
+    'Use a stable API, or get the approval of a person for this API. In a file that loads no Node module, Atlas only recommends this. Browsers and bundlers also have `import.meta`.',
   );
   const unwind = await about('widgets.unwind');
-  assert.match(unwind.way ?? '', /^Do not use node:widgets#unwind\b.* Node removed this API\. Use one that every Node version in the `engines` range has\.$/);
+  assert.match(unwind.way ?? '', /^Do not use node:widgets#unwind\b.* Node removed this API\. Use one that all Node versions in the `engines` range have\.$/);
   assert.match(unwind.facts, /Node no longer has node:widgets#unwind since 22\.0\.0\./);
   // No row is about making one, so the question is about the function itself.
   assert.deepEqual(await about('new widgets.polish'), await about('widgets.polish'));
@@ -975,7 +975,7 @@ const LINTED: Readonly<Record<string, string>> = {
   'okf/atlas/rules/logger.md': governed('Use the team logger', '{ kind: banned_import, specifier: invented-logger }', 'Use the team module.'),
 };
 const BOTH = "import log from 'invented-logger';\nexport const run = (text) => log(eval(text));\n";
-const NOT_COMMITTED = /ESLint config is not the one of the last commit or could not be compared.*commit hook and CI judge/;
+const NOT_COMMITTED = /ESLint config is not the one of the last commit, or Atlas could not compare them.*commit hook and CI check/;
 
 interface Broken {
   readonly rule: { readonly id: string };

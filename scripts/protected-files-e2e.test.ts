@@ -333,7 +333,7 @@ test('before the profile is confirmed an edit of a rule passes with advice, and 
   const made = await world(t, { confirm: false });
   const edit = await made.edit(RULE_FILE, OLD_WAY, NEW_WAY);
   passes(edit);
-  assert.ok(edit.additionalContext?.includes('advising only'), JSON.stringify(edit));
+  assert.ok(edit.additionalContext?.includes('Atlas only recommends'), JSON.stringify(edit));
   const after = await made.command(() => made.put(RULE_FILE, APPROVED.replace(OLD_WAY, NEW_WAY)));
   for (const told of [after, await made.stop()]) {
     assert.equal(told.kind, 'proceed', JSON.stringify(told));

@@ -107,7 +107,7 @@ describe('the Claude Code adapter: PreToolUse', () => {
     assert.equal(reply.status, 200);
     const output = accepted(reply.body);
     assert.equal(output['hookEventName'], 'PreToolUse');
-    assert.match(String(output['additionalContext']), /unconfirmed.*advising only/);
+    assert.match(String(output['additionalContext']), /unconfirmed\. Atlas only recommends/);
     assert.equal(output['permissionDecision'], undefined);
   });
 
@@ -224,13 +224,13 @@ describe('the Claude Code adapter: PreToolUse', () => {
 
     for (const body of [toPreToolUseResponse(long), sessionStartOutput(long)]) {
       assert.ok(body.length < 10_000, String(body.length));
-      const carried = Object.values(accepted(body)).find((value) => value.includes('Atlas blocked this change.')) ?? '';
-      assert.match(carried, /more breaks are not shown\. Run `gsd-atlas ask check` to see them\./);
+      const carried = Object.values(accepted(body)).find((value) => value.includes('Atlas stopped this change.')) ?? '';
+      assert.match(carried, /Atlas does not show \d+ more breaks\. To see them, run `gsd-atlas ask check`\./);
       assert.doesNotMatch(carried, /\[cut\]/);
     }
     const compaction = preCompactOutput(long);
     assert.ok(compaction.length <= 9_000, String(compaction.length));
-    assert.match(compaction, /more breaks are not shown/);
+    assert.match(compaction, /Atlas does not show \d+ more breaks/);
   });
 
   it('every output passes the Claude Code output model', async () => {
@@ -376,7 +376,7 @@ describe('the Claude Code adapter: what an edit changes', () => {
 /** A session context in the shape the Guide renders it. */
 const CONTEXT = [
   'Atlas session context',
-  'Profile: unconfirmed - Atlas is advising only',
+  'Profile: unconfirmed. Atlas only recommends.',
   'Atlas tools: atlas_how, atlas_impact',
   'Open findings: none',
   'Open checklist items:',
@@ -412,7 +412,7 @@ describe('the Claude Code adapter: SessionStart and PreCompact', () => {
   it('unreachable session start says edits are not blocked', () => {
     const output = accepted(sessionStartOutput({ unreachable: 'connect_failed' }));
     assert.equal(output['hookEventName'], 'SessionStart');
-    for (const part of [/unreachable/, /nothing is checked/, /edits are not blocked/, /`gsd-atlas status`/, /connect_failed/]) {
+    for (const part of [/does not give an answer/, /checks no change/, /stops no edit/, /`gsd-atlas status`/, /connect_failed/]) {
       assert.match(String(output['additionalContext']), part);
     }
   });
@@ -421,12 +421,12 @@ describe('the Claude Code adapter: SessionStart and PreCompact', () => {
     const text = preCompactOutput(sessionVerdict(CONTEXT));
     assert.equal(text, CONTEXT);
     assert.throws(() => JSON.parse(text) as unknown);
-    assert.match(preCompactOutput({ kind: 'proceed', profile: UNCONFIRMED }), /unconfirmed.*advising only/);
+    assert.match(preCompactOutput({ kind: 'proceed', profile: UNCONFIRMED }), /unconfirmed\. Atlas only recommends/);
   });
 
   it('unreachable compaction output says Atlas was unreachable', () => {
     const text = preCompactOutput({ unreachable: 'timeout' });
-    for (const part of [/Atlas was unreachable/, /nothing is checked/, /edits are not blocked/, /timeout/]) assert.match(text, part);
+    for (const part of [/Atlas gave no answer/, /checks no change/, /stops no edit/, /timeout/]) assert.match(text, part);
     assert.throws(() => JSON.parse(text) as unknown);
   });
 
@@ -447,7 +447,7 @@ describe('the Claude Code adapter: SessionStart and PreCompact', () => {
       // Under the u flag this matches only the unpaired half of a surrogate pair.
       assert.doesNotMatch(carried, /\p{Surrogate}/u);
     }
-    assert.match(String(accepted(outputs[1] ?? '')['additionalContext']), /edits are not blocked/);
+    assert.match(String(accepted(outputs[1] ?? '')['additionalContext']), /stops no edit/);
     // A pair that would straddle the cut is left out whole.
     const straddling = preCompactOutput(sessionVerdict(`${'x'.repeat(9_992)}\u{1F600}${'x'.repeat(100)}`));
     assert.equal(straddling, `${'x'.repeat(9_992)} [cut]`);
@@ -549,7 +549,7 @@ describe('the Claude Code adapter: shell commands', () => {
         assert.deepEqual(Object.keys(output).sort(), ['additionalContext', 'hookEventName']);
         assert.equal(output['hookEventName'], name);
         const text = String(output['additionalContext']);
-        assert.match(text, /already in the file/);
+        assert.match(text, /This change is in the file\./);
         assert.match(text, /Import the greeting from src\/greetings\.ts\./);
         assert.ok(text.endsWith(`\n${NOT_OWN}`), text);
       }
@@ -591,7 +591,7 @@ describe('the Claude Code adapter: Stop', () => {
     const first = stopAccepted(await told('Stop', written('redirect', ['src/other.ts'])));
     assert.equal(first.decision, 'block');
     assert.equal(first.systemMessage, undefined);
-    assert.match(String(first.reason), /already in the file/);
+    assert.match(String(first.reason), /This change is in the file\./);
     assert.ok(first.reason?.endsWith(`\n${NOT_OWN}`), first.reason);
 
     const second = stopAccepted(await told('Stop', written('escalate', ['src/other.ts'])));
@@ -604,7 +604,7 @@ describe('the Claude Code adapter: Stop', () => {
   it('a foreign change does not hold at Stop', async () => {
     const output = stopAccepted(await told('Stop', passing({ elsewhere: [{ path: 'src/other.ts' }] })));
     assert.equal(output.decision, undefined);
-    assert.equal(output.systemMessage, `${NOT_OWN}\nCommit and CI judge these files.`);
+    assert.equal(output.systemMessage, `${NOT_OWN}\nThe commit check and CI check these files.`);
     assert.equal(await told('Stop', passing()), '');
     assert.equal(await told('Stop', passing({ profile: UNCONFIRMED, context: 'Advised, not enforced: demo-2: Prefer the short greeting.' })), '');
   });
@@ -659,7 +659,7 @@ describe('the Claude Code adapter: the shape of every answer', () => {
       const body = await told(name, long);
       assert.ok(body.length < 10_000, `${name}: ${String(body.length)}`);
       const text = name === 'Stop' ? String(stopAccepted(body).reason) : String(accepted(body)['additionalContext']);
-      assert.match(text, /more breaks are not shown/);
+      assert.match(text, /Atlas does not show \d+ more breaks/);
       assert.match(text, /\nNot from this session: .* and 20 more$/);
     }
     const advice = passing({ context: '"'.repeat(20_000), elsewhere });

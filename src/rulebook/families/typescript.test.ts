@@ -131,12 +131,12 @@ const told = async (code: string, asked: Asked = {}) => {
   return { breaks: breaks.map(short), advice: advice.map(short) };
 };
 const NOTHING = { breaks: [], advice: [] };
-const NOT_MARKED = 'Use an API that is not marked as deprecated.';
+const NOT_MARKED = 'Use an API that is not deprecated.';
 const MISSING = { rule_id: 'atlas/deprecated-api', reason: 'typescript_facts_missing' };
 
 test('a deprecated library global with a replacement is a break that cites the library file and the compiler version', async () => {
   const { breaks, advice } = await judged("frobText('x');\n");
-  assert.deepEqual(breaks.map(short), ['deprecated-api lib#frobText Use lib#frobOther instead.']);
+  assert.deepEqual(breaks.map(short), ['deprecated-api lib#frobText Use lib#frobOther.']);
   assert.deepEqual(advice, []);
   assert.equal(breaks[0]?.rule.title, 'No deprecated API that has a replacement');
   assert.deepEqual(breaks[0]?.facts.map((fact) => fact.statement), [
@@ -159,7 +159,7 @@ test('without a replacement, or with one that is marked too, the finding is advi
 
 test('a deprecated export of a type package, imported by name, is a break', async () => {
   const { breaks } = await judged("import { spin } from 'widgets';\nspin();\n");
-  assert.deepEqual(breaks.map(short), ['deprecated-api widgets#spin Use widgets#spinFast instead.']);
+  assert.deepEqual(breaks.map(short), ['deprecated-api widgets#spin Use widgets#spinFast.']);
   assert.equal(breaks[0]?.facts[0]?.citation.source, 'npm:@types/widgets@1.2.3/index.d.ts');
 });
 
@@ -169,7 +169,7 @@ test("Node's own data wins over its type package", async () => {
 
   // What Node's data does not document at all is judged by the mark.
   assert.deepEqual(await told("import { grind } from 'node:gears';\ngrind();\n", { apis: {} }), {
-    breaks: ['deprecated-api node:gears#grind Use node:gears#turnFast instead.'],
+    breaks: ['deprecated-api node:gears#grind Use node:gears#turnFast.'],
     advice: [],
   });
   // Where both say deprecated, there is one finding, and it is Node's.
@@ -195,7 +195,7 @@ test('an instance member is not a finding', async () => {
   assert.deepEqual(await told('Gear.spin();\n'), NOTHING);
   assert.deepEqual(await told('new Gear().spin();\n'), NOTHING);
   // A member of the value itself is one.
-  assert.deepEqual(await told('Gear.make();\n'), { breaks: ['deprecated-api lib#Gear.make Use lib#Gear.build instead.'], advice: [] });
+  assert.deepEqual(await told('Gear.make();\n'), { breaks: ['deprecated-api lib#Gear.make Use lib#Gear.build.'], advice: [] });
 });
 
 test('a name a file declares, and a module that is only called lib, are not the library', async () => {
@@ -227,9 +227,9 @@ test('without an installed compiler the part is unchecked, and ids the catalog l
 test('a mark on a global that browsers have too is advice in a file that loads no Node module', async () => {
   const inBrowser = await judged('frobPaint();\n');
   assert.deepEqual([inBrowser.breaks, inBrowser.advice.map((found) => [found.key, found.shared])], [[], [['lib#frobPaint', true]]]);
-  assert.deepEqual((await told("import 'gears';\nfrobPaint();\n")).breaks, ['deprecated-api lib#frobPaint Use lib#frobPaintNew instead.']);
+  assert.deepEqual((await told("import 'gears';\nfrobPaint();\n")).breaks, ['deprecated-api lib#frobPaint Use lib#frobPaintNew.']);
   // A library global that Node's data documents under a member of the name is one Node has too.
   const apis = { 'global#Gear': api() };
   assert.deepEqual((await told('Gear.make();\n', { apis })).breaks, []);
-  assert.deepEqual((await told("import 'gears';\nGear.make();\n", { apis })).breaks, ['deprecated-api lib#Gear.make Use lib#Gear.build instead.']);
+  assert.deepEqual((await told("import 'gears';\nGear.make();\n", { apis })).breaks, ['deprecated-api lib#Gear.make Use lib#Gear.build.']);
 });

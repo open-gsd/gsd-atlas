@@ -921,7 +921,7 @@ test('a write that uses a deprecated name of the installed library is sent back'
   }
   assert.ok(reply !== undefined);
   assert.equal(verdictOf(reply).kind, 'redirect', JSON.stringify(reply.data));
-  assert.match(JSON.stringify(reply.data), /Use lib#frobOther instead\./);
+  assert.match(JSON.stringify(reply.data), /Use lib#frobOther\./);
 });
 
 // ---------------------------------------------------------------------------------------------

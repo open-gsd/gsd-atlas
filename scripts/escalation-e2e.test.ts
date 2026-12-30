@@ -31,7 +31,7 @@ const SIBLING = "import { wobble } from 'node:widgets';\nexport const farewell =
 const APPROVED = "import { polish } from 'node:widgets';\nexport const farewell = polish();\n";
 
 const ESCALATION = /Stop this change\./;
-const ALREADY_WRITTEN = /This change is already in the file\./;
+const ALREADY_WRITTEN = /This change is in the file\./;
 const ALLOW_COMMAND = /gsd-atlas rules allow \S+ '[^']*'/;
 
 const cleanups: (() => Promise<void>)[] = [];

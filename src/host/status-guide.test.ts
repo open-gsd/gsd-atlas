@@ -330,7 +330,7 @@ test('an indexed repository carries the rules part in atlas_status too', async (
 // What a session is told of the rules (D-37).
 
 const OLDER = '9.8.0-test';
-const NOTICE = /^Rules now block edits in this repository: (\d+) are enforced\. `gsd-atlas rules lower <rule>` turns one into advice\.$/m;
+const NOTICE = /^With this Atlas version, (\d+) rules can stop an edit in this repository\. `gsd-atlas rules lower <rule>` makes a rule only recommend\.$/m;
 
 type Hosted = Awaited<ReturnType<typeof hosted>>;
 
@@ -388,8 +388,8 @@ test('a session is told the open breaks, what cannot be read, and the same befor
   assert.equal((await world.send('tell', { id: 'c1', kind: 'after_action', ...command }, 'hook')).ok, true);
 
   const told = await contextOf(world, 's1');
-  assert.match(told, /^Open findings:\n- repo\/logger in src\/a\.ts: invented-logger$/m);
-  assert.match(told, /^Rules: 1 rule file cannot be read\. `gsd-atlas status` names them\.$/m);
+  assert.match(told, /^Breaks to correct:\n- repo\/logger in src\/a\.ts: invented-logger$/m);
+  assert.match(told, /^Rules: 1 rule file cannot be read\. `gsd-atlas status` shows them\.$/m);
   assert.doesNotMatch(told, /one\.md|Use the team/, 'no repository text');
   assert.equal(await contextOf(world, 's1', 'before_compaction'), told);
 });

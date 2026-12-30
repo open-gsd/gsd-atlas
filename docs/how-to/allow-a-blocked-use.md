@@ -11,22 +11,22 @@ The examples use an invented package, `widgets-legacy`, and a repository rule th
 A block looks like this, whether an edit hook, a commit or a check shows it:
 
 ```text
-Atlas blocked this change.
+Atlas stopped this change.
 Approved way: Import from the widgets package.
 Example: import { spin } from 'widgets';
 Rule: Import widgets, not widgets-legacy (repo/widgets/no-legacy-package, okf/atlas/rules/widgets/no-legacy-package.md)
 Where: src/gear.js (widgets-legacy)
 Facts:
-- widgets-legacy is imported here. (source: okf/atlas/rules/widgets/no-legacy-package.md; read 2026-12-24; verified by human:reviewer)
-Verified by: human:reviewer. Status: stable.
-To ask for an exception, write a draft at okf/atlas/drafts/exceptions/repo-widgets-no-legacy-package-widgets-legacy-55a34d97.md that names its author as `generated.by: agent:<name>`.
+- widgets-legacy is imported here. (source: okf/atlas/rules/widgets/no-legacy-package.md, read 2026-12-24, `verified_by` human:reviewer)
+`verified_by`: human:reviewer. `status`: stable.
+For an exception, write a draft at okf/atlas/drafts/exceptions/repo-widgets-no-legacy-package-widgets-legacy-55a34d97.md with your name as `generated.by: agent:<name>`.
 ```
 
 Try the approved way first. If it works, change the code and stop here.
 
 Otherwise take two values from the message: the rule's id, the first item in the brackets after `Rule:` (`repo/widgets/no-legacy-package`), and the name of what is used, in the brackets after `Where:` (`widgets-legacy`). Quote a name with a `#`, such as `'node:<module>#<name>'`.
 
-When the same rule has blocked the same file again and again, the message ends with `Command that would allow it:` and the whole command of the next section.
+When the same rule has blocked the same file again and again, the message ends with `A person can make an exception with this command:` and the whole command of the next section.
 
 ## Allow the use
 
