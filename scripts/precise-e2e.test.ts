@@ -15,7 +15,7 @@ import { describe, it } from 'node:test';
 import { allowAll, compilerWorkerShape, createRealRunner } from '../src/command-runner/index.ts';
 import type { PreciseFacts, RefSiteKey, ResolutionContext, ResolvedEdge, SymbolLookup } from '../src/facts/index.ts';
 import { createTypeScriptResolver, resolveWorkerPath } from '../src/precise-resolver/typescript/index.ts';
-import { createTempGitRepo, makeTempDir, realPath } from '../src/test-kit/index.ts';
+import { createTempGitRepo, installTypeScript7, installTypeScript7Program, makeTempDir, realPath } from '../src/test-kit/index.ts';
 import type { TempDir, TempGitRepo } from '../src/test-kit/index.ts';
 import { CLI_BIN, maskNonce } from './test-helpers/fixture-repo.ts';
 import { pinTestHookPort } from './test-helpers/hook-port.ts';
@@ -383,18 +383,12 @@ describe('precise refs over the real stdio server (D-07)', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * Copies the installed TypeScript 7.1.2 into `root/node_modules/typescript`, with the package that holds its native
- * program for this platform beside it, as `npm ci` would lay them out. Returns the compiler package's folder.
+ * The installed TypeScript 7.1.2 and its native program in `root/node_modules`, as `npm ci` would lay them out. Returns
+ * the compiler package's folder.
  */
 function installSeven(root: string): string {
-  const manifest = createRequire(import.meta.url).resolve('typescript-7/package.json');
-  const platform = `@typescript/typescript-${process.platform}-${process.arch}`;
-  const program = path.dirname(createRequire(manifest).resolve(`${platform}/package.json`));
-  const dir = path.join(root, 'node_modules', 'typescript');
-  const options = { recursive: true, dereference: true, mode: fs.constants.COPYFILE_FICLONE };
-  fs.cpSync(path.dirname(manifest), dir, options);
-  fs.cpSync(program, path.join(root, 'node_modules', ...platform.split('/')), options);
-  return dir;
+  installTypeScript7Program(root);
+  return installTypeScript7(root);
 }
 
 /** Makes the copied compiler append a line to `marker` whenever a process loads its API. */

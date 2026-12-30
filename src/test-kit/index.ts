@@ -17,3 +17,4 @@ export type {
   TempGitRepoOptions,
 } from './git-repo.ts';
 export { assertLinearGrowth, GROWTH_LINE } from './growth.ts';
+export { installTypeScript7, installTypeScript7Program } from './typescript-7.ts';

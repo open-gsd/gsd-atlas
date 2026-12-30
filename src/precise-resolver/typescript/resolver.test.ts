@@ -16,7 +16,7 @@ import { createGrammarEngine } from '../../grammar-engine/index.ts';
 import { createHost } from '../../host/index.ts';
 import type { Host, HostOptions } from '../../host/index.ts';
 import { createManualEventSource } from '../../indexer/index.ts';
-import { createTempGitRepo, makeTempDir, realPath } from '../../test-kit/index.ts';
+import { createTempGitRepo, installTypeScript7, installTypeScript7Program, makeTempDir, realPath } from '../../test-kit/index.ts';
 import type { TempDir, TempGitRepo } from '../../test-kit/index.ts';
 import { definePreciseResolverContract } from '../contract.ts';
 import type { PreciseResolverSubject } from '../contract.ts';
@@ -635,7 +635,7 @@ describe('compiler selection (D-12, D-13, TSM-02)', () => {
 
   for (const [label, version, exportsField, text] of [
     ['7.x unstable falls back', '7.0.2', { '.': './lib/typescript.js', './unstable/sync': './lib/sync.js' }, FIXED.unstable],
-    ['7.x sync falls back', '7.1.0', { '.': './lib/typescript.js', './sync': './lib/sync.js' }, FIXED.sync],
+    ['7.0 with a sync subpath falls back', '7.0.9', { '.': './lib/typescript.js', './sync': './lib/sync.js' }, FIXED.unstable],
     ['unknown layout falls back', '7.2.0', { '.': './lib/typescript.js' }, FIXED.unknown],
   ] as const) {
     it(`${label}: the bundled compiler is used, the project's file is never loaded`, async (t) => {
@@ -654,6 +654,140 @@ describe('compiler selection (D-12, D-13, TSM-02)', () => {
       assert.equal(info?.compiler.source, 'bundled');
     });
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// TypeScript 7.1 (plan 06-23, D-28): the fallback when its program does not start, and two compilers in one repository.
+// ---------------------------------------------------------------------------------------------------------------------
+
+const NO_PROGRAM = 'the project TypeScript is 7.x and its program does not start; the bundled 6.0.3 was used';
+const PROGRAM_PACKAGE = `node_modules/@typescript/typescript-${process.platform}-${process.arch}`;
+
+const writeFiles = (root: string, files: Readonly<Record<string, string>>): void => {
+  for (const [rel, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), text);
+  }
+};
+
+describe('a TypeScript 7.1 whose program does not start (plan 06-23)', () => {
+  const facts: PreciseFacts = { ...factsFor(), compiler: { source: 'project', version: '7.1.2', dir: 'node_modules/typescript', case: 'project-7-sync' } };
+
+  /** Asks for the two calls of `compute` in the fixture with the project's 7.1 chosen, in a repository `prepare` set up. */
+  async function ask(t: TestContext, prepare: (root: string, holder: string) => void) {
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    const holder = realPath(tmp.path);
+    const root = path.join(holder, 'repo');
+    writeFiles(root, FIXTURE);
+    prepare(root, holder);
+    const resolver = createTypeScriptResolver({ runner: workerRunner(), worktree: root, project: () => facts });
+    t.after(() => resolver.close());
+    const symbols: SymbolLookup = { find: async () => [], findIn: async (p, name) => [{ repo: 'r', path: p, qualifiedName: name, kind: 'function', span: span(0, 7, 2, 1) }] };
+    const edges: Array<readonly [string, string]> = [];
+    const notices: string[] = [];
+    const sites = [site('src/user.cts', 6, 9, 'compute'), site('src/user.cts', 6, 22, 'calc')];
+    for await (const item of resolver.resolveScoped(facts, NO_OVERLAY, CONTEXT, sites, symbols)) {
+      if ('site' in item) edges.push([item.site.name, item.target.path]);
+      else notices.push(item.degraded);
+    }
+    const compiler = resolver.info()?.compiler;
+    return { root, edges, notices, compiler: { version: compiler?.version, source: compiler?.source } };
+  }
+
+  const answeredByBundled = {
+    edges: [
+      ['compute', 'src/lib.cts'],
+      ['calc', 'src/lib.cts'],
+    ],
+    notices: ['compiler_fallback'],
+    compiler: { version: '6.0.3', source: 'bundled' },
+  };
+
+  for (const [label, posixOnly, prepare] of [
+    ['its native program is not installed', false, (root: string) => void installTypeScript7(root)],
+    [
+      'its native program is only above the repository',
+      false,
+      (root: string, holder: string) => {
+        installTypeScript7(root);
+        installTypeScript7Program(holder);
+      },
+    ],
+    [
+      'its native program ends at once',
+      true,
+      (root: string) => {
+        installTypeScript7(root);
+        writeFiles(root, { [`${PROGRAM_PACKAGE}/package.json`]: '{ "version": "7.1.2" }' });
+        writeFiles(root, { [`${PROGRAM_PACKAGE}/lib/tsc`]: '#!/bin/sh\nexit 3\n' });
+        fs.chmodSync(path.join(root, PROGRAM_PACKAGE, 'lib', 'tsc'), 0o755);
+      },
+    ],
+  ] as const) {
+    it(`${label}: the bundled compiler answers, and the fallback says the program does not start`, { skip: posixOnly && process.platform === 'win32' }, async (t) => {
+      const { root: _root, ...outcome } = await ask(t, prepare);
+      assert.deepStrictEqual(outcome, answeredByBundled);
+      const tier = createTypeScriptTier({ runner: workerRunner() });
+      t.after(() => tier.close());
+      assert.equal(tier.explain('compiler_fallback', facts)?.message, NO_PROGRAM);
+    });
+  }
+
+  it('the interface is given the worktree as its working folder and nothing else', async (t) => {
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    const marker = path.join(tmp.path, 'options.json');
+    const { root, ...outcome } = await ask(t, (into) => {
+      writeFiles(into, {
+        'node_modules/typescript/package.json': JSON.stringify({ name: 'typescript', version: '7.1.0', exports: { './sync': './sync.js', './ast': './ast.js', './ast/is': './is.js' } }),
+        'node_modules/typescript/sync.js': `exports.API = class { constructor(options) { require('node:fs').writeFileSync(${JSON.stringify(marker)}, JSON.stringify(options)); throw new Error('no program'); } };\n`,
+        'node_modules/typescript/ast.js': '',
+        'node_modules/typescript/is.js': '',
+        [`${PROGRAM_PACKAGE}/package.json`]: '{}',
+      });
+    });
+    assert.deepStrictEqual(outcome, answeredByBundled);
+    // No program path and no `runExternalCode`: a repository's content mapper never runs (T-06-51).
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(marker, 'utf8')), { cwd: root });
+  });
+});
+
+describe('two TypeScripts in one repository (plan 06-23)', () => {
+  it('a 7.1 package and a 6.x package are each answered by their own compiler, and a 7.0 package by the bundled one', async (t) => {
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    const marker = (name: string): string => path.join(tmp.path, `${name}.log`);
+    const marking = (name: string): string => `require('node:fs').writeFileSync(${JSON.stringify(marker(name))}, 'loaded');\n${requireBundled}module.exports = ts;\n`;
+    // The first package's compiler is the project's (the first config that owns a file).
+    const packages = ['a-seven', 'b-six', 'c-old'] as const;
+    const files: Record<string, string> = { '.gitignore': 'node_modules/\n' };
+    for (const name of packages) for (const [rel, text] of Object.entries(FIXTURE)) files[`packages/${name}/${rel}`] = text;
+    const world = await makeWorld(t, files);
+
+    const seven = path.join(world.repo.dir, 'packages', 'a-seven');
+    installTypeScript7Program(seven);
+    fs.appendFileSync(
+      path.join(installTypeScript7(seven), 'dist', 'api', 'sync', 'api.js'),
+      `\nimport { writeFileSync as markLoad } from 'node:fs';\nmarkLoad(${JSON.stringify(marker('a-seven'))}, 'loaded');\n`,
+    );
+    writeFiles(path.join(world.repo.dir, 'packages', 'b-six'), projectCompiler('6.0.2', marking('b-six')));
+    writeFiles(path.join(world.repo.dir, 'packages', 'c-old'), projectCompiler('7.0.2', marking('c-old'), { '.': './lib/typescript.js', './unstable/sync': './lib/sync.js' }));
+
+    assert.equal((await world.build()).ok, true);
+    const answers = new Map<string, Envelope>();
+    for (const name of packages) {
+      const { envelope } = await refsSettled(world, { name: 'compute', path: `packages/${name}/src/lib.cts` });
+      const rows = at(refRows(envelope), `packages/${name}/src/user.cts`);
+      assert.deepStrictEqual(rows.map((row) => row.tier), ['precise', 'precise'], `${name}: ${JSON.stringify(refRows(envelope))}`);
+      answers.set(name, envelope);
+    }
+    assert.equal(answers.get('a-seven')?.degraded, undefined);
+    assert.equal(answers.get('b-six')?.degraded, undefined);
+    assert.deepStrictEqual(answers.get('c-old')?.degraded, ['compiler_fallback']);
+    assert.deepStrictEqual(diagnosticsOf(answers.get('c-old') as Envelope, 'compiler_fallback'), [FIXED.unstable]);
+    assert.deepStrictEqual(packages.map((name) => fs.existsSync(marker(name))), [true, true, false]);
+  });
 });
 
 describe('typed failures and the worker lifecycle (TSM-05)', () => {
