@@ -7,7 +7,7 @@ import path from 'node:path';
 import { symbolKey } from '../../facts/index.ts';
 import { StoreClosed, UnknownWorktree } from '../../fact-store/index.ts';
 import type { Reader } from '../../fact-store/index.ts';
-import { DEFAULT_QUERY_CONFIG, MAX_TARGETS, findTargets, walkDependents } from '../../query/index.ts';
+import { DEFAULT_QUERY_CONFIG, MAX_TARGETS, breathe, findTargets, walkDependents } from '../../query/index.ts';
 import type { QueryConfig } from '../../query/index.ts';
 import type { SourceTree } from '../../source-tree/index.ts';
 import { MapClosed, NotInRepo } from '../types.ts';
@@ -111,6 +111,7 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
     };
 
     for (const target of targets) {
+      await breathe();
       // The time of the question is over: what was found is given, as a cut answer.
       if (options.signal?.aborted === true) {
         capped = true;

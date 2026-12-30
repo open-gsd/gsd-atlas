@@ -5,7 +5,7 @@
  */
 import { symbolKey } from '../facts/index.ts';
 import type { DegradedCode, SymbolIdentity, Watermark } from '../facts/index.ts';
-import { DEFAULT_QUERY_CONFIG, weakestTier } from '../query/index.ts';
+import { DEFAULT_QUERY_CONFIG, breathe, weakestTier } from '../query/index.ts';
 import { affectedTests, isTestPath } from './affected-tests.ts';
 import type { AffectedTests, TestSearch } from './affected-tests.ts';
 import { NOT_COMPARED, compare, handOn, namesOf, searcherOf, withSnapshot } from './checked.ts';
@@ -191,6 +191,7 @@ export async function askBackEnd(backEnd: BackEnd, refs: readonly TargetRef[], a
     for (const target of found.targets) targets.set(keyOf(target), target);
   }
   for (const target of asking.depth === 0 ? [] : targets.values()) {
+    await breathe();
     if (asking.signal.aborted) break;
     const found = await backEnd.dependents([target], {
       worktree: asking.worktree,
@@ -364,6 +365,7 @@ async function sourcesOf(
   const sources: SourceUses[] = [];
   if (alpha?.sourceOf === undefined) return sources;
   for (const path of paths) {
+    await breathe();
     if (asking.signal.aborted) break;
     const read = await alpha.sourceOf(asking.worktree, path);
     seen(read);

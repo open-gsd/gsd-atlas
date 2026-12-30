@@ -6,7 +6,7 @@
 import { symbolKey } from '../../facts/index.ts';
 import type { DegradedCode, FileFacts, RefSite, SymbolIdentity } from '../../facts/index.ts';
 import type { RefRecord, SymbolRecord } from '../../fact-store/index.ts';
-import { weakestTier } from '../../query/index.ts';
+import { breathe, weakestTier } from '../../query/index.ts';
 import type { BackEndList, BackEndQuestion, MapItem } from '../types.ts';
 import { asked } from './asked.ts';
 import type { Answering } from './asked.ts';
@@ -108,6 +108,7 @@ export async function callees(answering: Answering, question: BackEndQuestion): 
     const within = indexIn(facts, record);
     for (const site of facts.refSites) {
       if (site.enclosing !== within || (site.kind !== 'call' && site.kind !== 'new' && site.kind !== 'member')) continue;
+      await breathe();
       if (question.signal?.aborted === true) {
         capped = true;
         break;
@@ -164,6 +165,7 @@ async function relationsOf(answering: Answering, record: SymbolRecord, only: 'in
   if (read.data.length >= limit) into.capped = true;
   const own = symbolKey(record.identity);
   for (const relation of read.data) {
+    await breathe();
     // With a class the store also gives the overrides by its members, which are above it: only `to` tells the side.
     const direction: Direction = symbolKey(relation.to) === own ? 'subtype' : 'supertype';
     const other = await reader.symbol(direction === 'supertype' ? relation.to : relation.from);
@@ -188,6 +190,7 @@ async function overriding(answering: Answering, record: SymbolRecord, facts: Fil
   const members = facts.symbols.filter((symbol) => symbol.parent === within && (symbol.kind === 'method' || symbol.kind === 'property'));
   if (members.length > MEMBERS) into.capped = true;
   for (const member of members.slice(0, MEMBERS)) {
+    await breathe();
     if (question.signal?.aborted === true) {
       into.capped = true;
       return;
@@ -209,6 +212,7 @@ async function heritage(answering: Answering, record: SymbolRecord, facts: FileF
 
   for (const site of facts.refSites) {
     if (site.enclosing !== within || site.kind !== 'heritage') continue;
+    await breathe();
     const best = (await matchesOf(file, facts, site))[0];
     if (best === undefined) {
       // Not of this repository. A class can extend or implement it, so only an interface says which.
@@ -235,6 +239,7 @@ async function heritage(answering: Answering, record: SymbolRecord, facts: FileF
   const refs = await reader.refs(record.identity, { timeoutMs: config.resolveTimeoutMs });
   reads.add(refs);
   for (const ref of refs.data) {
+    await breathe();
     const below = ref.kind === 'heritage' ? (ref.enclosing ?? null) : null;
     if (below === null || into.has('subtype', below)) continue;
     const symbol = await reader.symbol(below);
@@ -259,6 +264,7 @@ export async function hierarchy(answering: Answering, question: BackEndQuestion)
   const found = await asked(answering, question, reads);
   const into = new Hierarchy();
   for (const record of found.records) {
+    await breathe();
     await relationsOf(answering, record, 'both', into, reads);
     const { kind } = record.identity;
     if (kind !== 'class' && kind !== 'interface') continue;

@@ -12,6 +12,7 @@ import { UnknownWorktree } from '../fact-store/index.ts';
 import type { Reader, RefRecord, RelationRecord, SymbolRecord } from '../fact-store/index.ts';
 import type { Answer, DegradedCode, Envelope, RefKind, SymbolIdentity, Watermark } from '../facts/index.ts';
 import { okEnvelope, symbolKey } from '../facts/index.ts';
+import { breathe } from './breathe.ts';
 import { cleanField, createCitations, memoLineText } from './cite.ts';
 import { CODE_REFS_SCHEMA, errorEnvelope, withDegraded } from './envelope.ts';
 import { CURSOR_TOO_LONG_HINT, OUTPUT_TOO_LARGE_MESSAGE, TRUNCATED_HINT, notIndexed } from './find.ts';
@@ -215,6 +216,7 @@ export async function gatherRefs(
   const degraded = new Set<DegradedCode>();
   const items: RefItem[] = [];
   for (const { record } of targets) {
+    await breathe();
     const answer = await reader.refs(record.identity, { timeoutMs: ctx.config.resolveTimeoutMs });
     watermark = laterOf(watermark, answer.watermark);
     for (const code of answer.degraded ?? []) degraded.add(code);

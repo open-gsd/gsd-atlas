@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { symbolKey } from '../../facts/index.ts';
 import type { SymbolRecord } from '../../fact-store/index.ts';
-import { findTargets, gatherRefs, weakestTier } from '../../query/index.ts';
+import { breathe, findTargets, gatherRefs, weakestTier } from '../../query/index.ts';
 import type { RefItem } from '../../query/index.ts';
 import type { BackEndList, BackEndQuestion, MapItem, Target } from '../types.ts';
 import { asked } from './asked.ts';
@@ -43,6 +43,7 @@ async function definitionsIn(answering: Answering, file: string, reads: Reads): 
   // A name with more definitions than one read gives can leave this file's one out.
   let cut = names.length > FILE_NAMES;
   for (const name of names.slice(0, FILE_NAMES)) {
+    await breathe();
     const found = await answering.reader.find(name, { mode: 'exact', limit: answering.config.maxLimit });
     reads.add(found);
     cut ||= found.data.length >= answering.config.maxLimit;
@@ -162,6 +163,7 @@ async function imports(answering: Answering, question: BackEndQuestion): Promise
   const items: MapItem[] = [];
   const importers = new Map<string, MapItem>();
   for (const file of new Set(targets.map((target) => target.path))) {
+    await breathe();
     const facts = await reader.fileFacts(file);
     reads.add(facts);
     for (const site of facts.data?.imports ?? []) {

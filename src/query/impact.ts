@@ -17,6 +17,8 @@ import { UnknownWorktree } from '../fact-store/index.ts';
 import type { Reader, SymbolRecord } from '../fact-store/index.ts';
 import type { Confidence, DegradedCode, Envelope, Span, SymbolIdentity, Watermark } from '../facts/index.ts';
 import { okEnvelope, symbolKey } from '../facts/index.ts';
+import { breathe } from './breathe.ts';
+import type { Breathe } from './breathe.ts';
 import { cleanField, createCitations, memoLineText } from './cite.ts';
 import { CODE_IMPACT_SCHEMA, errorEnvelope, weakestTier, withDegraded } from './envelope.ts';
 import { CURSOR_TOO_LONG_HINT, OUTPUT_TOO_LARGE_MESSAGE, TRUNCATED_HINT, notIndexed } from './find.ts';
@@ -103,6 +105,8 @@ export interface WalkSettings {
   readonly hint: string | null;
   /** Once aborted, the walk reads no more and reports the hop it was at as cut. `code_impact` gives none. */
   readonly signal?: AbortSignal | undefined;
+  /** Lets the event loop turn between reads. Default: that of the process; a test gives its own clock. */
+  readonly breathe?: Breathe | undefined;
 }
 
 function walkedOf(
@@ -167,8 +171,10 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
   const items: Walked[] = [];
   const cappedHops: number[] = [];
 
-  /** Asked anew each time, since the signal can fire while a read is awaited. */
+  /** Asked anew each time, since the signal can fire while the event loop turns. */
   const over = (): boolean => settings.signal?.aborted === true;
+  /** The reads are done at once, so only this lets the signal of the question fire (./breathe.ts). */
+  const turn = settings.breathe ?? breathe;
 
   for (let hop = 1; hop <= settings.depth && (symbols.length > 0 || files.length > 0); hop += 1) {
     if (over()) {
@@ -193,6 +199,7 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
     };
 
     for (const source of symbols) {
+      await turn();
       if (over()) {
         relationsCut = true;
         break;
@@ -224,6 +231,11 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
       }
     }
     for (const source of files) {
+      await turn();
+      if (over()) {
+        relationsCut = true;
+        break;
+      }
       const answer = await reader.importers(source.path, { depth: 1 });
       watermark = laterOf(watermark, answer.watermark);
       for (const code of answer.degraded ?? []) degraded.add(code);
@@ -264,7 +276,9 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
     }
 
     const walked: Walked[] = [];
+    // What the hop found is given also when the time is over: it is at most `examine` reads of one definition.
     for (const candidate of symbolList) {
+      await turn();
       const found = await reader.symbol(candidate.identity);
       watermark = laterOf(watermark, found.watermark);
       const record = found.data;
