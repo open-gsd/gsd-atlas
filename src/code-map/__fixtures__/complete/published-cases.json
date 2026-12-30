@@ -1,0 +1,116 @@
+{
+  "about": "Made-up files in the form of the eight published 'who uses this?' cases of issue 60 (ADR 60 decision 9). Each case has the way in which its users take the name. No source of another project is in them. A test requires the compiled output of a .cts file, which is not in the repository, as the published project does.",
+  "cases": [
+    {
+      "id": "b1",
+      "form": "A CommonJS file exports the name. Tests take it out of require(), one of them as a member of the module.",
+      "name": "renderConfigBlock",
+      "definedIn": "bin/setup.js",
+      "users": ["tests/config.test.cjs", "tests/reference.test.cjs", "tests/hooks.test.cjs"],
+      "files": {
+        "bin/setup.js": "function renderConfigBlock(agents) {\n  return agents.join('\\n');\n}\nmodule.exports = { renderConfigBlock };\n",
+        "tests/config.test.cjs": "const {\n  renderConfigBlock,\n} = require('../bin/setup.js');\nrenderConfigBlock([]);\n",
+        "tests/reference.test.cjs": "const setup = require('../bin/setup.js');\nconst block = setup.renderConfigBlock([{ name: 'a' }]);\n",
+        "tests/hooks.test.cjs": "const {\n  renderConfigBlock: _renderConfigBlock,\n} = require('../bin/setup.js');\n"
+      }
+    },
+    {
+      "id": "b2",
+      "form": "A .cts file exports the name. Source files import it by the name of the compiled file, and a test requires that file.",
+      "name": "clampFromFraction",
+      "definedIn": "src/phase-math.cts",
+      "users": ["src/state-document.cts", "src/state-transition.cts", "tests/ratio.test.cjs"],
+      "files": {
+        "src/phase-math.cts": "export function clampFromFraction(value: number): number {\n  return Math.min(100, value * 100);\n}\n",
+        "src/state-document.cts": "import { clampFromFraction } from './phase-math.cjs';\nexport const percent = (value: number): number => clampFromFraction(value);\n",
+        "src/state-transition.cts": "import { clampFromFraction } from './phase-math.cjs';\nexport function step(percent: number): number {\n  return Math.max(0, clampFromFraction(percent / 100));\n}\n",
+        "tests/ratio.test.cjs": "const { clampFromFraction } = require('../core/bin/lib/phase-math.cjs');\nclampFromFraction(0.5);\n"
+      }
+    },
+    {
+      "id": "b3",
+      "form": "Source files read the name from a variable that holds the module, and one of them gives it on. Tests read it from the compiled files.",
+      "name": "WIRE_VERSION",
+      "definedIn": "src/integration.cts",
+      "users": ["src/handshake.cts", "src/integration-sdk.cts", "tests/reference.test.cjs", "tests/handshake.test.cjs", "tests/integration.test.cjs", "tests/sdk-smoke.test.cjs"],
+      "files": {
+        "src/integration.cts": "export const WIRE_VERSION = 1;\n",
+        "src/handshake.cts": "import integration = require('./integration.cjs');\nexport function version(given?: number): number {\n  return given ?? integration.WIRE_VERSION;\n}\n",
+        "src/integration-sdk.cts": "import integration = require('./integration.cjs');\nexport = {\n  WIRE_VERSION: integration.WIRE_VERSION,\n};\n",
+        "tests/reference.test.cjs": "const {\n  WIRE_VERSION,\n} = require('../core/bin/lib/integration.cjs');\nassert.equal(WIRE_VERSION, 1);\n",
+        "tests/handshake.test.cjs": "const integration = require('../core/bin/lib/integration.cjs');\nassert.equal(integration.WIRE_VERSION, 1);\n",
+        "tests/integration.test.cjs": "const hi = require('../core/bin/lib/integration.cjs');\nconst { WIRE_VERSION } = hi;\n",
+        "tests/sdk-smoke.test.cjs": "const SDK = require('../core/bin/lib/integration-sdk.cjs');\nassert.equal(typeof SDK.WIRE_VERSION, 'number');\n"
+      }
+    },
+    {
+      "id": "b4",
+      "form": "A command file requires the compiled file inside a function and calls the name as a member. Tests take it out of require().",
+      "name": "checkSkew",
+      "definedIn": "src/skew-check.cts",
+      "users": ["core/bin/tools.cjs", "tests/platform.test.cjs", "tests/commands.test.cjs"],
+      "files": {
+        "src/skew-check.cts": "export function checkSkew(paths: string[]): boolean {\n  return paths.length > 1;\n}\n",
+        "core/bin/tools.cjs": "function warn() {\n  const skew = require('./lib/skew-check.cjs');\n  return skew.checkSkew([]);\n}\nwarn();\n",
+        "tests/platform.test.cjs": "describe('skew', () => {\n  const { checkSkew } = require('../core/bin/lib/skew-check.cjs');\n  checkSkew([]);\n});\n",
+        "tests/commands.test.cjs": "const { checkSkew } = require('../core/bin/lib/skew-check.cjs');\ncheckSkew([]);\n"
+      }
+    },
+    {
+      "id": "b5",
+      "form": "Hooks take the name out of require() of a JavaScript file that is in the repository.",
+      "name": "reportIfUnknown",
+      "definedIn": "hooks/lib/probe.js",
+      "users": ["hooks/before-write.js", "hooks/workflow-guard.js", "hooks/path-guard.js"],
+      "files": {
+        "hooks/lib/probe.js": "function reportIfUnknown(hook, result) {\n  return [hook, result];\n}\nmodule.exports = { reportIfUnknown };\n",
+        "hooks/before-write.js": "const { reportIfUnknown } = require('./lib/probe.js');\nreportIfUnknown('before-write', 1);\n",
+        "hooks/workflow-guard.js": "const { reportIfUnknown } = require('./lib/probe.js');\nfunction guard(result) {\n  reportIfUnknown('workflow', result);\n}\nguard(1);\n",
+        "hooks/path-guard.js": "const probe = require('./lib/probe.js');\nprobe.reportIfUnknown('path', 1);\n"
+      }
+    },
+    {
+      "id": "b6",
+      "form": "Hooks and a test take the name out of require(), the test over more than one line.",
+      "name": "composeRemedy",
+      "definedIn": "hooks/lib/deny-reason.js",
+      "users": ["hooks/isolation-guard.js", "hooks/subagent-start.js", "tests/isolation-guard.test.cjs"],
+      "files": {
+        "hooks/lib/deny-reason.js": "function composeRemedy(degrade, advice) {\n  return degrade || advice;\n}\nmodule.exports = { composeRemedy };\n",
+        "hooks/isolation-guard.js": "const { composeRemedy } = require('./lib/deny-reason.js');\nprocess.stdout.write(composeRemedy(null, 'x'));\n",
+        "hooks/subagent-start.js": "const { composeRemedy } = require('./lib/deny-reason.js');\nfunction start() {\n  return composeRemedy(null, 'y');\n}\nstart();\n",
+        "tests/isolation-guard.test.cjs": "const {\n  REASON,\n  composeRemedy,\n} = require('../hooks/lib/deny-reason.js');\nassert.equal(composeRemedy(null, 'z'), 'z');\n"
+      }
+    },
+    {
+      "id": "b7",
+      "form": "A router imports the name. Tests read it from the compiled file, and two of them hold it in a string of a table.",
+      "name": "evaluateEvidence",
+      "definedIn": "src/gate-evidence.cts",
+      "users": ["src/command-router.cts", "tests/positive-control.test.cjs", "tests/containment.test.cjs", "tests/unit.test.cjs", "tests/library-contract.test.cjs", "tests/evidence.test.cjs"],
+      "files": {
+        "src/gate-evidence.cts": "export function evaluateEvidence(args: string[]): boolean {\n  return args.length > 0;\n}\n",
+        "src/command-router.cts": "import { evaluateEvidence } from './gate-evidence.cjs';\nexport function route(args: string[]): boolean {\n  return evaluateEvidence(args);\n}\n",
+        "tests/positive-control.test.cjs": "const gates = [\n  { module: require('../core/bin/lib/gate-evidence.cjs'), fn: 'evaluateEvidence' },\n];\n",
+        "tests/containment.test.cjs": "const gate = require('../core/bin/lib/gate-evidence.cjs');\nfunction run(dir) {\n  return gate.evaluateEvidence([dir]);\n}\n",
+        "tests/unit.test.cjs": "const { evaluateEvidence } = require('../core/bin/lib/gate-evidence.cjs');\nevaluateEvidence([]);\n",
+        "tests/library-contract.test.cjs": "const gate = require('../core/bin/lib/gate-evidence.cjs');\nconst rows = [['evaluateEvidence', gate]];\n",
+        "tests/evidence.test.cjs": "// The same through the gate (evaluateEvidence).\nconst gate = require('../core/bin/lib/gate-evidence.cjs');\ngate.evaluateEvidence(['red.json']);\n"
+      }
+    },
+    {
+      "id": "b8",
+      "form": "A command file takes the name out of require() inside a case, and source files import it.",
+      "name": "refuseIfTooLarge",
+      "definedIn": "src/lane-invocation.cts",
+      "users": ["core/bin/tools.cjs", "src/step-dispatch.cts", "tests/contributions.test.cjs", "tests/prompt-cap.test.cjs"],
+      "files": {
+        "src/lane-invocation.cts": "export function refuseIfTooLarge(tokens: number): string | null {\n  return tokens > 10 ? 'too large' : null;\n}\n",
+        "core/bin/tools.cjs": "switch (process.argv[2]) {\n  case 'review': {\n    const { plan, refuseIfTooLarge } = require('./lib/lane-invocation.cjs');\n    const refused = refuseIfTooLarge(plan());\n    break;\n  }\n}\n",
+        "src/step-dispatch.cts": "import { refuseIfTooLarge } from './lane-invocation.cjs';\nexport const dispatch = (tokens: number) => refuseIfTooLarge(tokens);\n",
+        "tests/contributions.test.cjs": "/** Rows drive `refuseIfTooLarge`. */\nconst lane = require('../core/bin/lib/lane-invocation.cjs');\nassert.ok(lane);\n",
+        "tests/prompt-cap.test.cjs": "const {\n  refuseIfTooLarge,\n} = require('../core/bin/lib/lane-invocation.cjs');\nassert.equal(refuseIfTooLarge(1), null);\n"
+      }
+    }
+  ]
+}

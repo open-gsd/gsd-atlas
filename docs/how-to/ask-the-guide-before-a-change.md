@@ -22,6 +22,8 @@ The examples ask about a function named `parseConfig`. Name your own symbol inst
    gsd-atlas ask impact --symbol parseConfig
    ```
 
+   If `data.result.incomplete` is there, read it first: the lists of users can miss files. Do a text search for the name in each file of `data.result.incomplete.check`, before you change what `data.result.targets` names. [The reference](../reference/mcp.md#the-incomplete-field) gives each reason.
+
    `data.result.targets` holds what the name is. `data.result.users.items` lists the files that use it directly, and `data.result.distant.items` the files that use it through other files. Each place of a use has a citation. `data.result.tests.items` lists the test files that the change can break. `data.result.subsystems.items` names the packages or folders that those files are in. `data.result.sdk.items` lists the SDK symbols that the files of the targets and of their direct users use, each with its facts. Read `data.result.tests.note`: the list can miss a test. `data.result.gaps` says what the answer lacks. With `--path` and no `--symbol`, the question is about the file.
 
 3. If several definitions have the name, pick one by its file:

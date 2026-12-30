@@ -278,6 +278,25 @@ export function createReader(parts: StoreParts, worktree: WorktreeId): Reader {
     async citationGaps(options) {
       return answer(parts, worktree, (snap) => ({ files: countCitationGaps(snap, options?.path) }));
     },
+    async computedImports() {
+      return answer(parts, worktree, (snap): ReadonlyMap<string, readonly number[]> => {
+        const found = new Map<string, number[]>();
+        // The extractor keeps an empty specifier only for a computed one.
+        const rows = snap.db
+          .prepare(
+            `SELECT o.path AS path, i.start_line AS start_line FROM overlay_files o JOIN imports i ON i.file_id = o.file_id
+             WHERE o.worktree = ? AND i.path = '' ORDER BY o.path, i.ord`,
+          )
+          .all(snap.worktree);
+        for (const row of rows) {
+          const path = str(row.path);
+          const lines = found.get(path) ?? [];
+          lines.push(num(row.start_line));
+          found.set(path, lines);
+        }
+        return found;
+      });
+    },
     async emittedAs(path) {
       const pending = emitLookupFor(parts, worktree);
       const emit = pending instanceof Promise ? await pending : pending;

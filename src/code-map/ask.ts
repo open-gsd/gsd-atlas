@@ -10,10 +10,27 @@ import { createHash } from 'node:crypto';
 import type { DegradedCode, Watermark } from '../facts/index.ts';
 import { DEFAULT_QUERY_CONFIG, compareRanked, decodeCursor, encodeCursor, pageAfter, queryHash, refKeyOf, weakestTier } from '../query/index.ts';
 import type { CursorPayload, CursorProblem, Keyed, SortKey } from '../query/index.ts';
+import { NOT_COMPARED, compare, handOn, namesOf, searcherOf, withSnapshot } from './checked.ts';
 import { languageOf } from './routing.ts';
 import { askBackEnd, askRoute, labelOf, orderFiles, timed } from './touch.ts';
 import type { Reached, TouchDeps } from './touch.ts';
-import type { BackEnd, BackEndId, BackEndList, BackEndRead, FileUse, Gap, MapItem, MapTier, QuestionKind, Section, Target, TargetRef } from './types.ts';
+import { MapClosed, NotInRepo } from './types.ts';
+import type {
+  BackEnd,
+  BackEndId,
+  BackEndList,
+  BackEndRead,
+  Completeness,
+  FileUse,
+  Gap,
+  GapCode,
+  MapItem,
+  MapTier,
+  QuestionKind,
+  Section,
+  Target,
+  TargetRef,
+} from './types.ts';
 
 export interface MapQuestion {
   readonly kind: QuestionKind;
@@ -38,6 +55,8 @@ export interface AskOptions {
  * that there is nothing. Its names and paths are text of the repository, as they are.
  */
 export interface MapAnswer {
+  /** `references`, `callers` and `impact`: what the list, over all its pages, may miss. */
+  readonly complete?: Completeness;
   readonly kind: QuestionKind;
   readonly targets: readonly Target[];
   /** The items of this page, for each kind but `impact`. For `imports`: what the file imports. */
@@ -216,6 +235,15 @@ function find(
   return askRoute(deps, kind, languageOf(target), worktree, ask, gaps);
 }
 
+/** The kinds whose list is one of users, which is compared with a text search (./complete.ts). */
+const GIVES_USERS: ReadonlySet<QuestionKind> = new Set(['references', 'callers', 'impact']);
+
+/** What the route said, with the gaps of that one try. */
+interface Asked {
+  readonly result: Awaited<ReturnType<typeof find>>;
+  readonly gaps: readonly Gap[];
+}
+
 export async function askMap(deps: TouchDeps, question: MapQuestion, options: AskOptions): Promise<MapAnswer> {
   const { kind, target } = question;
   const { impactDefaultDepth, impactMaxDepth, defaultLimit, maxLimit, cursorMaxChars } = DEFAULT_QUERY_CONFIG;
@@ -239,10 +267,47 @@ export async function askMap(deps: TouchDeps, question: MapQuestion, options: As
   }
 
   const gaps: Gap[] = [];
+  const asksUsers = GIVES_USERS.has(kind) && (kind !== 'impact' || depth > 0);
+  const searcher = asksUsers ? searcherOf(deps.backEnds.alpha) : undefined;
+  const failed = (): void => void gaps.push({ code: 'back_end_failed', about: 'alpha' });
   const time = timed(options);
   let result: Awaited<ReturnType<typeof find>>;
+  let complete: Completeness | undefined;
   try {
-    result = await find(deps, question, options, depth, time.signal, gaps);
+    const { list, snapshot, moved } = await withSnapshot<Asked>(
+      searcher,
+      options.worktree,
+      async () => {
+        const found: Gap[] = [];
+        return { result: await find(deps, question, options, depth, time.signal, found), gaps: found };
+      },
+      (asked) => (asked.result?.id === 'alpha' ? asked.result.answered.reads : []),
+      failed,
+    );
+    result = list.result;
+    gaps.push(...list.gaps);
+
+    const answered = result?.answered;
+    if (asksUsers && answered !== undefined && answered.targets.length > 0 && answered.lists.length > 0) {
+      complete = NOT_COMPARED;
+      if (searcher !== undefined && snapshot !== undefined) {
+        try {
+          const names = await namesOf(searcher, options.worktree, answered.targets);
+          const search = handOn(searcher, options.worktree);
+          const comparison = { searcher, worktree: options.worktree, snapshot, search, readText: deps.readText, signal: time.signal };
+          // Each page is a part of one list, so the comparison is with all of it.
+          complete = await compare(comparison, names, {
+            files: answered.entries.map((entry) => entry.item.path),
+            own: answered.targets.map((target) => target.path),
+            watermark: moved ?? snapshot.watermark,
+            capped: time.signal.aborted || [...gaps, ...answered.gaps].some((gap) => gap.code === 'capped'),
+          });
+        } catch (error) {
+          if (error instanceof NotInRepo || error instanceof MapClosed) throw error;
+          failed();
+        }
+      }
+    }
     if (time.signal.aborted) gaps.push({ code: 'capped', about: 'time' });
   } finally {
     time.stop();
@@ -251,6 +316,14 @@ export async function askMap(deps: TouchDeps, question: MapQuestion, options: As
 
   const { id, answered } = result;
   gaps.push(...answered.gaps);
+  // The alpha list comes from the names that a function takes from elsewhere, never from those that it declares.
+  if (kind === 'callees' && id === 'alpha' && answered.lists.length > 0) gaps.push({ code: 'local_calls_missing', about: labelOf(target) });
+  // A class that extends an expression, such as a mixin, has no heritage name, and only the compiler knows what it is.
+  const isType = (of: Target): boolean => of.kind === 'class' || of.kind === 'interface';
+  const items = answered.entries.map((entry) => entry.item as MapItem);
+  if (kind === 'hierarchy' && answered.targets.some(isType) && !items.some((item) => item.tier === 'precise')) {
+    gaps.push({ code: 'precise_tier_missing', about: labelOf(target) });
+  }
   if (kind === 'impact' && answered.targets.length > 0) {
     if (depth === 0) gaps.push({ code: 'depth_zero', about: '' });
     if (wanted > impactMaxDepth) gaps.push({ code: 'depth_reduced', about: '' });
@@ -292,8 +365,11 @@ export async function askMap(deps: TouchDeps, question: MapQuestion, options: As
     };
   };
 
-  const whole = !gaps.some((gap) => gap.code === 'capped' || gap.code === 'precise_tier_missing');
+  const lacks: ReadonlySet<GapCode> = new Set(['capped', 'precise_tier_missing', 'local_calls_missing']);
+  const whole = !gaps.some((gap) => lacks.has(gap.code));
   return {
+    // First, so that it is read before the list that it speaks of.
+    ...(complete === undefined ? {} : { complete }),
     kind,
     targets: answered.targets,
     ...(answered.lists.includes('results') ? { results: section<MapItem>('results') } : {}),
