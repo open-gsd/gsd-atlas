@@ -1,15 +1,18 @@
 /**
  * The trial of two TypeScript compilers on one repository (plan 06-26, D-25), run by hand:
  *
- *     node scripts/typescript-trial.ts [--repo <address>] [--commit <id>] [--runs <n>] [--no-install] [--no-registry]
- *                                      [--keep] [--out <folder>]
+ *     node scripts/typescript-trial.ts [--repo <address>] [--commit <id>] [--runs <n>] [--every-file] [--no-install]
+ *                                      [--no-registry] [--keep] [--out <folder>]
  *
  * It clones the repository at the commit into a new folder below the system's temporary folder, with hooks off, indexes
  * its code files as Atlas does and asks every reference site and the relations of every file through one side, then the
  * other, in turn: TypeScript 6.0.3 as Atlas ships it, and the installed TypeScript 7 as the clone's own compiler with
  * its native program. Both sides run the product's resolver and compiler worker with the product's limits. It prints a
- * report in Markdown; `--out` also writes the report and every answer of both sides there. It removes the folder it made
- * unless `--keep` is given.
+ * report in Markdown; `--out` also writes the report, the failures and every place the sides differ there. It removes
+ * the folder it made unless `--keep` is given.
+ *
+ * Atlas asks a compiler only about files a config includes. `--every-file` also asks the others, through one config the
+ * trial writes into the clone, which both sides read.
  *
  * Nothing of the clone is run: its dependencies are installed with `npm ci --ignore-scripts` (or left out), and both
  * compilers come from this checkout. No dependency or version of this package changes.
@@ -39,7 +42,7 @@ export const DEFAULT_REPO = 'https://github.com/open-gsd/gsd-core';
 /** The commit of the phase's research. */
 export const DEFAULT_COMMIT = 'a6553810a5df934d7bf37b6e3c09c73bae7c2f76';
 const USAGE =
-  'usage: node scripts/typescript-trial.ts [--repo <address>] [--commit <id>] [--runs <n>] [--no-install] [--no-registry] [--keep] [--out <folder>]';
+  'usage: node scripts/typescript-trial.ts [--repo <address>] [--commit <id>] [--runs <n>] [--every-file] [--no-install] [--no-registry] [--keep] [--out <folder>]';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 /** How many examples of each sort the comparison names. */
@@ -109,9 +112,9 @@ const sameTargets = (a: readonly string[], b: readonly string[]): boolean => a.l
 
 /**
  * The places of both lists sorted into equal, only in the first, only in the second and different (the same place, other
- * targets). The order of the targets does not count. Each sort names up to {@link EXAMPLES} places, by path and line.
+ * targets). The order of the targets does not count. Each sort names up to `examples` places, by path and line.
  */
-export function compareAnswers(first: Iterable<Answer>, second: Iterable<Answer>): Comparison {
+export function compareAnswers(first: Iterable<Answer>, second: Iterable<Answer>, examples: number = EXAMPLES): Comparison {
   const left = byPlace(first);
   const right = byPlace(second);
   const places = [...new Map([...left, ...right]).values()].sort(
@@ -128,7 +131,7 @@ export function compareAnswers(first: Iterable<Answer>, second: Iterable<Answer>
     const other = right.get(keyOf(place))?.targets;
     const sort = one === undefined ? sorted.onlySecond : other === undefined ? sorted.onlyFirst : sameTargets(one, other) ? sorted.equal : sorted.different;
     sort.count += 1;
-    if (sort.examples.length < EXAMPLES) sort.examples.push({ path: place.path, line: place.line, name: place.name, first: one ?? [], second: other ?? [] });
+    if (sort.examples.length < examples) sort.examples.push({ path: place.path, line: place.line, name: place.name, first: one ?? [], second: other ?? [] });
   }
   return sorted;
 }
@@ -319,6 +322,29 @@ interface Indexed {
   readonly context: ResolutionContext;
   readonly facts: PreciseFacts;
   readonly symbols: SymbolLookup;
+  /** The files asked through the config the trial wrote, which no config of the repository includes. */
+  readonly added: number;
+}
+
+/**
+ * Writes one config that includes `files` and nothing else, with the settings of the repository's first config, and
+ * gives the facts that name it for them.
+ */
+function withEveryFile(clone: Clone, facts: PreciseFacts, files: readonly string[]): PreciseFacts {
+  const config = `${PLACE}/every-file.json`;
+  const [base] = facts.configs;
+  fs.mkdirSync(path.join(clone.dir, PLACE), { recursive: true });
+  fs.writeFileSync(
+    path.join(clone.dir, ...config.split('/')),
+    JSON.stringify({
+      ...(base === undefined ? {} : { extends: `../${base}` }),
+      compilerOptions: { allowJs: true, noEmit: true, rootDir: '..' },
+      include: [],
+      files: files.map((file) => `../${file}`),
+    }),
+  );
+  const added = new Set(files);
+  return { ...facts, configs: [...facts.configs, config], ownerOf: (file) => (added.has(file) ? config : facts.ownerOf(file)) };
 }
 
 const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -327,7 +353,7 @@ const chunks = <T>(items: readonly T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, at) => items.slice(at * size, (at + 1) * size));
 
 /** The code files of the clone as Atlas indexes them: the modules' extensions, without the compiler's own output. */
-async function indexOf(clone: Clone): Promise<Indexed> {
+async function indexOf(clone: Clone, everyFile: boolean): Promise<Indexed> {
   const empty = path.join(clone.base, 'empty');
   fs.mkdirSync(empty);
   const roots = { repoRoot: empty, userDir: path.join(clone.base, 'user'), builtinDir: path.join(ROOT, 'modules'), npmRoots: [] };
@@ -371,10 +397,13 @@ async function indexOf(clone: Clone): Promise<Indexed> {
 
     const overlay: OverlaySnapshot = { id: 'trial-0', pathToHash };
     const described = await provider({ worktree: clone.dir, overlay });
-    const facts = described.precise;
-    if (facts === undefined || facts.configs.length === 0) throw new Error('the repository has no tsconfig.json or jsconfig.json');
+    const own = described.precise;
+    if (own === undefined || own.configs.length === 0) throw new Error('the repository has no tsconfig.json or jsconfig.json');
 
-    const owned = [...pathToHash.keys()].filter((file) => facts.configs.includes(facts.ownerOf(file) ?? ''));
+    const isOwned = (facts: PreciseFacts, file: string): boolean => facts.configs.includes(facts.ownerOf(file) ?? '');
+    const unowned = [...pathToHash.keys()].filter((file) => !isOwned(own, file));
+    const facts = everyFile && unowned.length > 0 ? withEveryFile(clone, own, unowned) : own;
+    const owned = [...pathToHash.keys()].filter((file) => isOwned(facts, file));
     const ofConfig = (config: string): string[] => owned.filter((file) => facts.ownerOf(file) === config);
     const batches = facts.configs.flatMap((config) => chunks(ofConfig(config).flatMap((file) => sites.get(file) ?? []), PRECISE_LIMITS.sitesPerRequest));
     const fileBatches = facts.configs.flatMap((config) => chunks(ofConfig(config), FILES_PER_REQUEST));
@@ -398,6 +427,7 @@ async function indexOf(clone: Clone): Promise<Indexed> {
       context: described.context,
       facts,
       symbols: { find: async () => [], findIn: async (file, name) => symbols.get(`${file}\u0000${name}`) ?? [] },
+      added: facts === own ? 0 : unowned.length,
     };
   } finally {
     await modules.dispose();
@@ -428,11 +458,11 @@ interface Run {
   readonly side: string;
   readonly run: number;
   readonly load: readonly number[];
-  firstMs?: number;
-  passMs?: number;
-  relationsMs?: number;
-  editFirstMs?: number;
-  editPassMs?: number;
+  firstMs?: number | undefined;
+  passMs?: number | undefined;
+  relationsMs?: number | undefined;
+  editFirstMs?: number | undefined;
+  editPassMs?: number | undefined;
   /** `info().peakRssMb`: what Atlas itself sees. */
   peakMb: number;
   /** The trial's own reading of the worker and everything below it. */
@@ -446,6 +476,34 @@ interface Run {
 }
 
 const collected = (): Collected => ({ answers: new Map(), done: new Set() });
+
+/**
+ * A repository has hundreds of thousands of sites and each run answers for all of them: one key for each site and one
+ * object for each answer are kept, and every run holds the same ones.
+ */
+interface Shared {
+  readonly sites: WeakMap<RefSiteKey, string>;
+  readonly answers: Map<string, { readonly key: string; readonly answer: Answer }>;
+}
+
+function keep(shared: Shared, into: Collected, answer: Answer): void {
+  const full = `${keyOf(answer)}\u0001${answer.targets.join('\u0001')}`;
+  let known = shared.answers.get(full);
+  if (known === undefined) {
+    known = { key: keyOf(answer), answer };
+    shared.answers.set(full, known);
+  }
+  into.answers.set(known.key, known.answer);
+}
+
+function siteKeyOf(shared: Shared, site: RefSiteKey): string {
+  let key = shared.sites.get(site);
+  if (key === undefined) {
+    key = keyOf(placeOfSite(site));
+    shared.sites.set(site, key);
+  }
+  return key;
+}
 
 const placeOfSite = (site: RefSiteKey): Pick<Answer, 'path' | 'line' | 'column' | 'name'> => ({
   path: site.path,
@@ -467,7 +525,7 @@ interface Side {
   readonly facts: CompilerFacts;
 }
 
-async function oneRun(clone: Clone, index: Indexed, side: Side, run: number, failures: TrialFailure[], log: (line: string) => void): Promise<Run> {
+async function oneRun(clone: Clone, index: Indexed, shared: Shared, side: Side, run: number, failures: TrialFailure[], log: (line: string) => void): Promise<Run> {
   const { compiler } = side;
   const result: Run = {
     side: compiler.id,
@@ -519,45 +577,49 @@ async function oneRun(clone: Clone, index: Indexed, side: Side, run: number, fai
   };
   const timer = setInterval(() => void sample(), SAMPLE_MS);
 
-  /** Asks `sites` and takes over the answers; false when the request failed. */
-  const ask = async (step: string, overlay: OverlaySnapshot, sites: readonly RefSiteKey[], into: Collected, kept?: Collected): Promise<boolean> => {
+  /**
+   * Asks `sites` and takes over the answers. The milliseconds of the resolver's call alone, without what the trial does
+   * with them; undefined when the request failed.
+   */
+  const ask = async (step: string, overlay: OverlaySnapshot, sites: readonly RefSiteKey[], into: Collected, kept?: Collected): Promise<number | undefined> => {
     edges = [];
     const found: Answer[] = [];
+    let took: number;
+    const from = performance.now();
     try {
       for await (const item of resolver.resolveScoped(facts, overlay, index.context, sites, index.symbols)) {
         if (isResolverNotice(item)) continue;
         found.push({ ...placeOfSite(item.site), targets: [symbolKey(item.target).split('\u0000').slice(1).join(' ').trim()] });
       }
+      took = performance.now() - from;
     } catch (error) {
       const { code, message } = failureOf(error);
       fail(step, code, message);
-      return false;
+      return undefined;
     } finally {
       await sample();
     }
     for (const site of sites) {
-      into.done.add(keyOf(placeOfSite(site)));
-      kept?.done.add(keyOf(placeOfSite(site)));
+      into.done.add(siteKeyOf(shared, site));
+      kept?.done.add(siteKeyOf(shared, site));
     }
     for (const message of edges) {
       if (message.t !== 'edge') continue;
       const place = { path: message.site.path, line: message.site.row + 1, column: message.site.col, name: message.site.name };
-      into.answers.set(keyOf(place), { ...place, targets: message.targets.map(targetText).sort(compareText) });
+      keep(shared, into, { ...place, targets: message.targets.map(targetText).sort(compareText) });
     }
-    for (const [key, answer] of byPlace(found)) kept?.answers.set(key, answer);
-    return true;
+    if (kept !== undefined) for (const answer of byPlace(found).values()) keep(shared, kept, answer);
+    return took;
   };
 
-  const timed = async (work: () => Promise<boolean>): Promise<number | undefined> => {
-    const from = performance.now();
-    const ok = await work();
-    return ok ? performance.now() - from : undefined;
-  };
-
-  const every = async (step: string, overlay: OverlaySnapshot, into: Collected, kept?: Collected): Promise<boolean> => {
-    let ok = true;
-    for (const batch of index.batches) ok = (await ask(step, overlay, batch, into, kept)) && ok;
-    return ok;
+  /** Every batch: the sum of their calls, or undefined when one failed. */
+  const every = async (step: string, overlay: OverlaySnapshot, into: Collected, kept?: Collected): Promise<number | undefined> => {
+    let total: number | undefined = 0;
+    for (const batch of index.batches) {
+      const took = await ask(step, overlay, batch, into, kept);
+      total = took === undefined || total === undefined ? undefined : total + took;
+    }
+    return total;
   };
 
   const editFile = path.join(clone.dir, ...index.edit.path.split('/'));
@@ -565,36 +627,36 @@ async function oneRun(clone: Clone, index: Indexed, side: Side, run: number, fai
   try {
     const first = (index.batches[0] as readonly RefSiteKey[]).slice(0, 1);
     log(`${compiler.id}, run ${String(run)}: first question`);
-    result.firstMs = await timed(() => ask('first question', index.overlay, first, collected()));
+    const firstMs = await ask('first question', index.overlay, first, collected());
     const answered = resolver.info()?.compiler;
     const expected = side.facts.source;
     if (answered !== undefined && (answered.version !== compiler.version || answered.source !== expected)) {
       fail('first question', 'compiler_fallback', `the ${answered.source} ${answered.version} answered in place of this side`);
-      delete result.firstMs;
       return result;
     }
+    result.firstMs = firstMs;
     log(`${compiler.id}, run ${String(run)}: whole pass`);
-    result.passMs = await timed(() => every('whole pass', index.overlay, result.sites, result.edges));
+    result.passMs = await every('whole pass', index.overlay, result.sites, result.edges);
 
     log(`${compiler.id}, run ${String(run)}: relations`);
     const messages: RelationMessage[] = [];
-    result.relationsMs = await timed(async () => {
-      let ok = true;
-      for (const files of index.fileBatches) {
-        edges = [];
-        try {
-          for await (const item of resolver.relationsScoped(facts, index.overlay, index.context, files, index.symbols)) void item;
-          for (const message of edges) if (message.t === 'relation') messages.push(message);
-          for (const file of files) result.relations.done.add(file);
-        } catch (error) {
-          const { code, message } = failureOf(error);
-          fail('relations', code, message);
-          ok = false;
-        }
-        await sample();
+    let relationsMs: number | undefined = 0;
+    for (const files of index.fileBatches) {
+      edges = [];
+      const from = performance.now();
+      try {
+        for await (const item of resolver.relationsScoped(facts, index.overlay, index.context, files, index.symbols)) void item;
+        if (relationsMs !== undefined) relationsMs += performance.now() - from;
+        for (const message of edges) if (message.t === 'relation') messages.push(message);
+        for (const file of files) result.relations.done.add(file);
+      } catch (error) {
+        const { code, message } = failureOf(error);
+        fail('relations', code, message);
+        relationsMs = undefined;
       }
-      return ok;
-    });
+      await sample();
+    }
+    result.relationsMs = relationsMs;
     for (const answer of relationAnswers(messages)) result.relations.answers.set(keyOf(answer), answer);
 
     // One line more at the end of one file: no position of a site moves.
@@ -603,8 +665,8 @@ async function oneRun(clone: Clone, index: Indexed, side: Side, run: number, fai
     fs.writeFileSync(editFile, edited);
     const overlay: OverlaySnapshot = { id: 'trial-1', pathToHash: new Map([...index.overlay.pathToHash, [index.edit.path, hashOf(edited)]]) };
     log(`${compiler.id}, run ${String(run)}: after the edit`);
-    result.editFirstMs = await timed(() => ask('question after the edit', overlay, index.edit.sites.slice(0, 1), collected()));
-    result.editPassMs = await timed(() => every('pass after the edit', overlay, result.after));
+    result.editFirstMs = await ask('question after the edit', overlay, index.edit.sites.slice(0, 1), collected());
+    result.editPassMs = await every('pass after the edit', overlay, result.after);
   } finally {
     clearInterval(timer);
     fs.writeFileSync(editFile, original);
@@ -760,12 +822,13 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
     }
     const sides: Side[] = compilers.map((compiler, at) => ({ compiler, facts: place(clone, compiler, at) }));
     log('indexing');
-    const index = await indexOf(clone);
+    const index = await indexOf(clone, options.everyFile === true);
 
     const failures: TrialFailure[] = [];
     const done: Run[] = [];
+    const held: Shared = { sites: new WeakMap(), answers: new Map() };
     for (let run = 1; run <= runs; run += 1) {
-      for (const side of sides) done.push(await oneRun(clone, index, side, run, failures, log));
+      for (const side of sides) done.push(await oneRun(clone, index, held, side, run, failures, log));
     }
 
     const ids: [string, string] = [compilers[0].id, compilers[1].id];
@@ -774,7 +837,11 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
       const first = merge(ofSide(0).map(pick), doneKeyOf);
       const second = merge(ofSide(1).map(pick), doneKeyOf);
       const answers: Answers = { first: shared(first, second, doneKeyOf), second: shared(second, first, doneKeyOf) };
-      return { first, second, answers, comparison: compareAnswers(answers.first, answers.second) };
+      const full = compareAnswers(answers.first, answers.second, Number.POSITIVE_INFINITY);
+      const few = (sort: Sorted): Sorted => ({ count: sort.count, examples: sort.examples.slice(0, EXAMPLES) });
+      const comparison: Comparison = { equal: few(full.equal), onlyFirst: few(full.onlyFirst), onlySecond: few(full.onlySecond), different: few(full.different) };
+      // The places that agree are counted; only the others are listed in full.
+      return { first, second, answers, comparison, full: { ...full, equal: comparison.equal } };
     };
     const sites = compared((run) => run.sites, keyOf);
     const relations = compared((run) => run.relations, (answer) => answer.path);
@@ -797,14 +864,18 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
       `- Sides: ${ids[0]} as Atlas ships it, and ${ids[1]} copied into the clone as its own compiler with the native program of this platform`,
       `- System: ${os.type()} ${os.release()} (${os.arch()}), ${String(Math.round(os.totalmem() / 1024 ** 3))} GB memory, Node ${process.version}`,
       `- Dependencies of the clone: ${dependencies}`,
-      `- Index: ${String(index.files)} code files (${String(index.outputs)} compiler outputs left out), ${String(index.symbolCount)} symbols, ${String(index.siteCount)} reference sites, ${String(sitesAsked)} of them owned by a config and asked`,
+      `- Index: ${String(index.files)} code files (${String(index.outputs)} compiler outputs left out), ${String(index.symbolCount)} symbols, ${String(index.siteCount)} reference sites`,
+      `- Asked: ${String(sitesAsked)} sites, those in files a config includes. The other ${String(index.siteCount - sitesAsked)} are in files no config includes, which Atlas does not send to a compiler.`,
       `- Configs: ${index.facts.configs.map((config) => `\`${config}\``).join(', ')}`,
+      ...(index.added === 0
+        ? []
+        : [`- \`${PLACE}/every-file.json\` is not of the repository: the trial wrote it to ask ${String(index.added)} files that no config includes, with the settings of the first config and \`allowJs\`. Atlas does not ask them in the repository as it is.`]),
       `- Runs: ${String(runs)} for each side, in turn, each with a new worker. One compiler ran at a time.`,
       `- Limits of the product: ${String(PRECISE_DEFAULTS.requestTimeoutMs)} ms for a request, ${String(PRECISE_DEFAULTS.startTimeoutMs)} ms for a start, ${String(machine.rssLimitMb)} MB for a worker and its native program, ${String(machine.heapMb)} MB of V8 heap, ${String(PRECISE_LIMITS.sitesPerRequest)} sites in a request`,
       '',
       '## Time',
       '',
-      `Milliseconds. The first question starts the worker and builds the program of one config. The edit appends one line to \`${index.edit.path}\`; the question after it is one site of that file. The load is that of the machine before the run (1, 5 and 15 minutes).`,
+      `Milliseconds of the resolver's calls (messages, the compiler and the mapping to symbols of the index; not the indexing and not the trial's own work). The first question starts the worker and builds the program of one config. The edit appends one line to \`${index.edit.path}\`; the question after it is one site of that file. The load is that of the machine before the run (1, 5 and 15 minutes).`,
       '',
       ...table(
         ['Run', 'Side', 'Load before', 'First question', 'Whole pass', 'Relations', 'Question after the edit', 'Pass after the edit'],
@@ -885,7 +956,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
       edges: edges.comparison,
       failures,
       answers: { sites: sites.answers, relations: relations.answers, edges: edges.answers },
-      differences: { sites: sites.comparison, relations: relations.comparison, edges: edges.comparison },
+      differences: { sites: sites.full, relations: relations.full, edges: edges.full },
     };
   } finally {
     if (!keep) fs.rmSync(base, { recursive: true, force: true, maxRetries: 3 });
@@ -907,6 +978,7 @@ function argumentsOf(argv: readonly string[]): Arguments | null {
   for (let at = 0; at < argv.length; at += 1) {
     const flag = argv[at];
     if (flag === '--keep') options.keep = true;
+    else if (flag === '--every-file') options.everyFile = true;
     else if (flag === '--no-install') options.install = false;
     else if (flag === '--no-registry') options.registry = false;
     else {
@@ -932,7 +1004,7 @@ if (import.meta.main) {
     if (parsed.out !== undefined) {
       fs.mkdirSync(parsed.out, { recursive: true });
       fs.writeFileSync(path.join(parsed.out, 'report.md'), result.report);
-      fs.writeFileSync(path.join(parsed.out, 'trial.json'), JSON.stringify({ sitesAsked: result.sitesAsked, failures: result.failures, answers: result.answers }));
+      fs.writeFileSync(path.join(parsed.out, 'trial.json'), JSON.stringify({ sitesAsked: result.sitesAsked, failures: result.failures, differences: result.differences }));
     }
     process.stdout.write(result.report);
     if (result.folder !== null) process.stderr.write(`kept: ${result.folder}\n`);

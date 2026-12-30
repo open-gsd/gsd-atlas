@@ -144,18 +144,16 @@ describe('typescript trial: a fixture repository', () => {
     // The JSDoc tag is the one difference known between the two: 7.1 reads it as a relation in a JavaScript file.
     const source = await fixtureRepository(t, {
       ...FIXTURE,
-      'tools/painted.js': [
-        "'use strict';",
-        "const { Base } = require('../src/base.cjs');",
+      'tools/painted.mjs': [
+        "import { Base } from '../src/base.cjs';",
+        "/** @import { Drawn } from '../src/base.cjs' */",
         '',
-        "/** @implements {import('../src/base.cjs').Drawn} */",
-        'class Painted {',
+        '/** @implements {Drawn} */',
+        'export class Painted {',
         '  draw() {',
         '    return new Base().greet();',
         '  }',
         '}',
-        '',
-        'module.exports = { Painted };',
         '',
       ].join('\n'),
     });
@@ -167,7 +165,7 @@ describe('typescript trial: a fixture repository', () => {
     assert.deepEqual(every.failures, []);
     assert.equal(asItIs.relations.onlySecond.count, 0);
     assert.equal(every.relations.onlySecond.count, 1);
-    assert.equal(every.differences.relations.onlySecond.examples[0]?.path, 'tools/painted.js');
+    assert.equal(every.differences.relations.onlySecond.examples[0]?.path, 'tools/painted.mjs');
     assert.match(every.report, /every-file\.json/);
   });
 
