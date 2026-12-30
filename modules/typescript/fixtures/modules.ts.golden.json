@@ -1040,6 +1040,15 @@
       "text": "require('./member')"
     },
     {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 28,
+      "startColumn": 15,
+      "endLine": 28,
+      "endColumn": 34,
+      "text": "require('./member')"
+    },
+    {
       "query": "imports",
       "name": "import.path",
       "startLine": 28,
@@ -1060,6 +1069,15 @@
     {
       "query": "imports",
       "name": "import.named",
+      "startLine": 28,
+      "startColumn": 35,
+      "endLine": 28,
+      "endColumn": 40,
+      "text": "thing"
+    },
+    {
+      "query": "refs",
+      "name": "reference.member",
       "startLine": 28,
       "startColumn": 35,
       "endLine": 28,
@@ -1203,6 +1221,15 @@
     },
     {
       "query": "refs",
+      "name": "member.object",
+      "startLine": 32,
+      "startColumn": 0,
+      "endLine": 32,
+      "endColumn": 6,
+      "text": "module"
+    },
+    {
+      "query": "refs",
       "name": "reference.read",
       "startLine": 32,
       "startColumn": 0,
@@ -1258,6 +1285,15 @@
     {
       "query": "imports",
       "name": "cjs.property",
+      "startLine": 32,
+      "startColumn": 7,
+      "endLine": 32,
+      "endColumn": 14,
+      "text": "exports"
+    },
+    {
+      "query": "refs",
+      "name": "reference.member",
       "startLine": 32,
       "startColumn": 7,
       "endLine": 32,
@@ -1329,6 +1365,15 @@
     },
     {
       "query": "refs",
+      "name": "member.object",
+      "startLine": 33,
+      "startColumn": 0,
+      "endLine": 33,
+      "endColumn": 7,
+      "text": "exports"
+    },
+    {
+      "query": "refs",
       "name": "reference.read",
       "startLine": 33,
       "startColumn": 0,
@@ -1355,6 +1400,15 @@
       "text": "direct"
     },
     {
+      "query": "refs",
+      "name": "reference.member",
+      "startLine": 33,
+      "startColumn": 8,
+      "endLine": 33,
+      "endColumn": 14,
+      "text": "direct"
+    },
+    {
       "query": "imports",
       "name": "cjs.value",
       "startLine": 33,
@@ -1374,12 +1428,30 @@
     },
     {
       "query": "refs",
+      "name": "member.object",
+      "startLine": 34,
+      "startColumn": 0,
+      "endLine": 34,
+      "endColumn": 6,
+      "text": "module"
+    },
+    {
+      "query": "refs",
       "name": "reference.read",
       "startLine": 34,
       "startColumn": 0,
       "endLine": 34,
       "endColumn": 6,
       "text": "module"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 34,
+      "startColumn": 0,
+      "endLine": 34,
+      "endColumn": 14,
+      "text": "module.exports"
     },
     {
       "query": "imports",
@@ -1400,8 +1472,26 @@
       "text": "exports"
     },
     {
+      "query": "refs",
+      "name": "reference.member",
+      "startLine": 34,
+      "startColumn": 7,
+      "endLine": 34,
+      "endColumn": 14,
+      "text": "exports"
+    },
+    {
       "query": "imports",
       "name": "export.name",
+      "startLine": 34,
+      "startColumn": 15,
+      "endLine": 34,
+      "endColumn": 21,
+      "text": "nested"
+    },
+    {
+      "query": "refs",
+      "name": "reference.member",
       "startLine": 34,
       "startColumn": 15,
       "endLine": 34,

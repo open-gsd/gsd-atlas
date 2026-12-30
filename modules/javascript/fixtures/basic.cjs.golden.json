@@ -51,6 +51,24 @@
     },
     {
       "query": "refs",
+      "name": "member.object",
+      "startLine": 8,
+      "startColumn": 4,
+      "endLine": 8,
+      "endColumn": 8,
+      "text": "this"
+    },
+    {
+      "query": "refs",
+      "name": "reference.member",
+      "startLine": 8,
+      "startColumn": 9,
+      "endLine": 8,
+      "endColumn": 15,
+      "text": "prefix"
+    },
+    {
+      "query": "refs",
       "name": "reference.read",
       "startLine": 8,
       "startColumn": 18,
@@ -78,12 +96,30 @@
     },
     {
       "query": "refs",
+      "name": "member.object",
+      "startLine": 12,
+      "startColumn": 24,
+      "endLine": 12,
+      "endColumn": 28,
+      "text": "text"
+    },
+    {
+      "query": "refs",
       "name": "reference.read",
       "startLine": 12,
       "startColumn": 24,
       "endLine": 12,
       "endColumn": 28,
       "text": "text"
+    },
+    {
+      "query": "refs",
+      "name": "member.call",
+      "startLine": 12,
+      "startColumn": 24,
+      "endLine": 12,
+      "endColumn": 40,
+      "text": "text.toUpperCase"
     },
     {
       "query": "refs",
@@ -123,6 +159,15 @@
     },
     {
       "query": "refs",
+      "name": "member.object",
+      "startLine": 14,
+      "startColumn": 0,
+      "endLine": 14,
+      "endColumn": 6,
+      "text": "module"
+    },
+    {
+      "query": "refs",
       "name": "reference.read",
       "startLine": 14,
       "startColumn": 0,
@@ -178,6 +223,15 @@
     {
       "query": "imports",
       "name": "cjs.property",
+      "startLine": 14,
+      "startColumn": 7,
+      "endLine": 14,
+      "endColumn": 14,
+      "text": "exports"
+    },
+    {
+      "query": "refs",
+      "name": "reference.member",
       "startLine": 14,
       "startColumn": 7,
       "endLine": 14,
