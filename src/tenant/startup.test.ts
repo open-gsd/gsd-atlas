@@ -107,9 +107,8 @@ describe('start-up Reconcile deadline', () => {
       settled = true;
       return reply;
     });
-    await settle();
+    await eventually(() => clock.activeDelays().includes(DEADLINE), 'the wait to be a Clock.after timer of the approved length');
     assert.equal(settled, false, 'the answer waits while start is pending and the deadline has not passed');
-    assert.ok(clock.activeDelays().includes(DEADLINE), 'the wait is a Clock.after timer of the approved length');
 
     await fake.advance(DEADLINE);
     const answer = await within(first, 'the first answer');
@@ -141,7 +140,7 @@ describe('start-up Reconcile deadline', () => {
 
     held.arm();
     const asked = tenant.handle(find('helper', repo.dir), repo.dir);
-    await settle();
+    await eventually(() => clock.activeDelays().includes(DEADLINE), 'the request to wait with the deadline');
     await fake.advance(DEADLINE);
     await within(held.inside, 'the query to read the store');
     scripted.releaseStart();
@@ -193,7 +192,7 @@ describe('start-up Reconcile deadline', () => {
     const tenant = await open({ clock, indexerFactory: scripted.factory, openStore: capture.open });
     await started(scripted);
     const asked = tenant.handle(find('helper', repo.dir), repo.dir);
-    await settle();
+    await eventually(() => clock.activeDelays().includes(DEADLINE), 'the request to wait with the deadline');
     await fake.advance(DEADLINE);
     await within(asked, 'the answer');
     await fake.advance(DEFAULT_TENANT_TUNING.idleAfterMs);
@@ -217,8 +216,7 @@ describe('start-up Reconcile deadline', () => {
     await started(scripted);
 
     const pending = tenant.handle(find('helper', repo.dir), repo.dir);
-    await settle();
-    assert.ok(clock.activeDelays().includes(DEADLINE));
+    await eventually(() => clock.activeDelays().includes(DEADLINE), 'the request to wait with the deadline');
     scripted.releaseStart();
     const answer = await within(pending, 'the answer');
     assert.equal(answer.ok, true);
@@ -529,7 +527,8 @@ describe('a worktree that falls asleep, and a compiler on need (D-03, D-05)', ()
     } finally {
       release();
     }
-    await settle(20);
+    // `pending` covers a wake that runs.
+    await eventually(async () => (await tenant.status()).startup === 'ready', 'the wake to end');
     assert.equal(reconciling(await within(tenant.handle(find('helper', repo.dir), repo.dir), 'the next answer')), false);
   });
 
