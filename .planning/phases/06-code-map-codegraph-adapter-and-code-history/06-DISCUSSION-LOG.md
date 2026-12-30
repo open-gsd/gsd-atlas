@@ -49,7 +49,7 @@
 | The owner requests a copy | ✓ |
 | Work from public summaries | ✓ |
 
-**Notes:** "1 awill happen but work from public summaries as well". Later: "asd-ste100_issue9.pdf is in ~/Downloads folder". The agent read its terms: no reproduction or distribution without written permission.
+**Notes:** "1 awill happen but work from public summaries as well". Later the owner said where their copy is. The agent read its terms: no reproduction or distribution without written permission.
 
 ---
 
