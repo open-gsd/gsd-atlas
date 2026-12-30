@@ -388,11 +388,16 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     const startedAt = deps.clock.now();
     const touched = new Set<string>();
     touchedPaths.set(worktree, touched);
+    /** What the queue held for the paths this run indexes: indexed once, by this run. */
+    let taken: ReadonlyMap<string, number> = new Map();
     try {
       const report = await reconcileWorktree(ctx, takeWriter(), { worktree, ref }, priority, {
         touched,
+        covering: (paths) => {
+          taken = queue.takeCovered(worktree, paths);
+        },
         observe: (results, departed) => {
-          account(worktree, results, new Map(), startedAt);
+          account(worktree, results, taken, startedAt);
           for (const rel of departed) failures.delete(keyOf(worktree, rel));
         },
       });
@@ -404,6 +409,9 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         removed: report.removed,
         durationMs: report.durationMs,
       };
+    } catch (error) {
+      queue.giveBack(worktree, taken);
+      throw error;
     } finally {
       touchedPaths.delete(worktree);
     }

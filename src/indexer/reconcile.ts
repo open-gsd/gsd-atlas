@@ -5,6 +5,9 @@
  * event that was never delivered, an atomic-rename save the watcher reported oddly, a branch switch, a file
  * written while nothing was watching: all of them are repaired by the next Reconcile.
  *
+ * A file watch reports the same changes, a branch switch most of all. A run that knows what differs tells so
+ * (`hooks.covering`) before it reads any of it, so that the queue does not index those paths a second time.
+ *
  * A full build is the same operation at the `indexing` priority (see `build.ts`); the paths the store already
  * holds cost nothing, so a Reconcile of an unchanged tree touches no file, parses nothing and moves no watermark.
  *
@@ -60,6 +63,8 @@ export interface ReconcileHooks {
    * once, right before the overlay is written.
    */
   readonly touched?: ReadonlySet<string>;
+  /** Told once, with the paths the run is about to index, before it reads any of them. */
+  readonly covering?: (paths: readonly string[]) => void;
 }
 
 /** What a run found and did: the {@link ReconcileOutcome} plus what a build reports. */
@@ -162,6 +167,7 @@ export async function reconcileWorktree(
   const { reindex } = await ctx.store.reconcile({ worktree, pathToHash: truth });
   const toIndex = reindex.filter((path) => truth.has(path)).sort(compareCodeUnits);
   const departed = reindex.filter((path) => !truth.has(path) && !isOversize.has(path));
+  hooks.covering?.(toIndex);
 
   const results: PathResult[] = [];
   for (let from = 0; from < toIndex.length; from += RECONCILE_CHUNK) {

@@ -235,6 +235,9 @@ describe('coalescing queue: flushNow and close', () => {
   });
 });
 
+/** Let a batch that was released end. */
+const ended = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
 describe('coalescing queue: paths a reconcile covers', () => {
   it('takeCovered takes the waiting entries of the named paths, which the queue then does not process', async () => {
     const clock = new SpyClock(0);
@@ -258,6 +261,7 @@ describe('coalescing queue: paths a reconcile covers', () => {
     queue.submit('main', 'a.toy');
     assert.deepEqual([...queue.takeCovered('main', ['a.toy'])], [['a.toy', debounceMs]]);
     release();
+    await ended();
     await clock.advance(debounceMs);
     assert.equal(seen.batches.length, 1, 'the follow-up was covered');
 
@@ -266,6 +270,7 @@ describe('coalescing queue: paths a reconcile covers', () => {
     queue.takeCovered('main', ['a.toy']);
     queue.submit('main', 'a.toy');
     release();
+    await ended();
     await clock.advance(debounceMs);
     assert.equal(seen.batches.length, 3, 'the later event is processed after the running batch');
     release();
