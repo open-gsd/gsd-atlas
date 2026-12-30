@@ -36,9 +36,11 @@ export type {
   MaintainOptions,
   MaintainTask,
   PreciseReport,
+  ReadView,
   TaskReport,
   Tenant,
   TenantDeps,
   TenantStatus,
   TenantTuning,
+  Turn,
 } from './types.ts';

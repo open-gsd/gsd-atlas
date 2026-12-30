@@ -75,7 +75,7 @@ const compareEdges = (a: Edge, b: Edge): number =>
 const chainOf = (before: Confidence, edge: Confidence): Confidence => (before === 'EXTRACTED' && edge === 'EXTRACTED' ? 'EXTRACTED' : 'INFERRED');
 
 /** One item of the walk. */
-interface Walked {
+export interface Walked {
   readonly hop: number;
   readonly via: ImpactVia;
   readonly isFile: boolean;
@@ -96,7 +96,7 @@ interface Walked {
   readonly key: SortKey;
 }
 
-interface WalkSettings {
+export interface WalkSettings {
   readonly depth: number;
   readonly cap: number;
   readonly timeoutMs: number;
@@ -146,7 +146,7 @@ const lastSegment = (qualifiedName: string): string => {
   return dot < 0 ? qualifiedName : qualifiedName.slice(dot + 1);
 };
 
-interface SeedWalk {
+export interface SeedWalk {
   readonly items: readonly Walked[];
   /** The hops that had more items than the cap, in order. */
   readonly cappedHops: readonly number[];
@@ -301,6 +301,9 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
   }
   return { items, cappedHops, watermark, degraded: [...degraded] };
 }
+
+/** The same walk for the Code Map, which asks it for the direct users of one symbol (ADR 34, proposed). */
+export { walkSeed as walkDependents };
 
 /** One entry of `data.results` of `code_impact`. */
 export interface ImpactResult {

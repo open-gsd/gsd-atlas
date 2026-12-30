@@ -4,7 +4,7 @@
  * Engine, the CommandRunner and the Governor are shared across tenants and arrive as dependencies.
  */
 import type { CommandResult, CommandRunner } from '../command-runner/index.ts';
-import type { Resolver, StoreLocation, StoreStatus, openFactStore } from '../fact-store/index.ts';
+import type { Reader, Resolver, StoreLocation, StoreStatus, openFactStore } from '../fact-store/index.ts';
 import type { Clock, DegradedCode, Diagnostic, Envelope, Request } from '../facts/index.ts';
 import type { Governor, GovernorStatus } from '../governor/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
@@ -12,7 +12,7 @@ import type { EventSource, Indexer, IndexerConfig, IndexerDeps, IndexerStatus } 
 import type { Roots } from '../lang/index.ts';
 import type { Metrics, MetricsStatus } from '../metrics/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
-import type { StatusPort, TierInfo } from '../query/index.ts';
+import type { QueryConfig, QueryDeps, StatusPort, TierInfo } from '../query/index.ts';
 import type { SourceTree, SourceTreeIdentity } from '../source-tree/index.ts';
 import type { FlightEvent } from './flight.ts';
 import type { RateInput } from './rate.ts';
@@ -235,6 +235,15 @@ export interface ExplainSummary {
   readonly cache?: string;
 }
 
+/** What a Tenant lends to a caller that makes an answer itself over one read of a worktree. */
+export interface ReadView {
+  /** The reader of a worktree, the same one that a code request gets: while a first index runs it reads as empty. */
+  readonly at: (worktree: string) => Reader;
+  /** Where the text of a cited line is read. */
+  readonly text: QueryDeps['text'];
+  readonly config: QueryConfig;
+}
+
 /** Runs `work` when it is its turn, or answers for it without running it. */
 export type Turn = (work: () => Promise<Envelope>) => Promise<Envelope>;
 
@@ -246,6 +255,11 @@ export interface Tenant {
    * the request waits for happens first; `turn` then runs the part that works (the Host: in a Governor slot).
    */
   handle(request: Request, worktree: string, turn?: Turn): Promise<Envelope>;
+  /**
+   * Answer as `handle` does, with `read` in place of Query: the same wake, the same turn, the same marks on the answer and
+   * the same record under the name of `request.kind`.
+   */
+  withReader(request: Request, worktree: string, turn: Turn, read: (view: ReadView) => Promise<Envelope>): Promise<Envelope>;
   /** Index `worktree` and then watch it (D-11). `lease_held` on a follower. */
   build(worktree: string): Promise<Envelope>;
   /**

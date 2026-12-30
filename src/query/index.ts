@@ -3,10 +3,16 @@
  * shim, hooks) reach it through the HostClient; they never import this module directly.
  */
 export { DEFAULT_QUERY_CONFIG, resolveQueryConfig } from './defaults.ts';
-export { ERROR_SCHEMA, errorEnvelope, weakestTier } from './envelope.ts';
+export { ERROR_SCHEMA, errorEnvelope, weakestTier, withDegraded } from './envelope.ts';
 export { createQuery } from './query.ts';
 export { BUG_HINT, HEALTH_REASONS, HOOK_PORT_HINT, POLICY_OFF, guideLines, worktreeLines } from './status.ts';
-export { cleanField } from './cite.ts';
+export { cleanField, createCitations, memoLineText } from './cite.ts';
+export { createLineReader } from './text.ts';
+export { cutToBudget, estimateTokens } from './budget.ts';
+export { OUTPUT_TOO_LARGE_MESSAGE, notIndexed } from './find.ts';
+// What the Code Map's alpha back-end shares with `code_impact`: how a name is resolved and how users are walked.
+export { NO_REFERRER_HINT, walkDependents } from './impact.ts';
+export { MAX_TARGETS, findTargets } from './refs.ts';
 export { fenceText, newNonce, replaceInvisible } from './fence.ts';
 export type { HealthReason, StatusSnapshot } from './status.ts';
 export { TOOLS, TOOL_NAMES, buildRequest } from './tools.ts';

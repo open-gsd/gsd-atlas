@@ -68,7 +68,7 @@ function normalizeRepoPath(value: string): string {
  */
 export async function findTargets(
   reader: Reader,
-  ctx: FindContext,
+  ctx: Pick<FindContext, 'worktree' | 'config'>,
   query: { readonly name: string; readonly path?: string | undefined; readonly kind?: string | undefined; readonly cwd?: string | undefined },
   max: number,
 ): Promise<TargetSearch> {

@@ -13,6 +13,7 @@ import { LineCounter, parseDocument, visit } from 'yaml';
 import { z } from 'zod';
 
 import { runHookCommand } from '../src/bin/hook-command.ts';
+import { GAPS } from '../src/code-map/messages.ts';
 import { ADVICE_MAX, VERDICT_WORDS, judgementContext } from '../src/guide/blocks.ts';
 import { CONTEXT_WORDS, renderSessionContext } from '../src/guide/context.ts';
 import type { SessionContext } from '../src/guide/context.ts';
@@ -332,6 +333,7 @@ export const AGENT_TEXTS: readonly AgentText[] = [
   ...sourceTexts(ROOT, 'src/guide/ask.ts'),
   ...sourceTexts(ROOT, 'src/guide/tell.ts'),
   ...sourceTexts(ROOT, 'src/host/guide.ts'),
+  ...tableTexts('src/code-map/messages.ts', 'GAPS', GAPS),
   ...tableTexts('src/hook-adapters/block-text.ts', 'BLOCK_WORDS', BLOCK_WORDS),
   ...blockTexts(),
   ...commonTexts(),

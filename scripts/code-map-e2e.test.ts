@@ -90,7 +90,8 @@ test('atlas_impact gives the targets and their direct users, and code_impact ans
   assert.equal(result.users.tier, 'grammar');
   assert.equal(result.users.total, result.users.items.length);
   assert.deepEqual(result.gaps, []);
-  const citations = new Map((bySymbol.citations ?? []).map((each) => [each.id, each.path]));
+  const cited = (bySymbol as { readonly citations?: ReadonlyArray<{ readonly id: string; readonly path: string }> }).citations;
+  const citations = new Map((cited ?? []).map((each) => [each.id, each.path]));
   for (const row of [...result.targets, ...result.users.items]) assert.equal(citations.get(row.citation as string), row.path, row.name);
 
   const byPath = touched(await asked({ paths: ['a.ts'] }));

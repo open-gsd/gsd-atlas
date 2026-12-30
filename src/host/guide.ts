@@ -60,6 +60,8 @@ import type { ActiveException, ActiveRule, ApiFacts, FactsPort, FileChange, Prof
 import { originalOf } from '../sdk/index.ts';
 import { CHECK_SCHEMA, CheckRefused, runCheck } from './check.ts';
 import type { CheckRequestDeps } from './check.ts';
+import { noTargetAnswer, refsOf } from './code-map.ts';
+import type { ImpactQuestion } from './code-map.ts';
 import { createDiffCheck } from './diff-check.ts';
 import type { LooksUnderWay, DiffCheck, LeftFile } from './diff-check.ts';
 import { createKeptHashes } from '../source-tree/index.ts';
@@ -123,6 +125,11 @@ export interface ComposeGuideOptions {
   readonly cwd: string;
   /** The code tools as this caller may use them: the path a `code_*` request takes. */
   query(request: Request, context: RequestContext): Promise<Envelope>;
+  /**
+   * The Code Map's answer about one repository, behind the gates that a `code_impact` request passes. Absent: `impact`
+   * is not built.
+   */
+  readonly impact?: ((question: ImpactQuestion, context: RequestContext) => Promise<Envelope>) | undefined;
   /** The repository around `directory`, or null when there is none. */
   resolveRepo(directory: string): Promise<Resolved | null>;
   /** Brings `paths` (worktree-relative) up to date as far as it can. It never creates a store. */
@@ -314,7 +321,8 @@ export function fromRoot(repo: Resolved, directory: string, paths: readonly stri
 }
 
 // ---------------------------------------------------------------------------------------------
-// The back-ends of `ask how` and `ask impact`: the alpha's code tools, asked as a `code_*` request would ask them.
+// The back-ends of `ask how`, the alpha's code tool asked as a `code_*` request would ask it, and of `ask impact`, the
+// Code Map.
 
 /** The most symbols one question is answered about. */
 const MAX_SYMBOLS = 5;
@@ -322,22 +330,21 @@ const NAME_A_SYMBOL = 'To get facts, give a symbol in `symbols`.';
 const MORE_SYMBOLS = `Atlas gave answers for the first ${String(MAX_SYMBOLS)} symbols only. Ask again about the other symbols.`;
 const PAGE_ONE = 'Atlas does not show all results. To get the other results of a symbol, ask about that symbol only, with its `more` value as `cursor`.';
 
-type CodeTool = 'code_context' | 'code_impact';
 type Query = (request: Request) => Promise<Envelope>;
 
 const resultCount = (reply: Envelope): number => (reply.data as { results?: readonly unknown[] } | null)?.results?.length ?? 0;
 
 /** One symbol's answer. A name no definition has exactly gets the names near it, when there are any. */
-async function aboutSymbol(tool: CodeTool, name: string, asked: AskRequest, budget: number, query: Query): Promise<Envelope> {
+async function aboutSymbol(name: string, asked: AskRequest, budget: number, query: Query): Promise<Envelope> {
   const common = { name, repo: asked.worktree, budget_tokens: budget };
   const found = await query(
-    buildRequest(tool, {
+    buildRequest('code_context', {
       ...common,
       ...(asked.paths?.length === 1 ? { path: asked.paths[0] } : {}),
       ...(asked.cursor === undefined ? {} : { more: asked.cursor }),
     }),
   );
-  if (tool !== 'code_context' || !found.ok || found.truncated === true || resultCount(found) > 0) return found;
+  if (!found.ok || found.truncated === true || resultCount(found) > 0) return found;
   // A `code_find` cursor would not continue a context question, so none is given.
   const { more: _more, ...near } = await query(buildRequest('code_find', common));
   return near.ok && resultCount(near) > 0 ? near : found;
@@ -394,7 +401,7 @@ function together(replies: readonly Envelope[]): Envelope {
   return degraded.length === 0 ? envelope : { ...envelope, degraded };
 }
 
-function codeBackend(tool: CodeTool, query: Query): AskBackend {
+function howBackend(query: Query): AskBackend {
   return async (asked) => {
     const symbols = [...new Set(asked.symbols ?? [])];
     if (symbols.length === 0) {
@@ -405,12 +412,26 @@ function codeBackend(tool: CodeTool, query: Query): AskBackend {
     const budget = Math.max(1, Math.floor((asked.budget_tokens ?? DEFAULT_BUDGET_TOKENS) / named.length));
     const replies: Envelope[] = [];
     for (const name of named) {
-      const reply = await aboutSymbol(tool, name, asked, budget, query);
+      const reply = await aboutSymbol(name, asked, budget, query);
       if (!reply.ok) return reply;
       replies.push(reply);
     }
     const whole = replies.length === 1 ? (replies[0] as Envelope) : together(replies);
     return symbols.length === named.length ? whole : { ...whole, hints: [...(whole.hints ?? []), MORE_SYMBOLS] };
+  };
+}
+
+/** `ask impact` is one question of the Code Map about every symbol and path it names (D-13). */
+function impactBackend(touch: (question: ImpactQuestion) => Promise<Envelope>, repo: Resolved, directory: string): AskBackend {
+  return async (asked) => {
+    const symbols = [...new Set(asked.symbols ?? [])];
+    const named = symbols.slice(0, MAX_SYMBOLS);
+    const rooted = (file: string): string => fromRoot(repo, directory, [file])[0] as string;
+    const refs = refsOf(named, asked.paths ?? [], rooted);
+    const worktree = repo.worktree;
+    if (refs.length === 0) return noTargetAnswer(worktree);
+    const reply = await touch({ worktree, refs, budgetTokens: asked.budget_tokens });
+    return !reply.ok || symbols.length === named.length ? reply : { ...reply, hints: [...(reply.hints ?? []), MORE_SYMBOLS] };
   };
 }
 
@@ -1170,9 +1191,10 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const repo = await resolve(directory);
       if (repo === null) return unknownWorktree();
       const query: Query = (asked) => options.query(asked, context);
+      const touch = options.impact;
       const backends: Partial<Record<BuiltIntent, AskBackend>> = {
-        how: codeBackend('code_context', query),
-        impact: codeBackend('code_impact', query),
+        how: howBackend(query),
+        ...(touch === undefined ? {} : { impact: impactBackend((question) => touch(question, context), repo, directory) }),
         ...(options.asking === undefined ? {} : { check: checkBackend(options.asking, repo, directory) }),
       };
       const reading = await readingOf(readProfile, repo);
