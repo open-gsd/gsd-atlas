@@ -1,6 +1,6 @@
 ---
 name: gsd-atlas-module-author
-description: "Tells you how to write a gsd-atlas language module. It includes the atlas-lang.json manifest, the query files tags.scm, refs.scm and imports.scm, fixtures with golden files, the grammar lock and the parse budget. The built-in TypeScript language module is the example. Use it when a person asks you to add or correct a language module, edit a query or make `gsd-atlas lang test` pass."
+description: "Tells you how to write a gsd-atlas language module: the manifest, three query files, fixtures, golden files, grammar lock and parse budget. The files are atlas-lang.json, tags.scm, refs.scm and imports.scm. The built-in TypeScript language module is the example. Use it when a person tells you to add or correct a language module, edit a query or make `gsd-atlas lang test` pass."
 disable-model-invocation: true
 ---
 
@@ -102,7 +102,7 @@ If more than one language module has the same name, Atlas uses this sequence:
 
 Make the grammar with the pipeline of gsd-atlas. Use the upstream release that `grammar.lock` gives. Do not use a compiled bundle from a different source. `grammar.lock` records the upstream archive and its sha256, the applied patches, the version of the tree-sitter CLI, the ABI and the sha256 of `grammar.wasm`. To change the grammar, change the lock and make the grammar again. Do not edit the `.wasm` file.
 
-CI checks `parseBudget`. In a source checkout, `scripts/grammar-budget.ts <module folder>` parses each fixture. It fails when the bytes in parse errors are more than the budget. Get the fixtures from code of the language that is in use. Then the result of the check is applicable. `atlas_status` shows each file that does not parse.
+CI checks `parseBudget`. In a source checkout, `scripts/grammar-budget.ts <module folder>` parses each fixture. It fails when the bytes in parse errors are more than the budget. Add fixtures from code of the language that is in use. Then the result of the check is applicable. `atlas_status` shows each file that does not parse.
 
 ## The precise tier (provisional)
 
