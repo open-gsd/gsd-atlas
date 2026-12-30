@@ -112,7 +112,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [x] **MAP-15**: At each start and in idle time Atlas forgets worktrees by comparing its store with git, needing no event: one git no longer lists, at once; one git lists whose folder is gone, after the grace period (`lifecycle.grace`), unless it is locked; one whose folder exists but has had no request for a configured longer time, to be indexed again at its next request. When git cannot be asked, nothing changes. Atlas never deletes, prunes or unlocks a worktree. [ADR 65 section 2; ADR 11]
 - [x] **MAP-16**: A new or forgotten worktree of a repository somebody has built is indexed at the first request that names it, also when the store holds no other worktree; until that is done the answer says so instead of `not_indexed`. A repository nobody has built still answers `not_indexed`. [ADR 65 section 3; its open question 2 (first question, or only on `build`) is put to the team before this is planned]
 - [x] **MAP-17**: A file event below another worktree's root (a worktree nested in the main checkout) is dropped by its path before git is asked, so writing files there starts no git process for the outer worktree. [ADR 65 section 4]
-- [ ] **MAP-18**: Compiler answers are stored once per content: the answers of one file form a set with a hash, a snapshot points at sets, and equal sets are stored once whichever tree they came from. A worktree that differs by one line adds only the sets that differ, its answers are the same as before, and the Fact Store and Precise Resolver interfaces do not change. Planned after the store's growth per worktree has been measured with MAP-14 to MAP-17 in place. [ADR 65 section 5 step 1]
+- [x] **MAP-18**: Compiler answers are stored once per content: the answers of one file form a set with a hash, a snapshot points at sets, and equal sets are stored once whichever tree they came from. A worktree that differs by one line adds only the sets that differ, its answers are the same as before, and the Fact Store and Precise Resolver interfaces do not change. Planned after the store's growth per worktree has been measured with MAP-14 to MAP-17 in place. [ADR 65 section 5 step 1]
 - [ ] **MAP-19**: A list of references or callers holds every file that a text search finds using the name, or says that places may be missing. That covers a name taken out of a variable that holds a module, a member read from such a variable, and a `require` whose path is computed; each has a test, and a way of taking a name that is not followed is told in the answer instead of left out. [PRD 4.4; ADR 60 d9; trial of 2026-12-25]
 - [x] **MAP-20**: In a project that has TypeScript 7, the compiler tier answers with the project's own 7.x through its published interface instead of falling back to the bundled 6.0.3. Which version Atlas bundles is decided by the owner after a trial of both on gsd-core. [ADR 5; team decision 2026-12-23; 06-CONTEXT.md D-25]
 
@@ -378,7 +378,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | MAP-15 | Phase 6 | Complete |
 | MAP-16 | Phase 6 | Complete |
 | MAP-17 | Phase 6 | Complete |
-| MAP-18 | Phase 6 | Pending |
+| MAP-18 | Phase 6 | Complete |
 | MAP-19 | Phase 6 | Pending |
 | MAP-20 | Phase 6 | Complete |
 | HIST-01 | Phase 6 | Pending |
