@@ -279,7 +279,7 @@ describe('an MCP server and the resident host it is connected to', { skip: proce
     assert.notEqual(hello.pid, process.pid);
   });
 
-  it('a changed setting ends a held host, and the next tool call is answered by a host that reads it', async (t) => {
+  it('a changed setting leaves a held host serving, which ends once its client has gone, and the next one reads it', async (t) => {
     const world = await makeWorld(t);
     const mcp = world.start();
     await mcp.handshake();
@@ -288,11 +288,20 @@ describe('an MCP server and the resident host it is connected to', { skip: proce
 
     const port = await freePort();
     fs.writeFileSync(world.config, JSON.stringify({ host: { hookPort: port } }));
+    await world.clock.advance(5 * ONE_CHECK_MS);
+    await assertServing(world, 'a changed setting');
+
+    const exit = await mcp.shutdown();
+    assert.equal(exit.exitCode, 0, stderrOf(exit));
+    await world.holdsEnded(1);
+    // One look, far short of the idle time.
     await world.clock.advance(ONE_CHECK_MS);
     await within(CEILING_MS, 'the host with the old settings to stop', world.stopped);
-    await world.holdsEnded(1);
+    assert.equal(readHostRecord(world.paths)?.exit?.reason, 'idle');
 
-    await callStatus(mcp, world);
+    const next = world.start();
+    await next.handshake();
+    await callStatus(next, world);
     assert.notEqual((await sayHello(world.paths))?.pid, process.pid, 'a new host serves');
     // The new host opens its hook port after its socket, so the first post can come too early.
     let status = 0;

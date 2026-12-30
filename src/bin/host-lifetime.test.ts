@@ -182,10 +182,24 @@ describe('when the settings of the resident host change', () => {
     assert.equal(w.expired(), 1);
   });
 
-  it('ends although a client holds it', async (t) => {
+  it('stays while a client holds it, and ends at the first look after the last has gone and nothing is in flight', async (t) => {
     const w = world(t);
-    w.lifetime.hold();
+    const releases = [w.lifetime.hold(), w.lifetime.hold()];
     fs.writeFileSync(w.settings, CHANGED);
+    await w.clock.advance(5_000);
+    assert.equal(w.expired(), 0);
+    assert.equal(w.tended(), 50, 'it is tended at each look, as before the change');
+    releases[0]?.();
+    await w.clock.advance(100);
+    assert.equal(w.expired(), 0, 'one holder is left');
+    let finish = (): void => {};
+    const work = w.lifetime.track(() => new Promise<void>((resolve) => (finish = resolve)));
+    releases[1]?.();
+    await w.clock.advance(5_000);
+    assert.equal(w.expired(), 0, 'a request is in flight');
+    finish();
+    await work;
+    // One look, far short of the idle time.
     await w.clock.advance(100);
     assert.equal(w.expired(), 1);
   });
