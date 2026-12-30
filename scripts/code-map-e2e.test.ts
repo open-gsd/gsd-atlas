@@ -819,7 +819,8 @@ test('a file that could not be parsed is not behind,and one whose parse ran out 
 test('a target that is only in a new file is not found, and the answer says that files are not read', async (t) => {
   const { main, handle } = await drivenHost(t);
   const asked = async (args: Record<string, unknown>): Promise<Seen> => seenIn(await handle('ask', { intent: 'impact', repo: main, ...args }));
-  const told = (seen: Seen): string[] => seen.result.gaps.map((gap) => `${gap.code} ${gap.about}`);
+  /** Sorted: `stale` comes first where the Indexer still has the file of the question before. */
+  const told = (seen: Seen): string[] => seen.result.gaps.map((gap) => `${gap.code} ${gap.about}`).sort();
 
   assert.deepEqual(told(await asked({ symbols: ['nothingHasThisName'] })), ['not_found nothingHasThisName']);
   assert.deepEqual(told(await asked({ paths: ['nothing.ts'] })), ['not_found nothing.ts']);
