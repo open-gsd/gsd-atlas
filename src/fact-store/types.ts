@@ -374,6 +374,12 @@ export interface Reader {
    * the overlay (they are usually ignored or dropped as emit outputs).
    */
   emittedAs(path: string): Promise<Answer<readonly string[]>>;
+
+  /**
+   * For each file of this overlay that loads a module from a computed path, the lines where those loads start, counted
+   * from 0 as in a span, in one read. A reader that would have to read each file for it does not have this method.
+   */
+  computedImports?(): Promise<Answer<ReadonlyMap<string, readonly number[]>>>;
 }
 
 export interface CommitFileInput {

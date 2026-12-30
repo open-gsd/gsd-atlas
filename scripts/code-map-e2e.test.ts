@@ -237,6 +237,7 @@ test('atlas_impact puts the files to check first, when its users may be incomple
         'src/load.js': 'export const load = () => 1;\n',
         'src/main.js': "import { load } from './load.js';\nload();\n",
         'src/table.js': 'export const read = (bag) => bag.all.load();\n',
+        'src/words.js': '// call load first\nexport const words = 1;\n',
       },
     },
   });
@@ -245,14 +246,41 @@ test('atlas_impact puts the files to check first, when its users may be incomple
   const result = touched(envelope) as Touched & { readonly incomplete?: Incomplete };
   assert.equal(Object.keys(result)[0], 'incomplete');
   assert.deepEqual(filesOf(result.users.items), ['src/main.js']);
-  assert.deepEqual(result.incomplete?.check, [{ path: 'src/table.js', lines: [1], in_text_only: true }]);
-  assert.equal(result.incomplete?.check_total, 1);
+  assert.deepEqual(result.incomplete?.check, [
+    { path: 'src/table.js', lines: [1] },
+    { path: 'src/words.js', lines: [1], in_text_only: true },
+  ]);
+  assert.equal(result.incomplete?.check_total, 2);
   assert.deepEqual(
     result.incomplete?.why.map((why) => why.code),
     ['name_found_in_text'],
   );
   assert.equal(typeof result.incomplete?.watermark?.seq, 'number');
   assert.match(result.incomplete?.text ?? '', /check/);
+});
+
+test('a token budget that leaves out users makes the list one that files are missing from', async (t) => {
+  const users = Object.fromEntries(
+    Array.from({ length: 12 }, (_, at) => [`src/user${String(at + 10)}.js`, "import { load } from './load.js';\nload();\n"]),
+  );
+  const world = await ruleWorld(t, { profile: { files: { 'package.json': PACKAGE, 'src/load.js': 'export const load = () => 1;\n', ...users } } });
+  const agent = await world.agent();
+  const asked = async (budget: number) =>
+    touched((await agent.callTool('atlas_impact', { symbols: ['load'], worktree: world.repo.dir, budget_tokens: budget })).envelope) as Touched & {
+      readonly incomplete?: Incomplete;
+    };
+
+  const whole = await asked(8000);
+  assert.deepEqual([whole.incomplete, whole.users.items.length], [undefined, 12]);
+
+  const short = await asked(900);
+  assert.equal(Object.keys(short)[0], 'incomplete');
+  assert.ok(short.users.items.length < 12, String(short.users.items.length));
+  assert.deepEqual(
+    short.incomplete?.why.map((why) => why.code),
+    ['list_capped'],
+  );
+  assert.deepEqual([short.incomplete?.check, short.incomplete?.check_total], [[], 0]);
 });
 
 test('the five groups come as users, tests, distant files, subsystems and SDK uses', async (t) => {

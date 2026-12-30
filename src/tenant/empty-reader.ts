@@ -17,7 +17,9 @@ async function or<T>(read: () => Promise<Answer<T>>, nothing: T): Promise<Answer
 
 /** `reader`, except that a worktree without an overlay reads as empty. Every other failure stays one. */
 export function emptyUntilStored(reader: Reader): Reader {
+  const computed = reader.computedImports?.bind(reader);
   return {
+    ...(computed === undefined ? {} : { computedImports: () => or(computed, new Map<string, readonly number[]>()) }),
     find: (name, options) => or(() => reader.find(name, options), []),
     refs: (id, options) => or(() => reader.refs(id, options), []),
     callers: (id, options) => or(() => reader.callers(id, options), []),

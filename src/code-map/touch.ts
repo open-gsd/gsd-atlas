@@ -8,6 +8,9 @@ import type { DegradedCode, SymbolIdentity, Watermark } from '../facts/index.ts'
 import { DEFAULT_QUERY_CONFIG, weakestTier } from '../query/index.ts';
 import { affectedTests, isTestPath } from './affected-tests.ts';
 import type { AffectedTests, TestSearch } from './affected-tests.ts';
+import { NOT_COMPARED, compare, handOn, namesOf, searcherOf, withSnapshot } from './checked.ts';
+import type { Names, ReadText, Search, Searcher } from './checked.ts';
+import { COMPLETE_LIMITS } from './complete.ts';
 import { TEST_NOTES } from './messages.ts';
 import { languageOf, routeFor } from './routing.ts';
 import type { Language, RoutingTable } from './routing.ts';
@@ -18,8 +21,10 @@ import type {
   BackEnd,
   BackEndId,
   BackEndRead,
+  Completeness,
   FileUse,
   Gap,
+  MapSnapshot,
   MapTier,
   MapUse,
   QuestionKind,
@@ -40,6 +45,8 @@ export interface TouchDeps {
   readonly routing: RoutingTable;
   /** The SDKs that uses are reported from; without it, the uses are listed with no facts. */
   readonly sdk?: SdkDeps | undefined;
+  /** The text of a file, for the comparison of a list of users with a text search (./complete.ts). */
+  readonly readText?: ReadText | undefined;
 }
 
 /** The time a question may take where its caller names none. */
@@ -240,19 +247,39 @@ export function timed(options: Pick<TouchOptions, 'waitMs' | 'signal'>): { reado
 /** Each gap once, in the order in which it was first found. */
 const once = (gaps: readonly Gap[]): Gap[] => [...new Map(gaps.map((gap) => [`${gap.code}\u0000${gap.about}`, gap])).values()];
 
+/** What the search of the test files takes from the comparison of the lists with a text search. */
+interface Shared {
+  /** The snapshot taken before the list; without it, the search takes its own. */
+  readonly snapshot: MapSnapshot | undefined;
+  readonly search: Search | undefined;
+  /** The names that the comparison searches, so that this search reads the test files for both. */
+  readonly names: readonly string[];
+}
+
 /**
  * The search of the test files, by the alpha back-end, whichever back-end gave the list: over a snapshot taken for this
  * question. `seen` gets the watermark of that snapshot.
  */
-function testSearch(deps: TouchDeps, asking: Asking, seen: (read: Watermark) => void): TestSearch | undefined {
+function testSearch(deps: TouchDeps, asking: Asking, shared: Shared, seen: (read: Watermark) => void): TestSearch | undefined {
   const alpha = deps.backEnds.alpha;
   if (alpha?.snapshot === undefined || alpha.searchText === undefined) return undefined;
   return async (wordsFor) => {
-    const snapshot = await alpha.snapshot!(asking.worktree);
+    const snapshot = shared.snapshot ?? (await alpha.snapshot!(asking.worktree));
     seen(snapshot.watermark);
     const files = [...snapshot.files.keys()];
-    const paths = files.filter(isTestPath);
-    return alpha.searchText!(asking.worktree, wordsFor(files), { ...TEST_SEARCH, snapshot, paths, signal: asking.signal });
+    const words = wordsFor(files);
+    if (shared.search === undefined) {
+      const paths = files.filter(isTestPath);
+      return alpha.searchText!(asking.worktree, words, { ...TEST_SEARCH, snapshot, paths, signal: asking.signal });
+    }
+    // The comparison reads every file for the names. One pass finds the words of both, so no file is read twice.
+    const { files: most, bytes } = COMPLETE_LIMITS;
+    const found = await shared.search([...new Set([...words, ...shared.names])], { files: most, bytes, snapshot, signal: asking.signal });
+    return {
+      ...found,
+      hits: found.hits.filter((hit) => words.includes(hit.word) && isTestPath(hit.path)),
+      changed: found.changed.filter(isTestPath),
+    };
   };
 }
 
@@ -285,13 +312,42 @@ async function sourcesOf(
 
 const tiersOf = (files: readonly TestFile[]): MapTier[] => files.flatMap((file) => file.places.map((place) => place.tier));
 
-export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options: TouchOptions): Promise<TouchAnswer> {
+/** The walks of all languages of one question. */
+interface Walked {
+  readonly targets: ReadonlyMap<string, Target>;
+  readonly reached: readonly Reached[];
+  readonly gaps: readonly Gap[];
+  readonly reads: readonly BackEndRead[];
+  /** Those of `reads` that the alpha back-end read from the index. */
+  readonly ofIndex: readonly BackEndRead[];
+  readonly answeredBy: BackEndId | null;
+}
+
+async function walkOf(deps: TouchDeps, byLanguage: ReadonlyMap<Language, readonly TargetRef[]>, asking: Asking): Promise<Walked> {
   const targets = new Map<string, Target>();
   const reached: Reached[] = [];
   const gaps: Gap[] = [];
+  const reads: BackEndRead[] = [];
+  const ofIndex: BackEndRead[] = [];
+  let answeredBy: BackEndId | null = null;
+  for (const [language, ofLanguage] of byLanguage) {
+    const result = await askRoute(deps, 'impact', language, asking.worktree, (backEnd) => askBackEnd(backEnd, ofLanguage, asking), gaps);
+    if (result === undefined) continue;
+    const { id, answered } = result;
+    answeredBy ??= id;
+    gaps.push(...answered.gaps);
+    reached.push(...answered.reached);
+    reads.push(...answered.reads);
+    if (id === 'alpha') ofIndex.push(...answered.reads);
+    for (const target of answered.targets) targets.set(keyOf(target), target);
+  }
+  return { targets, reached, gaps, reads, ofIndex, answeredBy };
+}
+
+export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options: TouchOptions): Promise<TouchAnswer> {
+  const gaps: Gap[] = [];
   const degraded = new Set<DegradedCode>();
   let watermark: Watermark | undefined;
-  let answeredBy: BackEndId | null = null;
 
   const { impactDefaultDepth, impactMaxDepth, defaultLimit } = DEFAULT_QUERY_CONFIG;
   const wanted = options.depth ?? impactDefaultDepth;
@@ -320,27 +376,76 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   let sources: readonly SourceUses[] = [];
   /** True when more files use the targets directly than are read for their SDK uses. */
   let unread = false;
+  let targets: ReadonlyMap<string, Target>;
+  let answeredBy: BackEndId | null;
+  /** What the lists of users may miss; absent where no users were asked for. */
+  let complete: Completeness | undefined;
+  const failed = (): void => void gaps.push({ code: 'back_end_failed', about: 'alpha' });
+  const caught = (error: unknown): void => {
+    if (error instanceof NotInRepo || error instanceof MapClosed) throw error;
+    failed();
+  };
   try {
-    for (const [language, ofLanguage] of byLanguage) {
-      const result = await askRoute(deps, 'impact', language, asking.worktree, (backEnd) => askBackEnd(backEnd, ofLanguage, asking), gaps);
-      if (result === undefined) continue;
-      const { id, answered } = result;
-      answeredBy ??= id;
-      gaps.push(...answered.gaps);
-      reached.push(...answered.reached);
-      for (const read of answered.reads) seen(read);
-      for (const target of answered.targets) targets.set(keyOf(target), target);
-    }
-    files = orderFiles(reached);
+    const searcher: Searcher | undefined = depth === 0 || refs.length === 0 ? undefined : searcherOf(deps.backEnds.alpha);
+    const { list: walked, snapshot, moved } = await withSnapshot(
+      searcher,
+      asking.worktree,
+      () => walkOf(deps, byLanguage, asking),
+      (walk) => walk.ofIndex,
+      failed,
+    );
+    targets = walked.targets;
+    answeredBy = walked.answeredBy;
+    gaps.push(...walked.gaps);
+    for (const read of walked.reads) seen(read);
+    files = orderFiles(walked.reached);
     const sought = depth === 0 ? [] : [...targets.values()].sort(byPlace);
+
+    let names: Names | undefined;
+    if (searcher !== undefined && snapshot !== undefined && sought.length > 0) {
+      try {
+        names = await namesOf(searcher, asking.worktree, sought);
+      } catch (error) {
+        caught(error);
+      }
+    }
+    const search = searcher === undefined ? undefined : handOn(searcher, asking.worktree);
+    const compared = names !== undefined && names.names.length > 0;
+    const shared: Shared = { snapshot, search: compared ? search : undefined, names: names?.names ?? [] };
     try {
-      tests = await affectedTests(files.tests, testSearch(deps, asking, later), sought);
+      tests = await affectedTests(files.tests, testSearch(deps, asking, shared, later), sought);
     } catch (error) {
-      if (error instanceof NotInRepo || error instanceof MapClosed) throw error;
-      gaps.push({ code: 'back_end_failed', about: 'alpha' });
+      caught(error);
       tests = await affectedTests(files.tests, undefined, sought);
     }
     affected = [...files.users, ...tests.items, ...files.distant];
+
+    if (sought.length > 0) {
+      complete = NOT_COMPARED;
+      if (searcher !== undefined && snapshot !== undefined && search !== undefined && names !== undefined) {
+        // Only what a section shows is in a list. What it does not show is named by the line.
+        const shown = tests.items.slice(0, limit);
+        const listed = [...files.users.slice(0, limit), ...shown.filter((file) => file.places.length > 0), ...files.distant.slice(0, limit)];
+        const comparison = { searcher, worktree: asking.worktree, snapshot, search, readText: deps.readText, signal: time.signal };
+        try {
+          complete = await compare(comparison, names, {
+            files: listed.map((file) => file.path),
+            own: sought.map((target) => target.path),
+            watermark: moved ?? snapshot.watermark,
+            capped:
+              time.signal.aborted ||
+              tests.cut ||
+              gaps.some((gap) => gap.code === 'capped') ||
+              [files.users, tests.items, files.distant].some((all) => all.length > limit),
+            // The tests section already says of these files that their text names a target.
+            told: shown.filter((file) => file.namedInText === true).map((file) => file.path),
+          });
+        } catch (error) {
+          caught(error);
+        }
+      }
+    }
+
     try {
       packages = await packagesOf(deps, options.worktree, affected);
       // The imports of the targets' own files come first, then those of their direct users.
@@ -375,6 +480,8 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   if (unread || used.cut) gaps.push({ code: 'capped', about: 'sdk' });
   if (used.missing) gaps.push({ code: 'sdk_facts_missing', about: '' });
   return {
+    // First, so that it is read before a list that it speaks of.
+    ...(complete === undefined ? {} : { complete }),
     targets: [...targets.values()].sort(byPlace),
     users,
     tests: testSection,

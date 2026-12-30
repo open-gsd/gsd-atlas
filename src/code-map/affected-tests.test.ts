@@ -77,7 +77,11 @@ function world({ files = {}, edited = [], targets = [defined('src/load.ts')], us
   };
   const touch = (refs: readonly TargetRef[] = [{ symbol: 'load' }]) =>
     createCodeMap({ backEnds: { alpha: backEnd } }).touch(refs, { worktree: '/repo' });
-  return { touch, read, backEnd };
+  // A back-end that can not compare a list of users with a text search (./complete.ts), so the only files that are read
+  // are those that the search of the tests reads.
+  const touchTests = () =>
+    createCodeMap({ backEnds: { alpha: { ...backEnd, sourceOf: undefined } } }).touch([{ symbol: 'load' }], { worktree: '/repo' });
+  return { touch, touchTests, read, backEnd };
 }
 
 const paths = (files: ReadonlyArray<{ readonly path: string }>): string[] => files.map((file) => file.path);
@@ -140,7 +144,7 @@ test('the search looks for the file name without its ending, in the test files o
     targets: [defined('src/store.ts', 'open'), defined('src/two/reader.ts', 'read')],
     files: { 'src/store.ts': 'store\n', 'src/other.ts': 'reader\n', 'test/a.ts': "run('reader');\n" },
   });
-  const answer = await made.touch();
+  const answer = await made.touchTests();
   assert.deepEqual(made.read, ['test/a.ts']);
   assert.deepEqual(
     answer.tests?.items.map((file) => [file.path, file.of.map((target) => target.name)]),
@@ -175,7 +179,7 @@ test('a target that is a test has no tests of its own, and nothing fails', async
     files: { 'test/load.ts': 'load\n', 'test/other.ts': "'load'\n" },
     uses: [{ ...imports('test/load.ts'), via: 'call' }],
   });
-  const answer = await made.touch();
+  const answer = await made.touchTests();
   assert.deepEqual(answer.tests?.items, []);
   assert.deepEqual(answer.users.items, []);
   assert.deepEqual(answer.gaps, []);

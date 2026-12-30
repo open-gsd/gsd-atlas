@@ -4,8 +4,21 @@
  */
 import fs from 'node:fs';
 
-import { GAPS, MapClosed, NotInRepo, createAlphaBackEnd, createCodeMap } from '../code-map/index.ts';
-import type { Gap, MapUse, SdkDeps, SdkFact, SdkUse, Subsystem, Target, TargetRef, TestFile, TouchAnswer } from '../code-map/index.ts';
+import { GAPS, INCOMPLETE_LINE, INCOMPLETE_WHY, MapClosed, NotInRepo, createAlphaBackEnd, createCodeMap } from '../code-map/index.ts';
+import type {
+  CheckPlace,
+  Gap,
+  IncompleteReason,
+  MapUse,
+  SdkDeps,
+  SdkFact,
+  SdkUse,
+  Subsystem,
+  Target,
+  TargetRef,
+  TestFile,
+  TouchAnswer,
+} from '../code-map/index.ts';
 import { StoreClosed, openCatalog } from '../fact-store/index.ts';
 import { okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Envelope, Request, Span, UntrustedEntry } from '../facts/index.ts';
@@ -42,8 +55,13 @@ type SectionName = (typeof SECTIONS)[number];
 /** All the sections of an answer, in that order. */
 const ALL_SECTIONS = [...SECTIONS, 'subsystems', 'sdk'] as const;
 
+/** The most changed files that the token budget keeps before the lists of users; the rest it cuts first. */
+const CHANGED_KEPT_FIRST = 20;
+
 /** One row of the answer that the token budget can cut. */
 type Shown =
+  | { readonly section: 'check'; readonly place: CheckPlace }
+  | { readonly section: 'changed'; readonly path: string }
   | { readonly section: SectionName; readonly file: TestFile }
   | { readonly section: 'subsystems'; readonly subsystem: Subsystem }
   | { readonly section: 'sdk'; readonly use: SdkUse };
@@ -104,9 +122,33 @@ function labels(targets: readonly Target[]): (target: Target) => string {
 }
 
 /**
- * The envelope of an answer of `touch`. The budget cuts rows from the end of the order of D-14: the SDK uses first, then
- * the subsystems, the distant files and the tests, so the direct users are kept longest. `total` keeps the number of each
- * section and the gap `capped` says that some are not shown.
+ * The line that says that the lists of users may miss files (D-15); absent where nothing is known to be missing. `cut`
+ * says that the budget left out rows of a list of users, which makes that list one that misses files too.
+ */
+function incompleteOf(answer: TouchAnswer, cut: boolean, check: readonly CheckPlace[], changed: readonly string[]): object | undefined {
+  const { complete } = answer;
+  if (complete === undefined || (complete.complete && !cut)) return undefined;
+  const why: readonly IncompleteReason[] = cut && !complete.why.includes('list_capped') ? [...complete.why, 'list_capped'] : complete.why;
+  return {
+    text: complete.total === 0 ? INCOMPLETE_LINE.no_files : INCOMPLETE_LINE.files,
+    why: why.map((code) => ({ code, text: INCOMPLETE_WHY[code] })),
+    check: check.map((place) => ({
+      path: cleanField(place.path),
+      lines: place.lines.slice(0, PLACES_SHOWN),
+      ...(place.inTextOnly === true ? { in_text_only: true } : {}),
+    })),
+    check_total: complete.total,
+    changed: changed.map(cleanField),
+    changed_total: complete.changed.length,
+    ...(complete.watermark === undefined ? {} : { watermark: { seq: complete.watermark.seq } }),
+  };
+}
+
+/**
+ * The envelope of an answer of `touch`. The line about files that may be missing comes first. The budget cuts rows from the
+ * end of the order of D-14: the SDK uses first, then the subsystems, the distant files and the tests, so the direct users
+ * are kept longest, and the files to examine longer than them. `total` keeps the number of each section and the gap
+ * `capped` says that some are not shown.
  */
 export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<Envelope> {
   const nonce = newNonce();
@@ -114,10 +156,14 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
     asked === undefined ? undefined : createLineReader(asked.view.text, asked.worktree, new Set(answer.watermark?.stalePaths ?? []));
   const textOf = lines === undefined ? undefined : memoLineText<Cited>(lines);
   const labelOf = labels(answer.targets);
+  const changed = (answer.complete?.changed ?? []).map((path) => ({ section: 'changed' as const, path }));
   const all: readonly Shown[] = [
+    ...(answer.complete?.check ?? []).map((place) => ({ section: 'check' as const, place })),
+    ...changed.slice(0, CHANGED_KEPT_FIRST),
     ...SECTIONS.flatMap((section) => answer[section].items.map((file) => ({ section, file }))),
     ...answer.subsystems.items.map((subsystem) => ({ section: 'subsystems' as const, subsystem })),
     ...answer.sdk.items.map((use) => ({ section: 'sdk' as const, use })),
+    ...changed.slice(CHANGED_KEPT_FIRST),
   ];
 
   const render = async (kept: readonly Shown[]): Promise<Envelope> => {
@@ -150,7 +196,17 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
     const targets: object[] = [];
     for (const target of answer.targets) targets.push({ ...named(target), path: cleanField(target.path), ...at(target), ...(await cite(target)) });
     const rows: Record<(typeof ALL_SECTIONS)[number], object[]> = { users: [], tests: [], distant: [], subsystems: [], sdk: [] };
+    const check: CheckPlace[] = [];
+    const changedKept: string[] = [];
     for (const shown of kept) {
+      if (shown.section === 'check') {
+        check.push(shown.place);
+        continue;
+      }
+      if (shown.section === 'changed') {
+        changedKept.push(shown.path);
+        continue;
+      }
       if (shown.section === 'subsystems') {
         rows.subsystems.push({ ...shown.subsystem, path: cleanField(shown.subsystem.path) });
         continue;
@@ -179,9 +235,13 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
     }
 
     const cut = ALL_SECTIONS.filter((section) => rows[section].length < answer[section].items.length);
+    const lineCut = [
+      ...(check.length < (answer.complete?.check.length ?? 0) ? ['check'] : []),
+      ...(changedKept.length < changed.length ? ['changed'] : []),
+    ];
     const told: readonly Gap[] = [
       ...answer.gaps,
-      ...cut
+      ...[...lineCut, ...cut]
         .filter((section) => !answer.gaps.some((gap) => gap.code === 'capped' && gap.about === section))
         .map((section) => ({ code: 'capped' as const, about: section })),
     ];
@@ -192,6 +252,8 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
       answer.distant.total === 0 &&
       answer.tests.items.every((file) => file.places.length === 0) &&
       !answer.gaps.some((gap) => gap.code === 'depth_zero') &&
+      // Where files may be missing from the lists, empty lists do not say that the symbol has no user.
+      answer.complete?.complete !== false &&
       answer.targets.some((target) => target.identity !== null);
     const codes: DegradedCode[] = [...answer.degraded, ...(cites.lacksText() ? (['stale'] as const) : [])];
     // An empty section says nothing of a tier, so it does not lower that of the answer.
@@ -203,7 +265,8 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
     };
     const tests = { ...sectionOf('tests'), note: answer.tests.note };
     const sections = { users: sectionOf('users'), tests, distant: sectionOf('distant'), subsystems: sectionOf('subsystems'), sdk: sectionOf('sdk') };
-    const data = { targets, ...sections, gaps };
+    const incomplete = incompleteOf(answer, SECTIONS.some((section) => cut.includes(section)), check, changedKept);
+    const data = { ...(incomplete === undefined ? {} : { incomplete }), targets, ...sections, gaps };
     const entries = [...cites.entries, ...declared];
     const envelope = okEnvelope(CODE_MAP_TOUCH_SCHEMA, data, [], {
       ...(cites.citations.length === 0 ? {} : { citations: cites.citations }),
@@ -274,7 +337,11 @@ export function codeMapFor(tenant: Tenant, sdkOf: () => Promise<OpenedSdk>) {
       return tenant.withReader(request, worktree, turn, async (view) => {
         const sdk = await sdkOf();
         const backEnds = { alpha: createAlphaBackEnd({ reader: view.at, tree: view.text, config: view.config }) };
-        const map = createCodeMap({ backEnds, sdk });
+        const readText = async (of: string, file: string): Promise<string | null> => {
+          const read = await view.text.readText(of, file);
+          return read.kind === 'ok' ? read.text : null;
+        };
+        const map = createCodeMap({ backEnds, sdk, readText });
         try {
           const answer = await map.touch(question.refs, { worktree });
           return await renderTouch(answer, { view, worktree, budgetTokens: question.budgetTokens });

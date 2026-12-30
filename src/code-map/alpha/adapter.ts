@@ -153,9 +153,10 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
     sourceOf: (worktree, file) =>
       mapped(async () => {
         const facts = await deps.reader(worktree).fileFacts(file);
-        const source = facts.data === null ? null : { path: file, imports: facts.data.imports, refSites: facts.data.refSites };
+        const source = facts.data === null ? null : { path: file, imports: facts.data.imports, refSites: facts.data.refSites, exports: facts.data.exports };
         return { source, watermark: facts.watermark, degraded: facts.degraded ?? [] };
       }),
+    computedImports: (worktree) => mapped(async () => (await deps.reader(worktree).computedImports?.())?.data),
     // The index holds source files only, so the working tree says where a `package.json` is.
     packageFolders: (worktree, folders) =>
       mapped(async () => {

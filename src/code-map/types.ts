@@ -404,6 +404,11 @@ export interface BackEnd {
   packageFolders?(worktree: string, folders: readonly string[]): Promise<readonly string[]>;
   /** The imports and reference sites of one indexed file. Only the alpha back-end has this. */
   sourceOf?(worktree: string, path: string): Promise<SourceRead>;
+  /**
+   * The lines, counted from 0, of each file that loads a module from a computed path; undefined where one read can not
+   * give them. Only the alpha back-end has this.
+   */
+  computedImports?(worktree: string): Promise<ReadonlyMap<string, readonly number[]> | undefined>;
 }
 
 /** The repository of the question has no index that the Code Map can read. */

@@ -203,4 +203,17 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `src/code-map/messages.ts`, `GAPS.precise_tier_missing` | pass | open | New. |
 | `src/code-map/messages.ts`, `GAPS.bad_cursor` | pass | open | New. |
 | `src/code-map/messages.ts`, `GAPS.list_changed` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.capped` | pass | open | Changed by plan 06-33. The words no longer name `code_impact`, and they say that only some questions have `budget_tokens`. |
+| `src/code-map/messages.ts`, `GAPS.local_calls_missing` | pass | open | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_LINE.files` | pass | open | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_LINE.no_files` | pass | open | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.name_found_in_text` | pass | open | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.computed_path` | pass | open | New. `load` is used as the technical verb of GLOSSARY.md. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.name_too_short` | pass | open | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.names_not_searched` | pass | open | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.more_names` | pass | open | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.list_capped` | pass | open | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.search_cut` | pass | open | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.files_changed` | pass | open | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.snapshot_moved` | pass | open | New. |
 | `src/code-map/alpha/answer.ts`, `COMPUTED` | not measured | open | New. The label stands for the path of an import that the program calculates when it runs. It uses the word of the mark `computed`. |

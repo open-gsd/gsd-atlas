@@ -6,6 +6,7 @@ import { askMap } from './ask.ts';
 import type { AskOptions, MapAnswer, MapQuestion } from './ask.ts';
 import { ROUTING, checkRouting } from './routing.ts';
 import type { RoutingTable } from './routing.ts';
+import type { ReadText } from './checked.ts';
 import { touch } from './touch.ts';
 import type { TouchOptions } from './touch.ts';
 import { MapClosed } from './types.ts';
@@ -16,7 +17,8 @@ export type { AskOptions, MapAnswer, MapQuestion } from './ask.ts';
 export { createAlphaBackEnd } from './alpha/adapter.ts';
 export type { AlphaDeps } from './alpha/adapter.ts';
 export { isTestPath } from './affected-tests.ts';
-export { GAPS, TEST_NOTES } from './messages.ts';
+export type { ReadText } from './checked.ts';
+export { GAPS, INCOMPLETE_LINE, INCOMPLETE_WHY, TEST_NOTES } from './messages.ts';
 export type { TouchOptions } from './touch.ts';
 export { MapClosed, NotInRepo } from './types.ts';
 export type {
@@ -26,11 +28,14 @@ export type {
   BackEndQuestion,
   BackEndState,
   BackEndStatus,
+  CheckPlace,
+  Completeness,
   Dependents,
   DependentsOptions,
   FileUse,
   Gap,
   GapCode,
+  IncompleteReason,
   MapItem,
   MapSnapshot,
   MapTier,
@@ -63,6 +68,11 @@ export interface CodeMapDeps {
   readonly routing?: RoutingTable;
   /** The SDKs of the project and the catalog's lookup; without it, SDK uses are listed with no facts. */
   readonly sdk?: SdkDeps | undefined;
+  /**
+   * The text of a file of a worktree. With it, the comparison of a list of users with a text search can tell a place in a
+   * comment or a string, and a file that takes the same name from another definition.
+   */
+  readonly readText?: ReadText | undefined;
 }
 
 export interface CodeMap {
@@ -80,11 +90,11 @@ export function createCodeMap(deps: CodeMapDeps): CodeMap {
   return {
     async touch(refs, options) {
       if (closed) throw new MapClosed('The Code Map was closed.');
-      return touch({ backEnds: deps.backEnds, routing, sdk: deps.sdk }, refs, options);
+      return touch({ backEnds: deps.backEnds, routing, sdk: deps.sdk, readText: deps.readText }, refs, options);
     },
     async ask(question, options) {
       if (closed) throw new MapClosed('The Code Map was closed.');
-      return askMap({ backEnds: deps.backEnds, routing }, question, options);
+      return askMap({ backEnds: deps.backEnds, routing, readText: deps.readText }, question, options);
     },
     close() {
       closed = true;

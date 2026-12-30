@@ -109,6 +109,7 @@ The envelope's `tier` is the one of the code tool that answered. An answer about
 
 | Field | What it holds |
 |-------|---------------|
+| `incomplete` | Present only when `users`, `tests` or `distant` can miss files. It says why, and which files to examine. See [the incomplete field](#the-incomplete-field). |
 | `targets` | What the question names. |
 | `users` | The files that use a target directly. A test file is not in it. |
 | `tests` | The test files that use a target, and then those whose text holds the name of a target's file. `note` says that a test can be missing, and also when not all test files were examined. |
@@ -145,7 +146,35 @@ In each section of files, files with a smaller `hop` come first, then files with
 
 A file is a test when its name ends in `.test.*` or `.spec.*`, or a folder of its path is `test`, `tests` or `__tests__`. The text search looks in the indexed test files for the name of a target's file, as a whole word. It takes the name without its ending. When other indexed files have the same name, it adds the folder, such as `code-map/index`, and more folders until only one file has that name or the path is complete. For a file in the root whose name others have, it takes the name with its ending. In such a path, a hyphen is part of a name, and a separator written with backslashes is read as `/`. A target that is a test file is not searched for.
 
-One question follows at most 2 steps, shows at most 50 entries in each section and takes about 5 seconds at most. The text search reads at most 2000 test files and 16 MiB. The token budget cuts entries from the end, so `sdk` is cut first, then `subsystems`, then `distant`. Each cut is told by the gap `capped`, whose `about` is `users`, `tests`, `distant`, `subsystems`, `sdk`, `time`, or the symbol or path that the question gave.
+One question follows at most 2 steps, shows at most 50 entries in each section and takes about 5 seconds at most. One pass of the text search finds the words for `tests` and for `incomplete`; it reads at most 10000 indexed files and 64 MiB. When there is no name to look for, the search reads at most 2000 test files and 16 MiB. The token budget cuts entries from the end, so `sdk` is cut first, then `subsystems`, then `distant`; the files of `incomplete` are kept longest. Each cut is told by the gap `capped`, whose `about` is `users`, `tests`, `distant`, `subsystems`, `sdk`, `check`, `changed`, `time`, or the symbol or path that the question gave.
+
+#### The incomplete field
+
+The index does not follow each way in which code takes a name. Thus Atlas also does a text search, as a whole word, in the indexed files for the name of each symbol target. For a file target it looks for the names that the file exports, at most 10 for each file. A match is not a user. It is a place to examine. With `depth` 0 no users are asked for, and the field is absent.
+
+| Field | What it holds |
+|-------|---------------|
+| `text` | One or two sentences for the agent. |
+| `why` | `code` and `text` of each reason. |
+| `check` | At most 20 files to examine, by path. Each has `path`, at most 5 `lines`, and `in_text_only: true` where the names are only in comments and strings of the file. Where there are more than 20 files, those that hold a name are chosen first. |
+| `check_total` | The number of files to examine, also those that `check` does not name. |
+| `changed` | The files that changed after Atlas read the index, by path. |
+| `changed_total` | The number of those files. |
+| `watermark` | `seq` of the index that the lists were compared with. |
+
+| Code in `why` | Meaning |
+|---------------|---------|
+| `name_found_in_text` | A file that is not in the lists holds a name. |
+| `computed_path` | A file loads a module from a path that the program calculates. |
+| `name_too_short` | A name has one or two letters, and Atlas did not look for it. |
+| `names_not_searched` | Atlas did not look for all the names, or could not compare the lists. |
+| `more_names` | A file target exports more than 10 names. |
+| `list_capped` | A list does not show all its files. |
+| `search_cut` | The text search did not read all files: a limit, or the time of the question. |
+| `files_changed` | Files changed after Atlas read the index. |
+| `snapshot_moved` | The index changed while Atlas made the lists. |
+
+A file that imports the same name from another definition by a known path is not in `check`. A test file that `named_in_text` marks can also be in `check`, when it holds a name of a symbol too.
 
 ### The rules in an atlas_how answer
 

@@ -19,7 +19,7 @@ export const GAPS: Readonly<Record<GapCode, string>> = {
   precise_tier_missing: 'This list has no compiler facts. Some results can be missing.',
   bad_cursor: 'Atlas did not use `cursor`. Ask the question again without it.',
   list_changed: 'The list changed after the first page. A result can be missing. Ask the question again without `cursor`.',
-  local_calls_missing: 'This list does not contain the calls of a name that the function declares. Read the function.',
+  local_calls_missing: 'This list does not contain the calls of the local names of the function. Read the function.',
 };
 
 /** The line at the top of an answer whose lists of users may miss files (D-15). */

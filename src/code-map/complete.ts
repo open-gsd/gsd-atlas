@@ -61,6 +61,11 @@ export interface CompletenessDeps {
   readonly sourceOf: (path: string) => Promise<SourceUses | null>;
   /** True when the file at `path` defines `name`. */
   readonly defines: (path: string, name: string) => Promise<boolean>;
+  /**
+   * For each file that loads a module from a computed path, the lines of those loads, counted from 0, in one read.
+   * Without it, or where it gives nothing, `sourceOf` is asked for each file.
+   */
+  readonly computed?: (() => Promise<ReadonlyMap<string, readonly number[]> | undefined>) | undefined;
   /** The text of a file. Without it, no file is taken away and no file gets the mark `inTextOnly`. */
   readonly readText?: ((path: string) => Promise<string | null>) | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -178,14 +183,18 @@ export async function completeness(name: string | readonly string[], listed: Lis
   }
 
   const computed = new Map<string, readonly number[]>();
+  const known = signal?.aborted === true ? undefined : await deps.computed?.();
+  const startsOf = async (file: string): Promise<readonly number[]> =>
+    known === undefined
+      ? ((await deps.sourceOf(file))?.imports ?? []).filter((site) => site.computed === true).map((site) => site.span.startLine)
+      : (known.get(file) ?? []);
   for (const file of snapshot.files.keys()) {
     if (held.has(file) || changed.has(file)) continue;
     if (signal?.aborted === true) {
       cut = true;
       break;
     }
-    const imports = (await deps.sourceOf(file))?.imports ?? [];
-    const lines = imports.filter((site) => site.computed === true).map((site) => site.span.startLine + 1);
+    const lines = (await startsOf(file)).map((line) => line + 1);
     if (lines.length > 0) computed.set(file, lines);
   }
 
@@ -198,10 +207,12 @@ export async function completeness(name: string | readonly string[], listed: Lis
   if (changed.size > 0) why.add('files_changed');
   if (listed.watermark !== undefined && listed.watermark.seq !== snapshot.watermark.seq) why.add('snapshot_moved');
 
-  const paths = [...new Set([...named.keys(), ...computed.keys()])].sort(byText);
+  // A file that holds the name says more than one that only loads from a computed path, so it is chosen first. A large
+  // repository has hundreds of the second kind. The chosen ones are given in the order of their paths.
+  const paths = [...[...named.keys()].sort(byText), ...[...computed.keys()].filter((file) => !named.has(file)).sort(byText)];
   const told = new Set(listed.told);
   const check: CheckPlace[] = [];
-  for (const file of paths.slice(0, COMPLETE_LIMITS.check)) {
+  for (const file of paths.slice(0, COMPLETE_LIMITS.check).sort(byText)) {
     const words = named.get(file);
     const all = [...(words === undefined ? [] : [...words.values()].flat()), ...(computed.get(file) ?? [])];
     const lines = [...new Set(all)].sort((a, b) => a - b);
