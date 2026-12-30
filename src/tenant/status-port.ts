@@ -26,6 +26,8 @@ export interface StatusPortParts {
   readonly recentInternalError?: () => boolean;
   /** The resident host's part of the answer. Absent: the Host is not a resident one. */
   readonly guide?: StatusPort['guide'];
+  /** The Code Map of one worktree. Absent: `atlas_status` shows none. */
+  readonly codeMap?: StatusPort['codeMap'];
   /** What the Working Set says of each worktree. */
   readonly worktreeStates: StatusPort['worktreeStates'];
 }
@@ -59,5 +61,6 @@ export function createStatusPort(parts: StatusPortParts): StatusPort {
     policy: () => POLICY_OFF,
     ...(parts.recentInternalError === undefined ? {} : { recentInternalError: parts.recentInternalError }),
     ...(parts.guide === undefined ? {} : { guide: parts.guide }),
+    ...(parts.codeMap === undefined ? {} : { codeMap: parts.codeMap }),
   };
 }

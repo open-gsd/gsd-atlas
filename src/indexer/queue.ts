@@ -45,6 +45,8 @@ export interface CoalescingQueue {
   giveBack(worktree: string, taken: ReadonlyMap<string, number>): void;
   /** Entries waiting for their deadline. */
   pending(): number;
+  /** True when an event of `path` still waits to be processed: a waiting entry, or the follow-up of a running batch. */
+  holds(worktree: string, path: string): boolean;
   /** Cancel the timer, drop every entry, and ignore later events. */
   close(): void;
 }
@@ -195,6 +197,11 @@ export function createCoalescingQueue(options: CoalescingQueueOptions): Coalesci
     },
 
     pending: () => entries.size,
+
+    holds(worktree, path) {
+      const key = keyOf(worktree, path);
+      return entries.has(key) || running.get(key)?.rerun === true;
+    },
 
     close() {
       closed = true;

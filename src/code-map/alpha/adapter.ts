@@ -22,6 +22,42 @@ export interface AlphaDeps {
   /** Where the text search reads files and asks for their hashes, which also says whether a `package.json` is there. */
   readonly tree: Pick<SourceTree, 'readText' | 'hashPaths'>;
   readonly config?: QueryConfig;
+  /** What is known of a worktree without reading it. Without it the alpha says `ready` and no more. */
+  readonly state?: (worktree: string) => Promise<AlphaState>;
+}
+
+/** What the host holds in memory and in the store's counts: the alpha's state is derived from this (plan 06-35). */
+export interface AlphaState {
+  /** The version of Atlas. */
+  readonly version: string;
+  readonly tiers: readonly string[];
+  /** The Fact Store holds files of the worktree. */
+  readonly stored: boolean;
+  /** The store's sequence number for the worktree, which an answer gives as its watermark. */
+  readonly seq?: number;
+  /** Files that changed, or that a change of the grammars made old, and that the store has not read again. */
+  readonly unread: readonly string[];
+  /** A change could have been missed: the worktree is not watched, or a first look at it still runs. */
+  readonly unsure: boolean;
+  readonly asOf?: 'last_request';
+}
+
+/**
+ * The alpha's `status`. It is `behind` whenever the store can be behind the files: the Indexer knows of a change that the
+ * store does not hold yet, or cannot know that there is none.
+ */
+export function createAlphaStatus(read: (worktree: string) => Promise<AlphaState>): Pick<BackEnd, 'id' | 'status'> {
+  return {
+    id: 'alpha',
+    status: async (worktree) => {
+      const { version, tiers, stored, seq, unread, unsure, asOf } = await read(worktree);
+      const behind = unsure || unread.length > 0;
+      const synced = !stored ? 'none' : behind ? 'behind' : 'current';
+      const state = behind ? 'behind' : 'ready';
+      const watermark = stored && seq !== undefined ? { watermark: seq } : {};
+      return { id: 'alpha', state, version, tiers, synced, ...watermark, unread, unsure, ...(asOf === undefined ? {} : { asOf }) };
+    },
+  };
 }
 
 /** What the Fact Store throws, in the two errors that a back-end may let out. */
@@ -140,7 +176,7 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
 
   return {
     id: 'alpha',
-    status: () => Promise.resolve({ id: 'alpha', state: 'ready' }),
+    status: deps.state === undefined ? () => Promise.resolve({ id: 'alpha', state: 'ready' }) : createAlphaStatus(deps.state).status,
     resolve: (worktree, ref) => mapped(() => resolve(worktree, ref)),
     dependents: (targets, options) => mapped(() => dependents(targets, options)),
     answer: (question) => mapped(() => answerByKind({ reader: deps.reader(question.worktree), config, resolve }, question)),

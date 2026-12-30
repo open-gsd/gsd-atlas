@@ -4,7 +4,17 @@
  */
 import fs from 'node:fs';
 
-import { GAPS, INCOMPLETE_LINE, INCOMPLETE_WHY, MapClosed, NotInRepo, createAlphaBackEnd, createCodeMap } from '../code-map/index.ts';
+import {
+  GAPS,
+  INCOMPLETE_LINE,
+  INCOMPLETE_WHY,
+  MapClosed,
+  NotInRepo,
+  createAlphaBackEnd,
+  createAlphaStatus,
+  createCodeMap,
+  mapStatus,
+} from '../code-map/index.ts';
 import type {
   CheckPlace,
   Gap,
@@ -39,10 +49,11 @@ import {
   weakestTier,
   withDegraded,
 } from '../query/index.ts';
+import type { CodeMapState } from '../query/index.ts';
 import { linesIn } from '../rulebook/index.ts';
 import { lookup } from '../sdk/index.ts';
 import type { SdkAvailability } from '../sdk/index.ts';
-import type { ReadView, Tenant, Turn } from '../tenant/index.ts';
+import type { MapReading, ReadView, Tenant, Turn } from '../tenant/index.ts';
 
 export const CODE_MAP_TOUCH_SCHEMA = 'gsd-atlas.code-map-touch/1';
 
@@ -260,7 +271,8 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
       // Where files may be missing from the lists, empty lists do not say that the symbol has no user.
       answer.complete?.complete !== false &&
       answer.targets.some((target) => target.identity !== null);
-    const codes: DegradedCode[] = [...answer.degraded, ...(cites.lacksText() ? (['stale'] as const) : [])];
+    const lagging = cites.lacksText() || told.some((gap) => gap.code === 'stale');
+    const codes: DegradedCode[] = [...new Set<DegradedCode>([...answer.degraded, ...(lagging ? (['stale'] as const) : [])])];
     // An empty section says nothing of a tier, so it does not lower that of the answer.
     const tier = weakestTier(SECTIONS.filter((section) => answer[section].total > 0).map((section) => answer[section].tier));
 
@@ -336,13 +348,25 @@ export async function openSdk(file: string, range: string | null, types: readonl
   }
 }
 
+/** A reading that could not be made says nothing is known, and keeps no question from its answer. */
+const UNREAD: MapReading = { tiers: [], stored: true, unread: [], unsure: true };
+
+/** What the alpha's state is derived from: what the Tenant knows of the worktree, and the version of Atlas. */
+const alphaState = (reading: () => Promise<MapReading>, version: string) => async () => ({ ...(await reading()), version });
+
+/** The Code Map of one worktree as `status` and `atlas_status` show it. Nothing is read, started or woken for it. */
+export function codeMapState(worktree: string, reading: () => Promise<MapReading>, version: string): Promise<CodeMapState> {
+  return mapStatus({ backEnds: { alpha: createAlphaStatus(alphaState(reading, version)) } }, worktree);
+}
+
 /** The Code Map of one Tenant: each question is read, marked and recorded as a code request of that Tenant is. */
-export function codeMapFor(tenant: Tenant, sdkOf: () => Promise<OpenedSdk>) {
+export function codeMapFor(tenant: Tenant, sdkOf: () => Promise<OpenedSdk>, version: string) {
   return {
     touch(request: Request, worktree: string, turn: Turn, question: ImpactQuestion): Promise<Envelope> {
       const run = async (view: ReadView, pending?: PendingPaths): Promise<Envelope> => {
         const sdk = await sdkOf();
-        const backEnds = { alpha: createAlphaBackEnd({ reader: view.at, tree: view.text, config: view.config }) };
+        const state = (of: string) => alphaState(() => tenant.mapReading(of).catch(() => UNREAD), version)();
+        const backEnds = { alpha: createAlphaBackEnd({ reader: view.at, tree: view.text, config: view.config, state }) };
         const readText = async (of: string, file: string): Promise<string | null> => {
           const read = await view.text.readText(of, file);
           return read.kind === 'ok' ? read.text : null;

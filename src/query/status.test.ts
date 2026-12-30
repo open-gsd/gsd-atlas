@@ -6,8 +6,8 @@ import type { Envelope, Request } from '../facts/index.ts';
 import type { GovernorStatus } from '../governor/index.ts';
 import { createHarness } from './harness.test.ts';
 import type { Harness } from './harness.test.ts';
-import type { GuideStatus, IndexerStatusLike, RuleCounts, RuleStatus, StatusPort } from './index.ts';
-import { BUG_HINT, HOOK_PORT_HINT, guideLines, worktreeLines } from './status.ts';
+import type { CodeMapState, GuideStatus, IndexerStatusLike, RuleCounts, RuleStatus, StatusPort } from './index.ts';
+import { BUG_HINT, HOOK_PORT_HINT, codeMapLines, guideLines, worktreeLines } from './status.ts';
 
 async function world(t: TestContext): Promise<Harness> {
   const harness = await createHarness();
@@ -674,5 +674,88 @@ describe('atlas_status worktree states (ADR 65)', () => {
       'wt-d: waking (asked about)',
       'wt-e: awake (git cannot read it)',
     ]);
+  });
+});
+
+const CODE_MAP: CodeMapState = {
+  back_ends: [{ id: 'alpha', state: 'ready', version: '1.2.3', tiers: ['grammar', 'precise'], synced: 'current', watermark: 12 }],
+  routing: [
+    { kind: 'definitions', languages: ['typescript', 'javascript'], back_ends: ['alpha'] },
+    { kind: 'dead_code', languages: ['typescript', 'javascript'], back_ends: [] },
+  ],
+};
+
+describe('atlas_status: the Code Map', () => {
+  it('carries code_map for the asked worktree when the port gives it', async (t) => {
+    const h = await world(t);
+    const asked: string[] = [];
+    const codeMap = (worktree: string) => {
+      asked.push(worktree);
+      return Promise.resolve(CODE_MAP);
+    };
+
+    const envelope = await h.query({ status: { ...ports(h), codeMap } }).ask(statusRequest(h));
+
+    assert.deepEqual((envelope.data as { code_map?: CodeMapState }).code_map, CODE_MAP);
+    assert.deepEqual(asked, [h.dir]);
+    assert.equal(snapshotOf(envelope).health, 'ok', 'the Code Map adds no health reason');
+  });
+
+  it('answers without code_map when the port fails, and does not repeat its text', async (t) => {
+    const h = await world(t);
+    const codeMap = () => Promise.reject(new Error('/Users/someone/graph.db'));
+
+    const envelope = await h.query({ status: { ...ports(h), codeMap } }).ask(statusRequest(h));
+
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.diagnostics));
+    assert.equal('code_map' in (envelope.data as object), false);
+    assert.equal(JSON.stringify(envelope).includes('someone'), false);
+  });
+});
+
+describe('status: the lines of the Code Map', () => {
+  const [alpha] = CODE_MAP.back_ends as readonly [CodeMapState['back_ends'][number]];
+  const linesOf = (over: Partial<typeof alpha>): string[] => codeMapLines({ ...CODE_MAP, back_ends: [{ ...alpha, ...over }] });
+
+  it('says each back-end in words, then which questions it answers', () => {
+    assert.deepEqual(codeMapLines(CODE_MAP), [
+      'code map: alpha 1.2.3: grammar and precise tiers, no change waits to be read',
+      'code map: Atlas asks alpha about definitions',
+      'code map: Atlas has no part for dead code',
+    ]);
+    assert.equal(linesOf({ state: 'behind', synced: 'behind', tiers: ['grammar'] })[0], 'code map: alpha 1.2.3: grammar tier, can be behind the files');
+    assert.equal(
+      linesOf({ synced: 'none', as_of: 'last_request' })[0],
+      'code map: alpha 1.2.3: grammar and precise tiers, has not read the files, as it was at the last use of the worktree',
+    );
+  });
+
+  it('gives words for a state that is not ready and for why a back-end failed, never a bare code', () => {
+    const off = { version: null, tiers: [], synced: 'none', watermark: null } as const;
+    assert.equal(linesOf({ ...off, state: 'not_installed' })[0], 'code map: alpha: not installed');
+    assert.equal(linesOf({ ...off, state: 'failed', reason: 'internal_error' })[0], 'code map: alpha: failed, because of an internal error');
+    assert.equal(linesOf({ ...off, state: 'failed', reason: 'no_index' })[0], 'code map: alpha: failed, because it has no index for this worktree');
+    assert.equal(linesOf({ ...off, state: 'failed', reason: 'closed' })[0], 'code map: alpha: failed, because it was closed');
+  });
+
+  it('names the languages only where they differ, and the back-end asked beside the answer', () => {
+    const lines = codeMapLines({
+      back_ends: [],
+      routing: [
+        { kind: 'impact', languages: ['typescript'], back_ends: ['codegraph', 'alpha'], shadow: 'alpha' },
+        { kind: 'impact', languages: ['javascript'], back_ends: ['alpha'] },
+      ],
+    });
+    assert.deepEqual(lines, [
+      'code map: Atlas asks codegraph, then alpha, about impact (typescript), and also asks alpha, to compare',
+      'code map: Atlas asks alpha about impact (javascript)',
+    ]);
+  });
+
+  it('are eight at most', () => {
+    const routing = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map((name) => ({ kind: name, languages: ['typescript'], back_ends: [name] }));
+    const lines = codeMapLines({ back_ends: CODE_MAP.back_ends, routing });
+    assert.equal(lines.length, 8);
+    assert.equal(lines.at(-1), 'code map: 4 more lines, which `gsd-atlas status --json` gives');
   });
 });

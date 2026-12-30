@@ -215,6 +215,7 @@ export function scriptedIndexers(options: ScriptedOptions = {}): ScriptedIndexer
         return { processed: 0 };
       },
       status,
+      unread: () => ({ paths: [], checking: false, watched: true }),
       stop() {
         indexer.stops += 1;
         log.push('stop');

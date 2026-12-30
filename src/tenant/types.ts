@@ -107,6 +107,11 @@ export interface TenantDeps {
   readonly commands?: CommandGate;
   /** What the resident Host adds to `atlas_status` about itself. */
   readonly guide?: StatusPort['guide'];
+  /**
+   * The Code Map that `atlas_status` shows, built by the Host from what `reading` says of the worktree. Absent: it shows
+   * none.
+   */
+  readonly codeMap?: (worktree: string, reading: () => Promise<MapReading>) => ReturnType<NonNullable<StatusPort['codeMap']>>;
   /** The version of this build, recorded in a new store. */
   readonly version?: string;
   /**
@@ -259,9 +264,27 @@ export interface PendingView extends ReadView {
 /** Runs `work` when it is its turn, or answers for it without running it. */
 export type Turn = (work: () => Promise<Envelope>) => Promise<Envelope>;
 
+/** What a Tenant knows of one worktree without reading a file of it: the state of the Code Map comes from this. */
+export interface MapReading {
+  /** The tiers that answer now. */
+  readonly tiers: readonly string[];
+  /** The store holds the worktree. */
+  readonly stored: boolean;
+  /** The store's sequence number for it, which an answer gives as its watermark. */
+  readonly seq?: number;
+  /** Files that changed, or whose facts are old, and that the store has not read. */
+  readonly unread: readonly string[];
+  /** A change could have been missed, or a look at the worktree still runs. */
+  readonly unsure: boolean;
+  /** The worktree sleeps: this is what it was when it fell asleep. */
+  readonly asOf?: 'last_request';
+}
+
 export interface Tenant {
   readonly storeId: string;
   readonly location: StoreLocation;
+  /** See {@link MapReading}. It wakes no worktree and starts nothing. */
+  mapReading(worktree: string): Promise<MapReading>;
   /**
    * Answer a code request (`code_find`, `code_refs`, `code_context`, `code_impact`, `atlas_status`) for `worktree`. What
    * the request waits for happens first; `turn` then runs the part that works (the Host: in a Governor slot).

@@ -189,6 +189,8 @@ export type GapCode =
   | 'back_end_failed'
   | 'back_end_unavailable'
   | 'sdk_facts_missing'
+  // A back-end that answered has not read the files as they are. The same word as the degraded code of an answer.
+  | 'stale'
   // The gaps of a question by kind (./ask.ts).
   | 'needs_symbol'
   | 'precise_tier_missing'
@@ -316,9 +318,23 @@ export interface DependentsOptions {
 
 export type BackEndState = 'ready' | 'not_installed' | 'starting' | 'behind' | 'failed' | 'off';
 
+/** Whether a back-end has read the files as they are now. `none` when it has read nothing of the worktree. */
+export type SyncState = 'current' | 'behind' | 'none';
+
 export interface BackEndStatus {
   readonly id: BackEndId;
   readonly state: BackEndState;
+  readonly version?: string;
+  readonly tiers?: readonly string[];
+  readonly synced?: SyncState;
+  /** How far it has read, as the number that its answers give as their watermark. */
+  readonly watermark?: number;
+  /** The paths it knows that it has not read. For the gap of an answer; `status` shows none of them. */
+  readonly unread?: readonly string[];
+  /** It can be behind by more paths than `unread` names: a change could have been missed. */
+  readonly unsure?: boolean;
+  /** The state is what it was at the last request of a worktree that does not wake for this question. */
+  readonly asOf?: 'last_request';
 }
 
 /** One question by kind other than `impact`, about one target. The Code Map orders the items and cuts them into pages. */

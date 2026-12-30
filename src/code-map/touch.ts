@@ -21,6 +21,7 @@ import type {
   BackEnd,
   BackEndId,
   BackEndRead,
+  BackEndStatus,
   Completeness,
   FileUse,
   Gap,
@@ -205,6 +206,18 @@ export async function askBackEnd(backEnd: BackEnd, refs: readonly TargetRef[], a
 }
 
 /**
+ * The gap `stale` of a back-end that is behind, with the number of files it has not read where that number is known.
+ * A file whose content `pending` gives was read, so it is not one of them.
+ */
+function lagOf({ unread = [], unsure }: BackEndStatus, pending: readonly string[] | undefined): Gap[] {
+  const given = new Set(pending);
+  const left = unread.filter((path) => !given.has(path)).length;
+  // All that was not read came with the question.
+  if (unsure !== true && unread.length > 0 && left === 0) return [];
+  return [{ code: 'stale', about: unsure === true || left === 0 ? '' : String(left) }];
+}
+
+/**
  * Ask the back-ends of the route of one kind and language, in order. One that is not there or not ready, one that does
  * not answer this kind (`ask` gives undefined) and one that fails becomes a gap, and the next one is asked. Only
  * `NotInRepo` and `MapClosed` are thrown.
@@ -219,7 +232,7 @@ export async function askRoute<T>(
   worktree: string,
   ask: (backEnd: BackEnd) => Promise<T> | undefined,
   gaps: Gap[],
-  pending = false,
+  pending?: readonly string[],
 ): Promise<{ readonly id: BackEndId; readonly answered: T } | undefined> {
   const route = routeFor(kind, language, deps.routing);
   if (route === 'not_routed') {
@@ -227,20 +240,23 @@ export async function askRoute<T>(
     return undefined;
   }
   let { backEnds } = route;
-  if (pending && (backEnds.includes('codegraph') || route.shadow === 'codegraph')) {
+  if (pending !== undefined && (backEnds.includes('codegraph') || route.shadow === 'codegraph')) {
     gaps.push({ code: 'pending_answered_by_alpha', about: 'codegraph' });
     backEnds = [...new Set(backEnds.map((id) => (id === 'codegraph' ? 'alpha' : id)))];
   }
   for (const id of backEnds) {
     const backEnd = deps.backEnds[id];
     try {
-      const state = backEnd === undefined ? undefined : (await backEnd.status(worktree)).state;
+      const status = backEnd === undefined ? undefined : await backEnd.status(worktree);
+      const state = status?.state;
       const asked = backEnd === undefined || (state !== 'ready' && state !== 'behind') ? undefined : ask(backEnd);
       if (asked === undefined) {
         gaps.push({ code: 'back_end_unavailable', about: id });
         continue;
       }
-      return { id, answered: await asked };
+      const answered = await asked;
+      if (status !== undefined && state === 'behind') gaps.push(...lagOf(status, pending));
+      return { id, answered };
     } catch (error) {
       if (error instanceof NotInRepo || error instanceof MapClosed) throw error;
       gaps.push({ code: 'back_end_failed', about: id });
@@ -342,7 +358,7 @@ async function walkOf(
   deps: TouchDeps,
   byLanguage: ReadonlyMap<Language, readonly TargetRef[]>,
   asking: Asking,
-  pending: boolean,
+  pending: readonly string[] | undefined,
 ): Promise<Walked> {
   const targets = new Map<string, Target>();
   const reached: Reached[] = [];
@@ -416,7 +432,7 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
     const { list: walked, snapshot, moved } = await withSnapshot(
       searcher,
       asking.worktree,
-      () => walkOf(deps, byLanguage, asking, pending !== undefined),
+      () => walkOf(deps, byLanguage, asking, pending?.read),
       (walk) => walk.ofIndex,
       failed,
     );

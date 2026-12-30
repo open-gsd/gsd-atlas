@@ -57,7 +57,7 @@ import { createStatusPort, mayBeBehind } from './status-port.ts';
 import { createWorkingSet } from './working-set.ts';
 import type { Usable } from './working-set.ts';
 import { BUILD_SCHEMA, MAINTAIN_SCHEMA, STATUS_SCHEMA } from './types.ts';
-import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, TaskReport, ReadView, Tenant, TenantDeps, TenantStatus, TenantTuning, Turn } from './types.ts';
+import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, MapReading, TaskReport, ReadView, Tenant, TenantDeps, TenantStatus, TenantTuning, Turn } from './types.ts';
 
 /** The part of a `code_explain` fact explanation that `explainSummary` reads. */
 interface ExplanationShape {
@@ -547,6 +547,60 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   /** What `withReader` lends: what Query reads through. */
   const view: ReadView = { at: readerAt, text: tree, config: resolveQueryConfig(undefined) };
 
+  /** What a worktree's Code Map was when it fell asleep: what `status` shows of it until it is woken. */
+  const rested = new Map<string, MapReading>();
+
+  /** The tiers that answer now, in the order of their strength. */
+  const activeTiers = (): string[] => {
+    const active = new Set(statusPort.tiers().flatMap((module) => module.tiers.filter((each) => each.active).map((each) => each.tier)));
+    return (['grammar', 'precise', 'platform'] as const).filter((tier) => active.has(tier));
+  };
+
+  /** What the store counts and the Indexer holds in memory of `root` now. It reads no file and starts nothing. */
+  async function readingNow(root: string): Promise<MapReading> {
+    const entry = (await store.status()).worktrees.find((each) => each.worktree === root);
+    // Any path does: the watermark of every read lists the files whose facts are old or not there yet.
+    const old = entry === undefined || entry.stalePaths === 0 ? [] : (await store.at(root).fileFacts('')).watermark.stalePaths;
+    const known = indexer?.unread(root);
+    const unsure =
+      known === undefined ||
+      !known.watched ||
+      known.checking ||
+      waking.has(root) ||
+      indexingFirst.has(root) ||
+      (startError !== undefined && !builtSince.has(root)) ||
+      failedToWake(root) ||
+      unwatched(root);
+    return {
+      tiers: activeTiers(),
+      stored: entry !== undefined,
+      ...(entry === undefined ? {} : { seq: entry.seq }),
+      unread: [...new Set([...old, ...(known?.paths ?? [])])],
+      unsure,
+    };
+  }
+
+  /** A sleeping worktree is told as it was when it fell asleep; asking about it does not wake it. */
+  async function mapReading(root: string): Promise<MapReading> {
+    const before = rested.get(root);
+    const asleep = workingSet.status().some((each) => each.worktree === root && each.state === 'asleep');
+    return before !== undefined && asleep ? { ...before, asOf: 'last_request' } : readingNow(root);
+  }
+
+  const codeMap = deps.codeMap;
+  const statusPort = createStatusPort({
+    store,
+    indexer: () => indexer,
+    worktreeStates: () => workingSet.status(),
+    governor,
+    roots,
+    ...(deps.knownAdapters === undefined ? {} : { knownAdapters: deps.knownAdapters }),
+    ...(deps.providers?.disabled === undefined ? {} : { disabledAdapters: deps.providers.disabled }),
+    ...(flight === null ? {} : { recentInternalError }),
+    ...(deps.guide === undefined ? {} : { guide: deps.guide }),
+    ...(codeMap === undefined ? {} : { codeMap: (worktree: string) => codeMap(worktree, () => mapReading(worktree)) }),
+  });
+
   let query: ReturnType<typeof createQuery>;
   try {
     query = createQuery({
@@ -555,17 +609,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       adr: adrDirectory,
       explain: explainPort,
       fresh,
-      status: createStatusPort({
-        store,
-        indexer: () => indexer,
-        worktreeStates: () => workingSet.status(),
-        governor,
-        roots,
-        ...(deps.knownAdapters === undefined ? {} : { knownAdapters: deps.knownAdapters }),
-        ...(deps.providers?.disabled === undefined ? {} : { disabledAdapters: deps.providers.disabled }),
-        ...(flight === null ? {} : { recentInternalError }),
-        ...(deps.guide === undefined ? {} : { guide: deps.guide }),
-      }),
+      status: statusPort,
       clock,
     });
   } catch (error) {
@@ -730,6 +774,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
 
   /** Wake one worktree: watch it and Reconcile it (ADR 65 section 2). The Working Set alone calls this. */
   function wake(root: string): Promise<void> {
+    rested.delete(root);
     return bringUp(root, async () => {
       // After a start that failed nothing watches, until a build reads the worktree or the lease is gained again.
       if (startError !== undefined && !builtSince.has(root)) throw new IndexerError('stopped', 'the indexer did not start');
@@ -742,6 +787,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
    * question that needs the compiler asks for its own sites. The Working Set alone calls this.
    */
   function firstIndex(root: string): Promise<void> {
+    rested.delete(root);
     indexingFirst.add(root);
     return bringUp(root, async () => {
       await getIndexer().build(root);
@@ -757,6 +803,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
    */
   async function sleep(root: string): Promise<void> {
     if (root === opener) openerWarmed = true;
+    // Before the watcher goes: what is true of the worktree now is what it is asleep with. A failure keeps nothing.
+    await readingNow(root).then((reading) => rested.set(root, reading), ignore);
     let failed: { readonly error: unknown } | undefined;
     for (const step of [() => indexer?.detach(root), () => tier?.release?.(root)]) {
       try {
@@ -774,7 +822,10 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     goneGraceMs: deps.graceMs ?? DEFAULT_GC_GRACE_MS,
     worktreeUse: () => store.worktreeUse(),
     recordUse: (entries) => store.recordUse(entries),
-    forget: (root) => store.forgetWorktree(root),
+    forget: (root) => {
+      rested.delete(root);
+      return store.forgetWorktree(root);
+    },
     // A request that arrives while the Indexer is still starting waits no longer than the deadline of the first open.
     startingWaitMs: () => (starting === undefined ? undefined : tuning.startupReconcileDeadlineMs),
     wake,
@@ -1255,6 +1306,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     storeId: identity.storeId,
     location,
 
+    mapReading,
+
     handle(request: Request, worktree: string, turn: Turn = (work) => work()): Promise<Envelope> {
       const ready = (): Promise<() => Promise<Envelope>> =>
         query.ready({ ...request, worktree }).catch((error: unknown) => () => Promise.reject(error as Error));
@@ -1293,6 +1346,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         if (!(await isLeader())) return await leaseHeld();
         const ix = getIndexer();
         const result = await ix.build(worktree);
+        rested.delete(worktree);
         // D-02: from now on a question may index a worktree of this repository that the store does not know.
         await store.markBuilt();
         await ix.attach(worktree);
