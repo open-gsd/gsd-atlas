@@ -77,7 +77,9 @@ test('project-7-sync with the real alias: the typescript-7 package.json copied i
   const install = await detectTypeScriptInstall(fakeFs({ [ROOT_PACKAGE]: text }).fs, '');
   assert.equal(install.case, 'project-7-sync');
   assert.equal(install.version, '7.1.2');
-  assert.deepEqual(selectCompiler(install), { source: 'bundled', version: '6.0.3', reason: 'project compiler is 7.x with the sync layout', case: 'project-7-sync' });
+  const choice = selectCompiler(install);
+  assert.deepEqual(choice, { source: 'project', version: '7.1.2', dir: 'node_modules/typescript', case: 'project-7-sync' });
+  assert.equal(compilerFallbackDiagnostic(choice), undefined, 'a project compiler is no fallback');
 });
 
 test('project-7-unknown-layout fixture: neither subpath', async () => {

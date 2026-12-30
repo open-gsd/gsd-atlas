@@ -4,21 +4,36 @@ import { dirOf } from './globs.ts';
 import { PROJECT_MODEL_CODES } from './types.ts';
 import type { CompilerChoice, ProjectFs, TypeScriptInstall, TypeScriptInstallCase } from './types.ts';
 
-/** The compiler the host ships (D-13); used whenever the project has no usable 6.x of its own. */
+/** The compiler the host ships (D-13); used whenever the project has no compiler of its own that the worker can load. */
 export const BUNDLED_VERSION = '6.0.3';
 
 /** At most this many `exports` keys are kept; the layout decision needs two. */
 const MAX_EXPORT_KEYS = 200;
 /** A plain semantic version. Anything else in `version` is not trusted: it ends up in a cache key. */
-export const SEMVER = /^(\d{1,6})\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,64})?(?:\+[0-9A-Za-z.-]{1,64})?$/;
+export const SEMVER = /^(\d{1,6})\.(\d{1,6})\.\d{1,6}(?:-[0-9A-Za-z.-]{1,64})?(?:\+[0-9A-Za-z.-]{1,64})?$/;
 
-const FALLBACK_REASONS: Readonly<Record<Exclude<TypeScriptInstallCase, 'project-6'>, string>> = {
+/** The install cases whose own compiler the worker loads: a 6.x, and a 7 that publishes the synchronous interface (D-28). */
+export const PROJECT_COMPILER_CASES = ['project-6', 'project-7-sync'] as const satisfies readonly TypeScriptInstallCase[];
+
+type ProjectCompilerCase = (typeof PROJECT_COMPILER_CASES)[number];
+
+const isProjectCompilerCase = (value: TypeScriptInstallCase): value is ProjectCompilerCase => (PROJECT_COMPILER_CASES as readonly TypeScriptInstallCase[]).includes(value);
+
+const FALLBACK_REASONS: Readonly<Record<Exclude<TypeScriptInstallCase, ProjectCompilerCase>, string>> = {
   none: 'no project compiler',
   'project-7-unstable': 'project compiler is 7.x with the unstable layout',
-  'project-7-sync': 'project compiler is 7.x with the sync layout',
   'project-7-unknown-layout': 'project compiler is 7.x with an unknown layout',
   'project-other': 'project compiler is not 6.x',
 };
+
+/**
+ * True for a TypeScript that publishes the interface the precise tier uses for 7: major 7, from 7.1 on (a pre-release of
+ * 7.1 counts), with the package export `./sync`. The rule is written here only; the compiler worker asks it too.
+ */
+export function publishesSync7(pkg: { readonly version: string; readonly exportKeys: readonly string[] }): boolean {
+  const match = SEMVER.exec(pkg.version);
+  return match !== null && match[1] === '7' && Number(match[2]) >= 1 && pkg.exportKeys.includes('./sync');
+}
 
 const none = (diagnostics: readonly Diagnostic[] = []): TypeScriptInstall => ({ case: 'none', exportKeys: [], diagnostics });
 
@@ -80,14 +95,15 @@ export async function detectTypeScriptInstall(fs: ProjectFs, ownerDir: string): 
 }
 
 /**
- * The compiler a precise resolver should load: the project's own copy for `project-6` (D-13), the bundled
- * {@link BUNDLED_VERSION} for every other case (D-12), with a fixed `reason` naming the case.
+ * The compiler a precise resolver should load: the project's own copy for the cases of {@link PROJECT_COMPILER_CASES}
+ * (D-13, D-28), the bundled {@link BUNDLED_VERSION} for every other case (D-12), with a fixed `reason` naming the case.
  */
 export function selectCompiler(install: TypeScriptInstall): CompilerChoice {
-  if (install.case === 'project-6' && install.version !== undefined && install.dir !== undefined) {
+  if (isProjectCompilerCase(install.case) && install.version !== undefined && install.dir !== undefined) {
     return { source: 'project', version: install.version, dir: install.dir, case: install.case };
   }
-  const kind = install.case === 'project-6' ? 'none' : install.case;
+  // A project case without a version and a folder is a package that cannot be loaded at all.
+  const kind = isProjectCompilerCase(install.case) ? 'none' : install.case;
   return { source: 'bundled', version: BUNDLED_VERSION, reason: FALLBACK_REASONS[kind], case: kind };
 }
 

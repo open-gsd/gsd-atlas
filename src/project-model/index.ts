@@ -12,7 +12,7 @@ export { buildEmitMap } from './emit.ts';
 export { buildContext } from './context.ts';
 export { normalizedHash } from './jsonc.ts';
 export { readPackageFacts } from './package-facts.ts';
-export { BUNDLED_VERSION, compilerFallbackDiagnostic, detectTypeScriptInstall, selectCompiler } from './install.ts';
+export { BUNDLED_VERSION, PROJECT_COMPILER_CASES, compilerFallbackDiagnostic, detectTypeScriptInstall, publishesSync7, selectCompiler } from './install.ts';
 export { PROJECT_MODEL_CODES } from './types.ts';
 export type {
   CompilerChoice,

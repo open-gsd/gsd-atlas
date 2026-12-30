@@ -3,9 +3,9 @@
  *
  * The host never loads a compiler. It only decides which directory the worker should load, from the project facts the
  * ProjectModel derived by reading `package.json` as data, and sends that directory in the worker's first message. The
- * project's own TypeScript is used only when it is 6.x; with none, or with 7.x or another major, the bundled 6.0.3 is
- * used and the answer says so (`compiler_fallback`, with a diagnostic whose text is fixed here and carries no
- * repository text).
+ * project's own TypeScript is used when it is 6.x, or 7.1 or later with the published synchronous interface (D-28);
+ * with none, or with 7.0 or another major, the bundled 6.0.3 is used and the answer says so (`compiler_fallback`, with a
+ * diagnostic whose text is fixed here and carries no repository text).
  */
 import { createRequire } from 'node:module';
 import path from 'node:path';
