@@ -73,6 +73,7 @@ async function checking(
   rules: Rules = findingsOf,
   hashes?: KeptHashes,
   expecting?: (repo: DiffRepo, files: readonly string[], changed: number) => void,
+  times?: ReturnType<typeof timed>['times'],
 ) {
   const { ledger, dir } = await ledgerIn(t);
   const check: DiffCheck<DiffRepo> = createDiffCheck({
@@ -83,6 +84,7 @@ async function checking(
     deadlineMs: DIFF_CHECK_DEADLINE_MS,
     ...(hashes === undefined ? {} : { hashes }),
     ...(expecting === undefined ? {} : { expecting }),
+    ...(times === undefined ? {} : { times }),
   });
   const session = { session_id: 's1' };
   return {
@@ -106,6 +108,21 @@ async function checking(
         result.breaks.map((broken) => ({ rule: broken.rule.id, target: broken.target ?? '', key: broken.key ?? '', baseline: broken.baseline ?? 0 })),
       ),
   };
+}
+
+/** The working files of a fake tree, with the times a file system would give them: each write is later than all before. */
+function timed() {
+  let now = 0;
+  const tick = (): number => (now += 1_000);
+  const changedAt = new Map<string, number>();
+  const working = new Proxy({} as Record<string, string | null>, {
+    set: (files, file: string, text: string | null) => {
+      changedAt.set(file, tick());
+      files[file] = text;
+      return true;
+    },
+  });
+  return { working, changedAt, times: { now: tick, changedAt: (_worktree: string, file: string) => Promise.resolve(changedAt.get(file)) } };
 }
 
 /** A fake tree whose working files a test changes as it goes: a text writes a file, null deletes a committed one. */
@@ -337,33 +354,47 @@ async function until(done: () => boolean, what: string): Promise<void> {
   }
 }
 
+/**
+ * Waits until the clock has moved on from the last change of `file`. A command that ends now then ended later than that by
+ * more than a file system's time may be behind the clock.
+ */
+async function changedEarlier(file: string): Promise<void> {
+  const { ctimeMs } = fs.statSync(file);
+  await until(() => Date.now() > ctimeMs + 50, 'the clock did not move on');
+}
+
 /** How many records hold what a look read after their command. After noting it, a late look writes nothing more. */
 const readAfterCommand = (ledger: Ledger): number =>
   ledger.snapshots('/fake', 's1', '/ran').filter(({ snapshot }) => Object.hasOwn(snapshot, '/left')).length;
 
 /** A world whose listing can be held, so that one look passes its deadline. */
-async function stalling(t: TestContext) {
+async function stalling(t: TestContext, rules: Rules = findingsOf) {
   const committed = { 'src/a.ts': calls(0), 'src/b.ts': calls(0) };
-  const working: Record<string, string> = {};
+  const { working, changedAt, times } = timed();
   const tree = createFakeSourceTree({ committed, working });
   let held: Promise<void> | undefined;
   let release = (): void => undefined;
-  const slow: SourceTree = {
+  let listed = 0;
+  // As a real tree does: once the deadline of a look has ended its git processes, its listing gives nothing.
+  const during = (signal?: AbortSignal): SourceTree => ({
     ...tree,
-    during: () => slow,
+    during: (run) => during(run.signal),
     snapshot: async (worktree) => {
       await held;
+      listed += 1;
+      signal?.throwIfAborted();
       return tree.snapshot(worktree);
     },
-  };
+  });
   const clock = new FakeClock();
-  const world = await checking(t, { tree: slow, worktree: '/fake' }, clock);
+  const world = await checking(t, { tree: during(), worktree: '/fake' }, clock, rules, undefined, undefined, times);
   return {
     ...world,
     working,
+    changedAt,
     /**
-     * Runs `look`, one after a command, past its deadline. The listing it waits for ends only afterwards, and this
-     * returns once the look has noted what it read then.
+     * Runs `look`, one after a command, past its deadline. The listing it waits for ends only afterwards, and the look
+     * notes nothing of it.
      */
     async late(look: () => Promise<unknown>): Promise<void> {
       held = new Promise((resolve) => {
@@ -379,10 +410,11 @@ async function stalling(t: TestContext) {
       while (clock.pending() === 0 && !ended) await new Promise((resolve) => setImmediate(resolve));
       await clock.advance(DIFF_CHECK_DEADLINE_MS);
       await failing;
-      const noted = readAfterCommand(world.ledger);
+      const before = listed;
       release();
       held = undefined;
-      await until(() => readAfterCommand(world.ledger) > noted, 'the late look did not note what it read');
+      await until(() => listed > before, 'the late listing did not end');
+      assert.equal(readAfterCommand(world.ledger), 0, 'an aborted look notes nothing');
     },
   };
 }
@@ -392,12 +424,13 @@ test('a look after a command that passes its deadline is finished by Stop', asyn
   await world.before();
   world.working['src/a.ts'] = calls(1);
   await world.late(() => world.after());
-  // Written by somebody else once the late look had read the files: not the command's.
+  // Written by somebody else after the command ended: who wrote it is not known.
   world.working['src/b.ts'] = calls(1);
   const stop = await world.atStop();
   assert.deepEqual(brokenIn(stop.open), ['src/a.ts']);
   assert.equal(stop.open[0]?.moment, 'stop');
   assert.deepEqual(stop.elsewhere, [{ path: 'src/b.ts' }]);
+  assert.deepEqual(stop.unchecked, UNFINISHED);
   assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/ran', 'c1'), [], 'a finished record is removed');
 });
 
@@ -413,6 +446,134 @@ test('a look after a command that passes its deadline is finished by the next lo
   assert.deepEqual(paths(result.changes), ['src/b.ts']);
   assert.deepEqual(result.elsewhere, []);
   assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/ran', 'c1'), []);
+});
+
+test("a late look's record counts the command's own files, and says nothing was missed", async (t) => {
+  const world = await stalling(t);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  world.working['src/new.ts'] = calls(1);
+  await world.late(() => world.after());
+  const stop = await world.atStop();
+  assert.deepEqual([brokenIn(stop.open), stop.elsewhere, stop.unchecked], [['src/a.ts', 'src/new.ts'], [], []]);
+});
+
+test("somebody else's file, written after a command whose look was late, is held against nobody", async (t) => {
+  const world = await stalling(t);
+  await world.before();
+  await world.late(() => world.after());
+  world.working['src/b.ts'] = calls(1);
+  const stop = await world.atStop();
+  assert.deepEqual([stop.open, stop.elsewhere, stop.unchecked], [[], [{ path: 'src/b.ts' }], UNFINISHED]);
+});
+
+test('a file that the session edited after such a command counts as its own', async (t) => {
+  const world = await stalling(t);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  await world.late(() => world.after());
+  await world.letThrough([{ path: 'src/a.ts', text: `${calls(1)}// edited\n` }]);
+  world.working['src/a.ts'] = `${calls(1)}// edited\n`;
+  const stop = await world.atStop();
+  assert.deepEqual([brokenIn(stop.open), stop.unchecked], [['src/a.ts'], []]);
+});
+
+test('a file that was deleted before the end of such a command is its own, and one deleted later is nobody\'s', async (t) => {
+  const world = await stalling(t);
+  await world.before();
+  world.working['src/a.ts'] = null;
+  await world.late(() => world.after());
+  assert.deepEqual((await world.atStop()).unchecked, []);
+
+  await world.before('c2');
+  await world.late(() => world.after('c2'));
+  world.working['src/b.ts'] = null;
+  const stop = await world.atStop();
+  assert.deepEqual([stop.open, stop.elsewhere, stop.unchecked], [[], [{ path: 'src/b.ts' }], UNFINISHED]);
+});
+
+test('a use that may have moved out of a file that somebody changed later is not told as new', async (t) => {
+  const world = await stalling(t);
+  world.working['src/b.ts'] = calls(1);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  await world.late(() => world.after());
+  world.working['src/b.ts'] = calls(0);
+  const stop = await world.atStop();
+  assert.deepEqual([stop.open, stop.unchecked], [[], UNFINISHED]);
+});
+
+test('a use that a later change left in its file takes no break from the command', async (t) => {
+  const world = await stalling(t);
+  world.working['src/b.ts'] = calls(1);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  await world.late(() => world.after());
+  world.working['src/b.ts'] = `${calls(1)}// later\n`;
+  const stop = await world.atStop();
+  assert.deepEqual([brokenIn(stop.open), stop.unchecked], [['src/a.ts'], UNFINISHED]);
+});
+
+test('a change the file system may not tell from a later one, or a clock that went back, counts for nobody', async (t) => {
+  const world = await stalling(t);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  await world.late(() => world.after());
+  const [record] = world.ledger.snapshots('/fake', 's1', '/ran', 'c1');
+  const ended = Number(record?.snapshot['/ran']?.hash);
+  // Within what a file system may be behind the clock.
+  world.changedAt.set('src/a.ts', ended - 10);
+  const close = await world.atStop();
+  assert.deepEqual([close.open, close.unchecked], [[], UNFINISHED]);
+
+  await world.before('c2');
+  world.working['src/b.ts'] = calls(1);
+  await world.late(() => world.after('c2'));
+  const [next] = world.ledger.snapshots('/fake', 's1', '/ran', 'c2');
+  assert.ok(next);
+  // The end lies ahead of the clock: the clock went back since.
+  world.ledger.putSnapshot('/fake', 's1', 'c2', { ...next.snapshot, '/ran': { hash: String(Number.MAX_SAFE_INTEGER), breaks: null } });
+  const back = await world.atStop();
+  assert.deepEqual([back.open, back.unchecked], [[], UNFINISHED]);
+});
+
+test('a record that does not hold when its command ended counts nothing', async (t) => {
+  const world = await stalling(t);
+  await world.before();
+  world.working['src/a.ts'] = calls(1);
+  await world.late(() => world.after());
+  const [record] = world.ledger.snapshots('/fake', 's1', '/ran', 'c1');
+  assert.ok(record);
+  // As an older Atlas wrote it.
+  world.ledger.putSnapshot('/fake', 's1', 'c1', { ...record.snapshot, '/ran': { hash: null, breaks: null } });
+  const stop = await world.atStop();
+  assert.deepEqual([stop.open, stop.elsewhere, stop.unchecked], [[], [{ path: 'src/a.ts' }], UNFINISHED]);
+});
+
+test('a second command after a late one is not held to what somebody wrote in between', async (t) => {
+  const world = await stalling(t);
+  await world.before('c1');
+  world.working['src/a.ts'] = calls(1);
+  await world.late(() => world.after('c1'));
+  world.working['src/b.ts'] = calls(1);
+  await world.before('c2');
+  const result = await world.after('c2');
+  assert.deepEqual([brokenIn(result.breaks), result.elsewhere, result.unchecked], [['src/a.ts'], [{ path: 'src/b.ts' }], UNFINISHED]);
+});
+
+test('nor is it at Stop, where the second look read the files and did not finish', async (t) => {
+  let broken = false;
+  const world = await stalling(t, (repo, file, content) => (broken ? Promise.reject(new Error('no rules')) : findingsOf(repo, file, content)));
+  await world.before('c1');
+  world.working['src/a.ts'] = calls(1);
+  await world.late(() => world.after('c1'));
+  world.working['src/b.ts'] = calls(1);
+  await world.before('c2');
+  broken = true;
+  await assert.rejects(world.after('c2'), /no rules/);
+  broken = false;
+  const stop = await world.atStop();
+  assert.deepEqual([brokenIn(stop.open), stop.unchecked], [['src/a.ts'], UNFINISHED]);
 });
 
 test('a look reads each record of a command once, however many it has to finish', async (t) => {
@@ -472,11 +633,13 @@ for (const order of ['the record, then the note', 'the note, then the record']) 
     world.working['src/a.ts'] = calls(1);
     await world.late(() => world.after());
     if (order === 'the record, then the note') await world.unwatched();
-    // Written by somebody else once the late look had read the files: not the command's.
+    // Written by somebody else after the command ended.
     world.working['src/b.ts'] = calls(1);
     const stop = await world.atStop();
-    assert.deepEqual(brokenIn(stop.open), ['src/a.ts']);
+    // Where commands ran unwatched after the late look, the record counts nothing.
+    assert.deepEqual(brokenIn(stop.open), order === 'the note, then the record' ? ['src/a.ts'] : []);
     assert.deepEqual(stop.elsewhere, []);
+    assert.deepEqual(stop.unchecked, UNFINISHED);
   });
 }
 
@@ -541,7 +704,7 @@ test("the session's note is written anew at every unwatched event, so that it sa
 
 /** A world whose listing can be made to fail, so that a look ends before it has the files. */
 async function failing(t: TestContext) {
-  const working: Record<string, string> = {};
+  const { working, times } = timed();
   const tree = createFakeSourceTree({ committed: { 'src/a.ts': calls(0), 'src/b.ts': calls(0) }, working });
   let broken = false;
   const flaky: SourceTree = {
@@ -549,7 +712,7 @@ async function failing(t: TestContext) {
     during: () => flaky,
     snapshot: (worktree) => (broken ? Promise.reject(new Error('no listing')) : tree.snapshot(worktree)),
   };
-  const world = await checking(t, { tree: flaky, worktree: '/fake' });
+  const world = await checking(t, { tree: flaky, worktree: '/fake' }, undefined, undefined, undefined, undefined, times);
   return {
     ...world,
     working,
@@ -597,47 +760,13 @@ test('a command that began unwatched and ends late leaves what a later, checked 
 });
 
 test('such a record is not filled in by a look that does not finish either', async (t) => {
-  const committed = { 'src/a.ts': calls(0), 'src/b.ts': calls(0) };
-  const working: Record<string, string> = {};
-  const tree = createFakeSourceTree({ committed, working });
-  let listing: () => Promise<void> = () => Promise.resolve();
-  const slow: SourceTree = {
-    ...tree,
-    during: () => slow,
-    snapshot: async (worktree) => {
-      await listing();
-      return tree.snapshot(worktree);
-    },
-  };
-  const clock = new FakeClock();
-  const world = await checking(t, { tree: slow, worktree: '/fake' }, clock);
+  const world = await stalling(t);
   await world.before('c1');
-  listing = () => Promise.reject(new Error('no listing'));
-  await assert.rejects(world.after('c1'), /no listing/);
-  listing = () => Promise.resolve();
+  await world.late(() => world.after('c1'));
   await world.unwatched();
-  working['src/b.ts'] = calls(1);
+  world.working['src/b.ts'] = calls(1);
   await world.before('c2');
-  let release = (): void => undefined;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  listing = () => held;
-  let ended = false;
-  // The look after a later command notes what each record's files are, also once its time is over.
-  const late = assert.rejects(
-    world.after('c2').finally(() => {
-      ended = true;
-    }),
-    /deadline/,
-  );
-  while (clock.pending() === 0 && !ended) await new Promise((resolve) => setImmediate(resolve));
-  await clock.advance(DIFF_CHECK_DEADLINE_MS);
-  await late;
-  const noted = readAfterCommand(world.ledger);
-  release();
-  listing = () => Promise.resolve();
-  await until(() => readAfterCommand(world.ledger) > noted, 'the late look did not note what it read');
+  await world.late(() => world.after('c2'));
   assert.deepEqual((await world.atStop()).open, []);
 });
 
@@ -1364,6 +1493,7 @@ for (const sub of ['hash-object', 'ls-files', 'worktree', 'ls-tree']) {
     world.stall(null);
     await world.before();
     change(1);
+    await changedEarlier(path.join(world.at.worktree, 'src/a.ts'));
     world.stall(sub);
     const after = await world.late(() => [world.after()]);
     assert.ok(after.length > 0);
@@ -1767,6 +1897,24 @@ test('at Stop a look before a command that never ended counts as one that did no
   await after;
   const stop = await world.atStop();
   assert.deepEqual([stop.open, stop.unchecked, stop.elsewhere], [[], UNFINISHED, []]);
+});
+
+test("with real git, a late look's command is held to its own files and not to what somebody wrote later", async (t) => {
+  const world = await held(t, { ...TWO, 'src/gone.ts': calls(0) });
+  await world.before();
+  world.write('src/a.ts', calls(1));
+  world.remove('src/gone.ts');
+  await changedEarlier(path.join(world.worktree, 'src'));
+  world.hold.listing = 1_000_000;
+  world.arm();
+  const late = assert.rejects(world.after(), /deadline/);
+  await world.reached();
+  await world.clock.advance(DIFF_CHECK_DEADLINE_MS);
+  await late;
+  // Into a file that is there, so that the folder says nothing new of the deleted one.
+  world.write('src/b.ts', calls(2));
+  const stop = await world.atStop();
+  assert.deepEqual([brokenIn(stop.open), stop.elsewhere, stop.unchecked], [['src/a.ts'], [{ path: 'src/b.ts' }], UNFINISHED]);
 });
 
 /** A file as some repositories hold it, with both line endings. */
