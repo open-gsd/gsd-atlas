@@ -64,6 +64,8 @@ export interface MapUse {
   /** INFERRED as soon as one step from the target to here is. */
   readonly confidence: Confidence;
   readonly handle: string;
+  /** True when the file of the use was read from content that is not written yet. */
+  readonly pending?: true;
 }
 
 /** One part of an answer, with who answered it. */
@@ -93,6 +95,8 @@ export interface FileUse {
   readonly of: readonly Target[];
   /** Those uses, by line. */
   readonly places: readonly UsePlace[];
+  /** True when the file was read from content that is not written yet. */
+  readonly pending?: true;
 }
 
 /** One test file that a change may break. */
@@ -108,6 +112,8 @@ export interface TestFile {
   readonly namedInText?: true;
   /** With `namedInText`: the lines that hold it, counted from 1. */
   readonly lines?: readonly number[];
+  /** As in {@link FileUse}. */
+  readonly pending?: true;
 }
 
 /** The affected tests, with the fixed words that say what the list may miss. */
@@ -188,7 +194,18 @@ export type GapCode =
   | 'precise_tier_missing'
   | 'bad_cursor'
   | 'list_changed'
-  | 'local_calls_missing';
+  | 'local_calls_missing'
+  // The gaps of a question about content that is not written yet.
+  | 'pending_answered_by_alpha'
+  | 'pending_not_read';
+
+/** The files of one question that were given as they will be. Only paths stand here: the content stays in the read. */
+export interface PendingPaths {
+  /** Answered from the given content: new content, or a file that goes away. */
+  readonly read: readonly string[];
+  /** Given, and not used: the answer has these files from the disk. */
+  readonly notRead: readonly string[];
+}
 
 export interface Gap {
   readonly code: GapCode;
@@ -261,6 +278,8 @@ export interface TouchAnswer {
   readonly degraded: readonly DegradedCode[];
   /** Absent when nothing was read. */
   readonly watermark?: Watermark;
+  /** The paths that were answered from content that is not written; absent where the question gave none. */
+  readonly pending?: readonly string[];
 }
 
 /** What each read of a back-end says beside its items. */

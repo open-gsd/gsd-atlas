@@ -10,6 +10,7 @@ import type {
   Gap,
   IncompleteReason,
   MapUse,
+  PendingPaths,
   SdkDeps,
   SdkFact,
   SdkUse,
@@ -21,7 +22,7 @@ import type {
 } from '../code-map/index.ts';
 import { StoreClosed, openCatalog } from '../fact-store/index.ts';
 import { okEnvelope } from '../facts/index.ts';
-import type { DegradedCode, Envelope, Request, Span, UntrustedEntry } from '../facts/index.ts';
+import type { DegradedCode, Envelope, PendingFile, Request, Span, UntrustedEntry } from '../facts/index.ts';
 import {
   NO_REFERRER_HINT,
   OUTPUT_TOO_LARGE_MESSAGE,
@@ -82,6 +83,8 @@ export interface ImpactQuestion {
   readonly worktree: string;
   readonly refs: readonly TargetRef[];
   readonly budgetTokens?: number | undefined;
+  /** Files as they will be; the question is answered as if they were written, and nothing of them is kept. */
+  readonly pending?: readonly PendingFile[] | undefined;
 }
 
 /** A path, and the line that may stand after it: `src/a.ts:12`. */
@@ -232,6 +235,7 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
         of: file.of.map(labelOf),
         places,
         ...(file.namedInText === true ? { named_in_text: true, lines: file.lines?.slice(0, PLACES_SHOWN) } : {}),
+        ...(file.pending === true ? { pending: true } : {}),
       });
     }
 
@@ -267,7 +271,8 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
     const tests = { ...sectionOf('tests'), note: answer.tests.note };
     const sections = { users: sectionOf('users'), tests, distant: sectionOf('distant'), subsystems: sectionOf('subsystems'), sdk: sectionOf('sdk') };
     const incomplete = incompleteOf(answer, SECTIONS.some((section) => cut.includes(section)), check, changedKept);
-    const data = { ...(incomplete === undefined ? {} : { incomplete }), targets, ...sections, gaps };
+    const pending = answer.pending === undefined ? {} : { pending: answer.pending.map(cleanField) };
+    const data = { ...(incomplete === undefined ? {} : { incomplete }), ...pending, targets, ...sections, gaps };
     const entries = [...cites.entries, ...declared];
     const envelope = okEnvelope(CODE_MAP_TOUCH_SCHEMA, data, [], {
       ...(cites.citations.length === 0 ? {} : { citations: cites.citations }),
@@ -335,7 +340,7 @@ export async function openSdk(file: string, range: string | null, types: readonl
 export function codeMapFor(tenant: Tenant, sdkOf: () => Promise<OpenedSdk>) {
   return {
     touch(request: Request, worktree: string, turn: Turn, question: ImpactQuestion): Promise<Envelope> {
-      return tenant.withReader(request, worktree, turn, async (view) => {
+      const run = async (view: ReadView, pending?: PendingPaths): Promise<Envelope> => {
         const sdk = await sdkOf();
         const backEnds = { alpha: createAlphaBackEnd({ reader: view.at, tree: view.text, config: view.config }) };
         const readText = async (of: string, file: string): Promise<string | null> => {
@@ -344,7 +349,7 @@ export function codeMapFor(tenant: Tenant, sdkOf: () => Promise<OpenedSdk>) {
         };
         const map = createCodeMap({ backEnds, sdk, readText });
         try {
-          const answer = await map.touch(question.refs, { worktree });
+          const answer = await map.touch(question.refs, { worktree, ...(pending === undefined ? {} : { pending }) });
           return await renderTouch(answer, { view, worktree, budgetTokens: question.budgetTokens });
         } catch (error) {
           if (error instanceof NotInRepo) return notIndexed();
@@ -355,7 +360,12 @@ export function codeMapFor(tenant: Tenant, sdkOf: () => Promise<OpenedSdk>) {
           map.close();
           sdk.close();
         }
-      });
+      };
+      const { pending } = question;
+      if (pending === undefined || pending.length === 0) return tenant.withReader(request, worktree, turn, run);
+      return tenant.withPending(request, worktree, turn, pending, (view) =>
+        run(view, { read: view.read, notRead: view.notRead.map((skipped) => skipped.path) }),
+      );
     },
   };
 }

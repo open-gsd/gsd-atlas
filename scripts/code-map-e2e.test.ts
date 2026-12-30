@@ -348,3 +348,38 @@ test('the five groups come as users, tests, distant files, subsystems and SDK us
   );
   assert.deepEqual(result.gaps, []);
 });
+
+test('atlas_impact answers over files that are not written yet, and the next answer is as before', async (t) => {
+  const { server } = await serve(t);
+  type Marked = Omit<Touched, 'users'> & {
+    readonly pending?: readonly string[];
+    readonly users: { readonly items: ReadonlyArray<FileRow & { readonly pending?: boolean }> };
+  };
+  const asked = async (args: Record<string, unknown>): Promise<Marked> =>
+    touched((await server.callTool('atlas_impact', { symbols: ['load'], ...args })).envelope) as Marked;
+  const rows = (answer: Marked) => answer.users.items.map((file) => [file.path, file.pending ?? false]);
+
+  const before = await asked({});
+  const answer = await asked({
+    pending: [
+      // A relative path of a file that is not on disk, one that goes away and one that is no source file.
+      { path: './e.ts', content: "import { load } from './a';\nload();\n" },
+      { path: 'c.ts', content: null },
+      { path: 'package.json', content: '{}' },
+    ],
+  });
+  assert.deepEqual(rows(answer), [
+    ['b.ts', false],
+    ['e.ts', true],
+  ]);
+  assert.deepEqual(answer.pending, ['c.ts', 'e.ts']);
+  assert.deepEqual(
+    answer.gaps.map((gap) => [gap.code, gap.about]),
+    [['pending_not_read', 'package.json']],
+  );
+  assert.equal(answer.users.items[1]?.places[0]?.citation === undefined, false, 'a line of the content is cited');
+
+  const after = await asked({});
+  assert.deepEqual(after, before);
+  assert.equal('pending' in after, false);
+});

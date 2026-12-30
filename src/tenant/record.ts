@@ -38,6 +38,23 @@ export function answerEvent(kind: string, envelope: Envelope, latencyMs: number)
   };
 }
 
+/** What the recorder keeps of one pending file: its path and the size of its content, null for one that is taken away. */
+function sizeOf(file: unknown): { readonly path: string | null; readonly bytes: number | null } {
+  const { path, content } = (typeof file === 'object' && file !== null ? file : {}) as { readonly path?: unknown; readonly content?: unknown };
+  return { path: typeof path === 'string' ? path : null, bytes: typeof content === 'string' ? Buffer.byteLength(content) : null };
+}
+
+/**
+ * The arguments of `request` as the recorder keeps them. Of `pending` content only the path and the size of each file are
+ * kept (plan 06-34, T-06-74): the content is not written down anywhere, however short it is.
+ */
+function keptArgs(request: Request): Record<string, unknown> | undefined {
+  if (typeof request.args !== 'object' || request.args === null || Array.isArray(request.args)) return undefined;
+  const args = request.args as Record<string, unknown>;
+  if (args['pending'] === undefined) return args;
+  return { ...args, pending: Array.isArray(args['pending']) ? args['pending'].map(sizeOf) : null };
+}
+
 /**
  * What the flight recorder keeps of a request that failed INSIDE the Tenant (plan 03-32): the tool and its arguments, the
  * outcome `internal_error` and a latency label, nothing of the error (its message can quote paths). It is what makes the
@@ -45,7 +62,7 @@ export function answerEvent(kind: string, envelope: Envelope, latencyMs: number)
  */
 export function flightFailure(request: Request, latencyMs: number, answerId: string): FlightEventInput | null {
   if (!ANSWERED.has(request.kind)) return null;
-  const args = typeof request.args === 'object' && request.args !== null && !Array.isArray(request.args) ? (request.args as Record<string, unknown>) : undefined;
+  const args = keptArgs(request);
   return {
     kind: 'answer',
     id: answerId,
@@ -75,7 +92,7 @@ export function flightAnswer(request: Request, envelope: Envelope, latencyMs: nu
   for (const citation of envelope.citations ?? []) {
     if (typeof citation.debug === 'string') handles.push(citation.debug);
   }
-  const args = typeof request.args === 'object' && request.args !== null && !Array.isArray(request.args) ? (request.args as Record<string, unknown>) : undefined;
+  const args = keptArgs(request);
   return {
     kind: 'answer',
     id: answerId,

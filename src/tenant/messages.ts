@@ -94,6 +94,14 @@ export function firstIndexFailed(): Envelope {
   );
 }
 
+/**
+ * A list of pending files that is not read (plan 06-34): the input and the rule it breaks, in the words of the Guide's
+ * other refusals, and never what the caller sent.
+ */
+export function pendingRefusedEnvelope(field: string, rule: string): Envelope {
+  return errorEnvelope('bad_request', `not a correct question: see ${field} (${rule})`);
+}
+
 /** The store closed itself (after a failed recovery) or was closed under a request. */
 export function storeUnavailableEnvelope(): Envelope {
   return errorEnvelope(

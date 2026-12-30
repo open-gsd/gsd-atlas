@@ -430,7 +430,9 @@ function impactBackend(touch: (question: ImpactQuestion) => Promise<Envelope>, r
     const refs = refsOf(named, asked.paths ?? [], rooted);
     const worktree = repo.worktree;
     if (refs.length === 0) return noTargetAnswer(worktree);
-    const reply = await touch({ worktree, refs, budgetTokens: asked.budget_tokens });
+    // Made a path from the worktree's root as `paths` are, so that one file has one name in the whole question.
+    const pending = asked.pending?.map(({ path: file, content }) => ({ path: rooted(file), content }));
+    const reply = await touch({ worktree, refs, budgetTokens: asked.budget_tokens, pending });
     return !reply.ok || symbols.length === named.length ? reply : { ...reply, hints: [...(reply.hints ?? []), MORE_SYMBOLS] };
   };
 }

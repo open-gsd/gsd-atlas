@@ -430,3 +430,19 @@ test('asking is not an attempt', async (t) => {
   const reply = await made.guide.tell({ id: 'e_edit', kind: 'before_action', action: 'edit', paths: ['src/1.ts'], session });
   assert.equal(reply.data?.kind, 'redirect');
 });
+
+test('content that is not written is refused by an intent that does not read it, and by size in words', async (t) => {
+  const made = await setup(t, { backends: { how: recording().backend, impact: recording().backend } });
+  const pending = [{ path: 'src/a.ts', content: 'SECRET' }];
+  const refused = async (input: unknown): Promise<string> => {
+    const reply = await made.guide.ask(input as AskRequest);
+    assert.equal(reply.ok, false, JSON.stringify(input).slice(0, 80));
+    assert.equal(JSON.stringify(reply).includes('SECRET'), false, 'a refusal repeats no content');
+    return reply.diagnostics[0]?.message ?? '';
+  };
+
+  assert.equal((await made.guide.ask({ intent: 'impact', paths: ['src/a.ts'], pending } as AskRequest)).ok, true);
+  assert.equal(await refused({ intent: 'how', symbols: ['x'], pending }), 'not a correct question: see pending (only `atlas_impact` reads it)');
+  const many = Array.from({ length: 51 }, (_, at) => ({ path: `src/${String(at)}.ts`, content: 'SECRET' }));
+  assert.equal(await refused({ intent: 'impact', pending: many }), 'not a correct question: see pending (at most 50 files and 1048576 bytes)');
+});

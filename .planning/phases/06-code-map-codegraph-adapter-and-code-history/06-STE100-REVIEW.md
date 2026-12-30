@@ -158,63 +158,78 @@ Words that stay as technical names with no entry in `GLOSSARY.md`: "store", "dri
 
 ## Results of plan 06-28: the answer of `atlas_impact`
 
-The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts yet.
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts checked them one time, after plan 06-33, and gave corrections. Each correction was compared with the code and then made. The reviewer did not read the texts again after these corrections.
 
 | Text | Test result | Reviewer result | What was changed |
 |------|-------------|-----------------|------------------|
-| `atlas_impact`, the description before the shared paragraphs | pass | open | The answer is now the definitions and the code that uses them directly. A file in `paths` can be named. A sentence on `gaps` is new. |
-| `src/code-map/messages.ts`, `GAPS.not_found` | pass | open | New. |
-| `src/code-map/messages.ts`, `GAPS.ambiguous` | pass | open | New. |
-| `src/code-map/messages.ts`, `GAPS.capped` | pass | open | New. |
-| `src/code-map/messages.ts`, `GAPS.no_target` | pass | open | New. |
-| `src/code-map/messages.ts`, `GAPS.not_routed` | pass | open | New. |
-| `src/code-map/messages.ts`, `GAPS.back_end_failed` | pass | open | New. |
-| `src/code-map/messages.ts`, `GAPS.back_end_unavailable` | pass | open | New. |
+| `atlas_impact`, the description before the shared paragraphs | pass | corrected | The answer is now the definitions and the code that uses them directly. A file in `paths` can be named. A sentence on `gaps` is new. After the review: "their definitions" is "these targets", "your symbols or files" is "the targets", and two sentences on the other files are one. |
+| `src/code-map/messages.ts`, `GAPS.not_found` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.ambiguous` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.capped` | pass | corrected | New. After the review: "Where the question has" is "If the question has". |
+| `src/code-map/messages.ts`, `GAPS.no_target` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.not_routed` | pass | corrected | New. After the review: "can answer" is "can give an answer to". |
+| `src/code-map/messages.ts`, `GAPS.back_end_failed` | pass | corrected | New. After the review: "could not give an answer to". The second sentence says that results can be missing, and a third one that an empty list does not show that there are no results. |
+| `src/code-map/messages.ts`, `GAPS.back_end_unavailable` | pass | corrected | New. After the review: the part "is necessary for this question", and a second sentence on an empty list. |
 
 ## Results of plan 06-29: `atlas_impact` groups files and lists affected tests
 
-The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts yet.
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts checked them one time, after plan 06-33, and gave corrections. Each correction was compared with the code and then made. The reviewer did not read the texts again after these corrections.
 
 | Text | Test result | Reviewer result | What was changed |
 |------|-------------|-----------------|------------------|
-| `atlas_impact`, the description before the shared paragraphs | pass | open | It names the files that use a target directly, the tests that a change can break and the files that use a target through other files. |
-| `src/code-map/messages.ts`, `GAPS.capped` | pass | open | The answer is in files now. It tells how to get more: a smaller question, a larger `budget_tokens` or `code_impact`. |
-| `src/code-map/messages.ts`, `GAPS.depth_zero` | pass | open | New. |
-| `src/code-map/messages.ts`, `GAPS.depth_reduced` | pass | open | New. |
-| `src/code-map/messages.ts`, `TEST_NOTES.may_be_missing` | pass | open | New. |
-| `src/code-map/messages.ts`, `TEST_NOTES.not_searched` | pass | open | New. |
+| `atlas_impact`, the description before the shared paragraphs | pass | corrected | It names the files that use a target directly, the tests that a change can break and the files that use a target through other files. After the review: "their definitions" is "these targets", "your symbols or files" is "the targets", and two sentences on the other files are one. |
+| `src/code-map/messages.ts`, `GAPS.capped` | pass | corrected | The answer is in files now. It tells how to get more: a smaller question, a larger `budget_tokens` or `code_impact`. After the review: "Where the question has" is "If the question has". |
+| `src/code-map/messages.ts`, `GAPS.depth_zero` | pass | corrected | New. After the review: Atlas "did not examine which files use the targets". |
+| `src/code-map/messages.ts`, `GAPS.depth_reduced` | pass | pass | New. |
+| `src/code-map/messages.ts`, `TEST_NOTES.may_be_missing` | pass | pass | New. |
+| `src/code-map/messages.ts`, `TEST_NOTES.not_searched` | pass | pass | New. |
 
 ## Results of plan 06-30: subsystems and SDK uses in `atlas_impact`
 
-The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts yet.
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts checked them one time, after plan 06-33, and gave corrections. Each correction was compared with the code and then made. The reviewer did not read the texts again after these corrections.
 
 | Text | Test result | Reviewer result | What was changed |
 |------|-------------|-----------------|------------------|
-| `atlas_impact`, the description before the shared paragraphs | pass | open | Two sentences are new: one on `subsystems` and one on `sdk`. |
-| `src/code-map/messages.ts`, `GAPS.sdk_facts_missing` | pass | open | New. |
+| `atlas_impact`, the description before the shared paragraphs | pass | corrected | Two sentences are new: one on `subsystems` and one on `sdk`. After the review: "their definitions" is "these targets", "your symbols or files" is "the targets", and two sentences on the other files are one. |
+| `src/code-map/messages.ts`, `GAPS.sdk_facts_missing` | pass | corrected | New. After the review: "for some of the symbols in `sdk`". |
 
 ## Results of plan 06-32: questions by kind through the Code Map
 
-The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts yet.
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts checked them one time, after plan 06-33, and gave corrections. Each correction was compared with the code and then made. The reviewer did not read the texts again after these corrections.
 
 | Text | Test result | Reviewer result | What was changed |
 |------|-------------|-----------------|------------------|
-| `src/code-map/messages.ts`, `GAPS.needs_symbol` | pass | open | New. |
-| `src/code-map/messages.ts`, `GAPS.precise_tier_missing` | pass | open | New. |
-| `src/code-map/messages.ts`, `GAPS.bad_cursor` | pass | open | New. |
-| `src/code-map/messages.ts`, `GAPS.list_changed` | pass | open | New. |
-| `src/code-map/messages.ts`, `GAPS.capped` | pass | open | Changed by plan 06-33. The words no longer name `code_impact`, and they say that only some questions have `budget_tokens`. |
-| `src/code-map/messages.ts`, `GAPS.local_calls_missing` | pass | open | New. |
-| `src/code-map/messages.ts`, `INCOMPLETE_LINE.files` | pass | open | New. |
-| `src/code-map/messages.ts`, `INCOMPLETE_LINE.no_files` | pass | open | New. |
-| `src/code-map/messages.ts`, `INCOMPLETE_WHY.name_found_in_text` | pass | open | New. |
-| `src/code-map/messages.ts`, `INCOMPLETE_WHY.computed_path` | pass | open | New. `load` is used as the technical verb of GLOSSARY.md. |
-| `src/code-map/messages.ts`, `INCOMPLETE_WHY.computed_path` (second form) | pass | open | Changed: it names `computed_total`. |
-| `src/code-map/messages.ts`, `INCOMPLETE_WHY.name_too_short` | pass | open | New. |
-| `src/code-map/messages.ts`, `INCOMPLETE_WHY.names_not_searched` | pass | open | New. |
-| `src/code-map/messages.ts`, `INCOMPLETE_WHY.more_names` | pass | open | New. |
-| `src/code-map/messages.ts`, `INCOMPLETE_WHY.list_capped` | pass | open | New. |
-| `src/code-map/messages.ts`, `INCOMPLETE_WHY.search_cut` | pass | open | New. |
-| `src/code-map/messages.ts`, `INCOMPLETE_WHY.files_changed` | pass | open | New. |
-| `src/code-map/messages.ts`, `INCOMPLETE_WHY.snapshot_moved` | pass | open | New. |
-| `src/code-map/alpha/answer.ts`, `COMPUTED` | not measured | open | New. The label stands for the path of an import that the program calculates when it runs. It uses the word of the mark `computed`. |
+| `src/code-map/messages.ts`, `GAPS.needs_symbol` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.precise_tier_missing` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.bad_cursor` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.list_changed` | pass | corrected | New. After the review: "after the first page" is "after the previous page", which is what the code compares. |
+| `src/code-map/messages.ts`, `GAPS.capped` | pass | corrected | Changed by plan 06-33. The words no longer name `code_impact`, and they say that only some questions have `budget_tokens`. After the review: "Where the question has" is "If the question has". |
+| `src/code-map/messages.ts`, `GAPS.local_calls_missing` | pass | corrected | New. After the review: "does not show calls to local names of the function". |
+| `src/code-map/messages.ts`, `INCOMPLETE_LINE.files` | pass | corrected | New. After the review: "this list" is `users`, `tests` or `distant`, the fields of the answer. |
+| `src/code-map/messages.ts`, `INCOMPLETE_LINE.no_files` | pass | corrected | New. After the review: "this list" is `users`, `tests` or `distant`. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.name_found_in_text` | pass | corrected | New. After the review: the text speaks of the lists and of a target. The reviewer gave "Files that are not in the lists contain the name of a target". A test file that only names a target in its text is in `tests` and can be the only such file, so the text now says that the lists do not show that the files use the name. The reviewer has not read this form. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.computed_path` | pass | corrected | New. `load` is used as the technical verb of GLOSSARY.md. After the review: `computed_total` counts the files that are not in `check_total` and have a calculated path with an unknown end. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.computed_path` (second form) | pass | corrected | Changed: it names `computed_total`. After the review: `computed_total` counts the files that are not in `check_total` and have a calculated path with an unknown end. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.name_too_short` | pass | pass | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.names_not_searched` | pass | pass | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.more_names` | pass | corrected | New. After the review: "The file" is "A file". |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.list_capped` | pass | corrected | New. After the review: "The list" is "A list". |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.search_cut` | pass | corrected | New. After the review: "the name" is "the names". |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.files_changed` | pass | pass | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.snapshot_moved` | pass | corrected | New. After the review: "this list" is "the lists". |
+| `src/code-map/alpha/answer.ts`, `COMPUTED` | not measured | corrected | New. The label stands for the path of an import that the program calculates when it runs. It uses the word of the mark `computed`. After the review: the label is `(calculated)`. The field names `computed` and `computed_total` did not change. |
+
+## Results of plan 06-34: content that is not written
+
+The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `src/guide/schema.ts`, the description of `pending` in the question tools | pass | open | New. |
+| `src/guide/ask.ts`, `PENDING_RULES.limits` | pass | open | New. The rule stands after the name of the field in a refusal. |
+| `src/guide/ask.ts`, `PENDING_RULES.intent` | pass | open | New. |
+| `src/tenant/follower-overlay.ts`, the four rules of a refusal of `pending`: the number of files, the number of bytes, the path of a file, and each path one time | not measured | open | New. |
+| `src/tenant/messages.ts`, `pendingRefusedEnvelope` | not measured | open | New. It joins the name of the field and the rule, as the refusal of a question does. |
+| `src/code-map/messages.ts`, `GAPS.pending_answered_by_alpha` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.pending_not_read` | pass | open | New. |
+| `docs/reference/mcp.md`, the row `pending` of the input table, the fields `pending` of the answer and of an item, and the section "Content that is not written" | not measured | open | New. |

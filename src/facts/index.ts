@@ -28,6 +28,8 @@ export type {
 export { DEGRADED_CODES, isDegradedCode } from './degraded.ts';
 export type { DegradedCode } from './degraded.ts';
 export type { Answer, Watermark } from './answer.ts';
+export { PENDING_LIMITS } from './pending.ts';
+export type { PendingFile } from './pending.ts';
 export { ANSWER_ID_PATTERN, SESSION_ID_PATTERN, createAnswerId, createSessionId, isAnswerId, isSessionId } from './answer-id.ts';
 export { PROTOCOL_VERSION, failEnvelope, okEnvelope } from './request.ts';
 export type {

@@ -6,7 +6,9 @@
  * Repository text stays in `untrusted_text` under that answer's own nonce: what the back-end put there, and the words of
  * a rule that no person approved.
  */
-import { failEnvelope, okEnvelope } from '../facts/index.ts';
+import { z } from 'zod';
+
+import { PENDING_LIMITS, failEnvelope, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Envelope, UntrustedText } from '../facts/index.ts';
 import type { GuideDeps } from './guide.ts';
 import { askRequestSchema } from './schema.ts';
@@ -292,10 +294,25 @@ function empty(profile: ProfileStatus, code: DegradedCode): Envelope<Answer> {
   return { ...okEnvelope(ANSWER_REPLY_SCHEMA, answerOf(null, profile), [], { tier: 'none' }), degraded: [code] };
 }
 
+/** The refusal of `pending` content, with the rule it breaks in words. */
+const PENDING_RULES = {
+  limits: `at most ${String(PENDING_LIMITS.files)} files and ${String(PENDING_LIMITS.bytes)} bytes`,
+  intent: 'only `atlas_impact` reads it',
+} as const;
+
 export async function ask(deps: GuideDeps, input: AskRequest): Promise<Envelope<Answer>> {
   const parsed = askRequestSchema.safeParse(input);
-  if (!parsed.success) return badRequest('question', parsed.error);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    const tooBig = first?.path[0] === 'pending' && first.code === 'too_big';
+    return badRequest('question', parsed.error, tooBig ? PENDING_RULES.limits : undefined);
+  }
   const request = parsed.data;
+  // Refused rather than left out: an answer about the files on disk could be read as one about this content.
+  if (request.pending !== undefined && request.intent !== 'impact') {
+    const unread = new z.ZodError([{ code: 'custom', path: ['pending'], message: 'not read by this intent', input: undefined }]);
+    return badRequest('question', unread, PENDING_RULES.intent);
+  }
   if (request.session !== undefined) deps.ledger.markConsulted(request.session.session_id, request.intent);
 
   const profile = profileOf(deps, request);

@@ -161,7 +161,7 @@ const CASES: readonly Case[] = [
     title: 'imports tells a computed import as one',
     question: { kind: 'imports', target: { path: 'h.ts' } },
     of: (answer) => itemsOf(answer).map((item) => [item.name, item.computed === true]),
-    expected: [['(computed)', true]],
+    expected: [['(calculated)', true]],
   },
   {
     title: 'impact gives each file that uses the symbol, with the direct users first',
