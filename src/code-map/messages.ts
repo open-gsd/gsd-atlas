@@ -15,15 +15,15 @@ export const GAPS: Readonly<Record<GapCode, string>> = {
   back_end_failed: 'A part of Atlas could not give an answer to this question. Results can be missing. An empty list does not show that there are no results.',
   back_end_unavailable: 'A part of Atlas that is necessary for this question is not available. An empty list does not show that there are no results.',
   sdk_facts_missing: 'Atlas does not have SDK facts for some of the symbols in `sdk`.',
-  stale: 'Atlas has not read all changes to the files. Results can be incorrect or missing. If `about` is a number, Atlas did not read that number of files.',
+  stale: 'Atlas has not read all changes to the files. Results can be incorrect or missing. If `about` is a number, Atlas did not read that number of files, or more.',
   needs_symbol: 'Give a symbol. This question is not about a file.',
   precise_tier_missing: 'This list has no compiler facts. Some results can be missing.',
   bad_cursor: 'Atlas did not use `cursor`. Ask the question again without it.',
   list_changed: 'The list changed after the previous page. A result can be missing. Ask the question again without `cursor`.',
   local_calls_missing: 'This list does not show calls to local names of the function. Read the function.',
   pending_answered_by_alpha:
-    'Atlas did not ask `codegraph`, because `codegraph` cannot read content that is not written. A different part of Atlas gave the answer.',
-  pending_not_read: 'Atlas did not use what `pending` gives for this file. If the file is on disk, the answer uses that file.',
+    'Atlas used its own index for this answer, because `codegraph` cannot read content that is not written.',
+  pending_not_read: 'Atlas did not use what `pending` gives for this file. The answer uses only what the index holds of the file on disk.',
 };
 
 /** The line at the top of an answer whose lists of users may miss files (D-15). */

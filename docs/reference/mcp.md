@@ -133,7 +133,7 @@ In each of these answers, `rules` and `facts` of `data` are empty, `approved_way
 | `path` | The file. |
 | `symbol` | In the list of a symbol only: its name. |
 | `commits` | At most 10 commits, newest first, from the commit that the worktree has checked out. Merge commits are not listed. |
-| `total` | The number of commits of the list. It is `null` when Atlas did not read all of them. |
+| `total` | The number of commits of the list. It is `null` when Atlas could not read or confirm all of them. |
 | `uncommitted` | `true` when the working tree or git's index differs from the last commit for this file. |
 | `cursor` | Present when more commits follow. |
 
@@ -158,9 +158,13 @@ With `since`, `atlas_history` compares a start with the working tree. Changes th
 | `commits` | At most 10 commits of the checked-out line that the start does not have, newest first. Merge commits are not there. |
 | `gaps` | What the answer does not have, each with `code`, `about` and `text`. |
 
-A session begins, for Atlas, at the first event or question of it that Atlas saw, in that worktree. Atlas then notes the commit and, for at most 2,000 changed files, the path and the hash of each. It does this in every repository where it hears of a session, with a confirmed profile or without one. The note stays in the session ledger on your machine. Atlas does not send it and, at this time, does not remove it. The reply to `session_start`, and to the event before a command, waits for this note. An edit hook starts no process, so where Atlas first hears of a session before an edit, it keeps the commit only. It also does so where the session can have changed files before the note. A gap then says that files in the list can have older changes. A file that was changed at the start and is the same at the time of the question is not listed.
+A session begins, for Atlas, at the first event or question of it that Atlas saw, in that worktree. Atlas then notes the commit and the number of changed files. When at most 2,000 files have changes, it also notes the path and the hash of each.
 
-The MCP server adds no session id to a question. Thus `session` for the start of your session needs the argument `session`; without it, the gap `since_no_session` says so. `symbols` and `cursor` do not go with `since`. `paths` narrows the comparison to those files. The comparison has 30 seconds.
+Atlas does this in every repository where it hears of a session, with a confirmed profile or without one. The note stays in the session ledger on your machine. Atlas does not send it and, at this time, does not remove it. The reply to `session_start`, and to the event before a command, waits at most 1.5 seconds for this note.
+
+An edit hook starts no process, so where Atlas first hears of a session before an edit, it keeps the commit only. It also does so where the session can have changed files before the note. A gap then says that files in the list can have older changes. A file that was changed at the start and is the same at the time of the question is not listed.
+
+The MCP server adds no session id to a question. Thus `session` for the start of your session needs the argument `session`. Without it, the gap `since_no_session` says so. `symbols` and `cursor` do not go with `since`. `paths` narrows the files and definitions to those files. It does not narrow the commits. The comparison has 30 seconds.
 
 #### When a rule changed
 
@@ -173,7 +177,7 @@ The MCP server adds no session id to a question. Thus `session` for the start of
 | `path` | The file of the rule, in the repository or in the shared folder. Absent where Atlas found none. |
 | `uncommitted` | `true` when the file differs from the last commit, and `null` where Atlas does not know. |
 | `changes` | At most 10 commits, newest first. `null` says that the history is not known, and a gap gives the cause. It does not say that nothing changed. |
-| `total` | The number of commits. It is `null` when Atlas did not read all of them. |
+| `total` | The number of commits. It is `null` when Atlas could not read or confirm all of them. |
 | `cursor` | As for the lists of commits. |
 | `gaps` | `code`, `about` and `text` of what the answer lacks. |
 
@@ -226,36 +230,36 @@ Each gap has a `code`, `about` (a path, a name, a commit or an empty string) and
 | `removed_by_commit` | The last commit does not have the file. The list is that of the path. |
 | `uncommitted_changes` | The file has changes that are not committed. |
 | `not_in_working_tree` | The working tree does not have the file. In a sparse checkout, this is also so for a file that is not checked out. |
-| `history_cut` | Atlas did not read all commits, so `total` is `null`. |
+| `history_cut` | Atlas could not read or confirm the full history, so older commits can be absent and `total` is `null`. |
 | `shallow_clone` | The clone is shallow, so older commits can be absent. |
 | `history_unavailable` | git did not give the history. |
 | `commit_missing` | git does not have a commit that the question needs. |
-| `capped` | The answer does not show all files or definitions. |
+| `capped` | The answer does not show all files, definitions or commits. |
 | `symbol_not_found` | No definition has the name. |
 | `symbol_not_committed` | The last commit does not have the definition. |
 | `symbol_place_unsure` | The number of definitions with this name changed, so the list can be that of a different one. |
 | `symbol_unread` | Atlas could not read the definitions, so the list is that of the file. |
 | `symbol_history_unavailable` | git did not give the history of the lines, so the list is that of the file. |
 | `name_new` | The name is new in the oldest commit of the list. |
-| `unknown_session` | `since`: Atlas did not see the session in this worktree. |
+| `unknown_session` | `since`: Atlas has no recorded start for the session in this worktree. |
 | `commit_not_found` | `since`: git does not have the commit. |
 | `session_start_files_unknown` | `since`: files in the list can have changes from before the session. |
 | `since_first_seen` | `since`: the start is the first event or question of the session that Atlas saw. |
 | `other_line` | `since`: the history of the last commit does not have the start commit. |
 | `merges_not_listed` | The commits shown do not include merge commits. |
 | `links_left_out` | `since`: links and submodules are not listed. |
-| `excluded_folders` | `since`: Atlas does not look into some tool and build folders. |
+| `excluded_folders` | `since`: files of some tool and build folders, and files that `.atlasignore` names, can be absent. |
 | `files_unread` | `since`: Atlas did not read all files in the time. |
 | `since_unfinished` | `since`: Atlas did not finish the comparison. |
 | `since_no_session` | `since`: the question has no session. |
 | `since_no_symbols` | `since`: `symbols` is not read. |
 | `symbols_uncompared` | `since`: Atlas could not compare the definitions of a file. |
-| `rule_not_found` | `rule`: no rule has this id. |
+| `rule_not_found` | `rule`: no rule has this id. For `environment-profile`, the working tree and the last commit have no profile. |
 | `rule_builtin` | `rule`: the rule is a part of Atlas and changes only with its version, which `text` gives. |
 | `rule_not_committed` | `rule`: no commit has the rule. |
 | `rule_ignored` | `rule`: git ignores the file of the rule. |
 | `rule_shared_not_set` | `rule`: your settings name no shared folder. |
-| `rule_shared_no_repository` | `rule`: the shared folder has no git repository of its own. |
+| `rule_shared_no_repository` | `rule`: the shared folder has no git repository of its own, or it is the home folder. |
 | `rule_shared_unavailable` | `rule`: git did not give the history of the shared folder. |
 | `rule_is_draft` | `rule`: the rule is a draft and does not apply. |
 | `rule_unread` | `rule`: a version of the rule does not read, so the changes of one commit are not given. |
@@ -351,11 +355,11 @@ One question takes at most 50 files and 1048576 bytes of content, and each path 
 
 Atlas reads the content for this question only. It does not write it to the index or to disk, and the next question sees the disk again. The record of the question holds the paths and sizes, not the content. The answer can cite lines of the content, as it cites lines of files. Atlas reads a file of `pending` with the grammar tier only, so a use in that file has the tier `grammar`.
 
-Atlas does not use an item when no language module reads its kind of file, such as `package.json` or `tsconfig.json`, when the index leaves its path out, or when its content can not be parsed. The gap `pending_not_read` names each such path, and the answer uses the file on disk, if it is there. The rules that leave a path out apply to files that are on disk, so Atlas reads the content of a new file that Git would ignore.
+Atlas does not use an item when no language module reads its kind of file, such as `package.json` or `tsconfig.json`, when the index leaves its path out, or when its content can not be parsed. The gap `pending_not_read` names each such path. For that file, the answer uses only what the index holds of the file on disk. The rules that leave a path out apply to files that are on disk, so Atlas reads the content of a new file that Git would ignore.
 
-Only the alpha back-end of the Code Map reads `pending`. Where Atlas would ask codegraph, it asks the alpha instead, and the answer has the gap `pending_answered_by_alpha`. At this time, the alpha back-end gives each answer.
+Only the alpha back-end of the Code Map reads `pending`. Where Atlas would ask codegraph, it asks the alpha instead. When the alpha gives the answer, the answer has the gap `pending_answered_by_alpha`. At this time, the alpha back-end gives each answer.
 
-The gap `stale` says that the back-end that answered has not read all changes to the files. `about` is the number of files that Atlas has not read. It is empty when the number is not known, for example when nothing watches the worktree. The answer then also has the degraded code `stale`. A file that Atlas read from `pending` is not in the number. A target that is not found can be in a new source file. Thus Atlas then also looks for the source files that the index can take and does not hold yet, and `about` gives their number. The state of each back-end is in [`code_map`](#code-map) of `atlas_status`.
+The gap `stale` says that the back-end that answered has not read all changes to the files. `about` is a number of files that Atlas has not read. More files than that can be unread. It is empty when the number is not known, for example when nothing watches the worktree. The answer then also has the degraded code `stale`. A file that Atlas read from `pending` is not in the number. A target that is not found can be in a new source file. Thus Atlas then also looks for the source files that the index can take and does not hold yet, and `about` gives their number. The state of each back-end is in [`code_map`](#code-map) of `atlas_status`.
 
 #### The incomplete field
 
