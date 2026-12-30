@@ -397,7 +397,10 @@ async function shellWrite(world: RuleWorld, pick: BrokenWay): Promise<void> {
     tool_input: { command: 'node make.js', description: 'Write a file' },
     tool_use_id: nextCall(),
   };
-  await world.hook('pre-tool-use', { ...call, hook_event_name: 'PreToolUse' });
+  const starting = { ...call, hook_event_name: 'PreToolUse' };
+  await world.hook('pre-tool-use', starting);
+  // The flow writes the file as the command would, so the look before the command has to have ended.
+  await world.looked(toTellEvent('PreToolUse', starting));
   world.repo.write(added('shelled'), pick.broken);
   const reply = await world.hook('post-tool-use', { ...call, hook_event_name: 'PostToolUse', tool_response: { stdout: '', stderr: '', interrupted: false } });
   assert.ok(reply.includes(pick.rule), 'the agent is told of the break right after the command');

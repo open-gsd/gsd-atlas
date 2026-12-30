@@ -86,6 +86,8 @@ async function shell(world: RuleWorld, session: string, event: 'PreToolUse' | 'P
   const { tool_response: response, ...call } = recorded;
   const body = event === 'PreToolUse' ? { ...call, hook_event_name: event } : { ...call, tool_response: response };
   const reply = await world.hook(event === 'PreToolUse' ? 'pre-tool-use' : 'post-tool-use', body);
+  // The script writes the file as the command would, so the look before the command has to have ended.
+  if (event === 'PreToolUse') await world.looked(toTellEvent(event, body));
   return reply === '' ? '' : String(claudeHookOutputSchema.parse(JSON.parse(reply)).hookSpecificOutput.additionalContext);
 }
 
