@@ -306,7 +306,9 @@ describe('the walk over past commits', () => {
     const collectGarbage = vm.runInNewContext('gc') as () => void;
     const used = (): number => {
       collectGarbage();
-      return process.memoryUsage().heapUsed;
+      // The heap and the byte buffers, so that kept parts of the output would be seen too.
+      const { heapUsed, arrayBuffers } = process.memoryUsage();
+      return heapUsed + arrayBuffers;
     };
     const MiB = 1024 * 1024;
     /** How much more is held after the last commit than after the 500th, and the most that was read ahead. */
