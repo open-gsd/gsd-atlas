@@ -23,10 +23,18 @@ function before(text: string, at: number): number | undefined {
   return pair !== undefined && pair > 0xffff ? pair : text.codePointAt(at - 1);
 }
 
-/** True when `word` stands in `line` with no letter of a name on either side of it. */
+const HYPHEN = 0x2d;
+
+/**
+ * True when `word` stands in `line` with no letter of a name on either side of it. A word with a `/` or a `.` is a path
+ * or a part of one: there a hyphen belongs to a name, and a line may write the separator as one or two backslashes.
+ */
 function holds(line: string, word: string): boolean {
-  for (let at = line.indexOf(word); at !== -1; at = line.indexOf(word, at + 1)) {
-    if (!inName(before(line, at)) && !inName(line.codePointAt(at + word.length))) return true;
+  const asPath = /[./]/.test(word);
+  const text = asPath ? line.replace(/\\{1,2}/g, '/') : line;
+  const goesOn = (code: number | undefined): boolean => inName(code) || (asPath && code === HYPHEN);
+  for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
+    if (!goesOn(before(text, at)) && !goesOn(text.codePointAt(at + word.length))) return true;
   }
   return false;
 }

@@ -234,11 +234,12 @@ const once = (gaps: readonly Gap[]): Gap[] => [...new Map(gaps.map((gap) => [`${
 function testSearch(deps: TouchDeps, asking: Asking, seen: (read: Watermark) => void): TestSearch | undefined {
   const alpha = deps.backEnds.alpha;
   if (alpha?.snapshot === undefined || alpha.searchText === undefined) return undefined;
-  return async (words) => {
+  return async (wordsFor) => {
     const snapshot = await alpha.snapshot!(asking.worktree);
     seen(snapshot.watermark);
-    const paths = [...snapshot.files.keys()].filter(isTestPath);
-    return alpha.searchText!(asking.worktree, words, { ...TEST_SEARCH, snapshot, paths, signal: asking.signal });
+    const files = [...snapshot.files.keys()];
+    const paths = files.filter(isTestPath);
+    return alpha.searchText!(asking.worktree, wordsFor(files), { ...TEST_SEARCH, snapshot, paths, signal: asking.signal });
   };
 }
 

@@ -128,7 +128,7 @@ The envelope's `tier` is the one of the code tool that answered. An answer about
 
 In each section, files with a smaller `hop` come first, then files with more uses, then paths in code-point order. Files that `named_in_text` marks come last, by path.
 
-A file is a test when its name ends in `.test.*` or `.spec.*`, or a folder of its path is `test`, `tests` or `__tests__`. The text search looks for the name of a target's file without its ending, as a whole word, in the indexed test files. A target that is a test file is not searched for.
+A file is a test when its name ends in `.test.*` or `.spec.*`, or a folder of its path is `test`, `tests` or `__tests__`. The text search looks in the indexed test files for the name of a target's file, as a whole word. It takes the name without its ending. When other indexed files have the same name, it adds the folder, such as `code-map/index`, and more folders until only one file has that name or the path is complete. For a file in the root whose name others have, it takes the name with its ending. In such a path, a hyphen is part of a name, and a separator written with backslashes is read as `/`. A target that is a test file is not searched for.
 
 One question follows at most 2 steps, shows at most 50 files in each section and takes about 5 seconds at most. The text search reads at most 2000 test files and 16 MiB. The token budget cuts files from the end, so `distant` is cut first. Each cut is told by the gap `capped`, whose `about` is `users`, `tests`, `distant`, `time`, or the symbol or path that the question gave.
 
