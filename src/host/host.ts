@@ -497,6 +497,11 @@ export function createHost(options: HostOptions): Host {
    * been idle for `idleEvictMs` (WR-10), when it is disposed and the next question makes a new one.
    */
   const historyModules = new Map<string, ModuleHost>();
+  /**
+   * One Source Tree for the history questions of each repository. It keeps what git said of a commit, so the pages after
+   * the first start no `git log`. It goes when the module host of those questions goes.
+   */
+  const timelineTrees = new Map<string, SourceTree>();
   function historyModuleHost(repoDir: string): ModuleHost {
     let found = historyModules.get(repoDir);
     if (found === undefined) {
@@ -509,6 +514,7 @@ export function createHost(options: HostOptions): Host {
   }
 
   async function disposeHistoryModule(repoDir: string): Promise<void> {
+    timelineTrees.delete(repoDir);
     const found = historyModules.get(repoDir);
     if (found === undefined) return;
     historyModules.delete(repoDir);
@@ -914,12 +920,6 @@ export function createHost(options: HostOptions): Host {
   }
 
   /**
-   * One Source Tree for the history questions of each repository. It keeps what git said of a commit, so the pages
-   * after the first start no `git log`.
-   */
-  const timelineTrees = new Map<string, SourceTree>();
-
-  /**
    * `ask history`: the commits of files and symbols. It passes what a code request passes. It is not one of the kinds
    * that are recorded and get an answer id, as the answer holds no fact that `explain` could open.
    */
@@ -927,21 +927,22 @@ export function createHost(options: HostOptions): Host {
     if (closed) return errorEnvelope('host_closed', 'This host was closed.');
     const { worktree } = question;
     const request: Request = { protocol: PROTOCOL_VERSION, kind: 'atlas_history', args: { repo: worktree }, worktree };
-    const made: Made = (tenant, root, turn, repo) => {
-      const tree = timelineTrees.get(repo.repoDir) ?? repo.tree;
-      timelineTrees.set(repo.repoDir, tree);
-      const shallow = (): boolean => existsSync(path.join(repo.identity.commonDir, 'shallow'));
-      // The module host of the history questions reads the files of commits; it is not disposed under a reading.
-      const parse = async (file: string, text: string, blob: string) => {
-        historyIdle.begin(repo.repoDir);
-        try {
+    const made: Made = async (tenant, root, turn, repo) => {
+      // In flight for the whole question, so neither the module host nor the kept commits are disposed under it (WR-10).
+      historyIdle.begin(repo.repoDir);
+      try {
+        const tree = timelineTrees.get(repo.repoDir) ?? repo.tree;
+        timelineTrees.set(repo.repoDir, tree);
+        const shallow = (): boolean => existsSync(path.join(repo.identity.commonDir, 'shallow'));
+        // The module host of the history questions reads the files of commits.
+        const parse = async (file: string, text: string, blob: string) => {
           const outcome = await historyModuleHost(repo.repoDir).extract(file, text, blob);
           return outcome.kind === 'facts' ? outcome.facts.symbols : undefined;
-        } finally {
-          historyIdle.end(repo.repoDir);
-        }
-      };
-      return historyFor(tenant, { repository: repo.identity.storeId, tree, shallow, parse })(request, root, turn, question);
+        };
+        return await historyFor(tenant, { repository: repo.identity.storeId, tree, shallow, parse })(request, root, turn, question);
+      } finally {
+        historyIdle.end(repo.repoDir);
+      }
     };
     return repoRequest(request, 'code_impact', context, made);
   }

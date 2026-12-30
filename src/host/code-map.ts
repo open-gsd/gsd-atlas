@@ -430,7 +430,9 @@ function renderPage(lists: readonly ChangeList[], whole: readonly HistoryGap[], 
       const shortened = fenceText(subject, nonce, Number.MAX_SAFE_INTEGER).length > fenced.length;
       return { id, date, text_ref: id, ...(shortened ? { cut: true } : {}) };
     });
-    gaps.push(...list.gaps.map((code) => ({ code, about: list.symbol ?? list.path })));
+    // With the file, so that two lists of one name are told apart.
+    const about = list.symbol === undefined ? list.path : `${list.symbol} (${list.path})`;
+    gaps.push(...list.gaps.map((code) => ({ code, about })));
     const cursor = list.after(page.length);
     return {
       path: cleanField(list.path),
