@@ -39,6 +39,7 @@ import { bundledCompilerDir, compilerForRequest } from './compiler.ts';
 import type { CompilerRequest } from './compiler.ts';
 import { countDeclaration, createStats, mapTarget } from './identity.ts';
 import type { Stats } from './identity.ts';
+import { NATIVE_SAMPLE_MS, createNativeMemory } from './native-memory.ts';
 import { PRECISE_LIMITS, PROTOCOL_VERSION, encodeRequest, parseResponse } from './protocol.ts';
 import type { Request, Response, Target } from './protocol.ts';
 import { createWorkerPool } from './pool.ts';
@@ -102,6 +103,10 @@ export interface TypeScriptResolverDeps {
   readonly rssLimitMb?: number | null;
   /** The sampler's period in milliseconds. Default: `precise.rssSampleMs`. */
   readonly sampleMs?: number;
+  /** The system whose way of reading the memory of a native program is used. Default: `process.platform`; a test sets it. */
+  readonly platform?: NodeJS.Platform;
+  /** How often that memory is read while a question runs. Default: {@link NATIVE_SAMPLE_MS}; a test sets it. */
+  readonly nativeSampleMs?: number;
   /** The machine's RAM in bytes. Default: `os.totalmem()`; a test injects it. */
   readonly totalMemBytes?: number;
   /**
@@ -126,11 +131,20 @@ export interface WorkerInfo {
   readonly rssMb: number;
   /** True when the worker's RSS sampler thread is running. */
   readonly sampler: boolean;
-  /** Programs the worker held after its last request (one per owner config in use), and its resident memory then. */
+  /**
+   * Programs the worker held after its last request (one per owner config in use), and the resident memory then: the
+   * worker's own, and with a native program the program's too, as the host last read it.
+   */
   readonly programs: number;
   readonly lastRssMb: number;
-  /** The largest resident memory the worker reported (at ready or after a request). */
+  /** The largest of those seen: what the worker reported (at ready or after a request) and what the host read. */
   readonly peakRssMb: number;
+  /**
+   * Whether the memory of the native program (TypeScript 7 or later) is in the two numbers above: `measured`;
+   * `not_measured` when it has not been read, or cannot be (Windows, a refused or failed process list, an unreadable
+   * `/proc`), and then only the worker's own watch and the V8 limit hold; `none` for a worker without a native program.
+   */
+  readonly nativeMemory: 'measured' | 'not_measured' | 'none';
 }
 
 /** What the relations path counted (plan 03-25). */
@@ -210,8 +224,14 @@ export interface CompilerWorker extends PoolWorker {
   exit: ExitInfo | undefined;
   info: ReadyInfo | undefined;
   programs: number;
+  /** The worker's own resident memory, as last reported or read. */
   lastRssMb: number;
   peakRssMb: number;
+  /** The memory of the processes below the worker, as last read; 0 while it is not measured. */
+  nativeMb: number;
+  nativeMemory: WorkerInfo['nativeMemory'];
+  /** True once the host ends the worker because it and its native program are over the limit together. */
+  overBudget: boolean;
   /**
    * The content hash of every compiler source path the worker has been told about (plan 03-29): the overlay of the first read it
    * served, then the overlay of the last one that told it of a change. Undefined until the first read. A worker starts with no
@@ -342,6 +362,8 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
   const heapMb = deps.heapMb ?? machine.heapMb;
   const rssLimitMb: number | undefined = deps.rssLimitMb === null ? undefined : (deps.rssLimitMb ?? machine.rssLimitMb);
   const sampleMs = deps.sampleMs ?? limits.rssSampleMs;
+  const nativeMemory = createNativeMemory({ runner: deps.runner, platform: deps.platform ?? process.platform });
+  const nativeSampleMs = deps.nativeSampleMs ?? NATIVE_SAMPLE_MS;
   // A test that chooses its own limits holds exactly that much of the budget; the pool default (the derived RSS limit) is
   // what every other worker holds.
   const explicit = deps.heapMb !== undefined || deps.rssLimitMb !== undefined;
@@ -384,6 +406,9 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       candidate.info = { pid: message.pid, compiler: message.compiler, rssMb: message.rssMb, sampler: message.sampler === true };
       candidate.lastRssMb = message.rssMb;
       candidate.peakRssMb = Math.max(candidate.peakRssMb, message.rssMb);
+      // TypeScript 7 and later check the program in a native program of their own, which the worker's watch does not see.
+      // A project whose 7.1 does not start is answered by the bundled 6.x, and the version says so.
+      candidate.nativeMemory = Number.parseInt(message.compiler.version, 10) >= 7 ? 'not_measured' : 'none';
       candidate.signal.resolve();
       return;
     }
@@ -421,7 +446,10 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       // the stream ended abnormally; the result below says how
     }
     const result = await candidate.stream.result;
-    const info = classifyExit(result.exitCode, result.signal, result.stderr, result.denied !== undefined, result.spawnError !== undefined);
+    // A worker the host ended for the sum left no marker: the host knows why it ended.
+    const info = candidate.overBudget
+      ? { memory: true, how: 'it and its native program were over the memory limit' }
+      : classifyExit(result.exitCode, result.signal, result.stderr, result.denied !== undefined, result.spawnError !== undefined);
     candidate.exit = info;
     if (info.memory) memory.pool.markMemoryStop(candidate.poolKey, latchKeys.get(candidate.poolKey) ?? '');
     candidate.signal.reject(exitFailure(info));
@@ -470,6 +498,9 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       programs: 0,
       lastRssMb: 0,
       peakRssMb: 0,
+      nativeMb: 0,
+      nativeMemory: 'none',
+      overBudget: false,
       seen: undefined,
       configKey: undefined,
     };
@@ -548,6 +579,56 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
     }
   }
 
+  /** Reads what the worker and its native program hold, and ends the worker when that is over the limit (plan 06-25). */
+  async function measureNative(candidate: CompilerWorker): Promise<void> {
+    const pid = candidate.info?.pid;
+    if (candidate.exit !== undefined || pid === undefined) return;
+    const measured = await nativeMemory.measure(pid);
+    // A worker that ended while it was read: what was read says nothing.
+    if (candidate.exit !== undefined) return;
+    if (measured === undefined) {
+      candidate.nativeMemory = 'not_measured';
+      candidate.nativeMb = 0;
+      return;
+    }
+    const sum = measured.workerMb + measured.nativeMb;
+    candidate.nativeMemory = 'measured';
+    candidate.lastRssMb = measured.workerMb;
+    candidate.nativeMb = measured.nativeMb;
+    candidate.peakRssMb = Math.max(candidate.peakRssMb, sum);
+    if (rssLimitMb !== undefined && sum > rssLimitMb) {
+      // The worker is ended through the runner's handle, and nothing else is ended: the native program's input closes.
+      candidate.overBudget = true;
+      candidate.stream.kill();
+    }
+  }
+
+  /**
+   * Run `work`, one question, on `candidate`. For a worker with a native program the memory is read while it runs and once
+   * when it ends, never two reads at once; a question that ends over the limit is answered `memory_budget` too.
+   */
+  async function watched(candidate: CompilerWorker, work: () => Promise<void>): Promise<void> {
+    if (candidate.nativeMemory === 'none') return work();
+    let reading: Promise<void> | undefined;
+    const read = (): Promise<void> =>
+      (reading ??= measureNative(candidate).finally(() => {
+        reading = undefined;
+      }));
+    const timer = setInterval(() => void read(), nativeSampleMs);
+    timer.unref();
+    try {
+      await work();
+    } finally {
+      clearInterval(timer);
+      // A read that started while the question ran, then one of the worker as the question left it.
+      await reading;
+      await read();
+    }
+    if (!candidate.overBudget) return;
+    if (candidate.exit === undefined) await new Promise<void>((resolve) => candidate.exitWaiters.add(() => resolve()));
+    throw new ResolverFailure('memory_budget', 'the compiler worker and its native program were over the memory limit');
+  }
+
   /**
    * Run `work` for each config of `groups`, on the worker of that config's compiler, one compiler after another. True when
    * any of them answered with the bundled compiler where it was not meant to, or was meant to because the project's cannot.
@@ -564,8 +645,10 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       const asked = [...groups].filter(([config]) => part.configs.includes(config));
       if (asked.length === 0) continue;
       await withWorker(project, part, contextKeyOf(context), async (candidate) => {
-        await sync(candidate, project, overlay, context);
-        for (const [config, members] of asked) await work(candidate, config, members);
+        await watched(candidate, async () => {
+          await sync(candidate, project, overlay, context);
+          for (const [config, members] of asked) await work(candidate, config, members);
+        });
         if (candidate.info?.compiler.source !== candidate.expectedSource || part.compiler.source === 'bundled') fallback = true;
       });
     }
@@ -633,7 +716,7 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
           if (message.programs !== undefined) candidate.programs = message.programs;
           if (message.rssMb !== undefined) {
             candidate.lastRssMb = message.rssMb;
-            candidate.peakRssMb = Math.max(candidate.peakRssMb, message.rssMb);
+            candidate.peakRssMb = Math.max(candidate.peakRssMb, message.rssMb + candidate.nativeMb);
           }
           resolve({ asked: message.asked, answered: message.answered });
         } else if (message.t === 'error') {
@@ -926,7 +1009,9 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
     relationStats: () => structuredClone(relationStats),
     stats: () => structuredClone(stats),
     info: () =>
-      live?.info === undefined ? undefined : { ...live.info, programs: live.programs, lastRssMb: live.lastRssMb, peakRssMb: live.peakRssMb },
+      live?.info === undefined
+        ? undefined
+        : { ...live.info, programs: live.programs, lastRssMb: live.lastRssMb + live.nativeMb, peakRssMb: live.peakRssMb, nativeMemory: live.nativeMemory },
     clearMemoryStop() {
       for (const poolKey of poolKeys()) memory.pool.clearMemoryStop(poolKey);
     },

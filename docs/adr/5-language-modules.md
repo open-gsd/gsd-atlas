@@ -140,3 +140,16 @@ The Open GSD team chose to evaluate the alpha's own indexer against codegraph si
 What carries over while the alpha back-end is in use: languages as data folders, the shared Grammar Engine, the tiers, grammars built from pinned upstream releases, and what counts as source. The `PreciseResolver` model becomes the Code Map's refiner seam, which applies precise Swift and TypeScript edges over any back-end's results. Platform facts move to the SDK Catalog ([33](33-sdk-catalog.md)). If the evaluation retires the alpha back-end, this record is retired with it.
 
 Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-29: TypeScript 7 in the compiler tier (Proposed)
+
+Sources: 06-CONTEXT.md D-25 and D-28; [3-trust-boundaries](3-trust-boundaries.md), the amendments on compiler trust; [4-command-runner](4-command-runner.md), amendment of the same date; `src/project-model/install.ts`, `src/precise-resolver/typescript/worker-7.ts` and `native-memory.ts`.
+
+This amendment is Proposed, like the record it amends. The earlier text stands unedited; where this section is more specific, it governs.
+
+1. **The compiler process has a side for TypeScript 7.** The one worker chooses its side when it starts: the 6.x interface inside its own process, or the synchronous interface of the project's TypeScript 7, which starts the native program as its child. This takes the place of the two adapters that decision 8 names, one of them on `unstable/sync`. The adapter id stays `typescript`.
+2. **Which compiler answers (D-28).** The project's own TypeScript is used when it is 6.x, or 7.1 or later with the `./sync` export. A project on 7.0.x, on another major or with none keeps the bundled compiler and the `compiler_fallback` message. This takes the place of point 2 of the amendment of 2026-10-18 for 7.1 and later.
+3. **Trust in a native program of the project.** The native program comes from the project's installed `node_modules`, as its JavaScript does, and runs with the user's rights under the risk that the trust record already accepts. It is used only when the package that holds it is inside the repository. Atlas names no program path. A program that does not start leaves the question to the bundled compiler.
+4. **No code of the repository through the interface.** `runExternalCode` stays unset, so no content mapper that a repository names is run.
+5. **Memory.** The native program counts against the memory budget with its worker. ADR 4's amendment of the same date says how it is read, and that Windows does not measure it.
+6. **The bundled compiler.** Whether it is 6.0.3 or a 7.x release is decided after a trial of both on gsd-core (D-25). Until then it is 6.0.3, and no dependency changes.

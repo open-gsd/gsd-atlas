@@ -8,8 +8,8 @@
  * path are chosen by the composition root, and the location of the project's own TypeScript travels in the first
  * stdin message, never in argv.
  *
- * The resident host launcher is a second exact shape of the same kind, used by `launchDetached` (`real.ts`), and the
- * linter worker a third (`eslintWorkerShape`).
+ * The resident host launcher is a second exact shape of the same kind, used by `launchDetached` (`real.ts`), the
+ * linter worker a third (`eslintWorkerShape`), and the macOS process list a fourth (`processListShape`).
  */
 import path from 'node:path';
 import type { BuiltinShape, CommandSpec } from './spec.ts';
@@ -70,7 +70,8 @@ export interface CompilerWorkerShapeOptions {
 
 /**
  * The one shape of Phase 3: Node, a heap flag of one to six digits, then the known worker file path; the environment may
- * hold only `GSD_ATLAS_WORKER=1`. The memory watch lives inside the worker, so no per-OS process listing is allowed.
+ * hold only `GSD_ATLAS_WORKER=1`. The worker watches its own memory from inside; the memory of a program the worker's
+ * compiler starts itself is read by the host, on macOS through `processListShape`.
  */
 export function compilerWorkerShape(options: CompilerWorkerShapeOptions): BuiltinShape {
   if (options.execPath === '') throw new TypeError('compilerWorkerShape: execPath must not be empty');
@@ -132,5 +133,23 @@ export function eslintWorkerShape(options: EslintWorkerShapeOptions): BuiltinSha
     executable: options.execPath,
     args: [{ literal: options.workerPath }],
     env: { GSD_ATLAS_WORKER: '^1$' },
+  };
+}
+
+/** The id of the process list, which the host reads to count the memory of a program that a compiler worker started. */
+export const PROCESS_LIST_ID = 'process-list';
+
+/**
+ * The one shape of the process list on macOS (ADR 4 amendment of 2026-12-29, proposed): `ps` by its absolute path, for
+ * every process, with the process id, the parent's id and the resident size, and no heading. Every argument is a literal
+ * and no environment key is allowed, so nothing a repository says can reach it. No runner accepts it unless its
+ * composition root injects this shape, which it does on macOS only.
+ */
+export function processListShape(): BuiltinShape {
+  return {
+    id: PROCESS_LIST_ID,
+    executable: '/bin/ps',
+    args: [{ literal: '-A' }, { literal: '-o' }, { literal: 'pid=,ppid=,rss=' }],
+    env: {},
   };
 }

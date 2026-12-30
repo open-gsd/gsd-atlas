@@ -10,6 +10,10 @@
  * mapper of the repository runs (T-06-51). The program is used only when the package that holds it is inside the
  * repository (T-06-50); `typescript` itself would search the folders above it as well.
  *
+ * The program ends with this process (plan 06-25): the worker loop calls `close` when its standard input ends, before it
+ * leaves, and the program of a killed worker ends because its own input closes. Its memory is not this process's, so the
+ * worker's watch does not see it; the host reads it (native-memory.ts).
+ *
  * Finding, the byte-order mark and non-ASCII text (7.1.2): a source file's `text` has no byte-order mark, so a position
  * needs no shift for it. Positions (`pos`, `end`, `getStart`) count UTF-16 code units, as JavaScript strings do, with
  * characters outside ASCII, surrogate pairs, U+2028 and CRLF line ends, so positions.ts reads the text as it is. The

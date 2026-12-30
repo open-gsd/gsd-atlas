@@ -348,3 +348,43 @@ describe('hostLauncherShape (the resident host launcher built-in)', () => {
     assert.equal(decision.allowed, false);
   });
 });
+
+describe('processListShape (the process list built-in, macOS)', () => {
+  const exact: CommandSpec = { executable: '/bin/ps', args: ['-A', '-o', 'pid=,ppid=,rss='], builtinId: 'process-list' };
+
+  it('the process list passes only in its exact form', () => {
+    assert.equal(typeof builtins.processListShape, 'function');
+    assert.equal(surface.processListShape, builtins.processListShape);
+    assert.equal(surface.PROCESS_LIST_ID, 'process-list');
+    const shape = builtins.processListShape();
+    assert.deepEqual(shape, {
+      id: 'process-list',
+      executable: '/bin/ps',
+      args: [{ literal: '-A' }, { literal: '-o' }, { literal: 'pid=,ppid=,rss=' }],
+      env: {},
+    });
+    const shapes = [SHAPE, shape];
+    assert.deepEqual(decide(exact, CTX, undefined, shapes), { allowed: true, via: 'builtin', builtinId: 'process-list' });
+
+    const others: Record<string, Partial<CommandSpec>> = {
+      'the bare name ps': { executable: 'ps' },
+      'another program path': { executable: '/usr/bin/ps' },
+      'a column with a command line': { args: ['-A', '-o', 'pid=,ppid=,rss=,args='] },
+      'another column': { args: ['-A', '-o', 'pid=,ppid=,vsz='] },
+      'one argument more': { args: ['-A', '-o', 'pid=,ppid=,rss=', '-E'] },
+      'one argument less': { args: ['-o', 'pid=,ppid=,rss='] },
+      'another order': { args: ['-o', 'pid=,ppid=,rss=', '-A'] },
+      'the columns joined to the option': { args: ['-A', '-opid=,ppid=,rss='] },
+      'a variable': { env: { LC_ALL: 'C' } },
+      'the marker of the workers': { env: { GSD_ATLAS_WORKER: '1' } },
+      'no builtin id': { builtinId: undefined },
+      'the compiler worker id': { builtinId: 'typescript-resolver' },
+    };
+    for (const [name, change] of Object.entries(others)) {
+      assert.equal(matchShape(shape, { ...exact, ...change }), false, name);
+      deniedBy({ ...exact, ...change }, shapes);
+    }
+    deniedBy(exact, 'none-passed');
+    deniedBy(exact, [SHAPE]);
+  });
+});

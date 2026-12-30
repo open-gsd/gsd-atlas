@@ -397,7 +397,7 @@ Every answer of a `code_` tool, of `atlas_status` and of `lang_list`, an error a
 | `rebuilding` | The store is being rebuilt. |
 | `watermark_moved` | The index advanced since the `more` cursor was issued. |
 | `memory_budget` | The compiler worker was stopped, or not started, because of the memory budget; answers come from the grammar tier. |
-| `compiler_fallback` | A compiler other than the project's own did the resolving, for example the bundled 6.0.3 because the project has none or has 7.x. The answer also carries an `info` diagnostic with the same code that names the case. |
+| `compiler_fallback` | A compiler other than the project's own did the resolving, for example the bundled 6.0.3 because the project has none or has 7.0. The answer also carries an `info` diagnostic with the same code that names the case. |
 | `needs_approval` | A tier exists but its command is not approved for this repository. A command that was denied at run time also leaves a `warning` diagnostic with the same code. |
 | `profile_unconfirmed` | No person has confirmed the environment profile, so every finding only advises. `atlas_tell` reports it, also for an event after a command and at Stop, where nothing is looked at without a confirmed profile; an intent tool shows the same state in `data.profile`. |
 | `no_rules` | No rule applies, or none exists yet, so nothing can block. `atlas_tell` reports it, and so does `atlas_how` or `atlas_impact` with no symbol. `atlas_tell` also reports it for an event after a command and at Stop without a confirmed profile, since nothing is looked at there. |
