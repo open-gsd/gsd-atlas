@@ -28,7 +28,7 @@ The command line has `find`, `refs`, `context`, `impact`, `explain`, `history`, 
 
 ### Precise tier
 
-The precise tier asks the TypeScript compiler. It is on by default for the `typescript` module. It uses the project's own TypeScript when that is a 6.x release, and otherwise the 6.0.3 copy that ships with gsd-atlas. A project with TypeScript 7.x is detected and answered by the shipped 6.0.3 copy, and the answer is `degraded` with `compiler_fallback`. A file that no usable `tsconfig.json` covers is answered by the grammar tier, and the answer carries `precise_unavailable`. See [the TypeScript support reference](typescript-support.md#compiler-selection).
+The precise tier asks the TypeScript compiler. It is on by default for the `typescript` module. It uses the project's own TypeScript when that is a 6.x release, or 7.1 or newer, and otherwise the 6.0.3 copy that ships with gsd-atlas, and the answer is then `degraded` with `compiler_fallback`. A project with TypeScript 7.0 is answered by the shipped copy. The memory of the native program of 7.1 is measured on macOS and Linux; on Windows, which is not supported in the alpha, it is not. A file that no usable `tsconfig.json` covers is answered by the grammar tier, and the answer carries `precise_unavailable`. See [the TypeScript support reference](typescript-support.md#compiler-selection).
 
 ### Rules and checks
 
@@ -47,7 +47,7 @@ A language module can declare a `precise.command`. It runs only after the user a
 - **Windows.** Windows is not supported in the alpha; see [Platforms](#platforms).
 - **Rule packs.** No rule pack is downloaded or shipped. The rules are the built-in ones, the files under a repository's `okf/` folder and the person's shared rule folder.
 - **Three of the Guide's questions.** `atlas_history`, `atlas_plan` and `atlas_review`, and the same words of `gsd-atlas ask`, answer `not_built`. A decision told with `atlas_tell` is not added to a memory.
-- **A TypeScript 7.x resolver.** A 7.x project is answered by the shipped 6.0.3 compiler.
+- **A TypeScript 7.0 resolver.** A 7.0 project is answered by the shipped 6.0.3 compiler.
 - **An importer for a module's `precise.command`.** The command is gated by approval and only its exit status, signal, time-out flag and duration are reported.
 - **Submission or automatic intake of diagnostics.** A diagnostics report and a bug bundle are files on this machine. Nothing is submitted.
 - **An MCP rating tool.** `gsd-atlas rate` is a command that a person runs; the host refuses it from an MCP server.

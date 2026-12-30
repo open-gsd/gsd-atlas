@@ -43,7 +43,7 @@ The answer is `answer_not_found`. The recorder keeps only the newest answers of 
 
 ## If the answer carries `compiler_fallback`
 
-A compiler other than the project's own did the resolving. `data.tiers.compiler.case` says why: `none` (the project has no TypeScript in `node_modules`), `project-7-unstable`, `project-7-sync` or `project-7-unknown-layout` (the project's TypeScript is 7.x), or `project-other`. To have the project's own compiler used, the project needs TypeScript 6.x installed; there is no resolver for 7.x. See [Compiler selection](../reference/typescript-support.md#compiler-selection).
+A compiler other than the project's own did the resolving. `data.tiers.compiler.case` says why: `none` (the project has no TypeScript in `node_modules`), `project-7-unstable` (7.0, or another 7.x without the published interface), `project-7-unknown-layout`, or `project-other`. A case of `project-7-sync` there means that the project's TypeScript 7.1 was chosen and its native program did not start; the answer's `compiler_fallback` diagnostic says so. To have the project's own compiler used, the project needs TypeScript 6.x, or 7.1 or newer with its platform package, in its `node_modules`. See [Compiler selection](../reference/typescript-support.md#compiler-selection).
 
 ## If it carries `memory_budget`
 
