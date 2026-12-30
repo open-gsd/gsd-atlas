@@ -299,7 +299,7 @@ export interface MapItem {
 
 /** What a back-end gives for one question by kind: every item it found, in any order. */
 export interface BackEndList extends BackEndRead {
-  /** What the ref named; empty for `definitions`, whose items are that. */
+  /** What the ref named; for `definitions` only the file that a path names, since the items are the definitions. */
   readonly targets: readonly Target[];
   readonly items: readonly MapItem[];
   /** `imports`: who imports the file; `items` is what it imports. */

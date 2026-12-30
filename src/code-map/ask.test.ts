@@ -264,6 +264,14 @@ test('a name that no file has is told', async (t) => {
   }
 });
 
+test('a file that defines nothing has an empty list of definitions, and a file that is not there is not found', async (t) => {
+  const world = await indexed(t, FILES);
+  const empty = await world.ask({ kind: 'definitions', target: { path: 'e.ts' } });
+  assert.deepEqual([gapsOf(empty), itemsOf(empty), empty.last], [[], [], true]);
+  const absent = await world.ask({ kind: 'definitions', target: { path: 'absent.ts' } });
+  assert.deepEqual([gapsOf(absent), absent.results], [['not_found'], undefined]);
+});
+
 /** `count` files that each call `load` of `a.ts` `calls` times. */
 function callingFiles(count: number, calls: number): Record<string, string> {
   const files: Record<string, string> = { 'a.ts': FILES['a.ts']! };

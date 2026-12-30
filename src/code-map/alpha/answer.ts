@@ -11,7 +11,7 @@ import type { RefItem } from '../../query/index.ts';
 import type { BackEndList, BackEndQuestion, MapItem, Target } from '../types.ts';
 import { asked } from './asked.ts';
 import type { Answering, Asked } from './asked.ts';
-import { definedAt, seen } from './reads.ts';
+import { definedAt, fileTarget, seen } from './reads.ts';
 import type { Reads } from './reads.ts';
 import { CALLED, callees, hierarchy } from './relatives.ts';
 
@@ -66,7 +66,9 @@ async function definitions(answering: Answering, question: BackEndQuestion): Pro
   const at = ref.line === undefined ? undefined : await definedAt(reader, file, ref.line, reads);
   if (at !== undefined) return { targets: [], items: [definitionItem(at)], capped: false, ...reads.get() };
   const defined = await definitionsIn(answering, file, reads);
-  return { targets: [], items: (defined?.records ?? []).map(definitionItem), capped: defined?.capped ?? false, ...reads.get() };
+  // A file that is there is the target, so that one without definitions is not told as one that is not there.
+  if (defined === null) return { targets: [], items: [], capped: false, ...reads.get() };
+  return { targets: [fileTarget(file)], items: defined.records.map(definitionItem), capped: defined.capped, ...reads.get() };
 }
 
 function referenceItem({ ref, edge }: RefItem, candidates: number): MapItem {
