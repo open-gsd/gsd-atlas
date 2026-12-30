@@ -64,7 +64,7 @@ for (const [what, other] of others) {
   });
 }
 
-test('verdicts are numbered in order, across reopening, under schema version 3', async (t) => {
+test('verdicts are numbered in order, across reopening, under schema version 4', async (t) => {
   const { file, open, dir } = setup(t);
   const one = await open();
   one.put(key('e_1'), first);
@@ -75,7 +75,7 @@ test('verdicts are numbered in order, across reopening, under schema version 3',
   two.close();
 
   const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  assert.equal(db.pragma('user_version'), 3);
+  assert.equal(db.pragma('user_version'), 4);
   assert.deepEqual(
     db.prepare('SELECT id, kind, recorded_seq FROM verdicts ORDER BY recorded_seq').all(),
     [
@@ -123,13 +123,13 @@ test('a ledger written by a newer Atlas is refused, not changed', async (t) => {
   const { open, file, dir } = setup(t);
   (await open()).close();
   const db = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  db.pragma('user_version', 4);
+  db.pragma('user_version', 5);
   const layout = db.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all();
   db.close();
   await assert.rejects(openLedger({ file, clock: new FakeClock() }), /newer/);
 
   const after = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  assert.equal(after.pragma('user_version'), 4);
+  assert.equal(after.pragma('user_version'), 5);
   assert.deepEqual(after.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all(), layout);
 });
 
@@ -176,7 +176,7 @@ test('a version 2 ledger keeps its verdicts', async (t) => {
   ledger.close();
 
   const after = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
-  assert.equal(after.pragma('user_version'), 3);
+  assert.equal(after.pragma('user_version'), 4);
   assert.deepEqual(after.prepare('SELECT id, recorded_seq FROM verdicts ORDER BY recorded_seq').all(), [
     { id: 'e_1', recorded_seq: 1 },
     { id: 'e_2', recorded_seq: 2 },
@@ -236,7 +236,7 @@ test('a version 2 ledger opened by two at once is upgraded once', async (t) => {
   db.exec('COMMIT');
 
   assert.deepEqual(await Promise.all(two.map(({ result }) => result)), [{ kept: first }, { kept: first }]);
-  assert.equal(db.pragma('user_version'), 3);
+  assert.equal(db.pragma('user_version'), 4);
 });
 
 test('an upgrade that fails leaves the version 2 ledger as it was', async (t) => {
@@ -508,4 +508,62 @@ test('a stored value of another shape is read as absent', async (t) => {
   ]);
   db.exec("UPDATE session_files SET hash = x'00' WHERE path = 'src/a.ts'");
   assert.deepEqual(ledger.knownFiles('/repo', 's1'), new Map([['src/b.ts', 'h2']]));
+});
+
+/** What version 3 added to a version 2 file, kept literal for the same reason. */
+const ADDED_BY_VERSION_3 = [
+  `CREATE TABLE redirects (repository TEXT NOT NULL, session_id TEXT NOT NULL, rule TEXT NOT NULL, target TEXT NOT NULL,
+    times INTEGER NOT NULL, PRIMARY KEY (repository, session_id, rule, target))`,
+  `CREATE TABLE snapshots (repository TEXT NOT NULL, session_id TEXT NOT NULL, command_id TEXT NOT NULL, snapshot TEXT NOT NULL,
+    stored_seq INTEGER NOT NULL, PRIMARY KEY (repository, session_id, command_id))`,
+  'CREATE TABLE open_breaks (repository TEXT NOT NULL, session_id TEXT NOT NULL, breaks TEXT NOT NULL, PRIMARY KEY (repository, session_id))',
+  'CREATE TABLE stop_holds (repository TEXT NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY (repository, session_id))',
+  `CREATE TABLE session_files (repository TEXT NOT NULL, session_id TEXT NOT NULL, path TEXT NOT NULL, hash TEXT,
+    PRIMARY KEY (repository, session_id, path))`,
+  'CREATE TABLE notices (repository TEXT NOT NULL, notice TEXT NOT NULL, PRIMARY KEY (repository, notice))',
+  'CREATE TABLE surfaces (surface TEXT PRIMARY KEY, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL)',
+];
+
+test('a version 3 ledger keeps its verdicts, gets the table of reviews, and no later open runs a step', async (t) => {
+  const { db, open, dir, file } = await version2(t);
+  for (const statement of ADDED_BY_VERSION_3) db.exec(statement);
+  db.pragma('user_version', 3);
+  db.close();
+
+  const one = await open();
+  assert.deepEqual([one.get(key('e_1')), one.get(subagents)], [first, second]);
+  one.close();
+  const after = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+  assert.equal(after.pragma('user_version'), 4);
+  const layout = after.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all();
+  assert.ok(layout.some((entry) => entry.name === 'exception_reviews'));
+  after.close();
+
+  // A step run again would fail: its table is there already.
+  (await open()).close();
+  const again = dir.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+  assert.deepEqual(again.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all(), layout);
+});
+
+const RULES = 'hash-of-the-rules';
+
+test('the exceptions to review are kept per repository and worktree, under the rules they were found by', async (t) => {
+  const { open } = setup(t);
+  const one = await open();
+  assert.deepEqual(one.exceptionReviews('store', '/repo', RULES), []);
+  one.setExceptionReviews('store', '/repo', RULES, ['repo/b', 'repo/a', 'repo/b']);
+  one.setExceptionReviews('store', '/linked', RULES, ['repo/c']);
+  one.close();
+
+  const two = await open();
+  const listed = (repository: string, worktree: string, rules = RULES) => two.exceptionReviews(repository, worktree, rules);
+  assert.deepEqual(listed('store', '/repo'), ['repo/a', 'repo/b']);
+  assert.deepEqual(listed('store', '/linked'), ['repo/c']);
+  assert.deepEqual([listed('other', '/repo'), listed('store', '/repo', 'other rules')], [[], []]);
+
+  // The list is replaced as a whole, and an empty one removes it.
+  two.setExceptionReviews('store', '/repo', 'other rules', ['repo/d']);
+  assert.deepEqual([listed('store', '/repo'), listed('store', '/repo', 'other rules')], [[], ['repo/d']]);
+  two.setExceptionReviews('store', '/repo', 'other rules', []);
+  assert.deepEqual([listed('store', '/repo', 'other rules'), listed('store', '/linked')], [[], ['repo/c']]);
 });
