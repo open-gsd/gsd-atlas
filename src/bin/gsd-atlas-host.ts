@@ -58,6 +58,8 @@ export interface ResidentHostOptions {
   readonly watchLifetime?: typeof watchHostLifetime;
   /** What Node's API data is downloaded through. `serve` passes the process's `fetch`; absent, nothing is. */
   readonly fetch?: typeof fetch;
+  /** TEST HOOK. See `composeHost`. */
+  readonly diffBeforeWaitMs?: number;
 }
 
 export type ResidentHost =
@@ -97,6 +99,7 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     resident: true,
     background: true,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    ...(options.diffBeforeWaitMs === undefined ? {} : { diffBeforeWaitMs: options.diffBeforeWaitMs }),
     hookPort: () => hookPortState,
     hookRefusals: () => hookRefusals,
     // The port is the one of this start. The range is read each time, so one set while this host runs is said at once.

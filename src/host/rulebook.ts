@@ -859,14 +859,16 @@ export function composeRulebook(options: ComposeRulebookOptions): HostRulebook {
     const { breaks, advice, unchecked } = await faultsOf.run(faults, () => judge(input, { facts, analyser: analyserNow() }));
     // The judge names a rule and key once for a file, with how often it is used there.
     const usedIn = (finding: Finding, mark: Pick<FoundUse, 'advice_only'> = {}) => ({ use: { ...told(finding), ...mark }, times: finding.uses ?? 1 });
-    // What only advises because the file may be meant for a browser is counted too, so that it is not new later (D-54).
-    const shared = advice.filter((finding) => finding.shared === true);
+    // A use that only advises is counted too, so that a command that adds one is told of it once and it is not new later:
+    // of an advising or lowered rule, and in a file that may be meant for a browser (D-54). The judge counts the uses of
+    // these, and of nothing that only advises since its text does not parse.
+    const advised = advice.filter((finding) => finding.uses !== undefined);
     // Where the rules of the repository or the shared folder are listed as a whole, those that did load still tell.
     const loaded = unchecked.some(({ rule_id }) => rule_id === 'repo' || rule_id === 'shared')
       ? { loaded: rules.rules.map(({ scope, id }) => `${scope === 'shared' ? 'shared' : 'repo'}/${id}`) }
       : {};
     const answer: KeptAnswer = {
-      found: [...breaks.map((each) => usedIn(each)), ...shared.map((each) => usedIn(each, { advice_only: true }))],
+      found: [...breaks.map((each) => usedIn(each)), ...advised.map((each) => usedIn(each, { advice_only: true }))],
       unchecked,
       ...loaded,
     };

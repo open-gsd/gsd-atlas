@@ -742,6 +742,20 @@ test('the hold and the open breaks survive a restart', async (t) => {
   assert.equal((await told(reopened, stopping('s_2'))).kind, 'escalate');
 });
 
+test('advice is told after a shell command', async (t) => {
+  const { guide, judgement, ledger } = await judging(t, { ...nothing, advice: [added()], checked: [RULE] });
+  const advised = await told(guide, commanded('c_1'));
+  assert.ok(advised.kind === 'proceed');
+  assert.deepEqual(advised.advice?.map((each) => each.path), ['src/a.ts']);
+  assert.match(String(advised.context), /^Advised, not enforced: .*in src\/a\.ts: /);
+  assert.deepEqual(openIn(ledger), [], 'advice holds nothing');
+
+  judgement.current = { ...nothing, breaks: [added('src/b.ts')], advice: [added()], checked: [RULE] };
+  const both = await told(guide, commanded('c_2'));
+  assert.ok(both.kind === 'redirect');
+  assert.deepEqual([both.path, both.advice?.map((each) => each.path)], ['src/b.ts', ['src/a.ts']]);
+});
+
 test('nothing is blocked before a command', async (t) => {
   const { guide } = await judging(t);
   const data = await told(guide, { id: 'c_1', kind: 'before_action', action: 'command', session });

@@ -1079,7 +1079,8 @@ test('a file is judged again when its text, its path or what it is judged by cha
   const lowering = readLoweringConcept('quiet', "---\ntype: Rule Lowering\nx-atlas-lowering: {rule: atlas/experimental-api}\ngenerated: {by: agent:helper, at: '2025-12-01T00:00:00Z'}\nverified: {by: \"human:reviewer\", at: '2026-01-01T00:00:00Z'}\n---\nToo much at once.\n");
   assert.ok(lowering.ok, JSON.stringify(lowering));
   made.state.rules = { ...made.state.rules, lowerings: [{ id: 'quiet', scope: 'repository', concept: lowering.value }] };
-  assert.deepEqual(await again('a lowered rule'), []);
+  // A lowered rule only advises: its use is still found, so that a command that adds one is told of it.
+  assert.deepEqual(await again('a lowered rule'), ['atlas/experimental-api']);
 
   await widgetFacts(made.catalogFile, '2026-12-24T00:00:00.000Z');
   await again('new facts');

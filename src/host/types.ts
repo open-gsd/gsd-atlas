@@ -130,6 +130,11 @@ export interface HostOptions {
   readonly version?: string;
   /** How long one look of the diff check may take, for tests on a busy machine. Default: `DIFF_CHECK_DEADLINE_MS`. */
   readonly diffDeadlineMs?: number | undefined;
+  /**
+   * How long a command waits for the look before it at most, for tests that change files the moment the command is let
+   * go. Default: `BEFORE_WAIT_MS`.
+   */
+  readonly diffBeforeWaitMs?: number | undefined;
   /** False: record no metrics. Default true. */
   readonly metrics?: boolean;
   /**

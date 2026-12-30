@@ -61,7 +61,7 @@ import { originalOf } from '../sdk/index.ts';
 import { CHECK_SCHEMA, CheckRefused, runCheck } from './check.ts';
 import type { CheckRequestDeps } from './check.ts';
 import { createDiffCheck } from './diff-check.ts';
-import type { DiffCheck, LeftFile } from './diff-check.ts';
+import type { LooksUnderWay, DiffCheck, LeftFile } from './diff-check.ts';
 import { createKeptHashes } from '../source-tree/index.ts';
 import { factsRange } from './facts.ts';
 import type { FactsKeeper } from './facts.ts';
@@ -117,6 +117,8 @@ export interface ComposeGuideOptions {
   readonly clock: Clock;
   /** See `HostOptions.diffDeadlineMs`. */
   readonly diffDeadlineMs?: number | undefined;
+  /** See `HostOptions.diffBeforeWaitMs`. */
+  readonly diffBeforeWaitMs?: number | undefined;
   /** The directory a question that names no repository is about. */
   readonly cwd: string;
   /** The code tools as this caller may use them: the path a `code_*` request takes. */
@@ -807,6 +809,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
 
   /** The files that sessions changed: a look before a command judges those first. */
   const changedBySessions = new Set<string>();
+  /** The looks before commands that go on beside their command. */
+  const looksUnderWay: LooksUnderWay = new Map();
   /** The file hashes of the last looks, for the looks to come. */
   const keptHashes = createKeptHashes();
 
@@ -823,9 +827,11 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         rulebook.findingsOf?.(repo, file, content, reading, look) ?? Promise.resolve({ findings: null, unchecked: [] }),
       clock,
       changed: changedBySessions,
+      looks: looksUnderWay,
       hashes: keptHashes,
       expecting: (repo, files, changed) => rulebook.keepAnswersFor?.(repo, files, changed),
       ...(options.diffDeadlineMs === undefined ? {} : { deadlineMs: options.diffDeadlineMs }),
+      ...(options.diffBeforeWaitMs === undefined ? {} : { beforeWaitMs: options.diffBeforeWaitMs }),
     });
   }
 
@@ -873,10 +879,10 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       if (diffCheck === undefined) return undefined;
       const found =
         event.kind === 'stop'
-          ? { breaks: [], ...(await diffCheck.atStop(at, event.session)) }
+          ? { breaks: [], advice: [], ...(await diffCheck.atStop(at, event.session)) }
           : await diffCheck.after(at, event.session, event.id);
-      const { breaks, open, unread, resolved, unchecked, elsewhere } = found;
-      const looked = { breaks, open, unread, elsewhere, advice: [], unchecked, checked: [] };
+      const { breaks, advice, open, unread, resolved, unchecked, elsewhere } = found;
+      const looked = { breaks, open, unread, elsewhere, advice, unchecked, checked: [] };
       if (reading === undefined || !maybeInForce(reading)) return { ...looked, resolved };
       // The committed profile may be in force: nothing is proved gone and no rule counts as decided.
       const undecided = await everyRule(at, reading, 'rule_unreadable');
@@ -1185,6 +1191,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
 
     async close() {
       closed = true;
+      // A look that goes on beside a command still writes its record, and each ends by its deadline.
+      await Promise.all([...looksUnderWay.values()].map((look) => look.rest.catch(() => undefined)));
       const ledger = await opening?.catch(() => undefined);
       opening = undefined;
       ledger?.close();

@@ -69,6 +69,8 @@ interface World {
   readonly installed: Record<string, readonly Group[]>;
   /** Close the host and serve again from the same directories, as after a restart. */
   restart(): Promise<void>;
+  /** A person lowers a built-in rule here to advice, and commits that. */
+  lower(rule: string): Promise<void>;
 }
 
 async function freePort(): Promise<number> {
@@ -198,7 +200,9 @@ async function world(t: TestContext, more = 0): Promise<World> {
   catalog.close();
 
   const serve = async () => {
-    const started = await serveResidentHost({ env, home, cwd: repo.dir, stderr: { write: () => true }, onStopped: () => {} });
+    // A case changes files the moment its command is let go. No case here is about how long a command waits, so it waits
+    // for the whole look, and a busy machine does not decide one.
+    const started = await serveResidentHost({ env, home, cwd: repo.dir, stderr: { write: () => true }, onStopped: () => {}, diffBeforeWaitMs: 60_000 });
     assert.ok(started.role === 'serving', `the host serves: ${started.role}`);
     return started;
   };
@@ -243,6 +247,14 @@ async function world(t: TestContext, more = 0): Promise<World> {
       host = await serve();
       await loaded(made);
     },
+    async lower(rule) {
+      const change = { repo: repo.dir, change: { op: 'lower', rule, reason: 'Advice while the rewrite runs.' } };
+      const previewed = await ask(client, 'rules_preview', change);
+      assert.equal(previewed.ok, true, JSON.stringify(previewed.diagnostics));
+      const applied = await ask(client, 'rules_apply', { ...change, sha256: (previewed.data as { readonly sha256: string }).sha256, human_id: 'reviewer' });
+      assert.equal(applied.ok, true, JSON.stringify(applied.diagnostics));
+      await repo.commitAll('lower a rule');
+    },
   };
   // The session's first event, which its command hook tells over the socket.
   const start = toTellEvent('SessionStart', fixture(made, 'session-start-startup.json'));
@@ -270,6 +282,19 @@ test('the same change through a shell escalates', async (t) => {
   assert.match(String(second.systemMessage), ESCALATION);
   // Atlas changes no file.
   assert.equal(held(made, 'src/farewell.ts'), BROKEN);
+});
+
+test('what a command added and a rule only advises on is told after it, once', async (t) => {
+  const made = await world(t);
+  await made.lower('atlas/experimental-api');
+
+  const told = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  assert.match(told, /^Advised, not enforced: atlas\/experimental-api for node:widgets#frobnicate in src\/farewell\.ts: /m);
+  assert.doesNotMatch(told, ALREADY_WRITTEN);
+
+  const again = await command(made, () => put(made, 'src/farewell.ts', `${BROKEN}// again\n`));
+  assert.doesNotMatch(again, /Advised, not enforced:/);
+  assert.equal((await atStop(made)).decision, undefined);
 });
 
 test('a shell write of a new break is redirected as written, and a corrected file holds nothing', async (t) => {
@@ -349,13 +374,14 @@ test('Stop still holds after a restart', async (t) => {
   assert.match(String(first.reason), ALREADY_WRITTEN);
 });
 
-test('a global that browsers have too is told after a command only in a file that loads a Node module', async (t) => {
+test('a global that browsers have too holds after a command only in a file that loads a Node module, and is advised elsewhere', async (t) => {
   const made = await world(t);
   const BARE = 'new Sprocket();\n';
   const NODE = `import 'node:fs';\n${BARE}`;
 
-  // The answer may still name rules that could not be checked, so it is only asked not to name the global.
-  assert.doesNotMatch(await command(made, () => put(made, 'src/page.ts', BARE)), /Sprocket/);
+  const page = await command(made, () => put(made, 'src/page.ts', BARE));
+  assert.match(page, /^Advised, not enforced: .*global#Sprocket in src\/page\.ts: /m);
+  assert.doesNotMatch(page, ALREADY_WRITTEN);
   assert.deepEqual(await atStop(made), {});
 
   // The use was counted before, so loading a Node module later makes it no new one.

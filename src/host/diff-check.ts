@@ -5,11 +5,21 @@
  *
  * A session is held only to uses it added. A use is counted per rule and key, and over all files a command changed, so
  * that a move adds none. A file that matches HEAD after a command brings no break: what it holds is committed, so commit
- * and CI judge it, and HEAD may have moved because the command brought commits in.
+ * and CI judge it, and HEAD may have moved because the command brought commits in. A file whose bytes are those HEAD has
+ * matches it, also where git would convert its line endings into another blob: nobody changed it.
+ *
+ * A use that only advises is counted the same way. One the command added is given as advice, and holds nobody.
  *
  * What the rules could not tell is asked per rule: a use is not counted where a count that was recorded before the command
  * is of a rule that was not loaded, or of a source of facts that was missing. So a use of a rule that was not loaded
  * before, in a file that was already changed before the command and that the command changes again, is not counted.
+ *
+ * A command waits `BEFORE_WAIT_MS` at most for the look before it, and the rest of that look goes on beside the command.
+ * Until it ends the command has a note as its record. A look after it, or Stop, waits for the record within its own
+ * deadline. What the look read once the command was let go is kept only where the file system says that the file was not
+ * changed since: else the file is one the look did not reach. So a file the command changed early is said to be
+ * unchecked, never unchanged, and no use is told as new that may have come from it. Commands that begin while no command
+ * of a look has been let go, and the session has edited nothing, share that look.
  *
  * A look that does not finish, at its deadline or by a fault, loses nothing. One before a command keeps what it got:
  * the hash of every file, then what the uncommitted files hold, as far as its time lets it. A file it did not reach is
@@ -42,6 +52,12 @@ import { writtenForPerson } from './person-writes.ts';
 
 /** How long one look at the working tree may take before the event goes on without it. */
 export const DIFF_CHECK_DEADLINE_MS = 1_500;
+/** How long a command waits for the look before it. The rest of the look goes on beside the command. */
+export const BEFORE_WAIT_MS = 300;
+/** How far behind the clock the time a file system gives a change may be: some step in ticks of the kernel. */
+const FILE_TIME_SLACK_MS = 20;
+/** The largest file that is compared with HEAD byte for byte: git is not asked for a larger blob. */
+const CONVERTED_MAX_BYTES = 2 * 1024 * 1024;
 /** The part of its time that a look before a command leaves for writing its record. */
 const WRITING_SHARE = 0.2;
 /** How many files that sessions changed are remembered for the order of a look: the oldest is dropped first. */
@@ -77,6 +93,8 @@ export interface DiffResult extends StopResult {
   readonly changes: readonly FileChange[];
   /** The breaks the command added. */
   readonly breaks: readonly JudgedBreak[];
+  /** The uses the command added that a rule only advises on. */
+  readonly advice: readonly JudgedBreak[];
 }
 
 /** A file as a tool call leaves it; a null text is one that is deleted or moved away. */
@@ -85,12 +103,36 @@ export interface LeftFile {
   readonly text: string | null;
 }
 
+/** A command that was let go. `rest` settles when the look before it has ended, and rejects as that look did. */
+export interface Started {
+  readonly rest: Promise<void>;
+}
+
+/** A look before one or more commands that has not ended. */
+export interface LookUnderWay {
+  /** The worktree and the session it looks for. */
+  readonly scope: string;
+  /** The commands whose record it is, each with the ledger to write it to. */
+  readonly commands: Map<string, Ledger>;
+  /** Those that have ended meanwhile: their record is marked so. */
+  readonly ran: Set<string>;
+  /** When the first of its commands was let go, by the time of the file system. Undefined: none runs yet. */
+  released: number | undefined;
+  /** Whether a command that begins now takes this look for its own. */
+  joinable: boolean;
+  rest: Promise<void>;
+}
+
+/** The looks under way, by command: the host keeps them from one request to the next. */
+export type LooksUnderWay = Map<string, LookUnderWay>;
+
 export interface DiffCheck<R extends DiffRepo> {
   /**
    * Records the files as they are now, under the command's id, with what the uncommitted ones hold as far as its time
-   * lets it. Without the files in time, it notes that alone, and rejects.
+   * lets it. It settles when that is done or `BEFORE_WAIT_MS` have passed, whichever is first. A look that fails before
+   * then, without the files in time, leaves a note alone and rejects.
    */
-  before(repo: R, session: InSession, commandId: string): Promise<void>;
+  before(repo: R, session: InSession, commandId: string): Promise<Started>;
   /**
    * What changed since `before`, taking its record once that is worked out. Without one, nothing is held against the
    * session.
@@ -109,13 +151,13 @@ export interface DiffCheck<R extends DiffRepo> {
 }
 
 /**
- * A use as it is counted. `advice_only`: it is counted like any other and never told as a break, as a global that
- * browsers have too is in a file that loads no Node module (D-54).
+ * A use as it is counted. `advice_only`: it is counted like any other and never told as a break, as a use of an advising
+ * rule is, and a global that browsers have too in a file that loads no Node module (D-54).
  */
 export type FoundUse = JudgedBreak & { readonly advice_only?: true };
 
 /**
- * Every use in a text that a rule would block, and every one that only advises in such a file, one entry for each use,
+ * Every use in a text that a rule would block, and every one that it only advises on, one entry for each use,
  * and the rules that could not tell: nothing is known of what the file has for those. Null findings: nothing is known of
  * the file at all. Asked without a text, the rules name themselves as unchecked for the file, and without a file for
  * every one.
@@ -143,8 +185,12 @@ export interface DiffCheckDeps<R extends DiffRepo> {
   findingsOf(repo: R, path: string | null, content: string | null): Promise<FileFindings>;
   readonly clock?: Pick<Clock, 'after' | 'now'>;
   readonly deadlineMs?: number;
+  /** How long a command waits for the look before it at most. Default: `BEFORE_WAIT_MS`. */
+  readonly beforeWaitMs?: number;
   /** The files that sessions changed, where the host keeps them from one request to the next. */
   readonly changed?: Set<string>;
+  /** The looks before commands that have not ended, where the host keeps them from one request to the next. */
+  readonly looks?: LooksUnderWay;
   /**
    * The file hashes the host keeps from one request to the next, so that a look reads only what changed. With them, a
    * file that can not be hashed in time holds up no other one.
@@ -174,7 +220,7 @@ interface State {
   readonly slow: ReadonlySet<string>;
 }
 
-const NOTHING: DiffResult = { changes: [], breaks: [], open: [], unread: [], resolved: [], unchecked: [], elsewhere: [] };
+const NOTHING: DiffResult = { changes: [], breaks: [], advice: [], open: [], unread: [], resolved: [], unchecked: [], elsewhere: [] };
 
 /** Keys of a record that name no file: a path from the worktree root never starts with `/`. */
 const MARK: Snapshot[string] = { hash: null, breaks: null };
@@ -197,8 +243,9 @@ const leftKey = (file: string): string => `${LEFT}/${file}`;
 const UNREACHED = '/unreached/';
 const unreachedKey = (file: string): string => `${UNREACHED}${file}`;
 /**
- * `/slow/<path>`: the look before the command could not hash this file in time. Its `hash` is what lstat told of it, and
- * null where that says nothing.
+ * `/slow/<path>`: the look before the command could not hash this file in time, or the file was changed while that look
+ * still read. Its `hash` is what lstat told of a file of the first kind, and null where that says nothing and for one of
+ * the second.
  */
 const SLOW = '/slow/';
 const slowKey = (file: string): string => `${SLOW}${file}`;
@@ -232,6 +279,21 @@ async function writtenAt(file: string): Promise<number> {
     return (await fs.lstat(file)).mtimeMs;
   } catch {
     return 0;
+  }
+}
+
+/**
+ * Whether `file` of the worktree was changed at or after `since`. Of a file that is gone, the nearest folder that is left
+ * says when something in it was last taken away or added.
+ */
+async function changedSince(worktree: string, file: string, since: number): Promise<boolean> {
+  for (let at = file; ; at = path.posix.dirname(at)) {
+    try {
+      const { mtimeMs, ctimeMs } = await fs.lstat(path.join(worktree, at));
+      return Math.max(mtimeMs, ctimeMs) >= since - FILE_TIME_SLACK_MS;
+    } catch {
+      if (at === '.') return false;
+    }
   }
 }
 
@@ -287,7 +349,12 @@ const known = (decides: FileFindings['decides'], rule: string, key: string, ...l
 export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): DiffCheck<R> {
   const clock = deps.clock ?? systemClock;
   const deadlineMs = deps.deadlineMs ?? DIFF_CHECK_DEADLINE_MS;
+  const beforeWaitMs = deps.beforeWaitMs ?? BEFORE_WAIT_MS;
   const changed = deps.changed ?? new Set<string>();
+  const looks: LooksUnderWay = deps.looks ?? new Map();
+  const scopeOf = (repo: R, session: string): string => JSON.stringify([repo.worktree, session]);
+  const commandOf = (repo: R, session: string, commandId: string): string => JSON.stringify([repo.worktree, session, commandId]);
+  const underWay = (scope: string): LookUnderWay[] => [...new Set(looks.values())].filter((look) => look.scope === scope);
   const changedKey = (repo: R, session: string, file: string): string => JSON.stringify([repo.worktree, session, file]);
 
   function rememberChanged(repo: R, session: string, files: readonly string[]): void {
@@ -342,6 +409,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     const entries = head === null ? [] : (await tree.listTree(head)).entries;
     const committed = new Map(entries.filter((each) => each.type === 'blob').map((each) => [each.path, each.oid]));
     const hashes = new Map<string, string | null>(snapshot.files);
+    for (const file of await unconverted(repo, hashes, committed)) hashes.set(file, committed.get(file) as string);
     const slow = new Set(snapshot.slowPaths);
     const unlisted = [...new Set([...committed.keys(), ...remembered])].filter((file) => !snapshot.files.has(file) && !slow.has(file));
     if (unlisted.length > 0) {
@@ -353,6 +421,31 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     const dirty = [...hashes].filter(([file, hash]) => (committed.get(file) ?? null) !== hash).map(([file]) => file);
     deps.expecting?.(repo, dirty.filter(isCodeFile), changedIn(repo));
     return { hashes, dirty: dirty.sort(order), committed, slow };
+  }
+
+  /**
+   * The files of `hashes` that hold the bytes HEAD has and have another id: git converts line endings as it hashes, so a
+   * file that was committed with both kinds looks changed on a fresh clone. Only a file with a carriage return can, and
+   * git is asked for no other blob.
+   */
+  async function unconverted(repo: R, hashes: State['hashes'], committed: State['committed']): Promise<readonly string[]> {
+    const read: { readonly file: string; readonly id: string; readonly bytes: Buffer }[] = [];
+    // One after the other: a repository may have very many changed files.
+    for (const [file, hash] of hashes) {
+      const id = committed.get(file);
+      if (id === undefined || hash === null || hash === id) continue;
+      try {
+        const at = path.join(repo.worktree, file);
+        const stats = await fs.lstat(at);
+        const bytes = stats.isFile() && stats.size <= CONVERTED_MAX_BYTES ? await fs.readFile(at) : undefined;
+        if (bytes?.includes('\r') === true) read.push({ file, id, bytes });
+      } catch {
+        // A file that can not be read is taken as its hash says.
+      }
+    }
+    if (read.length === 0) return [];
+    const { blobs } = await deps.sourceTree(repo).readBlobs([...new Set(read.map(({ id }) => id))]);
+    return read.flatMap(({ file, id, bytes }) => (bytes.equals(blobs.get(id) ?? new Uint8Array()) ? [file] : []));
   }
 
   /** How many of the remembered files that sessions changed are of this worktree. */
@@ -528,7 +621,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     state: State,
     counts: (file: string) => boolean,
     expired: () => boolean,
-  ): Promise<Pick<DiffResult, 'changes' | 'breaks' | 'unchecked'> & { readonly paths: readonly string[] }> {
+  ): Promise<Pick<DiffResult, 'changes' | 'breaks' | 'advice' | 'unchecked'> & { readonly paths: readonly string[] }> {
     const entryOf = (file: string) => (Object.hasOwn(record, file) ? record[file] : undefined);
     // A file that was not hashed before the command has nothing to be compared by here.
     const every = differingIn(record, state).filter((file) => !Object.hasOwn(record, slowKey(file)));
@@ -596,30 +689,37 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       for (const [counter, { count }] of is) add(now, counter, count);
     }
     let breaks: JudgedBreak[] = [];
+    let advice: JudgedBreak[] = [];
     for (const { was, is } of counted) {
       const held = new Map(was.map(({ rule, key, count }) => [counterOf(rule, key), count]));
       for (const [counter, { finding, count }] of is) {
         const grown = (now.get(counter) ?? 0) - (before.get(counter) ?? 0);
         const had = held.get(counter) ?? 0;
         // A use that moved in from another file of the command is not one it added.
-        if (grown > 0 && count > had && finding.advice_only !== true) {
-          breaks.push({ ...finding, baseline: Math.max(had, count - grown), moment: 'after' });
+        if (grown > 0 && count > had) {
+          const { advice_only: advised, ...use } = finding;
+          (advised === true ? advice : breaks).push({ ...use, baseline: Math.max(had, count - grown), moment: 'after' });
         }
       }
     }
     let givenAway = false;
+    // Gone when the look read it and gone now: nothing shows that the command took it away, so it is held to no
+    // protected rule. It counts as the session's own, since the command may have.
+    const gone: string[] = [];
     for (const { file, held } of await unhashed(repo, record, state)) {
       unchecked.push(...(await judge(file, undefined)).unchecked);
       if (mayBeProtected(file)) unchecked.push({ rule_id: PROTECTED_RULE_ID, reason: 'look_unfinished' });
       givenAway ||= held && isCodeFile(file);
-      if (state.hashes.has(file)) paths.push(file);
+      if (entryOf(file)?.hash === null && state.hashes.get(file) === null) gone.push(file);
+      else if (state.hashes.has(file)) paths.push(file);
     }
-    if (breaks.length > 0 && (givenAway || mayComeFromUnreached(record, every, texts))) {
-      unchecked.push(...breaks.map(({ rule }) => ({ rule_id: rule.id, reason: 'look_unfinished' as const })));
+    if (breaks.length + advice.length > 0 && (givenAway || mayComeFromUnreached(record, every, texts))) {
+      unchecked.push(...[...breaks, ...advice].map(({ rule }) => ({ rule_id: rule.id, reason: 'look_unfinished' as const })));
       breaks = [];
+      advice = [];
     }
     for (const broken of await guardedIn(repo, state, paths)) breaks.push({ ...broken, baseline: 0, moment: 'after' });
-    return { changes, breaks, paths, unchecked };
+    return { changes, breaks, advice, paths: [...paths, ...gone], unchecked };
   }
 
   /**
@@ -680,6 +780,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     const known = ledger.knownFiles(repo.worktree, session);
     const paths = new Set<string>();
     const breaks: JudgedBreak[] = [];
+    const advice: JudgedBreak[] = [];
     const unchecked: Unchecked[number][] = [];
     let changes: readonly FileChange[] = [];
     let unread = false;
@@ -714,11 +815,12 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
       if (commandId === current) changes = found.changes;
       for (const file of found.paths) paths.add(file);
       breaks.push(...found.breaks);
+      advice.push(...found.advice);
       unchecked.push(...found.unchecked);
     }
     if (off) for (const file of state.dirty) paths.add(file);
     if (unread) unchecked.push(...(await notLooked(repo, null)));
-    return { changes, breaks: eachOnce(breaks, identityOf), paths, unchecked };
+    return { changes, breaks: eachOnce(breaks, identityOf), advice: eachOnce(advice, identityOf), paths, unchecked };
   }
 
   /** The records to finish, oldest first: of the command that was just looked at, and of those no look has finished. */
@@ -729,54 +831,121 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     for (const { commandId } of due) ledger.takeSnapshot(repo.worktree, session, commandId);
   }
 
+  /** The record of the files before a command, as far as a look gets. */
+  async function lookBefore(repo: R, id: string, look: LookUnderWay): Promise<void> {
+    // The record as far as the look got. It is there once the files are known.
+    let record: Record<string, Snapshot[string]> | undefined;
+    let failed: { readonly error: unknown } | undefined;
+    try {
+      await bounded(repo, async (at, expired) => {
+        const started = clock.now();
+        const state = await stateOf(at, []);
+        if (expired()) return;
+        // Whether a command was let go and has changed the file since: then what was read may be what it left.
+        const changedByNow = async (file: string): Promise<boolean> =>
+          look.released !== undefined && (await changedSince(at.worktree, file, look.released));
+        const all = [...state.hashes.keys()];
+        const late = new Set(look.released === undefined ? [] : (await Promise.all(all.map(changedByNow))).flatMap((is, i) => (is ? [all[i] as string] : [])));
+        if (expired()) return;
+        const made: Record<string, Snapshot[string]> = Object.fromEntries([...state.hashes].map(([file, hash]) => [file, { hash, breaks: null }]));
+        const inGit = new Set(state.committed.values());
+        const unread: string[] = [];
+        for (const file of state.dirty) {
+          if (late.has(file)) continue;
+          const hash = state.hashes.get(file) ?? null;
+          // A file that is gone and one that is no code hold nothing, so nothing of them is read.
+          if (hash === null || !isCodeFile(file)) made[file] = { hash, breaks: [] };
+          else {
+            // Marked until it is judged. What git has, under this name or another, can be judged from there when it
+            // is needed, so it is not judged now.
+            made[unreachedKey(file)] = MARK;
+            if (!inGit.has(hash)) unread.push(file);
+          }
+        }
+        for (const file of state.slow) {
+          const stamp = await stampNow(at, file);
+          made[slowKey(file)] = { hash: (await changedByNow(file)) ? null : stamp, breaks: null };
+        }
+        for (const file of late) made[slowKey(file)] = { hash: null, breaks: null };
+        record = made;
+        for (const file of await inTurn(at, id, unread)) {
+          if (expired() || clock.now() - started >= deadlineMs * (1 - WRITING_SHARE)) break;
+          const text = await textOf(at, file);
+          if (await changedByNow(file)) continue;
+          const found = await findingsIn(at, file, text);
+          if (expired()) break;
+          // Null uses of a changed file: its content is not in git, so it is never counted.
+          made[file] = {
+            hash: state.hashes.get(file) ?? null,
+            breaks: found.findings === null ? null : countsOf(found.findings),
+            ...(found.unchecked.length === 0 ? {} : { unchecked: [...found.unchecked] }),
+            ...(found.loaded === undefined ? {} : { loaded: [...found.loaded] }),
+          };
+          delete made[unreachedKey(file)];
+        }
+      });
+    } catch (error) {
+      failed = { error };
+    }
+    // Nothing waits from here on, so no command of the look is let go or ends in between.
+    look.joinable = false;
+    for (const commandId of look.commands.keys()) looks.delete(commandOf(repo, id, commandId));
+    // Without the files, the note each command has is its record.
+    if (record === undefined) {
+      if (failed !== undefined) throw failed.error;
+      return;
+    }
+    for (const [commandId, ledger] of look.commands) {
+      // A note that another look has finished and taken meanwhile stays taken.
+      if (!ledger.snapshotIds(repo.worktree, id, UNREAD).includes(commandId)) continue;
+      ledger.putSnapshot(repo.worktree, id, commandId, look.ran.has(commandId) ? { ...record, [RAN]: MARK } : record);
+    }
+  }
+
+  /** Waits for `look`, and `BEFORE_WAIT_MS` at most: then the command runs beside it. */
+  async function letGo(look: LookUnderWay): Promise<void> {
+    let cancel = (): void => undefined;
+    const waited = new Promise<void>((resolve) => {
+      cancel = clock.after(beforeWaitMs, () => {
+        look.released ??= systemClock.now();
+        look.joinable = false;
+        resolve();
+      });
+    });
+    try {
+      await Promise.race([look.rest, waited]);
+    } finally {
+      cancel();
+    }
+  }
+
+  /**
+   * Waits for the records of the session's commands that have ended before the look before them has. Where there is
+   * none, nothing waits, so that a look marks its own record before anything slow.
+   */
+  async function recordsOfEnded(scope: string, expired: () => boolean): Promise<void> {
+    const due = underWay(scope).filter((look) => look.ran.size > 0);
+    if (due.length === 0) return;
+    await Promise.all(due.map((look) => look.rest.catch(() => undefined)));
+    inTime(expired);
+  }
+
   return {
     async before(repo, session, commandId) {
       const { session_id: id } = session;
-      // The record as far as the look got. It is there once the files are known.
-      let record: Record<string, Snapshot[string]> | undefined;
-      try {
-        await bounded(repo, async (at, expired) => {
-          const started = clock.now();
-          const ledger = await deps.ledgerOf();
-          if (ledger === undefined) return;
-          const state = await stateOf(at, []);
-          if (expired()) return;
-          const made: Record<string, Snapshot[string]> = Object.fromEntries([...state.hashes].map(([file, hash]) => [file, { hash, breaks: null }]));
-          const inGit = new Set(state.committed.values());
-          const unread: string[] = [];
-          for (const file of state.dirty) {
-            const hash = state.hashes.get(file) ?? null;
-            // A file that is gone and one that is no code hold nothing, so nothing of them is read.
-            if (hash === null || !isCodeFile(file)) made[file] = { hash, breaks: [] };
-            else {
-              // Marked until it is judged. What git has, under this name or another, can be judged from there when it
-              // is needed, so it is not judged now.
-              made[unreachedKey(file)] = MARK;
-              if (!inGit.has(hash)) unread.push(file);
-            }
-          }
-          for (const file of state.slow) made[slowKey(file)] = { hash: await stampNow(at, file), breaks: null };
-          record = made;
-          for (const file of await inTurn(at, id, unread)) {
-            if (expired() || clock.now() - started >= deadlineMs * (1 - WRITING_SHARE)) break;
-            const found = await findingsIn(at, file, await textOf(at, file));
-            if (expired()) break;
-            // Null uses of a changed file: its content is not in git, so it is never counted.
-            made[file] = {
-              hash: state.hashes.get(file) ?? null,
-              breaks: found.findings === null ? null : countsOf(found.findings),
-              ...(found.unchecked.length === 0 ? {} : { unchecked: [...found.unchecked] }),
-              ...(found.loaded === undefined ? {} : { loaded: [...found.loaded] }),
-            };
-            delete made[unreachedKey(file)];
-          }
-          if (!expired()) ledger.putSnapshot(repo.worktree, id, commandId, made);
-        });
-      } catch (error) {
-        const ledger = await deps.ledgerOf();
-        ledger?.putSnapshot(repo.worktree, id, commandId, record ?? { [UNREAD]: MARK });
-        if (record === undefined) throw error;
-      }
+      const ledger = await deps.ledgerOf();
+      if (ledger === undefined) return { rest: Promise.resolve() };
+      // The note first: it stays where the look never ends, and the look after the command then says so.
+      ledger.putSnapshot(repo.worktree, id, commandId, { [UNREAD]: MARK });
+      const scope = scopeOf(repo, id);
+      let look = underWay(scope).find((each) => each.joinable);
+      if (look === undefined) {
+        look = { scope, commands: new Map([[commandId, ledger]]), ran: new Set(), released: undefined, joinable: true, rest: Promise.resolve() };
+        look.rest = lookBefore(repo, id, look);
+      } else look.commands.set(commandId, ledger);
+      looks.set(commandOf(repo, id, commandId), look);
+      await letGo(look);
+      return { rest: look.rest };
     },
 
     after: (repo, session, commandId) =>
@@ -784,6 +953,14 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         const ledger = await deps.ledgerOf();
         if (ledger === undefined) return NOTHING;
         const { session_id: id } = session;
+        const under = looks.get(commandOf(repo, id, commandId));
+        if (under !== undefined) {
+          // Marked before the wait, so that a look that does not finish leaves the note to be finished. A ledger that
+          // keeps nothing of this event, as for one the agent sent itself, marks nothing.
+          ledger.putSnapshot(repo.worktree, id, commandId, { [UNREAD]: MARK, [RAN]: MARK });
+          if (ledger.snapshotIds(repo.worktree, id, RAN).includes(commandId)) under.ran.add(commandId);
+        }
+        await recordsOfEnded(scopeOf(repo, id), expired);
         // Marked before anything slow, so that a look that does not finish leaves the record to be finished.
         const found = dueIn(ledger, repo, id, commandId);
         const own = found.find((each) => each.commandId === commandId);
@@ -794,7 +971,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         const due = [...found.filter((each) => each !== own), ...marked];
         const state = await stateOf(repo, due.flatMap(({ snapshot }) => filesOf(snapshot)));
         noteLeft(ledger, repo, id, due, state, commandId);
-        const { changes, breaks, paths, unchecked } = await finish(repo, ledger, id, due, state, expired, commandId);
+        const { changes, breaks, advice, paths, unchecked } = await finish(repo, ledger, id, due, state, expired, commandId);
         rememberChanged(repo, id, changes.map((change) => change.path));
         const mine = await noted(repo, state, [...paths]);
         if (expired()) return NOTHING;
@@ -802,7 +979,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         const open = await stillOpen(repo, ledger, id, state, 'after', expired);
         const elsewhere = await elsewhereIn(repo, ledger, id, state, paths, expired);
         if (!expired()) drop(ledger, repo, id, due);
-        return { changes, breaks, ...open, unchecked: onceEach([...unchecked, ...open.unchecked]), elsewhere };
+        return { changes, breaks, advice, ...open, unchecked: onceEach([...unchecked, ...open.unchecked]), elsewhere };
       }),
 
     atStop: (repo, session) =>
@@ -810,6 +987,7 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
         const ledger = await deps.ledgerOf();
         if (ledger === undefined) return NOTHING;
         const { session_id: id } = session;
+        await recordsOfEnded(scopeOf(repo, id), expired);
         const due = dueIn(ledger, repo, id);
         const state = await stateOf(repo, due.flatMap(({ snapshot }) => filesOf(snapshot)));
         const { breaks, paths, unchecked } = await finish(repo, ledger, id, due, state, expired);
@@ -838,6 +1016,8 @@ export function createDiffCheck<R extends DiffRepo>(deps: DiffCheckDeps<R>): Dif
     },
 
     async letThrough(repo, session, files) {
+      // A file changes between the start of this look's commands and that of the next one, which looks for itself.
+      for (const look of underWay(scopeOf(repo, session.session_id))) look.joinable = false;
       rememberChanged(
         repo,
         session.session_id,
