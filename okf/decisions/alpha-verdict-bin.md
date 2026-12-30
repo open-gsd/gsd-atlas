@@ -9,12 +9,12 @@ x-atlas-verdict:
   part: bin
   verdict: extend
   evidence:
-    - "src/bin/gsd-atlas-host.ts: the entry of the resident host, one per user and major version (04-07-SUMMARY.md)."
-    - "src/bin/hook-command.ts: the SessionStart and PreCompact command hooks, which fail open (04-12-SUMMARY.md)."
-    - "src/bin/host-exit.ts: one exit path that records how the host ended (04-20-SUMMARY.md)."
-    - "src/bin/compose.ts: MCP and the CLI connect over the socket (04-07-SUMMARY.md, 04-17-SUMMARY.md)."
+    - "src/bin/gsd-atlas-host.ts: the entry point of the resident host. There is one host for each user and major version (04-07-SUMMARY.md)."
+    - "src/bin/hook-command.ts: the command hooks for SessionStart and PreCompact. If one of them cannot do its work, it does not stop the agent (04-12-SUMMARY.md)."
+    - "src/bin/host-exit.ts: one exit path that records how the host stopped (04-20-SUMMARY.md)."
+    - "src/bin/compose.ts: MCP and the CLI connect through the socket (04-07-SUMMARY.md, 04-17-SUMMARY.md)."
   open_questions:
-    - "The host's standard error is discarded, so configuration warnings no longer reach the MCP client's log (04-07-SUMMARY.md)."
+    - "Configuration warnings previously went to the log of the MCP client. At this time they do not, because Atlas discards the standard error of the host (04-07-SUMMARY.md)."
 ---
 
-The composition root gained the host entry and the hook commands. The proposal is to extend it. This is a proposal for the Open GSD team to review.
+The composition root got the host entry point and the hook commands. The proposal is to extend it. This is a proposal for the Open GSD team to examine.

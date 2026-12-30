@@ -9,11 +9,11 @@ x-atlas-verdict:
   part: lint
   verdict: extend
   evidence:
-    - "eslint.config.js: import walls for guide, host-transport, hook-adapters and rulebook, with hook-adapters an adapter and guide a SQLite owner (04-02-SUMMARY.md)."
-    - "src/lint/boundaries.test.ts: each new wall has a case that fails without it (04-02-SUMMARY.md)."
+    - "eslint.config.js: import-boundary checks for guide, host-transport, hook-adapters and rulebook. Of these, hook-adapters is an adapter and guide is a SQLite owner (04-02-SUMMARY.md)."
+    - "src/lint/boundaries.test.ts: each new boundary has a test case that fails when the boundary is not there (04-02-SUMMARY.md)."
   open_questions:
-    - "Should the `policy` entry of MODULES be retired? No src/policy/ exists, and docs/adr/12-query-and-policy.md has an amendment proposing that the Guide supersede it."
-    - "Should the `sdk` entry of MODULES be retired? No src/sdk/ exists yet."
+    - "Is it better to remove the `policy` entry of MODULES? There is no src/policy/ folder. docs/adr/12-query-and-policy.md has an amendment with the proposal that the Guide replaces it."
+    - "Is it better to remove the `sdk` entry of MODULES? There is no src/sdk/ folder at this time."
 ---
 
-The module boundaries now cover the new modules. The proposal is to extend them. This is a proposal for the Open GSD team to review.
+The module boundaries are applicable to the new modules at this time. The proposal is to extend the boundaries. This is a proposal for the Open GSD team to examine.

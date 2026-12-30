@@ -9,11 +9,11 @@ x-atlas-verdict:
   part: command-runner
   verdict: extend
   evidence:
-    - "src/command-runner/builtins.ts: one exact shape that starts the resident host detached (04-22-SUMMARY.md)."
-    - "src/command-runner/real.ts: the launched host does not inherit variables that load code (04-22-SUMMARY.md)."
+    - "src/command-runner/builtins.ts: one exact command shape that starts the resident host as a `detached` process (04-22-SUMMARY.md)."
+    - "src/command-runner/real.ts: the started host does not get those variables of its parent process that load code (04-22-SUMMARY.md)."
   open_questions:
-    - "The host launcher has no off switch, unlike other built-ins (docs/adr/4-command-runner.md amendment, 04-22-SUMMARY.md)."
-    - "The general start of a long-running process is left to Phase 6 (04-19-SUMMARY.md)."
+    - "The host launcher has no off switch, but other built-ins have one (docs/adr/4-command-runner.md amendment, 04-22-SUMMARY.md)."
+    - "A general start for processes that operate for a long time is work for Phase 6 (04-19-SUMMARY.md)."
 ---
 
-The one place that starts a process gained one narrow launcher and kept its approval model. The proposal is to extend it. This is a proposal for the Open GSD team to review.
+The one part of the code that starts a process got one launcher for only one command. The approval model of this part did not change. The proposal is to extend this part. This is a proposal for the Open GSD team to examine.
