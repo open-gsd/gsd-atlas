@@ -367,3 +367,7 @@ function recentInternalError(ports: StatusPort): boolean {
     return false;
   }
 }
+
+export function codeMapLines(_map: unknown): string[] {
+  return [];
+}

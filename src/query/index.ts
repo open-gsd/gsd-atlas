@@ -5,7 +5,7 @@
 export { DEFAULT_QUERY_CONFIG, resolveQueryConfig } from './defaults.ts';
 export { ERROR_SCHEMA, errorEnvelope, weakestTier, withDegraded } from './envelope.ts';
 export { createQuery } from './query.ts';
-export { BUG_HINT, HEALTH_REASONS, HOOK_PORT_HINT, POLICY_OFF, guideLines, worktreeLines } from './status.ts';
+export { BUG_HINT, HEALTH_REASONS, HOOK_PORT_HINT, POLICY_OFF, codeMapLines, guideLines, worktreeLines } from './status.ts';
 export { cleanField, createCitations, memoLineText } from './cite.ts';
 export { createLineReader } from './text.ts';
 export { cutToBudget, estimateTokens } from './budget.ts';

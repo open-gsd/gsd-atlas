@@ -166,3 +166,9 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
       }),
   };
 }
+
+export type AlphaState = Record<string, unknown>;
+
+export function createAlphaStatus(_state?: (worktree: string) => Promise<AlphaState>): Pick<BackEnd, 'status'> {
+  return { status: () => Promise.resolve({ id: 'alpha', state: 'ready' }) };
+}
