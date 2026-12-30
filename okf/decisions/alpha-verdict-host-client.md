@@ -14,7 +14,7 @@ x-atlas-verdict:
     - "src/host-client/index.ts: `init` and the command hooks use it to load the user configuration and to stop the host after its requests are complete (04-13-SUMMARY.md)."
   open_questions:
     - "Store commands have no alternative method in their own process. When no host can start, they give `host_unreachable` (04-07-SUMMARY.md, 04-17-SUMMARY.md)."
-    - "If two installations of different builds send requests one after the other, each one stops the host of the other. Is it better to let only a newer client do this (04-07-SUMMARY.md)?"
+    - "The requests of two installations of different builds can come one after the other. Then each one tells the host of the other to complete its requests and stop. Is it better to let only a newer client do this (04-07-SUMMARY.md)?"
 ---
 
 The client seam got the socket transport. Atlas made the seam for this transport. The proposal is to extend the seam. This is a proposal for the Open GSD team to examine.
