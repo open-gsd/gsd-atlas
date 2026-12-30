@@ -57,6 +57,11 @@ The owner added three things to this phase: ASD-STE100 for all text that agents 
 - **D-25:** Whether TypeScript 7.x or 6.0.3 is the bundled compiler is decided after a trial of both on gsd-core. Projects that have 7.x use their own 7.x either way. The owner approves the version before any dependency changes.
 - **D-26:** A user setting names a lowest and a highest port for the hook port. The port stays random inside that range, and nothing changes without the setting. Repository settings cannot set it.
 
+### Rulings after the research (2026-12-29)
+- **D-27:** "TypeScript questions" in D-09 includes JavaScript. The alpha back-end answers both languages, and codegraph shadows both when it is installed.
+- **D-28:** The compiler tier uses the project's own TypeScript from 7.1 on. A project on 7.0.x keeps the bundled compiler and the `compiler_fallback` message. MAP-20 and success criterion 9 are read as "7.1 or newer".
+- **D-29:** gsd-core's planner gets its brief through the `plan:pre` contribution, as INTG-03 says. The fixed text names a read-only Atlas command, and the planner runs it. No step writes a file.
+
 ### Left to research and planning
 No choice was handed over as "you decide". These points were not discussed and are open: the length of the wait in D-05; the share of questions and the user setting in D-10; the number of retries in D-11; the size of the brief in D-17; the names of the install command, the database folder and the settings; what happens when a saved port lies outside a range that is set later, and when no port in the range is free.
 
