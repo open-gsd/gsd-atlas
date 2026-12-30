@@ -1751,3 +1751,58 @@ test('at Stop a look before a command that never ended counts as one that did no
   const stop = await world.atStop();
   assert.deepEqual([stop.open, stop.unchecked, stop.elsewhere], [[], UNFINISHED, []]);
 });
+
+/** A file as some repositories hold it, with both line endings. */
+const MIXED = 'export const a = 1;\r\nexport const b = 2;\n';
+
+test("mixed line endings in a fresh clone are nobody's change", async (t) => {
+  const source = await createTempGitRepo({ runner: setupRunner, files: { 'src/mixed.ts': MIXED } });
+  t.after(() => source.cleanup());
+  const clone = path.join(path.dirname(source.dir), 'clone');
+  await source.git(['clone', '--quiet', '-c', 'core.autocrlf=true', source.dir, clone]);
+  const file = path.join(clone, 'src/mixed.ts');
+  assert.equal(fs.readFileSync(file, 'utf8'), MIXED, 'the checkout left it as it was committed');
+  const tree = createSourceTree({ runner: setupRunner, repoDir: clone, envOverlay: source.envOverlay });
+  const world = await checking(t, { tree, worktree: fs.realpathSync.native(clone) });
+  assert.deepEqual((await world.atStop()).elsewhere, []);
+  await world.before();
+  const unchanged = await world.after();
+  assert.deepEqual([unchanged.changes, unchanged.elsewhere, unchanged.unchecked], [[], [], []]);
+
+  await world.before('c2');
+  fs.appendFileSync(file, 'export const c = 3;\r\n');
+  const changed = await world.after('c2');
+  assert.deepEqual([paths(changed.changes), changed.changes[0]?.before, changed.elsewhere], [['src/mixed.ts'], MIXED, []]);
+
+  // By another program, once no command runs.
+  fs.writeFileSync(file, `${MIXED}export const d = 4;\r\n`);
+  assert.deepEqual((await world.atStop()).elsewhere, [{ path: 'src/mixed.ts' }]);
+});
+
+test('a use that only advises and that a command added is advice, and only once', async (t) => {
+  const world = await faked(t, { 'src/a.ts': page(0), 'src/b.ts': calls(0) });
+  await world.before();
+  world.working['src/a.ts'] = page(1);
+  const first = await world.after();
+  assert.deepEqual([first.breaks, brokenIn(first.advice), first.advice[0]?.moment], [[], ['src/a.ts'], 'after']);
+
+  await world.before('c2');
+  world.working['src/a.ts'] = `${page(1)}// again\n`;
+  const same = await world.after('c2');
+  assert.deepEqual([same.breaks, same.advice], [[], []]);
+
+  await world.before('c3');
+  world.working['src/a.ts'] = page(2);
+  world.working['src/b.ts'] = calls(1);
+  const both = await world.after('c3');
+  assert.deepEqual([brokenIn(both.breaks), brokenIn(both.advice)], [['src/b.ts'], ['src/a.ts']]);
+});
+
+test('a use that only advises is not told as new where it may come from a file that was not reached', async (t) => {
+  const world = await crowded(t);
+  await world.before();
+  world.working[LAST] = null;
+  world.working['src/new.ts'] = page(1);
+  const result = await world.after();
+  assert.deepEqual([result.advice, result.unchecked], [[], UNFINISHED]);
+});

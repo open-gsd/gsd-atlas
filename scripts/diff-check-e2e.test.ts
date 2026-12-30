@@ -69,6 +69,8 @@ interface World {
   readonly installed: Record<string, readonly Group[]>;
   /** Close the host and serve again from the same directories, as after a restart. */
   restart(): Promise<void>;
+  /** A person lowers a built-in rule here to advice, and commits that. */
+  lower(rule: string): Promise<void>;
 }
 
 async function freePort(): Promise<number> {
@@ -245,6 +247,14 @@ async function world(t: TestContext, more = 0): Promise<World> {
       host = await serve();
       await loaded(made);
     },
+    async lower(rule) {
+      const change = { repo: repo.dir, change: { op: 'lower', rule, reason: 'Advice while the rewrite runs.' } };
+      const previewed = await ask(client, 'rules_preview', change);
+      assert.equal(previewed.ok, true, JSON.stringify(previewed.diagnostics));
+      const applied = await ask(client, 'rules_apply', { ...change, sha256: (previewed.data as { readonly sha256: string }).sha256, human_id: 'reviewer' });
+      assert.equal(applied.ok, true, JSON.stringify(applied.diagnostics));
+      await repo.commitAll('lower a rule');
+    },
   };
   // The session's first event, which its command hook tells over the socket.
   const start = toTellEvent('SessionStart', fixture(made, 'session-start-startup.json'));
@@ -272,6 +282,19 @@ test('the same change through a shell escalates', async (t) => {
   assert.match(String(second.systemMessage), ESCALATION);
   // Atlas changes no file.
   assert.equal(held(made, 'src/farewell.ts'), BROKEN);
+});
+
+test('what a command added and a rule only advises on is told after it, once', async (t) => {
+  const made = await world(t);
+  await made.lower('atlas/experimental-api');
+
+  const told = await command(made, () => put(made, 'src/farewell.ts', BROKEN));
+  assert.match(told, /^Advised, not enforced: atlas\/experimental-api for node:widgets#frobnicate in src\/farewell\.ts: /m);
+  assert.doesNotMatch(told, ALREADY_WRITTEN);
+
+  const again = await command(made, () => put(made, 'src/farewell.ts', `${BROKEN}// again\n`));
+  assert.doesNotMatch(again, /Advised, not enforced:/);
+  assert.equal((await atStop(made)).decision, undefined);
 });
 
 test('a shell write of a new break is redirected as written, and a corrected file holds nothing', async (t) => {
