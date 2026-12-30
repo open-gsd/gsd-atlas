@@ -95,7 +95,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 
 ### Code Map (MAP)
 
-- [ ] **MAP-01**: `touch(target)` returns the resolved targets, dependents to a given depth, affected subsystems, affected tests, the SDK symbols used (reported, not judged), which back-end and tier answered each section, and gaps (stale, ambiguous, not found, capped, back-end failed, precise tier missing). [PRD 4.4; ADR 34 d1, d11]
+- [x] **MAP-01**: `touch(target)` returns the resolved targets, dependents to a given depth, affected subsystems, affected tests, the SDK symbols used (reported, not judged), which back-end and tier answered each section, and gaps (stale, ambiguous, not found, capped, back-end failed, precise tier missing). [PRD 4.4; ADR 34 d1, d11]
 - [ ] **MAP-02**: The Code Map answers definitions, references, callers, callees, hierarchy (inheritance and conformance), imports, paged impact, routes, cycles and dead code, and `status` shows active tiers, the routing table, back-end versions and the watermark per back-end. [PRD 4.4; ADR 34 d1]
 - [ ] **MAP-03**: codegraph is reached only through Atlas's own adapter at one locked version; the adapter refuses any other version, and the back-end then drops out of routing with a gap instead of throwing. [PRD 6.3, answer 2; ADR 34 d4]
 - [ ] **MAP-04**: codegraph runs out of Atlas's process, as a child started through `start(spec)` on its own supported Node runtime, while Atlas itself runs on its supported Node versions. [STACK; SUMMARY cross-cutting 1]
@@ -118,9 +118,9 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 
 ### Code History (HIST)
 
-- [ ] **HIST-01**: "When did this change?" for a file or symbol returns the commits with their messages cited, following the symbol's current span. [PRD 4.5]
-- [ ] **HIST-02**: "What changed since commit X or session Y?" returns the changed files and symbols. [PRD 4.5]
-- [ ] **HIST-03**: "When did this rule change?" for an Atlas rule or the profile returns the history of its OKF file and lifecycle keys. [FEATURES 4.5]
+- [x] **HIST-01**: "When did this change?" for a file or symbol returns the commits with their messages cited, following the symbol's current span. [PRD 4.5]
+- [x] **HIST-02**: "What changed since commit X or session Y?" returns the changed files and symbols. [PRD 4.5]
+- [x] **HIST-03**: "When did this rule change?" for an Atlas rule or the profile returns the history of its OKF file and lifecycle keys. [FEATURES 4.5]
 - [x] **HIST-04**: History is derived from git through Source Tree and cached per commit, with no separate history store; `git log` and `git diff-tree` run only through the Command Runner allowlist with `--no-ext-diff` and `--no-textconv`; the walk over past commits (each one that is not a merge, with the blobs before and after) is written once there, and the commit cases (EVAL-05) and Replay (MEAS-04) read it. [ADR 34 d10; ADR 55; ADR 60; SUMMARY Phase 6]
 - [ ] **HIST-05**: When Memory holds them, history answers link to the decisions and activity that explain the change. [PRD 4.5]
 
@@ -361,7 +361,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | INTG-05 | Phase 8 | Pending |
 | INTG-06 | Phase 4 | Complete |
 | INTG-07 | Phase 9 | Pending |
-| MAP-01 | Phase 6 | Pending |
+| MAP-01 | Phase 6 | Complete |
 | MAP-02 | Phase 6 | Pending |
 | MAP-03 | Phase 6 | Pending |
 | MAP-04 | Phase 6 | Pending |
@@ -381,9 +381,9 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | MAP-18 | Phase 6 | Complete |
 | MAP-19 | Phase 6 | Complete |
 | MAP-20 | Phase 6 | Complete |
-| HIST-01 | Phase 6 | Pending |
-| HIST-02 | Phase 6 | Pending |
-| HIST-03 | Phase 6 | Pending |
+| HIST-01 | Phase 6 | Complete |
+| HIST-02 | Phase 6 | Complete |
+| HIST-03 | Phase 6 | Complete |
 | HIST-04 | Phase 6 | Complete |
 | HIST-05 | Phase 7 | Pending |
 | MEM-01 | Phase 7 | Pending |
