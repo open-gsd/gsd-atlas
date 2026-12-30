@@ -255,7 +255,7 @@ export async function noteNotIndexed(
  * `NotInRepo` and `MapClosed` are thrown.
  *
  * With `pending`, the question is about content that is not written. codegraph reads the files on disk, so it is not
- * asked: the alpha is, in its place, and a gap says so.
+ * asked: the alpha is, in its place, and a gap says so when it gives the answer.
  */
 export async function askRoute<T>(
   deps: TouchDeps,
@@ -272,8 +272,8 @@ export async function askRoute<T>(
     return undefined;
   }
   let { backEnds } = route;
-  if (pending !== undefined && (backEnds.includes('codegraph') || route.shadow === 'codegraph')) {
-    gaps.push({ code: 'pending_answered_by_alpha', about: 'codegraph' });
+  const inPlace = pending !== undefined && backEnds.includes('codegraph');
+  if (inPlace) {
     backEnds = [...new Set(backEnds.map((id) => (id === 'codegraph' ? 'alpha' : id)))];
   }
   for (const id of backEnds) {
@@ -287,6 +287,8 @@ export async function askRoute<T>(
         continue;
       }
       const answered = await asked;
+      // Only an answer that came can say what it was made from.
+      if (inPlace && id === 'alpha') gaps.push({ code: 'pending_answered_by_alpha', about: 'codegraph' });
       if (status !== undefined && state === 'behind') gaps.push(...lagOf(status, pending));
       return { id, answered };
     } catch (error) {

@@ -94,7 +94,7 @@ export const askRequestSchema = z.strictObject({
     .max(SINCE_MAX_CHARS)
     .optional()
     .describe(
-      'Only `atlas_history` reads this: the start to compare with. Give a commit, or `session` for the start of the session in your `session` argument, or `session:` and the id of a session. The answer gives the changed files, the changed definitions and the new commits. It includes changes that are not committed. Give files or folders in `paths` to get only their changes.',
+      'Only `atlas_history` reads this: the start to compare with. Give a commit, or `session`, or `session:` and the id of a session. `session` alone is the start of your session, and it needs the `session` argument. The answer gives the changed files, definitions and new commits, also for changes that are not committed. With `paths`, you get only their files and definitions, but `paths` does not narrow the commits. Do not give `symbols` or `cursor` with `since`.',
     ),
   /** Only `history` reads it (plan 06-40). Caller text: whoever reads it must not make a path of it. */
   rule: text

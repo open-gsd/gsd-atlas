@@ -367,12 +367,17 @@ async function symbolList(reading: Reading, sought: Sought): Promise<Found> {
   // With another number of them in the commit, the one at this place may be a different one.
   const unsure: HistoryGapCode[] = of !== undefined && same.length > 0 && same.length !== of && Math.max(same.length, of) > 1 ? ['symbol_place_unsure'] : [];
   const symbol = same[place];
-  if (symbol === undefined) return found(none, 'symbol_not_committed', ...unsure);
+  if (symbol === undefined) return found(none, 'symbol_not_committed');
 
   const history = await historyOf(reading, path, linesOf(symbol));
-  if (history.failed === 'history_unavailable') return ofTheFile('symbol_history_unavailable');
+  if (history.failed === 'history_unavailable') {
+    const whole = await historyOf(reading, path);
+    // Where git gives no history of the file either, the list is not that one.
+    return whole.failed === undefined ? found(whole, 'symbol_history_unavailable') : found(whole);
+  }
   const kept = await commitsWithName(reading, path, qualifiedName, history.commits);
-  if (kept === undefined) return found(history, ...unsure);
+  // An empty list is not one of a different definition.
+  if (kept === undefined) return found(history, ...(history.commits.length === 0 ? [] : unsure));
   return found({ commits: history.commits.slice(0, kept), ended: true }, ...unsure, 'name_new');
 }
 

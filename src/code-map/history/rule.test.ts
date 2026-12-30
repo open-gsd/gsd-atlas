@@ -292,7 +292,12 @@ describe('the environment profile', () => {
   });
 
   it('a repository without one gives no list', BOUND, async (t) => {
-    assertNotKnown(await answered(await world(t), 'environment-profile'), 'rule_not_found');
+    const found = await answered(await world(t), 'environment-profile');
+    assertNotKnown(found, 'rule_not_found');
+    assert.equal(
+      found.gaps[0]?.text,
+      'The working tree and the last commit have no environment profile. If a commit removed it, ask about `okf/atlas/environment-profile.md` in `paths`.',
+    );
   });
 });
 

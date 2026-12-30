@@ -148,7 +148,7 @@ async function profileSubject(deps: RuleDeps, tree: RuleTree, worktree: string):
     const concept = text === undefined ? undefined : parseConcept(text);
     return concept !== undefined && !('error' in concept) && readConfirmed(concept.frontmatter).ok;
   };
-  if (working.kind === 'missing' && (committed === undefined || committed === null)) return notKnown(gap('rule_not_found', PROFILE_RULE));
+  if (working.kind === 'missing' && (committed === undefined || committed === null)) return notKnown(gap('rule_not_found', PROFILE_RULE, RULE_TEXTS.no_profile));
   const holds: Holds = confirmed(working.kind === 'ok' ? working.text : undefined)
     ? 'current'
     : confirmed(committed === undefined || committed === null ? undefined : new TextDecoder().decode(committed))

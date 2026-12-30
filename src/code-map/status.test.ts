@@ -101,6 +101,24 @@ describe('mapStatus', () => {
   });
 });
 
+describe('a question with content that is not written, where the table names codegraph', () => {
+  const table: RoutingTable = [{ kind: 'impact', language: 'typescript', route: { backEnds: ['codegraph', 'alpha'] } }];
+  const asked = async (ask: () => Promise<string>): Promise<readonly Gap[]> => {
+    const alpha = { ...alphaWith(), answer: undefined } as unknown as BackEnd;
+    const gaps: Gap[] = [];
+    await askRoute({ backEnds: { alpha }, routing: table }, 'impact', 'typescript', '/w', ask, gaps, ['a.ts']);
+    return gaps;
+  };
+
+  it('says that Atlas used its own index where the alpha gave the answer', async () => {
+    assert.deepEqual(await asked(() => Promise.resolve('answered')), [{ code: 'pending_answered_by_alpha', about: 'codegraph' }]);
+  });
+
+  it('does not say it where the alpha gave no answer', async () => {
+    assert.deepEqual(await asked(() => Promise.reject(new Error('broken'))), [{ code: 'back_end_failed', about: 'alpha' }]);
+  });
+});
+
 describe('an answer of a back-end that is behind', () => {
   /** The gaps of one question to the alpha in this state, with `handed` as the files of `pending`. */
   async function gapsOf(over: Partial<AlphaState>, handed?: readonly string[]): Promise<readonly Gap[]> {

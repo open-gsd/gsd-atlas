@@ -57,7 +57,7 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | `--limit` | whole number | `find`, `refs`, `context`, `impact`, `history` | Positive. Default 50. A larger value is clamped to 200. |
 | `--more` | cursor text | `find`, `refs`, `context`, `impact` | The `more` value of an earlier answer, sent with the same query. At most 1024 characters. |
 | `--fresh` | repo-relative path | `find`, `refs`, `context`, `impact` | Repeatable. The paths are indexed before the answer is read; the wait is bounded by 2000 ms. |
-| `--cursor` | cursor text | `ask` | The `more` value of an earlier answer about one symbol, sent with the same question. |
+| `--cursor` | cursor text | `ask` | The `more` value of an earlier answer about one symbol, or for `ask history` the `cursor` of one list or of a rule. Send it with the same question. |
 
 ### Query
 
@@ -222,7 +222,7 @@ gsd-atlas ask <how|impact|history|check|plan|review> [--question <text>] [--symb
 - Asks the Guide with one intent and prints the envelope of the `atlas_<intent>` MCP tool.
 - `ask impact` tells which files and tests a change reaches, as [the answer of atlas_impact](mcp.md#the-answer-of-atlas_impact) describes. No flag gives content that is not written: `pending` is an argument of `atlas_impact` only.
 - `ask history` tells when a file or a symbol changed. `--path` and `--symbol` name them. `--cursor` takes the `cursor` of one list of an earlier answer to the same question. It is not [`gsd-atlas history`](#gsd-atlas-history), which reads the code as of a commit. The fields and gaps of each `ask history` answer are in [the answer of atlas_history](mcp.md#the-answer-of-atlas_history).
-- `ask history --since <commit>` tells what changed since that commit: the files, the definitions that are new, gone or different in them, and the commits in between. Changes that are not committed are part of it. `ask history --since session:<id>` compares with the start of that session. A session begins, for Atlas, at the first event or question of it that Atlas saw. `--since session` names the asking session, and the command line has none, so it answers with a gap that says so. `--path` narrows the answer to files and folders. `--symbol` and `--cursor` do not go with `--since`.
+- `ask history --since <commit>` tells what changed since that commit: the files, the definitions that are new, gone or different in them, and the commits in between. Changes that are not committed are part of it. `ask history --since session:<id>` compares with the start of that session. A session begins, for Atlas, at the first event or question of it that Atlas saw. `--since session` names the asking session, and the command line has none, so it answers with a gap that says so. `--path` narrows the files and definitions, not the commits. `--symbol` and `--cursor` do not go with `--since`.
 - `ask history --rule <id>` tells when a rule changed: the commits of its file, newest first, and the names of the keys that changed in each. Give the id as a verdict gives it, such as `repo/logger`, or `environment-profile` for the profile. `--path`, `--symbol` and `--since` do not go with `--rule`.
 - Options: `--repo`, `--cwd`, `--question`, `--symbol`, `--path`, `--budget`, `--cursor`, `--since`, `--rule`. `--repo` names the worktree asked about, and `--cwd` does when `--repo` is not given.
 - Takes exactly one intent. An unknown intent, none or two is a usage error (exit 1).
