@@ -167,7 +167,7 @@ describe('buildMcpServer: the default profile (D-07, QRY-06)', () => {
         assert.equal(tool.description, shared?.description, `${tool.name} carries the shared description`);
       }
       const tell = tools.find((tool) => tool.name === TELL_TOOL_NAME);
-      assert.match(tell?.inputSchema?.properties?.action?.description ?? '', /`before_action` and `after_action`/, 'the schema cannot say when an action is required');
+      assert.match(tell?.inputSchema?.properties?.action?.description ?? '', /when `kind` is `before_action` or `after_action`/, 'the schema cannot say when an action is required');
     } finally {
       await mcp.close();
     }

@@ -123,7 +123,7 @@ export const tellEventSchema = z.discriminatedUnion('kind', [
 export const tellToolInputSchema = z.strictObject({
   ...eventFields,
   kind,
-  action: z.enum(ACTIONS).optional().describe('The operation that the agent does. It is necessary for the types `before_action` and `after_action`.'),
+  action: z.enum(ACTIONS).optional().describe('The operation that the agent does. It is necessary when `kind` is `before_action` or `after_action`.'),
 });
 
 export type Session = z.infer<typeof sessionSchema>;
