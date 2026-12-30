@@ -11,6 +11,7 @@ import type { AffectedTests, TestSearch } from './affected-tests.ts';
 import { TEST_NOTES } from './messages.ts';
 import { languageOf, routeFor } from './routing.ts';
 import type { Language, RoutingTable } from './routing.ts';
+import { foldersAbove, subsystemsOf } from './subsystems.ts';
 import { MapClosed, NotInRepo } from './types.ts';
 import type {
   BackEnd,
@@ -18,10 +19,12 @@ import type {
   BackEndRead,
   FileUse,
   Gap,
+  MapTier,
   MapUse,
   Section,
   Target,
   TargetRef,
+  Subsystem,
   TestFile,
   TouchAnswer,
   UsePlace,
@@ -243,6 +246,16 @@ function testSearch(deps: TouchDeps, asking: Asking, seen: (read: Watermark) => 
   };
 }
 
+/** The package folders among those above the files, by the alpha back-end, whichever back-end gave the list. */
+async function packagesOf(deps: TouchDeps, worktree: string, files: readonly TestFile[]): Promise<ReadonlySet<string>> {
+  const alpha = deps.backEnds.alpha;
+  const folders = foldersAbove(files);
+  if (alpha?.packageFolders === undefined || folders.length === 0) return new Set();
+  return new Set(await alpha.packageFolders(worktree, folders));
+}
+
+const tiersOf = (files: readonly TestFile[]): MapTier[] => files.flatMap((file) => file.places.map((place) => place.tier));
+
 export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options: TouchOptions): Promise<TouchAnswer> {
   const targets = new Map<string, Target>();
   const reached: Reached[] = [];
@@ -268,6 +281,9 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   const asking: Asking = { worktree: options.worktree, depth, signal: time.signal };
   let files: OrderedFiles;
   let tests: AffectedTests;
+  /** Every file that the change reaches, those that a section does not show too. */
+  let affected: readonly TestFile[];
+  let packages: ReadonlySet<string> = new Set();
   try {
     for (const [language, ofLanguage] of byLanguage) {
       const result = await askRoute(deps, language, ofLanguage, asking, gaps);
@@ -291,6 +307,13 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
       gaps.push({ code: 'back_end_failed', about: 'alpha' });
       tests = await affectedTests(files.tests, undefined, sought);
     }
+    affected = [...files.users, ...tests.items, ...files.distant];
+    try {
+      packages = await packagesOf(deps, options.worktree, affected);
+    } catch (error) {
+      if (error instanceof NotInRepo || error instanceof MapClosed) throw error;
+      gaps.push({ code: 'back_end_failed', about: 'alpha' });
+    }
     if (tests.cut) gaps.push({ code: 'capped', about: 'tests' });
     if (time.signal.aborted) gaps.push({ code: 'capped', about: 'time' });
   } finally {
@@ -300,24 +323,21 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   if (targets.size > 0 && depth === 0) gaps.push({ code: 'depth_zero', about: '' });
   if (targets.size > 0 && wanted > impactMaxDepth) gaps.push({ code: 'depth_reduced', about: '' });
 
-  const section = <T extends TestFile>(name: 'users' | 'tests' | 'distant', all: readonly T[]): Section<T> => {
+  const section = <T>(name: 'users' | 'tests' | 'distant' | 'subsystems', all: readonly T[], tiers: readonly MapTier[]): Section<T> => {
     if (all.length > limit) gaps.push({ code: 'capped', about: name });
-    return {
-      items: all.slice(0, limit),
-      back_end: answeredBy,
-      tier: weakestTier(all.flatMap((file) => file.places.map((place) => place.tier))),
-      total: all.length,
-    };
+    return { items: all.slice(0, limit), back_end: answeredBy, tier: weakestTier(tiers), total: all.length };
   };
-  const users = section('users', files.users);
+  const users = section('users', files.users, tiersOf(files.users));
   const note = tests.unsearched ? `${TEST_NOTES.may_be_missing} ${TEST_NOTES.not_searched}` : TEST_NOTES.may_be_missing;
-  const affected = { ...section('tests', tests.items), note };
-  const distant = section('distant', files.distant);
+  const testSection = { ...section('tests', tests.items, tiersOf(tests.items)), note };
+  const distant = section('distant', files.distant, tiersOf(files.distant));
+  const subsystems = section<Subsystem>('subsystems', subsystemsOf(affected, packages), tiersOf(affected));
   return {
     targets: [...targets.values()].sort(byPlace),
     users,
-    tests: affected,
+    tests: testSection,
     distant,
+    subsystems,
     gaps: once(gaps),
     degraded: [...degraded],
     ...(watermark === undefined ? {} : { watermark }),

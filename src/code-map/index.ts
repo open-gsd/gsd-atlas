@@ -33,6 +33,7 @@ export type {
   Resolution,
   SearchOptions,
   Section,
+  Subsystem,
   Target,
   TargetRef,
   TestFile,

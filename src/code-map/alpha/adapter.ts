@@ -18,7 +18,7 @@ import type { BackEnd, Dependents, DependentsOptions, MapUse, Resolution, Target
 export interface AlphaDeps {
   /** The reader of one worktree. */
   readonly reader: (worktree: string) => Reader;
-  /** Where the text search reads files and asks for their hashes. */
+  /** Where the text search reads files and asks for their hashes, which also says whether a `package.json` is there. */
   readonly tree: Pick<SourceTree, 'readText' | 'hashPaths'>;
   readonly config?: QueryConfig;
 }
@@ -188,5 +188,12 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
         return { watermark: listed.watermark, files: listed.data };
       }),
     searchText: (worktree, words, options) => mapped(() => searchSnapshot({ tree: deps.tree, worktree }, words, options)),
+    // The index holds source files only, so the working tree says where a `package.json` is.
+    packageFolders: (worktree, folders) =>
+      mapped(async () => {
+        const manifests = folders.map((folder) => `${folder}/package.json`);
+        const { files } = await deps.tree.hashPaths(worktree, manifests);
+        return [...files.keys()].map((file) => path.posix.dirname(file));
+      }),
   };
 }

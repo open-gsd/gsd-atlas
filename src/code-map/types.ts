@@ -114,6 +114,21 @@ export interface TestSection extends Section<TestFile> {
   readonly note: string;
 }
 
+/** One folder that a change reaches. */
+export interface Subsystem {
+  /** The folder, or `.` for the root. */
+  readonly path: string;
+  /** The number of affected files in it. */
+  readonly files: number;
+  /** The smallest hop of those files; absent where no walk reaches one of them. */
+  readonly hop?: number;
+  /** `package`: a `package.json` is in the folder. `path`: the folder is the first two folders of the files' paths. */
+  readonly by: 'package' | 'path';
+}
+
+/** An affected file, as far as its subsystem needs it. */
+export type AffectedFile = Pick<TestFile, 'path' | 'hop'>;
+
 /** What an answer lacks. The words of each code are in ./messages.ts. */
 export type GapCode =
   | 'not_found'
@@ -141,6 +156,8 @@ export interface TouchAnswer {
   readonly tests: TestSection;
   /** The files that use a target only through other files. */
   readonly distant: Section<FileUse>;
+  /** Where the files of `users`, `tests` and `distant` are, those that are not shown too (./subsystems.ts). */
+  readonly subsystems: Section<Subsystem>;
   readonly gaps: readonly Gap[];
   readonly degraded: readonly DegradedCode[];
   /** Absent when nothing was read. */
@@ -237,6 +254,8 @@ export interface BackEnd {
   snapshot?(worktree: string): Promise<MapSnapshot>;
   /** Whole words in the files of one snapshot. */
   searchText?(worktree: string, words: readonly string[], options: SearchOptions): Promise<TextHits>;
+  /** Those of `folders` that hold a `package.json`. Only the alpha back-end has this. */
+  packageFolders?(worktree: string, folders: readonly string[]): Promise<readonly string[]>;
 }
 
 /** The repository of the question has no index that the Code Map can read. */

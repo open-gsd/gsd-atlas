@@ -59,6 +59,10 @@ interface Touched {
     readonly items: ReadonlyArray<FileRow & { readonly named_in_text?: boolean; readonly lines?: readonly number[] }>;
   };
   readonly distant: Files;
+  readonly subsystems: {
+    readonly items: ReadonlyArray<{ readonly path: string; readonly files: number; readonly hop?: number; readonly by: string }>;
+    readonly total: number;
+  };
   readonly gaps: ReadonlyArray<{ readonly code: string; readonly about: string; readonly text: string }>;
 }
 
@@ -110,7 +114,11 @@ test('atlas_impact gives the targets and the files that use them, and code_impac
   assert.deepEqual(filesOf(result.users.items), ['b.ts', 'c.ts']);
   assert.deepEqual(filesOf(result.distant.items), ['d.ts']);
   // The order of D-14, in the files and in the fields of the answer.
-  assert.deepEqual(Object.keys(result), ['targets', 'users', 'tests', 'distant', 'gaps']);
+  assert.deepEqual(Object.keys(result), ['targets', 'users', 'tests', 'distant', 'subsystems', 'gaps']);
+  assert.deepEqual(result.subsystems.items, [
+    { path: '.', files: 4, hop: 1, by: 'path' },
+    { path: 'test', files: 1, by: 'path' },
+  ]);
   assert.deepEqual(
     result.tests.items.map((file) => [file.path, file.named_in_text ?? false, file.lines]),
     [
@@ -155,7 +163,7 @@ test('atlas_impact gives the targets and the files that use them, and code_impac
   assert.deepEqual(filesOf(byLine.users.items), ['b.ts', 'c.ts']);
   assert.deepEqual(touched(await asked({ symbols: ['load'], paths: ['b.ts'] })).targets, []);
 
-  // The budget cuts files from the end; their numbers and the gaps say so.
+  // The budget cuts rows from the end; their numbers and the gaps say so.
   const small = await asked({ symbols: ['load'], budget_tokens: 1 });
   const cut = touched(small);
   assert.equal(cut.users.items.length < cut.users.total, true);
@@ -166,6 +174,7 @@ test('atlas_impact gives the targets and the files that use them, and code_impac
       ['capped', 'users'],
       ['capped', 'tests'],
       ['capped', 'distant'],
+      ['capped', 'subsystems'],
     ],
   );
 

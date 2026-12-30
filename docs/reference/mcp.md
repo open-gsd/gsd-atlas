@@ -113,6 +113,7 @@ The envelope's `tier` is the one of the code tool that answered. An answer about
 | `users` | The files that use a target directly. A test file is not in it. |
 | `tests` | The test files that use a target, and then those whose text holds the name of a target's file. `note` says that a test can be missing, and also when not all test files were examined. |
 | `distant` | The files that use a target only through other files. A test file is not in it. |
+| `subsystems` | The packages or folders that hold the files of `users`, `tests` and `distant`. |
 | `gaps` | `code`, `about` and `text` of what the answer lacks. |
 
 `users`, `tests` and `distant` each have `items`, `back_end`, `tier` and the number of files in `total`. One item is one file:
@@ -126,11 +127,13 @@ The envelope's `tier` is the one of the code tool that answered. An answer about
 | `places` | At most 5 of these uses, with `name`, `kind`, `line`, `col`, `via`, `confidence` and `citation`. `inside` is `true` where the use is in the file of a target that it uses. |
 | `named_in_text` | In `tests` only: `true` when only the text of the file names a target's file. The item then has `lines`, at most 5 line numbers, and no `hop`, and `places` is empty. |
 
-In each section, files with a smaller `hop` come first, then files with more uses, then paths in code-point order. Files that `named_in_text` marks come last, by path.
+`subsystems` has the same four fields, and `total` is the number of subsystems. One item is one folder: `path`, the number of its affected `files`, their smallest `hop` and `by`. `by` is `package` for the nearest folder above the files that holds a `package.json`; the root does not count. It is `path` for files with no such folder: the folder is then the first two folders of their paths, and `.` for a file in the root. `hop` is absent where each file is there only because its text names a target's file. Subsystems with a smaller `hop` come first, then those with more files, then paths in code-point order.
+
+In each section of files, files with a smaller `hop` come first, then files with more uses, then paths in code-point order. Files that `named_in_text` marks come last, by path.
 
 A file is a test when its name ends in `.test.*` or `.spec.*`, or a folder of its path is `test`, `tests` or `__tests__`. The text search looks in the indexed test files for the name of a target's file, as a whole word. It takes the name without its ending. When other indexed files have the same name, it adds the folder, such as `code-map/index`, and more folders until only one file has that name or the path is complete. For a file in the root whose name others have, it takes the name with its ending. In such a path, a hyphen is part of a name, and a separator written with backslashes is read as `/`. A target that is a test file is not searched for.
 
-One question follows at most 2 steps, shows at most 50 files in each section and takes about 5 seconds at most. The text search reads at most 2000 test files and 16 MiB. The token budget cuts files from the end, so `distant` is cut first. Each cut is told by the gap `capped`, whose `about` is `users`, `tests`, `distant`, `time`, or the symbol or path that the question gave.
+One question follows at most 2 steps, shows at most 50 entries in each section and takes about 5 seconds at most. The text search reads at most 2000 test files and 16 MiB. The token budget cuts entries from the end, so `subsystems` is cut first, then `distant`. Each cut is told by the gap `capped`, whose `about` is `users`, `tests`, `distant`, `subsystems`, `time`, or the symbol or path that the question gave.
 
 ### The rules in an atlas_how answer
 

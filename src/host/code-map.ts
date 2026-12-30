@@ -3,7 +3,7 @@
  * envelope of what it answers. `ask impact` is the caller (D-13).
  */
 import { GAPS, MapClosed, NotInRepo, createAlphaBackEnd, createCodeMap } from '../code-map/index.ts';
-import type { Gap, MapUse, Target, TargetRef, TestFile, TouchAnswer } from '../code-map/index.ts';
+import type { Gap, MapUse, Subsystem, Target, TargetRef, TestFile, TouchAnswer } from '../code-map/index.ts';
 import { StoreClosed } from '../fact-store/index.ts';
 import { okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Envelope, Request, Span } from '../facts/index.ts';
@@ -33,10 +33,13 @@ const PLACES_SHOWN = 5;
 const SECTIONS = ['users', 'tests', 'distant'] as const;
 type SectionName = (typeof SECTIONS)[number];
 
-interface Shown {
-  readonly section: SectionName;
-  readonly file: TestFile;
-}
+/** All the sections of an answer, in that order. */
+const ALL_SECTIONS = [...SECTIONS, 'subsystems'] as const;
+
+/** One row of the answer that the token budget can cut. */
+type Shown =
+  | { readonly section: SectionName; readonly file: TestFile }
+  | { readonly section: 'subsystems'; readonly subsystem: Subsystem };
 
 /** What `ask impact` asks the Code Map. */
 export interface ImpactQuestion {
@@ -83,8 +86,9 @@ function labels(targets: readonly Target[]): (target: Target) => string {
 }
 
 /**
- * The envelope of an answer of `touch`. The budget cuts files from the end, so the direct users are kept longest; `total`
- * keeps the number of each section and the gap `capped` says that some are not shown.
+ * The envelope of an answer of `touch`. The budget cuts rows from the end of the order of D-14: the subsystems first,
+ * then the distant files, then the tests, so the direct users are kept longest. `total` keeps the number of each section
+ * and the gap `capped` says that some are not shown.
  */
 export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<Envelope> {
   const nonce = newNonce();
@@ -92,7 +96,10 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
     asked === undefined ? undefined : createLineReader(asked.view.text, asked.worktree, new Set(answer.watermark?.stalePaths ?? []));
   const textOf = lines === undefined ? undefined : memoLineText<Cited>(lines);
   const labelOf = labels(answer.targets);
-  const all: readonly Shown[] = SECTIONS.flatMap((section) => answer[section].items.map((file) => ({ section, file })));
+  const all: readonly Shown[] = [
+    ...SECTIONS.flatMap((section) => answer[section].items.map((file) => ({ section, file }))),
+    ...answer.subsystems.items.map((subsystem) => ({ section: 'subsystems' as const, subsystem })),
+  ];
 
   const render = async (kept: readonly Shown[]): Promise<Envelope> => {
     const cites = createCitations(nonce, asked?.view.config.lineTextMaxChars ?? 0);
@@ -106,8 +113,13 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
 
     const targets: object[] = [];
     for (const target of answer.targets) targets.push({ ...named(target), path: cleanField(target.path), ...at(target), ...(await cite(target)) });
-    const rows: Record<SectionName, object[]> = { users: [], tests: [], distant: [] };
-    for (const { section, file } of kept) {
+    const rows: Record<(typeof ALL_SECTIONS)[number], object[]> = { users: [], tests: [], distant: [], subsystems: [] };
+    for (const shown of kept) {
+      if (shown.section === 'subsystems') {
+        rows.subsystems.push({ ...shown.subsystem, path: cleanField(shown.subsystem.path) });
+        continue;
+      }
+      const { section, file } = shown;
       const places: object[] = [];
       for (const use of file.places.slice(0, PLACES_SHOWN)) {
         const inside = use.inside === true ? { inside: true } : {};
@@ -123,7 +135,7 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
       });
     }
 
-    const cut = SECTIONS.filter((section) => rows[section].length < answer[section].items.length);
+    const cut = ALL_SECTIONS.filter((section) => rows[section].length < answer[section].items.length);
     const told: readonly Gap[] = [
       ...answer.gaps,
       ...cut
@@ -142,12 +154,12 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
     // An empty section says nothing of a tier, so it does not lower that of the answer.
     const tier = weakestTier(SECTIONS.filter((section) => answer[section].total > 0).map((section) => answer[section].tier));
 
-    const sectionOf = (name: SectionName) => {
+    const sectionOf = (name: (typeof ALL_SECTIONS)[number]) => {
       const { back_end, tier: of, total } = answer[name];
       return { items: rows[name], back_end, tier: of, total };
     };
     const tests = { ...sectionOf('tests'), note: answer.tests.note };
-    const data = { targets, users: sectionOf('users'), tests, distant: sectionOf('distant'), gaps };
+    const data = { targets, users: sectionOf('users'), tests, distant: sectionOf('distant'), subsystems: sectionOf('subsystems'), gaps };
     const envelope = okEnvelope(CODE_MAP_TOUCH_SCHEMA, data, [], {
       ...(cites.citations.length === 0 ? {} : { citations: cites.citations }),
       ...(answer.watermark === undefined ? {} : { watermark: answer.watermark }),
