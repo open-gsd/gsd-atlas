@@ -239,31 +239,54 @@ const GIT_LOG_COUNT = /^[0-9]{1,6}$/;
 /** A path of a history question: any text that is not empty and holds no NUL byte. */
 const isLogPath = (path: string | undefined): boolean => path !== undefined && path !== '' && !path.includes('\0');
 
+/** `-L<start>,<end>:<path>` with two line numbers of at most nine digits; `/regex/` and `:funcname` are not numbers. */
+const GIT_LOG_RANGE = /^-L([1-9][0-9]{0,8}),([1-9][0-9]{0,8}):[^\0]+$/;
+
+/** A line range: the start line is not after the end line. Everything after the colon is the path, colons included. */
+function isLogRange(token: string | undefined): boolean {
+  const range = GIT_LOG_RANGE.exec(token ?? '');
+  return range !== null && Number(range[1]) <= Number(range[2]);
+}
+
+/** What the walk over past commits adds to the common flags, in this order. */
+const GIT_LOG_WALK_FLAGS: readonly string[] = ['--no-merges', '--no-renames', '--raw', '-z', '--no-abbrev'];
+
 /**
  * `log` is allowed only when its arguments equal one of the forms below token by token, in this order (HIST-04). There is
  * no set of options: an option that is in no form is refused, and so is a flag that is missing, doubled or moved.
  *
- *   one file: the common flags, a format, `-n <count>`, `--follow`, `<commit>`, `--`, `<path>`
+ *   one file:     the common flags, a format, `-n <count>`, `--follow`, `<commit>`, `--`, `<path>`
+ *   a line range: the common flags, a format, `-n <count>`, `--no-patch`, `-L<start>,<end>:<path>`, `<commit>`
+ *   the walk:     the common flags, a format, `--no-merges`, `--no-renames`, `--raw`, `-z`, `--no-abbrev`, `<commit>`
+ *                 and the same with `-n <count>` after the format
  *
- * The commit is a full id, never the name of a branch or a tag. The path stands behind `--`, and
- * `GIT_LITERAL_PATHSPECS=1` is required, so git takes it by its letters: `src/[id].ts` names that file and no other, and
- * `:(exclude)` is part of a name and not an instruction.
+ * The commit is a full id, never the name of a branch or a tag. `GIT_LITERAL_PATHSPECS=1` is required, so git takes a
+ * path by its letters, both behind `--` and inside `-L`: `src/[id].ts` names that file and no other, and `:(exclude)` is
+ * part of a name and not an instruction.
  */
 function matchLog(rest: readonly string[], env: CommandSpec['env']): boolean {
   if (env?.['GIT_LITERAL_PATHSPECS'] !== '1') return false;
   if (!GIT_LOG_FLAGS.every((flag, at) => rest[at] === flag)) return false;
   const format = rest[GIT_LOG_FLAGS.length];
   if (format === undefined || !GIT_LOG_FORMAT_FLAGS.has(format)) return false;
-  const [limit, count, follow, commit, separator, path, ...more] = rest.slice(GIT_LOG_FLAGS.length + 1);
-  return (
-    limit === '-n' &&
-    GIT_LOG_COUNT.test(count ?? '') &&
-    follow === '--follow' &&
-    GIT_FULL_ID.test(commit ?? '') &&
-    separator === '--' &&
-    isLogPath(path) &&
-    more.length === 0
-  );
+
+  let tail = rest.slice(GIT_LOG_FLAGS.length + 1);
+  const limited = tail[0] === '-n';
+  if (limited) {
+    if (!GIT_LOG_COUNT.test(tail[1] ?? '')) return false;
+    tail = tail.slice(2);
+  }
+  if (tail.length === GIT_LOG_WALK_FLAGS.length + 1 && GIT_LOG_WALK_FLAGS.every((flag, at) => tail[at] === flag)) {
+    return GIT_FULL_ID.test(tail[GIT_LOG_WALK_FLAGS.length] ?? '');
+  }
+  // The history of a file and of a line range are asked with a limit only.
+  if (!limited) return false;
+  if (tail.length === 4) {
+    const [follow, commit, separator, path] = tail;
+    return follow === '--follow' && GIT_FULL_ID.test(commit ?? '') && separator === '--' && isLogPath(path);
+  }
+  const [noPatch, range, commit] = tail;
+  return tail.length === 3 && noPatch === '--no-patch' && isLogRange(range) && GIT_FULL_ID.test(commit ?? '');
 }
 
 function matchGit(spec: CommandSpec): boolean {
