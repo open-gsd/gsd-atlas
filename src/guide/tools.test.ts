@@ -84,16 +84,16 @@ describe('GUIDE_TOOLS', () => {
     assert.match(about.check ?? '', /compares the working tree with the last commit/);
     assert.match(about.check ?? '', /With `base`, it compares the working tree with the merge base of `base` and `HEAD`/);
     assert.match(about.check ?? '', /can run the ESLint of the project/);
-    for (const built of ['how', 'impact', 'check']) assert.doesNotMatch(about[built] ?? '', /does not have this tool/, built);
-    for (const unbuilt of ['history', 'plan', 'review']) assert.match(about[unbuilt] ?? '', /does not have this tool yet/, unbuilt);
+    for (const built of ['how', 'impact', 'check']) assert.doesNotMatch(about[built] ?? '', /gives no result at this time/, built);
+    for (const unbuilt of ['history', 'plan', 'review']) assert.match(about[unbuilt] ?? '', /gives no result at this time/, unbuilt);
   });
 
   it('promises rules, the approved way and facts only for a tool whose answer holds them', () => {
     // `ask` reads the rules for `how`, and `check` answers with the rules that a change broke. No other answer holds them.
     for (const tool of GUIDE_TOOLS.filter((each) => each.intent !== 'tell')) {
       assert.match(tool.description, /status of the environment profile/, tool.name);
-      if (tool.intent === 'how' || tool.intent === 'check') assert.match(tool.description, /the rules that apply, the approved way, the facts/, tool.name);
-      else assert.doesNotMatch(tool.description, /rules that apply|approved way|the facts/, tool.name);
+      if (tool.intent === 'how' || tool.intent === 'check') assert.match(tool.description, /the applicable rules, the approved way, the facts/, tool.name);
+      else assert.doesNotMatch(tool.description, /applicable rules|approved way|the facts/, tool.name);
     }
   });
 

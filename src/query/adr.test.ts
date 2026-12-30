@@ -352,7 +352,7 @@ describe('code_find kind adr: where is ADR N', () => {
     const { codeFindSchema, codeRefsSchema } = await import('./tools.ts');
     for (const schema of [codeFindSchema, codeRefsSchema]) {
       const text = schema.shape.kind.description ?? '';
-      assert.match(text, /\bkind `adr`/);
+      assert.match(text, /\btype `adr`/);
       assert.ok(!/[\n${}]/.test(text), 'a fixed sentence: nothing is interpolated into it');
     }
   });

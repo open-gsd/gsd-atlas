@@ -182,6 +182,15 @@ A command that a coding tool runs at a set moment, such as before an edit or a c
 **Session**:
 One run of an agent, from its start to its end.
 
+**Question**:
+One message that asks Atlas for knowledge.
+
+**Answer**:
+The data that Atlas gives for a question or a lookup.
+
+**Event**:
+One message that tells Atlas about a moment in a session, for example an edit or a decision.
+
 **Commit**:
 One recorded change in the history of a repository.
 
@@ -210,3 +219,33 @@ Record a change in the history of a repository.
 
 **Lint**:
 Run the linter of a project on its code.
+
+**Ask**:
+Send a question to Atlas.
+
+**Tell**:
+Send Atlas an event.
+
+**Explain**:
+Give the source and the details of a fact or of an answer.
+
+**Run**:
+Start a program or a command.
+
+**Load**:
+Read a part of a program, for example a language module, into the program that uses it.
+
+**Edit**:
+Change the text of a file. An edit is one such change.
+
+**Match**:
+Find that two names or two texts agree. A match is one such result.
+
+**Resolve**:
+Find the definition that a reference points at.
+
+**Confirm**:
+State as a person that a record, for example the environment profile, is correct.
+
+**Depend on**:
+Use another part of the code, and thus change with it.
