@@ -91,6 +91,14 @@ export interface ImportSite {
   readonly bindings?: readonly ImportBinding[];
   /** Set when the path is computed when the program runs, so there is none to name. A record without it is not. */
   readonly computed?: true;
+  /** Of a computed import only: the name of the file or folder that its path is certain to end in. */
+  readonly fixedEnd?: string;
+}
+
+/** A load from a computed path: its first line, counted from 0, and its `fixedEnd`. */
+export interface ComputedLoad {
+  readonly line: number;
+  readonly fixedEnd?: string;
 }
 
 /** One export of a file (optional, Phase 2). `from` is set for a re-export of another module. */
@@ -333,6 +341,9 @@ export function validateFileFacts(value: unknown): Diagnostic[] {
           checkBindings(item.bindings, where, invalid);
           if (item.computed !== undefined && (item.computed !== true || item.path !== '')) {
             invalid(`${where} has a computed flag that is not true with an empty path`);
+          }
+          if (item.fixedEnd !== undefined && (item.computed !== true || typeof item.fixedEnd !== 'string' || !isFactName(item.fixedEnd) || item.fixedEnd.includes('/'))) {
+            invalid(`${where} has a fixed end that is not one name of a computed import`);
           }
           break;
         case 'exports':

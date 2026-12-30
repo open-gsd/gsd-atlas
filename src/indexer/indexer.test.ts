@@ -882,7 +882,7 @@ describe('Indexer over a store that an older version of a module built', () => {
 
     assert.deepEqual((await world.indexer.ensureFresh(world.dir, ['a.cjs'])).stalePaths, []);
     const one = await world.reader.fileFacts('a.cjs');
-    assert.equal(one.data?.grammarVersion, '0.25.0+0.2.0');
+    assert.equal(one.data?.grammarVersion, '0.25.0+0.3.0');
     assert.deepEqual(
       one.data?.refSites.filter((site) => site.kind === 'member').map((site) => [site.name, site.importPath]),
       [['MAX', './limits']],

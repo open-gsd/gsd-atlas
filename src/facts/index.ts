@@ -13,6 +13,7 @@ export { FACT_PREDICATES, IMPORT_STYLES, MAX_CITATIONS_PER_FILE, REF_KINDS, vali
 export type {
   CitationGaps,
   CitationSite,
+  ComputedLoad,
   Confidence,
   ExportSite,
   FactPredicate,

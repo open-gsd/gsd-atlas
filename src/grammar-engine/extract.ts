@@ -26,7 +26,8 @@
  * - `import.path` on the path string (one pair of surrounding quotes is removed). Required: a
  *   statement without it is skipped and counted, unless it is computed.
  * - `import.computed` on the statement node, beside its style, when the path is an expression: the site
- *   is kept with an empty path and `computed: true`.
+ *   is kept with an empty path and `computed: true`. The engine says on that capture what the path is
+ *   certain to end in, where it can, and the site keeps it as `fixedEnd` (./computed-end.ts).
  * - Per-binding captures: `import.default` (local name), `import.namespace` (local name),
  *   `import.named` (the imported name) with `import.local` for the local alias when it differs
  *   (after the `import.named`, or before it when the local name is written first, as in
@@ -590,6 +591,7 @@ interface ImportDraft {
   style: ImportStyle | undefined;
   path: string;
   computed: boolean;
+  fixedEnd?: string;
   readonly bindings: PositionedBinding[];
 }
 
@@ -672,8 +674,10 @@ function collectImports(captures: readonly Capture[]): { drafts: ImportDraft[]; 
     if (pathCapture !== undefined && draft.path === '') {
       draft.path = unquote(pathCapture.text);
     }
-    if (firstNamed(group, 'import.computed') !== undefined) {
+    const computed = firstNamed(group, 'import.computed');
+    if (computed !== undefined) {
       draft.computed = true;
+      if (computed.fixedEnd !== undefined) draft.fixedEnd = computed.fixedEnd;
     }
     for (const bound of bindingsOf(group)) {
       const duplicate = draft.bindings.some(
@@ -697,7 +701,9 @@ function toImportSite(draft: ImportDraft): ImportSite {
     span: draft.span,
     ...(draft.style === undefined ? {} : { style: draft.style }),
     ...(bindings.length === 0 ? {} : { bindings: bindings.map((bound) => bound.binding) }),
-    ...(draft.computed && draft.path === '' ? { computed: true as const } : {}),
+    ...(draft.computed && draft.path === ''
+      ? { computed: true as const, ...(draft.fixedEnd === undefined ? {} : { fixedEnd: draft.fixedEnd }) }
+      : {}),
   };
 }
 
