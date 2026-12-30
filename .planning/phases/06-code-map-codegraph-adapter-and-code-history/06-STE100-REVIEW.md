@@ -89,3 +89,21 @@ The test result below is from `node --test scripts/ste100.test.ts`. A reviewer w
 "reason" stays only in "required-reason API" and its privacy manifest entry. It is now a term of `GLOSSARY.md`.
 
 `GLOSSARY.md` has the new terms Exception, Draft, Planner, Session context, Checklist, Writer lease and Required reason.
+
+## Results of plan 06-20: the skills and the project instructions
+
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts has not checked these rows yet. A text in an open row is not conformant yet.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `skills/gsd-atlas/SKILL.md` | pass | open | One instruction in a sentence. The description is six sentences. "advising only" is "Atlas only recommends", as in the tool descriptions. "report" is "tell a person". The degraded codes are in four list items by subject. The headings did not change, because a test asks for them. |
+| `skills/gsd-atlas-module-author/SKILL.md` | pass | open | Wording only. "module" is "language module", as the glossary asks. "the extractor" is "the Grammar Engine". Long sentences are lists. "vocabulary" is "capture names". The headings "What a module is", "The query files and the capture vocabulary" and "Before you hand it back" have new words. |
+| `.claude/CLAUDE.md` | pass | open | The same instructions, one in a sentence. Commands, paths and names did not change. "Test one file" is "Tests of one file". The headings "Things that are easy to miss" and "How to work here" have new words. The comment for maintainers did not change. |
+
+Words that stay although the standard does not allow them:
+
+- "act" in the heading "Ask before you act", "Advising" in "Advising only" and "trust" in "Which documents to trust". The plan or a test asks for these headings.
+- "provisional" in the module author skill. A test asks for this word.
+- "final" in `.claude/CLAUDE.md`, only as a quoted status word that must not be used.
+
+The new terms of `GLOSSARY.md` are the names Plan, Proposal, Amendment, Evaluation, Success measure and Goal, and the verbs Plan, Deny, Implement, Compile, Parse, Capture, Import, Export, Pass and Fail. The verb Ask now includes a question to a person.

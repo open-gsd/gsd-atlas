@@ -219,7 +219,22 @@ The right of one process to write the index of a repository.
 An approved code in a privacy manifest that tells why an app uses one of a group of APIs.
 
 **Plan**:
-The document that says which work an agent does for a task, and in which steps.
+A record of the work that the project or an agent will do, and in which steps.
+
+**Proposal**:
+A record of a decision that the team has not accepted, such as an ADR with the status "Proposed".
+
+**Amendment**:
+Text with a date that is added at the end of a record to change it.
+
+**Evaluation**:
+The set of scripts and data that measured the results of Atlas.
+
+**Success measure**:
+A value that shows if the project does what it is for.
+
+**Goal**:
+A result that the work must get.
 
 ### Verbs
 
@@ -245,7 +260,7 @@ Record a change in the history of a repository.
 Run the linter of a project on its code.
 
 **Ask**:
-Send a question to Atlas.
+Send a question to Atlas, or to a person.
 
 **Tell**:
 Send Atlas an event.

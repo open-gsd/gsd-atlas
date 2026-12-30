@@ -354,7 +354,6 @@ export function faultsOf(texts: readonly AgentText[], pending: readonly string[]
 
 /** The texts that are not rewritten yet. The list may only shrink: a text that passes has to leave it. */
 export const PENDING: readonly string[] = [
-  '.claude/CLAUDE.md',
   'okf/decisions/alpha-verdict-ci-gates.md',
   'okf/decisions/alpha-verdict-fact-store.md',
   'okf/decisions/alpha-verdict-host.md',
