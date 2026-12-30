@@ -189,12 +189,13 @@ describe('the timeline of a file', () => {
     assert.deepEqual(await ask(tree, repo.dir, { ...question }), first);
     // A view for a look shares what is kept.
     assert.deepEqual(await ask(tree.during({ signal: new AbortController().signal }), repo.dir, question), first);
-    assert.equal(runner.logs.length, 1);
-    await ask(tree, repo.dir, { ...question, commit: await head(repo, 'HEAD~1'), path: 'old.ts' });
+    // A file that was moved takes two: its list, and the look at how far back it goes.
     assert.equal(runner.logs.length, 2);
+    await ask(tree, repo.dir, { ...question, commit: await head(repo, 'HEAD~1'), path: 'old.ts' });
+    assert.equal(runner.logs.length, 3);
     await ask(tree, repo.dir, { ...question, span: { start: 1, end: 1 } });
     await ask(tree, repo.dir, { ...question, limit: 1 });
-    assert.equal(runner.logs.length, 4, 'another span or limit is another question');
+    assert.equal(runner.logs.length, 6, 'another span or limit is another question');
   });
 
   it('keeps 500 answers, and the one used longest ago goes first', BOUND, async (t) => {
@@ -220,7 +221,7 @@ describe('the timeline of a file', () => {
     const tree = treeOf(repo, runner);
     const question = { commit: await head(repo), path: 'new.ts', limit: 10 };
     const [a, b] = await Promise.all([ask(tree, repo.dir, question), ask(tree, repo.dir, question)]);
-    assert.equal(runner.logs.length, 1);
+    assert.equal(runner.logs.length, 2);
     assert.deepEqual(a, b);
     assert.equal(a.commits.length, 3);
   });
@@ -236,7 +237,7 @@ describe('the timeline of a file', () => {
     await assert.rejects(asked, { name: 'SourceTreeError', code: 'git_failed' });
     assert.equal((await runner.logs[0]?.result)?.stopped, true, 'its git was ended');
     const whole = await ask(tree, repo.dir, question);
-    assert.equal(runner.logs.length, 2, 'the next question starts git again');
+    assert.equal(runner.logs.length, 3, 'the next question starts git again');
     assert.equal(whole.commits.length, 3);
     assert.equal(whole.ended, true);
     // A look that is over is answered with nothing, not even from what is kept.
@@ -257,7 +258,7 @@ describe('the timeline of a file', () => {
     await assert.rejects(a, { code: 'git_failed' });
     open();
     assert.equal((await b).commits.length, 3);
-    assert.equal(runner.logs.length, 1);
+    assert.equal(runner.logs.length, 2);
     assert.equal((await runner.logs[0]?.result)?.stopped, undefined);
   });
 
@@ -271,7 +272,7 @@ describe('the timeline of a file', () => {
     const changed = await head(repo, 'HEAD~1');
     await ask(tree, repo.dir, { commit: at, path: 'new.ts', limit: 10 });
     await ask(tree, repo.dir, { commit: at, path: 'new.ts', span: { start: 1, end: 3 }, limit: 10 });
-    assert.equal(runner.logs.length, 2);
+    assert.equal(runner.logs.length, 3);
     for (const { result } of runner.logs) {
       const printed = decoder.decode((await result).stdout);
       assert.ok(printed.includes(changed), 'the output is the one that was searched');

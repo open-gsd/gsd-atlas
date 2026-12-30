@@ -1209,6 +1209,13 @@ function treeFor(options: SourceTreeOptions, timelines: TimelineStore, look?: So
         signal: look?.signal,
         entriesOf: (commit, signal) => treeFor(options, timelines, { signal }).listTree(commit),
         holds: (commit, signal) => treeFor(options, timelines, { signal }).hasObject(commit),
+        bytesOf: async (commit, path, signal) => (await treeFor(options, timelines, { signal }).readMany(commit, [path])).blobs.get(path) ?? null,
+        addsFile: async (commit, signal) => {
+          for await (const one of treeFor(options, timelines, { signal }).walk(worktree, { commit, limit: 1 })) {
+            return one.id === commit && one.files.some((file) => file.status === 'A');
+          }
+          return false;
+        },
       },
       worktree,
       question,
