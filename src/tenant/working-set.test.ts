@@ -122,6 +122,7 @@ describe('Working Set', () => {
 
   it('two requests for one worktree share one wake', async () => {
     const { set, calls, hold } = world('/w/a');
+    await set.tidy();
     const release = hold('/w/a');
     const first = set.use('/w/a');
     const second = set.use('/w/a');
@@ -285,6 +286,7 @@ describe('Working Set: sleep, wake and the bounded wait', () => {
 
   it('an answer waits at most 2,000 ms for a wake (D-05); a second request waits only the rest', async () => {
     const w = world('/w/a');
+    await w.set.tidy();
     const release = w.hold('/w/a');
     const first = w.set.use('/w/a');
     const firstSeen = watch(first);
@@ -314,6 +316,7 @@ describe('Working Set: sleep, wake and the bounded wait', () => {
 
   it('a process that is still starting waits the shorter time', async () => {
     const w = world('/w/a');
+    await w.set.tidy();
     w.startingWaitMs = 1500;
     w.hold('/w/a');
     const seen = watch(w.set.use('/w/a'));
@@ -341,6 +344,23 @@ describe('Working Set: sleep, wake and the bounded wait', () => {
     assert.deepEqual(w.set.status(), [awake('/w/a')]);
   });
 
+  it('work that begins during a sleep goes on only when the sleep has ended', async () => {
+    const w = world('/w/a');
+    await request(w.set, '/w/a');
+    const release = w.holdSleep('/w/a');
+    await w.clock.advance(SLEEP_AFTER + 1);
+    const tidied = w.set.tidy();
+    await turns();
+    const holding = w.set.hold('/w/a');
+    const seen = watch(holding);
+    await turns();
+    assert.equal(seen.done, false);
+    release();
+    await tidied;
+    (await holding)();
+    assert.deepEqual(w.calls, ['wake /w/a', 'sleep /w/a'], 'a hold wakes nothing');
+  });
+
   it('two tidies at once put each worktree to sleep once', async () => {
     const w = world('/w/a', '/w/b');
     await request(w.set, '/w/a');
@@ -363,6 +383,7 @@ describe('Working Set: sleep, wake and the bounded wait', () => {
 
   it('close cancels every pending wait', async () => {
     const w = world('/w/a', '/w/b');
+    await w.set.tidy();
     w.hold('/w/a');
     w.hold('/w/b');
     const waiting = [w.set.use('/w/a'), w.set.use('/w/b')];

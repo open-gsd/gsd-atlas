@@ -61,7 +61,10 @@ export interface WorkingSet {
    * worktree stays awake until the result is released.
    */
   use(root: string): Promise<Usable>;
-  /** Keep the worktree from falling asleep while work runs there, without waking it. Call the result to end. */
+  /**
+   * Keep the worktree from falling asleep while work runs there, without waking it. A sleep that already runs ends first.
+   * Call the result to end.
+   */
   hold(root: string): Promise<() => void>;
   /** Compare with what the store and git know, then put unused worktrees to sleep. Safe to call at any time. */
   tidy(): Promise<void>;
@@ -266,7 +269,10 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
     use,
 
     async hold(asked) {
-      return begin(roots.get(asked) ?? (await realOf(asked)));
+      const key = roots.get(asked) ?? (await realOf(asked));
+      const release = begin(key);
+      await Promise.all([...sleeps].flatMap(([root, falling]) => (roots.get(root) === key ? [falling] : [])));
+      return release;
     },
 
     async tidy() {

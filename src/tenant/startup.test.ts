@@ -377,15 +377,21 @@ describe('one worktree wakes while another is asked about', () => {
       },
     });
 
-    const waiting = tenant.handle(find('helper', slow), slow);
-    const other = await within(tenant.handle(find('helper', repo.dir), repo.dir), 'the answer about the other worktree');
-    assert.equal(other.ok, true, JSON.stringify(other.diagnostics));
-    assert.equal(reconciling(other), false);
+    // Past the start: what follows is the wait for a wake alone, the 2,000 ms of D-05.
+    await eventually(async () => (await tenant.status()).startup === 'ready', 'start-up to be ready');
+    try {
+      const waiting = tenant.handle(find('helper', slow), slow);
+      const other = await within(tenant.handle(find('helper', repo.dir), repo.dir), 'the answer about the other worktree');
+      assert.equal(other.ok, true, JSON.stringify(other.diagnostics));
+      assert.equal(reconciling(other), false);
 
-    await clock.advance(DEADLINE);
-    await eventually(async () => (await tenant.status()).startup === 'pending', 'the wake to be under way');
-    assert.ok(reconciling(await within(waiting, 'the answer that waited for its own wake')));
-    release();
+      await eventually(async () => (await tenant.status()).startup === 'pending', 'the wake to be under way');
+      await clock.advance(DEFAULT_TENANT_TUNING.wakeWaitMs);
+      assert.ok(reconciling(await within(waiting, 'the answer that waited for its own wake')));
+    } finally {
+      // Also when an assertion failed: close waits for every wake.
+      release();
+    }
   });
 });
 
@@ -419,6 +425,26 @@ describe('a worktree that falls asleep, and a compiler on need (D-03, D-05)', ()
     assert.deepEqual([host.starts(second), host.compilers(second)], [1, 0], 'find wakes it without a compiler');
   });
 
+  it('sleep and wake in a loop leave the number of watchers and compilers unchanged', async (t) => {
+    const world = await makeCompilerWorld(t);
+    const second = world.roots[1];
+    const host = await world.host({ tuning: { idleAfterMs: 2 ** 30, warmStart: false } });
+    const counts: Array<readonly number[]> = [];
+    for (let turn = 0; turn < 3; turn += 1) {
+      // A new file each turn, so that the compiler is needed again.
+      fs.writeFileSync(path.join(second, 'src', `turn${String(turn)}.ts`), "import { compute } from './lib';\ncompute(2);\n");
+      assert.equal((await host.refs(second)).ok, true);
+      const awake = [world.manual.subscriptions(), host.compilers(second)];
+      assert.equal(await host.fallsAsleep(second), true, `it falls asleep in turn ${String(turn)}`);
+      counts.push([...awake, world.manual.subscriptions(), host.compilers(second)]);
+    }
+    assert.deepEqual(counts, [
+      [1, 1, 0, 0],
+      [1, 1, 0, 0],
+      [1, 1, 0, 0],
+    ]);
+  });
+
   it('an answer given before the wake settled says reconciling, and the next one after it does not', async (t) => {
     const { repo, open } = await indexedWorld(t);
     const fake = new FakeClock(1_000_000);
@@ -448,19 +474,21 @@ describe('a worktree that falls asleep, and a compiler on need (D-03, D-05)', ()
     gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    let settled = false;
-    const waiting = tenant.handle(find('helper', repo.dir), repo.dir).then((reply) => {
-      settled = true;
-      return reply;
-    });
-    await eventually(() => clock.activeDelays().includes(DEFAULT_TENANT_TUNING.wakeWaitMs), 'the wait to be armed');
-    await fake.advance(DEFAULT_TENANT_TUNING.wakeWaitMs - 1);
-    await settle();
-    assert.equal(settled, false, 'it waits the 2,000 ms of D-05');
-    await fake.advance(1);
-    assert.equal(reconciling(await within(waiting, 'the answer that waited')), true);
-
-    release();
+    try {
+      let settled = false;
+      const waiting = tenant.handle(find('helper', repo.dir), repo.dir).then((reply) => {
+        settled = true;
+        return reply;
+      });
+      await eventually(() => clock.activeDelays().includes(DEFAULT_TENANT_TUNING.wakeWaitMs), 'the wait to be armed');
+      await fake.advance(DEFAULT_TENANT_TUNING.wakeWaitMs - 1);
+      await settle();
+      assert.equal(settled, false, 'it waits the 2,000 ms of D-05');
+      await fake.advance(1);
+      assert.equal(reconciling(await within(waiting, 'the answer that waited')), true);
+    } finally {
+      release();
+    }
     await settle(20);
     assert.equal(reconciling(await within(tenant.handle(find('helper', repo.dir), repo.dir), 'the next answer')), false);
   });
@@ -520,7 +548,8 @@ describe('a worktree that falls asleep, and a compiler on need (D-03, D-05)', ()
   it('sleep keeps the stored overlay, the stored compiler answers and the metrics', async (t) => {
     const world = await makeCompilerWorld(t);
     const second = world.roots[1];
-    const host = await world.host();
+    // The Indexer's own regular check is put out of the way: only the sleep runs while the clock moves.
+    const host = await world.host({ indexer: { idleReconcileIntervalMs: 2 ** 30 } });
     const before = await host.refs(second);
     assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
     await host.tenant.statusEnvelope(1000);

@@ -40,6 +40,11 @@ export interface PreciseTier {
    * that has nothing to start.
    */
   warm?(worktree: string, facts: PreciseFacts, context: ResolutionContext): Promise<void>;
+  /**
+   * End the worker of `worktree` and drop what is held for it in memory (ADR 65: a worktree that falls asleep). The next
+   * question that needs the compiler starts one again. Absent on a tier that holds nothing per worktree.
+   */
+  release?(worktree: string): Promise<void>;
   /** End every worker. Safe to call twice. */
   close(): Promise<void>;
 }
@@ -120,9 +125,18 @@ async function* noRelations(): AsyncGenerator<ResolvedRelation, void, undefined>
   // the provider is off: it has no relations
 }
 
+function addRelationStats(total: RelationStats, part: RelationStats): void {
+  total.files.asked += part.files.asked;
+  total.files.answered += part.files.answered;
+  total.kept += part.kept;
+  total.dropped += part.dropped;
+}
+
 export function createTypeScriptTier(deps: TypeScriptTierDeps): PreciseTier {
   const disabled = deps.disabled === true;
   const resolvers = new Map<string, TypeScriptResolver>();
+  /** What the released resolvers had counted: ending one must not lower the tier's totals. */
+  const released = { stats: createStats(), relations: { files: { asked: 0, answered: 0 }, kept: 0, dropped: 0 } satisfies RelationStats };
   const ownsMemory = deps.memory === undefined;
   const memory: ResolverMemory = deps.memory ?? createTuningMemory(deps);
   let closed = false;
@@ -182,18 +196,13 @@ export function createTypeScriptTier(deps: TypeScriptTierDeps): PreciseTier {
     },
     stats() {
       const total = createStats();
+      addStats(total, released.stats);
       for (const each of resolvers.values()) addStats(total, each.stats());
       return total;
     },
     relationStats() {
-      const total: RelationStats = { files: { asked: 0, answered: 0 }, kept: 0, dropped: 0 };
-      for (const each of resolvers.values()) {
-        const part = each.relationStats();
-        total.files.asked += part.files.asked;
-        total.files.answered += part.files.answered;
-        total.kept += part.kept;
-        total.dropped += part.dropped;
-      }
+      const total = structuredClone(released.relations);
+      for (const each of resolvers.values()) addRelationStats(total, each.relationStats());
       return total;
     },
     info() {
@@ -208,6 +217,15 @@ export function createTypeScriptTier(deps: TypeScriptTierDeps): PreciseTier {
     async warm(worktree, facts, context) {
       if (disabled || closed) return;
       await resolverFor(worktree).warm(facts, context);
+    },
+    async release(worktree) {
+      const resolver = resolvers.get(worktree);
+      if (resolver === undefined) return;
+      // Removed first: a question that arrives while this one ends gets a resolver of its own.
+      resolvers.delete(worktree);
+      await resolver.close();
+      addStats(released.stats, resolver.stats());
+      addRelationStats(released.relations, resolver.relationStats());
     },
     async close() {
       closed = true;

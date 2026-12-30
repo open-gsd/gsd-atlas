@@ -462,10 +462,11 @@ export async function makeCompilerWorld(t: TestContext): Promise<CompilerWorld> 
       find: (root) => tenant.handle(find('compute', root), root),
       refs: (root) => tenant.handle(request('code_refs', { name: 'compute', repo: root }), root),
       async fallsAsleep(...asleep) {
+        const seen = detached.length;
         await fake.advance(DEFAULT_TENANT_TUNING.worktreeSleepAfterMs);
         const until = Date.now() + 5000;
         for (;;) {
-          if (asleep.every((root) => detached.includes(root) && compilers(root) === 0)) return true;
+          if (asleep.every((root) => detached.slice(seen).includes(root) && compilers(root) === 0)) return true;
           if (Date.now() > until) return false;
           await fake.advance(60_000);
           await new Promise((resolve) => setTimeout(resolve, 20));
