@@ -2,10 +2,12 @@
  * The Code Map (ADR 34, proposed): one place that answers what a change touches, whichever graph back-end knows it.
  * Other modules reach it through this file only.
  */
+import { ROUTING, checkRouting } from './routing.ts';
+import type { RoutingTable } from './routing.ts';
 import { touch } from './touch.ts';
-import type { TouchDeps, TouchOptions } from './touch.ts';
+import type { TouchOptions } from './touch.ts';
 import { MapClosed } from './types.ts';
-import type { TargetRef, TouchAnswer } from './types.ts';
+import type { BackEnd, BackEndId, TargetRef, TouchAnswer } from './types.ts';
 
 export { createAlphaBackEnd } from './alpha/adapter.ts';
 export type { AlphaDeps } from './alpha/adapter.ts';
@@ -15,6 +17,7 @@ export { MapClosed, NotInRepo } from './types.ts';
 export type {
   BackEnd,
   BackEndId,
+  BackEndQuestion,
   BackEndState,
   BackEndStatus,
   Dependents,
@@ -23,6 +26,7 @@ export type {
   GapCode,
   MapTier,
   MapUse,
+  QuestionKind,
   Resolution,
   Section,
   Target,
@@ -31,7 +35,11 @@ export type {
   UseVia,
 } from './types.ts';
 
-export type CodeMapDeps = TouchDeps;
+export interface CodeMapDeps {
+  readonly backEnds: Readonly<Partial<Record<BackEndId, BackEnd>>>;
+  /** The routing table; Atlas's own when a caller names none. */
+  readonly routing?: RoutingTable;
+}
 
 export interface CodeMap {
   /** What a change to what the refs name touches. It throws `NotInRepo` and `MapClosed`; all else is a gap. */
@@ -40,11 +48,13 @@ export interface CodeMap {
 }
 
 export function createCodeMap(deps: CodeMapDeps): CodeMap {
+  const routing = deps.routing ?? ROUTING;
+  checkRouting(routing);
   let closed = false;
   return {
     async touch(refs, options) {
       if (closed) throw new MapClosed('The Code Map was closed.');
-      return touch(deps, refs, options);
+      return touch({ backEnds: deps.backEnds, routing }, refs, options);
     },
     close() {
       closed = true;

@@ -6,6 +6,22 @@ import type { Confidence, DegradedCode, Span, SymbolIdentity, Watermark } from '
 
 export type BackEndId = 'alpha' | 'codegraph';
 
+/** The kinds of question a back-end can be asked. `touch` is the question `impact`. */
+export const QUESTION_KINDS = [
+  'definitions',
+  'references',
+  'callers',
+  'callees',
+  'hierarchy',
+  'imports',
+  'impact',
+  'routes',
+  'cycles',
+  'dead_code',
+] as const;
+
+export type QuestionKind = (typeof QUESTION_KINDS)[number];
+
 /** What a caller names: a symbol (with `path`, only its definitions in that file), or a file (with `line`, what is there). */
 export type TargetRef =
   | { readonly symbol: string; readonly path?: string }
@@ -60,7 +76,7 @@ export interface Section<T> {
 }
 
 /** What an answer lacks. The words of each code are in ./messages.ts. */
-export type GapCode = 'not_found' | 'ambiguous' | 'capped' | 'no_target';
+export type GapCode = 'not_found' | 'ambiguous' | 'capped' | 'no_target' | 'not_routed' | 'back_end_failed' | 'back_end_unavailable';
 
 export interface Gap {
   readonly code: GapCode;
@@ -113,12 +129,23 @@ export interface BackEndStatus {
   readonly state: BackEndState;
 }
 
+/** One question that is not `touch`, about one target. */
+export interface BackEndQuestion {
+  readonly worktree: string;
+  readonly kind: QuestionKind;
+  readonly target: TargetRef;
+  readonly depth?: number | undefined;
+  readonly limit?: number | undefined;
+}
+
 /** A graph back-end (ADR 34 decision 4). It throws `NotInRepo` and `MapClosed`, and any other error is its failure. */
 export interface BackEnd {
   readonly id: BackEndId;
   status(worktree: string): Promise<BackEndStatus>;
   resolve(worktree: string, ref: TargetRef): Promise<Resolution>;
   dependents(targets: readonly Target[], options: DependentsOptions): Promise<Dependents>;
+  /** A back-end without it answers `touch` only. */
+  answer?(question: BackEndQuestion): Promise<Section<unknown>>;
 }
 
 /** The repository of the question has no index that the Code Map can read. */
