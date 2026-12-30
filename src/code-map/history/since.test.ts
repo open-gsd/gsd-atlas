@@ -288,7 +288,7 @@ describe('what changed since a session began', () => {
 
     const nothing = await since(where, { start: { commit: null, changed: 2001, files: null, startedAt: 1 } });
     assert.deepEqual(listed(nothing), []);
-    assert.match(words(nothing, 'session_start_files_unknown') ?? '', /nothing to compare with/);
+    assert.match(words(nothing, 'session_start_files_unknown') ?? '', /no start to compare with/);
   });
 
   it('a session whose commit is gone is a gap', BOUND, async (t) => {

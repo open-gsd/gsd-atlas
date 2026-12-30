@@ -26,9 +26,37 @@ export const HISTORY_GAPS = {
   symbol_unread: 'Atlas could not read the definitions of this file in the last commit. Thus the list is the history of the file.',
   symbol_history_unavailable: 'git did not give the history of the lines of this symbol. Thus the list is the history of the file.',
   name_new: 'This name is new in the oldest commit of the list. For older changes of the same lines, ask about the file in `paths`.',
+  // What changed since a commit or since a session began (HIST-02).
+  unknown_session: 'Atlas did not see this session in this worktree. Thus there is no start to compare with. Give a commit in `since`.',
+  commit_not_found: 'git does not have this commit. Give a commit of this repository in `since`.',
+  session_start_files_unknown:
+    'Atlas did not read which files had changes when the session began. Some files in the list can have changes from before the session. A file that went back to its condition at the start commit is not in the list.',
+  since_first_seen:
+    'Atlas recorded the start at the first event or question of the session that it saw. The list does not show changes from before that time.',
+  other_line: 'The history of the last commit does not contain the start commit. The list of files shows the differences between the two conditions.',
+  merges_not_listed: 'The list of commits does not show merge commits. Some commits of a merged branch can be missing.',
+  links_left_out: 'The list does not show links and submodules.',
+  excluded_folders: 'Atlas does not look into some tool and build folders. Some files of these folders can be missing from the list.',
+  files_unread: 'Atlas did not read all files in the time for this question. Some changes can be missing from the list.',
+  since_unfinished: 'Atlas did not compare all files in the time for this question. Ask about a smaller number of files in `paths`.',
+  since_no_session: 'Atlas does not know your session. Give `session:` and the id of the session in `since`.',
+  since_no_symbols: 'With `since`, Atlas does not read `symbols`. Give files in `paths`.',
+  symbols_uncompared: 'Atlas could not compare the definitions of this file.',
 } as const satisfies Readonly<Record<string, string>>;
 
 export type HistoryGapCode = keyof typeof HISTORY_GAPS;
+
+/** The words of a gap of `since` where one code has more than one case. `{count}` stands for a number of files. */
+export const SINCE_TEXTS = {
+  files_counted:
+    'When the session began, {count} files had changes, and Atlas did not keep their names. Some files in the list can have changes from before the session. A file that went back to its condition at the start commit is not in the list.',
+  nothing_to_compare: 'When the session began, the branch had no commit, and Atlas did not keep the files. Thus there is no start to compare with.',
+  start_commit_gone: 'git does not have the commit of the start of this session at this time. Give a commit in `since`.',
+  commits_capped: 'The list of commits shows only the newest 10.',
+  commits_unread: 'git did not give the commits between the two conditions. Ask the question again.',
+  symbols_capped: 'The answer gives definitions for only some of the files. Ask about a smaller number of files in `paths`.',
+  names_capped: 'The answer does not show all definitions of this file.',
+} as const satisfies Readonly<Record<string, string>>;
 
 /** Why a `cursor` is refused. Nothing of the cursor is repeated. */
 export const CURSOR_REFUSED = 'Atlas cannot use this `cursor` for this question. Ask the question again without it.';
