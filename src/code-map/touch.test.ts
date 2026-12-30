@@ -241,3 +241,12 @@ test('a question that passes its time stops and says so', async () => {
     [{ code: 'capped', about: 'time' }],
   );
 });
+
+test('direct users come first, then tests, then distant files', async () => {
+  const uses = [usedBy('far.ts', 0, 2), ...callers('far.ts', 4, 2), usedBy('a.test.ts', 0, 2), usedBy('near.ts', 0, 1)];
+  const answer = await touched(fake([defined('a.ts', 0)], uses).backEnd, LOAD);
+  assert.deepEqual(
+    [answer.users, answer.tests, answer.distant].map((section) => section?.items.map((file) => file.path)),
+    [['near.ts'], ['a.test.ts'], ['far.ts']],
+  );
+});
