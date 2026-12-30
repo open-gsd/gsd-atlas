@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { before, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
@@ -25,6 +25,8 @@ const FILES: Readonly<Record<string, string>> = {
 
 /** The tables one equal worktree may add rows to: its overlay, its file list and the record of its last use. */
 const PER_WORKTREE = ['overlays', 'overlay_files', 'worktree_use'];
+/** The files of the fixture that are indexed: its file list in the store. The configuration file is not one. */
+const INDEXED = Object.keys(FILES).filter((name) => name.startsWith('src/')).length;
 
 /** Every entry below `dir` with its size and time of change, so that a write anywhere in it shows. */
 function snapshot(dir: string): string[] {
@@ -69,7 +71,7 @@ describe('store growth for each worktree', () => {
     sourceBefore = snapshot(repo.dir);
     report = await measureGrowth({ source: repo.dir, counts: [1, 2, 3], tmpDir });
   });
-  process.on('exit', () => {
+  after(() => {
     for (const run of cleanups) run();
   });
 
@@ -88,7 +90,7 @@ describe('store growth for each worktree', () => {
         assert.ok(rowsOf(step, table) > 0, `rows of ${table}`);
       }
       assert.equal(rowsOf(step, 'overlays'), step.worktrees);
-      assert.equal(rowsOf(step, 'overlay_files'), step.worktrees * Object.keys(FILES).length);
+      assert.equal(rowsOf(step, 'overlay_files'), step.worktrees * INDEXED);
     }
     assert.equal(report.steps[0]?.added, null);
     assert.equal(report.steps[2]?.added?.worktrees, 1);
@@ -121,7 +123,7 @@ describe('store growth for each worktree', () => {
       [],
     );
     assert.equal(rowsOf(two, 'overlays') - rowsOf(one, 'overlays'), 1);
-    assert.equal(rowsOf(two, 'overlay_files') - rowsOf(one, 'overlay_files'), Object.keys(FILES).length);
+    assert.equal(rowsOf(two, 'overlay_files') - rowsOf(one, 'overlay_files'), INDEXED);
     assert.equal(two.added?.compilerAnswers.rows, 0);
   });
 
@@ -140,6 +142,6 @@ describe('store growth for each worktree', () => {
   });
 
   it('refuses a source that is neither a folder nor an https address', async () => {
-    await assert.rejects(measureGrowth({ source: 'ext::sh -c true', counts: [1] }), /folder or an https address/);
+    await assert.rejects(measureGrowth({ source: 'ext::sh -c true', counts: [1] }), /neither a folder nor an https address/);
   });
 });
