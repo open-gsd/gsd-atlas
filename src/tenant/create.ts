@@ -410,9 +410,12 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   };
   // The store names its symbols after its directory unless it was told otherwise; the Tenant never tells it.
   const storeRepo = path.basename(path.resolve(location.dir));
-  const indexerSettings = { ...DEFAULT_INDEXER_CONFIG, ...deps.indexer };
+  /** The largest file that is read, for the content of a question too. */
+  let maxFileBytes: number;
   let followerFresh: FreshPort;
   try {
+    const indexerSettings = { ...DEFAULT_INDEXER_CONFIG, ...deps.indexer };
+    maxFileBytes = indexerSettings.maxFileBytes;
     followerFresh = createFollowerFresh({
       tree,
       modules: followerModulesLazy,
@@ -1273,7 +1276,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
           modules: followerModulesLazy,
           clock,
           repo: storeRepo,
-          maxFileBytes: indexerSettings.maxFileBytes,
+          maxFileBytes,
         });
         if (!made.ok) return pendingRefusedEnvelope(made.field, made.rule);
         const at = (asked: string): Reader => (asked === worktree ? made.reader : view.at(asked));
