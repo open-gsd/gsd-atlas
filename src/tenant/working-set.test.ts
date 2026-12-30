@@ -29,6 +29,9 @@ interface World {
   readonly stuck: Set<string>;
   /** Make the next forgetting of `root` wait; call the result to end it. */
   holdForget(root: string): (error?: Error) => void;
+  /** Make the next questions whether the folder of `root` is gone wait; `looked` has the roots asked about. */
+  holdLook(root: string): (error?: Error) => void;
+  readonly looked: string[];
   /** The roots the store knows. */
   known: string[];
   /** What git lists; null when git cannot be asked. Undefined: the same as `known`. */
@@ -59,6 +62,7 @@ function worldOver(disk: boolean, roots: string[]): World {
   const held = new Map<string, Promise<void>>();
   const heldForgets = new Map<string, Promise<void>>();
   const heldSleeps = new Map<string, Promise<void>>();
+  const heldLooks = new Map<string, Promise<void>>();
   const broken = new Set<string>();
   const gateIn = (into: Map<string, Promise<void>>, root: string): ((error?: Error) => void) => {
     let end: (error?: Error) => void = () => {};
@@ -77,6 +81,8 @@ function worldOver(disk: boolean, roots: string[]): World {
     writes: 0,
     stuck: new Set(),
     holdForget: (root) => gateIn(heldForgets, root),
+    holdLook: (root) => gateIn(heldLooks, root),
+    looked: [],
     known: roots,
     listed: undefined,
     leader: true,
@@ -97,7 +103,15 @@ function worldOver(disk: boolean, roots: string[]): World {
       clock: state.clock,
       limits: DEFAULT_TENANT_TUNING,
       goneGraceMs: DAY,
-      ...(disk ? {} : { folderGone: (root: string) => Promise.resolve(state.gone.has(root)) }),
+      ...(disk
+        ? {}
+        : {
+            folderGone: async (root: string) => {
+              state.looked.push(root);
+              await heldLooks.get(root);
+              return state.gone.has(root);
+            },
+          }),
       worktreeUse: () => Promise.resolve([...state.uses.values()]),
       recordUse: (entries) => {
         state.writes += 1;
@@ -171,6 +185,24 @@ async function until(done: () => boolean, what: string): Promise<void> {
  * real paths of all roots that the test names.
  */
 const microtasks = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/** Holds the first look-up of the real path of `root`: `begun` says that it was asked for, `end` lets it go on. */
+function holdName(t: TestContext, root: string): { begun(): boolean; end(): void } {
+  const real = fs.promises.realpath;
+  let asked = false;
+  let end = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  t.mock.method(fs.promises, 'realpath', async (file: string) => {
+    if (file === root && !asked) {
+      asked = true;
+      await gate;
+    }
+    return real(file);
+  });
+  return { begun: () => asked, end: () => end() };
+}
 
 describe('Working Set', () => {
   it('host start wakes none', async () => {
@@ -807,6 +839,69 @@ describe('Working Set: forgetting (ADR 65 section 2)', () => {
     assert.deepEqual(answerOf(await asked), USABLE);
     assert.deepEqual(w.calls, ['sleep /w/a', 'forget /w/a', 'index /w/a']);
   });
+
+  it('a worktree forgotten while a request resolves its name is indexed anew', async (t) => {
+    const w = world('/w/a');
+    w.built = true;
+    w.listed = ['/w/a'];
+    used(w, '/w/a', FORGET_AFTER + 1);
+    const name = holdName(t, '/w/a');
+    const asked = w.set.use('/w/a');
+    await until(() => name.begun(), 'the request resolves the name');
+    await w.set.tidy();
+    name.end();
+    assert.deepEqual(answerOf(await asked), USABLE);
+    assert.deepEqual(w.calls, ['sleep /w/a', 'forget /w/a', 'index /w/a']);
+    assert.deepEqual(w.set.status(), [awake('/w/a')]);
+  });
+
+  it('a request that reads the store before a newer look does not drop what that look found', async (t) => {
+    const w = world('/w/a');
+    w.listed = ['/w/a', '/w/b'];
+    const name = holdName(t, '/w/a');
+    const asked = w.set.use('/w/a');
+    await until(() => name.begun(), 'the request resolves the name');
+    w.known = ['/w/a', '/w/b'];
+    await w.set.tidy();
+    name.end();
+    (await asked).release();
+    assert.deepEqual(w.set.status(), [awake('/w/a'), asleep('/w/b')]);
+  });
+
+  it('a lease lost while a request resolves a name starts no work', async (t) => {
+    const w = world('/w/a');
+    w.built = true;
+    w.listed = ['/w/a', '/w/new'];
+    await w.set.tidy();
+    const name = holdName(t, '/w/new');
+    const asked = w.set.use('/w/new');
+    await until(() => name.begun(), 'the request resolves the name');
+    w.leader = false;
+    await w.set.tidy();
+    name.end();
+    assert.deepEqual(answerOf(await asked), { usable: false, reason: 'follower', settled: true });
+    assert.deepEqual(w.calls, []);
+  });
+
+  for (const [name, stop] of [
+    ['the set is closed', (w: World) => w.set.close()],
+    // A request for another worktree: one for `/w/a` would count as a use of it.
+    ['the lease is lost', (w: World) => ((w.leader = false), request(w.set, '/w/b'))],
+  ] as const) {
+    it(`nothing is forgotten when ${name} while the look asks for a folder`, async () => {
+      const w = world('/w/a', '/w/b');
+      used(w, '/w/a', FORGET_AFTER + 1);
+      const release = w.holdLook('/w/a');
+      const tidying = w.set.tidy();
+      await until(() => w.looked.includes('/w/a'), 'the look asks for the folder');
+      const stopped = stop(w);
+      // Neither a close nor a follower's request waits for the folder to be asked for before it has its effect.
+      await microtasks();
+      release();
+      await Promise.all([stopped, tidying]);
+      assert.deepEqual(forgetsOf(w.calls), []);
+    });
+  }
 
   it('on the real disk, a folder that was removed is gone, and one known under a link is still listed', async (t) => {
     const tmp = makeTempDir();
