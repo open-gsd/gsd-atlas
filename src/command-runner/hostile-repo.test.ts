@@ -612,12 +612,12 @@ const historySpec = (repo: TempGitRepo, args: readonly string[]) =>
   gitSpec(['log', ...args], { worktree: repo.dir, env: { ...repo.envOverlay, GIT_LITERAL_PATHSPECS: '1' } });
 
 const WALK_FORMAT = '--format=%x00%H%x00%cI%x00%s';
-const WALK_FLAGS: readonly string[] = ['--no-merges', '--no-renames', '--raw', '-z', '--no-abbrev'];
+const WALK_FLAGS: readonly string[] = ['--no-merges', '--no-renames', '--root', '--raw', '-z', '--no-abbrev'];
 
 /** The arguments of each allowed form, for the file `name` and its lines `range` as of `commit`. */
 const historyForms = (commit: string, name: string, range: string): ReadonlyArray<readonly [string, readonly string[]]> => [
   ['the history of one file', [...HISTORY_FLAGS, TIMELINE_FORMAT, '-n', '10', '--follow', commit, '--', name]],
-  ['the history of a line range', [...HISTORY_FLAGS, TIMELINE_FORMAT, '-n', '10', '--no-patch', `-L${range}:${name}`, commit]],
+  ['the history of a line range', [...HISTORY_FLAGS, TIMELINE_FORMAT, '-n', '10', '--no-patch', '-M', `-L${range}:${name}`, commit]],
   ['the walk', [...HISTORY_FLAGS, WALK_FORMAT, ...WALK_FLAGS, commit]],
   ['the walk with a limit', [...HISTORY_FLAGS, WALK_FORMAT, '-n', '10', ...WALK_FLAGS, commit]],
 ];
