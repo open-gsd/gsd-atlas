@@ -89,6 +89,36 @@
         },
         "include_older": {
           "type": "boolean"
+        },
+        "pending": {
+          "description": "Only `atlas_impact` reads this: files before you write them. For each one, give its `path` and its new `content`. Give `null` as the `content` of a file that you will remove. Atlas uses the content for this question only and does not keep it.",
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "content": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 1048576
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

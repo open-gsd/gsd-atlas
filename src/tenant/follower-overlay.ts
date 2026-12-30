@@ -10,7 +10,12 @@
  * returns the outcome with the overlay Reader. `createOverlayReader` is the merge: for a patched path it takes the
  * patch's facts instead of the store's (a deleted or unreadable path hides the store's facts for it), and it derives
  * references, callers and importers from the merged facts with the store's own scoping rules.
+ *
+ * `createPendingReader` lays the same merge over files that are not written yet (MAP-09, plan 06-34): a caller hands in
+ * their content, and nothing is read from the disk for them. The content is untrusted text that can hold secrets. It is
+ * kept in memory only, and no refusal, no name of a file that was not read and no error holds any of it (T-06-73, T-06-74).
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { candidatePaths, resolveSpecifier } from '../fact-store/index.ts';
@@ -24,8 +29,8 @@ import type {
   RefRecord,
   SymbolRecord,
 } from '../fact-store/index.ts';
-import { symbolKey } from '../facts/index.ts';
-import type { Answer, Clock, DegradedCode, FileFacts, LocalSymbol, RefKind, SymbolIdentity, Watermark } from '../facts/index.ts';
+import { PENDING_LIMITS, symbolKey } from '../facts/index.ts';
+import type { Answer, Clock, ComputedLoad, DegradedCode, FileFacts, LocalSymbol, PendingFile, RefKind, SymbolIdentity, Watermark } from '../facts/index.ts';
 import { DEFAULT_INDEXER_CONFIG, createPathFilter, isRepoRelative, realRoot, staysInside } from '../indexer/index.ts';
 import type { ModuleHost } from '../indexer/index.ts';
 import type { FreshPort, FreshReport } from '../query/index.ts';
@@ -40,6 +45,11 @@ export interface OverlayContext {
   readonly clock: Clock;
   /** The extensions the loaded modules claim (lower-case, with the dot): used to generate candidate import targets. */
   readonly extensions: readonly string[];
+  /**
+   * The patch is content that a caller handed in (plan 06-34). The process is then no follower because of it, and a
+   * patched file is not behind, however old the store's facts of it are.
+   */
+  readonly handed?: boolean;
 }
 
 /** The patch: parsed facts for a path that is source now, `null` for a path whose stored facts must be hidden. */
@@ -139,6 +149,12 @@ function definitionsNamed(facts: FileFacts, name: string, topLevelOnly: boolean)
 
 const laterOf = (a: Watermark, b: Watermark): Watermark => (b.seq > a.seq ? b : a);
 
+/** The computed loads of a file, as the store gives them: the extractor keeps an empty specifier only for a computed one. */
+const computedLoadsOf = (facts: FileFacts): ComputedLoad[] =>
+  facts.imports
+    .filter((imp) => imp.path === '')
+    .map((imp) => ({ line: imp.span.startLine, ...(imp.fixedEnd === undefined ? {} : { fixedEnd: imp.fixedEnd }) }));
+
 /** `limit` as a whole number of rows, or `fallback` when absent. */
 function limitOf(limit: number | undefined, fallback: number): number {
   return limit === undefined || Number.isNaN(limit) ? fallback : Math.max(0, Math.floor(limit));
@@ -178,13 +194,16 @@ export function createOverlayReader(base: Reader, patch: Patch, context: Overlay
 
   // What the store answered during this request: the latest watermark and every degraded code, plus `follower`.
   let watermark: Watermark | undefined;
-  const codes = new Set<DegradedCode>(['follower']);
+  const codes = new Set<DegradedCode>(context.handed === true ? [] : ['follower']);
   const observe = <T>(answer: Answer<T>): T => {
     watermark = watermark === undefined ? answer.watermark : laterOf(watermark, answer.watermark);
     for (const code of answer.degraded ?? []) codes.add(code);
     return answer.data;
   };
-  const result = <T>(data: T): Answer<T> => ({ data, watermark: watermark ?? { seq: 0, stalePaths: [] }, degraded: [...codes] });
+  const shown = (mark: Watermark): Watermark =>
+    context.handed === true ? { ...mark, stalePaths: mark.stalePaths.filter((each) => !patch.has(each)) } : mark;
+  const result = <T>(data: T): Answer<T> => ({ data, watermark: shown(watermark ?? { seq: 0, stalePaths: [] }), degraded: [...codes] });
+  const computed = base.computedImports?.bind(base);
 
   /** The facts of a path in the merged view, once: the patch's for a patched path, else the store's. */
   const factsMemo = new Map<string, Promise<FileFacts | null>>();
@@ -336,6 +355,21 @@ export function createOverlayReader(base: Reader, patch: Patch, context: Overlay
   }
 
   return {
+    // The store's computed loads, with those of each patched file taken from its facts instead (plan 06-34).
+    ...(computed === undefined
+      ? {}
+      : {
+          async computedImports() {
+            const stored = await computed();
+            const merged = new Map(observe(stored));
+            for (const [filePath, facts] of patch) {
+              const loads = facts === null ? [] : computedLoadsOf(facts);
+              if (loads.length === 0) merged.delete(filePath);
+              else merged.set(filePath, loads);
+            }
+            return { data: merged, watermark: shown(stored.watermark), degraded: [...codes] };
+          },
+        }),
     async find(name, options) {
       const mode = options?.mode ?? 'exact';
       if (name === '' || (mode === 'fuzzy' && name.length < MIN_FUZZY_CHARS)) {
@@ -553,7 +587,7 @@ export function createOverlayReader(base: Reader, patch: Patch, context: Overlay
         else merged.set(filePath, facts.contentHash);
       }
       // The watermark of the read that listed the files, not the latest one of the request.
-      return { data: merged, watermark: stored.watermark, degraded: [...codes] };
+      return { data: merged, watermark: shown(stored.watermark), degraded: [...codes] };
     },
   };
 }
@@ -744,4 +778,147 @@ export function createFollowerFresh(deps: FollowerFreshDeps): FreshPort {
   }
 
   return { ensureFresh };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The reader over content that is not written (plan 06-34).
+// ---------------------------------------------------------------------------------------------------------
+
+/** What one question reads handed-in content with. */
+export interface PendingContext {
+  readonly worktree: string;
+  readonly tree: SourceTree;
+  readonly modules: Pick<ModuleHost, 'extensions' | 'extract'>;
+  readonly clock: Clock;
+  /** The repo name the store puts in symbol identities. */
+  readonly repo: string;
+  /** Content with more bytes than this is not parsed. Default: the Indexer's `maxFileBytes`. */
+  readonly maxFileBytes?: number;
+}
+
+/** A file that was handed in and is not read: the answer takes it from the disk and the store, as if it had not been. */
+export interface PendingSkip {
+  readonly path: string;
+  /** `excluded`, a Source Tree code, or the code of the parser's failure. No text of the content. */
+  readonly code: string;
+}
+
+export type PendingRead =
+  /** Nothing is read: `field` names the input that breaks `rule`. */
+  | { readonly ok: false; readonly field: string; readonly rule: string }
+  | {
+      readonly ok: true;
+      /** The store's reader with the handed-in files over it. */
+      readonly reader: Reader;
+      /** The text and hash of a handed-in file come from its content; those of every other file from the Source Tree. */
+      readonly text: Pick<SourceTree, 'readText' | 'hashPaths'>;
+      /** The paths answered from the handed-in content, sorted. */
+      readonly read: readonly string[];
+      /** Sorted by path. */
+      readonly notRead: readonly PendingSkip[];
+    };
+
+/** The most bytes `readText` gives when the caller names no bound: the Source Tree's default. */
+const TEXT_MAX_BYTES = 2 * 1024 * 1024;
+
+/** The id git gives the content as it stands, so a file that is written as handed in keeps its hash. */
+const blobId = (content: string): string =>
+  createHash('sha1').update(`blob ${String(Buffer.byteLength(content))}\0`).update(content).digest('hex');
+
+/** A handed-in file: its content and hash, or null for a file that is taken away. */
+type Held = { readonly content: string; readonly hash: string } | null;
+
+/** `tree`, except that the handed-in files of `worktree` are what `held` says they are. */
+function handedText(tree: SourceTree, worktree: string, held: ReadonlyMap<string, Held>): Pick<SourceTree, 'readText' | 'hashPaths'> {
+  return {
+    async readText(asked, file, options) {
+      const found = asked === worktree ? held.get(file) : undefined;
+      if (found === undefined) return tree.readText(asked, file, options);
+      if (found === null) return { kind: 'missing' };
+      if (Buffer.byteLength(found.content) > (options?.maxBytes ?? TEXT_MAX_BYTES)) return { kind: 'too_large' };
+      return { kind: 'ok', text: found.content };
+    },
+    async hashPaths(asked, paths) {
+      if (asked !== worktree) return tree.hashPaths(asked, paths);
+      const others = paths.filter((each) => !held.has(each));
+      const disk = others.length === 0 ? { files: new Map<string, string>(), diagnostics: [] } : await tree.hashPaths(asked, others);
+      const files = new Map(disk.files);
+      for (const each of paths) {
+        const hash = held.get(each)?.hash;
+        if (hash !== undefined) files.set(each, hash);
+      }
+      return { ...disk, files: new Map([...files].sort(([a], [b]) => compareCodeUnits(a, b))) };
+    },
+  };
+}
+
+/**
+ * The reader of one question that hands in files before they are written. `base` is the store's reader of the worktree.
+ * A path is decided by the same rules as a `fresh` path: it must stay inside the worktree, and a path that the Indexer
+ * would not index, or whose language no module claims, is not read. The ignore rules speak of files that exist, so they
+ * do not leave out a path that is new.
+ */
+export async function createPendingReader(base: Reader, pending: readonly PendingFile[], context: PendingContext): Promise<PendingRead> {
+  const refused = (field: string, rule: string): PendingRead => ({ ok: false, field, rule });
+  // Checked here as well as by the schema, and before any content is parsed (T-06-75).
+  if (pending.length > PENDING_LIMITS.files) return refused('pending', `at most ${String(PENDING_LIMITS.files)} files`);
+  const bytes = pending.reduce((sum, file) => sum + (file.content === null ? 0 : Buffer.byteLength(file.content)), 0);
+  if (bytes > PENDING_LIMITS.bytes) return refused('pending', `at most ${String(PENDING_LIMITS.bytes)} bytes of content`);
+
+  const root = await realRoot(context.worktree);
+  const given = new Map<string, string | null>();
+  for (const [at, { path: asked, content }] of pending.entries()) {
+    const rel = isRepoRelative(asked) ? path.posix.normalize(asked) : '.';
+    // Refused before anything is read of the file system for it, or parsed (T-02-84).
+    if (rel === '.' || rel.endsWith('/') || root === undefined || !(await staysInside(root, rel))) {
+      return refused(`pending.${String(at)}.path`, 'a relative path of a file in this worktree');
+    }
+    if (given.has(rel)) return refused(`pending.${String(at)}.path`, 'each path one time only');
+    given.set(rel, content);
+  }
+
+  const claimed = new Set(context.modules.extensions());
+  const paths = [...given.keys()].sort(compareCodeUnits);
+  const ofModules = paths.filter((rel) => claimed.has(extensionOf(rel)));
+  const verdict = ofModules.length === 0 ? { kept: [] as string[] } : await createPathFilter(context.tree).keep(context.worktree, ofModules);
+  const kept = new Set(verdict.kept);
+  const maxBytes = context.maxFileBytes ?? DEFAULT_INDEXER_CONFIG.maxFileBytes;
+
+  const patch = new Map<string, FileFacts | null>();
+  const held = new Map<string, Held>();
+  const notRead: PendingSkip[] = [];
+  const skip = (rel: string, code: string): void => {
+    notRead.push({ path: rel, code });
+  };
+  for (const rel of paths) {
+    const content = given.get(rel) ?? null;
+    if (!claimed.has(extensionOf(rel))) skip(rel, SOURCE_TREE_CODES.extensionNotClaimed);
+    else if (!kept.has(rel)) skip(rel, 'excluded');
+    else if (content === null) {
+      patch.set(rel, null);
+      held.set(rel, null);
+    } else if (Buffer.byteLength(content) > maxBytes) skip(rel, SOURCE_TREE_CODES.sourceTooLarge);
+    else {
+      const hash = blobId(content);
+      // What the parser throws can quote the content, so nothing of it is kept.
+      const extracted = await context.modules.extract(rel, content, hash).catch(() => ({ kind: 'failed', code: 'parse_failed' }) as const);
+      if (extracted.kind === 'facts') {
+        patch.set(rel, extracted.facts);
+        held.set(rel, { content, hash });
+      } else skip(rel, extracted.kind === 'failed' ? extracted.code : SOURCE_TREE_CODES.extensionNotClaimed);
+    }
+  }
+
+  return {
+    ok: true,
+    reader: createOverlayReader(base, patch, {
+      repo: context.repo,
+      clock: context.clock,
+      extensions: context.modules.extensions(),
+      handed: true,
+    }),
+    text: handedText(context.tree, context.worktree, held),
+    read: [...held.keys()],
+    notRead,
+  };
 }

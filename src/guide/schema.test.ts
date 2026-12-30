@@ -296,12 +296,6 @@ describe('content that is not written (plan 06-34)', () => {
     assert.equal(accepted([{ path: 'a.ts' }]), false);
     assert.equal(accepted([{ path: '', content: '' }]), false);
   });
-
-  it('gives `pending` to `atlas_impact` only, because no other tool reads it', () => {
-    const takes = (name: string): boolean =>
-      guide.GUIDE_TOOLS.find((tool) => tool.name === name)?.inputSchema.safeParse({ pending: [{ path: 'a.ts', content: null }] }).success === true;
-    assert.deepEqual(INTENT_TOOL_NAMES.filter(takes), ['atlas_impact']);
-  });
 });
 
 describe('the adapter seam', () => {

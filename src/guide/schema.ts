@@ -8,6 +8,8 @@
  */
 import { z } from 'zod';
 
+import { PENDING_LIMITS } from '../facts/index.ts';
+
 export const INTENTS = ['how', 'impact', 'history', 'check', 'plan', 'review'] as const;
 export type Intent = (typeof INTENTS)[number];
 
@@ -44,6 +46,13 @@ export const GUIDE_SCHEMA_VERSION = 1;
 
 const text = z.string().min(1);
 
+/**
+ * A file that a question brings along before it is written: its content, or null for a file that is taken away. The
+ * content is bounded here in characters, which are never more than its bytes; the bytes of all files are counted where
+ * the content is read.
+ */
+const pendingFileSchema = z.strictObject({ path: text, content: z.string().max(PENDING_LIMITS.bytes).nullable() });
+
 /** Who is calling, from where (ADR 31 decision 1). */
 const sessionSchema = z.strictObject({
   surface: text,
@@ -67,6 +76,14 @@ export const askRequestSchema = z.strictObject({
   base: text.optional(),
   /** A `check` also lists the breaks that are older than the change. */
   include_older: z.boolean().optional(),
+  /** Only `impact` reads it (plan 06-34). The content is untrusted text: nothing writes it down. */
+  pending: z
+    .array(pendingFileSchema)
+    .max(PENDING_LIMITS.files)
+    .optional()
+    .describe(
+      'Only `atlas_impact` reads this: files before you write them. For each one, give its `path` and its new `content`. Give `null` as the `content` of a file that you will remove. Atlas uses the content for this question only and does not keep it.',
+    ),
 });
 
 /** One replacement of text that is in the file. An empty `new_text` deletes it. */
