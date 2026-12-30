@@ -19,6 +19,7 @@ import {
   createCodeMap,
   definitionsIn,
   mapStatus,
+  ruleHistory,
   whenChanged,
 } from '../code-map/index.ts';
 import type {
@@ -32,6 +33,9 @@ import type {
   IncompleteReason,
   MapUse,
   PendingPaths,
+  RuleDeps,
+  RuleHistory,
+  RuleTree,
   SdkDeps,
   SdkFact,
   SdkUse,
@@ -416,8 +420,11 @@ export const CODE_MAP_WHEN_SCHEMA = 'gsd-atlas.when-changed/1';
 /** The most characters of a commit message that an answer shows. */
 const MESSAGE_CHARS = 200;
 
-/** What `ask history` asks; with `since`, what changed since then, in the files that `refs` name or in all of them. */
-export type WhenQuestion = ChangeQuestion & { readonly budgetTokens?: number | undefined; readonly since?: Since | undefined };
+/**
+ * What `ask history` asks; with `since`, what changed since then, in the files that `refs` name or in all of them. With
+ * `rule`, when that rule or the environment profile changed, and `refs` is empty.
+ */
+export type WhenQuestion = ChangeQuestion & { readonly budgetTokens?: number | undefined; readonly since?: Since | undefined; readonly rule?: string | undefined };
 
 export const CODE_MAP_SINCE_SCHEMA = 'gsd-atlas.changed-since/1';
 /** How long one comparison with a start may take. */
@@ -512,6 +519,41 @@ function renderPage(lists: readonly ChangeList[], whole: readonly HistoryGap[], 
 /** The answer to a history question that names nothing: nothing is read for it, so it needs no index. */
 export const noHistoryTarget = (): Envelope => renderPage([], [{ code: 'no_target', about: '' }], PAGE_COMMITS);
 
+export const CODE_MAP_RULE_SCHEMA = 'gsd-atlas.rule-changes/1';
+
+/**
+ * The answer of a rule's history with at most `size` changes. The version that applies comes first, as each change below
+ * it is of an earlier time or may not be committed. `changes: null` says that the history is not known.
+ */
+function renderRule(found: RuleHistory, rule: string, size: number): Envelope {
+  const nonce = newNonce();
+  const messages = new Map<string, string>();
+  const page = found.changes === null ? null : found.changes.slice(0, size);
+  const shown = new Set((page ?? []).map((change) => change.commit));
+  const cut = page !== null && page.length < (found.changes?.length ?? 0);
+  const changes =
+    page?.map(({ commit, date, subject, ...what }) => ({ ...fencedCommit({ id: commit, date, subject }, nonce, messages), ...what })) ?? null;
+  // A gap about a commit that this page does not show goes with the page that shows it.
+  const gaps = found.gaps.filter((gap) => (gap.code !== 'rule_same' && gap.code !== 'rule_unread') || shown.has(gap.about));
+  const cursor = page === null ? undefined : found.after(page.length);
+  const data = {
+    rule: cleanField(rule),
+    holds: found.holds,
+    ...(found.path === undefined ? {} : { path: cleanField(found.path) }),
+    uncommitted: found.uncommitted,
+    changes,
+    total: found.total,
+    ...(cursor === undefined ? {} : { cursor }),
+    gaps: gapRows(gaps),
+  };
+  const entries = [...messages].map(([ref, text]) => ({ ref, text }));
+  return okEnvelope(CODE_MAP_RULE_SCHEMA, data, [], {
+    ...(entries.length === 0 ? {} : { untrusted_text: { nonce, entries } }),
+    ...(cut ? { truncated: true } : {}),
+    tier: 'none',
+  });
+}
+
 /** What `since` needs beside what a history of files needs. */
 export interface SinceHostDeps {
   readonly tree: HistoryDeps['tree'] & SinceDeps['tree'] & Pick<SourceTree, 'during'>;
@@ -541,13 +583,29 @@ async function comparedWith(deps: Omit<HistoryDeps, 'definitions' | 'tree'> & Si
 export const noSinceAnswer = (code: HistoryGapCode): Envelope =>
   renderSince({ from: null, files: [], total: 0, symbols: [], commits: [], gaps: [{ code, about: '' }] }, [0, 0, 0]);
 
+/** What the history of a rule needs beside what a history of files needs. */
+export interface RuleHostDeps {
+  readonly tree: HistoryDeps['tree'] & RuleTree;
+  readonly rules: Pick<RuleDeps, 'version' | 'shared'>;
+}
+
 /** `ask history` of one worktree. The Tenant keeps the worktree awake while git runs, and marks the answer. */
-export function historyFor(tenant: Tenant, deps: Omit<HistoryDeps, 'definitions' | 'tree'> & SinceHostDeps) {
+export function historyFor(tenant: Tenant, deps: Omit<HistoryDeps, 'definitions' | 'tree'> & SinceHostDeps & RuleHostDeps) {
   return (request: Request, worktree: string, turn: Turn, question: WhenQuestion): Promise<Envelope> =>
     tenant.withReader(request, worktree, turn, async (view) => {
       const { defaultBudgetTokens, hardCeilingTokens } = view.config;
       const budget = Math.min(question.budgetTokens ?? defaultBudgetTokens, hardCeilingTokens);
-      const { since } = question;
+      const { since, rule } = question;
+      if (rule !== undefined) {
+        const found = await ruleHistory({ ...deps.rules, repository: deps.repository, tree: deps.tree }, { worktree: question.worktree, rule, cursor: question.cursor });
+        if (found.refused !== undefined) return errorEnvelope('bad_cursor', CURSOR_REFUSED);
+        // Fewer changes, until the answer fits; the cursor goes on after what it shows.
+        for (let size = PAGE_COMMITS; size > 0; size -= 1) {
+          const reply = renderRule(found, rule, size);
+          if (estimateTokens(reply) <= budget) return reply;
+        }
+        return errorEnvelope('output_too_large', OUTPUT_TOO_LARGE_MESSAGE);
+      }
       if (since !== undefined) {
         const found = await comparedWith(deps, question, since);
         for (const size of SINCE_SIZES) {

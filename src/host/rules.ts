@@ -32,18 +32,15 @@ import {
   applyPrecedence,
   approvalOf,
   BUILTIN_FAMILIES,
-  BUNDLE_MAX_ENTRIES,
-  BUNDLE_MAX_LEVELS,
-  CONCEPT_MAX_BYTES,
   conceptHash,
   createFolderReader,
   createRepositoryWriter,
-  createTextsReader,
   factHash,
   foldKey,
   inForce,
   judge,
   loadBundle,
+  loadCommitBundle,
   previewApply,
   PROJECT_PLATFORM,
   withTypeFacts,
@@ -218,20 +215,8 @@ async function repositoryFolder(worktree: string, kept: Folder | undefined, read
   return readFolder(dir, { prefix: `${ROOT}/`, adapter: 'repository', root: ROOT }, kept, readerFor);
 }
 
-const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
-
-/** The bundle a commit holds, within the limits of the folder reader. Links and submodules are no files of a tree. */
-async function commitBundle(tree: SourceTree, commit: string): Promise<Bundle> {
-  const paths = (await tree.listTree(commit)).entries
-    .map((entry) => entry.path)
-    .filter((name) => name.startsWith(`${ROOT}/`) && /\.md$/i.test(name) && name.split('/').length - 1 <= BUNDLE_MAX_LEVELS)
-    .slice(0, BUNDLE_MAX_ENTRIES);
-  if (paths.length === 0) return EMPTY;
-  const { blobs } = await tree.readMany(commit, paths, { maxBlobBytes: CONCEPT_MAX_BYTES });
-  const texts = new Map<string, string>();
-  for (const [name, bytes] of blobs) if (bytes !== null) texts.set(name, decoder.decode(bytes));
-  return loadBundle({ reader: createTextsReader(texts), adapter: 'repository', root: ROOT });
-}
+/** The repository's bundle of a commit. */
+const commitBundle = (tree: SourceTree, commit: string): Promise<Bundle> => loadCommitBundle(tree, commit);
 
 /** The bundle of a commit a check compares with, read anew: HEAD's cache is left as it is. */
 async function committedAt(tree: SourceTree, commit: string): Promise<Committed> {
