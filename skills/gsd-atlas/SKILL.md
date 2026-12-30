@@ -1,11 +1,11 @@
 ---
 name: gsd-atlas
-description: "Use gsd-atlas to ask Atlas (atlas_how) before you plan a change, edit a file or use an SDK symbol. Then obey the answer. Also use it when a hook denies an edit, or to record a decision with atlas_tell. It shows the definition of a symbol, its callers and the code that implements or depends on it. It shows the effects of a change and the code that refers to an ADR. For text that is not a symbol, use grep."
+description: "Use gsd-atlas to ask Atlas (atlas_how) before you plan a change, edit a file or use an SDK symbol. Then obey the answer. Also use it when a hook denies an edit, or to record a decision with atlas_tell. Also use it to find the definition of a symbol, its callers and code that implements or depends on it. Use it also to find the effects of a change or the code that refers to an ADR. For text that is not a symbol, use grep."
 ---
 
 # gsd-atlas
 
-Atlas gives answers about how to do work in this repository. It also makes agents obey the rules when they ask. This page tells you when to ask and how to use the answer. The facts and rules come from the answers of Atlas, not from this page.
+Atlas gives answers about how to do work in this repository. When an agent asks, Atlas also compares its work with the rules. This page tells you when to ask and how to use the answer. The facts and rules come from the answers of Atlas, not from this page.
 
 ## Ask before you act
 
@@ -21,7 +21,7 @@ Obey the answer. It gives the applicable rules first, then the approved way, the
 
 - A rule is mandatory. Do the work in the approved way.
 - Use the facts that have citations, not the facts in your memory. If you think that a fact is incorrect, tell the person. Give the person a citation that shows this.
-- With a `proceed` verdict, you can continue. With a `redirect` verdict, do not make that change as it is. `escalate` also stops the change. Stop, and give the decision to the planner or a person.
+- With a `proceed` verdict, you can continue. With a `redirect` verdict, do not make that change as it is. `escalate` also stops the change. Stop. Give the decision to the planner or a person.
 - An empty list of rules is not an approval of the change that you plan. It shows that Atlas has no rule to check the change with.
 
 ## When an edit is denied
@@ -32,19 +32,19 @@ When a hook denies an edit, its message gives the rule, the approved way and the
 2. Change the edit to obey the approved way.
 3. Try the corrected edit.
 
-Do not send the same edit again. Do not write the file with a different tool, for example a shell command, to go around the hook. If you cannot obey the rule, or the answer is `escalate`, stop and ask the person.
+Do not send the same edit again. Do not go around the hook with a different method. For example, do not write the file with a shell command or a different tool. If you cannot obey the rule, or the answer is `escalate`, stop and ask the person.
 
 ## Advising only
 
-Until a person confirms the environment profile, Atlas only recommends and stops no change. Think about its answers, but they are not mandatory. Tell the person that the profile is not confirmed.
+While the environment profile is not confirmed, Atlas only recommends and stops no change. Think about its answers, but they are not mandatory. Tell the person that the profile is not confirmed.
 
 Only a person confirms the profile. The person does this at their terminal with `gsd-atlas profile confirm`. An agent cannot confirm it. Do not run that command. Do not write or edit the profile file.
 
-If Atlas gives no answer, tell the person and continue your work. Do not tell a person that Atlas gave an approval.
+If Atlas gives no answer, tell the person and continue your work. Then do not tell a person that Atlas gave an approval.
 
 ## Recording a decision
 
-When you or a person makes a decision, use `atlas_tell` with a `decision` event. The event has these items:
+When a person or an agent makes a decision, use `atlas_tell` with a `decision` event. The event has these items:
 
 - an event id, which you use again if you send the event again
 - your session
@@ -59,7 +59,7 @@ If the answer has `not_built`, Atlas added nothing to memory. Then also write th
 
 - `atlas_how`: how do you do this work here?
 - `atlas_impact`: what is the effect of a change to these files or symbols?
-- `atlas_history`: which changes did this code have, and for which causes?
+- `atlas_history`: which changes did this code or decision have, and for which causes?
 - `atlas_check`: do the changes obey the rules?
 - `atlas_plan`: which items must a plan for this task include?
 - `atlas_review`: which parts of this change must you examine?
@@ -67,7 +67,7 @@ If the answer has `not_built`, Atlas added nothing to memory. Then also write th
 
 Before you commit, ask `atlas_check`. It checks the changes, as the commit hook and CI do. Obey its `redirect` as you obey a `redirect` from a hook. Atlas does not count your question.
 
-`atlas_history`, `atlas_plan` and `atlas_review` give no result at this time. Their answer has `not_built`. This is not an answer to your question. Thus, read the code or ask the person.
+`atlas_history`, `atlas_plan` and `atlas_review` give no result at this time. Their answer has `not_built`. Thus, read the code or ask the person.
 
 You can continue to use the `code_find`, `code_refs`, `code_context`, `code_impact` and `code_explain` lookups. `atlas_status` and `lang_list` are also available. To find an ADR or the comments that refer to it, give `kind: adr` to `code_find` or `code_refs`. `code_explain` tells you where a fact came from. `not_indexed` shows that these lookups have no index. Tell the person, and read the files.
 
@@ -80,4 +80,4 @@ You can continue to use the `code_find`, `code_refs`, `code_context`, `code_impa
 - Degraded codes for the profile and the rules: `profile_unconfirmed` shows that Atlas only recommends. `no_rules` shows that no rule is applicable, or that there is no rule.
 - Degraded codes for the index: `stale`, `follower`, `reconciling` and `rebuilding` show that the index does not agree with the files. `fresh_timeout` shows that Atlas did not read your paths in time. With `watermark_moved`, ask again.
 - Degraded codes for the compiler: with `resolver_timeout`, `resolver_failed` or `memory_budget`, the compiler did not give an answer. `compiler_fallback` shows that the answer is from a compiler that the project does not use.
-- Degraded codes for other conditions: `needs_approval` shows that only the user can give approval for the command. `not_built` shows that Atlas cannot give this answer at this time. A different code shows a weaker answer, and Atlas does not give the cause.
+- Degraded codes for other conditions: `needs_approval` shows that only the user can give approval for the command. `not_built` shows that Atlas cannot give this answer at this time. All other codes show a weaker answer, and Atlas does not give the cause.

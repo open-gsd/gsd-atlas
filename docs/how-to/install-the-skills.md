@@ -6,7 +6,7 @@ The skills in the package:
 
 | Skill | What it is for |
 | --- | --- |
-| `gsd-atlas` | Use gsd-atlas to ask Atlas (atlas_how) before you plan a change, edit a file or use an SDK symbol. |
+| `gsd-atlas` | Use gsd-atlas to ask Atlas (atlas_how) before you plan a change, edit a file or use an SDK symbol. Then obey the answer. |
 | `gsd-atlas-module-author` | Tells you how to write a gsd-atlas language module: the manifest, three query files, fixtures, golden files, grammar lock and parse budget. |
 
 `gsd-atlas-module-author` is marked `disable-model-invocation: true` in its front matter. Each skill is one folder with a `SKILL.md`.
