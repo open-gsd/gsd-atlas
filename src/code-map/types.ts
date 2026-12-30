@@ -2,7 +2,7 @@
  * The words of the Code Map (ADR 34, proposed): what a caller names, what a back-end reads and what an answer holds.
  * Each result is in Atlas's own symbol identity and repository-relative paths; no id of a back-end leaves it.
  */
-import type { Confidence, DegradedCode, ImportSite, RefKind, RefSite, Span, SymbolIdentity, Watermark } from '../facts/index.ts';
+import type { Confidence, DegradedCode, ExportSite, ImportSite, RefKind, RefSite, Span, SymbolIdentity, Watermark } from '../facts/index.ts';
 import type { LookupResult, SymbolFacts } from '../sdk/index.ts';
 
 export type BackEndId = 'alpha' | 'codegraph';
@@ -135,6 +135,8 @@ export interface SourceUses {
   readonly path: string;
   readonly imports: readonly ImportSite[];
   readonly refSites: readonly RefSite[];
+  /** The names that the file exports. */
+  readonly exports?: readonly ExportSite[];
 }
 
 /** A place where a file uses a symbol of an SDK: the import, or the member that is read. */
@@ -193,7 +195,47 @@ export interface Gap {
   readonly about: string;
 }
 
+/** Why a list of users may be incomplete. The words of each are in ./messages.ts. */
+export type IncompleteReason =
+  | 'name_found_in_text'
+  | 'computed_path'
+  | 'name_too_short'
+  | 'names_not_searched'
+  | 'more_names'
+  | 'list_capped'
+  | 'search_cut'
+  | 'files_changed'
+  | 'snapshot_moved';
+
+/** A file that a list does not hold and that a person or an agent has to examine. It is a place, not a user. */
+export interface CheckPlace {
+  readonly path: string;
+  /** The lines, counted from 1, that hold a searched name or load a module from a computed path. */
+  readonly lines: readonly number[];
+  /** True when the searched names stand only in comments and strings of the file. */
+  readonly inTextOnly?: true;
+}
+
+/** What a list of users may miss (./complete.ts). */
+export interface Completeness {
+  /** True when nothing is known to be missing. */
+  readonly complete: boolean;
+  readonly why: readonly IncompleteReason[];
+  /** At most 20 files, by path. */
+  readonly check: readonly CheckPlace[];
+  /** The number of files to examine, also those that `check` does not name. */
+  readonly total: number;
+  /** Every searched file that is another one than in the snapshot, by path. */
+  readonly changed: readonly string[];
+  /** That of the snapshot that the list was compared with; absent when there was none. */
+  readonly watermark?: Watermark;
+  /** True when `check` does not name every place: the search was cut, or there are more than 20 files. */
+  readonly cut: boolean;
+}
+
 export interface TouchAnswer {
+  /** What the lists of users may miss; absent where no users were asked for. */
+  readonly complete?: Completeness;
   /** By path, then place. */
   readonly targets: readonly Target[];
   /** The files that use a target directly. In the order of `orderFiles` (./touch.ts), as `distant` is. */
