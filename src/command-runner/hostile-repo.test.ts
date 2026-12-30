@@ -611,9 +611,15 @@ const TIMELINE_FORMAT = '--format=%H%x00%cI%x00%s%x00';
 const historySpec = (repo: TempGitRepo, args: readonly string[]) =>
   gitSpec(['log', ...args], { worktree: repo.dir, env: { ...repo.envOverlay, GIT_LITERAL_PATHSPECS: '1' } });
 
-/** The arguments of each allowed form, for the file `name` as of `commit`. */
-const historyForms = (commit: string, name: string): ReadonlyArray<readonly [string, readonly string[]]> => [
+const WALK_FORMAT = '--format=%x00%H%x00%cI%x00%s';
+const WALK_FLAGS: readonly string[] = ['--no-merges', '--no-renames', '--raw', '-z', '--no-abbrev'];
+
+/** The arguments of each allowed form, for the file `name` and its lines `range` as of `commit`. */
+const historyForms = (commit: string, name: string, range: string): ReadonlyArray<readonly [string, readonly string[]]> => [
   ['the history of one file', [...HISTORY_FLAGS, TIMELINE_FORMAT, '-n', '10', '--follow', commit, '--', name]],
+  ['the history of a line range', [...HISTORY_FLAGS, TIMELINE_FORMAT, '-n', '10', '--no-patch', `-L${range}:${name}`, commit]],
+  ['the walk', [...HISTORY_FLAGS, WALK_FORMAT, ...WALK_FLAGS, commit]],
+  ['the walk with a limit', [...HISTORY_FLAGS, WALK_FORMAT, '-n', '10', ...WALK_FLAGS, commit]],
 ];
 
 describe('hostile repository: history questions run nothing (06-36, T-06-78)', () => {
@@ -648,7 +654,8 @@ describe('hostile repository: history questions run nothing (06-36, T-06-78)', (
   it('a history question runs no program of the repository', async (t) => {
     const h = await historyRepo(t);
     const recording = createRecordingRunner({ delegate: createRealRunner() });
-    for (const [form, args] of historyForms(h.signed, 'a.ts')) {
+    // Lines 4 to 6 hold the line that the signed commit changed.
+    for (const [form, args] of historyForms(h.signed, 'a.ts', '4,6')) {
       const result = await recording.run(historySpec(h.repo, args));
       assert.equal(result.denied, undefined, `${form} must pass the gate`);
       assert.equal(result.ok, true, `${form}: ${Buffer.from(result.stderr).toString()}`);
@@ -661,7 +668,7 @@ describe('hostile repository: history questions run nothing (06-36, T-06-78)', (
   it('a history question that leaves out --no-show-signature is refused, so git never starts', async (t) => {
     const h = await historyRepo(t);
     const recording = createRecordingRunner({ delegate: createRealRunner() });
-    for (const [form, args] of historyForms(h.signed, 'a.ts')) {
+    for (const [form, args] of historyForms(h.signed, 'a.ts', '4,6')) {
       const result = await recording.run(historySpec(h.repo, args.filter((token) => token !== '--no-show-signature')));
       assert.equal(result.denied?.code, 'command_denied', form);
     }
@@ -674,7 +681,7 @@ describe('hostile repository: history questions run nothing (06-36, T-06-78)', (
     const head = (await setup.run({ executable: 'git', args: ['-C', p.repo.dir, 'rev-parse', 'HEAD'], env: p.repo.envOverlay })).stdout;
     const commit = Buffer.from(head).toString().trim();
     const recording = createRecordingRunner({ delegate: createRealRunner() });
-    for (const [form, args] of historyForms(commit, 'kept.txt')) {
+    for (const [form, args] of historyForms(commit, 'kept.txt', '1,1')) {
       // git may fail here for lack of the blob; what matters is that it asks nothing for it.
       const result = await recording.run(historySpec(p.repo, args));
       assert.equal(result.denied, undefined, `${form} must pass the gate`);

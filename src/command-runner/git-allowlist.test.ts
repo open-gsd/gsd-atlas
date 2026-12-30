@@ -271,6 +271,18 @@ describe('production git rule: log is exact forms and nothing else (06-36, HIST-
   const log = (args: readonly string[], env: Readonly<Record<string, string>> = LITERAL): boolean =>
     decide(gitSpec(['log', ...args], { worktree: '/work/repo', env }), {}).allowed;
   const file = ({ commit = id, name = 'a.ts', count = '10', common = COMMON } = {}): string[] => [...common, '-n', count, '--follow', commit, '--', name];
+  const range = ({ commit = id, token = '-L12,30:src/a.ts', count = '10', common = COMMON } = {}): string[] => [...common, '-n', count, '--no-patch', token, commit];
+  const WALK_FLAGS: readonly string[] = ['--no-merges', '--no-renames', '--raw', '-z', '--no-abbrev'];
+  const walk = ({ commit = id, count = undefined as string | undefined, common = [...FLAGS, WALK] as readonly string[] } = {}): string[] => [
+    ...common,
+    ...(count === undefined ? [] : ['-n', count]),
+    ...WALK_FLAGS,
+    commit,
+  ];
+  /** No full commit id: a name of a branch or a tag, a short id, an expression, a range, an option. */
+  const NOT_IDS: readonly string[] = ['HEAD', 'main', 'v1.0', 'a'.repeat(12), 'a'.repeat(41), 'A'.repeat(40), `${id}^`, `${id}~1`, `^${id}`, `${id}..${id}`, `${id}:a.ts`, `${id}\n`, '--all', ''];
+  /** The count is digits alone, at most six of them, in its own token. */
+  const NOT_COUNTS: readonly string[] = ['-1', '1e3', '1000000', '', ' 5', '5 ', '+5', '0x10', '--all'];
 
   const assertAllowed = (cases: ReadonlyArray<readonly string[]>): void => {
     for (const args of cases) assert.equal(log(args), true, JSON.stringify(args));
@@ -312,16 +324,14 @@ describe('production git rule: log is exact forms and nothing else (06-36, HIST-
       ['main', '--', 'a.ts'],
       [id, '--', 'a.ts', 'b.ts'],
       [id],
-      // A name of a branch or a tag, a short id, an expression and a range are no full commit id.
-      ...['HEAD', 'main', 'v1.0', 'a'.repeat(12), 'a'.repeat(41), 'A'.repeat(40), `${id}^`, `${id}~1`, `^${id}`, `${id}..${id}`, `${id}:a.ts`, `${id}\n`, '--all', ''].map((commit) => file({ commit })),
+      ...NOT_IDS.map((commit) => file({ commit })),
       ...['', 'a\0b'].map((name) => file({ name })),
       [...file(), 'b.ts'],
       file().slice(0, -1),
       file().slice(0, -2),
       file().filter((token) => token !== '--follow'),
       file().flatMap((token) => (token === '--follow' ? [token, token] : [token])),
-      // The count is digits alone, in its own token.
-      ...['-1', '1e3', '1000000', '', ' 5', '5 ', '+5', '0x10', '--all'].map((count) => file({ count })),
+      ...NOT_COUNTS.map((count) => file({ count })),
       [...COMMON, '--follow', id, '--', 'a.ts'],
       [...COMMON, '-n10', '--follow', id, '--', 'a.ts'],
       [...COMMON, '--max-count=10', '--follow', id, '--', 'a.ts'],
@@ -329,6 +339,95 @@ describe('production git rule: log is exact forms and nothing else (06-36, HIST-
       ...['--format=%an %ae', '--format=%G?', '--format=%H', `${TIMELINE}%an`, '--format=oneline', '--pretty=%H', '--oneline'].map((format) => file({ common: [...FLAGS, format] })),
       ...spoiled(file()),
     ]);
+  });
+
+  it('the history of a line range passes, with a start and an end line and one path', () => {
+    assertAllowed([
+      range(),
+      range({ commit: long }),
+      range({ count: '1001' }),
+      range({ common: [...FLAGS, WALK] }),
+      range({ token: '-L1,1:a.ts' }),
+      range({ token: '-L5,999999999:a.ts' }),
+      // Everything after the first colon that follows the two numbers is the path.
+      ...['a:b.ts', ' a.ts', 'a b: c.ts', 'src/[id].ts', '-x', '/start/,/end/', '1,2:a.ts', 'line\nbreak.ts'].map((name) => range({ token: `-L12,30:${name}` })),
+    ]);
+  });
+
+  it('every other form of a line range is refused', () => {
+    const tokens = [
+      '-L/start/,/end/:a.ts',
+      '-L:name:a.ts',
+      '-L30,12:a.ts',
+      '-L0,3:a.ts',
+      '-L3,0:a.ts',
+      '-L01,3:a.ts',
+      '-L1,+3:a.ts',
+      '-L+1,3:a.ts',
+      '-L1,-3:a.ts',
+      '-L,3:a.ts',
+      '-L1,:a.ts',
+      '-L1:a.ts',
+      '-L1,3',
+      '-L1,3:',
+      '-L1,3,5:a.ts',
+      '-L 1,3:a.ts',
+      '-L1, 3:a.ts',
+      '-L1,1000000000:a.ts',
+      '-L1,3:a\0b',
+      '-L1,3:a.ts\0',
+      '-L',
+      '1,3:a.ts',
+      '--line-range=1,3:a.ts',
+    ];
+    assertRefused([
+      ...tokens.map((token) => range({ token })),
+      ...NOT_IDS.map((commit) => range({ commit })),
+      ...NOT_COUNTS.map((count) => range({ count })),
+      range().filter((token) => token !== '--no-patch'),
+      range().flatMap((token) => (token === '--no-patch' ? [token, token] : [token])),
+      range().flatMap((token) => (token.startsWith('-L') ? [token, token] : [token])),
+      range().flatMap((token) => (token.startsWith('-L') ? ['-L', token.slice(2)] : [token])),
+      range().toSpliced(COMMON.length, 2),
+      [...range(), id],
+      [...range(), '--', 'src/a.ts'],
+      range().slice(0, -1),
+      ...spoiled(range()),
+    ]);
+  });
+
+  it('the walk over past commits passes with its flags in the written order, with a limit or without', () => {
+    assertAllowed([walk(), walk({ commit: long }), walk({ count: '5000' }), walk({ count: '1001' }), walk({ common: COMMON })]);
+  });
+
+  it('every other form of the walk is refused', () => {
+    const extras = ['--output=x', '--root', '-p', '--patch', '-M', '--all', '--follow', '--no-patch', '--stdin', '--', '--diff-merges=on', '--remerge-diff'];
+    const flagsAt = FLAGS.length + 1;
+    assertRefused([
+      ...WALK_FLAGS.map((flag) => walk().filter((token) => token !== flag)),
+      ...WALK_FLAGS.map((flag) => walk().flatMap((token) => (token === flag ? [token, token] : [token]))),
+      walk().toSpliced(flagsAt, 2, '--no-renames', '--no-merges'),
+      ...extras.flatMap((extra) => [flagsAt, walk().length - 1, walk().length].map((at) => walk().toSpliced(at, 0, extra))),
+      ...NOT_IDS.map((commit) => walk({ commit })),
+      ...NOT_COUNTS.map((count) => walk({ count })),
+      [...walk(), id],
+      [...walk(), '--', 'a.ts'],
+      walk().slice(0, -1),
+      // The limit stands right after the format, as in the other forms, and nowhere else.
+      walk().toSpliced(walk().length - 1, 0, '-n', '10'),
+      walk().toSpliced(FLAGS.length, 0, '-n', '10'),
+      [...walk({ count: '10' }), '-n', '10'],
+      walk().toSpliced(flagsAt, 0, '-n10'),
+      walk().toSpliced(flagsAt, 0, '-n'),
+      ...spoiled(walk({ common: COMMON })),
+    ]);
+  });
+
+  it('every form needs GIT_LITERAL_PATHSPECS=1', () => {
+    for (const args of [range(), walk(), walk({ count: '10' })]) {
+      assert.equal(log(args), true, JSON.stringify(args));
+      assert.equal(log(args, {}), false, JSON.stringify(args));
+    }
   });
 
   it('the exported formats are the two the gate accepts', () => {
