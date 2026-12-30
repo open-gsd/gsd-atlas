@@ -354,6 +354,15 @@ async function until(done: () => boolean, what: string): Promise<void> {
   }
 }
 
+/**
+ * Waits until the clock has moved on from the last change of `file`. A command that ends now then ended later than that by
+ * more than a file system's time may be behind the clock.
+ */
+async function changedEarlier(file: string): Promise<void> {
+  const { ctimeMs } = fs.statSync(file);
+  await until(() => Date.now() > ctimeMs + 50, 'the clock did not move on');
+}
+
 /** How many records hold what a look read after their command. After noting it, a late look writes nothing more. */
 const readAfterCommand = (ledger: Ledger): number =>
   ledger.snapshots('/fake', 's1', '/ran').filter(({ snapshot }) => Object.hasOwn(snapshot, '/left')).length;
@@ -1484,6 +1493,7 @@ for (const sub of ['hash-object', 'ls-files', 'worktree', 'ls-tree']) {
     world.stall(null);
     await world.before();
     change(1);
+    await changedEarlier(path.join(world.at.worktree, 'src/a.ts'));
     world.stall(sub);
     const after = await world.late(() => [world.after()]);
     assert.ok(after.length > 0);
@@ -1894,18 +1904,17 @@ test("with real git, a late look's command is held to its own files and not to w
   await world.before();
   world.write('src/a.ts', calls(1));
   world.remove('src/gone.ts');
-  // The end of the command has to be later than its writes by more than a file system's time may be behind the clock.
-  const written = fs.statSync(path.join(world.worktree, 'src')).ctimeMs;
-  await until(() => Date.now() > written + 50, 'the clock did not move on');
+  await changedEarlier(path.join(world.worktree, 'src'));
   world.hold.listing = 1_000_000;
   world.arm();
   const late = assert.rejects(world.after(), /deadline/);
   await world.reached();
   await world.clock.advance(DIFF_CHECK_DEADLINE_MS);
   await late;
-  world.write('src/c.ts', calls(1));
+  // Into a file that is there, so that the folder says nothing new of the deleted one.
+  world.write('src/b.ts', calls(2));
   const stop = await world.atStop();
-  assert.deepEqual([brokenIn(stop.open), stop.elsewhere, stop.unchecked], [['src/a.ts'], [{ path: 'src/c.ts' }], UNFINISHED]);
+  assert.deepEqual([brokenIn(stop.open), stop.elsewhere, stop.unchecked], [['src/a.ts'], [{ path: 'src/b.ts' }], UNFINISHED]);
 });
 
 /** A file as some repositories hold it, with both line endings. */
