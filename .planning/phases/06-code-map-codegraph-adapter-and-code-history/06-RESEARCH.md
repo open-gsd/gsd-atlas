@@ -297,6 +297,7 @@ The library runs `git` itself (`lib/dist/extraction/index.js`: `ls-files`, `diff
 What it means for the plan (this is a blocker-level item for the adapter):
 - The `start(spec)` environment of the codegraph child must carry the same git hardening as `src/command-runner/git-spec.ts`, including one neutralising entry per filter driver that the repository names (`listFilterNames`, `neutraliseFilters`).
 - The names are fixed when the child starts. List them again before each sync and restart the child when they change.
+- Correction of 2026-12-29, from the package and a trial with git 2.54.0: the library also starts `git status --porcelain --no-renames -z -uall`, and it starts git inside submodules and nested repositories too. `status` runs their clean and process filters, also when the names of the outer repository are switched off. So the names of every repository in the worktree are needed. `diff.external`, `textconv`, the pager, `log.showSignature` and the ssh command are not started by any command of the library; plan 06-44 has the list and the test.
 - Give the child a minimal environment, not the person's whole environment.
 - A test must plant the marker script and assert it never runs, for `init`, `index` and `sync`.
 
