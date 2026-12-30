@@ -2,9 +2,10 @@
  * Where each session began (HIST-02): the commit and the changed files of its worktree, noted in the session ledger at
  * the first event or question of the session.
  *
- * A note has to hold the state from before anything that the session writes. An event that lets the agent write waits for
- * it; a note that is not done by then keeps the commit alone, because the files it reads may be written already. Nothing
- * here fails a request. No path and no hash goes anywhere but the ledger.
+ * A note has to hold the state from before anything that the session writes. The session's start and an event before a
+ * command wait for it; a note that is not done by then keeps the commit alone, because the files it reads may be written
+ * already. An edit hook starts no process (ADR 32 decision 8, proposed), so a session first heard of there keeps the commit
+ * alone too. Nothing here fails a request. No path and no hash goes anywhere but the ledger.
  */
 import { differences, headOf, workingFiles } from '../code-map/index.ts';
 import type { Clock } from '../facts/index.ts';
@@ -31,6 +32,11 @@ export interface SessionStarts {
   note(ledger: Ledger, repo: NotedRepository, sessionId: string, after: Promise<unknown>, written?: boolean): void;
   /** Notes the start now and returns when it is noted, or after the wait. */
   beforeWrite(ledger: Ledger, repo: NotedRepository, sessionId: string): Promise<void>;
+  /**
+   * An edit that is about to run. It waits for a note that is under way and begins none before the edit is let through,
+   * as an edit hook starts no process: a session first heard of here has its commit noted after `after`, and no files.
+   */
+  beforeEdit(ledger: Ledger, repo: NotedRepository, sessionId: string, after: Promise<unknown>): Promise<void>;
   /** Returns when a note of the session that is under way is done. It begins none. */
   ready(repo: NotedRepository, sessionId: string): Promise<void>;
   /** Returns when no note is under way. */
@@ -107,20 +113,27 @@ export function createSessionStarts({ clock, hashes, waitMs = NOTE_WAIT_MS }: Se
     return pending;
   }
 
+  /** Waits for a note that may still be exact; one that is not done in the wait no longer is. */
+  async function awaited(pending: Pending | undefined): Promise<void> {
+    if (pending === undefined || pending.late) return;
+    pending.go();
+    let cancel = (): void => undefined;
+    const waited = new Promise<'waited'>((resolve) => {
+      cancel = clock.after(waitMs, () => resolve('waited'));
+    });
+    if ((await Promise.race([pending.done, waited])) === 'waited') pending.late = true;
+    cancel();
+  }
+
   return {
     note(ledger, repo, sessionId, after, written) {
       begin(ledger, repo, sessionId, after, written);
     },
-    async beforeWrite(ledger, repo, sessionId) {
-      const pending = begin(ledger, repo, sessionId, Promise.resolve());
-      if (pending === undefined) return;
-      pending.go();
-      let cancel = (): void => undefined;
-      const waited = new Promise<'waited'>((resolve) => {
-        cancel = clock.after(waitMs, () => resolve('waited'));
-      });
-      if ((await Promise.race([pending.done, waited])) === 'waited') pending.late = true;
-      cancel();
+    beforeWrite: (ledger, repo, sessionId) => awaited(begin(ledger, repo, sessionId, Promise.resolve())),
+    async beforeEdit(ledger, repo, sessionId, after) {
+      const pending = under.get(keyOf(repo, sessionId));
+      if (pending === undefined) begin(ledger, repo, sessionId, after, true);
+      else await awaited(pending);
     },
     async ready(repo, sessionId) {
       const pending = under.get(keyOf(repo, sessionId));

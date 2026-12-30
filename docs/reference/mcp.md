@@ -116,7 +116,7 @@ With `since`, `atlas_history` compares a start with the working tree. Changes th
 | `commits` | At most 10 commits of the checked-out line that the start does not have, newest first, with the messages in `untrusted_text`. Merge commits are not there. |
 | `gaps` | What the answer does not have, each with `code`, `about` and `text`. |
 
-A session begins, for Atlas, at the first event or question of it that Atlas saw, in that worktree. Atlas then notes the commit and, for at most 2,000 changed files, the path and the hash of each. It does this in every repository where it hears of a session, with a confirmed profile or without one. A file that was changed then and is the same at the time of the question is not listed. `symbols` and `cursor` do not go with `since`.
+A session begins, for Atlas, at the first event or question of it that Atlas saw, in that worktree. Atlas then notes the commit and, for at most 2,000 changed files, the path and the hash of each. It does this in every repository where it hears of a session, with a confirmed profile or without one. The reply to `session_start`, and to the event before a command, waits for this note. An edit hook starts no process, so where Atlas first hears of a session before an edit, it keeps the commit only. It also does so where the session can have changed files before the note. A gap then says that files in the list can have older changes. A file that was changed at the start and is the same at the time of the question is not listed. `symbols` and `cursor` do not go with `since`.
 
 ### The answer of atlas_impact
 

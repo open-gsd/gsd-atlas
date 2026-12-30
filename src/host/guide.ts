@@ -1171,11 +1171,15 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         changesState = fromHook;
       }
       const own = changesState ? ledger : unchanged(ledger);
-      // Where the session began (HIST-02). An event before a write holds its reply until that is noted.
+      // Where the session began (HIST-02). The session's start and an event before a command hold their reply until that is
+      // noted; an edit hook only waits for a note that another event began.
       if (changesState) {
         const { kind, action, session } = parsed.data;
-        if (kind === 'before_action' && action !== 'search') await starts.beforeWrite(ledger, repo, session.session_id);
-        else starts.note(ledger, repo, session.session_id, context?.delivered ?? nextTurn(), AFTER_A_CHANGE.has(kind));
+        const id = session.session_id;
+        const answered = (): Promise<unknown> => context?.delivered ?? nextTurn();
+        if (kind === 'before_action' && (action === 'edit' || action === 'write')) await starts.beforeEdit(ledger, repo, id, answered());
+        else if (kind === 'session_start' || (kind === 'before_action' && action !== 'search')) await starts.beforeWrite(ledger, repo, id);
+        else starts.note(ledger, repo, id, answered(), AFTER_A_CHANGE.has(kind));
       }
       const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...own, get: () => undefined } : own;
       const reading = await readingOf(readProfile, repo);

@@ -108,23 +108,29 @@ test('the first question of a session notes where it began', async (t) => {
   assert.deepEqual(pathsOf(await noted()), ['new.txt']);
 });
 
-for (const action of ['edit', 'write', 'command'] as const) {
-  test(`a session whose first event is before ${action === 'command' ? 'a command' : `a ${action}`} is noted before the reply lets it run`, async (t) => {
+for (const [name, event] of [
+  ['a session start', (root: string) => started(root)],
+  ['the first event is before a command', (root: string) => before('e1', root, 'command')],
+] as const) {
+  test(`where ${name}, the start is noted before the reply lets the session go on`, async (t) => {
     const { root, tell, now } = await noting(t);
-    await tell(before('e1', root, action));
+    await tell(event(root));
     // Written at once: the note was taken before this, and it is there now.
     writeFiles(root, { 'a.toy': 'fn written_by_the_session {\n}\n', 'made.txt': 'x\n' });
     assert.deepEqual(pathsOf(await now()), []);
   });
 }
 
-test('a write that comes right after the session start waits for the note', async (t) => {
-  const { root, tell, now } = await noting(t);
-  await tell(started(root));
-  await tell(before('e1', root, 'edit'));
-  writeFiles(root, { 'a.toy': 'fn written_by_the_session {\n}\n' });
-  assert.deepEqual(pathsOf(await now()), []);
-});
+// An edit hook starts no process (ADR 32 decision 8), so nothing can be read before the edit is let through.
+for (const action of ['edit', 'write'] as const) {
+  test(`a session first heard of before a ${action} is noted without a list of files`, async (t) => {
+    const { world, root, tell, noted } = await noting(t);
+    await tell(before('e1', root, action));
+    writeFiles(root, { 'a.toy': 'fn written_by_the_session {\n}\n' });
+    const start = await noted();
+    assert.deepEqual([start.commit, start.changed, start.files], [await headOf(world), null, null]);
+  });
+}
 
 test('a session first seen after it wrote is noted without a list of files', async (t) => {
   const { world, root, tell, noted } = await noting(t);

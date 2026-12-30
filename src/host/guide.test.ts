@@ -517,17 +517,21 @@ test('ask leaves the store and the ledger untouched', async (t) => {
   const files = [store, `${store}-wal`, ledger, `${ledger}-wal`];
   await send(world, 'tell', beforeEdit('event-1', world.repo.dir));
   answerOf(await askIn(world, { intent: 'how', symbols: ['boot'] }));
+  const session = sessionIn(world.repo.dir);
+  // The session was first heard of before an edit, so its start is noted after that reply. This question waits for it.
+  // A question of a session that is noted writes nothing.
+  answerOf(await askIn(world, { intent: 'history', since: 'session', session }));
   const before = bytesOf(files);
   assert.equal(before.some(([file]) => file === store), true, 'the store is where the test looks for it');
   assert.equal(before.some(([file]) => file === ledger), true, 'the ledger is where the test looks for it');
 
-  const session = sessionIn(world.repo.dir);
   for (const args of [
     { intent: 'how', symbols: ['boot'], session },
     { intent: 'impact', symbols: ['boot'], session },
     { intent: 'how', symbols: ['boot', 'helper'], session },
     { intent: 'how', symbols: ['Wid'], session },
     { intent: 'history', question: 'why', session },
+    { intent: 'history', since: 'session', session },
   ]) {
     answerOf(await askIn(world, args));
   }
