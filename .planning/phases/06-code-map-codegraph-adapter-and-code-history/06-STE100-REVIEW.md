@@ -237,3 +237,12 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `src/query/status.ts`, the lines of `codeMapLines` that `gsd-atlas status` writes | not measured | open | New. A line is joined from the back-end, its state, its tiers and what it has read. |
 | `docs/reference/mcp.md`, the paragraph about the gap `stale`, the row `code_map` of `atlas_status` and the section "Code Map" | not measured | open | New. |
 | `docs/reference/cli.md`, the bullet `data.code_map`, the lines of the Code Map without `--json`, and the row `--json` of the options table | not measured | open | New, and one changed sentence. |
+| `src/guide/tools.ts`, the description of `atlas_history` | pass | open | Changed. The tool gives a result now. |
+| The 21 sentences of `HISTORY_GAPS` in the messages of the history | pass | open | New. |
+| `CURSOR_REFUSED` in the messages of the history | pass | open | New. |
+| The server instructions of the MCP server: the sentence on `atlas_history`, and the sentence on `atlas_plan` and `atlas_review` | pass | open | One new sentence, one changed sentence. |
+| `skills/gsd-atlas/SKILL.md`, the line of `atlas_history` and the paragraphs after the list of tools | pass | open | Changed. |
+| The usage lines of `ask` and `history` in the command line | not measured | open | Changed. Each line names the other question. |
+| `docs/reference/mcp.md`, the server instructions, the row `cursor`, the paragraph on the result of the intent tools and the row `not_built` | not measured | open | Changed. |
+| `docs/reference/cli.md`, the bullet on `ask history` and the usage line of `gsd-atlas history` | not measured | open | One new bullet, one changed line. |
+| `README.md` and `docs/reference/alpha-limitations.md`, the sentence on the questions that give no result | not measured | open | Changed: `atlas_history` is not in it. |
