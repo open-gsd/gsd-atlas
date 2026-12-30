@@ -624,3 +624,28 @@ describe('makeRunner: the linter worker', () => {
     }
   });
 });
+
+describe('makeRunner: the process list', () => {
+  const list: CommandSpec = { executable: '/bin/ps', args: ['-A', '-o', 'pid=,ppid=,rss='], builtinId: 'process-list' };
+
+  it('the composed runner takes the process list on macOS only', async () => {
+    const mac = await makeRunner({ env: process.env, platform: 'darwin' }).run(list);
+    assert.equal(mac.denied, undefined, JSON.stringify(mac.denied));
+    for (const platform of ['linux', 'win32'] as const) {
+      const refused = await makeRunner({ env: process.env, platform }).run(list);
+      assert.equal(refused.denied?.code, 'command_denied', platform);
+    }
+  });
+
+  it('without a platform it follows the running system', async () => {
+    const result = await makeRunner({ env: process.env }).run(list);
+    if (process.platform !== 'darwin') {
+      assert.equal(result.denied?.code, 'command_denied');
+      return;
+    }
+    assert.equal(result.ok, true);
+    // Only the row of this test's own process is looked at; nothing of the list is printed.
+    const own = Buffer.from(result.stdout).toString('utf8').split('\n').filter((line) => line.trim().split(/\s+/)[0] === String(process.pid));
+    assert.equal(own.length, 1);
+  });
+});
