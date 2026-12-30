@@ -265,22 +265,22 @@ Plans:
 - [ ] 06-06-PLAN.md — Stop the Indexer from doing the same work twice (wave 3)
 - [ ] 06-14-PLAN.md — Keep two things that a restart or a switched-off download loses today (wave 3)
 - [ ] 06-15-PLAN.md — Remove only what was installed, and pick up changed settings (wave 3)
-- [ ] 06-25-PLAN.md — Count and end the native program of TypeScript 7 (wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 06-04-PLAN.md — Forget worktrees by comparing the store with git (wave 4)
 - [ ] 06-19-PLAN.md — Rewrite the hook messages (wave 4)
-- [ ] 06-26-PLAN.md — Run the trial of both compilers on gsd-core (wave 4)
+- [ ] 06-25-PLAN.md — Count and end the native program of TypeScript 7 (wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 06-07-PLAN.md — Tell a damaged git index, survive a vanished file and stop without waiting (wave 5)
 - [ ] 06-08-PLAN.md — Keep idle work out of the way of real work (wave 5)
 - [ ] 06-20-PLAN.md — Rewrite the skills and the project instructions (wave 5)
-- [ ] 06-27-PLAN.md — Let the owner choose the bundled TypeScript version, then apply the choice (wave 5, stops for a person)
+- [ ] 06-26-PLAN.md — Run the trial of both compilers on gsd-core (wave 5)
 
 **Wave 6** *(blocked on Wave 5 completion)*
 - [ ] 06-09-PLAN.md — Prove the worktree block as a whole, measure the store and write it down (wave 6)
 - [ ] 06-21-PLAN.md — Rewrite the decision concepts and the text of the environment profile (wave 6)
+- [ ] 06-27-PLAN.md — Let the owner choose the bundled TypeScript version, then apply the choice (wave 6, stops for a person)
 
 **Wave 7** *(blocked on Wave 6 completion)*
 - [ ] 06-10-PLAN.md — Store the compiler's answers once for each content (wave 7)

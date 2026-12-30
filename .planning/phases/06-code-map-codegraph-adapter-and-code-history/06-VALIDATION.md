@@ -53,19 +53,19 @@ Task, plan, wave and threat come from the plans; the threats are the high and cr
 | 06-28 T1-T3, 06-32 T1-T2, 06-50 T1-T2, 06-53 T1-T3 | 06-28, 06-32, 06-50, 06-53 | 9-29 | MAP-06 | T-06-61, T-06-122 | change table, no caller change; disagreement counted | unit | `src/code-map/routing.test.ts`, `shadow.test.ts` | ⬜ pending |
 | 06-41 T1-T2, 06-49 T1-T2, 06-55 T1-T3 | 06-41, 06-49, 06-55 | 16-31 | MAP-07 | T-06-93, T-06-114, T-06-128 | identity cases across re-index, move, version | contract | `src/code-map/identity/contract.ts` run for both back-ends | ⬜ pending |
 | 06-05 T1-T2, 06-06 T1-T2, 06-07 T1-T3, 06-09 T1-T3, 06-12 T1-T2, 06-13 T1-T2, 06-14 T1-T2, 06-35 T1-T2, 06-41 T1-T2, 06-48 T1-T2, 06-51 T1-T2 | 06-05, 06-06, 06-07, 06-09, 06-12, 06-13, 06-14, 06-35, 06-41, 06-48, 06-51 | 1-27 | MAP-08 | T-06-16, T-06-29, T-06-93, T-06-110, T-06-111, T-06-119 | branch switch, linked worktree, watermark | integration | `scripts/` e2e | ⬜ pending |
-| 06-34 T1-T2 | 06-34 | 14 | MAP-09 | T-06-73, T-06-74 | pending content answered, store and watermark unchanged | integration | `src/code-map/pending.test.ts` | ⬜ pending |
+| 06-34 T1-T3 | 06-34 | 14 | MAP-09 | T-06-73, T-06-74 | pending content answered, store and watermark unchanged | integration | `src/code-map/pending.test.ts` | ⬜ pending |
 | 06-24 T1-T2, 06-52 T1-T2 | 06-24, 06-52 | 2-28 | MAP-10 | T-06-53 | rebinding over either back-end, non-ASCII columns | integration | `src/code-map/refine.test.ts` | ⬜ pending |
-| 06-55 T1-T3 | 06-55 | 31 | MAP-13 | T-06-128 | report on a second version; posts nothing | unit with fake version | `scripts/codegraph-check.test.ts` | ⬜ pending |
+| 06-55 T1-T3 | 06-55 | 31 | MAP-13 | T-06-128 | report on a second version; an unapproved version is refused without a terminal; posts nothing | unit with fake version | `scripts/codegraph-check.test.ts` | ⬜ pending |
 | 06-01 T1-T3, 06-02 T1-T2, 06-03 T1-T2, 06-04 T1-T2, 06-05 T1-T2, 06-07 T1-T3, 06-08 T1-T3, 06-09 T1-T3, 06-15 T1-T2 | 06-01, 06-02, 06-03, 06-04, 06-05, 06-07, 06-08, 06-09, 06-15 | 1-6 | MAP-14 to MAP-17 | T-06-06, T-06-09, T-06-16 | ADR 65 table rows with a moved clock; twelve worktrees; deleted folder; nested events start no git | unit + e2e | `src/tenant/working-set.test.ts`, `scripts/working-set-e2e.test.ts` | ⬜ pending |
 | 06-10 T1-T2, 06-11 T1-T2 | 06-10, 06-11 | 7-8 | MAP-18 | T-06-23, T-06-25 | one-line difference adds only differing sets; equal answers | unit | `node --test "src/fact-store/**/*.test.ts"` | ⬜ pending |
 | 06-31 T1-T2, 06-33 T1-T2 | 06-31, 06-33 | 9-13 | MAP-19 | none high | three fixtures (member read, name from variable, computed require) and the eight published cases | unit + script | `src/code-map/complete.test.ts` | ⬜ pending |
-| 06-23 T1-T2, 06-24 T1-T2, 06-25 T1-T2, 06-26 T1-T2, 06-27 T1-T3 | 06-23, 06-24, 06-25, 06-26, 06-27 | 1-5 | MAP-20 | T-06-50, T-06-51, T-06-53, T-06-55, T-06-59, T-06-60 | 7.x project answers with its own compiler, no `compiler_fallback` | integration | `scripts/precise-e2e.test.ts` (exists) | ⬜ pending |
+| 06-23 T1-T2, 06-24 T1-T2, 06-25 T1-T3, 06-26 T1-T2, 06-27 T1-T3 | 06-23, 06-24, 06-25, 06-26, 06-27 | 1-6 | MAP-20 | T-06-50, T-06-51, T-06-53, T-06-55, T-06-59, T-06-60 | 7.x project answers with its own compiler, no `compiler_fallback` | integration | `scripts/precise-e2e.test.ts` (exists) | ⬜ pending |
 | 06-38 T1-T3, 06-39 T1-T3, 06-40 T1-T2, 06-42 T1-T3 | 06-38, 06-39, 06-40, 06-42 | 16-19 | HIST-01 to HIST-03 | T-06-84, T-06-87, T-06-95 | answers, caps, total, no author, hostile fixture runs nothing | unit + e2e | `src/source-tree/*.test.ts`, `src/command-runner/git-allowlist.test.ts` (exist), `scripts/timeline-e2e.test.ts` | ⬜ pending |
 | 06-36 T1-T3, 06-37 T1-T2 | 06-36, 06-37 | 9-10 | HIST-04 | T-06-78, T-06-79 | walk yields each non-merge commit with blobs; allowlist shape | unit | same | ⬜ pending |
 | 06-57 T1-T3 | 06-57 | 32 | INTG-02 | none high | manifest valid, open range, installs | integration | `scripts/capability.test.ts` | ⬜ pending |
 | 06-56 T1-T3, 06-57 T1-T3 | 06-56, 06-57 | 31-32 | INTG-03 | none high | brief size, sections, no target case, read-only, skip on failure | e2e | same plus `src/code-map/brief.test.ts` | ⬜ pending |
-| 06-58 T1-T2, 06-59 T1-T2, 06-60 T1-T2 | 06-58, 06-59, 06-60 | 31-33 | EVAL-01 | T-06-136, T-06-140 | report has every listed measure; routing unchanged | script + manual read | `scripts/` | ⬜ pending |
-| 06-61 T1-T3, 06-62 T1-T2, 06-63 T1-T3, 06-64 T1-T2 | 06-61, 06-62, 06-63, 06-64 | 31-34 | EVAL-05 | T-06-142 | eight published cases reproduce; isolation; twenty keys read by the owner (checkpoint) | script + manual | `scripts/commit-cases/*.test.ts` | ⬜ pending |
+| 06-58 T1-T2, 06-59 T1-T2, 06-60 T1-T2 | 06-58, 06-59, 06-60 | 31-33 | EVAL-01 | T-06-136, T-06-140 | report has every listed measure; the content of the routing table is unchanged | script + manual read | `scripts/` | ⬜ pending |
+| 06-61 T1-T3, 06-62 T1-T2, 06-63 T1-T3, 06-64 T1-T2 | 06-61, 06-62, 06-63, 06-64 | 31-34 | EVAL-05 | T-06-142 | eight published cases reproduce; isolation; twenty keys read by the owner (checkpoint); the stamp covers keys, values and rules | script + manual | `scripts/commit-cases/*.test.ts` | ⬜ pending |
 
 ---
 
@@ -87,6 +87,7 @@ Task, plan, wave and threat come from the plans; the threats are the high and cr
 | The approval of `okf/atlas/exceptions/node-sqlite.md` is current after the rewrite | FOUND-08 | Only a person may approve | A person approves again after the last edit, then the CI check passes |
 | The keys of the first twenty cases, and the files taken out as generated, are right | EVAL-05 | The owner reads them before any number is reported (D-20) | The owner reads one short sheet per case |
 | The bundled TypeScript version is chosen | MAP-20 | The owner decides after the trial (D-25) | The owner reads the trial report and picks 7.x or 6.0.3 |
+| A codegraph version whose checksum nobody approved is checked | MAP-13 | Only a person runs an archive that nobody approved (T-06-128) | At the checkpoint of plan 06-55 a person runs the check at a terminal, on a machine or in a container without secrets of a release, or says that it is not run now |
 
 ---
 
