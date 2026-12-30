@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
+import { IndexerError } from './index.ts';
 import type { EventSource } from './index.ts';
-import { THREE_FILES, eventually, makeWorld } from './harness.test.ts';
+import { THREE_FILES, countingEngine, eventually, makeWorld, newLog, recordingTree } from './harness.test.ts';
+import type { EngineLog, World } from './harness.test.ts';
 
 /** How many loaded grammars the module host disposed: the observable trace of `host.dispose()`. */
 interface DisposeLog {
@@ -139,5 +141,85 @@ describe('Indexer.stop always finishes its teardown (WR-13)', () => {
     const result = await next.build(world.dir);
     assert.equal(result.files, 3);
     assert.equal((await world.reader.find('main')).data.length, 1);
+  });
+});
+
+const stopped = (error: unknown): boolean => error instanceof IndexerError && error.code === 'stopped';
+
+const MANY: Readonly<Record<string, string>> = Object.fromEntries(
+  Array.from({ length: 2_000 }, (_, n) => [`f${String(n).padStart(4, '0')}.toy`, `fn many_${String(n)} {\n}\n`]),
+);
+
+/** Every fact the reader serves for the files of `MANY`. */
+async function factsOfMany(world: World): Promise<unknown[]> {
+  const found: unknown[] = [];
+  for (const rel of Object.keys(MANY)) found.push([rel, (await world.reader.fileFacts(rel)).data]);
+  return found;
+}
+
+describe('Indexer.stop waits for the current step only (MAP-08)', () => {
+  it('stop does not wait for a build that a request asked for', async (t) => {
+    const engine: EngineLog = { sources: [] };
+    const log = newLog();
+    const world = await makeWorld(t, { files: MANY, engine: countingEngine(engine), wrapTree: recordingTree(log) });
+    let stopping: Promise<void> | undefined;
+    engine.onRun = () => {
+      stopping ??= world.indexer.stop();
+    };
+
+    await assert.rejects(world.indexer.build(world.dir), stopped);
+    assert.equal(world.indexer.stop(), stopping, 'two calls share one promise');
+    await stopping;
+    assert.equal(log.hashPaths.length, 1, 'no chunk follows the running one');
+    world.store.writer().release();
+
+    engine.onRun = () => {};
+    const next = world.another();
+    await next.start();
+    const undisturbed = await makeWorld(t, { files: MANY });
+    await undisturbed.indexer.build(undisturbed.dir);
+    assert.deepEqual(await factsOfMany(world), await factsOfMany(undisturbed));
+  });
+
+  it('a build asked for just before a stop takes no look at the tree', async (t) => {
+    const log = newLog();
+    const world = await makeWorld(t, { files: THREE_FILES, wrapTree: recordingTree(log) });
+
+    const building = assert.rejects(world.indexer.build(world.dir), stopped);
+    const stopping = world.indexer.stop();
+    await building;
+    await stopping;
+
+    assert.equal(log.snapshots, 0);
+    world.store.writer().release();
+  });
+
+  it('ensureFresh still starting when the Indexer stops takes no writer slot', async (t) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = false;
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      wrapTree: (tree) => ({
+        ...tree,
+        worktrees: async () => {
+          if (!asked) {
+            asked = true;
+            await held;
+          }
+          return tree.worktrees();
+        },
+      }),
+    });
+
+    const fresh = assert.rejects(world.indexer.ensureFresh(world.dir, ['a.toy']), stopped);
+    await eventually(() => Promise.resolve(asked), 'the first answer to be held back');
+    await world.indexer.stop();
+    release();
+    await fresh;
+
+    world.store.writer().release();
   });
 });
