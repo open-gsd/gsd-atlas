@@ -112,7 +112,7 @@ describe('fact-store interface', () => {
       'resolveStoreLocation',
     ]);
     assert.equal(typeof mod.openFactStore, 'function');
-    assert.deepStrictEqual({ ...mod.IDLE_MAINTENANCE }, { full: true });
+    assert.deepStrictEqual({ ...mod.IDLE_MAINTENANCE }, { full: true, checkIntervalMs: 86_400_000 });
     assert.equal(Object.isFrozen(mod.IDLE_MAINTENANCE), true);
   });
 

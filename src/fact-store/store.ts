@@ -57,6 +57,7 @@ function reconcile(parts: StoreParts, truth: ReconcileTruth): ReconcileResult {
 }
 
 const validFull = (full: unknown): boolean => full === undefined || typeof full === 'boolean';
+const validCheckInterval = (ms: unknown): boolean => ms === undefined || (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0);
 
 /** What the lifecycle layer (open.ts) hands the store beyond its connections. All optional. */
 export interface StoreLifecycle {
@@ -254,9 +255,12 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
       requireAuthority();
       return dirtied(() => compactStore(parts, options));
     },
-    async check() {
+    async check(options) {
       requireAuthority();
-      return dirtied(() => checkStore(parts, lifecycle.rebuild));
+      if (!validCheckInterval(options?.checkIntervalMs)) {
+        throw new RangeError('the check interval must be a finite number of milliseconds, zero or more');
+      }
+      return dirtied(() => checkStore(parts, lifecycle.rebuild, options?.checkIntervalMs));
     },
     async resolve(worktree, options) {
       requireAuthority();
@@ -274,8 +278,11 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
       if (!Number.isFinite(budgetMs) || budgetMs < 0) {
         throw new RangeError('the maintenance budget must be a finite number of milliseconds, zero or more');
       }
-      if (options !== undefined && (typeof options !== 'object' || options === null || !validFull(options.full))) {
-        throw new RangeError('the maintenance options must be an object whose full is a boolean when given');
+      if (
+        options !== undefined &&
+        (typeof options !== 'object' || options === null || !validFull(options.full) || !validCheckInterval(options.checkIntervalMs))
+      ) {
+        throw new RangeError('the maintenance options must be an object with a boolean full and a finite checkIntervalMs, when given');
       }
       // `maintain` takes the writer slot itself, so it can not run while the Indexer's writer is out.
       if (parts.state.writerTaken) throw new WriterBusy();
@@ -286,7 +293,7 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
             {
               collect: (options) => collectRetired(parts, options),
               compact: (options) => compactStore(parts, options),
-              check: () => checkStore(parts, lifecycle.rebuild),
+              check: (options) => checkStore(parts, lifecycle.rebuild, options?.checkIntervalMs),
             },
             parts.deps.clock,
             budgetMs,

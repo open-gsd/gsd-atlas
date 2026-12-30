@@ -4,6 +4,7 @@ import { loadDriver, openDatabase, selfTest } from '../sqlite/index.ts';
 import type { Db, DriverModule, DriverName } from '../sqlite/index.ts';
 import { SchemaTooNew, StoreClosed } from './errors.ts';
 import { createLease, startTakeover } from './lease.ts';
+import { forgetLastCheck } from './lifecycle.ts';
 import type { Lease } from './lease.ts';
 import { createProjectContextSource } from './parts.ts';
 import type { LifecycleSettings, StoreParts } from './parts.ts';
@@ -172,7 +173,8 @@ async function attemptOpen(env: OpenEnv, authority: boolean): Promise<Attempt> {
   };
   try {
     // D-14: a sentinel means the last writer may have died mid-batch, so check before trusting the file.
-    if (authority && isDirty(env.dir) && !runQuickCheck(writeDb)) return giveUp('corrupt');
+    const crashed = authority && isDirty(env.dir);
+    if (crashed && !runQuickCheck(writeDb)) return giveUp('corrupt');
 
     const existing = hasTables(writeDb);
     if (existing) {
@@ -201,6 +203,8 @@ async function attemptOpen(env: OpenEnv, authority: boolean): Promise<Attempt> {
         seed.run('schema_version', String(env.schemaVersion));
         seed.run('created_by', env.version);
         markLiveStore(db);
+        // After a writer that died, the next integrity check runs whatever the time of the last one.
+        if (crashed) forgetLastCheck(db);
       });
     } else {
       // A follower leaves an existing store untouched; it reads the fuzzy-name path the leader recorded.
@@ -527,6 +531,7 @@ export async function openFactStore(
     }
     if (runQuickCheck(conns.writeDb)) {
       bringUpToDate();
+      forgetLastCheck(conns.writeDb);
       clearDirty(dir);
       return;
     }
