@@ -15,7 +15,12 @@
  * characters outside ASCII, surrogate pairs, U+2028 and CRLF line ends, so positions.ts reads the text as it is. The
  * shift is still computed from the text, so a release that keeps the mark is converted correctly too.
  *
- * A change to the files ends the native program, and the next question starts a new one over the files on disk.
+ * Each config is held as its own snapshot. An `update` only notes the paths for the programs they belong to; the next
+ * question of such a program makes its next snapshot from the one held, with those paths, and disposes the old one once
+ * the new one is in use (T-06-54). A config that changed is closed, and opened again at its next question.
+ *
+ * The interface reports no count of the files the native program reads, so `reads` is counted here: the files a program
+ * gained, and those it holds that it was told to read again.
  */
 import { existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -38,10 +43,19 @@ interface FileInfo {
   readonly starts: readonly number[];
 }
 
-/** One config the native program holds open. */
+/** What an `update` told a held program, as absolute file names, applied at its next question. */
+interface Dirty {
+  readonly changed: Set<string>;
+  /** Paths no held program had: any of them may be a new file. */
+  readonly created: Set<string>;
+  readonly deleted: Set<string>;
+}
+
+/** One config the native program holds open, in a snapshot of its own. */
 interface Held {
-  readonly project: Sync.Project;
-  readonly files: Map<string, FileInfo>;
+  snapshot: Sync.Snapshot;
+  project: Sync.Project;
+  dirty: Dirty | undefined;
 }
 
 /** A running native program and the projects opened in it. */
@@ -118,33 +132,96 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
   }
   const { sync, ast, is } = loaded;
 
+  /** A file that did not change stays the same object from one snapshot to the next, so its line table is kept with it. */
+  const infos = new WeakMap<Ast.SourceFile, FileInfo>();
+  let readsSinceReport = 0;
+
   const shut = (): void => {
     if (current !== undefined) end(current.api);
     current = undefined;
   };
 
-  /** The held project of `config`, opened on first use; undefined when the program has no project for it. */
+  /** Makes the next snapshot of `held` from what it was told; undefined when the program has no project for `file` any more. */
+  const refresh = (held: Held, { changed, created, deleted }: Dirty, file: string): Held | undefined => {
+    const known = new Set<string>(held.project.program.getSourceFileNames());
+    const previous = held.snapshot;
+    const next = previous.update({ fileNotifications: { changed: [...changed], created: [...created], deleted: [...deleted] }, ensurePrograms: true });
+    const project = next.getConfiguredProject(file);
+    held.dirty = undefined;
+    if (project !== undefined) {
+      held.snapshot = next;
+      held.project = project;
+      readsSinceReport += project.program.getSourceFileNames().filter((name) => !known.has(name) || changed.has(name)).length;
+    } else {
+      next.dispose();
+    }
+    // The interface gives the old snapshot back when nothing of it changed.
+    if (next !== previous) previous.dispose();
+    return project === undefined ? undefined : held;
+  };
+
+  /** The held project of `config` as the files are now; undefined when the program has no project for it. */
   const projectOf = (open: Open, config: string): Held | undefined => {
-    let held = open.projects.get(config);
-    if (held !== undefined) return held;
     const file = `${rootPosix}/${config}`;
+    let held = open.projects.get(config);
+    if (held !== undefined) {
+      if (held.dirty !== undefined) held = refresh(held, held.dirty, file);
+      if (held === undefined) open.projects.delete(config);
+      return held;
+    }
     const snapshot = open.api.createSnapshot({ openProjects: [file] });
     const project = snapshot.getConfiguredProject(file);
     if (project === undefined) {
       snapshot.dispose();
       return undefined;
     }
-    held = { project, files: new Map() };
+    held = { snapshot, project, dirty: undefined };
     open.projects.set(config, held);
+    readsSinceReport += project.program.getSourceFileNames().length;
     return held;
   };
 
-  const infoOf = (held: Held, file: Ast.SourceFile): FileInfo => {
-    let info = held.files.get(file.fileName);
+  /**
+   * Notes `changed` and `removed` for the held programs. A path is noted for the programs that hold it; one that no program
+   * holds may be a new file, which any of them may now include or import. Nothing is read or rebuilt here.
+   */
+  const note = (open: Open, changed: readonly string[], removed: readonly string[]): void => {
+    for (const [config, held] of [...open.projects]) {
+      // A changed config may mean other options or other files: that project is opened again when it is next asked.
+      if (changed.includes(config) || removed.includes(config)) {
+        held.snapshot.dispose();
+        open.projects.delete(config);
+      }
+    }
+    const all = [...open.projects.values()];
+    const holds = (held: Held, file: string): boolean => held.project.program.getSourceFileMetadata(file) !== undefined;
+    const dirtyOf = (held: Held): Dirty => (held.dirty ??= { changed: new Set<string>(), created: new Set<string>(), deleted: new Set<string>() });
+    for (const rel of changed) {
+      const file = `${rootPosix}/${rel}`;
+      const holders = all.filter((held) => holds(held, file));
+      for (const held of holders.length > 0 ? holders : all) {
+        const dirty = dirtyOf(held);
+        dirty.deleted.delete(file);
+        (holders.length > 0 ? dirty.changed : dirty.created).add(file);
+      }
+    }
+    for (const rel of removed) {
+      const file = `${rootPosix}/${rel}`;
+      for (const held of all) {
+        // Noted before and gone again before any question: there is nothing to read.
+        held.dirty?.changed.delete(file);
+        held.dirty?.created.delete(file);
+        if (holds(held, file)) dirtyOf(held).deleted.add(file);
+      }
+    }
+  };
+
+  const infoOf = (file: Ast.SourceFile): FileInfo => {
+    let info = infos.get(file);
     if (info === undefined) {
       const body = stripBom(file.text);
       info = { body, shift: file.text.length - body.length, starts: lineStarts(body) };
-      held.files.set(file.fileName, info);
+      infos.set(file, info);
     }
     return info;
   };
@@ -192,7 +269,7 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
     const file = declaration.getSourceFile();
     const repoPath = repoPathOf(held, file);
     if (repoPath === undefined) return undefined;
-    const info = infoOf(held, file);
+    const info = infoOf(file);
     const startAt = nameNode.getStart(file) - info.shift;
     if (startAt < 0) return undefined;
     const { row, col } = positionOf(info.starts, startAt);
@@ -228,7 +305,7 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
   const resolveSite = (held: Held, site: Site): Target[] => {
     const file = held.project.program.getSourceFile(`${rootPosix}/${site.path}`);
     if (file === undefined) return [];
-    const info = infoOf(held, file);
+    const info = infoOf(file);
     const offset = offsetOf(info.starts, site.row, site.col);
     if (offset === undefined || info.body.slice(offset, offset + site.name.length) !== site.name) return [];
     const node = identifierAt(file, offset + info.shift);
@@ -270,9 +347,18 @@ export function createSevenBackend(dir: string, root: string): CompilerBackend |
         return { answered };
       }),
     update(changed, removed) {
-      if (changed.length > 0 || removed.length > 0) shut();
+      try {
+        if (current !== undefined) note(current, changed, removed);
+      } catch {
+        // The program may have ended: the next question starts a new one over the files as they are.
+        shut();
+      }
     },
-    status: () => ({ programs: current?.projects.size ?? 0 }),
+    status() {
+      const reads = readsSinceReport;
+      readsSinceReport = 0;
+      return { programs: current?.projects.size ?? 0, reads };
+    },
     close: shut,
   };
 }
