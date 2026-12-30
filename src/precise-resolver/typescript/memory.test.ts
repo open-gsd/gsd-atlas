@@ -846,7 +846,7 @@ async function childrenOf(parent: number): Promise<number[]> {
 
 /** The process ids of the workers that said `ready`, in order. */
 function readyPids(events: readonly WireEvent[]): number[] {
-  return events.flatMap((event) => (event.dir === 'in' && event.message.t === 'ready' ? [event.message.pid] : []));
+  return events.flatMap((event) => (event.dir === 'in' && event.message.t === 'ready' && event.message.pid !== undefined ? [event.message.pid] : []));
 }
 
 const NO_PROCESS_TOOLS = { skip: process.platform === 'win32' };
@@ -1012,6 +1012,7 @@ describe('the memory of the native program of TypeScript 7 (plan 06-25)', () => 
       return [info.pid, ...natives];
     };
     const released = await ask();
+    assert.ok(tier.release !== undefined);
     await tier.release(dir);
     for (const pid of released) await waitGone(pid);
     const closed = await ask();
