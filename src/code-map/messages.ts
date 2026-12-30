@@ -16,7 +16,7 @@ export const GAPS: Readonly<Record<GapCode, string>> = {
   back_end_unavailable: 'A part of Atlas that answers this question is not available.',
   sdk_facts_missing: 'Atlas does not have the SDK facts for all these symbols.',
   needs_symbol: 'Give a symbol. This question is not about a file.',
-  precise_tier_missing: 'This list has no compiler facts. It can be incomplete.',
+  precise_tier_missing: 'This list has no compiler facts. Some results can be missing.',
   bad_cursor: 'Atlas did not use `cursor`. Ask the question again without it.',
   list_changed: 'The list changed after the first page. A result can be missing. Ask the question again without `cursor`.',
 };
