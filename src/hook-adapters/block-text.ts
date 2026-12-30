@@ -19,10 +19,37 @@ const CUT = ' [cut]';
 /** The most characters of one value, so that no single one pushes the rest out. */
 const VALUE_MAX_CHARS = 2000;
 
-const ALREADY_WRITTEN = 'This change is already in the file. Correct it there: Atlas does not change or revert files.';
-const AUTHOR = 'that names its author as `generated.by: agent:<name>`.';
+/** Atlas's own words of a block. Each `{name}` is a place for a value. */
+export const BLOCK_WORDS = {
+  stopped: 'Atlas stopped this change.',
+  held: 'Atlas stopped this change. A person must make a decision.',
+  alreadyWritten: 'This change is in the file. Correct it there. Atlas does not change files or remove changes.',
+  approvedWay: 'Approved way: {way}',
+  example: 'Example: {example}',
+  exampleAbove: 'Example:',
+  rule: 'Rule: {title} ({id}, {source})',
+  where: 'Where: {where}',
+  facts: 'Facts:',
+  fact: '- {statement} ({from})',
+  from: { source: 'source: {source}', read: 'read {day}', version: 'version {version}', verified: '`verified_by` {name}' },
+  verifiedBy: '`verified_by`: {name}.',
+  status: '`status`: {status}.',
+  break: 'Break {at} of {total}:',
+  leftOne: 'Atlas does not show 1 more break. To see it, run `gsd-atlas ask check`.',
+  leftMany: 'Atlas does not show {count} more breaks. To see them, run `gsd-atlas ask check`.',
+  exception: 'For an exception{which}, write a draft {where}. In it, write your name as `generated.by: agent:<name>`.',
+  which: ' to break {at}',
+  draftAt: 'at {path}',
+  draftIn: 'in {folder}',
+  command: 'A person can make an exception with this command:',
+} as const;
+
 /** Where drafts go, when the verdict names no path. */
 const DRAFTS = 'okf/atlas/drafts/exceptions/';
+
+/** `template` with each `{name}` it holds replaced once. A value is never read for slots of its own. */
+const fill = (template: string, slots: Readonly<Record<string, string | number>>): string =>
+  template.replace(/\{(\w+)\}/g, (slot, name: string) => String(slots[name] ?? slot));
 
 /** At most `max` characters, ending with the marker when cut, and never between the halves of a surrogate pair. */
 export function cut(value: string, max: number): string {
@@ -41,35 +68,36 @@ const oneLine = (value: string): string => cut(clean(value), VALUE_MAX_CHARS);
 function exampleLines(example: string | undefined): string[] {
   if (example === undefined) return [];
   const [first = '', ...more] = example.trimEnd().split(/\r\n|[\r\n\u2028\u2029]/).map(clean);
-  if (more.length === 0) return [`Example: ${cut(first, VALUE_MAX_CHARS)}`];
-  return ['Example:', ...cut([first, ...more].map((line) => `  ${line}`).join('\n'), VALUE_MAX_CHARS).split('\n')];
+  if (more.length === 0) return [fill(BLOCK_WORDS.example, { example: cut(first, VALUE_MAX_CHARS) })];
+  return [BLOCK_WORDS.exampleAbove, ...cut([first, ...more].map((line) => `  ${line}`).join('\n'), VALUE_MAX_CHARS).split('\n')];
 }
 
 function factLine({ statement, citation }: Break['facts'][number]): string {
   const { source, url, read_at, read_at_version, verified_by } = citation;
+  const words = BLOCK_WORDS.from;
   const from = [
-    `source: ${oneLine(source)}${url === undefined || url === source ? '' : `, ${oneLine(url)}`}`,
-    ...(read_at === undefined ? [] : [`read ${oneLine(read_at)}`]),
-    ...(read_at_version === undefined ? [] : [`version ${oneLine(read_at_version)}`]),
-    ...(verified_by === undefined ? [] : [`verified by ${oneLine(verified_by)}`]),
+    `${fill(words.source, { source: oneLine(source) })}${url === undefined || url === source ? '' : `, ${oneLine(url)}`}`,
+    ...(read_at === undefined ? [] : [fill(words.read, { day: oneLine(read_at) })]),
+    ...(read_at_version === undefined ? [] : [fill(words.version, { version: oneLine(read_at_version) })]),
+    ...(verified_by === undefined ? [] : [fill(words.verified, { name: oneLine(verified_by) })]),
   ];
-  return `- ${oneLine(statement)} (${from.join('; ')})`;
+  return fill(BLOCK_WORDS.fact, { statement: oneLine(statement), from: from.join(', ') });
 }
 
 /** One break in three parts, so that a cut can fall inside the facts and leave what stands around them. */
 function parts({ rule, approved_way, facts, path, key }: Break): { readonly lead: string[]; readonly facts: string[]; readonly trail: string[] } {
   const where = [...(path === undefined ? [] : [oneLine(path)]), ...(key === undefined ? [] : [path === undefined ? oneLine(key) : `(${oneLine(key)})`])];
   const verified = [
-    ...(rule.verified_by === undefined ? [] : [`Verified by: ${oneLine(rule.verified_by)}.`]),
-    ...(rule.status === undefined ? [] : [`Status: ${rule.status}.`]),
+    ...(rule.verified_by === undefined ? [] : [fill(BLOCK_WORDS.verifiedBy, { name: oneLine(rule.verified_by) })]),
+    ...(rule.status === undefined ? [] : [fill(BLOCK_WORDS.status, { status: rule.status })]),
   ];
   return {
     lead: [
-      `Approved way: ${oneLine(approved_way.text)}`,
+      fill(BLOCK_WORDS.approvedWay, { way: oneLine(approved_way.text) }),
       ...exampleLines(approved_way.example),
-      `Rule: ${oneLine(rule.title)} (${oneLine(rule.id)}, ${oneLine(rule.source)})`,
-      ...(where.length === 0 ? [] : [`Where: ${where.join(' ')}`]),
-      'Facts:',
+      fill(BLOCK_WORDS.rule, { title: oneLine(rule.title), id: oneLine(rule.id), source: oneLine(rule.source) }),
+      ...(where.length === 0 ? [] : [fill(BLOCK_WORDS.where, { where: where.join(' ') })]),
+      BLOCK_WORDS.facts,
     ],
     facts: facts.map(factLine),
     trail: verified.length === 0 ? [] : [verified.join(' ')],
@@ -78,12 +106,12 @@ function parts({ rule, approved_way, facts, path, key }: Break): { readonly lead
 
 /** What comes before the breaks. An escalation says first what to do (D-19). */
 function head(verdict: Block): string[] {
-  const already = verdict.already_written === true ? [ALREADY_WRITTEN] : [];
+  const already = verdict.already_written === true ? [BLOCK_WORDS.alreadyWritten] : [];
   if (verdict.kind === 'escalate') {
     const { escalation } = verdict;
-    return [...already, escalation === undefined ? 'Atlas blocked this change until a person decides.' : oneLine(escalation.instruction)];
+    return [...already, escalation === undefined ? BLOCK_WORDS.held : oneLine(escalation.instruction)];
   }
-  return already.length > 0 ? already : ['Atlas blocked this change.'];
+  return already.length > 0 ? already : [BLOCK_WORDS.stopped];
 }
 
 /** How to ask for an exception, for the first shown break that takes one. Nothing when none does. */
@@ -92,28 +120,25 @@ function exceptionLines(verdict: Block, breaks: readonly Break[], total: number)
   if (at === -1) return [];
   // The verdict's draft is the first break's. That of another break is not named.
   const draft = at === 0 ? verdict.draft_path : undefined;
-  const which = total === 1 || (at === 0 && draft === undefined) ? '' : ` to break ${String(at + 1)}`;
-  const where = draft === undefined ? `under ${DRAFTS}` : `at ${oneLine(draft)}`;
-  return [`To ask for an exception${which}, write a draft ${where} ${AUTHOR}`];
+  const which = total === 1 || (at === 0 && draft === undefined) ? '' : fill(BLOCK_WORDS.which, { at: at + 1 });
+  const where = draft === undefined ? fill(BLOCK_WORDS.draftIn, { folder: DRAFTS }) : fill(BLOCK_WORDS.draftAt, { path: oneLine(draft) });
+  return [fill(BLOCK_WORDS.exception, { which, where })];
 }
 
 /** What comes after the breaks and is never cut away: how to ask for an exception, and the command of an escalation. */
 function tail(verdict: Block, breaks: readonly Break[], total: number): string[] {
   const command = verdict.kind === 'escalate' ? verdict.escalation?.allow_command : undefined;
   // The command is given whole: a shortened one would allow something else, or nothing.
-  return [...exceptionLines(verdict, breaks, total), ...(command === undefined ? [] : ['Command that would allow it:', clean(command)])];
+  return [...exceptionLines(verdict, breaks, total), ...(command === undefined ? [] : [BLOCK_WORDS.command, clean(command)])];
 }
 
-const leftLine = (left: number): string =>
-  left === 1
-    ? '1 more break is not shown. Run `gsd-atlas ask check` to see it.'
-    : `${String(left)} more breaks are not shown. Run \`gsd-atlas ask check\` to see them.`;
+const leftLine = (left: number): string => (left === 1 ? BLOCK_WORDS.leftOne : fill(BLOCK_WORDS.leftMany, { count: left }));
 
 /** The text of a redirect or an escalation, at most `maxChars` characters long. */
 export function renderBlock(verdict: Block, { maxChars }: BlockTextOptions): string {
   const breaks: readonly Break[] = [verdict, ...(verdict.more_breaks ?? [])];
   const total = breaks.length + (verdict.omitted ?? 0);
-  const header = (at: number): string[] => (total === 1 ? [] : [`Break ${String(at + 1)} of ${String(total)}:`]);
+  const header = (at: number): string[] => (total === 1 ? [] : [fill(BLOCK_WORDS.break, { at: at + 1, total })]);
   const before = head(verdict);
   const after = tail(verdict, breaks, total);
   const compose = (sections: readonly string[]): string =>

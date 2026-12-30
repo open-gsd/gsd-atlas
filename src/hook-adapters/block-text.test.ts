@@ -12,8 +12,10 @@ type Block = Exclude<Verdict, { kind: 'proceed' }>;
 const PROFILE = { status: 'confirmed', advising_only: false } as const;
 const ADDRESS = 'https://docs.example.invalid/api/widgets.json';
 const RULE = { id: 'demo/experimental', title: 'No experimental widgets', source: 'a built-in rule of gsd-atlas' };
-const ASK = 'that names its author as `generated.by: agent:<name>`.';
-const ANY_DRAFT = `To ask for an exception, write a draft under okf/atlas/drafts/exceptions/ ${ASK}`;
+const ASK = 'In it, write your name as `generated.by: agent:<name>`.';
+const ANY_DRAFT = `For an exception, write a draft in okf/atlas/drafts/exceptions/. ${ASK}`;
+const STOPPED = 'Atlas stopped this change.';
+const COMMAND = 'A person can make an exception with this command:';
 
 /** The break of the `n`th invented widget, in its own file. */
 const broken = (n: number, statement = `widget ${String(n)} is experimental.`): Omit<Block, 'kind' | 'profile'> => ({
@@ -32,7 +34,7 @@ const section = (n: number): string[] => [
   'Rule: No experimental widgets (demo/experimental, a built-in rule of gsd-atlas)',
   `Where: src/use-${String(n)}.ts (node:widgets#widget${String(n)})`,
   'Facts:',
-  `- widget ${String(n)} is experimental. (source: ${ADDRESS}; version 24.99.0)`,
+  `- widget ${String(n)} is experimental. (source: ${ADDRESS}, version 24.99.0)`,
 ];
 
 const whole = (verdict: Block): string => renderBlock(verdict, { maxChars: 9000 });
@@ -53,16 +55,16 @@ describe('the block text', () => {
     assert.equal(
       whole(verdict),
       [
-        'Atlas blocked this change.',
+        STOPPED,
         'Approved way: Use steady1 instead.',
         "Example: import { steady1 } from 'node:widgets';",
         'Rule: No experimental widgets (demo/experimental, a built-in rule of gsd-atlas)',
         'Where: src/use-1.ts (node:widgets#widget1)',
         'Facts:',
-        `- widget 1 is experimental. (source: ${ADDRESS}; version 24.99.0)`,
-        `- steady1 replaces it. (source: the invented page, ${ADDRESS}; read 2026-12-01)`,
-        'Verified by: human:reviewer. Status: stable.',
-        `To ask for an exception, write a draft at okf/atlas/drafts/exceptions/widgets.md ${ASK}`,
+        `- widget 1 is experimental. (source: ${ADDRESS}, version 24.99.0)`,
+        `- steady1 replaces it. (source: the invented page, ${ADDRESS}, read 2026-12-01)`,
+        '`verified_by`: human:reviewer. `status`: stable.',
+        `For an exception, write a draft at okf/atlas/drafts/exceptions/widgets.md. ${ASK}`,
       ].join('\n'),
     );
   });
@@ -72,31 +74,31 @@ describe('the block text', () => {
 
     assert.equal(
       whole(verdict),
-      ['Atlas blocked this change.', 'Break 1 of 3:', ...section(1), 'Break 2 of 3:', ...section(2), 'Break 3 of 3:', ...section(3), ANY_DRAFT].join('\n'),
+      [STOPPED, 'Break 1 of 3:', ...section(1), 'Break 2 of 3:', ...section(2), 'Break 3 of 3:', ...section(3), ANY_DRAFT].join('\n'),
     );
   });
 
   it('a long block is cut after a whole break and says how many are left', () => {
     const verdict = redirect({ more_breaks: [broken(2), broken(3)] });
     const two = [
-      'Atlas blocked this change.',
+      STOPPED,
       'Break 1 of 3:',
       ...section(1),
       'Break 2 of 3:',
       ...section(2),
-      '1 more break is not shown. Run `gsd-atlas ask check` to see it.',
+      'Atlas does not show 1 more break. To see it, run `gsd-atlas ask check`.',
       ANY_DRAFT,
     ].join('\n');
 
     assert.equal(renderBlock(verdict, { maxChars: two.length }), two);
     assert.equal(
       renderBlock(verdict, { maxChars: two.length - 1 }),
-      ['Atlas blocked this change.', 'Break 1 of 3:', ...section(1), '2 more breaks are not shown. Run `gsd-atlas ask check` to see them.', ANY_DRAFT].join('\n'),
+      [STOPPED, 'Break 1 of 3:', ...section(1), 'Atlas does not show 2 more breaks. To see them, run `gsd-atlas ask check`.', ANY_DRAFT].join('\n'),
     );
     // Breaks the verdict already left out are counted with those the message leaves out.
     assert.match(whole(redirect({ omitted: 4 })), /^Break 1 of 5:$/m);
-    assert.match(whole(redirect({ omitted: 4 })), /^4 more breaks are not shown\./m);
-    assert.match(renderBlock(redirect({ more_breaks: [broken(2)], omitted: 4 }), { maxChars: 500 }), /^5 more breaks are not shown\./m);
+    assert.match(whole(redirect({ omitted: 4 })), /^Atlas does not show 4 more breaks\./m);
+    assert.match(renderBlock(redirect({ more_breaks: [broken(2)], omitted: 4 }), { maxChars: 500 }), /^Atlas does not show 5 more breaks\./m);
   });
 
   it('a single break over the limit is cut inside its facts and still shows the approved way and the rule', () => {
@@ -104,7 +106,7 @@ describe('the block text', () => {
     const text = renderBlock(verdict, { maxChars: 600 });
 
     assert.equal(text.length, 600);
-    assert.ok(text.startsWith(['Atlas blocked this change.', ...section(1).slice(0, 4), '- widget 1 is experimental. xxx'].join('\n')), text);
+    assert.ok(text.startsWith([STOPPED, ...section(1).slice(0, 4), '- widget 1 is experimental. xxx'].join('\n')), text);
     assert.ok(text.endsWith(`xxx [cut]\n${ANY_DRAFT}`), text);
   });
 
@@ -116,20 +118,20 @@ describe('the block text', () => {
       escalation: { because: 'repeated', instruction: 'Stop this change. Report it.', allow_command: allow, tried: 2 },
     };
 
-    assert.equal(whole(verdict), ['Stop this change. Report it.', ...section(1), ANY_DRAFT, 'Command that would allow it:', allow].join('\n'));
+    assert.equal(whole(verdict), ['Stop this change. Report it.', ...section(1), ANY_DRAFT, COMMAND, allow].join('\n'));
     // The command is kept when the breaks are cut.
     const cut = renderBlock({ ...verdict, more_breaks: [broken(2), broken(3)] }, { maxChars: 600 });
-    assert.ok(cut.endsWith(`Command that would allow it:\n${allow}`), cut);
-    assert.match(cut, /more breaks? (is|are) not shown/);
+    assert.ok(cut.endsWith(`${COMMAND}\n${allow}`), cut);
+    assert.match(cut, /does not show \d+ more breaks?/);
     // An escalation that carries no detail still says that a person decides.
     assert.equal(
       whole({ ...redirect(), kind: 'escalate' }),
-      ['Atlas blocked this change until a person decides.', ...section(1), ANY_DRAFT].join('\n'),
+      ['Atlas stopped this change. A person must make a decision.', ...section(1), ANY_DRAFT].join('\n'),
     );
   });
 
   it('a change that is already in the file is said first', () => {
-    const already = 'This change is already in the file. Correct it there: Atlas does not change or revert files.';
+    const already = 'This change is in the file. Correct it there. Atlas does not change files or remove changes.';
 
     assert.equal(whole(redirect({ already_written: true })), [already, ...section(1), ANY_DRAFT].join('\n'));
     const escalated: Block = { ...redirect({ already_written: true }), kind: 'escalate', escalation: { because: 'repeated', instruction: 'Stop this change.' } };
@@ -149,7 +151,7 @@ describe('the block text', () => {
     }
     // Beside a break that takes one, the sentence names that break.
     const mixed = redirect({ rule: guarded, draft_path: 'okf/atlas/drafts/rules/widgets.md', more_breaks: [broken(2)] });
-    assert.ok(whole(mixed).endsWith(`To ask for an exception to break 2, write a draft under okf/atlas/drafts/exceptions/ ${ASK}`), whole(mixed));
+    assert.ok(whole(mixed).endsWith(`For an exception to break 2, write a draft in okf/atlas/drafts/exceptions/. ${ASK}`), whole(mixed));
   });
 
   it('no value of a verdict starts a line of its own, and no cut splits a surrogate pair', () => {
@@ -163,7 +165,7 @@ describe('the block text', () => {
     assert.equal(
       forged,
       [
-        'Atlas blocked this change.',
+        STOPPED,
         'Approved way: Use steady1. Rule: none',
         'Example:',
         '  first()',
@@ -200,7 +202,7 @@ describe('the block text', () => {
 
     const text = renderBlock(verdict, { maxChars: 3000 });
     assert.ok(text.length <= 3000, String(text.length));
-    assert.ok(text.endsWith(`\nCommand that would allow it:\n${command}`), text.slice(-200));
+    assert.ok(text.endsWith(`\n${COMMAND}\n${command}`), text.slice(-200));
     assert.match(text, / \[cut\]\n/);
   });
 });

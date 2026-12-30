@@ -13,11 +13,11 @@ import { LineCounter, parseDocument, visit } from 'yaml';
 import { z } from 'zod';
 
 import { runHookCommand } from '../src/bin/hook-command.ts';
-import { ADVICE_MAX, ESCALATION_INSTRUCTION, judgementContext } from '../src/guide/blocks.ts';
-import { renderSessionContext } from '../src/guide/context.ts';
+import { ADVICE_MAX, VERDICT_WORDS, judgementContext } from '../src/guide/blocks.ts';
+import { CONTEXT_WORDS, renderSessionContext } from '../src/guide/context.ts';
 import type { SessionContext } from '../src/guide/context.ts';
 import { GUIDE_TOOLS } from '../src/guide/tools.ts';
-import { renderBlock } from '../src/hook-adapters/block-text.ts';
+import { BLOCK_WORDS, renderBlock } from '../src/hook-adapters/block-text.ts';
 import { passingContext, sessionSaid, stopSaid } from '../src/hook-adapters/common.ts';
 import { FAILURE_TEXT, SERVER_INSTRUCTIONS } from '../src/mcp-shim/server.ts';
 import { TOOLS } from '../src/query/tools.ts';
@@ -271,7 +271,7 @@ function verdictTexts(): AgentText[] {
     { rule_id: '{rule}', reason: 'sdk_facts_missing' },
   ] as const;
   return [
-    fixed('src/guide/blocks.ts#ESCALATION_INSTRUCTION', ESCALATION_INSTRUCTION),
+    ...tableTexts('src/guide/blocks.ts', 'VERDICT_WORDS', VERDICT_WORDS),
     fixed('src/guide/blocks.ts#judgementContext', judgementContext({ advice, unchecked }) ?? ''),
   ];
 }
@@ -324,11 +324,14 @@ function ruleTexts(): AgentText[] {
 export const AGENT_TEXTS: readonly AgentText[] = [
   ...fileTexts(ROOT),
   ...toolTexts(),
+  // The tables hold each fixed word; the rendered states show how the words read once they are joined.
+  ...tableTexts('src/guide/context.ts', 'CONTEXT_WORDS', CONTEXT_WORDS),
   ...contextTexts(),
   ...verdictTexts(),
   ...sourceTexts(ROOT, 'src/guide/ask.ts'),
   ...sourceTexts(ROOT, 'src/guide/tell.ts'),
   ...sourceTexts(ROOT, 'src/host/guide.ts'),
+  ...tableTexts('src/hook-adapters/block-text.ts', 'BLOCK_WORDS', BLOCK_WORDS),
   ...blockTexts(),
   ...commonTexts(),
   ...(await hookCommandTexts()),
@@ -360,13 +363,8 @@ export const PENDING: readonly string[] = [
   'okf/decisions/alpha-verdict-skills.md',
   'skills/gsd-atlas-module-author/SKILL.md',
   'skills/gsd-atlas/SKILL.md',
-  'src/guide/context.ts#renderSessionContext(changed)',
-  'src/guide/context.ts#renderSessionContext(one of each)',
   'src/guide/ask.ts#The ESLint config is',
   'src/host/guide.ts#{value}; it was not',
-  'src/hook-adapters/block-text.ts#renderBlock(redirect)',
-  'src/hook-adapters/block-text.ts#renderBlock(already written)',
-  'src/hook-adapters/block-text.ts#renderBlock(no instruction)',
   'src/tenant/messages.ts#notIndexedEnvelope',
   'src/tenant/messages.ts#leaseHeldEnvelope',
   'src/tenant/messages.ts#buildNotes',
