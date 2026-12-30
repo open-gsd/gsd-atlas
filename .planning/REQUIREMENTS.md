@@ -20,7 +20,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [x] **FOUND-06**: The Fact Store holds SDK catalog tables, rule families with their scope, and memory links as typed tables behind the fact-level interface, and its conformance suite passes on both `node:sqlite` and `better-sqlite3`. [ADR 6, 7, 8 amendments]
 - [x] **FOUND-07**: Each v0.2 phase that touches an alpha part records the PRD section 11 verdict for it (keep, extend, evaluate against codegraph, retire) with the evidence, so the alpha is evaluated as it is touched rather than rewritten. [PRD 11]
 - [ ] **FOUND-08**: All text that agents read follows ASD-STE100 Issue 9, new and existing alike: the skills, `.claude/CLAUDE.md`, any skill or command file, the MCP tool descriptions and hook messages, and the files in `okf/`. A test checks what a script can measure and a reviewer checks word choice against the standard. The repository holds only Atlas's own wording of the check, never rule text, dictionary entries or examples of the standard. A file whose approval a rewrite makes outdated is approved again by a person. [Owner direction 2026-12-29; 06-CONTEXT.md D-21 to D-24]
-- [ ] **FOUND-09**: A person can limit the hook port to a range in the user settings. `init` picks a random free port inside it and refuses one outside it, says so when none is free, and behaves as before without the setting. Repository settings cannot set it. [Team decision 2026-12-22; 06-CONTEXT.md D-26]
+- [x] **FOUND-09**: A person can limit the hook port to a range in the user settings. `init` picks a random free port inside it and refuses one outside it, says so when none is free, and behaves as before without the setting. Repository settings cannot set it. [Team decision 2026-12-22; 06-CONTEXT.md D-26]
 
 ### Environment Profile (PROF)
 
@@ -304,7 +304,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | FOUND-06 | Phase 5 | Complete |
 | FOUND-07 | Phase 4 | Complete |
 | FOUND-08 | Phase 6 | Pending |
-| FOUND-09 | Phase 6 | Pending |
+| FOUND-09 | Phase 6 | Complete |
 | PROF-01 | Phase 4 | Complete |
 | PROF-02 | Phase 9 | Pending |
 | PROF-03 | Phase 4 | Complete |
