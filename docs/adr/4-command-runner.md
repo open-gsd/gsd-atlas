@@ -189,3 +189,33 @@ With TypeScript 7.1 or newer, the compiler worker's program is checked by a nati
 7. **No process is ended by its number.** A process id from a worker's message or from the list is used to add up sizes and for nothing else. The runner ends what it started, through its own handle.
 
 Sources: [PRD](../PRD.md); plan 06-25; `src/command-runner/builtins.ts`, `src/precise-resolver/typescript/native-memory.ts`, `src/precise-resolver/typescript/client.ts`.
+
+## Amendment 2026-12-29: history questions (Proposed)
+
+Status of this amendment: Proposed, as the whole record is. Sources: HIST-04; plan 06-36; checked on git 2.54.0.
+
+Atlas is to answer from git which commits changed a file or a line range, and to read one walk over past commits. This amendment adds what the gate allows for that, before anything uses it. The decisions above and the earlier amendments stand unedited.
+
+1. **Three exact forms of `log`.** Each starts with the common arguments, in this order: `--no-ext-diff`, `--no-textconv`, `--no-show-signature`, `--encoding=UTF-8`, and `--format=` with one of two texts that the gate holds by value (`LOG_FORMATS`). Neither text names a person. Then:
+
+   | Form | Arguments after the common ones |
+   |------|---------------------------------|
+   | one file | `-n <count> --root --follow <commit> -- <path>` |
+   | a line range | `-n <count> --no-patch -M -L<start>,<end>:<path> <commit>` |
+   | the walk | `--no-merges --no-renames --root --raw -z --no-abbrev <commit>`, with `-n <count>` before these or without it |
+
+   Two of the required arguments keep a setting of the repository from changing an answer. `-M` makes a line range follow a rename though `diff.renames=false`. `--root` keeps a first commit in the answer of the walk and of the history of one file though `log.showRoot=false`; a line range shows a first commit without it.
+
+   A commit is a full id of 40 or 64 hexadecimal characters. A count is one to six digits. A line number starts at 1 and has at most nine digits, and the start is not after the end. A path is not empty and holds no NUL byte. Every other argument list is denied: one with an argument missing, doubled, moved or added, with the name of a branch or a tag, or with two paths.
+2. **Why a form and not an entry in the table of options.** The table of the amendment of 2026-10-17 lets every argument pass that does not start with a dash, and it requires none. `log` is safe only when all of its flags are there, and the name of a branch would pass the table.
+3. **What each flag stops.** A repository names programs in its settings, and `log` can start them.
+   - `--no-ext-diff` stops `diff.external` and `diff.<driver>.command`.
+   - `--no-textconv` stops `diff.<driver>.textconv`, which `log` uses for a patch without being asked.
+   - `--no-show-signature` is a third flag, beside the two that HIST-04 names, because those two do not stop this: with `log.showSignature` set, `log` starts `gpg.program` for a signed commit.
+
+   The other ways are closed by what the gate already required of every git command: the `core.fsmonitor` and `core.hooksPath` settings, and `GIT_NO_LAZY_FETCH` and `GIT_ALLOW_PROTOCOL` against a transport in a partial clone. No form asks for a patch, so the merge driver that `log.diffMerges=remerge` reaches is not started. git starts no pager on a pipe and reads no alias that has the name of one of its own commands.
+4. **Paths are taken by their letters.** Every form requires `GIT_LITERAL_PATHSPECS=1`. Without it, git reads a path as a pattern: `src/[id].ts` also matches `src/i.ts`, and a path that starts with `:(` is an instruction.
+5. **`diff-tree` stays refused,** as `diff`, `show` and `shortlog` do. The raw entries of the walk, with `ls-tree`, give what this phase needs. So the rule of HIST-04 on `diff-tree` holds: no form of it can leave out a flag.
+6. **Limits of the gate.** It checks the shape of an id, not the object behind it: in a SHA-1 repository git reads 64 hexadecimal characters as a name, as it does for `merge-base`. One setting of the repository is known to still change an answer: a very small `diff.renameLimit` can end the history of a file or of a line range at a commit that renamed and edited the file, because git then has more files to compare than the limit lets it. No program runs, and the answer names no commit of another file. The last commit of such an answer is the rename itself, which the line range form names even where that commit did not change the lines. The gate does not let a command set this key, so an answer must not claim to be more complete than what git gave.
+
+Sources: [PRD](../PRD.md); plan 06-36; `src/command-runner/decide.ts`, `src/command-runner/hostile-repo.test.ts`.

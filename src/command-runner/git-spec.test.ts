@@ -8,6 +8,7 @@ import { createTempGitRepo } from '../test-kit/index.ts';
 import { MAX_FILTER_NAME_LENGTH, filterNameProblem, isNeutralisableFilterName } from './filter-name.ts';
 import {
   GitConfigError,
+  LOG_FORMATS,
   allowAll,
   createRealRunner,
   createRecordingRunner,
@@ -167,6 +168,54 @@ describe('gitSpec: every git command is built here', () => {
     assert.equal(d.allowed, false);
     const d2 = decide(gitSpec(['status', '--porcelain'], { worktree: W }), {});
     assert.equal(d2.allowed, false);
+  });
+
+  it('keeps the literal pathspec variable of its caller, and decide allows the log forms it builds (06-36)', () => {
+    const id = 'a'.repeat(40);
+    const flags = ['--no-ext-diff', '--no-textconv', '--no-show-signature', '--encoding=UTF-8'];
+    const forms: ReadonlyArray<readonly string[]> = [
+      ['log', ...flags, `--format=${LOG_FORMATS.timeline}`, '-n', '10', '--root', '--follow', id, '--', 'src/[id].ts'],
+      ['log', ...flags, `--format=${LOG_FORMATS.timeline}`, '-n', '10', '--no-patch', '-M', '-L12,30:src/a.ts', id],
+      ['log', ...flags, `--format=${LOG_FORMATS.walk}`, '--no-merges', '--no-renames', '--root', '--raw', '-z', '--no-abbrev', id],
+      ['log', ...flags, `--format=${LOG_FORMATS.walk}`, '-n', '10', '--no-merges', '--no-renames', '--root', '--raw', '-z', '--no-abbrev', id],
+    ];
+    for (const sub of forms) {
+      const spec = gitSpec(sub, { worktree: W, filterNames: ['evil'], env: { GIT_LITERAL_PATHSPECS: '1', GIT_CONFIG_GLOBAL: '/x/empty' } });
+      assert.equal(spec.env?.['GIT_LITERAL_PATHSPECS'], '1', sub.join(' '));
+      assert.equal(decide(spec, {}).allowed, true, sub.join(' '));
+      // The builder does not set the variable of its own accord, so a caller that forgets it is refused.
+      assert.equal(decide(gitSpec(sub, { worktree: W }), {}).allowed, false, sub.join(' '));
+    }
+  });
+
+  it('denies diff-tree, diff, show, shortlog, log -p and the other ways to a patch (HIST-04, 06-36)', () => {
+    const id = 'a'.repeat(40);
+    const safe = ['--no-ext-diff', '--no-textconv'];
+    const subs: ReadonlyArray<readonly string[]> = [
+      ['diff-tree', id],
+      ['diff-tree', ...safe, '-r', '-z', '--no-commit-id', id],
+      ['diff-tree', ...safe, '-r', id, id],
+      ['diff', id, id],
+      ['diff', ...safe, '--raw', id],
+      ['diff-index', ...safe, id],
+      ['diff-files', ...safe],
+      ['show', id],
+      ['show', ...safe, '--no-show-signature', '--no-patch', id],
+      ['shortlog', id],
+      ['whatchanged', id],
+      ['format-patch', '--stdout', '-1', id],
+      ['blame', id, '--', 'a.ts'],
+      ['reflog'],
+      ['rev-list', '--format=%G?', id, '--show-signature'],
+      ['log'],
+      ['log', '-p', id],
+      ['log', '-p', ...safe, '--no-show-signature', id],
+      ['log', ...safe, '--no-show-signature', '--encoding=UTF-8', `--format=${LOG_FORMATS.timeline}`, '-n', '10', '-p', id],
+    ];
+    for (const sub of subs) {
+      const spec = gitSpec(sub, { worktree: W, env: { GIT_LITERAL_PATHSPECS: '1' } });
+      assert.equal(decide(spec, {}).allowed, false, sub.join(' '));
+    }
   });
 
   it('builds the hooks-path read without the hooks-path override, and every other spec with it', () => {
