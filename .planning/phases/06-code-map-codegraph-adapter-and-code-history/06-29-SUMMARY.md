@@ -16,13 +16,13 @@ provides:
 affects: [06-30, 06-32, 06-33, 06-34, 06-50]
 
 actuals:
-  tokens: 155000
+  tokens: 172000
   basis: touched
   tasks: 3
-  commits: 6
-commits: 6
+  commits: 9
+commits: 9
 plan_head_before: 835655050f4a1de3dc783cb394e956063db94a85
-plan_head_after: 885c477e5f69690eb9019d0c462ba8940bd9c8a9
+plan_head_after: 4d370ed61c7b6a828dd6a7caaacd00e505fb8a16
 
 tech-stack:
   added: []
@@ -52,6 +52,7 @@ key-decisions:
   - "A question waits 5000 ms by default; the test search reads at most 2000 files and 16 MiB. These three numbers are not from an approved table of constants"
   - "A row shows at most 5 places and 5 lines; `uses` has the full number of uses"
   - "A target that is a test file is not searched for by name"
+  - "A name that several indexed files have is searched for with as many folders as it takes; test files count among them; a file in the root keeps its ending"
 
 patterns-established:
   - "The ranking rule is written once, on orderFiles"
@@ -91,6 +92,9 @@ coverage:
       - kind: unit
         ref: "src/code-map/affected-tests.test.ts#test-kit is no test"
         status: pass
+      - kind: unit
+        ref: "src/code-map/affected-tests.test.ts#a name that two files have is searched for with its folder"
+        status: pass
     human_judgment: false
   - id: D4
     description: "New and changed texts for agents, and the pages that describe the answer"
@@ -101,7 +105,7 @@ coverage:
     human_judgment: true
     rationale: "The reviewer result of each text in 06-STE100-REVIEW.md is open; a test cannot judge the wording"
 
-duration: 13min
+duration: 19min
 completed: 2026-12-30
 status: complete
 ---
@@ -112,9 +116,9 @@ status: complete
 
 ## Performance
 
-- **Duration:** about 13 min
+- **Duration:** about 19 min, with one correction after the first report
 - **Started:** 2026-12-30T14:44:36Z
-- **Completed:** 2026-12-30T14:57Z
+- **Completed:** 2026-12-30T15:04Z
 - **Tasks:** 3
 - **Files modified:** 30
 
@@ -129,6 +133,7 @@ status: complete
 1. **Task 1: Group by file, count and order** - `b8074e0e` (test), `6ed61a85` (feat)
 2. **Task 2: A text search over one snapshot** - `a33d6051` (test), `734d7e58` (feat)
 3. **Task 3: Affected tests** - `c49cff32` (test), `885c477e` (feat)
+4. **Correction of task 3: shared file names** - `e7b1d82d` (test), `4d370ed6` (fix)
 
 ## Verification
 
@@ -140,14 +145,16 @@ status: complete
 | `node --test` over code-map, host, tenant, fact-store, query, guide, lint, mcp-shim, parity, docs-reference, ste100, code-map-e2e | 2469 tests, 2467 pass, 1 skipped (present before this plan), 1 fail |
 | `node --test src/host/linter-config.test.ts`, with a temporary `node_modules` link | pass, 7 of 7 |
 | `npm run schema:check` | pass |
+| After the correction: the four files of task 3, `alpha/search.test.ts`, `scripts/ste100.test.ts`, typecheck, lint | pass, 94 of 94 |
+| After the correction: `src/code-map/**`, `src/host/guide.test.ts`, `scripts/parity.test.ts` | pass, 125 of 125 |
 
-The one failure is `the names are those of the installed ESLint`: it reads a file under `node_modules` of the checkout, and this worktree has none. With a link it passes. The link is removed.
+The one failure of the full run is `the names are those of the installed ESLint`: it reads a file under `node_modules` of the checkout, and this worktree has none. With a link it passes. The link is removed. The run over the changed modules (2469 tests) was made before the correction.
 
 `npm test` was not run, as the brief of this execution says.
 
 ## TDD Gate Compliance
 
-Each task has its `test(06-29)` commit before its `feat(06-29)` commit. The RED evidence check gave `RED_EVIDENCE_OK` for each task. One case of task 1, `equal files are ordered by path`, passed at RED, because the order by path was there before.
+Each task, and the correction, has its `test(06-29)` commit before its `feat(06-29)` or `fix(06-29)` commit. The RED evidence check gave `RED_EVIDENCE_OK` for each. One case of task 1, `equal files are ordered by path`, passed at RED, because the order by path was there before. The correction's case for a name that one file has passed at RED, because that behavior stays.
 
 Two test files changed in a GREEN commit: the case on line ends in `search.test.ts` needed a runner that may run `git init`, and the two expected notes in `affected-tests.test.ts` follow the final words.
 
@@ -179,9 +186,25 @@ See `key-decisions`. Also: the tier of the envelope is the weakest tier of the s
 - `src/guide/tools.ts`, `docs/reference/mcp.md`, `docs/how-to/ask-the-guide-before-a-change.md`: they must still say what the answer holds
 - `scripts/ste100-inventory.ts`, `06-STE100-REVIEW.md`: the new texts
 
+**4. [Rule 1 - Bug] A common file name filled the test list**
+- **Found during:** review of the first report
+- **Issue:** the search for the bare name `index` listed most tests of the repository
+- **Fix:** a name that several files of the snapshot have is searched for with its folders. In such a path a hyphen is part of a name, and backslashes are read as `/`
+- **Files modified:** `src/code-map/affected-tests.ts`, `src/code-map/touch.ts`, `src/code-map/alpha/search.ts`, `docs/reference/mcp.md`
+- **Committed in:** `4d370ed6`
+
+Tests of this repository, asked through the real Host with the limit of 50 files lifted:
+
+| Question about | From the walk | By text before | By text after |
+|----------------|---------------|----------------|---------------|
+| `src/code-map/index.ts` | 5 | 285 | 1 (`src/lint/boundaries.test.ts`, line 236) |
+| `src/facts/index.ts` | 184 | 111 | 12 |
+
+For `src/facts/index.ts` the walk stops at its row cap (gap `capped` about `users`). Two of the 12 files whose lines were read (`src/tenant/messages.test.ts`, `src/tenant/tenant.test.ts`) import that file, so there the text search gives back tests that the cap dropped, marked `named_in_text`.
+
 ---
 
-**Total deviations:** 3 auto-fixed (1 bug, 2 blocking)
+**Total deviations:** 4 auto-fixed (2 bugs, 2 blocking)
 **Impact on plan:** no work outside the three tasks.
 
 ## Texts for agents, reviewer result "open"
@@ -193,7 +216,9 @@ See `key-decisions`. Also: the tier of the envelope is the weakest tier of the s
 ## Issues Encountered
 
 - `atlas_impact` has no argument for the depth or the number of files. The words of `capped` name only ways that work: a smaller question, a larger `budget_tokens` and `code_impact`.
-- The text search looks for the bare file name. A short or common name, such as `index` or `types`, can list tests that have nothing to do with the target. They are marked `named_in_text` and come after the tests of the walk.
+- A name that only one file has is searched for bare, so a common word as a file name (`types`, where no other file has that name) can still list tests that have nothing to do with the target.
+- Where the name is shared, a test is not found by its text when it writes the path without the folder, such as `./index.ts` from the same folder, or builds it from parts, such as `path.join('code-map', 'index.ts')`.
+- A whole path that is the end of another one, such as `lib/index` beside `x/lib/index`, matches both.
 - A test file that the index does not hold is not searched.
 
 ## Known Stubs
@@ -212,7 +237,7 @@ None - no external service configuration required.
 
 ## Later work
 
-- A text search for more than the bare name, such as the name with its folder, where the bare name is common.
+- A file that the walk drops at its row cap can come back as `named_in_text`, although it imports the target; the `tests` section then has no `capped` gap of its own.
 - `linter-config.test.ts` fails in a worktree without its own `node_modules`.
 
 ---
@@ -221,4 +246,4 @@ None - no external service configuration required.
 
 ## Self-Check: PASSED
 
-The six commits and the four new files are present, and the coverage block is read without error.
+The commits and the four new files are present, and the coverage block is read without error.
