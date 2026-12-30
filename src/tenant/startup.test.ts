@@ -14,6 +14,7 @@ import {
   countingClock,
   eventually,
   find,
+  makeCompilerWorld,
   makeTenantWorld,
   scriptedIndexers,
   settle,
@@ -385,5 +386,170 @@ describe('one worktree wakes while another is asked about', () => {
     await eventually(async () => (await tenant.status()).startup === 'pending', 'the wake to be under way');
     assert.ok(reconciling(await within(waiting, 'the answer that waited for its own wake')));
     release();
+  });
+});
+
+/** Whether `check` holds after moving the clock by `step` again and again, within a few seconds of real time. */
+async function reached(clock: FakeClock, step: number, check: () => boolean): Promise<boolean> {
+  const until = Date.now() + 3000;
+  while (!check()) {
+    if (Date.now() > until) return false;
+    await clock.advance(step);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return true;
+}
+
+describe('a worktree that falls asleep, and a compiler on need (D-03, D-05)', () => {
+  it('a question that needs no compiler starts none', async (t) => {
+    const world = await makeCompilerWorld(t);
+    const [first, second] = world.roots;
+    const host = await world.host({ tuning: { idleAfterMs: 2 ** 30, warmStart: false } });
+
+    assert.equal((await host.find(second)).ok, true);
+    await settle(20);
+    assert.deepEqual([host.starts(first), host.starts(second)], [0, 0], 'find in a sleeping worktree');
+
+    assert.equal((await host.refs(second)).ok, true);
+    assert.deepEqual([host.starts(first), host.starts(second)], [0, 1], 'refs starts one for its own worktree only');
+
+    assert.equal(await host.fallsAsleep(second), true, 'it falls asleep, and its compiler ends');
+    assert.equal((await host.find(second)).ok, true);
+    await settle(20);
+    assert.deepEqual([host.starts(second), host.compilers(second)], [1, 0], 'find wakes it without a compiler');
+  });
+
+  it('an answer given before the wake settled says reconciling, and the next one after it does not', async (t) => {
+    const { repo, open } = await indexedWorld(t);
+    const fake = new FakeClock(1_000_000);
+    const clock = countingClock(fake);
+    const scripted = scriptedIndexers({ start: 'now' });
+    let gate = Promise.resolve();
+    const detached: string[] = [];
+    const tenant = await open({
+      clock,
+      indexerFactory: (deps) => {
+        const indexer = scripted.factory(deps);
+        const attach = indexer.attach.bind(indexer) as (root: string) => Promise<void>;
+        return Object.assign(indexer, {
+          attach: (root: string) => gate.then(() => attach(root)),
+          detach: (root: string) => (detached.push(root), Promise.resolve()),
+        });
+      },
+      tuning: { idleAfterMs: 2 ** 30 },
+    });
+    await eventually(async () => (await tenant.status()).startup === 'ready', 'start-up to be ready');
+    assert.equal(reconciling(await within(tenant.handle(find('helper', repo.dir), repo.dir), 'the first answer')), false);
+
+    await fake.advance(DEFAULT_TENANT_TUNING.worktreeSleepAfterMs);
+    assert.equal(await reached(fake, 60_000, () => detached.length === 1), true, 'the worktree falls asleep');
+
+    let release = (): void => {};
+    gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let settled = false;
+    const waiting = tenant.handle(find('helper', repo.dir), repo.dir).then((reply) => {
+      settled = true;
+      return reply;
+    });
+    await eventually(() => clock.activeDelays().includes(DEFAULT_TENANT_TUNING.wakeWaitMs), 'the wait to be armed');
+    await fake.advance(DEFAULT_TENANT_TUNING.wakeWaitMs - 1);
+    await settle();
+    assert.equal(settled, false, 'it waits the 2,000 ms of D-05');
+    await fake.advance(1);
+    assert.equal(reconciling(await within(waiting, 'the answer that waited')), true);
+
+    release();
+    await settle(20);
+    assert.equal(reconciling(await within(tenant.handle(find('helper', repo.dir), repo.dir), 'the next answer')), false);
+  });
+
+  it('no worktree falls asleep while a request or a build of it is in flight', async (t) => {
+    const { repo, open } = await indexedWorld(t);
+    const fake = new FakeClock(1_000_000);
+    const clock = countingClock(fake);
+    const scripted = scriptedIndexers({ start: 'now' });
+    const detached: string[] = [];
+    let buildGate = Promise.resolve();
+    const held = hold();
+    const capture = captureStore((store): FactStore => ({ ...store, at: (worktree) => heldReader(store.at(worktree), held) }));
+    const tenant = await open({
+      clock,
+      openStore: capture.open,
+      indexerFactory: (deps) => {
+        const indexer = scripted.factory(deps);
+        const build = indexer.build.bind(indexer);
+        return Object.assign(indexer, {
+          build: (root: string) => buildGate.then(() => build(root)),
+          detach: (root: string) => (detached.push(root), Promise.resolve()),
+        });
+      },
+      tuning: { idleAfterMs: 2 ** 30 },
+    });
+    await eventually(async () => (await tenant.status()).startup === 'ready', 'start-up to be ready');
+    const later = async (): Promise<void> => {
+      await fake.advance(2 * DEFAULT_TENANT_TUNING.worktreeSleepAfterMs);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    };
+
+    held.arm();
+    const asked = tenant.handle(find('helper', repo.dir), repo.dir);
+    await within(held.inside, 'the query to read the store');
+    await later();
+    await later();
+    assert.deepEqual(detached, [], 'a request is in flight');
+    held.release();
+    assert.equal((await within(asked, 'the held answer')).ok, true);
+
+    let release = (): void => {};
+    buildGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const building = tenant.build(repo.dir);
+    await settle(20);
+    await later();
+    await later();
+    assert.deepEqual(detached, [], 'a build is in flight');
+    release();
+    assert.equal((await within(building, 'the build')).ok, true);
+
+    assert.equal(await reached(fake, DEFAULT_TENANT_TUNING.worktreeSleepAfterMs, () => detached.length === 1), true, 'it falls asleep once nothing runs in it');
+  });
+
+  it('sleep keeps the stored overlay, the stored compiler answers and the metrics', async (t) => {
+    const world = await makeCompilerWorld(t);
+    const second = world.roots[1];
+    const host = await world.host();
+    const before = await host.refs(second);
+    assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
+    await host.tenant.statusEnvelope(1000);
+    await host.advance(5 * 60_000);
+    await settle(50);
+
+    /** Every file of the store and what it holds. */
+    const stored = (): Record<string, string> => {
+      const files: Record<string, string> = {};
+      const walk = (folder: string): void => {
+        for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+          const full = path.join(folder, entry.name);
+          if (entry.isDirectory()) walk(full);
+          else if (!entry.name.endsWith('-shm')) files[path.relative(world.storeDir, full)] = fs.readFileSync(full).toString('base64');
+        }
+      };
+      walk(world.storeDir);
+      return files;
+    };
+    const kept = stored();
+    const overlays = (await host.tenant.status()).store.worktrees;
+
+    assert.equal(await host.fallsAsleep(second), true, 'it falls asleep');
+    assert.deepEqual(stored(), kept, 'byte for byte');
+    assert.deepEqual((await host.tenant.status()).store.worktrees, overlays);
+    assert.equal(host.clock.activeDelays().includes(60_000), false, 'nobody is awake, so no check of its own is armed');
+
+    const starts = host.starts(second);
+    assert.deepEqual((await host.refs(second)).data, before.data, 'the same answer');
+    assert.equal(host.starts(second), starts, 'from the stored compiler answers');
   });
 });
