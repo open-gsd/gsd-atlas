@@ -28,6 +28,7 @@ import type {
   Gap,
   HistoryDeps,
   HistoryGap,
+  HistoryGapCode,
   IncompleteReason,
   MapUse,
   PendingPaths,
@@ -535,6 +536,10 @@ async function comparedWith(deps: Omit<HistoryDeps, 'definitions' | 'tree'> & Si
     return { from: null, files: [], total: 0, symbols: [], commits: [], gaps: [{ code: 'since_unfinished', about: '' }] };
   }
 }
+
+/** The answer to a `since` question that names no start Atlas can use: nothing is read for it. */
+export const noSinceAnswer = (code: HistoryGapCode): Envelope =>
+  renderSince({ from: null, files: [], total: 0, symbols: [], commits: [], gaps: [{ code, about: '' }] }, [0, 0, 0]);
 
 /** `ask history` of one worktree. The Tenant keeps the worktree awake while git runs, and marks the answer. */
 export function historyFor(tenant: Tenant, deps: Omit<HistoryDeps, 'definitions' | 'tree'> & SinceHostDeps) {

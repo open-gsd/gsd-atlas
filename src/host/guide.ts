@@ -60,7 +60,9 @@ import type { ActiveException, ActiveRule, ApiFacts, FactsPort, FileChange, Prof
 import { originalOf } from '../sdk/index.ts';
 import { CHECK_SCHEMA, CheckRefused, runCheck } from './check.ts';
 import type { CheckRequestDeps } from './check.ts';
-import { noHistoryTarget, noTargetAnswer, refsOf } from './code-map.ts';
+import { CURSOR_REFUSED } from '../code-map/index.ts';
+import type { NotedStart } from '../code-map/index.ts';
+import { noHistoryTarget, noSinceAnswer, noTargetAnswer, refsOf } from './code-map.ts';
 import type { ImpactQuestion, WhenQuestion } from './code-map.ts';
 import { createDiffCheck } from './diff-check.ts';
 import type { LooksUnderWay, DiffCheck, LeftFile } from './diff-check.ts';
@@ -436,13 +438,31 @@ function howBackend(query: Query): AskBackend {
   };
 }
 
-/** `ask history` is when each file or symbol that the question names last changed (HIST-01). */
-function historyBackend(whenChanged: (question: WhenQuestion) => Promise<Envelope>, repo: Resolved, directory: string): AskBackend {
+/**
+ * `ask history` is when each file or symbol that the question names last changed (HIST-01); with `since`, what changed
+ * since a commit or since a session began (HIST-02). `noted` reads where a session of this worktree began.
+ */
+function historyBackend(
+  whenChanged: (question: WhenQuestion) => Promise<Envelope>,
+  noted: (sessionId: string) => Promise<NotedStart | undefined>,
+  repo: Resolved,
+  directory: string,
+): AskBackend {
   return async (asked) => {
     const symbols = [...new Set(asked.symbols ?? [])];
     const named = symbols.slice(0, MAX_SYMBOLS);
     const rooted = (file: string): string => fromRoot(repo, directory, [file])[0] as string;
     const refs = refsOf(named, asked.paths ?? [], rooted);
+    const { since: text } = asked;
+    if (text !== undefined) {
+      if (asked.cursor !== undefined) return errorEnvelope('bad_cursor', CURSOR_REFUSED);
+      if (symbols.length > 0) return noSinceAnswer('since_no_symbols');
+      // `session` is the asking session's; `session:<id>` names one. Any other text is a revision.
+      const sessionId = text === 'session' ? asked.session?.session_id : text.startsWith('session:') ? text.slice('session:'.length) : undefined;
+      if (text === 'session' && sessionId === undefined) return noSinceAnswer('since_no_session');
+      const since = sessionId === undefined ? { commit: text } : { start: await noted(sessionId) };
+      return whenChanged({ worktree: repo.worktree, refs, budgetTokens: asked.budget_tokens, since });
+    }
     if (refs.length === 0) return noHistoryTarget();
     const reply = await whenChanged({ worktree: repo.worktree, refs, cursor: asked.cursor, budgetTokens: asked.budget_tokens });
     return !reply.ok || symbols.length === named.length ? reply : { ...reply, hints: [...(reply.hints ?? []), MORE_SYMBOLS] };
@@ -1232,10 +1252,15 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const query: Query = (asked) => options.query(asked, context);
       const touch = options.impact;
       const { whenChanged } = options;
+      /** Where the named session began here, once a note of it that is under way is done. */
+      const noted = async (sessionId: string) => {
+        await starts.ready(repo, sessionId);
+        return ledger.sessionStart(repo.worktree, sessionId);
+      };
       const backends: Partial<Record<BuiltIntent, AskBackend>> = {
         how: howBackend(query),
         ...(touch === undefined ? {} : { impact: impactBackend((question) => touch(question, context), repo, directory) }),
-        ...(whenChanged === undefined ? {} : { history: historyBackend((question) => whenChanged(question, context), repo, directory) }),
+        ...(whenChanged === undefined ? {} : { history: historyBackend((question) => whenChanged(question, context), noted, repo, directory) }),
         ...(options.asking === undefined ? {} : { check: checkBackend(options.asking, repo, directory) }),
       };
       const reading = await readingOf(readProfile, repo);

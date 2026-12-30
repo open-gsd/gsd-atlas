@@ -299,6 +299,7 @@ const PENDING_RULES = {
   limits: `at most ${String(PENDING_LIMITS.files)} files and ${String(PENDING_LIMITS.bytes)} bytes`,
   intent: 'only `atlas_impact` reads it',
 } as const;
+const SINCE_RULE = 'only `atlas_history` reads it';
 
 export async function ask(deps: GuideDeps, input: AskRequest): Promise<Envelope<Answer>> {
   const parsed = askRequestSchema.safeParse(input);
@@ -312,6 +313,10 @@ export async function ask(deps: GuideDeps, input: AskRequest): Promise<Envelope<
   if (request.pending !== undefined && request.intent !== 'impact') {
     const unread = new z.ZodError([{ code: 'custom', path: ['pending'], message: 'not read by this intent', input: undefined }]);
     return badRequest('question', unread, PENDING_RULES.intent);
+  }
+  if (request.since !== undefined && request.intent !== 'history') {
+    const unread = new z.ZodError([{ code: 'custom', path: ['since'], message: 'not read by this intent', input: undefined }]);
+    return badRequest('question', unread, SINCE_RULE);
   }
   if (request.session !== undefined) deps.ledger.markConsulted(request.session.session_id, request.intent);
 

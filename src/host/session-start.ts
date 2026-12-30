@@ -31,6 +31,8 @@ export interface SessionStarts {
   note(ledger: Ledger, repo: NotedRepository, sessionId: string, after: Promise<unknown>, written?: boolean): void;
   /** Notes the start now and returns when it is noted, or after the wait. */
   beforeWrite(ledger: Ledger, repo: NotedRepository, sessionId: string): Promise<void>;
+  /** Returns when a note of the session that is under way is done. It begins none. */
+  ready(repo: NotedRepository, sessionId: string): Promise<void>;
   /** Returns when no note is under way. */
   settled(): Promise<void>;
 }
@@ -49,6 +51,8 @@ interface Pending {
   go(): void;
   done: Promise<void>;
 }
+
+const keyOf = (repo: NotedRepository, sessionId: string): string => JSON.stringify([repo.worktree, sessionId]);
 
 export function createSessionStarts({ clock, hashes, waitMs = NOTE_WAIT_MS }: SessionStartsOptions): SessionStarts {
   const under = new Map<string, Pending>();
@@ -82,7 +86,7 @@ export function createSessionStarts({ clock, hashes, waitMs = NOTE_WAIT_MS }: Se
 
   /** The note of the session that is under way or begins here; undefined where there is nothing to note. */
   function begin(ledger: Ledger, repo: NotedRepository, sessionId: string, after: Promise<unknown>, late = false): Pending | undefined {
-    const key = JSON.stringify([repo.worktree, sessionId]);
+    const key = keyOf(repo, sessionId);
     const known = under.get(key);
     if (known !== undefined) return known;
     try {
@@ -117,6 +121,11 @@ export function createSessionStarts({ clock, hashes, waitMs = NOTE_WAIT_MS }: Se
       });
       if ((await Promise.race([pending.done, waited])) === 'waited') pending.late = true;
       cancel();
+    },
+    async ready(repo, sessionId) {
+      const pending = under.get(keyOf(repo, sessionId));
+      pending?.go();
+      await pending?.done;
     },
     async settled() {
       for (const pending of under.values()) pending.go();
