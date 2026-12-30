@@ -142,3 +142,21 @@ Sections 1 to 4 for this repository's own worktrees: start with twelve known one
 The roadmap has the work in Phase 6: sections 1 to 4 (MAP-14 to MAP-17) before the codegraph adapter, and section 5 step 1 (MAP-18) after that measurement. Section 5 step 2 and section 6 are later requirements without a phase (CMPT-01, SCAL-01, POOL-01).
 
 Sources: the [research](../research/large-repositories.md) with its links; the trial of 0.1.0-alpha.1 beside gsd-core (quick task 261225-u6p); `src/tenant/create.ts`, `src/indexer/indexer.ts`, `src/precise-resolver/typescript/pool.ts`.
+
+## Amendment 2026-12-29: the answers used to plan sections 1 to 4 (Proposed)
+
+The Open GSD team gave these answers so that sections 1 to 4 could be planned. Like the rest of this record they are a proposal. The text above is unchanged.
+
+1. **A new worktree is indexed at its first question (open question 2, section 3).** In a repository that somebody built, a worktree that is new, or that Atlas forgot, is indexed when a question first names it. A repository that nobody built is never touched.
+2. **A worktree falls asleep after 30 minutes without a request (open question 1).**
+3. **A worktree whose folder still exists is forgotten after 14 days without a request (open question 1).** Atlas forgets its own data for it, which it can build again. It never deletes, prunes or unlocks a worktree.
+4. **The first question to a sleeping or a new worktree waits at most 2,000 ms (section 1).** It is then answered with what there is, marked `reconciling`.
+
+Where these values are to live, as the parts of sections 1 to 4 are built:
+
+| Value | Setting |
+| --- | --- |
+| 30 minutes, 14 days, 2,000 ms | `DEFAULT_TENANT_TUNING` in `src/tenant/defaults.ts` |
+| The grace period for a worktree whose folder is gone | `gc.graceMs`, 24 hours by default. Section 2 calls it `lifecycle.grace` |
+
+Open question 3 stays open.
