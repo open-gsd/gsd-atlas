@@ -6,7 +6,8 @@ import { DEFAULT_INDEXER_CONFIG } from './defaults.ts';
 import type { EventSource, GitHandler, GitSourceEvent, SourceEvent, SourceHandler } from './event-source.ts';
 import { createPathFilter } from './ignore.ts';
 import { createModuleHost } from './modules.ts';
-import { isRepoRelative, realRoot, staysInside } from './paths.ts';
+import { belongsToAnother, indexRoots, isRepoRelative, realRoot, staysInside } from './paths.ts';
+import type { WorktreeRoots } from './paths.ts';
 import { createPathLocks, processBatch } from './process.ts';
 import type { PathResult, ProcessContext, ProcessCounters } from './process.ts';
 import { createCoalescingQueue } from './queue.ts';
@@ -128,6 +129,14 @@ export function createIndexer(deps: IndexerDeps): Indexer {
   /** Work in progress, so `stop()` can wait for it. */
   const active = new Set<Promise<unknown>>();
   const worktrees = new Map<string, WorktreeInfo>();
+  /** The roots of the worktrees git listed last. An event below another one than its own is dropped (MAP-17). */
+  let roots: WorktreeRoots = new Map();
+  /** How many reads of the list began, and the number of the one `worktrees` and `roots` come from. */
+  let reads = 0;
+  let readTaken = 0;
+  /** For each read under way: the events dropped since it began, to be looked at again by the new list. */
+  const readsUnderWay = new Set<Map<string, { readonly worktree: string; readonly path: string }>>();
+  let nestedDropped = 0;
   const unsubscribes: Array<() => Promise<void>> = [];
   const problems = new Map<string, WatchProblemRecord>();
   const failures = new Map<string, FailedPath>();
@@ -204,9 +213,26 @@ export function createIndexer(deps: IndexerDeps): Indexer {
 
   /** Ask git for the worktrees again and remember them by root. */
   async function listWorktrees(): Promise<readonly WorktreeInfo[]> {
-    const listed = await deps.tree.worktrees();
-    worktrees.clear();
-    for (const info of listed) worktrees.set(info.path, info);
+    const read = (reads += 1);
+    const dropped = new Map<string, { readonly worktree: string; readonly path: string }>();
+    readsUnderWay.add(dropped);
+    let listed: readonly WorktreeInfo[];
+    try {
+      listed = await deps.tree.worktrees();
+    } finally {
+      readsUnderWay.delete(dropped);
+    }
+    // A read that ends after one that began later says nothing newer.
+    if (read > readTaken) {
+      readTaken = read;
+      worktrees.clear();
+      for (const info of listed) worktrees.set(info.path, info);
+      // A prunable entry has no directory, so a folder at its path is an ordinary one.
+      roots = indexRoots(listed.filter((info) => !info.prunable).map((info) => info.path));
+    }
+    for (const { worktree, path } of dropped.values()) {
+      if (!stopped && !belongsToAnother(worktree, path, roots)) queue.submit(worktree, path);
+    }
     return listed;
   }
 
@@ -255,9 +281,20 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     }
   }
 
+  /** True, and counted, when `path` of `worktree` belongs to a worktree below it: that one's own watch has it. */
+  function dropNested(worktree: string, path: string): boolean {
+    if (!belongsToAnother(worktree, path, roots)) return false;
+    nestedDropped += 1;
+    for (const dropped of readsUnderWay) dropped.set(keyOf(worktree, path), { worktree, path });
+    return true;
+  }
+
   /** One batch of due queue entries. Never throws: a queue job that cannot run is a failure of each of its paths. */
-  async function runQueued(worktree: string, paths: readonly string[], firstAt: ReadonlyMap<string, number>): Promise<void> {
+  async function runQueued(worktree: string, queuedPaths: readonly string[], firstAt: ReadonlyMap<string, number>): Promise<void> {
     if (stopped) return;
+    // Looked at again: the files of a worktree added just now are reported before git is asked for the list.
+    const paths = queuedPaths.filter((path) => !dropNested(worktree, path));
+    if (paths.length === 0) return;
     const startedAt = deps.clock.now();
     try {
       await resolveWorktree(worktree, false);
@@ -283,7 +320,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
   });
 
   function submit(worktree: string, path: string): void {
-    if (stopped || !isRepoRelative(path)) return;
+    if (stopped || !isRepoRelative(path) || dropNested(worktree, path)) return;
     queue.submit(worktree, path);
   }
 
@@ -571,13 +608,6 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     return track(done);
   }
 
-  /** Look for the passed-over roots, after the changes to the worktree set that are under way. */
-  function scheduleReturn(): void {
-    if (stopped || passedOver.size === 0) return;
-    syncTail = syncTail.then(async () => coverReturned(await listWorktrees())).catch(ignore);
-    track(syncTail);
-  }
-
   /** Bring the covered worktrees in step with `git worktree list`: subscribe new ones, drop the overlay of gone ones. */
   async function syncNow(): Promise<void> {
     if (stopped) return;
@@ -631,8 +661,9 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       idleCancel = undefined;
       if (stopped) return;
       armIdle();
+      // The worktrees are listed again, so that one whose event was lost is found and each passed-over root has its turn.
+      scheduleSync();
       for (const worktree of covered.keys()) requestReconcile(worktree, 'maintenance', false).catch(ignore);
-      scheduleReturn();
     });
   }
 
@@ -650,6 +681,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       watchMode: degraded || activeSource === undefined ? 'reconcile-only' : activeSource.watchMode(),
       reconciling: [...slots.values()].some((slot) => slot.current !== undefined),
       lastReconcile,
+      nestedDropped,
       unwatched: [...passedOver]
         .map(([worktree, code]) => ({ worktree, code }))
         .sort((a, b) => compareCodeUnits(a.worktree, b.worktree)),

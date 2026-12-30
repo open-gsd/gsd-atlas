@@ -42,3 +42,48 @@ export async function staysInside(rootReal: string, rel: string): Promise<boolea
     }
   }
 }
+
+/** The form under which two spellings of one folder meet: NFC, without case. Only a first test, never the answer. */
+const fold = (p: string): string => p.normalize('NFC').toLowerCase();
+
+/** Worktree roots, ready for {@link belongsToAnother}: by folded path, each spelling git listed. */
+export type WorktreeRoots = ReadonlyMap<string, readonly string[]>;
+
+export function indexRoots(roots: Iterable<string>): WorktreeRoots {
+  const index = new Map<string, string[]>();
+  for (const root of roots) {
+    const key = fold(root);
+    const spellings = index.get(key);
+    if (spellings === undefined) index.set(key, [root]);
+    else spellings.push(root);
+  }
+  return index;
+}
+
+/** Whether the file system takes the two paths for one entry; a path it cannot tell about is not. */
+function isSameEntry(a: string, b: string): boolean {
+  try {
+    const first = fs.lstatSync(a, { bigint: true });
+    const second = fs.lstatSync(b, { bigint: true });
+    return first.dev === second.dev && first.ino === second.ino;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when `relativePath` of the worktree at `root` is, or lies below, another of `roots` (MAP-17). The path is
+ * compared segment by segment, so it costs one look-up for each of its folders. A spelling that differs only in case or
+ * in Unicode form counts where the file system takes both for one folder, which it is asked: a folder that merely looks
+ * like a listed worktree never counts (T-06-12).
+ */
+export function belongsToAnother(root: string, relativePath: string, roots: WorktreeRoots): boolean {
+  let prefix = root;
+  for (const segment of relativePath.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    prefix = path.join(prefix, segment);
+    const listed = roots.get(fold(prefix));
+    if (listed?.some((each) => each === prefix || isSameEntry(each, prefix)) === true) return true;
+  }
+  return false;
+}

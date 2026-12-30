@@ -21,7 +21,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EventSource, GitHandler, GitSourceEvent, SourceHandler, WatchMode } from './event-source.ts';
-import { readShortFile } from './git-dir.ts';
+import { readIfChanged, readShortFile } from './git-dir.ts';
+import type { SeenFile } from './git-dir.ts';
 
 /** One event of the watcher. Only the path is used. */
 export interface WatcherEvent {
@@ -90,6 +91,8 @@ interface GitLook {
   readonly heads: ReadonlyMap<string, string>;
   /** Every name under `worktrees/` with the last `gitdir` that could be read, which names the directory it is at. */
   readonly linked: ReadonlyMap<string, string>;
+  /** The files that could be read, by path, so that the next look reads only those that changed. */
+  readonly files: ReadonlyMap<string, SeenFile>;
 }
 
 /**
@@ -115,14 +118,21 @@ function lookAtGit(commonDir: string, before?: GitLook): GitLook {
   }
   const heads = new Map<string, string>();
   const linked = new Map<string, string>();
+  const files = new Map<string, SeenFile>();
+  const textAt = (file: string): string => {
+    const seen = readIfChanged(file, before?.files.get(file), textOf);
+    if (seen === undefined) return '';
+    files.set(file, seen);
+    return seen.text;
+  };
   for (const name of ['', ...names]) {
     const dir = name === '' ? commonDir : path.join(commonDir, 'worktrees', name);
     // Missing while it is being replaced, or empty while it is being written.
-    const head = textOf(path.join(dir, 'HEAD')) || before?.heads.get(name);
+    const head = textAt(path.join(dir, 'HEAD')) || before?.heads.get(name);
     if (head !== undefined) heads.set(name, head);
-    if (name !== '') linked.set(name, textOf(path.join(dir, 'gitdir')) || (before?.linked.get(name) ?? ''));
+    if (name !== '') linked.set(name, textAt(path.join(dir, 'gitdir')) || (before?.linked.get(name) ?? ''));
   }
-  return { heads, linked };
+  return { heads, linked, files };
 }
 
 export function createParcelEventSource(options: ParcelEventSourceOptions = {}): EventSource {

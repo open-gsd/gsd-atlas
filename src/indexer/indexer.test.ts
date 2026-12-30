@@ -755,6 +755,7 @@ describe('Indexer ensureFresh, the hash and parse race, failures and status', ()
       watchMode: 'reconcile-only',
       reconciling: false,
       lastReconcile: null,
+      nestedDropped: 0,
       unwatched: [],
     });
     await world.indexer.build(world.dir);
@@ -777,6 +778,7 @@ describe('Indexer ensureFresh, the hash and parse race, failures and status', ()
       watchMode: 'reconcile-only',
       reconciling: false,
       lastReconcile: null,
+      nestedDropped: 0,
       unwatched: [],
     });
 

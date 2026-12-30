@@ -169,6 +169,7 @@ export function scriptedIndexers(options: ScriptedOptions = {}): ScriptedIndexer
       watchMode: 'native',
       reconciling: false,
       lastReconcile: null,
+      nestedDropped: 0,
       unwatched: [],
     });
     const indexer: ScriptedIndexer = {
