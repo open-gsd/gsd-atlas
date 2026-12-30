@@ -275,6 +275,7 @@ export async function completeness(name: string | readonly string[], listed: Lis
     named.set(hit.path, (named.get(hit.path) ?? new Map<string, readonly number[]>()).set(hit.word, hit.lines));
   }
   for (const [file, words] of named) {
+    await breathe();
     // What is not looked at stays: a place too many is examined, a place too few is lost.
     if (signal?.aborted === true) break;
     for (const [word, lines] of words) if (await takesAnother(deps, own, file, word, lines)) words.delete(word);
