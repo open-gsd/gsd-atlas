@@ -12,11 +12,12 @@ import { HOOK_PORT_RANGE, HOOK_PORT_TRIES, pickHookPort } from '../src/cli/init-
 import { residentHostPaths } from '../src/bin/compose.ts';
 import { serveResidentHost } from '../src/bin/gsd-atlas-host.ts';
 import type { ResidentHost } from '../src/bin/gsd-atlas-host.ts';
+import { watchHostLifetime } from '../src/bin/host-lifetime.ts';
 import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { PROTOCOL_VERSION } from '../src/facts/index.ts';
 import { readToken } from '../src/host-transport/index.ts';
 import type { GuideStatus } from '../src/query/index.ts';
-import { makeTempDir } from '../src/test-kit/index.ts';
+import { FakeClock, makeTempDir } from '../src/test-kit/index.ts';
 import { claimHookPort, pinTestHookPort } from './test-helpers/hook-port.ts';
 import { socketRequest } from './test-helpers/socket-request.ts';
 
@@ -157,7 +158,15 @@ async function resident(t: TestContext) {
     /** A new host, which reads the settings as they are now. */
     async start(): Promise<void> {
       await stop();
-      const started = await serveResidentHost({ env, home: tmp.path, cwd: tmp.path, stderr: { write: () => true }, onStopped: () => {} });
+      const started = await serveResidentHost({
+        env,
+        home: tmp.path,
+        cwd: tmp.path,
+        stderr: { write: () => true },
+        onStopped: () => {},
+        // Its clock never moves, so a changed setting does not end it between two steps of a test.
+        watchLifetime: (options) => watchHostLifetime({ ...options, clock: new FakeClock() }),
+      });
       assert.equal(started.role, 'serving');
       if (started.role === 'serving') running = started;
     },

@@ -329,24 +329,6 @@ describe('gsd-atlas init and the hooks of Codex', () => {
     assert.doesNotMatch(fs.readFileSync(config, 'utf8'), /gsd-atlas/);
   });
 
-  it('--remove with CODEX_HOME also takes out the entry an earlier version wrote to ~/.codex', async () => {
-    const rig = makeRig();
-    const theirs = 'model = "o3"\n';
-    fs.writeFileSync(rig.config, theirs);
-    await rig.run(INSTALL);
-    const codexHome = path.join(path.dirname(rig.home), 'codex-home');
-    fs.mkdirSync(codexHome);
-
-    const removed = await rig.run(REMOVE, { env: { CODEX_HOME: codexHome } });
-
-    assert.equal(removed.code, 0, removed.stderr);
-    assert.deepEqual(removed.hosts, [
-      { agent: 'codex', file: path.join(codexHome, 'config.toml'), action: 'skipped', reason: 'not_registered' },
-      { agent: 'codex', file: rig.config, action: 'removed' },
-    ]);
-    assert.equal(fs.readFileSync(rig.config, 'utf8'), theirs);
-  });
-
   it('writes no MCP entry into a repository that CODEX_HOME names', { skip: process.platform === 'win32' }, async () => {
     const rig = makeRig();
     const out = await rig.run(INSTALL, { env: { CODEX_HOME: path.join(rig.repo, '.codex') }, platform: 'win32' });

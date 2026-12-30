@@ -12,6 +12,18 @@ The host is not a system service, and nothing starts it at login. A client that 
 
 For the same reason, the hooks of Claude Code alone do not keep the host running. It ends after a while with no request and no connected Atlas MCP server, and the edits of a session that has only the hooks then go unchecked until something starts a host again.
 
+## When does a changed setting take effect?
+
+With the next host, in general. The resident host reads your [configuration file](../reference/cli.md#environment-and-user-configuration) when it starts, and then looks at it each second for other bytes, or for a file that was created or deleted. A file that is written again with the same bytes changes nothing. What happens next depends on whether an Atlas MCP server is connected. You do not have to restart anything in either case.
+
+With no connected Atlas MCP server, the host ends as soon as no request is in flight. The next request that can start a host starts one, and that host reads the new file. A tool call of an Atlas MCP server, a `gsd-atlas` command, a Codex hook, and the session start or compaction of Claude Code can each start a host. The tool hooks of Claude Code and its check at Stop cannot, so in a session that has only the hooks they reach no host until one of those has started it.
+
+With a connected Atlas MCP server, the host stays and goes on with the settings it read, so the hooks of that session are still answered. The change takes effect after the last Atlas MCP server, of any of your sessions, has gone: the host then ends once no request is in flight. No `gsd-atlas` command ends the host for you. The host is not ended at once because the MCP server only joins a host that already runs and starts none.
+
+Some things do not wait. Your approved commands are read again for each request, and when `init` changes the hook port it [asks the host to stop](../reference/cli.md#hooks-for-claude-code).
+
+A file that Atlas cannot use is a change like any other. A host that reads it runs with the defaults. The defaults include the default hook port, so where `init` saved another port, the tool hooks of Claude Code reach nothing until the file is repaired.
+
 ## When does Atlas block, and when does it only advise?
 
 Atlas blocks a rule break once a person has confirmed the environment profile of the repository. Until then an edit only gets advice, and nothing is looked at around a shell command or at Stop. Atlas proposes the profile from the project's files, and a proposal read from files can have gaps or can contradict itself, so the record on rules proposes that a repository's first session never blocks ([the Rulebook and the rule lifecycle](../adr/32-rulebook-and-rule-lifecycle.md)).
