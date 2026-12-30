@@ -181,6 +181,11 @@ export interface IndexerStatus {
   /** The last completed Reconcile, or null before any. */
   readonly lastReconcile: LastReconcile | null;
   /**
+   * How many reported changes were left out because they lie in another worktree that git lists below the one they were
+   * reported for (MAP-17). Such a change starts no git process.
+   */
+  readonly nestedDropped: number;
+  /**
    * The roots that were to be covered and are not, sorted by root: gone, or not to be watched, when their turn came, or
    * their first Reconcile failed. Each is tried again when the worktree set changes and at each idle tick, and leaves once
    * a Reconcile of it succeeded. One git no longer lists leaves at the next change of the set, with its overlay.
