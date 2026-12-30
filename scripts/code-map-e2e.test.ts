@@ -15,11 +15,12 @@ import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import type { CommandRunner } from '../src/command-runner/index.ts';
 import { systemClock } from '../src/facts/index.ts';
 import { createGovernor } from '../src/governor/index.ts';
-import { createGrammarEngine } from '../src/grammar-engine/index.ts';
+import { GrammarRunError, createGrammarEngine } from '../src/grammar-engine/index.ts';
+import type { GrammarEngine } from '../src/grammar-engine/index.ts';
 import { PROTOCOL_VERSION } from '../src/host-client/index.ts';
 import { createHost } from '../src/host/index.ts';
 import type { Host } from '../src/host/index.ts';
-import { createManualEventSource } from '../src/indexer/index.ts';
+import { DEFAULT_INDEXER_CONFIG, createManualEventSource } from '../src/indexer/index.ts';
 import type { EventSource } from '../src/indexer/index.ts';
 import { createTempGitRepo, makeTempDir, realPath } from '../src/test-kit/index.ts';
 import type { TempGitRepo } from '../src/test-kit/index.ts';
@@ -547,7 +548,7 @@ test('a commit, a change of branch and an edit in one worktree reach its answer 
 });
 
 /**
- * A runner whose `git ls-files` waits while `hold` is in force. Only a look at a whole worktree runs that command, so the
+ * A runner whose `git ls-files` waits while `hold` is in force. Only a look that hashes a whole worktree lists with `-s`, so the
  * look after a change of HEAD stays unfinished, and a question is answered in the meantime.
  */
 function heldListing() {
@@ -557,7 +558,8 @@ function heldListing() {
   let waiting = 0;
   const runner: CommandRunner = {
     run: async (spec, context) => {
-      if (spec.args.includes('ls-files')) {
+      // `-s` is the listing of a snapshot. A question lists the names too, and it must not wait here.
+      if (spec.args.includes('ls-files') && spec.args.includes('-s')) {
         waiting += 1;
         await gate;
       }
@@ -578,13 +580,34 @@ function heldListing() {
   };
 }
 
+/** A grammar engine whose parse fails for a source that holds the name of one of these two failures. */
+function failingOn(engine: GrammarEngine): GrammarEngine {
+  return {
+    load: async (input) => {
+      const grammar = await engine.load(input);
+      return {
+        name: grammar.name,
+        abi: grammar.abi,
+        run: async (source) => {
+          for (const code of ['parse_failed', 'parse_timeout'] as const) {
+            if (source.includes(`// ${code}`)) throw new GrammarRunError(code, 'as the test tells it');
+          }
+          return grammar.run(source);
+        },
+        dispose: () => grammar.dispose(),
+      };
+    },
+    dispose: () => engine.dispose(),
+  };
+}
+
 /** A Host in this process whose file watcher reports only what a test tells it to. */
-async function drivenHost(t: TestContext) {
+async function drivenHost(t: TestContext, wrap: (engine: GrammarEngine) => GrammarEngine = (engine) => engine) {
   const tmp = makeTempDir();
   const world = await twoWorktrees(tmp.path);
   const manual = createManualEventSource();
   const listing = heldListing();
-  const engine = createGrammarEngine();
+  const engine = wrap(createGrammarEngine());
   /** The roots with a file watcher now. */
   const watched = new Set<string>();
   const source: EventSource = {
@@ -693,18 +716,126 @@ test('before the watcher reports a change of files that Atlas holds, the answer 
   assert.deepEqual(switched.changed, ['idle.ts', 'main.ts'], JSON.stringify(switched));
 });
 
-test(
-  'before the watcher reports a new file, the answer does not look current',
-  { todo: 'A back-end learns of a new file only from the watcher, and until then the answer has no mark.' },
-  async (t) => {
-    const { repo, main, ask, branches } = await drivenHost(t);
-    await branches();
+test('before the watcher reports a new file, the answer does not look current', async (t) => {
+  const { repo, main, ask, branches } = await drivenHost(t);
+  await branches();
 
-    await repo.git(['switch', 'added']);
-    const seen = await ask(main);
-    assert.equal(seen.users.includes('late.ts') || !current(seen), true, JSON.stringify(seen));
-  },
-);
+  await repo.git(['switch', 'added']);
+  const seen = await ask(main);
+  assert.equal(seen.users.includes('late.ts') || !current(seen), true, JSON.stringify(seen));
+});
+
+test('a new file that no event reported is named as changed, and a later answer has it', async (t) => {
+  const { main, ask, reaches } = await drivenHost(t).then(async (host) => ({
+    ...host,
+    /** The answer once it has `users` and names no file as changed. */
+    reaches: async (users: readonly string[]): Promise<void> => {
+      await until(`the users ${users.join()}`, async () => {
+        const last = await host.ask(host.main);
+        return same(last.users, users) && current(last);
+      });
+    },
+  }));
+  write(main, { 'late.ts': USES });
+  const first = await ask(main);
+  assert.deepEqual([first.users, first.changed], [['main.ts'], ['late.ts']], JSON.stringify(first));
+  // No event is ever emitted: the question itself handed the file to the Indexer.
+  await reaches(['late.ts', 'main.ts']);
+});
+
+/** A user of `load` that is over the Indexer's cap on the size of a file. */
+const LARGE = `${USES}// ${'x'.repeat(DEFAULT_INDEXER_CONFIG.maxFileBytes)}\n`;
+
+test('a new file that is too large for the index is not named as new', async (t) => {
+  const { main, ask } = await drivenHost(t);
+  write(main, { 'large.ts': LARGE });
+  const seen = await ask(main);
+  assert.deepEqual([seen.changed, current(seen)], [[], true], JSON.stringify(seen));
+});
+
+/** How far the alpha back-end of `dir` is, as `status` says it. */
+async function syncedOf(handle: (kind: string, args: Record<string, unknown>) => Promise<Envelope>, dir: string): Promise<string | undefined> {
+  const { data } = (await handle('status', { repo: dir })) as unknown as {
+    readonly data: { readonly code_map?: { readonly back_ends: ReadonlyArray<{ readonly id: string; readonly synced?: string }> } };
+  };
+  return data.code_map?.back_ends.find((each) => each.id === 'alpha')?.synced;
+}
+
+const checkOf = (seen: Seen): string[] =>
+  filesOf((seen.result as { readonly incomplete?: { readonly check?: ReadonlyArray<{ readonly path: string }> } }).incomplete?.check ?? []);
+
+test('a file that is too large and that the store holds as not read does not name it as changed', async (t) => {
+  const { repo, main, ask, settled, start, build, handle } = await drivenHost(t);
+  await commit(repo, main, { 'large.ts': LARGE });
+  await start();
+  await build(main);
+  const seen = await settled(main);
+  assert.deepEqual([seen.changed, seen.users], [[], ['main.ts']], JSON.stringify(seen));
+  // Its text is still searched, so it is a place to examine.
+  assert.deepEqual(checkOf(seen), ['large.ts'], JSON.stringify(seen));
+  assert.equal(await syncedOf(handle, main), 'current');
+
+  // Other content has not been tried, so it is not read, also with no event.
+  write(main, { 'large.ts': USES });
+  const other = await ask(main);
+  assert.deepEqual(other.changed, ['large.ts'], JSON.stringify(other));
+});
+
+test('an indexed file that grows past the cap is not behind once it was tried', async (t) => {
+  const { main, manual, ask, settled, handle } = await drivenHost(t);
+  await settled(main);
+  write(main, { 'main.ts': LARGE });
+  manual.emit(main, 'main.ts');
+  await until('the file to be tried', async () => current(await ask(main)));
+  assert.equal(await syncedOf(handle, main), 'current');
+
+  // No event: the text of the file is compared with the content that was tried.
+  write(main, { 'main.ts': `${LARGE}// more\n` });
+  assert.deepEqual((await ask(main)).changed, ['main.ts']);
+});
+
+test('a file that could not be parsed is not behind,and one whose parse ran out of time is', async (t) => {
+  const { repo, main, ask, settled, start, build, handle } = await drivenHost(t, failingOn);
+  await commit(repo, main, { 'broken.ts': `${USES}// parse_failed\n` });
+  await start();
+  await build(main);
+  const seen = await settled(main);
+  assert.deepEqual([seen.changed, checkOf(seen)], [[], ['broken.ts']], JSON.stringify(seen));
+  assert.equal(await syncedOf(handle, main), 'current');
+
+  // A new one is named until the Indexer has tried it.
+  write(main, { 'broken-new.ts': '// parse_failed\n' });
+  assert.deepEqual((await ask(main)).changed, ['broken-new.ts']);
+  await until('the new file to be tried', async () => current(await ask(main)));
+
+  await commit(repo, main, { 'slow.ts': '// parse_timeout\n' });
+  await start();
+  await build(main);
+  const slow = await ask(main);
+  assert.equal(slow.gaps.includes('stale'), true, JSON.stringify(slow));
+  assert.equal(await syncedOf(handle, main), 'behind');
+});
+
+test('a target that is only in a new file is not found, and the answer says that files are not read', async (t) => {
+  const { main, handle } = await drivenHost(t);
+  const asked = async (args: Record<string, unknown>): Promise<Seen> => seenIn(await handle('ask', { intent: 'impact', repo: main, ...args }));
+  const told = (seen: Seen): string[] => seen.result.gaps.map((gap) => `${gap.code} ${gap.about}`);
+
+  assert.deepEqual(told(await asked({ symbols: ['nothingHasThisName'] })), ['not_found nothingHasThisName']);
+  assert.deepEqual(told(await asked({ paths: ['nothing.ts'] })), ['not_found nothing.ts']);
+
+  for (const [file, args, about] of [
+    ['only.ts', { symbols: ['onlyHere'] }, 'onlyHere'],
+    ['other-only.ts', { paths: ['other-only.ts'] }, 'other-only.ts'],
+  ] as const) {
+    write(main, { [file]: 'export function onlyHere(): void {}\n' });
+    const first = await asked(args);
+    assert.deepEqual(told(first), [`not_found ${about}`, 'stale 1'], file);
+    assert.equal(first.degraded.includes('stale'), true, file);
+    // The question handed the file to the Indexer.
+    await until(`a target in ${file}`, async () => (await asked(args)).result.targets.length > 0);
+  }
+});
 
 test('of two changes in quick order the later one counts', async (t) => {
   const { main, manual, ask, settled } = await drivenHost(t);

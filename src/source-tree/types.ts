@@ -372,6 +372,11 @@ export interface SourceTree {
    */
   unignoredPaths(worktree: string, paths: readonly string[]): Promise<ReadonlySet<string>>;
   /**
+   * Every name that {@link SourceTree.unignoredPaths} would accept, from the same listings: the files of `worktree` by
+   * name, without a hash and without a look at any of them.
+   */
+  listPaths(worktree: string): Promise<ReadonlySet<string>>;
+  /**
    * The `linguist-generated` and `linguist-vendored` attributes of `paths` from ONE `git check-attr` run, for the
    * paths `hashPaths` would hash: the same vetting by name and by lstat, so a missing path, a directory, a link or a
    * name that cannot ride the batch gets no entry and starts no git (none at all when nothing is left). Every path it

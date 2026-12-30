@@ -117,6 +117,8 @@ export interface PathResult {
   readonly hash?: string;
   /** Why the path failed (`failed`). */
   readonly code?: string;
+  /** The hash of the content that was tried (`failed`), where it is known. */
+  readonly tried?: string;
 }
 
 /** What one attempt at a path found; `raced` means the file changed under it and nothing was committed. */
@@ -182,7 +184,12 @@ const codeOf = (error: unknown): string => {
   return typeof code === 'string' && code !== '' ? code : 'internal_error';
 };
 
-const failed = (rel: string, code: string): PathResult => ({ path: rel, outcome: 'failed', code });
+const failed = (rel: string, code: string, tried?: string): PathResult => ({
+  path: rel,
+  outcome: 'failed',
+  code,
+  ...(tried === undefined ? {} : { tried }),
+});
 const raced = (rel: string): Attempt => ({ path: rel, outcome: 'raced' });
 
 /** What `lstat` said about a file: enough to tell that its bytes may have changed. */
@@ -248,14 +255,14 @@ async function indexPath(
   }
 
   const read = await ctx.tree.readText(worktree, rel, { maxBytes: ctx.config.maxFileBytes });
-  if (read.kind === 'too_large') return failed(rel, SOURCE_TREE_CODES.sourceTooLarge);
+  if (read.kind === 'too_large') return failed(rel, SOURCE_TREE_CODES.sourceTooLarge, hash);
   if (read.kind !== 'ok') return removePath(ctx, writer, worktree, rel, false);
   // STO-02: the stamp after the read must equal the stamp before the hash, or the text may not be what was hashed.
   if (!sameStamp(stamp, await stampOf(worktree, rel))) return raced(rel);
 
   const extracted = await ctx.host.extract(rel, read.text, hash);
   if (extracted.kind === 'unclaimed') return removePath(ctx, writer, worktree, rel, true);
-  if (extracted.kind === 'failed') return failed(rel, extracted.code);
+  if (extracted.kind === 'failed') return failed(rel, extracted.code, hash);
 
   const commit = await writer.commitFile({ worktree, path: rel, hash, facts: extracted.facts });
   if (commit.status === 'rejected') return failed(rel, commit.diagnostics[0]?.code ?? 'commit_rejected');
@@ -273,8 +280,8 @@ interface Prepared {
   readonly gone: readonly string[];
   /** Requested paths no loaded module claims, or git ignores; they leave the overlay only if it holds them. */
   readonly unclaimed: readonly string[];
-  /** Source files over the byte cap: not parsed, previous facts kept. */
-  readonly oversize: readonly string[];
+  /** Source files over the byte cap, each with its hash: not parsed, previous facts kept. */
+  readonly oversize: ReadonlyArray<readonly [string, string | undefined]>;
 }
 
 async function prepare(ctx: ProcessContext, worktree: string, sorted: readonly string[]): Promise<Prepared> {
@@ -318,7 +325,7 @@ async function prepare(ctx: ProcessContext, worktree: string, sorted: readonly s
   const tooLarge = new Set(
     (set?.skipped ?? []).filter((d) => d.code === SOURCE_TREE_CODES.sourceTooLarge && d.subject !== undefined).map((d) => d.subject as string),
   );
-  const oversize = candidates.filter((p) => tooLarge.has(p));
+  const oversize = candidates.filter((p) => tooLarge.has(p)).map((p) => [p, files.get(p)] as const);
   const gone = candidates.filter((p) => !survivors.has(p) && !tooLarge.has(p));
   return { survivors, stamps, gone, unclaimed, oversize };
 }
@@ -361,7 +368,7 @@ async function attemptBatch(
     });
   }
 
-  for (const rel of prepared.oversize) settle(rel, failed(rel, SOURCE_TREE_CODES.sourceTooLarge));
+  for (const [rel, hash] of prepared.oversize) settle(rel, failed(rel, SOURCE_TREE_CODES.sourceTooLarge, hash));
 
   // Units of work: files that share a hash form one unit, so the first is parsed and the rest are linked to its
   // facts after it commits. Units start in order of their first path, so the order never depends on arrival order.

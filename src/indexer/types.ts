@@ -301,6 +301,11 @@ export interface Indexer {
   /** See {@link IndexerUnread}. It reads nothing and starts nothing. */
   unread(worktree: string): IndexerUnread;
   /**
+   * The files that were tried and that only other content can put into the index, each with the hash of the content
+   * that was tried. {@link Indexer.unread} does not list them. It reads nothing and starts nothing.
+   */
+  leftOut(worktree: string): ReadonlyMap<string, string>;
+  /**
    * Cancel timers, end the work in progress after the piece it is on, release the writer slot. Work not done by then
    * is left for the next start. Safe to call twice.
    */

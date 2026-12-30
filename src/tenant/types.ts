@@ -16,6 +16,7 @@ import type { QueryConfig, QueryDeps, StatusPort, TierInfo } from '../query/inde
 import type { SourceTree, SourceTreeIdentity } from '../source-tree/index.ts';
 import type { FlightEvent } from './flight.ts';
 import type { PendingSkip } from './follower-overlay.ts';
+import type { NotIndexed } from './not-indexed.ts';
 import type { RateInput } from './rate.ts';
 
 /** Schema of a `build` reply. */
@@ -248,6 +249,10 @@ export interface ReadView {
   /** Where the text of a cited line is read, and where a search of the Code Map reads files and asks for their hashes. */
   readonly text: Pick<SourceTree, 'readText' | 'hashPaths'>;
   readonly config: QueryConfig;
+  /** The source files that a worktree has now and that `held`, the files of the index, does not have (./not-indexed.ts). */
+  readonly notIndexed?: NotIndexed;
+  /** The files that were tried and left out of the index, each with the hash of the content tried. */
+  readonly leftOut?: (worktree: string) => ReadonlyMap<string, string>;
 }
 
 /**

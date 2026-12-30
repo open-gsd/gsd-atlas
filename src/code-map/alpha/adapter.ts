@@ -22,7 +22,11 @@ export interface AlphaDeps {
   /** Where the text search reads files and asks for their hashes, which also says whether a `package.json` is there. */
   readonly tree: Pick<SourceTree, 'readText' | 'hashPaths'>;
   readonly config?: QueryConfig;
-  /** What is known of a worktree without reading it. Without it the alpha says `ready` and no more. */
+  /** The source files of a worktree that are not among `held`. Without it no listing of the worktree is taken. */
+  readonly notIndexed?: ((worktree: string, held: ReadonlyMap<string, string>, signal: AbortSignal) => Promise<readonly string[]>) | undefined;
+  /** See `SearchDeps.leftOut`. */
+  readonly leftOut?: ((worktree: string) => ReadonlyMap<string, string>) | undefined;
+  /** What is known of a worktree without reading it.Without it the alpha says `ready` and no more. */
   readonly state?: (worktree: string) => Promise<AlphaState>;
 }
 
@@ -185,7 +189,8 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
         const listed = await deps.reader(worktree).files();
         return { watermark: listed.watermark, files: listed.data };
       }),
-    searchText: (worktree, words, options) => mapped(() => searchSnapshot({ tree: deps.tree, worktree }, words, options)),
+    searchText: (worktree, words, options) =>
+      mapped(() => searchSnapshot({ tree: deps.tree, worktree, leftOut: deps.leftOut?.(worktree) }, words, options)),
     sourceOf: (worktree, file) =>
       mapped(async () => {
         const facts = await deps.reader(worktree).fileFacts(file);
@@ -193,6 +198,9 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
         return { source, watermark: facts.watermark, degraded: facts.degraded ?? [] };
       }),
     computedImports: (worktree) => mapped(async () => (await deps.reader(worktree).computedImports?.())?.data),
+    ...(deps.notIndexed === undefined
+      ? {}
+      : { notIndexed: (worktree, snapshot, signal) => deps.notIndexed!(worktree, snapshot.files, signal) }),
     // The index holds source files only, so the working tree says where a `package.json` is.
     packageFolders: (worktree, folders) =>
       mapped(async () => {

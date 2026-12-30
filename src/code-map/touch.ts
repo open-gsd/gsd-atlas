@@ -10,7 +10,7 @@ import { affectedTests, isTestPath } from './affected-tests.ts';
 import type { AffectedTests, TestSearch } from './affected-tests.ts';
 import { NOT_COMPARED, compare, handOn, namesOf, searcherOf, withSnapshot } from './checked.ts';
 import type { Names, ReadText, Search, Searcher } from './checked.ts';
-import { COMPLETE_LIMITS } from './complete.ts';
+import { COMPLETE_LIMITS, unlessLate } from './complete.ts';
 import { TEST_NOTES } from './messages.ts';
 import { languageOf, routeFor } from './routing.ts';
 import type { Language, RoutingTable } from './routing.ts';
@@ -215,6 +215,37 @@ function lagOf({ unread = [], unsure }: BackEndStatus, pending: readonly string[
   // All that was not read came with the question.
   if (unsure !== true && unread.length > 0 && left === 0) return [];
   return [{ code: 'stale', about: unsure === true || left === 0 ? '' : String(left) }];
+}
+
+/**
+ * After a target was not found: it can be in a file that the index does not hold. The look of the text search, run for
+ * this too, says how many there are, and the gap `stale` of `gaps` gives the number. Those of `pending` were read.
+ */
+export async function noteNotIndexed(
+  alpha: BackEnd | undefined,
+  asked: {
+    readonly worktree: string;
+    readonly snapshot: MapSnapshot | undefined;
+    readonly signal: AbortSignal;
+    readonly pending?: readonly string[] | undefined;
+  },
+  gaps: Gap[],
+): Promise<void> {
+  const { worktree, snapshot, signal } = asked;
+  if (alpha?.snapshot === undefined || alpha.notIndexed === undefined) return;
+  const look = async (): Promise<readonly string[]> => alpha.notIndexed!(worktree, snapshot ?? (await alpha.snapshot!(worktree)), signal);
+  // A look that fails or does not end adds nothing: the answer already says that the target was not found.
+  const found = await unlessLate(
+    look().catch(() => undefined),
+    signal,
+  );
+  const given = new Set(asked.pending);
+  const count = found?.filter((path) => !given.has(path)).length ?? 0;
+  if (count === 0) return;
+  const at = gaps.findIndex((gap) => gap.code === 'stale');
+  if (at === -1) gaps.push({ code: 'stale', about: String(count) });
+  // No number says that it is not known how much was not read.
+  else if (gaps[at]!.about !== '') gaps[at] = { code: 'stale', about: String(Math.max(Number(gaps[at]!.about), count)) };
 }
 
 /**
@@ -439,6 +470,9 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
     targets = walked.targets;
     answeredBy = walked.answeredBy;
     gaps.push(...walked.gaps);
+    if (walked.gaps.some((gap) => gap.code === 'not_found')) {
+      await noteNotIndexed(deps.backEnds.alpha, { worktree: asking.worktree, snapshot, signal: time.signal, pending: pending?.read }, gaps);
+    }
     for (const read of walked.reads) seen(read);
     files = orderFiles(walked.reached.map(({ use, target }) => ({ use: marked(use), target })));
     const sought = depth === 0 ? [] : [...targets.values()].sort(byPlace);

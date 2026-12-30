@@ -544,6 +544,10 @@ function treeFor(options: SourceTreeOptions, timelines: TimelineStore, look?: So
     assertRepoRelative(paths);
     const asked = new Set(paths);
     if (asked.size === 0) return new Set();
+    return new Set([...(await listPaths(worktree))].filter((file) => asked.has(file)));
+  }
+
+  async function listPaths(worktree: string): Promise<ReadonlySet<string>> {
     const [listedText, droppedText] = await Promise.all([
       listing(worktree, ['--cached', '--others', '--exclude-standard', ...ALL_EXCLUDES], 'ls-files --cached --others'),
       droppedByTrackedDefaults(worktree),
@@ -554,7 +558,7 @@ function treeFor(options: SourceTreeOptions, timelines: TimelineStore, look?: So
     const second = verdict === 'usable' ? await applyAtlasignore(worktree, ['--cached', '--others']) : null;
     const found = new Set<string>();
     for (const entry of listed) {
-      if (!asked.has(entry) || dropped.has(entry)) continue;
+      if (dropped.has(entry)) continue;
       if (second !== null && (!second.listed.has(entry) || second.droppedTracked.has(entry))) continue;
       found.add(entry);
     }
@@ -1220,6 +1224,7 @@ function treeFor(options: SourceTreeOptions, timelines: TimelineStore, look?: So
     snapshot,
     hashPaths,
     unignoredPaths,
+    listPaths,
     pathAttributes,
     sourceSet,
     worktrees,

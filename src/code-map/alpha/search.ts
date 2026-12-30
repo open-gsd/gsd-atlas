@@ -9,6 +9,11 @@ import type { SearchOptions, TextHit, TextHits } from '../types.ts';
 export interface SearchDeps {
   readonly tree: Pick<SourceTree, 'readText' | 'hashPaths'>;
   readonly worktree: string;
+  /**
+   * The files that were tried and left out of the index, each with the hash of the content tried. With that content such
+   * a file is not a changed one, and its text is searched like that of any other.
+   */
+  readonly leftOut?: ReadonlyMap<string, string> | undefined;
 }
 
 /** What a name of JavaScript may hold after its first letter. */
@@ -45,7 +50,8 @@ export async function searchSnapshot(deps: SearchDeps, words: readonly string[],
   const { snapshot, signal } = options;
   const wanted = options.paths === undefined ? undefined : new Set(options.paths);
   const picked = [...snapshot.files.keys()].filter((file) => wanted?.has(file) ?? true).sort(byText);
-  const stale = new Set(snapshot.watermark.stalePaths);
+  const left = deps.leftOut ?? new Map<string, string>();
+  const stale = new Set(snapshot.watermark.stalePaths.filter((file) => !left.has(file)));
 
   const texts = new Map<string, string>();
   let read = 0;
@@ -69,7 +75,7 @@ export async function searchSnapshot(deps: SearchDeps, words: readonly string[],
   // file is asked, also one that was not read: the caller learns of each change.
   const looked = picked.filter((file) => !stale.has(file));
   const now = looked.length === 0 ? new Map<string, string>() : (await deps.tree.hashPaths(deps.worktree, looked)).files;
-  const changed = picked.filter((file) => stale.has(file) || now.get(file) !== snapshot.files.get(file));
+  const changed = picked.filter((file) => stale.has(file) || now.get(file) !== (left.get(file) ?? snapshot.files.get(file)));
 
   const other = new Set(changed);
   const asked = words.filter((word) => word !== '').map((word) => ({ word, form: word.normalize('NFC') }));

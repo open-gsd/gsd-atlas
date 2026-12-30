@@ -234,10 +234,10 @@ export async function reconcileWorktree(
   if (hooks.touched !== undefined && hooks.touched.size > 0) await applyTouched(ctx, worktree, overlay, hooks.touched);
   const finalOverlay = new Map([...overlay].sort(([a], [b]) => compareCodeUnits(a, b)));
   await writer.setOverlay(worktree, ref, finalOverlay);
-  hooks.observe?.(
-    [...results, ...oversize.map((path): PathResult => ({ path, outcome: 'failed', code: SOURCE_TREE_CODES.sourceTooLarge }))],
-    departed,
+  const tooLarge = oversize.map(
+    (path): PathResult => ({ path, outcome: 'failed', code: SOURCE_TREE_CODES.sourceTooLarge, tried: snapshot.files.get(path) as string }),
   );
+  hooks.observe?.([...results, ...tooLarge], departed);
 
   const failures: FailedPath[] = [
     ...results.filter((r) => r.outcome === 'failed').map((r) => ({ worktree, path: r.path, code: r.code ?? 'internal_error' })),

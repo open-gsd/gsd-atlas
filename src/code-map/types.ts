@@ -452,6 +452,8 @@ export interface BackEnd {
    * alpha back-end has this.
    */
   computedImports?(worktree: string): Promise<ReadonlyMap<string, readonly ComputedLoad[]> | undefined>;
+  /** The source files that the worktree has now and that `snapshot` does not hold. Only the alpha back-end has this. */
+  notIndexed?(worktree: string, snapshot: MapSnapshot, signal: AbortSignal): Promise<readonly string[]>;
 }
 
 /** The repository of the question has no index that the Code Map can read. */
