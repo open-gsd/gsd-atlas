@@ -462,22 +462,116 @@ describe('what a second look costs', () => {
     }
   });
 
-  it('a failure of the second look is a failure, and nothing is kept', BOUND, async (t) => {
+});
+
+/** The runs that the second look makes after the list. */
+type Step = 'the check of the commits' | 'the read' | 'the log of the range' | 'the walk';
+
+/**
+ * The production runner, with `step` run by `instead` while `broken()` says so. The check of the commits is the first
+ * `--batch-check`, the one that names them with the path; the read is the one after it.
+ */
+function breaking(step: Step, broken: () => boolean, instead: (run: () => Promise<CommandResult>) => Promise<CommandResult>): CommandRunner {
+  const inner = createRealRunner();
+  const late = createRecordingRunner({ respond: () => ({ timedOut: true, exitCode: null }) });
+  const stepOf = (spec: CommandSpec): Step | undefined => {
+    if (spec.args.includes('--no-patch')) return 'the log of the range';
+    if (spec.args.includes('--raw')) return 'the walk';
+    if (!spec.args.includes('--batch-check')) return undefined;
+    return String(spec.stdin).includes('^{commit}') ? 'the read' : 'the check of the commits';
+  };
+  return {
+    run: (spec, ctx) => (broken() && stepOf(spec) === step ? instead(() => inner.run(spec, ctx)) : inner.run(spec, ctx)),
+    stream: (spec, ctx) => (broken() && stepOf(spec) === step ? late.stream(spec, ctx) : inner.stream(spec, ctx)),
+  };
+}
+
+const lateRun = (): Promise<CommandResult> => createRecordingRunner({ respond: () => ({ timedOut: true, exitCode: null }) }).run({ executable: 'git', args: [], cwd: '.' });
+
+/** `copied` and then a move of the copy, so that the second look needs every one of its runs. */
+async function copiedAndMoved(t: After): Promise<TempGitRepo> {
+  const repo = await copied(t);
+  await move(repo, 'b.ts', 'c.ts', 'E');
+  return repo;
+}
+
+describe('a second look that does not finish', () => {
+  for (const [step, certain] of [
+    // Where the path begins is not known without the check: only the newest commit is certainly of this file.
+    ['the check of the commits', ['E']],
+    ['the read', ['E']],
+    ['the log of the range', ['E']],
+    ['the walk', ['E']],
+  ] as const) {
+    it(`gives what is certain where ${step} fails, says that it is cut, and asks again the next time`, BOUND, async (t) => {
+      const repo = await copiedAndMoved(t);
+      let broken = true;
+      const tree = treeOf(repo, breaking(step, () => broken, lateRun));
+      const question = { commit: await head(repo), path: 'c.ts', limit: 10 };
+      const cut = await ask(tree, repo.dir, question);
+      assert.deepEqual([subjects(cut), cut.ended], [[...certain], false]);
+      broken = false;
+      const whole = await ask(tree, repo.dir, question);
+      assert.deepEqual([subjects(whole), whole.ended], [['E', 'D', 'C'], true]);
+    });
+  }
+
+  it('gives the list up to the commit where the path begins, not less', BOUND, async (t) => {
     const repo = await copied(t);
-    const inner = createRealRunner();
-    let ranges = 0;
-    const failing: CommandRunner = {
-      run(spec, ctx) {
-        if (!spec.args.includes('--no-patch')) return inner.run(spec, ctx);
-        ranges += 1;
-        return createRecordingRunner({ respond: () => ({ timedOut: true, exitCode: null }) }).run(spec, ctx);
-      },
-      stream: (spec, ctx) => inner.stream(spec, ctx),
-    };
-    const tree = treeOf(repo, failing);
     const question = { commit: await head(repo), path: 'b.ts', limit: 10 };
-    await assert.rejects(ask(tree, repo.dir, question), { code: 'git_failed' });
-    await assert.rejects(ask(tree, repo.dir, question), { code: 'git_failed' });
-    assert.equal(ranges, 2);
+    for (const step of ['the read', 'the log of the range'] as const) {
+      const found = await ask(treeOf(repo, breaking(step, () => true, lateRun)), repo.dir, question);
+      assert.deepEqual([subjects(found), found.ended], [['D', 'C'], false], step);
+    }
+    const one = await ask(treeOf(repo, breaking('the read', () => true, lateRun)), repo.dir, { ...question, limit: 1 });
+    assert.deepEqual([subjects(one), one.ended], [['D'], false]);
+  });
+
+  for (const step of ['the check of the commits', 'the read', 'the log of the range', 'the walk'] as const) {
+    it(`a look that is over during ${step} is still over, and nothing is kept`, BOUND, async (t) => {
+      const repo = await copiedAndMoved(t);
+      const look = new AbortController();
+      let broken = true;
+      const inner = breaking(step, () => broken, (run) => {
+        look.abort();
+        return run();
+      });
+      // The walk is a stream: the look ends as it starts.
+      const runner: CommandRunner = {
+        run: inner.run,
+        stream: (spec, ctx) => {
+          if (broken && step === 'the walk') look.abort();
+          return createRealRunner().stream(spec, ctx);
+        },
+      };
+      const tree = treeOf(repo, runner);
+      const question = { commit: await head(repo), path: 'c.ts', limit: 10 };
+      await assert.rejects(ask(tree.during({ signal: look.signal }), repo.dir, question), { code: 'git_failed', message: /the look at the working tree is over/ });
+      broken = false;
+      const whole = await ask(tree, repo.dir, question);
+      assert.deepEqual([subjects(whole), whole.ended], [['E', 'D', 'C'], true]);
+    });
+  }
+});
+
+describe('where the second look can not be made', () => {
+  it('a file over the read cap is given up to where its path begins, as a list that did not end', BOUND, async (t) => {
+    const big = Array.from({ length: 60_000 }, (_, n) => `line ${String(n)} of a file that is larger than Atlas reads\n`).join('');
+    assert.ok(big.length > 2 * 1024 * 1024);
+    const repo = await repository(t);
+    await commit(repo, 'A', { 'a.ts': big });
+    await commit(repo, 'C', { 'b.ts': `${big}one more\n` });
+    await commit(repo, 'D', { 'b.ts': `${big}two more\n` });
+    assert.deepEqual(await past(repo, 'b.ts'), [['D', 'C'], false]);
+    assert.deepEqual(await past(repo, 'a.ts'), [['A'], true]);
+  });
+
+  it('a path with a line break gives its newest commit, as a list that did not end', BOUND, async (t) => {
+    const repo = await repository(t);
+    await commit(repo, 'A', { 'a.ts': body('a') });
+    await commit(repo, 'C', { 'b\n.ts': body('a', [1]) });
+    await commit(repo, 'D', { 'b\n.ts': body('a', [1, 2]) });
+    assert.deepEqual(await past(repo, 'b\n.ts'), [['D'], false]);
+    assert.deepEqual(await past(repo, 'a.ts'), [['A'], true]);
   });
 });
