@@ -14,6 +14,7 @@ export const GAPS: Readonly<Record<GapCode, string>> = {
   not_routed: 'No part of Atlas can answer this question at this time.',
   back_end_failed: 'A part of Atlas could not answer this question. The answer can be incomplete.',
   back_end_unavailable: 'A part of Atlas that answers this question is not available.',
+  sdk_facts_missing: 'Atlas does not have the SDK facts for all these symbols.',
 };
 
 export const TEST_NOTES = {

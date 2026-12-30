@@ -183,3 +183,12 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `src/code-map/messages.ts`, `GAPS.depth_reduced` | pass | open | New. |
 | `src/code-map/messages.ts`, `TEST_NOTES.may_be_missing` | pass | open | New. |
 | `src/code-map/messages.ts`, `TEST_NOTES.not_searched` | pass | open | New. |
+
+## Results of plan 06-30: subsystems and SDK uses in `atlas_impact`
+
+The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts yet.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `atlas_impact`, the description before the shared paragraphs | pass | open | Two sentences are new: one on `subsystems` and one on `sdk`. |
+| `src/code-map/messages.ts`, `GAPS.sdk_facts_missing` | pass | open | New. |

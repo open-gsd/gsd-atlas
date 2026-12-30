@@ -22,7 +22,7 @@ The examples ask about a function named `parseConfig`. Name your own symbol inst
    gsd-atlas ask impact --symbol parseConfig
    ```
 
-   `data.result.targets` holds what the name is. `data.result.users.items` lists the files that use it directly, and `data.result.distant.items` the files that use it through other files. Each place of a use has a citation. `data.result.tests.items` lists the test files that the change can break. Read `data.result.tests.note`: the list can miss a test. `data.result.gaps` says what the answer lacks. With `--path` and no `--symbol`, the question is about the file.
+   `data.result.targets` holds what the name is. `data.result.users.items` lists the files that use it directly, and `data.result.distant.items` the files that use it through other files. Each place of a use has a citation. `data.result.tests.items` lists the test files that the change can break. `data.result.subsystems.items` names the packages or folders that those files are in. `data.result.sdk.items` lists the SDK symbols that the files of the targets and of their direct users use, each with its facts. Read `data.result.tests.note`: the list can miss a test. `data.result.gaps` says what the answer lacks. With `--path` and no `--symbol`, the question is about the file.
 
 3. If several definitions have the name, pick one by its file:
 

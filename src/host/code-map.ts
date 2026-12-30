@@ -2,11 +2,13 @@
  * The Host's end of the Code Map (ADR 34, proposed): the map over the read that a Tenant lends for one question, and the
  * envelope of what it answers. `ask impact` is the caller (D-13).
  */
+import fs from 'node:fs';
+
 import { GAPS, MapClosed, NotInRepo, createAlphaBackEnd, createCodeMap } from '../code-map/index.ts';
-import type { Gap, MapUse, Target, TargetRef, TestFile, TouchAnswer } from '../code-map/index.ts';
-import { StoreClosed } from '../fact-store/index.ts';
+import type { Gap, MapUse, SdkDeps, SdkFact, SdkUse, Subsystem, Target, TargetRef, TestFile, TouchAnswer } from '../code-map/index.ts';
+import { StoreClosed, openCatalog } from '../fact-store/index.ts';
 import { okEnvelope } from '../facts/index.ts';
-import type { DegradedCode, Envelope, Request, Span } from '../facts/index.ts';
+import type { DegradedCode, Envelope, Request, Span, UntrustedEntry } from '../facts/index.ts';
 import {
   NO_REFERRER_HINT,
   OUTPUT_TOO_LARGE_MESSAGE,
@@ -16,12 +18,16 @@ import {
   cutToBudget,
   errorEnvelope,
   estimateTokens,
+  fenceText,
   memoLineText,
   newNonce,
   notIndexed,
   weakestTier,
   withDegraded,
 } from '../query/index.ts';
+import { linesIn } from '../rulebook/index.ts';
+import { lookup } from '../sdk/index.ts';
+import type { SdkAvailability } from '../sdk/index.ts';
 import type { ReadView, Tenant, Turn } from '../tenant/index.ts';
 
 export const CODE_MAP_TOUCH_SCHEMA = 'gsd-atlas.code-map-touch/1';
@@ -33,10 +39,25 @@ const PLACES_SHOWN = 5;
 const SECTIONS = ['users', 'tests', 'distant'] as const;
 type SectionName = (typeof SECTIONS)[number];
 
-interface Shown {
-  readonly section: SectionName;
-  readonly file: TestFile;
-}
+/** All the sections of an answer, in that order. */
+const ALL_SECTIONS = [...SECTIONS, 'subsystems', 'sdk'] as const;
+
+/** One row of the answer that the token budget can cut. */
+type Shown =
+  | { readonly section: SectionName; readonly file: TestFile }
+  | { readonly section: 'subsystems'; readonly subsystem: Subsystem }
+  | { readonly section: 'sdk'; readonly use: SdkUse };
+
+/** What the catalog says of one symbol in one SDK, without its empty fields. */
+const availabilityShown = ({ platform, ...changes }: SdkAvailability): object => ({
+  platform: cleanField(platform),
+  ...Object.fromEntries(
+    Object.entries(changes).flatMap(([field, value]: [string, string | readonly string[] | null]) => {
+      if (value === null || value.length === 0) return [];
+      return [[field, typeof value === 'string' ? cleanField(value) : value.map(cleanField)]];
+    }),
+  ),
+});
 
 /** What `ask impact` asks the Code Map. */
 export interface ImpactQuestion {
@@ -83,8 +104,9 @@ function labels(targets: readonly Target[]): (target: Target) => string {
 }
 
 /**
- * The envelope of an answer of `touch`. The budget cuts files from the end, so the direct users are kept longest; `total`
- * keeps the number of each section and the gap `capped` says that some are not shown.
+ * The envelope of an answer of `touch`. The budget cuts rows from the end of the order of D-14: the SDK uses first, then
+ * the subsystems, the distant files and the tests, so the direct users are kept longest. `total` keeps the number of each
+ * section and the gap `capped` says that some are not shown.
  */
 export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<Envelope> {
   const nonce = newNonce();
@@ -92,22 +114,55 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
     asked === undefined ? undefined : createLineReader(asked.view.text, asked.worktree, new Set(answer.watermark?.stalePaths ?? []));
   const textOf = lines === undefined ? undefined : memoLineText<Cited>(lines);
   const labelOf = labels(answer.targets);
-  const all: readonly Shown[] = SECTIONS.flatMap((section) => answer[section].items.map((file) => ({ section, file })));
+  const all: readonly Shown[] = [
+    ...SECTIONS.flatMap((section) => answer[section].items.map((file) => ({ section, file }))),
+    ...answer.subsystems.items.map((subsystem) => ({ section: 'subsystems' as const, subsystem })),
+    ...answer.sdk.items.map((use) => ({ section: 'sdk' as const, use })),
+  ];
 
   const render = async (kept: readonly Shown[]): Promise<Envelope> => {
-    const cites = createCitations(nonce, asked?.view.config.lineTextMaxChars ?? 0);
+    const maxChars = asked?.view.config.lineTextMaxChars ?? 0;
+    const cites = createCitations(nonce, maxChars);
+    /** The declarations of the SDK facts: text of a vendor or of an installed package, so it is fenced. */
+    const declared: UntrustedEntry[] = [];
+    const factShown = ({ sdk, facts }: SdkFact): object => {
+      if (facts === null) return { sdk: cleanField(sdk), listed: false };
+      const { declaration, availability, privacy_reason, source, read_at } = facts;
+      const ref = declaration === null ? undefined : `d${String(declared.length + 1)}`;
+      if (ref !== undefined) declared.push({ ref, text: fenceText(declaration as string, nonce, maxChars) });
+      return {
+        sdk: cleanField(sdk),
+        ...(ref === undefined ? {} : { text_ref: ref }),
+        availability: availability.map(availabilityShown),
+        ...(privacy_reason === null ? {} : { privacy_reason: cleanField(privacy_reason) }),
+        source: cleanField(source),
+        read_at: cleanField(read_at),
+      };
+    };
     const cite = async (item: Cited): Promise<{ readonly citation?: string }> => {
       if (item.span === undefined || textOf === undefined) return {};
       const line = await textOf(item, item.path, item.span);
       return { citation: cites.add({ path: item.path, span: item.span, confidence: item.confidence, debug: item.handle ?? '', line }) };
     };
-    const at = (item: Target | MapUse) => (item.span === undefined ? {} : { line: item.span.startLine + 1, col: item.span.startColumn + 1 });
+    const at = (item: { readonly span?: Span }) => (item.span === undefined ? {} : { line: item.span.startLine + 1, col: item.span.startColumn + 1 });
     const named = (item: Target | MapUse) => ({ name: cleanField(item.name), kind: cleanField(item.kind) });
 
     const targets: object[] = [];
     for (const target of answer.targets) targets.push({ ...named(target), path: cleanField(target.path), ...at(target), ...(await cite(target)) });
-    const rows: Record<SectionName, object[]> = { users: [], tests: [], distant: [] };
-    for (const { section, file } of kept) {
+    const rows: Record<(typeof ALL_SECTIONS)[number], object[]> = { users: [], tests: [], distant: [], subsystems: [], sdk: [] };
+    for (const shown of kept) {
+      if (shown.section === 'subsystems') {
+        rows.subsystems.push({ ...shown.subsystem, path: cleanField(shown.subsystem.path) });
+        continue;
+      }
+      if (shown.section === 'sdk') {
+        const { symbol, uses, places, facts } = shown.use;
+        const cited: object[] = [];
+        for (const place of places) cited.push({ path: cleanField(place.path), ...at(place), ...(await cite(place)) });
+        rows.sdk.push({ symbol: cleanField(symbol), uses, places: cited, facts: facts === null ? null : facts.map(factShown) });
+        continue;
+      }
+      const { section, file } = shown;
       const places: object[] = [];
       for (const use of file.places.slice(0, PLACES_SHOWN)) {
         const inside = use.inside === true ? { inside: true } : {};
@@ -123,7 +178,7 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
       });
     }
 
-    const cut = SECTIONS.filter((section) => rows[section].length < answer[section].items.length);
+    const cut = ALL_SECTIONS.filter((section) => rows[section].length < answer[section].items.length);
     const told: readonly Gap[] = [
       ...answer.gaps,
       ...cut
@@ -142,16 +197,18 @@ export async function renderTouch(answer: TouchAnswer, asked?: Asked): Promise<E
     // An empty section says nothing of a tier, so it does not lower that of the answer.
     const tier = weakestTier(SECTIONS.filter((section) => answer[section].total > 0).map((section) => answer[section].tier));
 
-    const sectionOf = (name: SectionName) => {
+    const sectionOf = (name: (typeof ALL_SECTIONS)[number]) => {
       const { back_end, tier: of, total } = answer[name];
       return { items: rows[name], back_end, tier: of, total };
     };
     const tests = { ...sectionOf('tests'), note: answer.tests.note };
-    const data = { targets, users: sectionOf('users'), tests, distant: sectionOf('distant'), gaps };
+    const sections = { users: sectionOf('users'), tests, distant: sectionOf('distant'), subsystems: sectionOf('subsystems'), sdk: sectionOf('sdk') };
+    const data = { targets, ...sections, gaps };
+    const entries = [...cites.entries, ...declared];
     const envelope = okEnvelope(CODE_MAP_TOUCH_SCHEMA, data, [], {
       ...(cites.citations.length === 0 ? {} : { citations: cites.citations }),
       ...(answer.watermark === undefined ? {} : { watermark: answer.watermark }),
-      ...(cites.entries.length === 0 ? {} : { untrusted_text: { nonce, entries: cites.entries } }),
+      ...(entries.length === 0 ? {} : { untrusted_text: { nonce, entries } }),
       ...(told.some((gap) => gap.code === 'capped') ? { truncated: true } : {}),
       ...(unused ? { hints: [NO_REFERRER_HINT] } : {}),
       tier,
@@ -178,12 +235,46 @@ export async function noTargetAnswer(worktree: string): Promise<Envelope> {
   return { ...reply, tier: 'none', degraded: ['no_rules'] };
 }
 
+/** The SDKs of one question; `close` lets the catalog go. */
+export interface OpenedSdk extends SdkDeps {
+  close(): void;
+}
+
+const NO_SDK: OpenedSdk = { ids: () => [], lookup: () => ({ missing: 'sdk' }), close: () => {} };
+
+const majorOf = (version: string): number => Number(version.split('.', 1)[0]);
+
+/**
+ * The SDKs that `ask impact` reports from: of each Node line that `range` reaches, the newest version that the catalog at
+ * `file` holds, and the type packages of the project. It reads what is there: a missing catalog is not made, and nothing
+ * is requested.
+ */
+export async function openSdk(file: string, range: string | null, types: readonly string[]): Promise<OpenedSdk> {
+  if (!fs.existsSync(file)) return NO_SDK;
+  let catalog: Awaited<ReturnType<typeof openCatalog>> | undefined;
+  try {
+    catalog = await openCatalog({ file });
+    const held = [...catalog.sdks('node')].sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }));
+    const lines = [...linesIn(range, Math.max(0, ...held.map((sdk) => majorOf(sdk.version))))].reverse();
+    const node = lines.flatMap((line) => held.find((sdk) => majorOf(sdk.version) === line)?.id ?? []);
+    const ids = [...node, ...types];
+    const opened = catalog;
+    return { ids: () => ids, lookup: (sdk, symbol) => lookup(opened, symbol, sdk), close: () => opened.close() };
+  } catch {
+    // A catalog that can not be read gives no facts; the answer says that they are missing.
+    catalog?.close();
+    return NO_SDK;
+  }
+}
+
 /** The Code Map of one Tenant: each question is read, marked and recorded as a code request of that Tenant is. */
-export function codeMapFor(tenant: Tenant) {
+export function codeMapFor(tenant: Tenant, sdkOf: () => Promise<OpenedSdk>) {
   return {
     touch(request: Request, worktree: string, turn: Turn, question: ImpactQuestion): Promise<Envelope> {
       return tenant.withReader(request, worktree, turn, async (view) => {
-        const map = createCodeMap({ backEnds: { alpha: createAlphaBackEnd({ reader: view.at, tree: view.text, config: view.config }) } });
+        const sdk = await sdkOf();
+        const backEnds = { alpha: createAlphaBackEnd({ reader: view.at, tree: view.text, config: view.config }) };
+        const map = createCodeMap({ backEnds, sdk });
         try {
           const answer = await map.touch(question.refs, { worktree });
           return await renderTouch(answer, { view, worktree, budgetTokens: question.budgetTokens });
@@ -194,6 +285,7 @@ export function codeMapFor(tenant: Tenant) {
           throw error;
         } finally {
           map.close();
+          sdk.close();
         }
       });
     },

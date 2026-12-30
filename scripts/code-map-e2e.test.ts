@@ -17,6 +17,7 @@ import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import { startMcp } from './test-helpers/mcp-client.ts';
 import type { Envelope, McpClient } from './test-helpers/mcp-client.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
+import { NODE_VERSION, PACKAGE, ruleWorld } from './test-helpers/rule-world.ts';
 
 /** `b.ts` and `c.ts` use `load`; `d.ts` uses it only through `run`. One test imports it, one only names its file. */
 const FILES: Readonly<Record<string, string>> = {
@@ -59,6 +60,19 @@ interface Touched {
     readonly items: ReadonlyArray<FileRow & { readonly named_in_text?: boolean; readonly lines?: readonly number[] }>;
   };
   readonly distant: Files;
+  readonly subsystems: {
+    readonly items: ReadonlyArray<{ readonly path: string; readonly files: number; readonly hop?: number; readonly by: string }>;
+    readonly total: number;
+  };
+  readonly sdk: {
+    readonly items: ReadonlyArray<{
+      readonly symbol: string;
+      readonly uses: number;
+      readonly places: ReadonlyArray<{ readonly path: string; readonly line: number; readonly citation?: string }>;
+      readonly facts: ReadonlyArray<{ readonly sdk: string; readonly text_ref?: string; readonly source?: string; readonly listed?: boolean }> | null;
+    }>;
+    readonly total: number;
+  };
   readonly gaps: ReadonlyArray<{ readonly code: string; readonly about: string; readonly text: string }>;
 }
 
@@ -110,7 +124,11 @@ test('atlas_impact gives the targets and the files that use them, and code_impac
   assert.deepEqual(filesOf(result.users.items), ['b.ts', 'c.ts']);
   assert.deepEqual(filesOf(result.distant.items), ['d.ts']);
   // The order of D-14, in the files and in the fields of the answer.
-  assert.deepEqual(Object.keys(result), ['targets', 'users', 'tests', 'distant', 'gaps']);
+  assert.deepEqual(Object.keys(result), ['targets', 'users', 'tests', 'distant', 'subsystems', 'sdk', 'gaps']);
+  assert.deepEqual(result.subsystems.items, [
+    { path: '.', files: 4, hop: 1, by: 'path' },
+    { path: 'test', files: 1, by: 'path' },
+  ]);
   assert.deepEqual(
     result.tests.items.map((file) => [file.path, file.named_in_text ?? false, file.lines]),
     [
@@ -155,7 +173,7 @@ test('atlas_impact gives the targets and the files that use them, and code_impac
   assert.deepEqual(filesOf(byLine.users.items), ['b.ts', 'c.ts']);
   assert.deepEqual(touched(await asked({ symbols: ['load'], paths: ['b.ts'] })).targets, []);
 
-  // The budget cuts files from the end; their numbers and the gaps say so.
+  // The budget cuts rows from the end; their numbers and the gaps say so.
   const small = await asked({ symbols: ['load'], budget_tokens: 1 });
   const cut = touched(small);
   assert.equal(cut.users.items.length < cut.users.total, true);
@@ -166,6 +184,7 @@ test('atlas_impact gives the targets and the files that use them, and code_impac
       ['capped', 'users'],
       ['capped', 'tests'],
       ['capped', 'distant'],
+      ['capped', 'subsystems'],
     ],
   );
 
@@ -181,4 +200,65 @@ test('atlas_impact gives the targets and the files that use them, and code_impac
   const rows = (old.data as { readonly results: readonly Row[] }).results;
   assert.equal(rows.some((row) => row.name === 'run' && row.hop === 1), true);
   assert.equal(rows.some((row) => row.name === 'other' && row.hop === 2), true);
+});
+
+/**
+ * A module with a direct user, a test, a user of the user and a package of its own that imports `node:fs`. The catalog of
+ * the world is made up: it lists `node:widgets` and nothing of `node:fs`.
+ */
+const WORLD: Readonly<Record<string, string>> = {
+  'package.json': PACKAGE,
+  'src/load.js': "import { polish } from 'node:widgets';\nexport const load = () => polish();\n",
+  'src/main.js': "import { load } from './load.js';\nload();\n",
+  'src/start.js': "import './main.js';\n",
+  'src/load.test.js': "import { load } from './load.js';\nload();\n",
+  'tool/package.json': '{ "name": "tool", "type": "module" }\n',
+  'tool/bin/run.js': [
+    "import fs, { promises } from 'node:fs';",
+    "import { load } from '../../src/load.js';",
+    'export const run = () => load(fs, promises.readFile);',
+    '',
+  ].join('\n'),
+};
+
+test('the five groups come as users, tests, distant files, subsystems and SDK uses', async (t) => {
+  const world = await ruleWorld(t, { profile: { files: WORLD } });
+  const agent = await world.agent();
+  const envelope = (await agent.callTool('atlas_impact', { paths: ['src/load.js'], worktree: world.repo.dir, budget_tokens: 8000 })).envelope;
+  const result = touched(envelope);
+  const groups = ['users', 'tests', 'distant', 'subsystems', 'sdk'] as const;
+  assert.deepEqual(
+    Object.keys(result).filter((key) => (groups as readonly string[]).includes(key)),
+    [...groups],
+  );
+  for (const group of groups) assert.ok(result[group].items.length > 0, group);
+  // The folder of the nearest `package.json` below the root, which the index does not hold, or else two folders.
+  assert.deepEqual(result.subsystems.items, [
+    { path: 'src', files: 3, hop: 1, by: 'path' },
+    { path: 'tool', files: 1, hop: 1, by: 'package' },
+  ]);
+
+  // The target's own imports come first, then those of its direct users. `start.js` uses it only through `main.js`.
+  assert.deepEqual(
+    result.sdk.items.map((use) => [use.symbol, use.places.map((place) => `${place.path}:${String(place.line)}`)]),
+    [
+      ['node:widgets#polish', ['src/load.js:1']],
+      ['node:fs#promises', ['tool/bin/run.js:1']],
+      ['node:fs', ['tool/bin/run.js:1']],
+      ['node:fs#promises.readFile', ['tool/bin/run.js:3']],
+    ],
+  );
+  const [polish, ...others] = result.sdk.items;
+  assert.deepEqual(
+    polish?.facts?.map((fact) => fact.sdk),
+    [`node:${NODE_VERSION}`],
+  );
+  // The declaration of an SDK is text of its vendor or of an installed package, so it stands behind the fence.
+  const fenced = (envelope as { readonly untrusted_text?: { readonly entries: ReadonlyArray<{ readonly ref: string; readonly text: string }> } }).untrusted_text;
+  assert.match(fenced?.entries.find((entry) => entry.ref === polish?.facts?.[0]?.text_ref)?.text ?? '', /polish/);
+  assert.deepEqual(
+    others.map((use) => use.facts),
+    [null, null, null],
+  );
+  assert.deepEqual(result.gaps, []);
 });
