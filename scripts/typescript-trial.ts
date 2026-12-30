@@ -189,6 +189,8 @@ export interface TrialOptions {
   readonly registry?: boolean;
   /** Keep the folder the trial made. */
   readonly keep?: boolean;
+  /** Also ask the code files no config includes, through one config the trial writes into the clone. */
+  readonly everyFile?: boolean;
   readonly compilers?: readonly [TrialCompiler, TrialCompiler];
   readonly log?: (line: string) => void;
 }
@@ -662,6 +664,8 @@ export interface TrialResult {
   readonly failures: readonly TrialFailure[];
   /** Every compared answer of both sides. */
   readonly answers: { readonly sites: Answers; readonly relations: Answers; readonly edges: Answers };
+  /** The comparisons with every place named, not only the first {@link EXAMPLES}. */
+  readonly differences: { readonly sites: Comparison; readonly relations: Comparison; readonly edges: Comparison };
 }
 
 const megabytes = (bytes: number): string => (bytes / 1_000_000).toFixed(1);
@@ -881,6 +885,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
       edges: edges.comparison,
       failures,
       answers: { sites: sites.answers, relations: relations.answers, edges: edges.answers },
+      differences: { sites: sites.comparison, relations: relations.comparison, edges: edges.comparison },
     };
   } finally {
     if (!keep) fs.rmSync(base, { recursive: true, force: true, maxRetries: 3 });

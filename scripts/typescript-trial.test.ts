@@ -113,9 +113,9 @@ const PROGRAM_DIR = packageDirOf(`@typescript/typescript-${process.platform}-${p
 const SIX: TrialCompiler = { id: '6.0.3', version: '6.0.3', packageDir: null };
 const SEVEN: TrialCompiler = { id: '7.1.2', version: '7.1.2', packageDir: SEVEN_DIR, programDir: PROGRAM_DIR };
 
-async function fixtureRepository(t: TestContext): Promise<{ repo: string; commit: string }> {
+async function fixtureRepository(t: TestContext, files = FIXTURE): Promise<{ repo: string; commit: string }> {
   const runner = createRealRunner({ decide: allowAll });
-  const repo = await createTempGitRepo({ runner, world: { committed: FIXTURE } });
+  const repo = await createTempGitRepo({ runner, world: { committed: files } });
   t.after(() => repo.cleanup());
   return { repo: repo.dir, commit: (await repo.git(['rev-parse', 'HEAD'])).trim() };
 }
@@ -138,6 +138,37 @@ describe('typescript trial: a fixture repository', () => {
     assert.deepEqual(headingsOf(result.report), HEADINGS);
     assert.ok(result.report.includes(source.commit), 'the report names no commit');
     assert.equal(result.folder, null);
+  });
+
+  it('with every file, a file no config includes is asked too', async (t) => {
+    // The JSDoc tag is the one difference known between the two: 7.1 reads it as a relation in a JavaScript file.
+    const source = await fixtureRepository(t, {
+      ...FIXTURE,
+      'tools/painted.js': [
+        "'use strict';",
+        "const { Base } = require('../src/base.cjs');",
+        '',
+        "/** @implements {import('../src/base.cjs').Drawn} */",
+        'class Painted {',
+        '  draw() {',
+        '    return new Base().greet();',
+        '  }',
+        '}',
+        '',
+        'module.exports = { Painted };',
+        '',
+      ].join('\n'),
+    });
+
+    const asItIs = await runTrial({ ...source, runs: 1, compilers: [SIX, SEVEN] });
+    const every = await runTrial({ ...source, runs: 1, compilers: [SIX, SEVEN], everyFile: true });
+
+    assert.ok(every.sitesAsked > asItIs.sitesAsked, `${String(every.sitesAsked)} is not more than ${String(asItIs.sitesAsked)}`);
+    assert.deepEqual(every.failures, []);
+    assert.equal(asItIs.relations.onlySecond.count, 0);
+    assert.equal(every.relations.onlySecond.count, 1);
+    assert.equal(every.differences.relations.onlySecond.examples[0]?.path, 'tools/painted.js');
+    assert.match(every.report, /every-file\.json/);
   });
 
   it('a side that fails is counted in the report, not thrown', async (t) => {
