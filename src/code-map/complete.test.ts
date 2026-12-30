@@ -129,7 +129,8 @@ test('a computed require is told', async (t) => {
   const answer = await check({ name: 'LIMIT', listed: LISTED });
   assert.equal(answer.complete, false);
   assert.deepEqual(answer.why, ['computed_path']);
-  assert.deepEqual(checked(answer), [['g.js', [2], false]]);
+  // It could load anything, so it is counted and not named.
+  assert.deepEqual([checked(answer), answer.total, answer.computed, answer.cut], [[], 0, 1, false]);
 });
 
 test('a name in a comment or a string only is told with the mark', async (t) => {
@@ -349,16 +350,16 @@ test('a default export with no name of its own is not searched as a word', async
 
 /** A `sourceOf` that says of each of `files` that its first line loads a module from a computed path. */
 const computedIn =
-  (files: Readonly<Record<string, string>>): CompletenessDeps['sourceOf'] =>
+  (files: Readonly<Record<string, string>>, fixedEnd: string): CompletenessDeps['sourceOf'] =>
   (file) => {
     const span = { startLine: 0, startColumn: 0, endLine: 0, endColumn: 0, startByte: 0, endByte: 0 };
-    return Promise.resolve(file in files ? { path: file, imports: [{ path: '', span, computed: true }], refSites: [] } : null);
+    return Promise.resolve(file in files ? { path: file, imports: [{ path: '', span, computed: true, fixedEnd }], refSites: [] } : null);
   };
 
 test('a file that holds the name is chosen before files that only load from a computed path', async () => {
   const loads = Object.fromEntries(Array.from({ length: 25 }, (_, at) => [`a${String(at + 10)}.ts`, 'computed\n']));
   const { deps } = madeDeps({ ...loads, 'z.ts': 'LIMIT\n' });
-  const answer = await completeness('LIMIT', { files: [], own: [] }, { ...deps, sourceOf: computedIn(loads) });
+  const answer = await completeness('LIMIT', { files: [], own: ['limits.ts'] }, { ...deps, sourceOf: computedIn(loads, 'limits') });
   const paths = answer.check.map((place) => place.path);
   assert.deepEqual([paths.length, answer.total, paths.at(-1)], [20, 26, 'z.ts']);
   assert.deepEqual(paths, [...paths].sort());
@@ -369,10 +370,10 @@ test('the computed loads of all files are taken from one read, where the index h
   const asked: string[] = [];
   const answer = await completeness(
     'LIMIT',
-    { files: [], own: [] },
+    { files: [], own: ['limits.ts'] },
     {
       ...deps,
-      computed: () => Promise.resolve(new Map([['b.ts', [4]]])),
+      computed: () => Promise.resolve(new Map([['b.ts', [{ line: 4, fixedEnd: 'limits' }]]])),
       sourceOf: (file) => {
         asked.push(file);
         return Promise.resolve(null);
@@ -380,6 +381,109 @@ test('the computed loads of all files are taken from one read, where the index h
     },
   );
   assert.deepEqual([answer.check, asked], [[{ path: 'b.ts', lines: [5] }], []]);
+});
+
+// Which computed loads count: those that could load a file of the targets.
+
+test('a computed load that names another file is not of account, one that names a target is told', async (t) => {
+  const PATH = "const path = require('path');\n";
+  const check = await checker(t, {
+    ...FOUR,
+    'f.js': `${PATH}module.exports = require(path.join(__dirname, 'limits'));\n`,
+    'g.js': "const dir = process.argv[2];\nmodule.exports = require(dir + '/limits.js');\n",
+    'h.js': `${PATH}const P = path.join(__dirname, 'other.cjs');\nmodule.exports = require(P);\n`,
+    'i.js': 'module.exports = (name) => require(name);\n',
+  });
+  const answer = await check({ name: 'LIMIT', listed: LISTED });
+  assert.deepEqual(checked(answer), [
+    ['f.js', [2], false],
+    ['g.js', [2], false],
+  ]);
+  assert.deepEqual([answer.why, answer.total, answer.computed, answer.complete], [['computed_path'], 2, 1, false]);
+});
+
+test('computed loads that all name other files leave the list complete', async (t) => {
+  const check = await checker(t, { ...FOUR, 'h.js': "module.exports = require(__dirname + '/other.cjs');\n" });
+  const answer = await check({ name: 'LIMIT', listed: LISTED });
+  assert.deepEqual([answer.complete, answer.why, answer.check, answer.computed], [true, [], [], 0]);
+});
+
+test('a file that holds the name is named and not counted, and a load of another file gives it no line', async (t) => {
+  const check = await checker(t, {
+    ...FOUR,
+    'g.js': "const LIMIT = 1;\nrequire(name);\nrequire(__dirname + '/other.cjs');\n",
+  });
+  const answer = await check({ name: 'LIMIT', listed: LISTED });
+  assert.deepEqual([checked(answer), answer.computed], [[['g.js', [1, 2], false]], 0]);
+});
+
+/** True when a load whose path ends in `fixedEnd` counts for the target `own`. */
+async function fits(own: string, fixedEnd: string, more: Readonly<Record<string, string>> = {}, root = 'repo'): Promise<boolean> {
+  const files = { 'z.js': 'none\n', [own]: 'none\n', ...more };
+  const { deps } = madeDeps(files);
+  const answer = await completeness(
+    'LIMIT',
+    { files: [], own: [own] },
+    {
+      ...deps,
+      root,
+      computed: () => Promise.resolve(new Map([['z.js', [{ line: 0, fixedEnd }]]])),
+      readText: (file) => Promise.resolve(files[file] ?? null),
+    },
+  );
+  assert.deepEqual([answer.computed, answer.why.length > 0], [0, answer.check.length > 0], 'a load with a fixed end is named or dropped');
+  return answer.check.some((place) => place.path === 'z.js');
+}
+
+test('a fixed end fits a target as a path written with it could load the target', async () => {
+  const PACKAGE = { 'pkg/package.json': '{ "main": "dist/main.js" }' };
+  const cases: readonly (readonly [string, string, boolean, Readonly<Record<string, string>>?])[] = [
+    ['lib/x.cjs', 'x.cjs', true],
+    ['lib/x.cjs', 'x', true],
+    ['lib/x.cjs', 'X.CJS', true],
+    ['lib/Gr\u00f6\u00dfe.ts', 'gro\u0308\u00dfe', true],
+    ['lib/x.ts', 'x.js', true],
+    ['lib/x.cts', 'x.cjs', true],
+    ['lib/x.mts', 'x.mjs', true],
+    ['lib/x.ts', 'x', true],
+    ['x.ts', 'x', true],
+    ['lib/x.cjs', 'y.cjs', false],
+    ['lib/x.cjs', 'xx', false],
+    ['lib/x.cjs', 'x.cjs.bak', false],
+    // A folder: its index file, or what its package.json names.
+    ['lib/index.js', 'lib', true],
+    ['lib/x/index.cjs', 'x', true],
+    ['lib/index.js', 'index.js', true],
+    ['lib/y.js', 'lib', false],
+    ['pkg/dist/main.js', 'pkg', true, PACKAGE],
+    // A source that the main file may be built from, so each file of a package folder.
+    ['pkg/src/main.ts', 'pkg', true, PACKAGE],
+    ['pkg/src/main.ts', 'other', false, PACKAGE],
+    ['shared/entry.js', 'loader', true, { 'loader/package.json': '{ "main": "../shared/entry" }', 'loader/a.js': 'none\n' }],
+    ['shared/entry.js', 'loader', false, { 'loader/package.json': '{ "main": "a.js" }', 'loader/a.js': 'none\n' }],
+  ];
+  const found = [];
+  for (const [own, fixedEnd, , more] of cases) found.push([own, fixedEnd, await fits(own, fixedEnd, more), more]);
+  assert.deepEqual(
+    found,
+    cases.map(([own, fixedEnd, expected, more]) => [own, fixedEnd, expected, more]),
+  );
+});
+
+test('the folder of the repository is a folder too', async () => {
+  assert.equal(await fits('index.js', 'repo'), true);
+  assert.equal(await fits('src/main.js', 'repo', { 'package.json': '{ "main": "src/main.js" }' }), true);
+  assert.equal(await fits('index.js', 'elsewhere'), false);
+});
+
+test('without the files of the targets, each computed load counts', async () => {
+  const { deps } = madeDeps({ 'z.js': 'none\n' });
+  const answer = await completeness(
+    'LIMIT',
+    { files: [], own: [] },
+    { ...deps, computed: () => Promise.resolve(new Map([['z.js', [{ line: 0, fixedEnd: 'x' }]]])) },
+  );
+  assert.deepEqual([answer.computed, answer.why], [1, ['computed_path']]);
 });
 
 // The line in the answers of the Code Map.
@@ -589,7 +693,7 @@ describe('the line in touch', () => {
       },
     );
     const answer = await world.touch(LIMIT_REF);
-    assert.deepEqual([toCheck(answer), read.includes('z.ts')], [['f.ts'], false]);
+    assert.deepEqual([answer.complete?.computed, read.includes('z.ts')], [1, false]);
   });
 
   test('one question reads each file once for its text searches', async (t) => {

@@ -1467,3 +1467,131 @@ describe('extractFileFacts: imports with a computed path (real grammars)', () =>
     }
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// The fixed end of a computed path: the file name that the load is certain to end in
+
+describe('extractFileFacts: the fixed end of a computed path (real grammars)', () => {
+  /** The fixed end of the last load of `source`, which has to be computed; `-` where it has none. */
+  async function endOf(moduleName: string, source: string): Promise<string> {
+    const { facts } = await extractWithModule(moduleName, `${source}\n`);
+    const last = facts.imports.filter((site) => site.computed === true).at(-1);
+    assert.ok(last !== undefined, `${moduleName}: no computed load in ${source}`);
+    assert.deepEqual(validateFileFacts(facts), [], source);
+    return last.fixedEnd ?? '-';
+  }
+
+  async function ends(cases: readonly (readonly [string, string])[]): Promise<void> {
+    for (const moduleName of MODULE_NAMES) {
+      const found: (readonly [string, string])[] = [];
+      for (const [source] of cases) found.push([source, await endOf(moduleName, source)]);
+      assert.deepEqual(found, cases, moduleName);
+    }
+  }
+
+  const PATH = "const path = require('path');\n";
+
+  it('a path.join or path.resolve ends in its last part', async () => {
+    await ends([
+      [`${PATH}require(path.join(__dirname, '..', 'lib', 'x.cjs'));`, 'x.cjs'],
+      [`${PATH}require(path.resolve(root, 'lib/x'));`, 'x'],
+      [`${PATH}require(path.join(__dirname, 'lib'));`, 'lib'],
+      [`${PATH}require(path.join(root, 'lib', 'x.cjs'));`, 'x.cjs'],
+      [`${PATH}require(path.posix.join(__dirname, 'x.cjs'));`, 'x.cjs'],
+      [`${PATH}require(require.resolve(path.join(__dirname, 'x.cjs')));`, 'x.cjs'],
+      [`${PATH}require(path.join(path.resolve(__dirname, '..'), 'x'));`, 'x'],
+      ["const p = require('node:path');\nrequire(p.join(__dirname, 'x.cjs'));", 'x.cjs'],
+      ["import * as p from 'node:path';\nawait import(p.join(__dirname, 'x.mjs'));", 'x.mjs'],
+      ["import p from 'path';\nrequire(p.resolve('x'));", 'x'],
+      ["const { join } = require('path');\nrequire(join(__dirname, 'x.cjs'));", 'x.cjs'],
+      ["const { resolve: at } = require('path');\nrequire(at(__dirname, 'x.cjs'));", 'x.cjs'],
+      ["import { join } from 'node:path';\nrequire(join(__dirname, 'x.cjs'));", 'x.cjs'],
+    ]);
+  });
+
+  it('a concatenation or a template ends in what follows its last slash', async () => {
+    await ends([
+      ["require(dir + '/x.cjs');", 'x.cjs'],
+      ["require(__dirname + '/lib');", 'lib'],
+      ["require('./lib/' + 'x.cjs');", 'x.cjs'],
+      ["require('./lib/x' + '.cjs');", 'x.cjs'],
+      ['require(`${dir}/lib/x.cjs`);', 'x.cjs'],
+      ['require(`${__dirname}/lib/x`);', 'x'],
+      ["await import(dir + '/x.js');", 'x.js'],
+      ['require((dir + "/x.cjs"));', 'x.cjs'],
+    ]);
+  });
+
+  it('a const with one declaration is followed to its value', async () => {
+    await ends([
+      [`${PATH}const P = path.join(ROOT, 'x.cjs');\nrequire(P);`, 'x.cjs'],
+      [`${PATH}const ROOT = path.join(__dirname, '..');\nconst P = path.join(ROOT, 'lib');\nrequire(P);`, 'lib'],
+      ["const TAIL = '/x.cjs';\nfunction f(dir) { return require(dir + TAIL); }", 'x.cjs'],
+      [`${PATH}function f() { const P = path.join(__dirname, 'x.cjs'); return () => require(P); }`, 'x.cjs'],
+      [`${PATH}function a() { const P = path.join(__dirname, 'a.cjs'); }\nfunction b() { const P = path.join(__dirname, 'b.cjs'); require(P); }`, 'b.cjs'],
+      ["const P = './lib/x';\nrequire(P);", 'x'],
+    ]);
+  });
+
+  it('a path that can end in another name has no fixed end', async () => {
+    const unknown = [
+      'require(name);',
+      "require('./' + name);",
+      "require(dir + name);",
+      "require(prefix + 'x.cjs');",
+      "require(dir + '/pre-' + 'x.cjs' + more);",
+      'require(`${prefix}x.cjs`);',
+      'require(`./locales/${name}`);',
+      "require('./' + name + '.js');",
+      "require(dir + '/lib/');",
+      "require(dir + '/..');",
+      "require(dir + '/.');",
+      "require(dir + '\\\\x.cjs');",
+      "require(dir + '/x.cjs?fresh');",
+      "require(dir + '/core');",
+      "require(flag ? './a.cjs' : './b.cjs');",
+      "require(dir + '/x.cjs' || other);",
+      "require(other ?? dir + '/x.cjs');",
+      `${PATH}require(path.join(__dirname, name));`,
+      `${PATH}require(path.join(__dirname, 'lib', 'x.cjs', '..'));`,
+      `${PATH}require(path.join(__dirname, '.'));`,
+      `${PATH}require(path.join(__dirname, 'x.cjs', ''));`,
+      `${PATH}require(path.join(__dirname, ...parts));`,
+      `${PATH}require(path.join(scope, 'core'));`,
+      `${PATH}require(path.join(__dirname, stem + 'x.cjs'));`,
+      `${PATH}require(path.dirname(__dirname + '/x.cjs'));`,
+      `${PATH}require(path.relative(dir, '/x.cjs'));`,
+      // Not the module of Node, or not known to be.
+      "require(path.join(__dirname, 'x.cjs'));",
+      "const path = require('./path');\nrequire(path.join(__dirname, 'x.cjs'));",
+      `${PATH}function f(path) { return require(path.join(__dirname, 'x.cjs')); }`,
+      "const join = (a, b) => b + a;\nrequire(join(dir, '/x.cjs'));",
+      "require(join(__dirname, 'x.cjs'));",
+      "require(load(dir + '/x.cjs'));",
+      // A module name, not a path.
+      "const P = '@org/core/x';\nrequire(P);",
+      "const P = 'x.cjs';\nrequire(P);",
+      // A variable that is not one const.
+      `${PATH}let P = path.join(__dirname, 'x.cjs');\nrequire(P);`,
+      `${PATH}var P = path.join(__dirname, 'x.cjs');\nrequire(P);`,
+      `${PATH}const P = path.join(__dirname, 'x.cjs');\nfunction f(P) { return require(P); }`,
+      `${PATH}const P = path.join(__dirname, 'x.cjs');\nfunction f() { const P = other(); return require(P); }`,
+      `${PATH}const P = path.join(__dirname, 'x.cjs');\nfunction f() { require(P); if (a) { var P = other; } }`,
+      `${PATH}const P = path.join(__dirname, 'x.cjs');\nfor (const P of list) require(P);`,
+      `${PATH}const P = path.join(__dirname, 'x.cjs');\ntry {} catch (P) { require(P); }`,
+      `${PATH}const P = path.join(__dirname, 'x.cjs');\nconst g = P => require(P);`,
+      `${PATH}const P = path.join(__dirname, 'x.cjs');\nconst { P: q } = o;\nfunction f({ P }) { return require(P); }`,
+      `${PATH}function a() { const P = path.join(__dirname, 'a.cjs'); }\nrequire(P);`,
+      "const A = B + '';\nconst B = A + '';\nrequire(A);",
+      "const { P } = options;\nrequire(P);",
+    ];
+    await ends(unknown.map((source) => [source, '-'] as const));
+  });
+
+  it('a parameter of TypeScript and an enum hide a const', async () => {
+    const source = "const P = './x.cjs';\nfunction f(P: string) { return require(P); }\n";
+    assert.equal(await endOf('typescript', source), '-');
+    assert.equal(await endOf('typescript', "const P = './x.cjs';\nfunction f() { enum P {} require(P); }"), '-');
+    assert.equal(await endOf('typescript', "const P = './x.cjs';\nrequire(P as string);"), 'x.cjs');
+  });
+});
