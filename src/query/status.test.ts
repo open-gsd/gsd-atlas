@@ -57,6 +57,7 @@ function ports(h: Harness, overrides: Overrides = {}): StatusPort {
     worktrees: [{ worktree: h.dir, seq: 7, stalePaths: overrides.staleCount ?? 0, files: 3, citationGapFiles: 0 }],
     sizeBytes: 4096,
     writerLeaseHeld: true,
+    built: true,
     ...overrides.store,
   };
   const indexer: IndexerStatusLike | null =
@@ -127,6 +128,7 @@ describe('atlas_status: state from injected ports', () => {
         { worktree: `${h.dir}-quiet`, seq: 1, stalePaths: 0, files: 1, citationGapFiles: 0 },
       ],
       sizeBytes: 1,
+      built: true,
       writerLeaseHeld: true,
     };
     const summed = await h.query({ status: ports(h, { store: two }) }).ask(statusRequest(h));
@@ -142,6 +144,7 @@ describe('atlas_status: state from injected ports', () => {
       schemaVersion: 2,
       worktrees: [{ worktree: h.dir, seq: 7, stalePaths: 0, files: 3, citationGapFiles: 3 }],
       sizeBytes: 1,
+      built: true,
       writerLeaseHeld: true,
     };
     const envelope = await h.query({ status: ports(h, { store }) }).ask(statusRequest(h));

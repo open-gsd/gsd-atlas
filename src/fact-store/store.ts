@@ -77,6 +77,31 @@ export const REBUILD_PENDING_META = 'rebuild_pending';
 export const REBUILT_MOVED_TO_META = 'rebuilt_moved_to';
 export const REBUILT_AT_META = 'rebuilt_at';
 
+/** `meta` entry, value `1`: somebody built this repository (D-02). It stays when the last overlay is dropped. */
+export const BUILT_META = 'built';
+
+/** Write the built mark; a second call changes nothing. */
+export function writeBuiltMark(db: Db): void {
+  db.prepare("INSERT OR IGNORE INTO meta (name, value) VALUES (?, '1')").run(BUILT_META);
+}
+
+/** Mark a store that holds a live overlay: an earlier gsd-atlas built it and wrote no mark. */
+export function markLiveStore(db: Db): void {
+  db.prepare("INSERT OR IGNORE INTO meta (name, value) SELECT ?, '1' WHERE EXISTS (SELECT 1 FROM overlays WHERE dropped = 0)").run(BUILT_META);
+}
+
+/** Whether a damaged store still says that it was built, by its mark or a live overlay. False when it cannot be read. */
+export function saysBuilt(db: Db): boolean {
+  const says = (sql: string, ...values: string[]): boolean => {
+    try {
+      return db.prepare(sql).get(...values) !== undefined;
+    } catch {
+      return false;
+    }
+  };
+  return says('SELECT 1 AS present FROM meta WHERE name = ?', BUILT_META) || says('SELECT 1 AS present FROM overlays WHERE dropped = 0');
+}
+
 function rebuildPending(db: Db): boolean {
   return db.prepare('SELECT 1 AS present FROM meta WHERE name = ?').get(REBUILD_PENDING_META) !== undefined;
 }
@@ -163,6 +188,7 @@ function status(parts: StoreParts, lifecycle: StoreLifecycle): StoreStatus {
       schemaVersion: version === undefined ? SCHEMA_VERSION : Number(version),
       worktrees,
       sizeBytes: pages * pageSize,
+      built: metaValue(BUILT_META) !== undefined,
       // With a cross-process lease the answer is whether this process holds it; without one, whether a writer is out.
       writerLeaseHeld: lifecycle.lease === undefined ? parts.state.writerTaken : lifecycle.lease.held,
       ...(holder === null ? {} : { leaseHolder: { pid: holder.pid, startedAt: holder.startedAt, version: holder.version } }),
@@ -263,6 +289,10 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
       } finally {
         parts.state.writerTaken = false;
       }
+    },
+    async markBuilt() {
+      requireAuthority();
+      await dirtied(async () => writeBuiltMark(parts.writeDb));
     },
     async status() {
       assertOpen(parts);

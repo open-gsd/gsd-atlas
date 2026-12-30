@@ -478,11 +478,16 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
         writer.release();
         const peek = await fx.peek();
         const before = counts(peek);
-        const metaBefore = peek.prepare('SELECT name, value FROM meta ORDER BY name').all();
+        const meta = (): unknown[] => peek.prepare('SELECT name, value FROM meta ORDER BY name').all();
+        const metaBefore = meta();
 
+        // A writer that finds a live overlay and no built mark adds the mark, once (D-02); nothing else changes.
+        await fx.reopen();
+        const marked = meta();
+        assert.deepStrictEqual(marked, [{ name: 'built', value: '1' }, ...metaBefore]);
         const again = await fx.reopen();
         assert.deepStrictEqual(counts(peek), before);
-        assert.deepStrictEqual(peek.prepare('SELECT name, value FROM meta ORDER BY name').all(), metaBefore);
+        assert.deepStrictEqual(meta(), marked);
         assert.equal((await again.status()).schemaVersion, SCHEMA_VERSION);
         const found = await again.at('main').find('parse');
         assert.equal(found.data.length, 1);
