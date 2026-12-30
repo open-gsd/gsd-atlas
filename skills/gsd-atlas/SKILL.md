@@ -59,7 +59,7 @@ If the answer has `not_built`, Atlas added nothing to memory. Then also write th
 
 - `atlas_how`: how do you do this work here?
 - `atlas_impact`: what is the effect of a change to these files or symbols?
-- `atlas_history`: which changes did this code or decision have, and for which causes?
+- `atlas_history`: what occurred to this code or decision, and what caused it?
 - `atlas_check`: do the changes obey the rules?
 - `atlas_plan`: which items must a plan for this task include?
 - `atlas_review`: which parts of this change must you examine?
