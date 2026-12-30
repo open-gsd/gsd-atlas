@@ -56,3 +56,17 @@ From Google Cloud's guide to agent design patterns ([22](22-guide-role-in-the-so
 **Measures, none based on time.** Points still open when work started, and points where the sources disagreed and nobody was told.
 
 Sources: [22](22-guide-role-in-the-software-factory.md), amendment of 2026-12-27; [PRD](../PRD.md) section 4.9.
+
+## Amendment 2026-12-29: a change is held for the items it names (Proposed)
+
+Decision 6 redirects a stop, a commit or a pull request while any item of the request is neither delivered nor removed. A request is often delivered in several pull requests, and a maintainer such as Warden commits the tests before the change that makes them pass. Read literally, the first of those would be held until the last is done.
+
+1. **A change says which item IDs it is for** (IDs are in the amendment of 2026-12-23). The Guide holds it for those items only.
+2. **The whole list is checked once,** when the request itself is closed. An item that no change names is found there and is not lost.
+3. **A change that names no item** is shown as such. It is not held for the whole list.
+
+Not built, like the rest of the checklist.
+
+**Measure, not based on time.** Requests closed with an item that was neither delivered nor removed by a person.
+
+Sources: [PRD](../PRD.md) sections 4.9 and 12; decision 6 above.

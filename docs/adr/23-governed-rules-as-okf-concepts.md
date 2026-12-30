@@ -51,3 +51,9 @@ Phase 5 built the OKF reader of decision 1. The Rulebook runs the checks ([32](3
 6. **Not built:** `Decision` concepts, performance budgets, compliance packs and their owner role.
 
 Sources: [PRD](../PRD.md); [32-rulebook-and-rule-lifecycle](32-rulebook-and-rule-lifecycle.md); the Open GSD team's phase 5 decisions D-21, D-24, D-35 and D-46 in `05-CONTEXT.md`; `src/rulebook/bundle/`, `src/rulebook/drafts.ts`.
+
+## Amendment 2026-12-29: a person approves every authored rule (Proposed)
+
+The amendment of 2026-12-21 says that people-written rules "follow the configured autonomy levels" and calls the split "settled". The split is an answer of the Open GSD team and still a proposal, like the rest of this record. An authored rule becomes stable only through a person, at every autonomy level; the reasons are in [32](32-rulebook-and-rule-lifecycle.md), amendment of the same date.
+
+Sources: [PRD](../PRD.md) sections 3 and 4.7; [32-rulebook-and-rule-lifecycle](32-rulebook-and-rule-lifecycle.md).
