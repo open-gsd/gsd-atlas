@@ -21,6 +21,10 @@ export type { MapStatusDeps } from './status.ts';
 export { isTestPath } from './affected-tests.ts';
 export type { ReadText } from './checked.ts';
 export { GAPS, INCOMPLETE_LINE, INCOMPLETE_WHY, TEST_NOTES } from './messages.ts';
+export { CURSOR_REFUSED, HISTORY_GAPS } from './history/messages.ts';
+export type { HistoryGapCode } from './history/messages.ts';
+export { MAX_LISTS, PAGE_COMMITS, definitionsIn, whenChanged } from './history/timeline.ts';
+export type { ChangeList, ChangeQuestion, Defined, HistoryDeps, HistoryGap, TimelineTree, WhenChanged } from './history/timeline.ts';
 export type { TouchOptions } from './touch.ts';
 export { MapClosed, NotInRepo } from './types.ts';
 export type {

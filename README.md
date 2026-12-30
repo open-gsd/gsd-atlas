@@ -10,7 +10,7 @@ The decision records under [docs/adr](docs/adr/README.md) are numbered and Propo
 
 Beyond lookups, `gsd-atlas ask` and the `atlas_*` tools let an agent ask the Guide before a change; today `how`, `impact` and `check` are built: `how` names the rules and the facts, and `check` judges a change before it is committed. One resident host for each user serves the commands, the MCP servers and the hooks. `gsd-atlas init` registers the server, installs the skills and installs the hooks for Claude Code and Codex; Codex runs its hooks only after a person trusts them with `/hooks`. `gsd-atlas profile` proposes the environment profile of a TypeScript repository, which only a person confirms.
 
-Atlas checks a change against built-in rules about Node APIs and against a repository's own rules ([what Atlas checks](docs/reference/what-atlas-checks.md)). It blocks only after a person has confirmed the profile, and only what a change adds. Not built yet: `atlas_history`, `atlas_plan` and `atlas_review` answer `not_built`, and there are no SDK facts for Apple platforms.
+Atlas checks a change against built-in rules about Node APIs and against a repository's own rules ([what Atlas checks](docs/reference/what-atlas-checks.md)). It blocks only after a person has confirmed the profile, and only what a change adds. Not built yet: `atlas_plan` and `atlas_review` answer `not_built`, and there are no SDK facts for Apple platforms.
 
 ## Set it up
 
