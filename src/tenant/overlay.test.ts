@@ -6,7 +6,7 @@ import type { TestContext } from 'node:test';
 import { createRealRunner } from '../command-runner/index.ts';
 import { openFactStore } from '../fact-store/index.ts';
 import type { FactStore, Reader, Resolver } from '../fact-store/index.ts';
-import { systemClock } from '../facts/index.ts';
+import { okEnvelope, systemClock } from '../facts/index.ts';
 import type { Clock, Envelope, FileFacts, ImportBinding, RefKind } from '../facts/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import { createModuleHost } from '../indexer/index.ts';
@@ -14,7 +14,7 @@ import type { ExtractOutcome, ModuleHost } from '../indexer/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
-import { THREE_FILES, buildOk, captureStore, find, makeTenantWorld, toyModules } from './harness.test.ts';
+import { THREE_FILES, buildOk, captureStore, find, makeTenantWorld, request, toyModules } from './harness.test.ts';
 import type { StoreCapture, TenantWorld } from './harness.test.ts';
 import { createFollowerFresh, createOverlayReader } from './index.ts';
 import * as tenantSeam from './index.ts';
@@ -864,6 +864,40 @@ async function usersOfLoad(reader: Reader): Promise<string[]> {
 }
 
 describe('content that is not written (plan 06-34)', () => {
+  it('lends a reader for one question: a leader and a follower give the same, and neither writes to the store', async (t) => {
+    const world = await makeTenantWorld(t, TS_FILES);
+    const roots = { repoRoot: world.repo.dir, userDir: path.join(world.tmp.path, 'user'), builtinDir: shippedModules, npmRoots: [] };
+    const leader = await world.open({ roots });
+    await buildOk(leader, world.repo);
+    const follower = await world.open({ roots });
+    assert.equal((await follower.status()).leader, false, 'the second tenant is a follower');
+    const dir = world.repo.dir;
+    const pending = [{ path: 'new.ts', content: "import { load } from './a';\nload();\n" }, { path: 'b.ts', content: null }];
+    let turns = 0;
+    const ask = async (tenant: Tenant) => {
+      assert.equal(typeof tenant.withPending, 'function', 'the tenant lends a reader for pending content');
+      const turn = (work: () => Promise<Envelope>) => {
+        turns += 1;
+        return work();
+      };
+      const reply = await tenant.withPending(request('code_impact', { repo: dir }), dir, turn, pending, async (view) =>
+        okEnvelope('gsd-atlas.probe/1', { users: await usersOfLoad(view.at(dir)), read: view.read, notRead: view.notRead, other: await usersOfLoad(view.at(`${dir}-other`)).catch(() => 'no overlay') }, []),
+      );
+      const { answer_id: _id, ...rest } = reply;
+      return rest;
+    };
+    const before = storeSnapshot(world.storeDir);
+
+    const [led, followed] = [await ask(leader), await ask(follower)];
+
+    assert.equal(led.ok, true, JSON.stringify(led.diagnostics));
+    assert.deepEqual((led.data as { users: string[] }).users, ['new.ts']);
+    assert.deepEqual((led.data as { read: string[] }).read, ['b.ts', 'new.ts']);
+    assert.deepEqual(followed, led);
+    assert.equal(turns, 2, 'the content is read in the turn of the request');
+    assert.deepEqual(storeSnapshot(world.storeDir), before, 'the shared store was not touched');
+  });
+
   it('pending content is read instead of the file', async (t) => {
     const { world, dir, tree, stored, taken } = await pendingWorld(t);
     const added = "import { load } from './a';\nload();\n";
