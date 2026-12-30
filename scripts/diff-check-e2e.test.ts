@@ -131,7 +131,7 @@ function passes(body: string): void {
   const { hookSpecificOutput } = claudeHookOutputSchema.parse(JSON.parse(body));
   const { additionalContext, ...rest } = hookSpecificOutput;
   assert.deepEqual(rest, { hookEventName: 'PreToolUse' });
-  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Not checked: /);
+  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Atlas did not check /);
 }
 
 const put = (made: World, file: string, content: string): void => fs.writeFileSync(path.join(made.repo, file), content);

@@ -160,7 +160,7 @@ export function stopSaid(verdict: Verdict, blockOf: BlockOf): { readonly holds: 
 
 /** The reason comes last, so that a cut never takes what the agent needs to know. */
 function unreachableText(lead: string, reason: string): string {
-  return `${lead}. It does not check changes, and it stops no edit. To see the cause, run \`gsd-atlas status\`. (${reason})`;
+  return `${lead}. It checks no change and stops no edit. To see the cause, run \`gsd-atlas status\`. (${reason})`;
 }
 
 /** A block's text, or the verdict's context, which the Guide renders, or at least where the profile stands. */

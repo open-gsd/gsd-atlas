@@ -23,7 +23,7 @@ const VALUE_MAX_CHARS = 2000;
 export const BLOCK_WORDS = {
   stopped: 'Atlas stopped this change.',
   held: 'Atlas stopped this change. A person must make a decision.',
-  alreadyWritten: 'This change is in the file. Correct it there. Atlas does not change files or remove changes.',
+  alreadyWritten: 'This change is in the file. Correct it there. Atlas does not remove it.',
   approvedWay: 'Approved way: {way}',
   example: 'Example: {example}',
   exampleAbove: 'Example:',
@@ -37,7 +37,7 @@ export const BLOCK_WORDS = {
   break: 'Break {at} of {total}:',
   leftOne: 'Atlas does not show 1 more break. To see it, run `gsd-atlas ask check`.',
   leftMany: 'Atlas does not show {count} more breaks. To see them, run `gsd-atlas ask check`.',
-  exception: 'For an exception{which}, write a draft {where}. In it, write your name as `generated.by: agent:<name>`.',
+  exception: 'For an exception{which}, write a draft {where} with your name as `generated.by: agent:<name>`.',
   which: ' to break {at}',
   draftAt: 'at {path}',
   draftIn: 'in {folder}',

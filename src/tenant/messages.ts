@@ -47,7 +47,7 @@ export function leaseHeldEnvelope(holder: LeaseHolderName | undefined): Envelope
   return errorEnvelope(
     'lease_held',
     `${who(holder)} has the writer lease of this repository. Thus this process cannot index or do maintenance. ` +
-      'It cannot give a build to that process. Stop that process (the agent session that started it). Run the command again in a terminal. Then start the agent again.',
+      'It cannot give a build to that process at this time. Stop that process (the agent session that started it). Run the command again in a terminal. Then start the agent again.',
   );
 }
 
@@ -68,7 +68,7 @@ export const BUILD_NOTE_CODES: readonly string[] = [
 
 /** The Tenant's own note when the eager pass after a build ran out of its bound. Fixed words: nothing from the repository. */
 const RESOLVER_TIMEOUT_NOTE =
-  'The compiler did not complete its work after the build in its time limit. The index contains all files. To continue that work, run "gsd-atlas maintain resolve", or let the first questions do it.';
+  'After the build, the compiler did not complete its work in its time limit. Atlas completed the index. To continue that work, run "gsd-atlas maintain resolve", or let the first questions do it.';
 
 /**
  * The `diagnostics` of a build envelope: the notes of `skipped` whose code is on the allow-list and that have no `subject`

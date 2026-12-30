@@ -801,7 +801,7 @@ test('ask how names what the hook enforces, the exceptions that matter and what 
   assert.deepEqual(server.ids, ['repo/logger', 'repo/no-eval', ...BUILT_IN]);
   const [logger, noEval, availability] = server.data.rules;
   assert.equal(logger?.approved_way.text, 'Use the team module.');
-  assert.match(noEval?.note ?? '', /`ask check`, the commit hook and CI check it.*edit hook does not/);
+  assert.match(noEval?.note ?? '', /`ask check`, the commit hook and CI check this rule with the linter\. The edit hook does not\./);
   assert.match(availability?.note ?? '', />=24\.0\.0/);
   assert.equal(server.reply.degraded, undefined);
   assert.deepEqual(

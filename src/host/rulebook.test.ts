@@ -779,7 +779,7 @@ async function saidOf(t: TestContext, catalog: Parameters<typeof factsFrom>[0], 
 }
 
 const GONE_WAY = 'Node removed this API. Use one that all Node versions in the `engines` range have.';
-const WIDER_WAY = 'Use an API that all Node versions in the `engines` range have. If you must use this API, first make sure that it is there with a published test.';
+const WIDER_WAY = 'Use an API that all Node versions in the `engines` range have. If you must use this API, first use a test from the Atlas documents to make sure that it is there.';
 const availabilityOf = ({ breaks }: { readonly breaks: readonly string[] }) => breaks.filter((each) => each.startsWith('api-availability'));
 
 test('an API that Node removed is missing from then on', async (t) => {

@@ -12,8 +12,8 @@ type Block = Exclude<Verdict, { kind: 'proceed' }>;
 const PROFILE = { status: 'confirmed', advising_only: false } as const;
 const ADDRESS = 'https://docs.example.invalid/api/widgets.json';
 const RULE = { id: 'demo/experimental', title: 'No experimental widgets', source: 'a built-in rule of gsd-atlas' };
-const ASK = 'In it, write your name as `generated.by: agent:<name>`.';
-const ANY_DRAFT = `For an exception, write a draft in okf/atlas/drafts/exceptions/. ${ASK}`;
+const ASK = 'with your name as `generated.by: agent:<name>`.';
+const ANY_DRAFT = `For an exception, write a draft in okf/atlas/drafts/exceptions/ ${ASK}`;
 const STOPPED = 'Atlas stopped this change.';
 const COMMAND = 'A person can make an exception with this command:';
 
@@ -64,7 +64,7 @@ describe('the block text', () => {
         `- widget 1 is experimental. (source: ${ADDRESS}, version 24.99.0)`,
         `- steady1 replaces it. (source: the invented page, ${ADDRESS}, read 2026-12-01)`,
         '`verified_by`: human:reviewer. `status`: stable.',
-        `For an exception, write a draft at okf/atlas/drafts/exceptions/widgets.md. ${ASK}`,
+        `For an exception, write a draft at okf/atlas/drafts/exceptions/widgets.md ${ASK}`,
       ].join('\n'),
     );
   });
@@ -131,7 +131,7 @@ describe('the block text', () => {
   });
 
   it('a change that is already in the file is said first', () => {
-    const already = 'This change is in the file. Correct it there. Atlas does not change files or remove changes.';
+    const already = 'This change is in the file. Correct it there. Atlas does not remove it.';
 
     assert.equal(whole(redirect({ already_written: true })), [already, ...section(1), ANY_DRAFT].join('\n'));
     const escalated: Block = { ...redirect({ already_written: true }), kind: 'escalate', escalation: { because: 'repeated', instruction: 'Stop this change.' } };
@@ -151,7 +151,7 @@ describe('the block text', () => {
     }
     // Beside a break that takes one, the sentence names that break.
     const mixed = redirect({ rule: guarded, draft_path: 'okf/atlas/drafts/rules/widgets.md', more_breaks: [broken(2)] });
-    assert.ok(whole(mixed).endsWith(`For an exception to break 2, write a draft in okf/atlas/drafts/exceptions/. ${ASK}`), whole(mixed));
+    assert.ok(whole(mixed).endsWith(`For an exception to break 2, write a draft in okf/atlas/drafts/exceptions/ ${ASK}`), whole(mixed));
   });
 
   it('no value of a verdict starts a line of its own, and no cut splits a surrogate pair', () => {

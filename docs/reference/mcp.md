@@ -489,7 +489,7 @@ One process at a time holds the writer lease of a repository's store. That is no
 | `build` and `maintain` | The resident host runs them, also while agent sessions are open. When another process holds the lease: `lease_held`; the command line exits 3. `maintain resolve` does not need the lease while no precise tier is active. |
 | Hand-off | A resident host that does not hold the lease cannot hand a build to the process that does. |
 
-The `lease_held` text is `gsd-atlas process <pid> (version <version>) has the writer lease of this repository. Thus this process cannot index or do maintenance. It cannot give a build to that process. Stop that process (the agent session that started it). Run the command again in a terminal. Then start the agent again.` When the holder is not known it reads `another gsd-atlas process`.
+The `lease_held` text is `gsd-atlas process <pid> (version <version>) has the writer lease of this repository. Thus this process cannot index or do maintenance. It cannot give a build to that process at this time. Stop that process (the agent session that started it). Run the command again in a terminal. Then start the agent again.` When the holder is not known it reads `another gsd-atlas process`.
 
 Files in the store directory:
 

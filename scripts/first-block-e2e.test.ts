@@ -766,7 +766,7 @@ test('a file too large to read is not judged and says so', async (t) => {
 
   const output = await call(made, 'Write', { file_path, content: WITH_IMPORT });
   assert.equal(output.permissionDecision, undefined);
-  assert.ok(output.additionalContext?.includes('Not checked: atlas/experimental-api (file_too_large).'), output.additionalContext);
+  assert.ok(output.additionalContext?.includes('Atlas did not check atlas/experimental-api (file_too_large).'), output.additionalContext);
   const judged = await judgedBy(made, WITH_IMPORT, 'src/large.ts');
   assert.deepEqual(judged.unchecked, notChecked('file_too_large'));
   assert.deepEqual([judged.breaks, judged.advice, judged.checked], [[], [], []]);
@@ -1044,7 +1044,7 @@ test('no edit starts the linter', async (t) => {
   const output = await write(made, content, 'src/run.js');
   assert.equal(output.permissionDecision, undefined);
   // T-05-63: the rule was seen and left to the full lane, and the host started nothing for it.
-  assert.ok(output.additionalContext?.includes('Not checked by the edit hook: repo/no-eval.'), output.additionalContext);
+  assert.ok(output.additionalContext?.includes('The edit hook does not check repo/no-eval.'), output.additionalContext);
   assert.deepEqual(made.recorder.starts, []);
 });
 

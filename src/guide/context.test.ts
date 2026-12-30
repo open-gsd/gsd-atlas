@@ -21,7 +21,7 @@ test('the context states the profile, the open work and the tool names', () => {
       'Atlas tools: atlas_how, atlas_impact',
       'Tools not available: atlas_history, atlas_check, atlas_plan, atlas_review',
       'Breaks to correct: none recorded',
-      'Checklist items to complete: none',
+      'Checklist items to complete: none recorded',
     ].join('\n'),
   );
 });
@@ -69,7 +69,7 @@ test('a huge outage note is cut with a marker', () => {
   assert.equal(CONTEXT_MAX_CHARS, 10_000);
   assert.equal(text.length, CONTEXT_MAX_CHARS);
   assert.ok(text.endsWith('x [cut]'));
-  assert.match(text, /^Checklist items to complete: none$/m);
+  assert.match(text, /^Checklist items to complete: none recorded$/m);
 });
 
 test('a cut never splits a surrogate pair', () => {
@@ -85,12 +85,12 @@ const RULES = { unreadable: 2, review: 1, ended: 1, waiting: 3, failed: ['shared
 
 test('rules and the notice are fixed sentences with counts, ahead of the open work', () => {
   assert.deepEqual(renderSessionContext({ ...base, rules: { ...RULES, facts: 'building' }, notice: { enforced: 7 }, openFindings: ['first finding'] }).split('\n').slice(4), [
-    'With this Atlas version, 7 rules stop edits in this repository. `gsd-atlas rules lower <rule>` makes a rule only recommend.',
-    'Rules: 2 rule files cannot be read. 1 exception to examine. 1 exception after its last day. 3 items that wait for approval. Rule sources that Atlas cannot read: shared. `gsd-atlas status` shows them.',
+    'With this Atlas version, 7 rules can stop an edit in this repository. `gsd-atlas rules lower <rule>` makes a rule only recommend.',
+    'Rules: 2 rule files cannot be read. 1 exception to examine. 1 exception after its last day. 3 items that wait for approval. Atlas cannot read these sources: shared. `gsd-atlas status` shows them.',
     'Node facts: download in progress. Until Atlas has them, it does not check the rules that use them.',
     'Breaks to correct:',
     '- first finding',
-    'Checklist items to complete: none',
+    'Checklist items to complete: none recorded',
   ]);
 });
 
@@ -108,6 +108,6 @@ test('facts that are missing or turned off are said', () => {
 test('a long list of findings leaves the rules and the notice in place', () => {
   const text = renderSessionContext({ ...base, rules: RULES, notice: { enforced: 1 }, openFindings: Array.from({ length: 1000 }, () => 'y'.repeat(100)) });
   assert.equal(text.length, CONTEXT_MAX_CHARS);
-  assert.match(text, /^With this Atlas version, 1 rule stops edits in this repository\./m);
+  assert.match(text, /^With this Atlas version, 1 rule can stop an edit in this repository\./m);
   assert.match(text, /^Rules: 2 rule files cannot be read\./m);
 });

@@ -147,7 +147,7 @@ test('session start launches the host and says advising only', { skip: SKIP }, a
   assert.equal(await world.host(), undefined);
 
   const context = contextOf(await world.hook('session-start', 'session-start-startup.json'));
-  for (const expected of ['Atlas only recommends', 'Breaks to correct: none recorded', 'Checklist items to complete: none', 'atlas_how']) {
+  for (const expected of ['Atlas only recommends', 'Breaks to correct: none recorded', 'Checklist items to complete: none recorded', 'atlas_how']) {
     assert.ok(context.includes(expected), `${expected} is in: ${context}`);
   }
 
@@ -187,7 +187,7 @@ test('a session event sent again shows what changed, and a tool event replays it
   assert.deepEqual(again.data, first.data);
 });
 
-const UNBLOCKED = /does not check changes, and it stops no edit/;
+const UNBLOCKED = /checks no change and stops no edit/;
 const SINCE = '2026-01-02T03:04:05.000Z';
 
 /** Hold the host lease, so that no host can serve until the returned release is called. */
@@ -282,7 +282,7 @@ test("a host's own outage line shows next session with its window", { skip: SKIP
 
   const context = contextOf(await world.hook('session-start', 'session-start-startup.json'));
   assert.match(context, /Atlas gave no answer 1 time \(last: host_stopped, /);
-  assert.ok(context.includes(`It did not operate from ${SINCE} to `), context);
+  assert.ok(context.includes(`It did not operate or check edits from ${SINCE} to `), context);
 
   // What the host keeps for `status`.
   const state = makeTempDir();

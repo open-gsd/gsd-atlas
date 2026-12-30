@@ -248,7 +248,7 @@ for (const kind of WITH_CONTEXT) {
     assert.ok(data.kind === 'proceed' && data.context !== undefined);
     assert.match(data.context, /^Profile: unconfirmed\. Atlas only recommends\.$/m);
     assert.match(data.context, /^Breaks to correct: none recorded$/m);
-    assert.match(data.context, /^Checklist items to complete: none$/m);
+    assert.match(data.context, /^Checklist items to complete: none recorded$/m);
     for (const name of INTENT_TOOL_NAMES) assert.ok(data.context.includes(name), name);
     assert.doesNotMatch(data.context, /unreachable/);
   });
@@ -470,7 +470,7 @@ test('more than five items of advice are cut to five and counted', async (t) => 
   assert.equal(data.advice?.length, 5);
   const lines = data.context?.split('\n') ?? [];
   assert.equal(lines.length, 6);
-  assert.equal(lines[5], 'Atlas only recommends: 3 more, not shown here.');
+  assert.equal(lines[5], 'Atlas does not show 3 more here.');
 });
 
 test('a value of the judgement cannot start a line of its own', async (t) => {
@@ -489,8 +489,8 @@ test('rules that could not be checked are listed with their reasons and are no b
   assert.deepEqual(data.unchecked, unchecked);
   assert.equal(data.checked, 0);
   assert.deepEqual(data.context?.split('\n'), [
-    `Not checked: ${RULE} (sdk_facts_missing).`,
-    'Not checked: atlas/api-availability (engines_range_missing).',
+    `Atlas did not check ${RULE} (sdk_facts_missing).`,
+    'Atlas did not check atlas/api-availability (engines_range_missing).',
   ]);
 });
 
@@ -505,7 +505,7 @@ test('a block lists the rules that could not be checked too', async (t) => {
 test('a rule for the full lane says who judges it', async (t) => {
   const data = await passing(t, { unchecked: [{ rule_id: RULE, reason: 'full_lane_only' }] });
   assert.ok(data.kind === 'proceed');
-  assert.equal(data.context, `Not checked by the edit hook: ${RULE}. \`ask check\`, the commit check and CI check this rule.`);
+  assert.equal(data.context, `The edit hook does not check ${RULE}. \`ask check\`, the commit check and CI check this rule.`);
 });
 
 test('a change nothing is said about carries no context', async (t) => {

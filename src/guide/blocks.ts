@@ -23,9 +23,9 @@ export const VERDICT_WORDS = {
   advised: 'Atlas only recommends: {rule}{what}{where}: {way}',
   what: ' for {key}',
   where: ' in {path}',
-  moreAdvised: 'Atlas only recommends: {count} more, not shown here.',
-  unchecked: 'Not checked: {rule} ({reason}).',
-  checkedLater: 'Not checked by the edit hook: {rule}. `ask check`, the commit check and CI check this rule.',
+  moreAdvised: 'Atlas does not show {count} more here.',
+  unchecked: 'Atlas did not check {rule} ({reason}).',
+  checkedLater: 'The edit hook does not check {rule}. `ask check`, the commit check and CI check this rule.',
 } as const;
 export const ESCALATION_INSTRUCTION: string = VERDICT_WORDS.escalation;
 

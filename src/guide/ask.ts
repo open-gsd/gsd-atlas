@@ -20,7 +20,7 @@ const ANSWER_REPLY_SCHEMA = 'gsd-atlas.answer/1';
 export const DEFAULT_BUDGET_TOKENS = 2000;
 
 /** Said when nothing is enforced, whatever the rules are. */
-export const NOTHING_ENFORCED = 'No person confirmed the environment profile. Thus Atlas stops no change here, and each rule only recommends.';
+export const NOTHING_ENFORCED = 'No person confirmed the environment profile. Thus each rule only recommends.';
 
 /** A rule that will be enforced, with its approved way. */
 export interface Requirement extends RuleRef {
@@ -276,7 +276,7 @@ function checkedAnswer(reply: Omit<Envelope<unknown>, 'data'>, result: CheckedCh
     ...(reply.hints ?? []),
     ...(unchecked.some(({ reason }) => reason === 'linter_config_not_committed') ? [CONFIG_NOT_COMMITTED] : []),
     ...(older.count > 0 && !includeOlder ? [OLDER_HINT] : []),
-    ...(omitted === 0 ? [] : [`Breaks that Atlas does not show, because \`budget_tokens\` is too small: ${String(omitted)}. Ask again with a larger \`budget_tokens\`, or about a smaller number of paths.`]),
+    ...(omitted === 0 ? [] : [`\`budget_tokens\` removed breaks: ${String(omitted)}. Ask again with a larger value, or about a smaller number of paths.`]),
   ];
   const degraded = verdict.kind === 'proceed' ? (verdict.degraded ?? []) : [];
   return {

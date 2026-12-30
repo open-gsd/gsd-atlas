@@ -172,7 +172,7 @@ function exceptionLines(breaks: readonly Break[], total: number, draftPath: stri
   const draft = at === 0 ? draftPath : undefined;
   const which = total === 1 || (at === 0 && draft === undefined) ? '' : ` to break ${String(at + 1)}`;
   const where = draft === undefined ? 'in okf/atlas/drafts/exceptions/' : `at ${plain(draft)}`;
-  return [`For an exception${which}, write a draft ${where}. In it, write your name as \`generated.by: agent:<name>\`.`];
+  return [`For an exception${which}, write a draft ${where} with your name as \`generated.by: agent:<name>\`.`];
 }
 
 function blockLines({ verdict }: Result): string[] {

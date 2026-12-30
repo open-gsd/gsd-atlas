@@ -47,8 +47,8 @@ export const CONTEXT_WORDS = {
   tools: 'Atlas tools: {tools}',
   notAvailable: 'Tools not available: {tools}',
   notice: {
-    one: 'With this Atlas version, {count} rule stops edits in this repository.',
-    many: 'With this Atlas version, {count} rules stop edits in this repository.',
+    one: 'With this Atlas version, {count} rule can stop an edit in this repository.',
+    many: 'With this Atlas version, {count} rules can stop an edit in this repository.',
   },
   lower: '`gsd-atlas rules lower <rule>` makes a rule only recommend.',
   rules: 'Rules: {parts}. `gsd-atlas status` shows them.',
@@ -56,7 +56,7 @@ export const CONTEXT_WORDS = {
   review: { one: '{count} exception to examine', many: '{count} exceptions to examine' },
   ended: { one: '{count} exception after its last day', many: '{count} exceptions after their last day' },
   waiting: { one: '{count} item that waits for approval', many: '{count} items that wait for approval' },
-  failed: 'Rule sources that Atlas cannot read: {sources}',
+  failed: 'Atlas cannot read these sources: {sources}',
   nodeFacts: 'Node facts: {state}',
   factStates: {
     building: 'download in progress. Until Atlas has them, it does not check the rules that use them.',
@@ -65,7 +65,6 @@ export const CONTEXT_WORDS = {
   },
   breaks: 'Breaks to correct',
   checklist: 'Checklist items to complete',
-  none: '{title}: none',
   noneRecorded: '{title}: none recorded',
   listHead: '{title}:',
 } as const;
@@ -104,9 +103,9 @@ function profileLine({ status, advising_only }: ProfileStatus): string {
   return status === 'changed' ? CONTEXT_WORDS.changed : fill(CONTEXT_WORDS.profile, { status });
 }
 
-/** `empty` says what an empty list means: that there is none, or only that none was recorded. */
-function list(title: string, items: readonly string[], empty: string): string[] {
-  return items.length === 0 ? [fill(empty, { title })] : [fill(CONTEXT_WORDS.listHead, { title }), ...items.map((item) => `- ${item}`)];
+/** An empty list says only that nothing was recorded, not that there is nothing. */
+function list(title: string, items: readonly string[]): string[] {
+  return items.length === 0 ? [fill(CONTEXT_WORDS.noneRecorded, { title })] : [fill(CONTEXT_WORDS.listHead, { title }), ...items.map((item) => `- ${item}`)];
 }
 
 /** At most `CONTEXT_MAX_CHARS`, ending with the marker when cut, and never between the halves of a surrogate pair. */
@@ -127,9 +126,9 @@ export function renderSessionContext(input: SessionContext): string {
     ...(input.notBuilt.length === 0 ? [] : [fill(CONTEXT_WORDS.notAvailable, { tools: input.notBuilt.join(', ') })]),
     ...noticeLines(input),
     ...ruleLines(input),
-    // A look that did not finish leaves files unchecked, so an empty list says only that none was recorded.
-    ...list(CONTEXT_WORDS.breaks, input.openFindings, CONTEXT_WORDS.noneRecorded),
-    ...list(CONTEXT_WORDS.checklist, input.openChecklist, CONTEXT_WORDS.none),
+    // A look that did not finish leaves files unchecked, and nothing looks for checklist items yet.
+    ...list(CONTEXT_WORDS.breaks, input.openFindings),
+    ...list(CONTEXT_WORDS.checklist, input.openChecklist),
     ...(input.outage === undefined || input.outage === '' ? [] : [input.outage]),
   ];
   return cap(lines.join('\n'));

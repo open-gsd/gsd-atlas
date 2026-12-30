@@ -262,7 +262,7 @@ function passes(stdout: string): void {
   const { hookSpecificOutput } = claudeHookOutputSchema.parse(JSON.parse(stdout));
   const { additionalContext, ...rest } = hookSpecificOutput as { additionalContext?: string };
   assert.deepEqual(rest, { hookEventName: 'PreToolUse' });
-  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Not checked: /);
+  for (const line of String(additionalContext).split('\n')) assert.match(line, /^Atlas did not check /);
 }
 
 /** The two events of one shell command around what it does, and the text the second one gets beside its result. */

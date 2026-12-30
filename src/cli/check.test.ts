@@ -314,7 +314,7 @@ describe('gsd-atlas check: the report', () => {
       'Facts:',
       '- node:widgets#frobnicate is experimental (source: doc/api/widgets.md, https://docs.example.invalid/api/widgets.json, read 2026-01-01, version 24.99.0)',
       '`status`: stable.',
-      'For an exception, write a draft at okf/atlas/drafts/exceptions/x.md. In it, write your name as `generated.by: agent:<name>`.',
+      'For an exception, write a draft at okf/atlas/drafts/exceptions/x.md with your name as `generated.by: agent:<name>`.',
       'Advice, not enforced:',
       'Where: src/b.js (node:widgets#frobnicate)',
       'Not checked, 3 rules:',

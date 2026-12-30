@@ -613,7 +613,7 @@ test('a constructor with two replacements names both', async () => {
   const said = (over: Readonly<Record<string, ApiFacts>>, code: string) => told(over, code, { facts: factsOf(over, { globals: ['Buffer'] }) });
   const broken = (key: string, way: string) => ({ breaks: [`deprecated-api ${key} ${way}`], advice: [] });
 
-  assert.deepEqual(await said(apis, 'new Buffer(5);\n'), broken(made, `Use ${from}. For a size, use ${alloc}.`));
+  assert.deepEqual(await said(apis, 'new Buffer(5);\n'), broken(made, `Use ${from}. If the argument is a number, use ${alloc}.`));
   // What makes one of a size is named only where the range has it.
   assert.deepEqual(await said({ ...apis, [alloc]: api({ added: NEW }) }, 'new Buffer(5);\n'), broken(made, `Use ${from}.`));
   // And only where the finding is about making one.

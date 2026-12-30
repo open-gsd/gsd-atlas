@@ -27,7 +27,7 @@ export const policyWords = ({ sdk, target }: Nouns) =>
   ({
     anyWay: 'Use a stable API, or get the approval of a person for this API.',
     replacement: 'Use {replacement}.',
-    bySize: 'Use {replacement}. For a size, use {sized}.',
+    bySize: 'Use {replacement}. If the argument is a number, use {sized}.',
     gone: `${sdk} removed this API. Use one that all ${sdk} versions in the ${target} range have.`,
     notDeprecated: `Use an API that is not deprecated in ${sdk}.`,
     legacy: 'For new code, use a newer API. This API continues to operate.',
@@ -46,7 +46,7 @@ export const policyWords = ({ sdk, target }: Nouns) =>
 export const WORDING = {
   ...policyWords({ sdk: 'Node', target: '`engines`' }),
   availability:
-    'Use an API that all Node versions in the `engines` range have. If you must use this API, first make sure that it is there with a published test.',
+    'Use an API that all Node versions in the `engines` range have. If you must use this API, first use a test from the Atlas documents to make sure that it is there.',
   importThenTest: 'Import the full module. Make sure that the member is there before you use it.',
   importThenTestExample: "import * as api from '{module}';\nif (typeof api.{member} !== 'undefined') api.{member};",
   loadThenTest:

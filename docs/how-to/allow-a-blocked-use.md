@@ -19,7 +19,7 @@ Where: src/gear.js (widgets-legacy)
 Facts:
 - widgets-legacy is imported here. (source: okf/atlas/rules/widgets/no-legacy-package.md, read 2026-12-24, `verified_by` human:reviewer)
 `verified_by`: human:reviewer. `status`: stable.
-For an exception, write a draft at okf/atlas/drafts/exceptions/repo-widgets-no-legacy-package-widgets-legacy-55a34d97.md. In it, write your name as `generated.by: agent:<name>`.
+For an exception, write a draft at okf/atlas/drafts/exceptions/repo-widgets-no-legacy-package-widgets-legacy-55a34d97.md with your name as `generated.by: agent:<name>`.
 ```
 
 Try the approved way first. If it works, change the code and stop here.

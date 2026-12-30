@@ -330,7 +330,7 @@ test('an indexed repository carries the rules part in atlas_status too', async (
 // What a session is told of the rules (D-37).
 
 const OLDER = '9.8.0-test';
-const NOTICE = /^With this Atlas version, (\d+) rules stop edits in this repository\. `gsd-atlas rules lower <rule>` makes a rule only recommend\.$/m;
+const NOTICE = /^With this Atlas version, (\d+) rules can stop an edit in this repository\. `gsd-atlas rules lower <rule>` makes a rule only recommend\.$/m;
 
 type Hosted = Awaited<ReturnType<typeof hosted>>;
 

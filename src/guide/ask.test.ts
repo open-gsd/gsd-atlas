@@ -262,7 +262,7 @@ test('without a confirmed profile nothing is a requirement, and the answer says 
   const reply = await guide.ask(how);
   assert.deepEqual(reply.data?.rules, []);
   assert.deepEqual(reply.data?.optional, [requirement('repo/logger')]);
-  assert.match((reply.data as { enforcement?: string }).enforcement ?? '', /Atlas stops no change here/);
+  assert.match((reply.data as { enforcement?: string }).enforcement ?? '', /Thus each rule only recommends\./);
 });
 
 test('a small budget keeps the requirements first and says how many entries were left out', async (t) => {
@@ -396,7 +396,7 @@ test('a check over the budget cuts whole breaks and says how many are left', asy
   assert.equal(data.result.older.breaks, undefined);
   assert.equal(data.result.older.count, 2);
   assert.equal(data.omitted, 12 - kept + 2);
-  assert.match(reply.hints?.join(' ') ?? '', new RegExp(`\`budget_tokens\` is too small: ${String(14 - kept)}\\.`));
+  assert.match(reply.hints?.join(' ') ?? '', new RegExp(`\`budget_tokens\` removed breaks: ${String(14 - kept)}\\.`));
   // A block is never given without its break.
   const least = await answered(t, change(3), { budget_tokens: 1 });
   assert.equal(least.data.rules.length, 1);
@@ -417,7 +417,7 @@ test('a check before the profile is confirmed says that nothing is enforced', as
   const verdict = { kind: 'proceed', checked: 1, degraded: ['profile_unconfirmed'], advice: [broken(1)], profile };
   const { reply, data } = await answered(t, change(0, { verdict }));
   assert.deepEqual(data.rules, []);
-  assert.match(data.enforcement ?? '', /Atlas stops no change here/);
+  assert.match(data.enforcement ?? '', /Thus each rule only recommends\./);
   assert.deepEqual(reply.degraded, ['profile_unconfirmed']);
 });
 

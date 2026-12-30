@@ -148,5 +148,5 @@ test('a host that answered a session and gets SIGHUP records signal, and the nex
   const context = await world.sessionStart();
   assert.match(context, /Atlas gave no answer/);
   assert.match(context, /host_stopped/);
-  assert.ok(context.includes(`did not operate from ${stopped?.at ?? ''} to `), context);
+  assert.ok(context.includes(`did not operate or check edits from ${stopped?.at ?? ''} to `), context);
 });

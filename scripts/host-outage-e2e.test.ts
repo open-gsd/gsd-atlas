@@ -238,7 +238,7 @@ test('host stopped by a signal after a session is reported next session', { skip
   const context = await world.sessionStart();
   assert.match(context, /Atlas gave no answer/);
   assert.match(context, /host_stopped/);
-  assert.ok(context.includes(`did not operate from ${stopped?.at ?? ''} to `), context);
+  assert.ok(context.includes(`did not operate or check edits from ${stopped?.at ?? ''} to `), context);
   const guide = await world.guide();
   assert.equal(guide.outages.last_reason, 'host_stopped');
   assert.deepEqual(guide.host.previous?.exit, { at: stopped?.at, reason: 'signal' });
