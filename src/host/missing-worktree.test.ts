@@ -130,7 +130,7 @@ describe('Host: a worktree the start-up passed over', () => {
     assert.deepEqual((await host.status()).indexer?.unwatched, [{ worktree: away, code: 'gone' }]);
   });
 
-  it('is forgotten once pruned, so that a new worktree there is not indexed until it is built', async (t) => {
+  it('is forgotten once pruned, and a new worktree there is indexed at its first question', async (t) => {
     const { world, away } = await twoBuilt(t);
     fs.rmSync(away, { recursive: true, force: true });
     const host = await restarted(world);
@@ -140,10 +140,10 @@ describe('Host: a worktree the start-up passed over', () => {
 
     await world.repo.git(['worktree', 'add', '--detach', away, 'HEAD']);
     world.manual.emitWorktrees();
-    const reply = await host.ask('code_find', { name: 'helper', repo: away });
-    assert.deepEqual(
-      reply.diagnostics.map((each) => each.code),
-      ['not_indexed'],
-    );
+    await eventually(async () => {
+      const reply = await host.ask('code_find', { name: 'helper', repo: away });
+      assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+      return JSON.stringify(reply.data).includes('b.toy');
+    }, 'the new worktree to be indexed (D-02)');
   });
 });

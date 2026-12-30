@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { createIndexer } from '../indexer/index.ts';
 import type { MetricsReport } from '../metrics/index.ts';
 import { THREE_FILES, makeWorld, storeIdOf, writeFiles } from './harness.test.ts';
 import type { World } from './harness.test.ts';
@@ -45,8 +46,17 @@ describe('Host: recording (MET-02, D-17)', () => {
     assert.equal(again.report.answers.total, 3);
   });
 
-  it('a code_find before any build is an answer with ok false', async (t) => {
-    const world = await makeWorld(t);
+  it('a code_find on a worktree whose first index failed is an answer with ok false', async (t) => {
+    // The first build is the one below; every later one fails.
+    let builds = 0;
+    const world = await makeWorld(t, {
+      host: {
+        indexerFactory: (deps) => {
+          const real = createIndexer(deps);
+          return { ...real, build: (worktree) => ((builds += 1) === 1 ? real.build(worktree) : Promise.reject(new Error('no index'))) };
+        },
+      },
+    });
     assert.equal((await world.ask('build', { repo: world.repo.dir })).ok, true);
     // A worktree the store does not index: the tenant answers not_indexed, which is an answer (the Host-level
     // no-store answer of plan 02-41 is not recorded, since there is no store to record into).

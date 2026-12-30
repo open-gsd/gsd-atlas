@@ -19,7 +19,16 @@ import {
 } from './recovery.ts';
 import { FUZZY_PATH_META, SCHEMA_VERSION, STORE_FILE_NAME, createSchema } from './schema.ts';
 import type { FuzzyIndex } from './schema.ts';
-import { REBUILD_PENDING_META, REBUILT_AT_META, REBUILT_MOVED_TO_META, createStore, processDegraded } from './store.ts';
+import {
+  REBUILD_PENDING_META,
+  REBUILT_AT_META,
+  REBUILT_MOVED_TO_META,
+  createStore,
+  markLiveStore,
+  processDegraded,
+  saysBuilt,
+  writeBuiltMark,
+} from './store.ts';
 import type { StoreLifecycle } from './store.ts';
 import type { FactStore, StoreDeps, StoreOptions } from './types.ts';
 
@@ -121,8 +130,8 @@ interface Connections {
 
 type Attempt =
   | { readonly kind: 'ready'; readonly conns: Connections; readonly fuzzyTrigram: boolean }
-  /** The file is damaged or not ours: the caller moves it aside. Nothing is left open. */
-  | { readonly kind: 'corrupt' }
+  /** The file is damaged or not ours: the caller moves it aside. Nothing is left open. `built`: it could still say so. */
+  | { readonly kind: 'corrupt'; readonly built: boolean }
   /** The file is a fact store of an older schema: the caller deletes it. Nothing is left open. */
   | { readonly kind: 'older' };
 
@@ -150,15 +159,16 @@ async function attemptOpen(env: OpenEnv, authority: boolean): Promise<Attempt> {
     writeDb = await openDatabase(env.file, { driver, timeoutMs });
   } catch (error) {
     // "file is not a database" surfaces on the first statement of the open policy.
-    if (authority && existed && isCorruptionError(error)) return { kind: 'corrupt' };
+    if (authority && existed && isCorruptionError(error)) return { kind: 'corrupt', built: false };
     throw error;
   }
 
   let readDb: Db | undefined;
   const giveUp = (kind: 'corrupt' | 'older'): Attempt => {
+    const lost: Attempt = kind === 'older' ? { kind } : { kind, built: saysBuilt(writeDb) };
     readDb?.close();
     writeDb.close();
-    return { kind };
+    return lost;
   };
   try {
     // D-14: a sentinel means the last writer may have died mid-batch, so check before trusting the file.
@@ -190,6 +200,7 @@ async function attemptOpen(env: OpenEnv, authority: boolean): Promise<Attempt> {
         const seed = db.prepare('INSERT OR IGNORE INTO meta (name, value) VALUES (?, ?)');
         seed.run('schema_version', String(env.schemaVersion));
         seed.run('created_by', env.version);
+        markLiveStore(db);
       });
     } else {
       // A follower leaves an existing store untouched; it reads the fuzzy-name path the leader recorded.
@@ -199,9 +210,9 @@ async function attemptOpen(env: OpenEnv, authority: boolean): Promise<Attempt> {
     if (authority) clearDirty(env.dir); // the check passed (or there was nothing to check)
     return { kind: 'ready', conns: { writeDb, readDb }, fuzzyTrigram };
   } catch (error) {
+    if (authority && existed && isCorruptionError(error)) return giveUp('corrupt');
     readDb?.close();
     writeDb.close();
-    if (authority && existed && isCorruptionError(error)) return { kind: 'corrupt' };
     throw error;
   }
 }
@@ -222,10 +233,11 @@ function removeStoreFiles(file: string): void {
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${file}${suffix}`, { force: true });
 }
 
-/** Where a damaged store file was moved aside, and when. */
+/** Where a damaged store file was moved aside, when, and whether it said that somebody built it. */
 interface MovedAside {
   readonly movedTo: string;
   readonly at: number;
+  readonly built: boolean;
 }
 
 /** What the replacement of the connections tells the open routine it runs (see `replaceConnections`). */
@@ -253,6 +265,7 @@ function noteRebuild(db: Db, moved: MovedAside | undefined): void {
     if (moved !== undefined) {
       put.run(REBUILT_MOVED_TO_META, moved.movedTo);
       put.run(REBUILT_AT_META, String(moved.at));
+      if (moved.built) writeBuiltMark(db);
     }
   });
 }
@@ -274,7 +287,7 @@ async function openWithRecovery(
   if (attempt.kind === 'corrupt') {
     const { movedTo } = quarantine(env.dir, deps.clock);
     pruneQuarantine(env.dir, KEEP_QUARANTINED);
-    moved = { movedTo, at: deps.clock.now() };
+    moved = { movedTo, at: deps.clock.now(), built: attempt.built };
     replacing?.onMoved(moved);
   } else {
     removeStoreFiles(env.file);
@@ -503,8 +516,13 @@ export async function openFactStore(
    * put right; the caller then does not claim leadership.
    */
   const recoverAfterTakeover = async (): Promise<void> => {
-    if (!isDirty(dir)) return;
+    if (!isDirty(dir)) {
+      // This process may write now, so a store that an earlier gsd-atlas built gets its mark.
+      markLiveStore(conns.writeDb);
+      return;
+    }
     if (runQuickCheck(conns.writeDb)) {
+      markLiveStore(conns.writeDb);
       clearDirty(dir);
       return;
     }
@@ -518,11 +536,12 @@ export async function openFactStore(
    * `replaceConnections`) and this rejects with an error that starts `rebuild failed:`.
    */
   lifecycle.rebuild = async (): Promise<void> => {
+    const built = saysBuilt(conns.readDb); // asked while the connections are still open
     try {
       await replaceConnections(async (replacing) => {
         const { movedTo } = quarantine(dir, deps.clock);
         pruneQuarantine(dir, KEEP_QUARANTINED);
-        const moved: MovedAside = { movedTo, at: deps.clock.now() };
+        const moved: MovedAside = { movedTo, at: deps.clock.now(), built };
         replacing.onMoved(moved);
         await replacing.beforeRecreate();
         const attempt = await attemptOpen(env, true);

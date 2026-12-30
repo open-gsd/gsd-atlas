@@ -23,11 +23,12 @@ import { SCHEMA_VERSION, STORE_FILE_NAME } from './schema.ts';
  * What the store in a directory holds:
  * - `indexed`: the current schema and at least one live overlay (also: the probe could not tell);
  * - `newer_schema`: written by a newer gsd-atlas, so the tenant answers with the `schema_too_new` message;
- * - `empty`: the current schema and no live overlay (created and never built, or rebuilt after corruption);
+ * - `built_empty`: the current schema, no live overlay, and the built mark: a question may index its worktree (D-02);
+ * - `empty`: the current schema, no live overlay and no mark (never built, or rebuilt after damage lost the mark);
  * - `older_schema`: the open path would delete and recreate it, so there is nothing to read;
  * - `unreadable`: not a database of ours (damaged, empty file, no `meta` table, or gone).
  */
-export type StoreProbe = 'indexed' | 'newer_schema' | 'empty' | 'older_schema' | 'unreadable';
+export type StoreProbe = 'indexed' | 'newer_schema' | 'built_empty' | 'empty' | 'older_schema' | 'unreadable';
 
 export interface ProbeOptions {
   /** TEST ONLY. Extra options for the read-only open (an injected SQLite driver); `readOnly` and the busy wait cannot be changed. */
@@ -67,7 +68,8 @@ export async function probeStore(location: Pick<StoreLocation, 'dir'>, options: 
     if (Number.isNaN(version)) return 'unreadable';
     if (version > SCHEMA_VERSION) return 'newer_schema';
     if (version < SCHEMA_VERSION) return 'older_schema';
-    return count(db, 'SELECT count(*) AS n FROM overlays WHERE dropped = 0') > 0 ? 'indexed' : 'empty';
+    if (count(db, 'SELECT count(*) AS n FROM overlays WHERE dropped = 0') > 0) return 'indexed';
+    return count(db, "SELECT count(*) AS n FROM meta WHERE name = 'built'") > 0 ? 'built_empty' : 'empty';
   } catch (error) {
     return classify(error);
   } finally {

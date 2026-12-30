@@ -520,6 +520,8 @@ export interface StoreStatus {
   readonly schemaVersion: number;
   readonly worktrees: readonly WorktreeStatus[];
   readonly sizeBytes: number;
+  /** True when somebody built this repository (see `FactStore.markBuilt`). It stays when every overlay is dropped. */
+  readonly built: boolean;
   /** Whether this process holds the writer lease. */
   readonly writerLeaseHeld: boolean;
   /**
@@ -580,6 +582,12 @@ export interface FactStore {
   maintain(budgetMs: number, options?: StoreMaintainOptions): Promise<MaintenanceResult>;
 
   status(): Promise<StoreStatus>;
+
+  /**
+   * Remember that somebody built this repository (D-02), so that a question about a worktree the store does not know may
+   * index it. A second call changes nothing. Needs write authority: a follower gets `WriterBusy`.
+   */
+  markBuilt(): Promise<void>;
 
   close(): Promise<void>;
 }

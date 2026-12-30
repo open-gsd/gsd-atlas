@@ -150,7 +150,7 @@ describe('Host: repository selection', () => {
     await built(world);
     const linked = await world.addWorktree('feature');
     const before = await world.ask('code_find', { name: 'helper', cwd: linked });
-    assert.deepEqual(codes(before), ['not_indexed'], 'the linked worktree is not indexed until it is built');
+    assert.deepEqual(codes(before), [], 'the first question indexes the linked worktree of a built repository (D-02)');
 
     const reply = await world.ask('build', { cwd: linked });
     assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
