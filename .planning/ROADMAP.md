@@ -243,7 +243,7 @@ Plans:
 **Evaluation item (PRD 14.2 item 1, alpha indexer vs codegraph):** run the shadow comparison on gsd-core at a recorded commit, by question kind, against the TypeScript compiler tier and the files that import a name (ADR 60 decision 9) as references, recording agreement, gaps, freshness catch-up in events, database size and peak memory per worktree, and report it to the Open GSD team. The alpha back-end stays behind the seam; no winner is declared, and changing routing after the team's call is configuration. The Swift half runs in Phase 9.
 **Evaluation item (ADR 60, what else has to change):** run the commit cases on gsd-core and this repository, each up to a recorded commit: the eight published commits of issue 60 come first and have to give their author's lists, then a person reads the keys of twenty cases, and once both back-ends answer `touch` the four answerers take the same cases and the report goes to the Open GSD team beside the comparison above. It changes no routing and fails no check, and a report that says which cases could not be answered completes it.
 **Research needed at plan time:** HIGH. The codegraph child-process host on its bundled Node; database location per worktree (SUMMARY open question 7); whether `sync` works on a database copied from a sibling worktree; the node-kind vocabulary map; identity stability across re-index; re-index cost per worktree; which daemon switch the codegraph library honours; what it costs codegraph and the alpha back-end to move to each case's parent commit, and how an answerer is kept from seeing later commits.
-**Plans:** 10/65 plans executed
+**Plans:** 14/65 plans executed
 
 Plans:
 **Wave 1**
@@ -261,10 +261,10 @@ Plans:
 - [x] 06-24-PLAN.md — Bring the 7.x side of the compiler worker to the level of the 6.x side (wave 2)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 06-03-PLAN.md — Index a new worktree of a built repository at its first question (wave 3)
-- [ ] 06-06-PLAN.md — Stop the Indexer from doing the same work twice (wave 3)
-- [ ] 06-14-PLAN.md — Keep two things that a restart or a switched-off download loses today (wave 3)
-- [ ] 06-15-PLAN.md — Remove only what was installed, and pick up changed settings (wave 3)
+- [x] 06-03-PLAN.md — Index a new worktree of a built repository at its first question (wave 3)
+- [x] 06-06-PLAN.md — Stop the Indexer from doing the same work twice (wave 3)
+- [x] 06-14-PLAN.md — Keep two things that a restart or a switched-off download loses today (wave 3)
+- [x] 06-15-PLAN.md — Remove only what was installed, and pick up changed settings (wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 06-04-PLAN.md — Forget worktrees by comparing the store with git (wave 4)
@@ -490,7 +490,7 @@ Phases execute in numeric order: 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 �
 |-------|----------------|--------|-----------|
 | 4. Resident Guide, Hook Path and Environment Profile | 29/29 | Complete    | 2026-12-23 |
 | 5. Rulebook and Node/TypeScript SDK Facts: First Block and Redirect | 69/69 | Complete    | 2026-12-25 |
-| 6. Code Map, codegraph Adapter and Code History | 10/65 | In Progress | - |
+| 6. Code Map, codegraph Adapter and Code History | 14/65 | In Progress | - |
 | 7. Memory beside MemPalace | 0/TBD | Not started | - |
 | 8. Grilling and Completeness through gsd-core | 0/TBD | Not started | - |
 | 9. Apple SDK Set: Exact Facts and the Parser Tier | 0/TBD | Not started | - |
