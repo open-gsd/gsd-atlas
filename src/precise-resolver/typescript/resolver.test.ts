@@ -8,10 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import type { TestContext } from 'node:test';
+import ts from 'typescript';
 import { allowAll, compilerWorkerShape, createRealRunner } from '../../command-runner/index.ts';
 import type { CommandRunner, CommandSpec } from '../../command-runner/index.ts';
 import { PROTOCOL_VERSION } from '../../facts/index.ts';
-import type { Envelope, LocatedSymbol, OverlaySnapshot, PreciseFacts, RefSiteKey, ResolutionContext, SymbolLookup } from '../../facts/index.ts';
+import type { Envelope, LocatedSymbol, OverlaySnapshot, PreciseFacts, RefSiteKey, ResolutionContext, ResolvedRelation, SymbolLookup } from '../../facts/index.ts';
 import { createGrammarEngine } from '../../grammar-engine/index.ts';
 import { createHost } from '../../host/index.ts';
 import type { Host, HostOptions } from '../../host/index.ts';
@@ -19,7 +20,7 @@ import { createManualEventSource } from '../../indexer/index.ts';
 import { createTempGitRepo, installTypeScript7, installTypeScript7Program, makeTempDir, realPath } from '../../test-kit/index.ts';
 import type { TempDir, TempGitRepo } from '../../test-kit/index.ts';
 import { definePreciseResolverContract } from '../contract.ts';
-import type { PreciseResolverSubject } from '../contract.ts';
+import type { PreciseResolverSubject, RelationCase, RelationRow } from '../contract.ts';
 import { bundledCompilerDir, createTypeScriptResolver, createTypeScriptTier, mapTarget, resolveWorkerPath, resolveWorkerUrl } from './index.ts';
 import type { PreciseTier, TypeScriptResolver } from './index.ts';
 
@@ -476,41 +477,251 @@ after(async () => {
   for (const project of projects) project.cleanup();
 });
 
-/** A subject over the fixture project: the real worker, and a lookup that knows a symbol spanning every file. */
-function contractSubject(): PreciseResolverSubject {
-  const project = writeProject(FIXTURE);
-  projects.push(project);
-  let closes = 0;
-  const resolver = createTypeScriptResolver({
-    runner: workerRunner(),
-    worktree: project.dir,
-    project: () => factsFor(),
-    onCleanup: () => {
-      closes += 1;
+/** The compiler a subject of the contract uses: the bundled 6.0.3, or a TypeScript 7.1 the project installed (plan 06-24). */
+type Generation = 'typescript 6' | 'typescript 7';
+
+const SEVEN_FACTS: PreciseFacts = { ...factsFor(), compiler: { source: 'project', version: '7.1.2', dir: 'node_modules/typescript', case: 'project-7-sync' } };
+
+/** The compiler that answered each run of a TypeScript 7 subject, so that a quiet fall back to the bundled one is seen. */
+const answeredSeven: Array<string | undefined> = [];
+
+const lines = (...text: string[]): string => `${text.join('\n')}\n`;
+
+/** One pair of files per case of the contract: what a case asks about and what that file refers to. */
+const RELATION_FILES: Readonly<Record<string, string>> = {
+  'src/rel/base.cts': lines(
+    'export interface Shape {',
+    '  area(): number;',
+    '}',
+    'export interface Named {',
+    '  name: string;',
+    '}',
+    'export class Plain {',
+    '  value = 0;',
+    '  size(): number {',
+    '    return 0;',
+    '  }',
+    '  static make(): void {}',
+    '}',
+    'export class Box<T> {',
+    '  item: T | undefined;',
+    '}',
+  ),
+  'src/rel/class.cts': lines(
+    "import { Named, Plain, Shape } from './base.cjs';",
+    'export class Sub extends Plain implements Shape, Named {',
+    "  name = 'sub';",
+    '  value = 1;',
+    '  area(): number {',
+    '    return 1;',
+    '  }',
+    '  size(): number {',
+    '    return 2;',
+    '  }',
+    '  static make(): void {}',
+    '}',
+  ),
+  'src/rel/alias.cts': lines("import type { Shape as Outline } from './base.cjs';", 'export interface Square extends Outline {}'),
+  // `Outside` is declared above the worktree, `Error` and `PromiseLike` in the compiler's own libraries.
+  'src/rel/library.cts': lines(
+    "import { Outside } from '../../../outside/types.js';",
+    "import { Plain } from './base.cjs';",
+    'export class Boom extends Error {',
+    "  override message = 'boom';",
+    '}',
+    'export interface Later extends PromiseLike<number> {}',
+    'export class Far extends Outside {',
+    '  reach(): void {}',
+    '}',
+    'export class Near extends Plain {}',
+  ),
+  'src/rel/merged.cts': lines('export interface Store {', '  a(): void;', '}'),
+  'src/rel/augment.cts': lines('export {};', "declare module './merged.cjs' {", '  interface Store {', '    b(): void;', '  }', '}'),
+  'src/rel/memory.cts': lines("import type { Store } from './merged.cjs';", 'export class Memory implements Store {', '  a(): void {}', '  b(): void {}', '}'),
+  'src/rel/generic.cts': lines("import { Box } from './base.cjs';", 'export class Text extends Box<string> {', "  override item = 'text';", '}'),
+  'src/rel/abstract.cts': lines(
+    'export abstract class Template {',
+    '  abstract build(): void;',
+    '  abstract get kind(): string;',
+    '  protected kept = 0;',
+    '  get size(): number {',
+    '    return this.kept;',
+    '  }',
+    '  set size(value: number) {',
+    '    this.kept = value;',
+    '  }',
+    '}',
+    'export class Concrete extends Template {',
+    '  build(): void {}',
+    '  get kind(): string {',
+    "    return 'concrete';",
+    '  }',
+    '  get size(): number {',
+    '    return 1;',
+    '  }',
+    '}',
+  ),
+  'src/rel/tagged.mjs': lines("/** @import { Shape } from './base.cjs' */", '/** @implements {Shape} */', 'export class Tagged {', '  area() {', '    return 1;', '  }', '}'),
+};
+
+const row = (from: string, relation: RelationRow[1], to: string): RelationRow => [`src/rel/${from}`, relation, `src/rel/${to}`];
+
+/** The relation cases both compilers pass. Where the two answer in another way on purpose, the case holds both answers. */
+function relationCases(generation: Generation): readonly RelationCase[] {
+  return [
+    {
+      title: 'a class that extends another, implements two interfaces and overrides a method and a property',
+      files: ['src/rel/class.cts'],
+      rows: [
+        row('class.cts#Sub', 'extends', 'base.cts#Plain'),
+        row('class.cts#Sub', 'implements', 'base.cts#Shape'),
+        row('class.cts#Sub', 'implements', 'base.cts#Named'),
+        row('class.cts#Sub.value', 'overrides', 'base.cts#Plain.value'),
+        row('class.cts#Sub.size', 'overrides', 'base.cts#Plain.size'),
+      ],
     },
-  });
-  live.push(resolver);
-  const everything: SymbolLookup = {
-    find: async () => [],
-    // `compute` of lib.cts and of other.cts, as the grammar tier stores it: the declaration without its `export`.
-    findIn: async (p, name) => [{ repo: 'r', path: p, qualifiedName: name, kind: 'function', span: span(0, 7, 2, 1) }],
-  };
+    { title: 'an interface that extends an interface of another file through an alias', files: ['src/rel/alias.cts'], rows: [row('alias.cts#Square', 'extends', 'base.cts#Shape')] },
+    { title: 'a base type from a declaration file outside the repository gives no row', files: ['src/rel/library.cts'], rows: [row('library.cts#Near', 'extends', 'base.cts#Plain')] },
+    {
+      title: 'every declaration of a merged interface is a target',
+      files: ['src/rel/memory.cts'],
+      rows: [row('memory.cts#Memory', 'implements', 'merged.cts#Store'), row('memory.cts#Memory', 'implements', 'augment.cts#Store')],
+    },
+    {
+      title: 'a generic base class with type arguments is the target itself',
+      files: ['src/rel/generic.cts'],
+      rows: [row('generic.cts#Text', 'extends', 'base.cts#Box'), row('generic.cts#Text.item', 'overrides', 'base.cts#Box.item')],
+    },
+    {
+      title: 'abstract members and accessors are matched by name to the member they override',
+      files: ['src/rel/abstract.cts'],
+      rows: [
+        row('abstract.cts#Concrete', 'extends', 'abstract.cts#Template'),
+        row('abstract.cts#Concrete.build', 'overrides', 'abstract.cts#Template.build'),
+        row('abstract.cts#Concrete.kind', 'overrides', 'abstract.cts#Template.kind'),
+        row('abstract.cts#Concrete.size', 'overrides', 'abstract.cts#Template.size'),
+      ],
+    },
+    {
+      // TypeScript 7 reads `@implements` of a JavaScript file as the class's own heritage clause; 6.x keeps it a comment.
+      title: 'an @implements tag of a JavaScript class',
+      files: ['src/rel/tagged.mjs'],
+      rows: generation === 'typescript 7' ? [row('tagged.mjs#Tagged', 'implements', 'base.cts#Shape')] : [],
+    },
+  ];
+}
+
+/**
+ * The store's lookup for a project on disk: the classes, interfaces, functions and members of a file with their extents,
+ * read with the bundled compiler whichever compiler the resolver under test uses.
+ */
+function declarationsOn(dir: string): SymbolLookup {
   return {
-    // The subject's environment supplies the lookup the store would pass, whatever the contract passes.
-    resolver: { id: resolver.id, resolve: (overlay, context, sites) => resolver.resolve(overlay, context, sites, everything) },
-    overlay: NO_OVERLAY,
-    context: CONTEXT,
-    resolvable: [site('src/user.cts', 6, 9, 'compute'), site('src/user.cts', 6, 22, 'calc')],
-    unresolvable: site('src/user.cts', 0, 0, 'nothing'),
-    closeCount: () => closes,
+    find: async () => [],
+    findIn: async (p, name) => {
+      const file = path.join(dir, p);
+      if (!fs.existsSync(file)) return [];
+      const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+      const found: LocatedSymbol[] = [];
+      const visit = (node: ts.Node, owner: string | undefined): void => {
+        const kind = ts.isClassDeclaration(node)
+          ? 'class'
+          : ts.isInterfaceDeclaration(node)
+            ? 'interface'
+            : ts.isFunctionDeclaration(node)
+              ? 'function'
+              : ts.isMethodDeclaration(node) || ts.isMethodSignature(node) || ts.isAccessor(node)
+                ? 'method'
+                : ts.isPropertyDeclaration(node) || ts.isPropertySignature(node)
+                  ? 'property'
+                  : undefined;
+        const own = kind === undefined ? undefined : (node as ts.NamedDeclaration).name?.getText(source);
+        if (kind !== undefined && own === name) {
+          const from = source.getLineAndCharacterOfPosition(node.getStart(source));
+          const to = source.getLineAndCharacterOfPosition(node.getEnd());
+          const member = kind === 'method' || kind === 'property';
+          const qualifiedName = member && owner !== undefined ? `${owner}.${own}` : own;
+          found.push({ repo: 'r', path: p, qualifiedName, kind, span: span(from.line, from.character, to.line, to.character) });
+        }
+        const inner = ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node) ? node.name?.text : owner;
+        ts.forEachChild(node, (child) => visit(child, inner));
+      };
+      visit(source, undefined);
+      return found;
+    },
   };
 }
 
-definePreciseResolverContract('typescript adapter (real worker)', contractSubject);
+/** A project of the contract in `repo` under a folder of its own, with a declaration file beside it that is outside the worktree. */
+function contractProject(generation: Generation): { readonly root: string; readonly files: Readonly<Record<string, string>> } {
+  const tmp = makeTempDir();
+  projects.push(tmp);
+  const holder = realPath(tmp.path);
+  const root = path.join(holder, 'repo');
+  const config = JSON.stringify({ compilerOptions: { module: 'nodenext', moduleResolution: 'nodenext', strict: true, target: 'es2022', allowJs: true }, include: ['src'] });
+  const files = { ...FIXTURE, ...RELATION_FILES, 'tsconfig.json': config };
+  writeFiles(root, files);
+  writeFiles(holder, { 'outside/types.d.ts': lines('export declare class Outside {', '  reach(): void;', '}') });
+  if (generation === 'typescript 7') {
+    installTypeScript7(root);
+    installTypeScript7Program(root);
+  }
+  return { root, files };
+}
+
+/** A subject over the fixture project: the real worker, and a lookup that knows a symbol spanning every file. */
+function contractSubject(generation: Generation): () => PreciseResolverSubject {
+  return () => {
+    const { root, files } = contractProject(generation);
+    const facts = generation === 'typescript 7' ? SEVEN_FACTS : factsFor();
+    let closes = 0;
+    const resolver: TypeScriptResolver = createTypeScriptResolver({
+      runner: workerRunner(),
+      worktree: root,
+      project: () => facts,
+      onCleanup: () => {
+        closes += 1;
+        const compiler = resolver.info()?.compiler;
+        if (generation === 'typescript 7' && compiler !== undefined) answeredSeven.push(`${compiler.version} ${compiler.source}`);
+      },
+    });
+    live.push(resolver);
+    const everything: SymbolLookup = {
+      find: async () => [],
+      // `compute` of lib.cts and of other.cts, as the grammar tier stores it: the declaration without its `export`.
+      findIn: async (p, name) => [{ repo: 'r', path: p, qualifiedName: name, kind: 'function', span: span(0, 7, 2, 1) }],
+    };
+    const declarations = declarationsOn(root);
+    const overlay: OverlaySnapshot = { id: 'contract-1', pathToHash: new Map(Object.keys(files).map((rel) => [rel, `h0:${rel}`])) };
+    return {
+      // The subject's environment supplies the lookup the store would pass, whatever the contract passes.
+      resolver: {
+        id: resolver.id,
+        resolve: (given, context, sites) => resolver.resolve(given, context, sites, everything),
+        relations: (given, context, asked) => resolver.relations?.(given, context, asked, declarations) as AsyncIterable<ResolvedRelation>,
+      },
+      overlay,
+      context: CONTEXT,
+      resolvable: [site('src/user.cts', 6, 9, 'compute'), site('src/user.cts', 6, 22, 'calc')],
+      unresolvable: site('src/user.cts', 0, 0, 'nothing'),
+      closeCount: () => closes,
+      dispose: () => resolver.close(),
+    };
+  };
+}
+
+for (const generation of ['typescript 6', 'typescript 7'] as const) {
+  definePreciseResolverContract(generation, contractSubject(generation), { relations: relationCases(generation) });
+}
 
 describe('contract suite', () => {
   it('contract suite ran against the real worker: every subject started its own resolver', () => {
-    assert.ok(live.length >= 10, `${String(live.length)} subjects`);
+    assert.ok(live.length >= 20, `${String(live.length)} subjects`);
+  });
+
+  it('every typescript 7 subject was answered by the project compiler, never by the bundled one', () => {
+    assert.ok(answeredSeven.length >= 10, `${String(answeredSeven.length)} runs`);
+    assert.deepEqual([...new Set(answeredSeven)], ['7.1.2 project']);
   });
 });
 
