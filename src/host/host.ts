@@ -788,6 +788,8 @@ export function createHost(options: HostOptions): Host {
     sharedDir: config.rules?.sharedDir,
     configIgnored: options.configIgnored === true,
     clock,
+    // The Guide, composed below, opens the session ledger. The exceptions to review are kept in it.
+    reviews: () => guide.keptLedger(),
   });
   /** The rule sets being loaded. */
   const loading = new Set<Promise<unknown>>();

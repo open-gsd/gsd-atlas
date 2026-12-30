@@ -15,12 +15,11 @@ import type { Ledger } from '../guide/index.ts';
 import { BUILTIN_FAMILIES, createFolderReader } from '../rulebook/index.ts';
 import { parseNodeApi } from '../sdk/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
-import { openDatabase } from '../sqlite/index.ts';
 import { FakeClock, createTempGitRepo, makeTempDir } from '../test-kit/index.ts';
 import { resolveRepository } from './route.ts';
 import type { Resolved } from './route.ts';
 import { createRuleSets, rulesRequest } from './rules.ts';
-import type { RulesRequestDeps, RuleSets, RuleSetsOptions } from './rules.ts';
+import type { ReviewStore, RulesRequestDeps, RuleSets, RuleSetsOptions } from './rules.ts';
 import type { HostOrigin } from './types.ts';
 
 const AT = '2026-01-01T00:00:00Z';
@@ -443,14 +442,22 @@ function keptReviews(t: TestContext) {
   const tmp = makeTempDir();
   t.after(() => tmp.cleanup());
   const file = path.join(tmp.path, 'guide', 'ledger.db');
+  const open = async (): Promise<Ledger> => tmp.adopt(await openLedger({ file, clock: new FakeClock() }));
+  /** Every worktree and hash of rules that a list was written under. */
+  const written = new Map<string, readonly [string, string, string]>();
   return {
-    file,
-    async host(options: Partial<Omit<RuleSetsOptions, 'catalog'>> = {}) {
-      const ledger: Ledger = tmp.adopt(await openLedger({ file, clock: new FakeClock() }));
-      const { sets } = ruleSets(t, { ...options, reviews: () => Promise.resolve(ledger) });
+    async host() {
+      const ledger = await open();
+      const reviews: ReviewStore = {
+        exceptionReviews: ledger.exceptionReviews,
+        setExceptionReviews(repository, worktree, seen, ids) {
+          written.set(`${repository}\n${worktree}\n${seen}`, [repository, worktree, seen]);
+          ledger.setExceptionReviews(repository, worktree, seen, ids);
+        },
+      };
+      const { sets } = ruleSets(t, { reviews: () => Promise.resolve(reviews) });
       return {
         sets,
-        ledger,
         async stop(): Promise<void> {
           await sets.close();
           ledger.close();
@@ -458,12 +465,12 @@ function keptReviews(t: TestContext) {
       };
     },
     /** The ids in the file, whatever rules they were found under. */
-    async stored(): Promise<readonly unknown[]> {
-      const db = tmp.adopt(await openDatabase(file, { timeoutMs: 1000 }));
+    async stored(): Promise<readonly string[]> {
+      const ledger = await open();
       try {
-        return db.prepare('SELECT id FROM exception_reviews ORDER BY id').all().map((row) => row.id);
+        return [...new Set([...written.values()].flatMap((under) => ledger.exceptionReviews(...under)))].sort();
       } finally {
-        db.close();
+        ledger.close();
       }
     },
   };

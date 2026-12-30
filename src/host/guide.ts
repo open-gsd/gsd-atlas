@@ -194,6 +194,11 @@ export interface HostGuide {
    * and when each agent host was last heard.
    */
   statusParts(repo: Resolved): Promise<Pick<StatusGuideFacts, 'rules' | 'surfaces'>>;
+  /**
+   * The session ledger, for what else the Host keeps in it. It makes none: reading the rules writes no new file.
+   * Undefined: there is none yet, or it can not be opened now.
+   */
+  keptLedger(): Promise<Ledger | undefined>;
   close(): Promise<void>;
 }
 
@@ -1184,6 +1189,11 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         ...(rules === undefined || (rules.facts === undefined && rules.unreadable.length === 0) ? {} : { rules }),
         ...(surfaces === undefined ? {} : { surfaces }),
       };
+    },
+
+    async keptLedger() {
+      const there = opening !== undefined || (stateDir !== undefined && fs.existsSync(path.join(stateDir, ...LEDGER)));
+      return there ? ledgerNow() : undefined;
     },
 
     // The log is read each time, so what waits in it is what no session has been told of at this moment.
