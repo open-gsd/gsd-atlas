@@ -720,13 +720,13 @@ describe('status: the lines of the Code Map', () => {
   it('says each back-end in words, then which questions it answers', () => {
     assert.deepEqual(codeMapLines(CODE_MAP), [
       'code map: alpha 1.2.3: grammar and precise tiers, no change waits to be read',
-      'code map: definitions go to alpha',
-      'code map: no part answers dead code',
+      'code map: Atlas asks alpha about definitions',
+      'code map: Atlas has no part for dead code',
     ]);
-    assert.equal(linesOf({ state: 'behind', synced: 'behind', tiers: ['grammar'] })[0], 'code map: alpha 1.2.3: grammar tier, may be behind the files');
+    assert.equal(linesOf({ state: 'behind', synced: 'behind', tiers: ['grammar'] })[0], 'code map: alpha 1.2.3: grammar tier, can be behind the files');
     assert.equal(
       linesOf({ synced: 'none', as_of: 'last_request' })[0],
-      'code map: alpha 1.2.3: grammar and precise tiers, has read nothing, as at its last request',
+      'code map: alpha 1.2.3: grammar and precise tiers, has not read the files, as it was at the last use of the worktree',
     );
   });
 
@@ -746,7 +746,10 @@ describe('status: the lines of the Code Map', () => {
         { kind: 'impact', languages: ['javascript'], back_ends: ['alpha'] },
       ],
     });
-    assert.deepEqual(lines, ['code map: impact (typescript) go to codegraph, then alpha, with alpha asked beside', 'code map: impact (javascript) go to alpha']);
+    assert.deepEqual(lines, [
+      'code map: Atlas asks codegraph, then alpha, about impact (typescript), and also asks alpha, to compare',
+      'code map: Atlas asks alpha about impact (javascript)',
+    ]);
   });
 
   it('are eight at most', () => {

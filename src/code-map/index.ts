@@ -14,8 +14,10 @@ import type { BackEnd, BackEndId, SdkDeps, TargetRef, TouchAnswer } from './type
 
 export { askMap } from './ask.ts';
 export type { AskOptions, MapAnswer, MapQuestion } from './ask.ts';
-export { createAlphaBackEnd } from './alpha/adapter.ts';
-export type { AlphaDeps } from './alpha/adapter.ts';
+export { createAlphaBackEnd, createAlphaStatus } from './alpha/adapter.ts';
+export type { AlphaDeps, AlphaState } from './alpha/adapter.ts';
+export { mapStatus } from './status.ts';
+export type { MapStatusDeps } from './status.ts';
 export { isTestPath } from './affected-tests.ts';
 export type { ReadText } from './checked.ts';
 export { GAPS, INCOMPLETE_LINE, INCOMPLETE_WHY, TEST_NOTES } from './messages.ts';

@@ -30,6 +30,7 @@ export type {
   AdrLookup,
   AdrPort,
   AdrStatus,
+  CodeMapState,
   Edge,
   ExplainPort,
   FreshPort,

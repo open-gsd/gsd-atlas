@@ -221,6 +221,33 @@ export interface WorktreeStateLike {
 }
 
 /**
+ * The Code Map as `status` shows it (plan 06-35). Ids of back-ends, words of closed lists and versions only: no path, and
+ * no text of a failure.
+ */
+export interface CodeMapState {
+  readonly back_ends: readonly {
+    readonly id: string;
+    readonly state: 'ready' | 'not_installed' | 'starting' | 'behind' | 'failed' | 'off';
+    readonly version: string | null;
+    readonly tiers: readonly string[];
+    /** Whether it has read the files as they are now. */
+    readonly synced: 'current' | 'behind' | 'none';
+    /** Why it failed. */
+    readonly reason?: 'no_index' | 'closed' | 'internal_error';
+    /** Present when the worktree does not wake for the question: the state is what it was then. */
+    readonly as_of?: 'last_request';
+  }[];
+  /** The back-ends asked for each kind of question, in order; none where Atlas answers no such question. */
+  readonly routing: readonly {
+    readonly kind: string;
+    readonly languages: readonly string[];
+    readonly back_ends: readonly string[];
+    /** Asked beside the answer, to count where the two disagree. */
+    readonly shadow?: string;
+  }[];
+}
+
+/**
  * The state `atlas_status` reports, read through ports the Host injects. Query reads no repository content to
  * answer it, and the answer carries counts and flags only.
  */
@@ -241,6 +268,8 @@ export interface StatusPort {
   recentInternalError?(): boolean;
   /** The resident host's part of the answer, for the worktree asked about. Absent, or undefined: no resident host. */
   guide?(worktree: string | undefined): Promise<GuideStatus | undefined>;
+  /** The Code Map for one worktree, from memory: nothing is started or woken to answer it. Absent: no Code Map is shown. */
+  codeMap?(worktree: string): Promise<CodeMapState>;
 }
 
 /** The state of the precise tier as `code_explain` reports it (plan 03-26). All are fixed words. */
