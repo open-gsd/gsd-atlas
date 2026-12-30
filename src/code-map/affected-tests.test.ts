@@ -177,3 +177,68 @@ test('a target that is a test has no tests of its own, and nothing fails', async
   assert.deepEqual(answer.gaps, []);
   assert.deepEqual(made.read, [], 'the name of a test is not searched');
 });
+
+/** The tests that are listed by their text for the one target `target`, among the files of the world. */
+async function byText(target: string, files: Readonly<Record<string, string>>): Promise<string[]> {
+  const answer = await world({ targets: [defined(target)], files }).touch();
+  return paths(answer.tests?.items ?? []);
+}
+
+const TWO_INDEXES = {
+  'a/index.ts': '',
+  'b/index.ts': '',
+  'test/a.ts': "spawn('node', ['../a/index.ts']);\n",
+  'test/word.ts': 'const index = 0;\n',
+};
+
+test('a name that two files have is searched for with its folder', async () => {
+  assert.deepEqual(await byText('a/index.ts', TWO_INDEXES), ['test/a.ts']);
+  assert.deepEqual(await byText('b/index.ts', TWO_INDEXES), []);
+});
+
+test('a name that one file has is searched for bare', async () => {
+  assert.deepEqual(await byText('a/store.ts', { 'a/store.ts': '', 'test/word.ts': 'store\n' }), ['test/word.ts']);
+});
+
+test('folders are added until one file has the name', async () => {
+  const files = {
+    'x/lib/index.ts': '',
+    'y/lib/index.ts': '',
+    'z/lib/index.ts': '',
+    'test/folder.ts': "'lib/index'\n",
+    'test/x.ts': "'../x/lib/index'\n",
+    'test/y.ts': "'../y/lib/index'\n",
+  };
+  assert.deepEqual(await byText('x/lib/index.ts', files), ['test/x.ts']);
+});
+
+test('a file in the root whose name others have is searched for with its ending', async () => {
+  const files = { 'index.ts': '', 'a/index.ts': '', 'test/root.ts': "run('index.ts');\n", 'test/word.ts': 'index\n' };
+  assert.deepEqual(await byText('index.ts', files), ['test/root.ts']);
+});
+
+test('a path is found with either separator, and a hyphen is part of a name in it', async () => {
+  const files = {
+    'map/index.ts': '',
+    'b/index.ts': '',
+    'test/doubled.ts': "'map\\\\index.ts'\n",
+    'test/other.ts': "'code-map/index'\n",
+    'test/raw.ts': 'String.raw`..\\map\\index`\n',
+    'test/suffixed.ts': "'map/index-old'\n",
+  };
+  assert.deepEqual(await byText('map/index.ts', files), ['test/doubled.ts', 'test/raw.ts']);
+});
+
+test('each file is listed with the targets that its text names, and their lines', async () => {
+  const answer = await world({
+    targets: [defined('a/index.ts', 'first'), defined('b/index.ts', 'second')],
+    files: { ...TWO_INDEXES, 'test/both.ts': "'b/index'\n\n'a/index'\n" },
+  }).touch();
+  assert.deepEqual(
+    answer.tests?.items.map((file) => [file.path, file.lines, file.of.map((target) => target.name)]),
+    [
+      ['test/a.ts', [1], ['first']],
+      ['test/both.ts', [1, 3], ['first', 'second']],
+    ],
+  );
+});
