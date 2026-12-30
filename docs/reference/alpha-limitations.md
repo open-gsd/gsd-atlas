@@ -46,7 +46,7 @@ A language module can declare a `precise.command`. It runs only after the user a
 
 - **Windows.** Windows is not supported in the alpha; see [Platforms](#platforms).
 - **Rule packs.** No rule pack is downloaded or shipped. The rules are the built-in ones, the files under a repository's `okf/` folder and the person's shared rule folder.
-- **Three of the Guide's questions.** `atlas_history`, `atlas_plan` and `atlas_review`, and the same words of `gsd-atlas ask`, answer `not_built`. A decision told with `atlas_tell` is not added to a memory.
+- **Two of the Guide's questions.** `atlas_plan` and `atlas_review`, and the same words of `gsd-atlas ask`, answer `not_built`. A decision told with `atlas_tell` is not added to a memory.
 - **A TypeScript 7.0 resolver.** A 7.0 project is answered by the shipped 6.0.3 compiler.
 - **An importer for a module's `precise.command`.** The command is gated by approval and only its exit status, signal, time-out flag and duration are reported.
 - **Submission or automatic intake of diagnostics.** A diagnostics report and a bug bundle are files on this machine. Nothing is submitted.

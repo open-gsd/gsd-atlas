@@ -14,7 +14,8 @@ import { allowAll, createRealRunner } from '../src/command-runner/index.ts';
 import { PROTOCOL_VERSION } from '../src/host-client/index.ts';
 import { createTempGitRepo, makeTempDir } from '../src/test-kit/index.ts';
 import type { TempGitRepo } from '../src/test-kit/index.ts';
-import { maskNonce } from './test-helpers/fixture-repo.ts';
+import { CLI_BIN, maskNonce } from './test-helpers/fixture-repo.ts';
+import { pinTestHookPort } from './test-helpers/hook-port.ts';
 import { startMcp } from './test-helpers/mcp-client.ts';
 import type { Envelope, McpClient } from './test-helpers/mcp-client.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
@@ -57,6 +58,7 @@ async function serve(t: TestContext, prepare: (repo: TempGitRepo) => Promise<voi
     tmp.cleanup();
     repo.cleanup();
   });
+  pinTestHookPort(env);
   await prepare(repo);
   const composed = composeHost({ cwd: tmp.path, env: { ...process.env, ...env }, home: env['HOME'] as string, stderr: { write: () => true } });
   try {
@@ -288,4 +290,29 @@ test('atlas_history follows a symbol by the lines it has in the commit', async (
   const unknown = await history(server, { symbols: ['nobody'] });
   assert.deepEqual(changes(unknown).lists, []);
   assert.deepEqual(codes(unknown), ['symbol_not_found']);
+});
+
+test('tool and CLI give the same history answer', async (t) => {
+  const { server, repo, env, outside } = await serve(t, twelveCommits);
+  const runner = createRealRunner({ decide: allowAll });
+  const decoder = new TextDecoder();
+  const cli = async (args: readonly string[]): Promise<string> => {
+    const run = await runner.run({ executable: process.execPath, args: [CLI_BIN, 'ask', 'history', ...args, '--repo', repo.dir], cwd: outside, env });
+    assert.equal(run.exitCode, 0, decoder.decode(run.stderr));
+    return decoder.decode(run.stdout).trim();
+  };
+  const same = async (flags: readonly string[], args: Record<string, unknown>): Promise<Envelope> => {
+    const line = await cli(flags);
+    const call = await server.callTool('atlas_history', { ...args, worktree: repo.dir });
+    assert.equal(maskNonce(line), maskNonce(call.result.content[0]?.text ?? ''), `the CLI line and the tool text differ for ${flags.join(' ')}`);
+    return call.envelope;
+  };
+
+  const first = onlyList(await same(['--path', 'a.ts'], { paths: ['a.ts'] }));
+  assert.equal(first.commits.length, 10);
+  const cursor = first.cursor as string;
+  assert.equal(onlyList(await same(['--path', 'a.ts', '--cursor', cursor], { paths: ['a.ts'], cursor })).commits.length, 2);
+  const symbol = onlyList(await same(['--symbol', 'version'], { symbols: ['version'] }));
+  assert.equal(symbol.symbol, 'version');
+  assert.equal(symbol.total, 12);
 });
