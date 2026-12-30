@@ -92,13 +92,13 @@ The test result below is from `node --test scripts/ste100.test.ts`. A reviewer w
 
 ## Results of plan 06-20: the skills and the project instructions
 
-The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts has not checked these rows yet. A text in an open row is not conformant yet.
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts checked them and found points on meaning and words. The texts were then corrected. The reviewer did not read them again after these corrections.
 
 | Text | Test result | Reviewer result | What was changed |
 |------|-------------|-----------------|------------------|
-| `skills/gsd-atlas/SKILL.md` | pass | open | One instruction in a sentence. The description is six sentences. "advising only" is "Atlas only recommends", as in the tool descriptions. "report" is "tell a person". The degraded codes are in four list items by subject. The headings did not change, because a test asks for them. |
-| `skills/gsd-atlas-module-author/SKILL.md` | pass | open | Wording only. "module" is "language module", as the glossary asks. "the extractor" is "the Grammar Engine". Long sentences are lists. "vocabulary" is "capture names". The headings "What a module is", "The query files and the capture vocabulary" and "Before you hand it back" have new words. |
-| `.claude/CLAUDE.md` | pass | open | The same instructions, one in a sentence. Commands, paths and names did not change. "Test one file" is "Tests of one file". The headings "Things that are easy to miss" and "How to work here" have new words. The comment for maintainers did not change. |
+| `skills/gsd-atlas/SKILL.md` | pass | pass | One instruction in a sentence. The description is six sentences. "advising only" is "Atlas only recommends", as in the tool descriptions. "report" is "tell a person". The degraded codes are in four list items by subject. The headings did not change, because a test asks for them. After the review: the description gives its triggers as instructions. "While the environment profile is not confirmed" replaces "Until". The sentences on a denied edit, on no answer, on history, on who decides, on `escalate` and on other codes say what the old text said. |
+| `skills/gsd-atlas-module-author/SKILL.md` | pass | pass | Wording only. "module" is "language module", as the glossary asks. "the extractor" is "the Grammar Engine". Long sentences are lists. "vocabulary" is "capture names". The headings "What a module is", "The query files and the capture vocabulary" and "Before you hand it back" have new words. After the review: "full example" is "example", the sentences on wide patterns, on fixtures and on `precise` are new, and the description is in shorter sentences. |
+| `.claude/CLAUDE.md` | pass | pass | The same instructions, one in a sentence. Commands, paths and names did not change. "Test one file" is "Tests of one file". The headings "Things that are easy to miss" and "How to work here" have new words. The comment for maintainers did not change. After the review: the sentences on the rules check, on what is not built, on older records, on the `verify` command, on passed tests, on high risk, on a validation, on versions, on GSD commands and on the task say what the old text said. |
 
 Words that stay although the standard does not allow them:
 
