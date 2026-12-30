@@ -1,7 +1,8 @@
 /**
  * The session ledger (ADR 31 decision 9, Proposed): the verdict given for each event, kept on disk so a replayed event
  * is answered the same way after a restart; what a session was redirected for, what it left open and what it was told;
- * and the "consulted" marks of `ask`, kept in memory only (decision 2). It holds names, hashes and counts, never source.
+ * the exceptions a person is to review in a worktree; and the "consulted" marks of `ask`, kept in memory only
+ * (decision 2). It holds names, hashes and counts, never source.
  *
  * One file serves every repository of a user and an MCP or CLI caller picks its own event ids, so an id counts only
  * within its repository, session, agent and event kind (`EventKey`). Counts leave the agent out, so work handed to a
@@ -21,7 +22,7 @@ import type { Db } from '../sqlite/index.ts';
 import type { EventKind, Intent, TellEvent } from './schema.ts';
 import type { Verdict } from './verdict.ts';
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 /** The approved sqlite.busyTimeoutMs: how long a write waits while another process holds the file. */
 const BUSY_TIMEOUT_MS = 5000;
@@ -129,6 +130,10 @@ export interface Ledger {
   noteFiles(repository: string, sessionId: string, files: readonly SessionFile[]): void;
   /** Path to content hash, as last noted. */
   knownFiles(repository: string, sessionId: string): ReadonlyMap<string, string | null>;
+  /** The ids of the exceptions a person is to review in the worktree, found under the rules `seen` is the hash of. */
+  exceptionReviews(repository: string, worktree: string, seen: string): readonly string[];
+  /** Replaces the worktree's whole list, whatever rules that was found under; an empty one removes it. */
+  setExceptionReviews(repository: string, worktree: string, seen: string, ids: readonly string[]): void;
   /** Whether a one-time notice was already given in the repository. */
   noticeGiven(repository: string, notice: string): boolean;
   markNotice(repository: string, notice: string): void;
@@ -183,10 +188,19 @@ function addSessionRecords(db: Db): void {
   db.exec('CREATE TABLE surfaces (surface TEXT PRIMARY KEY, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL)');
 }
 
+/** Only creates a table. It holds ids and a hash, never the text of an exception. */
+function addExceptionReviews(db: Db): void {
+  db.exec(
+    `CREATE TABLE exception_reviews (repository TEXT NOT NULL, worktree TEXT NOT NULL, seen TEXT NOT NULL, id TEXT NOT NULL,
+      PRIMARY KEY (repository, worktree, id))`,
+  );
+}
+
 /** Each step takes the file to the version beside it. */
 const STEPS: ReadonlyArray<readonly [number, (db: Db) => void]> = [
   [2, createVerdicts],
   [3, addSessionRecords],
+  [4, addExceptionReviews],
 ];
 
 function createSchema(db: Db): void {
@@ -277,6 +291,9 @@ export async function openLedger(options: LedgerOptions): Promise<Ledger> {
     `INSERT INTO session_files (repository, session_id, path, hash) VALUES (?, ?, ?, ?)
       ON CONFLICT (repository, session_id, path) DO UPDATE SET hash = excluded.hash`,
   );
+  const readReviews = db.prepare('SELECT id FROM exception_reviews WHERE repository = ? AND worktree = ? AND seen = ? ORDER BY id');
+  const writeReview = db.prepare('INSERT INTO exception_reviews (repository, worktree, seen, id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING');
+  const dropReviews = db.prepare('DELETE FROM exception_reviews WHERE repository = ? AND worktree = ?');
   const readNotice = db.prepare('SELECT 1 AS given FROM notices WHERE repository = ? AND notice = ?');
   const writeNotice = db.prepare('INSERT INTO notices (repository, notice) VALUES (?, ?) ON CONFLICT DO NOTHING');
   const readSurfaces = db.prepare('SELECT surface, last_seen FROM surfaces');
@@ -351,6 +368,13 @@ export async function openLedger(options: LedgerOptions): Promise<Ledger> {
         if (typeof file === 'string' && (hash === null || typeof hash === 'string')) known.set(file, hash);
       }
       return known;
+    },
+    exceptionReviews: (repository, worktree, seen) => readReviews.all(repository, worktree, seen).map((row) => String(row.id)),
+    setExceptionReviews(repository, worktree, seen, ids) {
+      db.transaction(() => {
+        dropReviews.run(repository, worktree);
+        for (const id of ids) writeReview.run(repository, worktree, seen, id);
+      });
     },
     noticeGiven: (repository, notice) => readNotice.get(repository, notice) !== undefined,
     markNotice(repository, notice) {

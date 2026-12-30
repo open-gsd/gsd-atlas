@@ -8,6 +8,10 @@
  * copy of the rules of each scope, written only when it differs. No sync deletes the rule of a source that vanished or
  * can not be read: its row is marked stale.
  *
+ * The exceptions a judgement asked a person to review are kept in the session ledger too, so that a restart of the host
+ * does not lose them. Only the host's own view of a worktree reads or writes that list, and a change of the rules empties
+ * it.
+ *
  * A person changes a repository's rules through two request kinds (RULE-11 to RULE-13; D-15, D-20, D-25): a preview,
  * which writes nothing and is open to everyone, and an apply, which only origin `cli` may send. The Rulebook does the
  * writing; this gives it the files, the rules in force and, for an allowed use, the fact the use rests on.
@@ -21,6 +25,7 @@ import { openCatalog } from '../fact-store/index.ts';
 import type { Catalog, RuleRow, RuleScope } from '../fact-store/index.ts';
 import { diagnostic, failEnvelope, okEnvelope } from '../facts/index.ts';
 import type { Envelope, Request } from '../facts/index.ts';
+import type { Ledger } from '../guide/index.ts';
 import { ERROR_SCHEMA, errorEnvelope } from '../query/index.ts';
 import {
   applyChangeSet,
@@ -43,7 +48,7 @@ import {
   PROJECT_PLATFORM,
   withTypeFacts,
 } from '../rulebook/index.ts';
-import type { ActiveRule, ApiUse, ApplyRefusal, ApplyRefusalReason, ApplyRequest, Bundle, BundleProblem, BundleReader, PreviewInput, RuleSet } from '../rulebook/index.ts';
+import type { ActiveRule, ApiUse, ApplyRefusal, ApplyRefusalReason, ApplyRequest, Bundle, BundleProblem, BundleReader, PreviewInput, ProfileReading, RuleSet } from '../rulebook/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import type { FactsKeeper } from './facts.ts';
 import { atHead, stampOf } from './head.ts';
@@ -108,6 +113,9 @@ export interface RuleSets {
   close(): Promise<void>;
 }
 
+/** Where the exceptions to review are kept across a restart of the host. */
+export type ReviewStore = Pick<Ledger, 'exceptionReviews' | 'setExceptionReviews'>;
+
 export interface RuleSetsOptions {
   readonly catalog: { readonly file: string; readonly open?: (options: { readonly file: string }) => Promise<Catalog> };
   /** The absolute folder the person's settings name. */
@@ -115,6 +123,8 @@ export interface RuleSetsOptions {
   /** The person's settings were ignored, so it is not known whether they name a shared folder. */
   readonly configIgnored: boolean;
   readonly clock: { now(): number };
+  /** Absent, or no store: the exceptions to review are kept in memory only. */
+  readonly reviews?: () => Promise<ReviewStore | undefined>;
   /** Test seam. */
   readonly readerFor?: (dir: string) => BundleReader;
 }
@@ -141,6 +151,8 @@ interface Kept {
   committed?: Committed;
   seen?: string;
   readonly review: Set<string>;
+  /** Writes `review` to its store, when it grew or an earlier write failed. Absent until the store was read for `seen`. */
+  save?: ((grown: boolean) => void) | undefined;
 }
 
 /** What one scope of the catalog should hold. `whole` says that the source could be read completely. */
@@ -304,6 +316,34 @@ function writeCopy(catalog: Catalog, { scope, whole, rows }: Copy): void {
   else catalog.replaceRules(scope, next);
 }
 
+/**
+ * Adds what the store holds for the worktree under the rules `seen` names to `review`, and gives what writes the list
+ * back. A list found under other rules is removed. A store that fails leaves the list in memory.
+ */
+function recall(store: ReviewStore, repo: Resolved, seen: string, review: Set<string>): (grown: boolean) => void {
+  const repository = repo.identity.storeId;
+  const rules = createHash('sha256').update(seen).digest('hex');
+  let unsaved = false;
+  const save = (): void => {
+    try {
+      store.setExceptionReviews(repository, repo.worktree, rules, [...review]);
+      unsaved = false;
+    } catch {
+      unsaved = true;
+    }
+  };
+  try {
+    const found = store.exceptionReviews(repository, repo.worktree, rules);
+    for (const id of found) review.add(id);
+    if (found.length === 0 || review.size > found.length) save();
+  } catch {
+    unsaved = true;
+  }
+  return (grown) => {
+    if (grown || unsaved) save();
+  };
+}
+
 export function createRuleSets(options: RuleSetsOptions): RuleSets {
   const { clock } = options;
   const readerFor = options.readerFor ?? createFolderReader;
@@ -365,7 +405,9 @@ export function createRuleSets(options: RuleSetsOptions): RuleSets {
   };
 
   const load = async (repo: Resolved, shared: Shared, at?: string): Promise<Loaded> => {
-    const key = at === undefined ? keyOf(repo) : `${keyOf(repo)}\0${at}`;
+    // A view with another folder or commit is kept apart, so that it does not empty the list of the host's own view.
+    const ofHost = at === undefined && shared === settings;
+    const key = ofHost ? keyOf(repo) : `${keyOf(repo)}\0${at ?? ''}\0${shared === settings ? '' : (shared.dir ?? '')}`;
     const entry = keptFor(key);
     const [current, committed] = await inTurn(key, async () => {
       const folder = await repositoryFolder(repo.worktree, entry.folder, readerFor);
@@ -375,9 +417,15 @@ export function createRuleSets(options: RuleSetsOptions): RuleSets {
       return [folder, commit] as const;
     });
     const outside = shared.dir === undefined ? undefined : await sharedFolder(shared.dir);
+    // A commit that could not be read says nothing of the rules, so the kept list is left as it is.
+    const store = ofHost && !committed.failed ? await options.reviews?.().catch(() => undefined) : undefined;
     const seen = JSON.stringify([current.stamp, committed.head, outside?.stamp ?? null]);
-    if (entry.seen !== seen) entry.review.clear();
+    if (entry.seen !== seen) {
+      entry.review.clear();
+      entry.save = undefined;
+    }
     entry.seen = seen;
+    if (store !== undefined) entry.save ??= recall(store, repo, seen, entry.review);
 
     const own = current.bundle;
     const before = committed.value;
@@ -473,26 +521,30 @@ export function createRuleSets(options: RuleSetsOptions): RuleSets {
   const withCatalog = (found: HostRuleSet): HostRuleSet =>
     catalogFailed ? { ...found, failures: [...found.failures, { source: 'catalog', reason: 'catalog_unavailable' }].sort(bySource) } : found;
 
-  const own: Shared = { dir: options.configIgnored ? undefined : options.sharedDir, configIgnored: options.configIgnored };
+  /** The shared folder as the person's settings have it: the host's own view. */
+  const settings: Shared = { dir: options.configIgnored ? undefined : options.sharedDir, configIgnored: options.configIgnored };
 
-  const read = async (repo: Resolved): Promise<HostRuleSet> => withCatalog((await load(repo, own)).found);
+  const read = async (repo: Resolved): Promise<HostRuleSet> => withCatalog((await load(repo, settings)).found);
 
   return {
     async forRepository(repo) {
-      const { found, copies } = await load(repo, own);
+      const { found, copies } = await load(repo, settings);
       await sync(copies);
       return withCatalog(found);
     },
     read,
     failures: async (repo) => (await read(repo)).failures,
     reviewed(repo, exceptions) {
-      const review = kept.get(keyOf(repo))?.review;
-      for (const id of exceptions) review?.add(id);
+      const entry = kept.get(keyOf(repo));
+      if (entry === undefined) return;
+      const before = entry.review.size;
+      for (const id of exceptions) entry.review.add(id);
+      entry.save?.(entry.review.size > before);
     },
     withShared: (dir) => ({ forRepository: async (repo) => (await load(repo, { dir, configIgnored: false })).found }),
     viewOf: ({ committed, sharedDir }) => ({
       forRepository: async (repo) =>
-        withCatalog((await load(repo, sharedDir === undefined ? own : { dir: sharedDir, configIgnored: false }, committed)).found),
+        withCatalog((await load(repo, sharedDir === undefined ? settings : { dir: sharedDir, configIgnored: false }, committed)).found),
     }),
     catalogFile: options.catalog.file,
     sharedDir: options.sharedDir,
@@ -557,6 +609,8 @@ export interface RulesRequestDeps {
   readonly facts: Pick<FactsKeeper, 'refresh' | 'typesOf'>;
   /** The Node range `repo` needs facts for. Null: none. */
   factsRangeOf(repo: Resolved): Promise<string | null>;
+  /** The profile of the repository as it stands. Null: it can not be read. */
+  readingOf(repo: Resolved): Promise<ProfileReading | null>;
   /** Run a job in the interactive slot. */
   held(job: () => Promise<Envelope>): Promise<Envelope>;
   /** Where what a person overruled is counted. Absent: nowhere. */
@@ -644,8 +698,12 @@ async function refreshRequest(request: Request, deps: RulesRequestDeps): Promise
   const repo = await deps.resolve(parsed.data);
   if (repo === null && parsed.data.repo !== undefined) return errorEnvelope('not_a_repo', NOT_A_REPO);
   const range = repo === null ? null : await deps.factsRangeOf(repo);
-  const report = await deps.facts.refresh(range ?? undefined);
-  return okEnvelope(REFRESH_SCHEMA, 'off' in report ? REFRESH_OFF : report);
+  const reading = repo === null ? null : await deps.readingOf(repo);
+  const project = repo === null || reading === null ? undefined : { worktree: repo.worktree, reading };
+  const report = await deps.facts.refresh(range ?? undefined, project);
+  // With the download off and a catalog that needed nothing, the reply says only that the download is off.
+  const untouched = 'off' in report && !report.repaired && report.failed.length === 0;
+  return okEnvelope(REFRESH_SCHEMA, untouched ? REFRESH_OFF : report);
 }
 
 type Allowed = Extract<ApplyRequest, { readonly op: 'allow' }>;

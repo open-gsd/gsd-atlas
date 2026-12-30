@@ -10,7 +10,8 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { openCatalog } from '../fact-store/index.ts';
+import { blockTestDownloads } from '../../scripts/test-helpers/no-downloads.ts';
+import { catalogFile, openCatalog } from '../fact-store/index.ts';
 import type { Catalog } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
@@ -22,7 +23,7 @@ import { FakeClock, makeTempDir } from '../test-kit/index.ts';
 import type { CheckResult } from './check.ts';
 import { createFactsKeeper, FACTS_RECHECK_MS, NODE_DATA_PROVIDER } from './facts.ts';
 import type { FactsKeeper, FactsKeeperOptions } from './facts.ts';
-import { makeWorld } from './harness.test.ts';
+import { makeWorld, writeFiles } from './harness.test.ts';
 import type { World } from './harness.test.ts';
 import type { Host, HostOptions, HostOrigin } from './index.ts';
 import { WARM_WAIT_MS } from './warm.ts';
@@ -265,7 +266,7 @@ test('the off switch stops every request', async (t) => {
   keeper.want('>=24');
   await keeper.warm();
   assert.equal(await keeper.ready('>=24'), 'off');
-  assert.deepEqual(await keeper.refresh(), { off: true });
+  assert.deepEqual(await keeper.refresh(), { off: true, repaired: false, built: [], kept: [], failed: [] });
   await made.clock.advance(FACTS_RECHECK_MS * 2);
   await aMoment();
   assert.equal(keeper.state('>=24'), 'off');
@@ -793,6 +794,92 @@ test('an unconfirmed profile and a closed keeper have no TypeScript facts', asyn
   closed.wantTypes(repo, CONFIRMED);
   await aMoment();
   assert.deepEqual([keeper.typesOf(repo), closed.typesOf(repo)], [null, null]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// A refresh with the download turned off (plan 06-14).
+
+const NOTHING_DONE = { off: true, repaired: false, built: [], kept: [], failed: [] };
+
+test('a damaged catalog is repaired with the download off', async (t) => {
+  const made = kept(t);
+  const { repo } = installedProject(t);
+  damage(made.file);
+  const keeper = made.keeper({ disabled: true });
+
+  const report = await keeper.refresh('>=24', { worktree: repo.worktree, reading: CONFIRMED });
+  assert.ok('repaired' in report, JSON.stringify(report));
+  assert.deepEqual([report.off, report.repaired, versions(report.built), report.kept, report.failed], [true, true, ['typescript:6.0.9', 'types/widgets:1.2.3'], [], []]);
+  assert.equal((await made.read((catalog) => catalog.sdks('typescript'))).length, 1);
+  assert.deepEqual(await made.lines(), []);
+  assert.deepEqual(made.site.urls, []);
+});
+
+test('with the download off a sound catalog stays as it is, and where there is none none is made', async (t) => {
+  const made = kept(t);
+  const { repo } = installedProject(t);
+  const project = { worktree: repo.worktree, reading: CONFIRMED };
+
+  assert.deepEqual(await made.keeper({ disabled: true }).refresh('>=24', project), NOTHING_DONE);
+  assert.equal(fs.existsSync(made.file), false);
+  assert.deepEqual(made.site.urls, []);
+
+  assert.equal(await made.keeper().ready('>=24'), 'ready');
+  made.site.urls.length = 0;
+  const whole = fs.readFileSync(made.file);
+  assert.deepEqual(await made.keeper({ disabled: true }).refresh('>=24', project), NOTHING_DONE);
+  assert.deepEqual(fs.readFileSync(made.file), whole);
+  assert.deepEqual(made.site.urls, []);
+});
+
+test('with the download off a damaged catalog is removed also where nothing can be built', async (t) => {
+  const made = kept(t);
+  const { repo } = installedProject(t);
+  for (const project of [undefined, { worktree: repo.worktree, reading: UNCONFIRMED }]) {
+    damage(made.file);
+    const report = await made.keeper({ disabled: true }).refresh(undefined, project);
+    assert.deepEqual(report, { ...NOTHING_DONE, repaired: true });
+    assert.deepEqual(await made.lines(), []);
+  }
+  assert.deepEqual(made.site.urls, []);
+});
+
+test('with the download off the catalog of a newer Atlas is left as it is, and said to be unavailable', async (t) => {
+  const made = kept(t);
+  assert.equal(await made.keeper().ready('^24'), 'ready');
+  const whole = fs.readFileSync(made.file);
+  whole.writeUInt32BE(99, 60);
+  fs.writeFileSync(made.file, whole);
+
+  const report = await made.keeper({ disabled: true }).refresh('^24');
+  assert.deepEqual(report, { ...NOTHING_DONE, failed: [{ source: 'the SDK catalog', reason: 'catalog_unavailable' }] });
+  assert.deepEqual(fs.readFileSync(made.file), whole);
+});
+
+test('a refresh by a person repairs a damaged catalog with the download off, from what the repository installed', async (t) => {
+  const settings = makeTempDir();
+  t.after(() => settings.cleanup());
+  blockTestDownloads(settings.path);
+  const config = JSON.parse(fs.readFileSync(path.join(settings.path, 'config.json'), 'utf8')) as NonNullable<HostOptions['config']>;
+  const { world, site } = await served(t, { config });
+  writeFiles(world.repo.dir, {
+    'tsconfig.json': '{ "compilerOptions": { "lib": ["ES5"] } }\n',
+    'node_modules/typescript/package.json': JSON.stringify({ name: 'typescript', version: '6.0.9' }),
+    'node_modules/typescript/lib/lib.es5.d.ts': 'declare function frobText(text: string): string;\n',
+  });
+  const quiet = world.anotherHost({ fetch: undefined });
+  const preview = await send(quiet, 'profile_preview', { repo: world.repo.dir });
+  const { sha256 } = preview.data as { sha256: string };
+  assert.equal((await send(quiet, 'profile_confirm', { repo: world.repo.dir, sha256, human_id: 'reviewer' })).ok, true);
+  // Closed, so that nothing of it still writes the catalog.
+  await quiet.close();
+  damage(catalogFile(path.join(world.tmp.path, 'cache')));
+
+  const reply = await send(world.host, 'rules_refresh', { repo: world.repo.dir });
+  assert.equal(reply.ok, true, JSON.stringify(reply.diagnostics));
+  const data = reply.data as { readonly off?: boolean; readonly repaired?: boolean; readonly built: readonly string[] };
+  assert.deepEqual([data.off, data.repaired, versions(data.built)], [true, true, ['typescript:6.0.9']]);
+  assert.deepEqual(site.urls, []);
 });
 
 test('after a refresh the next want builds the TypeScript facts again', async (t) => {

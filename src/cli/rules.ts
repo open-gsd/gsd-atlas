@@ -72,6 +72,7 @@ const APPLIED = z.looseObject({ path: z.string(), already: z.boolean().optional(
 
 const REFRESHED = z.looseObject({
   off: z.boolean().optional(),
+  repaired: z.boolean().optional(),
   built: z.array(z.string()),
   kept: z.array(z.string()),
   failed: z.array(z.looseObject({ source: z.string(), reason: z.string() })),
@@ -260,6 +261,17 @@ export function runRulesApprove(io: TerminalIo, input: Selection & { readonly pa
   return changeRules(io, input, null, () => ({ op: 'approve', path: input.path }));
 }
 
+/** What a refresh with the download off says: what it did with a damaged catalog, and what stays missing. */
+function offLines(repaired: boolean, built: number, failed: number): string[] {
+  const off = `The download of Node's data is turned off (${SETTING}), or the user configuration file was ignored, so nothing was read from nodejs.org.`;
+  if (!repaired) return [off, "Node's data that the catalog does not hold is missing until the download is allowed."];
+  const done =
+    built + failed === 0
+      ? 'The SDK catalog was damaged. Atlas removed it. This machine has nothing to build it from.'
+      : `The SDK catalog was damaged. Atlas removed it and built again from this machine: ${String(built)} built, ${String(failed)} failed.`;
+  return [done, off, "Node's data is missing until the download is allowed."];
+}
+
 /**
  * Run `gsd-atlas rules refresh`: the Host reads Node's data again and this waits for it. Every source that failed gets
  * its own line. It approves nothing, so it asks for no id; it downloads, so a person starts it.
@@ -278,7 +290,7 @@ export async function runRulesRefresh(io: TerminalIo, input: Selection & { reado
   }
   const report = REFRESHED.safeParse(reply.data);
   if (!report.success) return unreadable(io);
-  const { off, built, kept, failed } = report.data;
+  const { off, repaired, built, kept, failed } = report.data;
   const exit = failed.length === 0 ? EXIT_OK : EXIT_FAILURE;
   if (input.json) {
     printEnvelope(io, reply);
@@ -287,11 +299,9 @@ export async function runRulesRefresh(io: TerminalIo, input: Selection & { reado
   warn(io, reply);
   const lines =
     off === true
-      ? [`The download of Node's data is turned off (${SETTING}), or the user configuration file was ignored, so nothing was read from nodejs.org.`]
-      : [
-          `Node's data: ${String(built.length)} built, ${String(kept.length)} kept, ${String(failed.length)} failed.`,
-          ...failed.map(({ source, reason }) => `  ${oneLine(source)}: ${oneLine(reason)}`),
-        ];
+      ? offLines(repaired === true, built.length, failed.length)
+      : [`Node's data: ${String(built.length)} built, ${String(kept.length)} kept, ${String(failed.length)} failed.`];
+  lines.push(...failed.map(({ source, reason }) => `  ${oneLine(source)}: ${oneLine(reason)}`));
   io.stdout.write(`${lines.join('\n')}\n`);
   return exit;
 }
