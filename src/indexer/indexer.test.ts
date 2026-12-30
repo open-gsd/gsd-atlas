@@ -897,6 +897,25 @@ describe('Indexer over a store that an older version of a module built', () => {
     );
   });
 
+  it('the references of an export then include the member read, the destructured name and the uses of its alias', async (t) => {
+    const world = await makeWorld(t, {
+      builtinDir: builtinModules,
+      files: {
+        'limits.cjs': 'function max() {}\nfunction top() {}\nmodule.exports = { max, top };\n',
+        'a.cjs': "const limits = require('./limits');\nuse(limits.max);\nconst { top: most } = limits;\nuse(most);\n",
+      },
+    });
+    await world.indexer.build(world.dir);
+    const linesOf = async (name: string): Promise<number[]> => {
+      const [definition] = (await world.reader.find(name)).data;
+      assert.ok(definition, name);
+      const refs = (await world.reader.refs(definition.identity)).data;
+      return refs.filter((ref) => ref.source_path === 'a.cjs').map((ref) => ref.span.startLine);
+    };
+    assert.deepEqual(await linesOf('max'), [1]);
+    assert.deepEqual(await linesOf('top'), [2, 3]);
+  });
+
   it('a build extracts each of those files again and attaches no old facts', async (t) => {
     const world = await oldWorld(t);
     const result = await world.indexer.build(world.dir);
