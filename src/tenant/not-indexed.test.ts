@@ -3,6 +3,7 @@
  * gets them and what the Indexer is told.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -112,21 +113,16 @@ describe('the look for files that the index does not hold', () => {
     assert.deepEqual((await look(leader, dir, [{ path: 'b.ts', content: source('b') }])).added, ['new.ts']);
   });
 
-  it('counts no file that the Indexer tried and failed', async (t) => {
-    const factory = (deps: IndexerDeps) => {
-      const indexer = createIndexer(deps);
-      return {
-        ...indexer,
-        status: () => {
-          const status = indexer.status();
-          const worktree = deps.roots.repoRoot;
-          return { ...status, failed: [...status.failed, { worktree, path: 'broken.ts', code: 'engine_error' }] };
-        },
-      };
-    };
+  it('counts no file that the Indexer left out, while it has the content that was tried', async (t) => {
+    // The id that git gives the content of `broken.ts`.
+    const text = source('broken');
+    const hash = createHash('sha1').update(`blob ${String(Buffer.byteLength(text))}\0${text}`).digest('hex');
+    const factory = (deps: IndexerDeps) => ({ ...createIndexer(deps), leftOut: () => new Map([['broken.ts', hash]]) });
     const { dir, leader, write } = await built(t, { indexerFactory: factory });
-    write('broken.ts', source('broken'));
+    write('broken.ts', text);
     write('new.ts', source('n'));
     assert.deepEqual((await look(leader, dir)).added, ['new.ts']);
+    write('broken.ts', source('mended'));
+    assert.deepEqual((await look(leader, dir)).added.includes('broken.ts'), true);
   });
 });
