@@ -60,6 +60,8 @@ export interface ResidentHostOptions {
   /** What Node's API data is downloaded through. `serve` passes the process's `fetch`; absent, nothing is. */
   readonly fetch?: typeof fetch;
   /** TEST HOOK. See `composeHost`. */
+  readonly diffDeadlineMs?: number;
+  /** TEST HOOK. See `composeHost`. */
   readonly diffBeforeWaitMs?: number;
 }
 
@@ -105,6 +107,7 @@ export async function serveResidentHost(options: ResidentHostOptions): Promise<R
     resident: true,
     background: true,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    ...(options.diffDeadlineMs === undefined ? {} : { diffDeadlineMs: options.diffDeadlineMs }),
     ...(options.diffBeforeWaitMs === undefined ? {} : { diffBeforeWaitMs: options.diffBeforeWaitMs }),
     hookPort: () => hookPortState,
     hookRefusals: () => hookRefusals,
