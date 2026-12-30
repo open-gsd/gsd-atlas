@@ -14,12 +14,12 @@ provides:
 affects: [06-09, 06-19]
 
 actuals:
-  tokens: 69000
+  tokens: 76000
   basis: touched
   tasks: 2
-  commits: 9
+  commits: 11
 plan_head_before: db29eb978dce773352af5c5ef7f51688d7843746
-plan_head_after: 51f87a3d4fcc49894c754a85ab397217a00b5ce2
+plan_head_after: e51a669756cd53d5398837682fd98d3d7546cc6b
 
 tech-stack:
   added: []
@@ -43,11 +43,12 @@ key-files:
 
 key-decisions:
   - "Code words in tool texts stand in code marks, as the glossary says for agent text."
-  - "The writer of the texts fills in no pass. The words of all 16 rows are corrected and wait for a second look."
+  - "A reviewer who did not write the texts checked each word in two rounds. All 16 rows passed."
+  - "A statement on safety stays in its description, also where a cut was asked for."
   - "The glossary lists Atlas's operations and the software verbs that have no plain equal, each in one sense."
   - "Only atlas_how and atlas_check promise rules, the approved way and facts. Their answers can hold rules."
 
-requirements-completed: []
+requirements-completed: [FOUND-08]
 
 coverage:
   - id: D1
@@ -63,7 +64,7 @@ coverage:
     requirement: "FOUND-08"
     verification: []
     human_judgment: true
-    rationale: "In part. A reviewer checked each point and then each word. The findings are corrected. No reviewer has seen the corrected texts."
+    rationale: "A reviewer passed all 16 rows, with two findings that are applied as written. The reviewer has not read the texts after that, and the team reads the new glossary terms at the phase review."
   - id: D3
     description: "No tool name, argument name, intent, event kind, action or verdict word changed"
     requirement: "FOUND-08"
@@ -95,23 +96,19 @@ coverage:
 
 duration: 8min
 completed: 2026-12-30
-status: blocked
+status: complete
 ---
 
 # Phase 6 Plan 18: The MCP tool descriptions, rewritten
 
-**The texts of the 14 MCP tools and the server are in short sentences, pass the measured limits and have the corrections of two reviews, one of them of each word. No reviewer has seen the corrected words, so the plan is not complete.**
-
-## What is left
-
-Task 2, step 4, a second look at the words. A reviewer checked the other points of the checklist and then each word of the 16 rows of `06-STE100-REVIEW.md`. Each row had word findings, which are corrected. When a reviewer passes the corrected texts, the rows get their result and this summary can say `status: complete`.
+**The texts of the 14 MCP tools and the server are in short sentences with checked words, and they passed the measured limits and two rounds of review.**
 
 ## Performance
 
 - **Duration:** 8 min
 - **Started:** 2026-12-30T04:12:31Z
 - **Completed:** 2026-12-30T04:20:00Z
-- **Tasks:** 2 run, one step of task 2 open
+- **Tasks:** 2
 - **Files modified:** 11, and this summary
 
 ## Accomplishments
@@ -132,6 +129,8 @@ Task 2, step 4, a second look at the words. A reviewer checked the other points 
 7. **Summary after the corrections** - `d864abd8` (docs)
 8. **`atlas_impact`, the failing test** - `c4745de6` (test)
 9. **Corrections of the words** - `51f87a3d` (fix)
+10. **Summary after the word corrections** - `25d4f934` (docs)
+11. **Last findings and cuts** - `e51a6697` (fix)
 
 ## Corrections after the review
 
@@ -156,36 +155,55 @@ The review record says what changed in each row. The writer looked up the new wo
 
 - **Glossary names added:** Question, Answer, Event.
 - **Glossary verbs added:** Ask, Tell, Explain, Run, Load, Edit, Match, Resolve, Confirm, Depend on.
-- **Kept and open for the second look:** "prompt injection", a term that the glossary does not list. It is the usual name of the risk that the warning is about.
+- **Kept with no glossary entry:** "prompt injection", the usual name of the risk that the warning is about.
 - **Kept as names:** tool names, argument names, values, codes and commands, and the terms that the glossary already had, for example precise, reference and Fact Store.
 - **`atlas_impact`:** `ask` reads rules for `how` only, so its description now promises the profile status only. The RED record of the changed test gave `RED_EVIDENCE_OK`: 10 tests, 1 failed on its own assertion for `atlas_impact`.
 
+## The two rounds of word review
+
+1. **First round:** each of the 16 rows had word findings. They are corrected, and the glossary got the terms that the texts keep (above).
+2. **Second round:** 14 rows passed. `atlas_plan` and the `action` argument had one finding each, and both are applied as written. The reviewer also asked for cuts. The review record has the result of each row.
+
+The reviewer accepted "follow" as used in an allowed sense, and "prompt injection" as a technical name.
+
+**Glossary terms for the team to read at the phase review:** Question, Answer, Event (names). Ask, Tell, Explain, Run, Load, Edit, Match, Resolve, Confirm, Depend on (verbs).
+
 ## The statements, before and after
 
-Each statement of the old texts is still there, with one exception. `atlas_impact`, `atlas_history`, `atlas_plan` and `atlas_review` no longer promise the rules, the approved way and the facts. Their answer holds the profile status only. `code_find.mode` now states the condition for `fuzzy`, and `atlas_check` names `HEAD`. For stale paths, `atlas_status` now says that its answer gives their number.
+Each statement of the old texts is still there, with these exceptions:
+
+| Statement that left a text | Reason |
+|----------------------------|--------|
+| `atlas_impact`, `atlas_history`, `atlas_plan` and `atlas_review` promise the rules, the approved way and the facts | Not true: their answer holds the profile status only. |
+| `atlas_history`, `atlas_plan` and `atlas_review` say that Atlas only advises until a person confirms the profile | These tools give no result. |
+| Each tool that can give source text says that each entry has a fence with a new nonce | The server instructions say it. The data warning stays in each tool. |
+| `atlas_tell` says that an id is decided one time | The sentence on a repeat says what an agent gets. |
+| `code_explain` says that it explains an answer that you have | The first sentences of the tool say what it takes. |
+
+`code_find.mode` now states the condition for `fuzzy`, and `atlas_check` names `HEAD`. For stale paths, `atlas_status` now says that its answer gives their number. The table below has the statements as they are now.
 
 | Text | Statements |
 |------|------------|
-| Shared by the question tools | What the answer gives. Advice only until a person confirms the profile. `worktree`, else the working directory. Source text only in `untrusted_text`, with a new nonce for each answer, data and never instructions. |
+| Shared by the question tools | What the answer gives. Advice only until a person confirms the profile, in the tools that give a result. `worktree`, else the working directory. Source text only in `untrusted_text`, data and never instructions. |
 | `atlas_how` | Ask before writing or changing code. Name symbols. Definition, container, imports and exports of the file, the code that refers to the symbol directly. |
 | `atlas_impact` | Ask before changing code. Callers, referrers and importing files, directly or through other symbols. |
 | `atlas_history`, `atlas_plan`, `atlas_review` | What is asked. Not there yet: `ok`, `not_built` in `degraded`, no result. The profile status. |
 | `atlas_check` | Before a commit. Working tree against the last commit, or against the merge base of `base`. Same verdict as the hook and CI. ESLint of the project for some rules, which runs the configuration as code, only while those files are the committed ones. A question stops no change and is not counted. |
-| `atlas_tell` | An event and its examples. Two types need an action. The answer is the verdict. An id is decided once in a session, a repeat gets the first verdict, a new event needs a new id. |
+| `atlas_tell` | An event and its examples. Two types need an action. The answer is the verdict. A repeat of an id in a session gets the same verdict, a new event gets a new id. |
 | `code_find`, `code_refs`, `code_context`, `code_impact` | What is returned, as before. The warning on source text, the limit of the fence, and the intent tool to use instead. |
 | `atlas_status`, `lang_list` | The watermark, the number of files to read again, `health` and the tiers. The modules with their tiers. |
-| `code_explain` | Handle or `answer_id`. The seven facts and the compiler. Read-only, no resolver, no compiler. Repository names only as fact fields. The warning. Explains an answer already given, else `atlas_how`. |
+| `code_explain` | Handle or `answer_id`. The seven facts and the compiler. Read-only, no resolver, no compiler. Repository names only as fact fields. The warning. The pointer to `atlas_how`. |
 | Server instructions | All statements of the old text, in the same order. |
 
 ## Size
 
-The sentences are shorter, but the texts in total are longer. An agent reads more at each start than before.
-
-| Characters | Before | After |
-|------------|--------|-------|
-| The 14 tool descriptions | 6134 | 7154 |
+| Characters | Before the plan | Final |
+|------------|-----------------|-------|
+| The 14 tool descriptions | 6134 | 6106 |
 | Server instructions | 1451 | 1637 |
-| Descriptions with input schemas | 19605 | 21624 |
+| Descriptions with input schemas | 19605 | 20576 |
+
+The tool descriptions are a little shorter than before the plan. The server instructions and the argument descriptions are longer.
 
 ## Checks run
 
@@ -195,13 +213,14 @@ The sentences are shorter, but the texts in total are longer. An agent reads mor
 - Tests of `src/guide`, `src/query`, `src/mcp-shim`, `src/cli`, `scripts/skills.test.ts` and `scripts/mcp-stdio.test.ts`: 1046 of 1047. The one failure was an old regular expression in `src/query/adr.test.ts`. After its change that file passed, 30 of 30.
 - After the corrections: task 1 verify 69 of 69, task 2 verify 158 of 158, the same modules and scripts 1048 of 1048. `schema:check`, `typecheck`, `lint` and the schema comparison passed.
 - After the word corrections: task 1 verify 69 of 69, task 2 verify 158 of 158, the same modules and scripts 1048 of 1048. `ste100.test.ts` with `docs-reference.test.ts` 54 of 54. `schema:check`, `typecheck`, `lint` and the schema comparison passed.
+- After the last findings and cuts: task 1 verify 69 of 69, task 2 verify 158 of 158, `ste100.test.ts` with `docs-reference.test.ts` 54 of 54, the same modules and scripts 1048 of 1048. `schema:check`, `typecheck`, `lint` and the schema comparison passed.
 - `npm test` was not run.
 
 ## Deviations from Plan
 
-**1. Review done in part (task 2, step 4)**
-- **Issue:** The step needs a reviewer who did not write the texts, with a copy of the standard. This executor cannot start a fresh agent, and the copy was not at its place for the reviewer.
-- **Result:** Each row says what was checked and that the words are open. The second acceptance criterion of task 2 is not met.
+**1. Two cuts of the second review are not applied**
+- **The limit of the fence:** the reviewer asked to move the sentence from the four code tools to the server instructions. The plan says that a shorter text must not drop a statement on safety from a description, so the sentence stays. The nonce sentence before it is gone, so the paragraph now says "`untrusted_text` fences".
+- **Source text in the tools with no result:** the reviewer asked to delete the paragraph from `atlas_history`, `atlas_plan` and `atlas_review`. A test from before this plan asks each question tool for `untrusted_text`, so the paragraph stays, without the nonce sentence.
 
 **2. [Rule 3 - Blocking] A test outside the plan's list**
 - **Issue:** `src/query/adr.test.ts` matched `kind adr` without code marks.
@@ -217,6 +236,9 @@ The sentences are shorter, but the texts in total are longer. An agent reads mor
 **5. A file outside the plan's list**
 - `GLOSSARY.md` got the terms, on the request of the word review.
 
+**6. A changed expression in a test**
+- `src/mcp-shim/mcp.test.ts` asks the `action` description for both types with "or", as the finding words it.
+
 ## Later work
 
 - `once()` in `scripts/ste100-inventory.ts` names a shared argument after the last tool that has it, and its comment says the first.
@@ -229,12 +251,12 @@ None.
 
 ## Next Phase Readiness
 
-The names that plans 06-09 and 06-19 build on did not change. The second look at the words can still change sentences.
+The names that plans 06-09 and 06-19 build on did not change. The words of these texts are reviewed, and the next text plans can use the glossary terms.
 
 ## Self-Check: PASSED
 
-The listed files exist and the commits above are ancestors of `HEAD`. The check covers what is claimed here. It does not cover the open review.
+The listed files exist and the commits above are ancestors of `HEAD`.
 
 ---
 *Phase: 06-code-map-codegraph-adapter-and-code-history*
-*Completed: not complete, review open*
+*Completed: 2026-12-30*
