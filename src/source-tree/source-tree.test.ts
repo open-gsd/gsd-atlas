@@ -1053,3 +1053,87 @@ describe('a Source Tree during a look (plan 05-69)', () => {
     assert.deepEqual(await view.readText('/fake', 'a.ts'), { kind: 'ok', text: 'a\n' });
   });
 });
+
+/**
+ * A real tree of which `change` runs just before each hash of the tree, as another program writing to the worktree
+ * would at that moment.
+ */
+async function changingTree(t: { after(fn: () => void): void }, files: Record<string, string>, change: (dir: string) => void) {
+  const repo = await createTempGitRepo({ runner: setupRunner, files });
+  t.after(() => repo.cleanup());
+  const real = createRealRunner();
+  const recording = createRecordingRunner({
+    delegate: {
+      run: (spec, ctx) => {
+        if (subcommand(spec) === 'hash-object') change(repo.dir);
+        return real.run(spec, ctx);
+      },
+      stream: (spec, ctx) => real.stream(spec, ctx),
+    },
+  });
+  const tree = createSourceTree({ runner: recording, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  return { repo, recording, tree };
+}
+
+const gone = (rel: string) => (dir: string): void => fs.rmSync(path.join(dir, rel), { force: true });
+
+/** Takes the permission to read away, which the owner of the file keeps as root and on Windows. */
+const unreadable = (rel: string) => (dir: string): void => fs.chmodSync(path.join(dir, rel), 0o000);
+const readsAnyway = process.platform === 'win32' || process.getuid?.() === 0 ? 'this user reads any file' : false;
+
+describe('real Source Tree: a file that changes during a look (MAP-08)', () => {
+  const TWO = { 'a.txt': 'a\n', 'b.txt': 'b\n' };
+
+  it('a file that vanished between listing and hashing is gone, not an error', async (t) => {
+    const names = Array.from({ length: 1_000 }, (_, n) => `f${String(n).padStart(4, '0')}.txt`);
+    const { repo, recording, tree } = await changingTree(t, Object.fromEntries(names.map((rel) => [rel, `${rel}\n`])), gone('f0500.txt'));
+
+    const { files, diagnostics } = await tree.snapshot(repo.dir);
+
+    assert.equal(files.size, 999);
+    assert.equal(files.has('f0500.txt'), false);
+    assert.equal(files.get('f0999.txt'), blobId('f0999.txt\n'));
+    assert.deepEqual(codes(diagnostics), ['missing_on_disk:f0500.txt']);
+    assert.equal(hashStarts(recording), 2, 'the rest is hashed once more');
+  });
+
+  it('hashPaths tells the same, also when nothing is left to hash', async (t) => {
+    const both = await changingTree(t, TWO, gone('a.txt'));
+    const one = await both.tree.hashPaths(both.repo.dir, ['a.txt', 'b.txt']);
+    assert.deepEqual([...one.files], [['b.txt', blobId('b\n')]]);
+    assert.deepEqual(codes(one.diagnostics), ['missing_on_disk:a.txt']);
+
+    const alone = await changingTree(t, TWO, gone('a.txt'));
+    const none = await alone.tree.hashPaths(alone.repo.dir, ['a.txt']);
+    assert.equal(none.files.size, 0);
+    assert.deepEqual(codes(none.diagnostics), ['missing_on_disk:a.txt']);
+    assert.equal(hashStarts(alone.recording), 1);
+  });
+
+  it('a file replaced by a folder of the same name counts as gone', async (t) => {
+    const { repo, tree } = await changingTree(t, TWO, (dir) => {
+      gone('a.txt')(dir);
+      fs.mkdirSync(path.join(dir, 'a.txt'), { recursive: true });
+    });
+
+    const { files, diagnostics } = await tree.snapshot(repo.dir);
+
+    assert.deepEqual([...files.keys()], ['b.txt']);
+    assert.deepEqual(codes(diagnostics), ['gitlink_skipped:a.txt']);
+  });
+
+  it('a file that may not be read still fails the look, and is not taken as gone', { skip: readsAnyway }, async (t) => {
+    const { repo, recording, tree } = await changingTree(t, TWO, unreadable('a.txt'));
+    await assert.rejects(() => tree.snapshot(repo.dir), { code: 'git_failed' });
+    assert.equal(hashStarts(recording), 1);
+  });
+
+  it('a second failure is told as the first would have been', { skip: readsAnyway }, async (t) => {
+    const { repo, recording, tree } = await changingTree(t, TWO, (dir) => {
+      gone('a.txt')(dir);
+      unreadable('b.txt')(dir);
+    });
+    await assert.rejects(() => tree.snapshot(repo.dir), { code: 'git_failed' });
+    assert.equal(hashStarts(recording), 2);
+  });
+});

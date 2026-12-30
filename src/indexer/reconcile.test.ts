@@ -629,6 +629,30 @@ describe('a Reconcile keeps the hashes of a covered worktree (MAP-08)', () => {
     assert.deepEqual(hashed(), []);
   });
 
+  it('a Reconcile in which a file vanishes ends, and removes it', async (t) => {
+    let goes: string | undefined;
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      wrapRunner: (real) => ({
+        run: (spec, ctx) => {
+          if (goes !== undefined && spec.args.includes('hash-object')) fs.rmSync(goes, { force: true });
+          return real.run(spec, ctx);
+        },
+        stream: (spec, ctx) => real.stream(spec, ctx),
+      }),
+    });
+    await world.indexer.start();
+    // Changed, so that the look asks git for this hash and not only for what it kept.
+    world.repo.write('a.toy', 'fn about_to_go {\n}\n');
+    goes = path.join(world.dir, 'a.toy');
+
+    await world.indexer.reconcile(world.dir);
+
+    assert.equal((await world.reader.fileFacts('a.toy')).data, null);
+    assert.deepEqual(world.indexer.status().failed, []);
+    assert.deepEqual(world.indexer.status().unreadable, []);
+  });
+
   it('a worktree that sleeps loses its kept hashes', async (t) => {
     const { world, hashed } = await keptWorld(t);
     await world.indexer.detach(world.dir);
