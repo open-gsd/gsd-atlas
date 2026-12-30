@@ -218,6 +218,24 @@ The right of one process to write the index of a repository.
 **Required reason**:
 An approved code in a privacy manifest that tells why an app uses one of a group of APIs.
 
+**Plan**:
+A record of the work that the project or an agent will do, and in which steps.
+
+**Proposal**:
+A record of a decision that the team has not accepted, such as an ADR with the status "Proposed".
+
+**Amendment**:
+Text with a date that is added at the end of a record to change it.
+
+**Evaluation**:
+The set of scripts and data that measured the results of Atlas.
+
+**Success measure**:
+A value that shows if the project does what it is for.
+
+**Goal**:
+A result that the work must get.
+
 ### Verbs
 
 **Index**:
@@ -242,7 +260,7 @@ Record a change in the history of a repository.
 Run the linter of a project on its code.
 
 **Ask**:
-Send a question to Atlas.
+Send a question to Atlas, or to a person.
 
 **Tell**:
 Send Atlas an event.
@@ -270,3 +288,27 @@ State as a person that a record, for example the environment profile, is correct
 
 **Depend on**:
 Use another part of the code, and thus change with it.
+
+**Plan**:
+Decide the steps of a piece of work before you do it.
+
+**Deny**:
+Refuse an edit or a command, as a hook of a coding tool does.
+
+**Implement**:
+Give the code for what an interface declares.
+
+**Compile**:
+Make a program, or a file that a computer can run, from source code.
+
+**Parse**:
+Read source code and find its structure.
+
+**Capture**:
+Of a query, select a part of the code and give it a name.
+
+**Import**, **Export**:
+Use a name from a different file, or give a name that a different file can use.
+
+**Pass**, **Fail**:
+Of a check, a test or a command, end without an error, or end with an error.
