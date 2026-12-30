@@ -176,7 +176,18 @@ describe('the commits of a symbol', () => {
     // A third one in the working tree: the places of the commit may not be those of the index.
     where.repo.write('a.js', `function dup() {\n  return 0;\n}\n${twice(1, 2)}`);
     const moved = await answered(where, symbol('dup'));
-    for (const list of moved.lists) assert.ok(list.gaps.includes('symbol_place_unsure'), list.gaps.join(', '));
+    // The third place is not in the commit: that list is empty, and no gap speaks of what it can be.
+    for (const list of moved.lists) assert.equal(list.gaps.includes('symbol_place_unsure'), list.commits.length > 0, list.gaps.join(', '));
+    assert.equal(moved.lists.filter((list) => list.commits.length === 0).length, 1);
+
+    // git does not give the commit, so no list is there to be one of a different definition.
+    const missing: HistoryDeps['tree'] = {
+      ...where.deps.tree,
+      worktrees: () => where.deps.tree.worktrees(),
+      timeline: () => Promise.reject(new SourceTreeError('commit_not_found', 'gone')),
+    };
+    const gone = await answered({ ...where, deps: { ...where.deps, tree: missing } }, symbol('dup'));
+    for (const list of gone.lists) assert.equal(list.gaps.includes('symbol_place_unsure'), false, list.gaps.join(', '));
   });
 
   it('a definition that the working tree took away is still found in the commit, by its path', BOUND, async (t) => {
@@ -211,6 +222,20 @@ describe('the commits of a symbol', () => {
     const list = await onlyList({ ...where, deps: { ...where.deps, tree: without } }, symbol('beta'));
     assert.deepEqual(ids(list), [other, added]);
     assert.deepEqual(list.gaps, ['symbol_history_unavailable']);
+  });
+
+  it('does not say that the list is the history of the file where git gives that neither', BOUND, async (t) => {
+    const where = await world(t);
+    await commit(where.repo, 'add', { 'a.ts': two(1, 1) });
+    const { tree } = where.deps;
+    const without: HistoryDeps['tree'] = {
+      ...tree,
+      worktrees: () => tree.worktrees(),
+      timeline: () => Promise.reject(new SourceTreeError('git_failed', 'no log')),
+    };
+    const list = await onlyList({ ...where, deps: { ...where.deps, tree: without } }, symbol('beta'));
+    assert.deepEqual(ids(list), []);
+    assert.deepEqual(list.gaps, ['history_unavailable']);
   });
 
   it('pages a symbol ten at a time', BOUND, async (t) => {
