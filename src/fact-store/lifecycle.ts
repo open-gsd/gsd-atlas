@@ -30,7 +30,10 @@ export const lifecycleTestHooks: {
   onSlice?: (slice: { readonly pages: number; readonly ms: number }) => void;
   /** Called just before a full `VACUUM` runs. */
   onVacuum?: () => void;
-  /** Called as `maintain` starts each of its tasks, in order. A throw fails that task. */
+  /**
+   * Called as `maintain` starts collect and compact, and as an integrity check starts, whether `maintain` or `check`
+   * asked for it, in order. A check that is not due does not start. A throw fails that task.
+   */
   onTask?: (name: 'collect' | 'compact' | 'check') => void;
   /** Called inside the transaction of `forgetWorktree`, after the overlay was dropped. A throw interrupts it. */
   onForget?: () => void;
@@ -385,14 +388,46 @@ function quickCheckProblems(db: Db): string[] {
   }
 }
 
+/** The `meta` row that holds when the last integrity check passed, in milliseconds of the host clock. */
+const CHECKED_AT_META = 'checked_at';
+
+/** Make the next check run whatever the time is: after a writer died or a check failed, the last pass says nothing. */
+export function forgetLastCheck(db: Db): void {
+  db.prepare('DELETE FROM meta WHERE name = ?').run(CHECKED_AT_META);
+}
+
+/** Whether no pass is recorded, the last one is `intervalMs` old, or it lies ahead of a clock that went back. */
+function checkDue(db: Db, now: number, intervalMs: number): boolean {
+  const last = Number(db.prepare('SELECT value FROM meta WHERE name = ?').get(CHECKED_AT_META)?.value);
+  // No row reads as NaN, which compares false: due.
+  return !(last <= now && now - last < intervalMs);
+}
+
 /**
  * Check the database (STO-06, A17): `quick_check`, and when it finds damage, `rebuild` moves the files aside
  * and puts a fresh store in their place through the open path (plan 02-12), so reads say `rebuilding` until a
- * full overlay is written again. Returns the problem lines.
+ * full overlay is written again. Returns the problem lines. With `intervalMs` it runs only when one is due, and
+ * answers `ok` otherwise; a check that passes records its time.
  */
-export async function checkStore(parts: StoreParts, rebuild: (() => Promise<void>) | undefined): Promise<CheckResult> {
-  const problems = quickCheckProblems(parts.writeDb);
-  if (problems.length === 0) return { ok: true, problems: [] };
+export async function checkStore(
+  parts: StoreParts,
+  rebuild: (() => Promise<void>) | undefined,
+  intervalMs?: number,
+): Promise<CheckResult> {
+  const db = parts.writeDb;
+  const now = parts.deps.clock.now();
+  if (intervalMs !== undefined && !checkDue(db, now, intervalMs)) return { ok: true, problems: [] };
+  lifecycleTestHooks.onTask?.('check');
+  const problems = quickCheckProblems(db);
+  if (problems.length === 0) {
+    db.prepare('INSERT OR REPLACE INTO meta (name, value) VALUES (?, ?)').run(CHECKED_AT_META, String(now));
+    return { ok: true, problems: [] };
+  }
+  try {
+    forgetLastCheck(db);
+  } catch {
+    // The damage may stop this write too; the rebuild below starts from a store with no last check.
+  }
   if (rebuild !== undefined) {
     try {
       await rebuild();

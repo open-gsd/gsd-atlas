@@ -11,6 +11,7 @@ import type { FactStore, MaintenanceResult } from '../fact-store/index.ts';
 import { systemClock } from '../facts/index.ts';
 import { createGovernor } from '../governor/index.ts';
 import type { Governor, JobClass } from '../governor/index.ts';
+import type { Indexer, IndexerDeps, IndexerStatus } from '../indexer/index.ts';
 import type { IndexHealthEvent, MetricsReport } from '../metrics/index.ts';
 import { FakeClock, realPath } from '../test-kit/index.ts';
 import { DEFAULT_TENANT_TUNING } from './index.ts';
@@ -27,7 +28,7 @@ import {
   settle,
   within,
 } from './harness.test.ts';
-import type { TenantWorld } from './harness.test.ts';
+import type { CountingClock, ScriptedIndexer, ScriptedIndexers, TenantWorld } from './harness.test.ts';
 
 const IDLE = DEFAULT_TENANT_TUNING.idleAfterMs;
 const SLICE = DEFAULT_TENANT_TUNING.maintenanceSliceMs;
@@ -150,6 +151,43 @@ describe('createIdleMaintainer', () => {
     assert.equal(clock.active(), 0, 'a closed maintainer arms nothing');
   });
 
+  it('starts no round while other work runs, and stops one that such work starts beside', async () => {
+    const fake = new FakeClock(0);
+    const clock = countingClock(fake);
+    const gate = held();
+    let busy = true;
+    const seen: boolean[] = [];
+    const idle = createIdleMaintainer({
+      clock,
+      idleAfterMs: 100,
+      busy: () => busy,
+      run: async (shouldYield) => {
+        seen.push(shouldYield());
+        await gate.passed;
+        seen.push(shouldYield());
+      },
+      onError() {},
+    });
+    idle.touch();
+    await fake.advance(300);
+    await settle();
+    assert.deepEqual(seen, [], 'no round while busy');
+    assert.equal(clock.active(), 1, 'it asks once more after the quiet time');
+
+    busy = false;
+    await fake.advance(100);
+    await settle();
+    assert.deepEqual(seen, [false]);
+    busy = true;
+    gate.pass();
+    await eventually(() => seen.length === 2, 'the round to return');
+    assert.deepEqual(seen, [false, true], 'the work beside the round stops it, with no request');
+    await settle();
+    assert.equal(clock.active(), 1, 'and the round is asked for again');
+    await idle.close();
+    assert.equal(clock.active(), 0);
+  });
+
   it('a run that rejects calls onError and later touches still work', async () => {
     const fake = new FakeClock(0);
     const errors: unknown[] = [];
@@ -174,6 +212,15 @@ describe('createIdleMaintainer', () => {
     await idle.close();
   });
 });
+
+/** A promise the test settles when it chooses. */
+function held(): { readonly passed: Promise<void>; pass(): void } {
+  let pass = (): void => {};
+  const passed = new Promise<void>((resolve) => {
+    pass = resolve;
+  });
+  return { passed, pass };
+}
 
 /** A repository whose store already indexes its worktree: a first tenant built it and went away. */
 async function indexedWorld(t: TestContext): Promise<TenantWorld> {
@@ -533,5 +580,288 @@ describe('index-health gauge', () => {
       gate.release();
     }
     await within(closing, 'close');
+  });
+});
+
+/** Scripted Indexers whose status says what the test puts into `sync`: work of the Indexer that no request started. */
+function syncing(scripted: ScriptedIndexers, sync: { status: Partial<IndexerStatus> }): (deps: IndexerDeps) => Indexer {
+  return (deps) => {
+    const made = scripted.factory(deps) as ScriptedIndexer;
+    const still = made.status.bind(made);
+    return Object.assign(made, { status: (): IndexerStatus => ({ ...still(), ...sync.status }) });
+  };
+}
+
+/** The real store, with a record of each look at the worktrees and each upkeep slice. `slice` answers the upkeep. */
+function watched(steps: string[], slice: () => Promise<MaintenanceResult> = () => Promise.resolve(done(true))) {
+  return captureStore((store): FactStore => ({
+    ...store,
+    worktreeUse() {
+      steps.push('look');
+      return store.worktreeUse();
+    },
+    maintain() {
+      steps.push('maintain');
+      return slice();
+    },
+  }));
+}
+
+/** A tenant over a built repository whose Indexer is scripted, after one request: the idle timer is armed. */
+async function askedOnce(t: TestContext, options: { readonly slice?: () => Promise<MaintenanceResult> } = {}) {
+  const { repo, open } = await indexedWorld(t);
+  const fake = new FakeClock(1_000_000);
+  const clock = countingClock(fake);
+  const scripted = scriptedIndexers({ start: 'now' });
+  const sync: { status: Partial<IndexerStatus> } = { status: {} };
+  const rec = recordingMetrics();
+  const steps: string[] = [];
+  const capture = watched(steps, options.slice);
+  const tenant = await open({ clock, indexerFactory: syncing(scripted, sync), openStore: capture.open, metrics: rec.metrics });
+  await eventually(() => scripted.made[0]?.starts.length === 1, 'the start-up Indexer');
+  await eventually(async () => (await tenant.status()).startup === 'ready', 'the start-up to settle');
+  assert.equal((await tenant.handle(find('helper', repo.dir), repo.dir)).ok, true);
+  steps.length = 0;
+  const rounds = async (): Promise<number> => (await tenant.status()).idle.rounds;
+  return { repo, tenant, fake, clock, scripted, sync, rec, steps, rounds };
+}
+
+/** How often unused worktrees are looked for while one is awake. */
+const LOOK = 60_000;
+
+/** The delays of the armed timers that idle work waits on, shortest first. */
+const waiting = (clock: CountingClock): number[] => clock.activeDelays().filter((ms) => ms === IDLE || ms === LOOK).sort((a, b) => a - b);
+
+describe('idle work waits for other work (MAP-14)', () => {
+  it('no idle step starts while a sync runs', async (t) => {
+    const { repo, fake, clock, scripted, sync, rec, steps, rounds } = await askedOnce(t);
+    sync.status = { reconciling: true };
+    // The sync takes 60 s: the idle round is due twice and the look for unused worktrees once.
+    await fake.advance(60_000);
+    // A timer that found other work is armed again at once; one that started its step is not armed until the step ends.
+    assert.deepEqual(waiting(clock), [IDLE, LOOK], 'the round and the look are both asked for again, after the same times');
+    await settle(20);
+    assert.deepEqual([...steps], [], 'neither a look at the worktrees nor upkeep starts');
+    assert.deepEqual(scripted.made[0]?.refreshes, []);
+    assert.equal(rec.calls.includes('rollup'), false);
+
+    sync.status = {};
+    await fake.advance(IDLE);
+    await eventually(async () => (await rounds()) === 1, 'the round after the sync');
+    assert.ok(steps.includes('maintain'));
+    assert.deepEqual(scripted.made[0]?.refreshes, [repo.dir]);
+  });
+
+  it('a queued or a running job of the Indexer holds the round back too', async (t) => {
+    const { fake, clock, sync, steps, rounds } = await askedOnce(t);
+    for (const status of [{ queued: 1 }, { running: 1 }]) {
+      sync.status = status;
+      await fake.advance(IDLE);
+      assert.ok(waiting(clock).includes(IDLE), `no round started beside ${JSON.stringify(status)}`);
+      await settle(20);
+      assert.deepEqual([...steps], [], JSON.stringify(status));
+    }
+    sync.status = {};
+    await fake.advance(IDLE);
+    await eventually(async () => (await rounds()) === 1, 'the round after the jobs');
+  });
+
+  it('a sync that starts during a round stops it at its next step', async (t) => {
+    const gate = held();
+    let slices = 0;
+    const slice = async (): Promise<MaintenanceResult> => {
+      slices += 1;
+      if (slices > 1) return done(true);
+      await gate.passed;
+      return done(false);
+    };
+    const { repo, fake, clock, scripted, sync, rec, rounds } = await askedOnce(t, { slice });
+    await fake.advance(IDLE);
+    await eventually(() => slices === 1, 'the first slice');
+    sync.status = { reconciling: true };
+    gate.pass();
+    await eventually(() => clock.activeDelays().includes(IDLE), 'the round to be asked for again');
+    assert.equal(slices, 1, 'no slice started beside the sync');
+    assert.deepEqual(scripted.made[0]?.refreshes, []);
+    assert.equal(rec.calls.includes('rollup'), false);
+    assert.equal(await rounds(), 0);
+
+    sync.status = {};
+    await fake.advance(IDLE);
+    await eventually(async () => (await rounds()) === 1, 'the round after the sync');
+    assert.deepEqual(scripted.made[0]?.refreshes, [repo.dir]);
+  });
+
+  it('a wake under way stops a round and keeps the next one from starting', async (t) => {
+    const { repo, open, tmp } = await makeTenantWorld(t);
+    const where = path.join(tmp.path, 'wt-second');
+    await repo.git(['worktree', 'add', '-b', 'second', where]);
+    const second = realPath(where);
+    const builder = await open();
+    await buildOk(builder, repo);
+    assert.equal((await builder.build(second)).ok, true);
+    await builder.close();
+
+    const fake = new FakeClock(1_000_000);
+    const clock = countingClock(fake);
+    const scripted = scriptedIndexers({ start: 'now' });
+    const attach = held();
+    const slice = held();
+    let slices = 0;
+    let waking = false;
+    const steps: string[] = [];
+    const capture = watched(steps, async () => {
+      slices += 1;
+      if (slices > 1) return done(true);
+      await slice.passed;
+      return done(false);
+    });
+    const tenant = await open({
+      clock,
+      openStore: capture.open,
+      indexerFactory: (deps) => {
+        const made = scripted.factory(deps) as ScriptedIndexer;
+        const covered = made.attach.bind(made) as (root: string) => Promise<void>;
+        return Object.assign(made, {
+          attach(root: string) {
+            if (root !== second) return covered(root);
+            waking = true;
+            return attach.passed;
+          },
+        });
+      },
+    });
+    const rounds = async (): Promise<number> => (await tenant.status()).idle.rounds;
+    try {
+      await eventually(async () => (await tenant.status()).startup === 'ready', 'the start-up to settle');
+      assert.equal((await tenant.handle(find('helper', repo.dir), repo.dir)).ok, true);
+      await fake.advance(IDLE);
+      await eventually(() => slices === 1, 'the first slice');
+
+      const asked = tenant.handle(find('helper', second), second);
+      await eventually(() => waking, 'the wake to start');
+      await fake.advance(DEFAULT_TENANT_TUNING.wakeWaitMs);
+      assert.equal((await within(asked, 'the answer while the wake runs')).ok, true);
+      slice.pass();
+      await eventually(() => clock.activeDelays().includes(IDLE), 'the round to be asked for again');
+      assert.equal(slices, 1, 'no step after the wake began');
+
+      steps.length = 0;
+      await fake.advance(IDLE);
+      assert.ok(waiting(clock).includes(IDLE), 'no round started beside the wake');
+      await settle(20);
+      assert.deepEqual([...steps], [], 'no round starts while the wake is under way');
+      assert.equal(await rounds(), 0);
+
+      attach.pass();
+      await settle(20);
+      await fake.advance(IDLE);
+      await eventually(async () => (await rounds()) === 1, 'the round after the wake');
+    } finally {
+      // Released on a failure too, so that close does not wait for the held work.
+      attach.pass();
+      slice.pass();
+    }
+  });
+
+  it('no idle step starts while a build runs', async (t) => {
+    const { repo, tenant, fake, clock, scripted, rec, steps, rounds } = await askedOnce(t);
+    const gate = held();
+    const made = scripted.made[0] as ScriptedIndexer;
+    const build = made.build.bind(made);
+    let building = false;
+    made.build = async (worktree) => {
+      building = true;
+      await gate.passed;
+      return build(worktree);
+    };
+    const reply = tenant.build(repo.dir);
+    try {
+      await eventually(() => building, 'the build to start');
+      await fake.advance(IDLE);
+      assert.ok(waiting(clock).includes(IDLE), 'no round started beside the build');
+      await settle(20);
+      assert.deepEqual([...steps], []);
+      assert.equal(rec.calls.includes('rollup'), false);
+    } finally {
+      gate.pass();
+    }
+    assert.equal((await within(reply, 'the build')).ok, true);
+    await fake.advance(IDLE);
+    await eventually(async () => (await rounds()) === 1, 'the round after the build');
+  });
+
+  it('a maintenance task and a hook refresh keep their worktree from falling asleep', async (t) => {
+    const { repo, tenant, fake, scripted, steps } = await askedOnce(t);
+    const made = scripted.made[0] as ScriptedIndexer;
+    const detached: string[] = [];
+    made.detach = (root) => (detached.push(root), Promise.resolve());
+    const looks = (): number => steps.filter((each) => each === 'look').length;
+    // The look the Indexer asks for, which waits for nothing. The second one starts when the first has ended.
+    const lookTwice = async (): Promise<void> => {
+      for (let turn = 0; turn < 2; turn += 1) {
+        const seen = looks();
+        made.deps.onUnlisted?.(repo.dir);
+        await eventually(() => looks() > seen, 'a look at the worktrees');
+      }
+    };
+    const work: ReadonlyArray<readonly [string, () => () => Promise<unknown>]> = [
+      [
+        'maintain',
+        () => {
+          const gate = held();
+          const reconcile = made.reconcile.bind(made);
+          made.reconcile = async (worktree) => (await gate.passed, reconcile(worktree));
+          const reply = tenant.maintain('reconcile', { worktree: repo.dir });
+          return () => (gate.pass(), reply);
+        },
+      ],
+      [
+        'freshen',
+        () => {
+          const gate = held();
+          made.ensureFresh = async () => (await gate.passed, { complete: true, stalePaths: [], invalid: [] });
+          const reply = tenant.freshen(repo.dir, ['a.toy']);
+          return () => (gate.pass(), reply);
+        },
+      ],
+    ];
+    for (const [name, begin] of work) {
+      // Awake again for this piece of work.
+      assert.equal((await tenant.handle(find('helper', repo.dir), repo.dir)).ok, true);
+      detached.length = 0;
+      const end = begin();
+      try {
+        await settle(20);
+        await fake.advance(DEFAULT_TENANT_TUNING.worktreeSleepAfterMs + 1);
+        await lookTwice();
+        assert.deepEqual([...detached], [], `${name} holds the worktree`);
+      } finally {
+        await within(end(), name);
+      }
+      await fake.advance(DEFAULT_TENANT_TUNING.worktreeSleepAfterMs + 1);
+      await lookTwice();
+      await eventually(() => detached.includes(repo.dir), `the worktree to fall asleep after ${name}`);
+    }
+  });
+
+  it('a round refreshes only awake worktrees', async (t) => {
+    const { repo, open, tmp } = await makeTenantWorld(t);
+    const where = path.join(tmp.path, 'wt-second');
+    await repo.git(['worktree', 'add', '-b', 'second', where]);
+    const builder = await open();
+    await buildOk(builder, repo);
+    assert.equal((await builder.build(realPath(where))).ok, true);
+    await builder.close();
+
+    const fake = new FakeClock(1_000_000);
+    const scripted = scriptedIndexers({ start: 'now' });
+    const tenant = await open({ clock: fake, indexerFactory: scripted.factory });
+    await eventually(async () => (await tenant.status()).startup === 'ready', 'the start-up to settle');
+    await tenant.handle(find('helper', repo.dir), repo.dir);
+    await fake.advance(IDLE);
+    await eventually(async () => (await tenant.status()).idle.rounds === 1, 'the idle round to finish');
+    assert.equal((await tenant.status()).store.worktrees.length, 2);
+    assert.deepEqual(scripted.made[0]?.refreshes, [repo.dir]);
   });
 });

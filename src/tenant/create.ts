@@ -304,6 +304,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   const waking = new Map<string, Promise<void>>();
   /** The worktrees whose first index is in progress (D-02). */
   const indexingFirst = new Set<string>();
+  /** How many builds and maintenance requests run now. */
+  let working = 0;
   /** The worktrees a build has just read and watched: the Working Set learns of it, and nothing more is done. */
   const watching = new Set<string>();
   /** The worktrees asked about in this process: what it wakes when it gains the writer lease. */
@@ -644,6 +646,34 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     return passed;
   }
 
+  /**
+   * Whether other work runs: the start-up, a wake or a first index, a build or a maintenance request, or a sync or a
+   * queued or running job of the Indexer. Idle work neither starts nor goes on beside it.
+   */
+  function idleBusy(): boolean {
+    if (starting !== undefined || waking.size > 0 || working > 0) return true;
+    const now = indexer?.status();
+    return now !== undefined && (now.reconciling || now.queued > 0 || now.running > 0);
+  }
+
+  /**
+   * Hold `worktree` for a build or a maintenance request, which counts as other work until the returned function is
+   * called. A hold that fails counts as nothing: idle work must not be put off for good.
+   */
+  async function holdForWork(worktree: string): Promise<() => void> {
+    working += 1;
+    try {
+      const release = await workingSet.hold(worktree);
+      return () => {
+        working -= 1;
+        release();
+      };
+    } catch (error) {
+      working -= 1;
+      throw error;
+    }
+  }
+
   let cancelSleepCheck: (() => void) | undefined;
   /** The check in flight, if any: `close` waits for it. */
   let sleepCheck: Promise<void> | undefined;
@@ -653,6 +683,11 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     if (closed || cancelSleepCheck !== undefined) return;
     cancelSleepCheck = clock.after(SLEEP_CHECK_MS, () => {
       cancelSleepCheck = undefined;
+      // A look is idle work too: beside other work it is put off by the same time.
+      if (idleBusy()) {
+        checkForSleepLater();
+        return;
+      }
       sleepCheck = workingSet
         .tidy()
         .catch(ignore)
@@ -849,7 +884,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
    * finished, so a healthy store is never vacuumed. The store's `maintain` takes the in-process writer slot, which a
    * running Indexer holds; then `collect` and `compact` (which need the lease, not the slot) do the same work with
    * the same policy (the full request goes with the compact step only after a collect that reported complete), and
-   * `check` closes the pass. A VACUUM that has started cannot be interrupted: it is the one documented exception to
+   * a `check` that is due closes the pass. A VACUUM that has started cannot be interrupted: it is the one documented exception to
    * the 200 ms maintenance bound (02-CONSTANTS.md). While the start-up or a wake is pending, the slot is left alone: an
    * Indexer that finds it taken gives up (`lease_held`) and answers then stay old.
    */
@@ -862,9 +897,9 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       }
     }
     const collected = await store.collect({ budgetMs: tuning.maintenanceSliceMs });
-    const compacted = await store.compact({ budgetMs: tuning.maintenanceSliceMs, ...(collected.complete ? IDLE_MAINTENANCE : {}) });
+    const compacted = await store.compact({ budgetMs: tuning.maintenanceSliceMs, ...(collected.complete ? { full: IDLE_MAINTENANCE.full } : {}) });
     const complete = collected.complete && compacted.complete;
-    if (complete) await store.check();
+    if (complete) await store.check({ checkIntervalMs: IDLE_MAINTENANCE.checkIntervalMs });
     return {
       complete,
       spentMs: collected.spentMs + compacted.spentMs,
@@ -875,8 +910,9 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   /**
    * One idle round (STO-10): on the lease holder the store upkeep in slices until complete, then a refresh of each
    * awake worktree; on every process the metrics rollup and the index-health gauge. It checks
-   * `shouldYield` before every step and stops quietly when a request has arrived. The full compaction the store
-   * upkeep requests when due is the one step a `shouldYield` cannot interrupt once it has started.
+   * `shouldYield` before every step and stops quietly when a request has arrived or other work has begun. It does not
+   * start beside other work at all (`idleBusy`). The full compaction the store upkeep requests when due is the one step
+   * a `shouldYield` cannot interrupt once it has started.
    */
   async function idleRound(shouldYield: () => boolean): Promise<void> {
     if (closed) return;
@@ -923,6 +959,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     clock,
     idleAfterMs: tuning.idleAfterMs,
     run: idleRound,
+    busy: idleBusy,
     onError() {
       idleFailedSteps += 1;
     },
@@ -1203,7 +1240,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     async build(worktree: string): Promise<Envelope> {
       idle.touch();
       // Nothing of this worktree is ended while it is built.
-      const release = await workingSet.hold(worktree);
+      const release = await holdForWork(worktree);
       try {
         if (!(await isLeader())) return await leaseHeld();
         const ix = getIndexer();
@@ -1237,7 +1274,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     async maintain(task: MaintainTask, options: MaintainOptions): Promise<Envelope> {
       const tasks: readonly SingleTask[] = task === 'all' ? ALL_TASKS : [task];
       idle.touch();
-      const release = await workingSet.hold(options.worktree);
+      const release = await holdForWork(options.worktree);
       try {
         // Only `resolve` while nothing can answer it (no precise tier is active) needs neither the writer nor an overlay.
         const resolving = hasResolver();

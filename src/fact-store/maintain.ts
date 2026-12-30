@@ -10,15 +10,17 @@ import type { CheckResult, MaintenanceOptions, MaintenanceResult, StoreMaintainO
 export interface MaintainTasks {
   collect(options: MaintenanceOptions): Promise<MaintenanceResult>;
   compact(options: MaintenanceOptions): Promise<MaintenanceResult>;
-  check(): Promise<CheckResult>;
+  check(options?: Pick<MaintenanceOptions, 'checkIntervalMs'>): Promise<CheckResult>;
 }
 
 /**
- * The one policy of the Host's idle loop and of the size gate (STO-05, D-16): ask for a full compaction. It still
- * vacuums only past the recorded thresholds (`compact.fullFreeFraction`, `compact.fullUnusedFraction`) and only after
- * the collect step of the same call finished. Frozen, so a caller cannot change the policy for everyone else.
+ * The one policy of the Host's idle loop and of the size gate (STO-05, D-16): ask for a full compaction, and check the
+ * store once a day. The compaction still vacuums only past the recorded thresholds (`compact.fullFreeFraction`,
+ * `compact.fullUnusedFraction`) and only after the collect step of the same call finished. The check reads the whole
+ * file, so it is not repeated in every idle round (`checkIntervalMs`). Frozen, so a caller cannot change the policy
+ * for everyone else.
  */
-export const IDLE_MAINTENANCE: StoreMaintainOptions = Object.freeze({ full: true });
+export const IDLE_MAINTENANCE: Required<StoreMaintainOptions> = Object.freeze({ full: true, checkIntervalMs: 86_400_000 });
 
 /**
  * Run `collect`, then `compact`, then `check`. Collect gets half of the budget; compact gets a third and
@@ -26,7 +28,7 @@ export const IDLE_MAINTENANCE: StoreMaintainOptions = Object.freeze({ full: true
  * collect overspends is not taken back from compact, which keeps its third: a task always does one unit of
  * work, so a tiny budget still makes progress on every call.
  *
- * `complete` is true only when collect and compact both finished (check always runs to its end);
+ * `complete` is true only when collect and compact both finished (a check that is due runs to its end);
  * `processed` adds collected files, pages returned to the file system and, when the check failed and the store
  * was rebuilt, the problem lines. A full VACUUM is an idle task when requested (`options.full`), never when not
  * requested, and never in a call whose collect did not finish: vacuuming before the retired rows are deleted would
@@ -53,8 +55,7 @@ export async function maintainStore(
       : { budgetMs: compactBudget },
   );
 
-  lifecycleTestHooks.onTask?.('check');
-  const checked = await tasks.check();
+  const checked = await tasks.check(options?.checkIntervalMs === undefined ? {} : { checkIntervalMs: options.checkIntervalMs });
 
   return {
     complete: collected.complete && compacted.complete,

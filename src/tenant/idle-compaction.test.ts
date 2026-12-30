@@ -86,7 +86,7 @@ describe('Tenant idle loop asks for the idle policy (STO-05)', () => {
     await eventually(async () => (await tenant.status()).idle.rounds === 1, 'the idle round to finish');
     assert.equal(calls.length, 1);
     assert.equal(calls[0]?.budgetMs, SLICE);
-    assert.deepEqual(calls[0]?.options, { full: true });
+    assert.deepEqual(calls[0]?.options, { full: true, checkIntervalMs: 86_400_000 }, 'and the check once a day');
   });
 
   it('writer busy fallback', async (t) => {
@@ -96,6 +96,7 @@ describe('Tenant idle loop asks for the idle policy (STO-05)', () => {
     const rec = recordingMetrics();
     const log: string[] = [];
     const compacts: MaintenanceOptions[] = [];
+    const checks: unknown[] = [];
     let collects = 0;
     const capture = captureStore((store): FactStore => ({
       ...store,
@@ -110,8 +111,9 @@ describe('Tenant idle loop asks for the idle policy (STO-05)', () => {
         log.push(options.full === true ? 'compact:full' : 'compact');
         return Promise.resolve(done(true));
       },
-      check(): Promise<CheckResult> {
+      check(options): Promise<CheckResult> {
         log.push('check');
+        checks.push(options);
         return Promise.resolve({ ok: true, problems: [] });
       },
     }));
@@ -121,6 +123,7 @@ describe('Tenant idle loop asks for the idle policy (STO-05)', () => {
     await eventually(async () => (await tenant.status()).idle.rounds === 1, 'the idle round to finish');
     assert.deepEqual(log, ['collect:incomplete', 'compact', 'collect:complete', 'compact:full', 'check']);
     assert.deepEqual(compacts, [{ budgetMs: SLICE }, { budgetMs: SLICE, full: true }]);
+    assert.deepEqual(checks, [{ checkIntervalMs: 86_400_000 }], 'the fallback checks no oftener than maintain does');
     assert.equal((await tenant.status()).idle.failedSteps, 0, 'a busy writer slot is not a failure');
   });
 

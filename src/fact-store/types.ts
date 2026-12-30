@@ -464,6 +464,12 @@ export interface MaintenanceOptions {
    * Not part of the public contract; callers outside the store leave it unset.
    */
   readonly afterChurn?: boolean;
+  /**
+   * `check` only: run the integrity check only when the last one that passed is at least this old, in milliseconds of
+   * the host clock, or lies ahead of the clock. Absent, it runs at once. After a crash or a recovery the store has no
+   * last check, so the next one runs whatever the time is.
+   */
+  readonly checkIntervalMs?: number;
 }
 
 /**
@@ -473,6 +479,8 @@ export interface MaintenanceOptions {
  */
 export interface StoreMaintainOptions {
   readonly full?: boolean;
+  /** For the check step, as `MaintenanceOptions.checkIntervalMs`. */
+  readonly checkIntervalMs?: number;
 }
 
 /** Outcome of a time-boxed, resumable, idempotent maintenance task. */
@@ -588,8 +596,11 @@ export interface FactStore {
    */
   resolve(worktree: WorktreeId, options: ResolveBatchOptions): Promise<ResolveResult>;
 
-  /** Integrity check. */
-  check(): Promise<CheckResult>;
+  /**
+   * Integrity check. It runs at once unless `options.checkIntervalMs` says that the last one is recent enough, and then
+   * the answer is `ok` with no problems. One that passes records its time.
+   */
+  check(options?: Pick<MaintenanceOptions, 'checkIntervalMs'>): Promise<CheckResult>;
 
   /**
    * A thin wrapper for the daemon's idle loop. Takes the writer lease itself. `IDLE_MAINTENANCE` asks for the
