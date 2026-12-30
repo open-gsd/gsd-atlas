@@ -74,5 +74,7 @@ export type {
   Tier,
   WorktreeId,
   WorktreeStatus,
+  WorktreeUse,
+  WorktreeUseEntry,
   Writer,
 } from './types.ts';

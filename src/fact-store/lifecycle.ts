@@ -1,6 +1,7 @@
 /**
  * The store's upkeep (STO-05, STO-10, D-16, research Pattern 4): collect retired versions and the names nothing
- * uses any more, compact the file, check it.
+ * uses any more, compact the file, check it. And the record of when each worktree was last used, with forgetting one
+ * whole (ADR 65 section 2, MAP-15).
  *
  * Every task is time-boxed, resumable and idempotent. A task returns after the first unit of work that ends past
  * its budget (it always does at least one unit, so repeated calls make progress), and a second run over a store
@@ -12,9 +13,12 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../sqlite/index.ts';
+import { liveSnapshotIds, pruneEdges } from './cache.ts';
+import { readTransaction } from './parts.ts';
 import type { StoreParts } from './parts.ts';
 import { isCorruptionError, recoveryCounters } from './recovery.ts';
-import type { CheckResult, MaintenanceOptions, MaintenanceResult } from './types.ts';
+import type { CheckResult, MaintenanceOptions, MaintenanceResult, WorktreeId, WorktreeUse, WorktreeUseEntry } from './types.ts';
+import { dropOverlayRows } from './writer.ts';
 
 /** Test-only hooks, in the way of `recoveryCounters` in recovery.ts. Never set outside a test. */
 export const lifecycleTestHooks: {
@@ -28,6 +32,8 @@ export const lifecycleTestHooks: {
   onVacuum?: () => void;
   /** Called as `maintain` starts each of its tasks, in order. A throw fails that task. */
   onTask?: (name: 'collect' | 'compact' | 'check') => void;
+  /** Called inside the transaction of `forgetWorktree`, after the overlay was dropped. A throw interrupts it. */
+  onForget?: () => void;
   /** When true the store behaves as if this SQLite build had no `dbstat` table (so the fallback rule can be tested everywhere). */
   noDbstat?: boolean;
   /**
@@ -398,4 +404,49 @@ export async function checkStore(parts: StoreParts, rebuild: (() => Promise<void
     cursors.delete(parts); // the position described the file that was just moved aside
   }
   return { ok: false, problems };
+}
+
+/** The record of use, ordered by worktree. */
+export function readWorktreeUse(parts: StoreParts): readonly WorktreeUse[] {
+  return readTransaction(parts, (db) =>
+    db
+      .prepare('SELECT worktree, last_used_at, gone_since FROM worktree_use ORDER BY worktree')
+      .all()
+      .map((row) => ({
+        worktree: String(row.worktree),
+        lastUsedAt: Number(row.last_used_at),
+        goneSince: row.gone_since === null ? null : Number(row.gone_since),
+      })),
+  );
+}
+
+/** Write the entries in one transaction. The later time of use is kept; `goneSince` changes only when an entry names it. */
+export function writeWorktreeUse(parts: StoreParts, entries: readonly WorktreeUseEntry[]): void {
+  const db = parts.writeDb;
+  db.transaction(() => {
+    const upsert = db.prepare(
+      `INSERT INTO worktree_use (worktree, last_used_at, gone_since) VALUES (?, ?, ?)
+       ON CONFLICT (worktree) DO UPDATE SET
+         last_used_at = max(last_used_at, excluded.last_used_at),
+         gone_since = CASE ? WHEN 1 THEN excluded.gone_since ELSE gone_since END`,
+    );
+    for (const { worktree, at, goneSince } of entries) upsert.run(worktree, at, goneSince ?? null, goneSince === undefined ? 0 : 1);
+  });
+}
+
+/**
+ * Forget one worktree whole, in one transaction: its overlay, the compiler answers of every snapshot no overlay has any
+ * more, and its record of use. Its files are retired when no other overlay references them; `collect` removes them later.
+ * A worktree the store does not know changes nothing.
+ */
+export function forgetWorktreeRows(parts: StoreParts, worktree: WorktreeId): void {
+  const db = parts.writeDb;
+  const now = parts.deps.clock.now();
+  db.transaction(() => {
+    if (dropOverlayRows(db, worktree, now)) {
+      lifecycleTestHooks.onForget?.();
+      pruneEdges(db, liveSnapshotIds(db));
+    }
+    db.prepare('DELETE FROM worktree_use WHERE worktree = ?').run(worktree);
+  });
 }

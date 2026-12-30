@@ -2,7 +2,14 @@ import type { DegradedCode } from '../facts/index.ts';
 import type { Db } from '../sqlite/index.ts';
 import { WriterBusy } from './errors.ts';
 import type { Lease } from './lease.ts';
-import { checkStore, collectRetired, compactStore } from './lifecycle.ts';
+import {
+  checkStore,
+  collectRetired,
+  compactStore,
+  forgetWorktreeRows,
+  readWorktreeUse,
+  writeWorktreeUse,
+} from './lifecycle.ts';
 import { maintainStore } from './maintain.ts';
 import { assertOpen, readTransaction } from './parts.ts';
 import type { StoreParts } from './parts.ts';
@@ -293,6 +300,19 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
     async markBuilt() {
       requireAuthority();
       await dirtied(async () => writeBuiltMark(parts.writeDb));
+    },
+    async worktreeUse() {
+      assertOpen(parts);
+      return readWorktreeUse(parts);
+    },
+    async recordUse(entries) {
+      requireAuthority();
+      if (entries.length === 0) return;
+      await dirtied(async () => writeWorktreeUse(parts, entries));
+    },
+    async forgetWorktree(root) {
+      requireAuthority();
+      await dirtied(async () => forgetWorktreeRows(parts, root));
     },
     async status() {
       assertOpen(parts);

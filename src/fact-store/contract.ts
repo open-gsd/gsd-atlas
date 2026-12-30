@@ -849,6 +849,24 @@ export function defineFactStoreContract(label: string, driver: DriverName): void
       });
     });
 
+    it('a use is kept by its later time, and forgetWorktree drops the overlay and its record and nothing of another', async () => {
+      await withStore(driver, async (fx) => {
+        const writer = fx.store.writer();
+        await put(writer, 'main', 'src/a.ts', 1);
+        await put(writer, 'feat', 'src/a.ts', 1);
+        await fx.store.recordUse([{ worktree: 'main', at: 20 }, { worktree: 'feat', at: 20 }]);
+        await fx.store.recordUse([{ worktree: 'main', at: 10 }]);
+
+        await fx.store.forgetWorktree('feat');
+        await fx.store.forgetWorktree('never-existed');
+
+        assert.deepStrictEqual(await fx.store.worktreeUse(), [{ worktree: 'main', lastUsedAt: 20, goneSince: null }]);
+        await assert.rejects(fx.store.at('feat').find('parse'), UnknownWorktree);
+        assert.equal((await fx.store.at('main').find('parse')).data.length, 1);
+        writer.release();
+      });
+    });
+
     it('markStale marks live files of a module at another grammar version, returns the count, and their facts keep serving as stalePaths', async () => {
       await withStore(driver, async (fx) => {
         const writer = fx.store.writer();

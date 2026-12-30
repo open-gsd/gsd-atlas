@@ -431,20 +431,29 @@ function setOverlay(
   });
 }
 
+/**
+ * Drop the overlay of `worktree` inside the caller's transaction and retire the files no other overlay references. False
+ * when there is no live overlay, and then nothing changed.
+ */
+export function dropOverlayRows(db: Db, worktree: WorktreeId, now: number): boolean {
+  const row = db.prepare('SELECT dropped FROM overlays WHERE worktree = ?').get(worktree);
+  if (row === undefined || Number(row.dropped) !== 0) return false;
+  const files = db
+    .prepare('SELECT DISTINCT file_id FROM overlay_files WHERE worktree = ? AND file_id IS NOT NULL')
+    .all(worktree)
+    .map((entry) => Number(entry.file_id));
+  db.prepare('DELETE FROM overlay_files WHERE worktree = ?').run(worktree);
+  db.prepare('UPDATE overlays SET dropped = 1 WHERE worktree = ?').run(worktree);
+  for (const fileId of files) retireIfUnreferenced(db, fileId, now);
+  bumpSeq(db, worktree);
+  return true;
+}
+
 function dropOverlay(parts: StoreParts, worktree: WorktreeId): void {
   const db = parts.writeDb;
   const now = parts.deps.clock.now();
   db.transaction(() => {
-    const row = db.prepare('SELECT dropped FROM overlays WHERE worktree = ?').get(worktree);
-    if (row === undefined || Number(row.dropped) !== 0) return;
-    const files = db
-      .prepare('SELECT DISTINCT file_id FROM overlay_files WHERE worktree = ? AND file_id IS NOT NULL')
-      .all(worktree)
-      .map((entry) => Number(entry.file_id));
-    db.prepare('DELETE FROM overlay_files WHERE worktree = ?').run(worktree);
-    db.prepare('UPDATE overlays SET dropped = 1 WHERE worktree = ?').run(worktree);
-    for (const fileId of files) retireIfUnreferenced(db, fileId, now);
-    bumpSeq(db, worktree);
+    dropOverlayRows(db, worktree, now);
   });
 }
 
