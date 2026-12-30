@@ -2,6 +2,7 @@
  * The Code Map (ADR 34, proposed): one place that answers what a change touches, whichever graph back-end knows it.
  * Other modules reach it through this file only.
  */
+import type { AskOptions, MapAnswer, MapQuestion } from './ask.ts';
 import { ROUTING, checkRouting } from './routing.ts';
 import type { RoutingTable } from './routing.ts';
 import { touch } from './touch.ts';
@@ -9,6 +10,7 @@ import type { TouchOptions } from './touch.ts';
 import { MapClosed } from './types.ts';
 import type { BackEnd, BackEndId, SdkDeps, TargetRef, TouchAnswer } from './types.ts';
 
+export type { AskOptions, MapAnswer, MapQuestion } from './ask.ts';
 export { createAlphaBackEnd } from './alpha/adapter.ts';
 export type { AlphaDeps } from './alpha/adapter.ts';
 export { isTestPath } from './affected-tests.ts';
@@ -62,6 +64,8 @@ export interface CodeMapDeps {
 export interface CodeMap {
   /** What a change to what the refs name touches. It throws `NotInRepo` and `MapClosed`; all else is a gap. */
   touch(refs: readonly TargetRef[], options: TouchOptions): Promise<TouchAnswer>;
+  /** One question by kind about one target (./ask.ts). It throws as `touch` does. */
+  ask(question: MapQuestion, options: AskOptions): Promise<MapAnswer>;
   close(): void;
 }
 
@@ -73,6 +77,9 @@ export function createCodeMap(deps: CodeMapDeps): CodeMap {
     async touch(refs, options) {
       if (closed) throw new MapClosed('The Code Map was closed.');
       return touch({ backEnds: deps.backEnds, routing, sdk: deps.sdk }, refs, options);
+    },
+    async ask(question) {
+      return { kind: question.kind, targets: [], gaps: [], degraded: [] };
     },
     close() {
       closed = true;
