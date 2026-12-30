@@ -32,3 +32,11 @@ export function others(box: { MAX: number; fill(): void }): void {
 let swapped = require('./swapped');
 swapped = { LAST: 0 };
 use(swapped.LAST);
+
+// An import with a computed path is a site with no path.
+export function loads(name: string): unknown {
+  require(name);
+  require('./' + name);
+  require(`./locales/${name}`);
+  return import(name);
+}

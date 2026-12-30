@@ -33,3 +33,11 @@ swapped = { LAST: 0 };
 others(swapped.LAST);
 
 module.exports = { reads, destructured };
+
+// An import with a computed path is a site with no path.
+function loads(name) {
+  require(name);
+  require('./' + name);
+  require(`./locales/${name}`);
+  return import(name);
+}

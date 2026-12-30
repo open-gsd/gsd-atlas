@@ -114,6 +114,8 @@ function rebuildFacts(snap: Snapshot, path: string, fileId: number): FileFacts {
         span: spanOf(row),
         ...(row.style === null ? {} : { style: str(row.style) as NonNullable<ImportSite['style']> }),
         ...(list === undefined ? {} : { bindings: list }),
+        // The extractor keeps an empty specifier only for a computed one, so no column is needed for the mark.
+        ...(str(row.path) === '' ? { computed: true as const } : {}),
       };
     });
 

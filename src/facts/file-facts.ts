@@ -82,12 +82,15 @@ export interface ImportBinding {
 
 /** An import as written in the source. */
 export interface ImportSite {
+  /** The specifier as written; empty when `computed`. */
   readonly path: string;
   readonly span: Span;
   /** How the import is written (optional, Phase 2). */
   readonly style?: ImportStyle;
   /** The names the import binds (optional, Phase 2). */
   readonly bindings?: readonly ImportBinding[];
+  /** Set when the path is computed when the program runs, so there is none to name. A record without it is not. */
+  readonly computed?: true;
 }
 
 /** One export of a file (optional, Phase 2). `from` is set for a re-export of another module. */
@@ -328,6 +331,9 @@ export function validateFileFacts(value: unknown): Diagnostic[] {
             invalid(`${where} has an unknown import style`);
           }
           checkBindings(item.bindings, where, invalid);
+          if (item.computed !== undefined && (item.computed !== true || item.path !== '')) {
+            invalid(`${where} has a computed flag that is not true with an empty path`);
+          }
           break;
         case 'exports':
           if (!isFactName(item.name)) {

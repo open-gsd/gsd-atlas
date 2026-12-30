@@ -957,6 +957,195 @@
       "endLine": 33,
       "endColumn": 16,
       "text": "LAST"
+    },
+    {
+      "query": "tags",
+      "name": "export",
+      "startLine": 36,
+      "startColumn": 0,
+      "endLine": 41,
+      "endColumn": 1,
+      "text": "export function loads(name: string): unknown {\n  require(name);\n  require('./' + name);\n  require(`./locales/${name}`);\n  return import(name);\n}"
+    },
+    {
+      "query": "tags",
+      "name": "definition.function",
+      "startLine": 36,
+      "startColumn": 7,
+      "endLine": 41,
+      "endColumn": 1,
+      "text": "function loads(name: string): unknown {\n  require(name);\n  require('./' + name);\n  require(`./locales/${name}`);\n  return import(name);\n}"
+    },
+    {
+      "query": "tags",
+      "name": "name",
+      "startLine": 36,
+      "startColumn": 16,
+      "endLine": 36,
+      "endColumn": 21,
+      "text": "loads"
+    },
+    {
+      "query": "imports",
+      "name": "require.callee",
+      "startLine": 37,
+      "startColumn": 2,
+      "endLine": 37,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 37,
+      "startColumn": 2,
+      "endLine": 37,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "imports",
+      "name": "import.cjs",
+      "startLine": 37,
+      "startColumn": 2,
+      "endLine": 37,
+      "endColumn": 15,
+      "text": "require(name)"
+    },
+    {
+      "query": "imports",
+      "name": "import.computed",
+      "startLine": 37,
+      "startColumn": 2,
+      "endLine": 37,
+      "endColumn": 15,
+      "text": "require(name)"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 37,
+      "startColumn": 10,
+      "endLine": 37,
+      "endColumn": 14,
+      "text": "name"
+    },
+    {
+      "query": "imports",
+      "name": "require.callee",
+      "startLine": 38,
+      "startColumn": 2,
+      "endLine": 38,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 38,
+      "startColumn": 2,
+      "endLine": 38,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "imports",
+      "name": "import.cjs",
+      "startLine": 38,
+      "startColumn": 2,
+      "endLine": 38,
+      "endColumn": 22,
+      "text": "require('./' + name)"
+    },
+    {
+      "query": "imports",
+      "name": "import.computed",
+      "startLine": 38,
+      "startColumn": 2,
+      "endLine": 38,
+      "endColumn": 22,
+      "text": "require('./' + name)"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 38,
+      "startColumn": 17,
+      "endLine": 38,
+      "endColumn": 21,
+      "text": "name"
+    },
+    {
+      "query": "imports",
+      "name": "require.callee",
+      "startLine": 39,
+      "startColumn": 2,
+      "endLine": 39,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 39,
+      "startColumn": 2,
+      "endLine": 39,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "imports",
+      "name": "import.cjs",
+      "startLine": 39,
+      "startColumn": 2,
+      "endLine": 39,
+      "endColumn": 30,
+      "text": "require(`./locales/${name}`)"
+    },
+    {
+      "query": "imports",
+      "name": "import.computed",
+      "startLine": 39,
+      "startColumn": 2,
+      "endLine": 39,
+      "endColumn": 30,
+      "text": "require(`./locales/${name}`)"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 39,
+      "startColumn": 23,
+      "endLine": 39,
+      "endColumn": 27,
+      "text": "name"
+    },
+    {
+      "query": "imports",
+      "name": "import.computed",
+      "startLine": 40,
+      "startColumn": 9,
+      "endLine": 40,
+      "endColumn": 21,
+      "text": "import(name)"
+    },
+    {
+      "query": "imports",
+      "name": "import.es",
+      "startLine": 40,
+      "startColumn": 9,
+      "endLine": 40,
+      "endColumn": 21,
+      "text": "import(name)"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 40,
+      "startColumn": 16,
+      "endLine": 40,
+      "endColumn": 20,
+      "text": "name"
     }
   ]
 }

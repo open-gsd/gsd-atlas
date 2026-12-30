@@ -361,6 +361,12 @@ function link(parts: StoreParts, worktree: WorktreeId, path: string, hash: strin
         diagnostic('hash_unknown', 'error', `the store holds no facts for content hash ${hash}`, path),
       ]);
     }
+    // Another version of the module wrote these facts: the caller extracts the file, and that commit replaces them.
+    if (existing.stale) {
+      return result('rejected', seqOf(db, worktree), [
+        diagnostic('facts_stale', 'info', `another module version wrote the facts for content hash ${hash}`, path),
+      ]);
+    }
     const current = overlayEntry(db, worktree, path);
     if (current?.hash === hash && current.fileId === existing.id) return result('unchanged', seqOf(db, worktree));
     ensureOverlay(db, worktree);
@@ -464,12 +470,13 @@ function markStale(parts: StoreParts, module: string, grammarVersion: string): n
       .prepare(
         `SELECT DISTINCT o.worktree AS worktree FROM overlay_files o
          JOIN files f ON f.id = o.file_id
-         WHERE f.module = ? AND f.grammar_version <> ? AND f.stale = 0 AND f.state = 'live'`,
+         WHERE f.module = ? AND f.grammar_version <> ? AND f.stale = 0`,
       )
       .all(module, grammarVersion)
       .map((row) => String(row.worktree));
+    // Retired rows too: a path that comes back to such content must not get the old facts without the mark.
     const marked = db
-      .prepare("UPDATE files SET stale = 1 WHERE module = ? AND grammar_version <> ? AND stale = 0 AND state = 'live'")
+      .prepare('UPDATE files SET stale = 1 WHERE module = ? AND grammar_version <> ? AND stale = 0')
       .run(module, grammarVersion);
     for (const worktree of affected) bumpSeq(db, worktree);
     return Number(marked.changes);

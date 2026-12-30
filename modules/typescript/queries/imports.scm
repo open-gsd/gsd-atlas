@@ -100,6 +100,47 @@
   ]
   (#eq? @require.callee "require"))
 
+; --- computed paths: a require() or import() whose argument is an expression or a template with a value. The site has
+; no path, and the extractor guesses none. A literal is not in the list, so these never match a plain path ---
+(call_expression
+  function: (identifier) @require.callee
+  arguments: (arguments . [
+    (identifier)
+    (member_expression)
+    (subscript_expression)
+    (call_expression)
+    (new_expression)
+    (binary_expression)
+    (ternary_expression)
+    (assignment_expression)
+    (await_expression)
+    (parenthesized_expression)
+    (as_expression)
+    (satisfies_expression)
+    (non_null_expression)
+    (template_string (template_substitution))
+  ])
+  (#eq? @require.callee "require")) @import.cjs @import.computed
+
+(call_expression
+  function: (import)
+  arguments: (arguments . [
+    (identifier)
+    (member_expression)
+    (subscript_expression)
+    (call_expression)
+    (new_expression)
+    (binary_expression)
+    (ternary_expression)
+    (assignment_expression)
+    (await_expression)
+    (parenthesized_expression)
+    (as_expression)
+    (satisfies_expression)
+    (non_null_expression)
+    (template_string (template_substitution))
+  ])) @import.es @import.computed
+
 ; --- ES re-exports: the statement is both an export and a re-export import ---
 (export_statement
   "*" @export.name

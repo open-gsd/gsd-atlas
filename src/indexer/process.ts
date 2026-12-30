@@ -241,8 +241,7 @@ async function indexPath(
   // Inside the path lock: if the file changed since it was hashed, that hash may already be out of date.
   if (!sameStamp(stamp, await stampOf(worktree, rel))) return raced(rel);
 
-  // A forced pass (refresh) skips the shortcut: the facts the store holds under this hash are exactly the ones
-  // that are stale, and attaching them again would leave them so.
+  // A forced pass (refresh) skips the shortcut and extracts whatever the store holds under this hash.
   if (!force) {
     const attached = await writer.link(worktree, rel, hash);
     if (attached.status !== 'rejected') return { path: rel, outcome: 'linked', hash };
@@ -327,8 +326,8 @@ async function prepare(ctx: ProcessContext, worktree: string, sorted: readonly s
 export interface BatchOptions {
   readonly job: JobSpec;
   /**
-   * Read, parse and commit every path even when the store already holds facts under its hash (a grammar upgrade
-   * marked them stale). Without it a known hash is attached with `Writer.link`, which keeps the stale facts.
+   * Read, parse and commit every path even when the store already holds facts under its hash. Without it a known hash
+   * is attached with `Writer.link`, which refuses facts marked stale, so those are extracted again either way.
    */
   readonly force?: boolean;
   /** Told as each path reaches its final result (not for an attempt that raced and will be retried). */

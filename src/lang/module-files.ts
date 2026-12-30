@@ -169,13 +169,17 @@ export function readManifest(moduleDir: string): ReadManifestResult {
 }
 
 /**
- * The grammar version a module's facts are written with: the pinned upstream ref without its leading v, or the manifest's
- * own version when the grammar is built locally. The one place that rule lives: the indexer stamps every file's facts with
- * it and `explain` compares it with what a fact carries, so the two can never disagree.
+ * The version a module's facts are written with. For an upstream grammar it is the pinned ref without its leading v, followed
+ * by `+` and the manifest's version: the module's queries can change while its grammar does not, and a stored fact must show
+ * which of them wrote it. A locally built grammar has the manifest's version alone. The one place that rule lives: the indexer
+ * stamps every file's facts with it, marks the ones with another value behind, and `explain` compares it with what a fact
+ * carries, so they can never disagree.
  */
 export function grammarVersionOf(lock: GrammarLock, manifest: Manifest): string {
   const { source } = lock;
-  return source.type === 'upstream' ? source.ref.replace(/^v/, '') : (manifest.version ?? 'unversioned');
+  if (source.type !== 'upstream') return manifest.version ?? 'unversioned';
+  const grammar = source.ref.replace(/^v/, '');
+  return manifest.version === undefined ? grammar : `${grammar}+${manifest.version}`;
 }
 
 /**

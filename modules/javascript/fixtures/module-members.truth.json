@@ -2,7 +2,7 @@
   "schema": 1,
   "fixture": "module-members.cjs",
   "convention": "Hand-curated from the fixture text. line is the 1-based editor line of the declaration or statement; a definition is named by its identifier, a require by its path, an export by the name other files use.",
-  "scope": "Definitions, requires and exports only: the reference sites this fixture is about are in its golden file and in src/grammar-engine/extract.test.ts. A require() bound by const or let is not a definition, and a destructured name is not one either.",
+  "scope": "Definitions, requires and exports only: the reference sites this fixture is about are in its golden file and in src/grammar-engine/extract.test.ts. A require() bound by const or let is not a definition, and a destructured name is not one either. An import with a computed path has no name to list: the golden file holds its captures.",
   "items": [
     { "construct": "CJS require", "name": "./limits", "line": 5 },
     { "construct": "CJS require", "name": "./config", "line": 6 },
@@ -11,6 +11,7 @@
     { "construct": "function", "name": "reads", "line": 8 },
     { "construct": "function", "name": "destructured", "line": 15 },
     { "construct": "function", "name": "others", "line": 24 },
+    { "construct": "function", "name": "loads", "line": 38 },
 
     { "construct": "CJS module.exports", "name": "reads", "line": 35 },
     { "construct": "CJS module.exports", "name": "destructured", "line": 35 }

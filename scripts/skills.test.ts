@@ -228,8 +228,8 @@ function extractorHeader(): string {
   return source.slice(0, end);
 }
 
-/** Capture families of the vocabulary: `definition.<kind>`, `name`, `export`, `comment`, `import.*`, `reference.*`. */
-const CAPTURE_FAMILIES = ['definition', 'name', 'export', 'import', 'reference', 'comment'] as const;
+/** Capture families of the vocabulary: `definition.<kind>`, `name`, `export`, `comment`, `import.*`, `reference.*`, `member.*`. */
+const CAPTURE_FAMILIES = ['definition', 'name', 'export', 'import', 'reference', 'comment', 'member'] as const;
 
 test('name matches folder', () => {
   for (const skill of allSkills()) {

@@ -24,7 +24,9 @@
  * - The statement node is captured as `import.es`, `import.cjs`, `import.side-effect` or
  *   `import.reexport`; the suffix is `ImportSite.style` and the node's span is the site's span.
  * - `import.path` on the path string (one pair of surrounding quotes is removed). Required: a
- *   statement without it is skipped and counted.
+ *   statement without it is skipped and counted, unless it is computed.
+ * - `import.computed` on the statement node, beside its style, when the path is an expression: the site
+ *   is kept with an empty path and `computed: true`.
  * - Per-binding captures: `import.default` (local name), `import.namespace` (local name),
  *   `import.named` (the imported name) with `import.local` for the local alias when it differs
  *   (after the `import.named`, or before it when the local name is written first, as in
@@ -587,6 +589,7 @@ interface ImportDraft {
   readonly span: Span;
   style: ImportStyle | undefined;
   path: string;
+  computed: boolean;
   readonly bindings: PositionedBinding[];
 }
 
@@ -660,7 +663,7 @@ function collectImports(captures: readonly Capture[]): { drafts: ImportDraft[]; 
     const key = spanKey(span);
     let draft = drafts.get(key);
     if (draft === undefined) {
-      draft = { span, style: undefined, path: '', bindings: [] };
+      draft = { span, style: undefined, path: '', computed: false, bindings: [] };
       drafts.set(key, draft);
     }
     if (statement !== undefined && draft.style === undefined) {
@@ -668,6 +671,9 @@ function collectImports(captures: readonly Capture[]): { drafts: ImportDraft[]; 
     }
     if (pathCapture !== undefined && draft.path === '') {
       draft.path = unquote(pathCapture.text);
+    }
+    if (firstNamed(group, 'import.computed') !== undefined) {
+      draft.computed = true;
     }
     for (const bound of bindingsOf(group)) {
       const duplicate = draft.bindings.some(
@@ -691,6 +697,7 @@ function toImportSite(draft: ImportDraft): ImportSite {
     span: draft.span,
     ...(draft.style === undefined ? {} : { style: draft.style }),
     ...(bindings.length === 0 ? {} : { bindings: bindings.map((bound) => bound.binding) }),
+    ...(draft.computed && draft.path === '' ? { computed: true as const } : {}),
   };
 }
 
@@ -939,7 +946,7 @@ export function extractFileFacts(input: ExtractInput): ExtractResult {
   let pathSkipped = collectedImports.orphans;
   const importPaths = new Map<string, string>();
   for (const site of importSites) {
-    if (site.path === '') {
+    if (site.path === '' && site.computed !== true) {
       pathSkipped += 1;
       continue;
     }

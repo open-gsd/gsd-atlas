@@ -49,17 +49,21 @@ The capture names are the interface between your queries and the Grammar Engine.
 - `export` (optional) on the statement that exports, in the same match. It shows that the symbol is exported.
 - `comment` on a comment node, with no other capture in its match. The TypeScript language module uses a `#match?` predicate on it. Thus, only the comments that refer to an ADR go into the Grammar Engine. The Grammar Engine reads the ADR numbers from the text.
 
-`refs.scm` finds reference sites. Capture the identifier with one of these names: `reference.call`, `reference.new`, `reference.read`, `reference.type`, `reference.heritage` or `reference.member`. The last part of the name is the type of the site. A pattern can match more sites than the Grammar Engine keeps, and this is satisfactory. Make sure that each identifier position matches one pattern only.
+`refs.scm` finds reference sites. Capture the identifier with one of these names: `reference.call`, `reference.new`, `reference.read`, `reference.type`, `reference.heritage` or `reference.member`. The last part of the name is the type of the site. A pattern can match more sites than the Grammar Engine keeps, and this is satisfactory. Make sure that each identifier position matches one `reference.*` pattern only.
 
-The Grammar Engine keeps a site only in one of these two conditions:
+The Grammar Engine keeps a site only in one of these conditions:
 
 - Its name is a top-level definition, an import binding or an export name of the same file.
 - Its name is the property of a member call.
+- Its name is a member that the code reads from a variable that holds a module.
+
+For the third condition, `refs.scm` captures the member as `member.name` and the variable as `member.object`, in the same match. If a destructuring gives the member a name, also capture that name as `member.local`. Atlas ignores a `member.name` if the variable holds no module. A `member.name` pattern can match the same identifier as `reference.member`.
 
 `imports.scm` finds imports and exports:
 
 - Capture the statement as `import.es`, `import.cjs`, `import.side-effect` or `import.reexport`.
 - Capture the path string as `import.path`. This capture is necessary. Atlas removes one pair of quotation marks.
+- If the program computes the path when it runs, capture the statement also as `import.computed`, and do not capture `import.path`. Atlas keeps the import without a path.
 - For each binding, use `import.default`, `import.namespace` or `import.named`. If the local alias is different, also use `import.local` for it. You can make one match for each binding. Atlas puts the matches of one statement together.
 - For an export, capture the statement as `export`. Also use `export.name`, which is the name that other files import. `export.local` and `export.from` are optional. Use `export.from` for a re-export.
 
