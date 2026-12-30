@@ -22,6 +22,7 @@ import type {
   Gap,
   MapTier,
   MapUse,
+  QuestionKind,
   SdkDeps,
   SdkUse,
   Section,
@@ -59,7 +60,7 @@ export interface TouchOptions {
 }
 
 /** What each back-end is asked with. */
-interface Asking {
+export interface Asking {
   readonly worktree: string;
   readonly depth: number;
   readonly signal: AbortSignal;
@@ -79,7 +80,7 @@ const byPlace = (a: Placed, b: Placed): number =>
 const keyOf = (item: { readonly identity: SymbolIdentity | null; readonly path: string }): string =>
   item.identity === null ? `f:${item.path}` : `s:${symbolKey(item.identity)}`;
 
-const labelOf = (ref: TargetRef): string => {
+export const labelOf = (ref: TargetRef): string => {
   if ('symbol' in ref) return ref.symbol;
   return ref.line === undefined ? ref.path : `${ref.path}:${String(ref.line)}`;
 };
@@ -154,7 +155,7 @@ export function orderFiles(reached: readonly Reached[]): OrderedFiles {
 }
 
 /** What one back-end said about the refs of one language. */
-interface Answered {
+export interface Answered {
   readonly targets: readonly Target[];
   readonly reached: readonly Reached[];
   readonly gaps: readonly Gap[];
@@ -162,7 +163,7 @@ interface Answered {
 }
 
 /** One walk for each target, so that each use says which target it reaches. */
-async function askBackEnd(backEnd: BackEnd, refs: readonly TargetRef[], asking: Asking): Promise<Answered> {
+export async function askBackEnd(backEnd: BackEnd, refs: readonly TargetRef[], asking: Asking): Promise<Answered> {
   const targets = new Map<string, Target>();
   const reached: Reached[] = [];
   const gaps: Gap[] = [];
@@ -191,30 +192,33 @@ async function askBackEnd(backEnd: BackEnd, refs: readonly TargetRef[], asking: 
 }
 
 /**
- * Ask the back-ends of the route in order. One that is not there or not ready, and one that fails, becomes a gap, and
- * the next one is asked. Only `NotInRepo` and `MapClosed` are thrown.
+ * Ask the back-ends of the route of one kind and language, in order. One that is not there or not ready, one that does
+ * not answer this kind (`ask` gives undefined) and one that fails becomes a gap, and the next one is asked. Only
+ * `NotInRepo` and `MapClosed` are thrown.
  */
-async function askRoute(
+export async function askRoute<T>(
   deps: TouchDeps,
+  kind: QuestionKind,
   language: Language,
-  refs: readonly TargetRef[],
-  asking: Asking,
+  worktree: string,
+  ask: (backEnd: BackEnd) => Promise<T> | undefined,
   gaps: Gap[],
-): Promise<{ readonly id: BackEndId; readonly answered: Answered } | undefined> {
-  const route = routeFor('impact', language, deps.routing);
+): Promise<{ readonly id: BackEndId; readonly answered: T } | undefined> {
+  const route = routeFor(kind, language, deps.routing);
   if (route === 'not_routed') {
-    gaps.push({ code: 'not_routed', about: 'impact' });
+    gaps.push({ code: 'not_routed', about: kind });
     return undefined;
   }
   for (const id of route.backEnds) {
     const backEnd = deps.backEnds[id];
     try {
-      const state = backEnd === undefined ? undefined : (await backEnd.status(asking.worktree)).state;
-      if (backEnd === undefined || (state !== 'ready' && state !== 'behind')) {
+      const state = backEnd === undefined ? undefined : (await backEnd.status(worktree)).state;
+      const asked = backEnd === undefined || (state !== 'ready' && state !== 'behind') ? undefined : ask(backEnd);
+      if (asked === undefined) {
         gaps.push({ code: 'back_end_unavailable', about: id });
         continue;
       }
-      return { id, answered: await askBackEnd(backEnd, refs, asking) };
+      return { id, answered: await asked };
     } catch (error) {
       if (error instanceof NotInRepo || error instanceof MapClosed) throw error;
       gaps.push({ code: 'back_end_failed', about: id });
@@ -224,7 +228,7 @@ async function askRoute(
 }
 
 /** The signal of a question: its caller's, and one that fires when its time is over. */
-function timed(options: TouchOptions): { readonly signal: AbortSignal; stop(): void } {
+export function timed(options: Pick<TouchOptions, 'waitMs' | 'signal'>): { readonly signal: AbortSignal; stop(): void } {
   const late = new AbortController();
   const timer = setTimeout(() => late.abort(), options.waitMs ?? DEFAULT_WAIT_MS);
   return {
@@ -318,7 +322,7 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   let unread = false;
   try {
     for (const [language, ofLanguage] of byLanguage) {
-      const result = await askRoute(deps, language, ofLanguage, asking, gaps);
+      const result = await askRoute(deps, 'impact', language, asking.worktree, (backEnd) => askBackEnd(backEnd, ofLanguage, asking), gaps);
       if (result === undefined) continue;
       const { id, answered } = result;
       answeredBy ??= id;

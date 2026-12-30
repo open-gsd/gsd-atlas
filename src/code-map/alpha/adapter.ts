@@ -5,13 +5,14 @@
  */
 import path from 'node:path';
 import { symbolKey } from '../../facts/index.ts';
-import type { DegradedCode, Watermark } from '../../facts/index.ts';
 import { StoreClosed, UnknownWorktree } from '../../fact-store/index.ts';
-import type { Reader, SymbolRecord } from '../../fact-store/index.ts';
+import type { Reader } from '../../fact-store/index.ts';
 import { DEFAULT_QUERY_CONFIG, MAX_TARGETS, findTargets, walkDependents } from '../../query/index.ts';
 import type { QueryConfig } from '../../query/index.ts';
 import type { SourceTree } from '../../source-tree/index.ts';
 import { MapClosed, NotInRepo } from '../types.ts';
+import { answerByKind } from './answer.ts';
+import { definedAt, fileTarget, seen, targetOf } from './reads.ts';
 import { searchSnapshot } from './search.ts';
 import type { BackEnd, Dependents, DependentsOptions, MapUse, Resolution, Target, TargetRef } from '../types.ts';
 
@@ -22,18 +23,6 @@ export interface AlphaDeps {
   readonly tree: Pick<SourceTree, 'readText' | 'hashPaths'>;
   readonly config?: QueryConfig;
 }
-
-const targetOf = (record: SymbolRecord): Target => ({
-  identity: record.identity,
-  name: record.identity.qualifiedName,
-  kind: record.identity.kind,
-  path: record.source_path,
-  span: record.span,
-  confidence: record.confidence,
-  handle: record.debug,
-});
-
-const fileTarget = (file: string): Target => ({ identity: null, name: file, kind: 'file', path: file, confidence: 'EXTRACTED' });
 
 /** What the Fact Store throws, in the two errors that a back-end may let out. */
 async function mapped<T>(work: () => Promise<T>): Promise<T> {
@@ -46,36 +35,8 @@ async function mapped<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The newer watermark, and the codes of both. */
-function seen() {
-  let watermark: Watermark = { seq: 0, stalePaths: [] };
-  const degraded = new Set<DegradedCode>();
-  return {
-    add(answer: { readonly watermark: Watermark; readonly degraded?: readonly DegradedCode[] | undefined }): void {
-      if (answer.watermark.seq >= watermark.seq) watermark = answer.watermark;
-      for (const code of answer.degraded ?? []) degraded.add(code);
-    },
-    get: () => ({ watermark, degraded: [...degraded] }),
-  };
-}
-
 export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
   const config = deps.config ?? DEFAULT_QUERY_CONFIG;
-
-  /** The definition around `line` (counted from 1) of the file, the innermost one; undefined where no definition is. */
-  async function definedAt(reader: Reader, file: string, line: number, reads: ReturnType<typeof seen>): Promise<SymbolRecord | undefined> {
-    const facts = await reader.fileFacts(file);
-    const at = line - 1;
-    const inner = (facts.data?.symbols ?? [])
-      .filter((symbol) => symbol.span.startLine <= at && at <= symbol.span.endLine)
-      .sort((a, b) => a.span.endLine - a.span.startLine - (b.span.endLine - b.span.startLine) || b.span.startLine - a.span.startLine)[0];
-    if (inner === undefined) return undefined;
-    const named = await reader.find(inner.name, { mode: 'exact' });
-    reads.add(named);
-    return named.data.find(
-      (record) => record.source_path === file && record.span.startLine === inner.span.startLine && record.span.startColumn === inner.span.startColumn,
-    );
-  }
 
   async function resolve(worktree: string, ref: TargetRef): Promise<Resolution> {
     const reader = deps.reader(worktree);
@@ -182,6 +143,7 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
     status: () => Promise.resolve({ id: 'alpha', state: 'ready' }),
     resolve: (worktree, ref) => mapped(() => resolve(worktree, ref)),
     dependents: (targets, options) => mapped(() => dependents(targets, options)),
+    answer: (question) => mapped(() => answerByKind({ reader: deps.reader(question.worktree), config, resolve }, question)),
     snapshot: (worktree) =>
       mapped(async () => {
         const listed = await deps.reader(worktree).files();

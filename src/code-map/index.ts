@@ -2,6 +2,7 @@
  * The Code Map (ADR 34, proposed): one place that answers what a change touches, whichever graph back-end knows it.
  * Other modules reach it through this file only.
  */
+import { askMap } from './ask.ts';
 import type { AskOptions, MapAnswer, MapQuestion } from './ask.ts';
 import { ROUTING, checkRouting } from './routing.ts';
 import type { RoutingTable } from './routing.ts';
@@ -10,6 +11,7 @@ import type { TouchOptions } from './touch.ts';
 import { MapClosed } from './types.ts';
 import type { BackEnd, BackEndId, SdkDeps, TargetRef, TouchAnswer } from './types.ts';
 
+export { askMap } from './ask.ts';
 export type { AskOptions, MapAnswer, MapQuestion } from './ask.ts';
 export { createAlphaBackEnd } from './alpha/adapter.ts';
 export type { AlphaDeps } from './alpha/adapter.ts';
@@ -20,6 +22,7 @@ export { MapClosed, NotInRepo } from './types.ts';
 export type {
   BackEnd,
   BackEndId,
+  BackEndList,
   BackEndQuestion,
   BackEndState,
   BackEndStatus,
@@ -28,6 +31,7 @@ export type {
   FileUse,
   Gap,
   GapCode,
+  MapItem,
   MapSnapshot,
   MapTier,
   MapUse,
@@ -78,8 +82,9 @@ export function createCodeMap(deps: CodeMapDeps): CodeMap {
       if (closed) throw new MapClosed('The Code Map was closed.');
       return touch({ backEnds: deps.backEnds, routing, sdk: deps.sdk }, refs, options);
     },
-    async ask(question) {
-      return { kind: question.kind, targets: [], gaps: [], degraded: [] };
+    async ask(question, options) {
+      if (closed) throw new MapClosed('The Code Map was closed.');
+      return askMap({ backEnds: deps.backEnds, routing }, question, options);
     },
     close() {
       closed = true;

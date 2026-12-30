@@ -186,7 +186,7 @@ test('the five kinds give the same files as the code tools', async (t) => {
   assert.equal(itemsOf(references).length, refs.length);
 
   const callers = await world.ask({ kind: 'callers', target: LOAD });
-  assert.deepEqual(pathsOf(itemsOf(callers)), pathsOf(refs.filter((ref) => ref.kind === 'call' || ref.kind === 'new')));
+  assert.deepEqual(pathsOf(itemsOf(callers)), pathsOf(refs.filter((ref) => ref.kind === 'call' || ref.kind === 'new' || ref.kind === 'member')));
 
   const imports = await world.ask({ kind: 'imports', target: { path: 'b.ts' } });
   const context = await tool('code_context', { name: 'run', path: 'b.ts' });
@@ -209,6 +209,24 @@ test('a name match of the grammar tier is INFERRED, and each item has its tier',
     itemsOf(answer).every((item) => item.tier === 'grammar'),
     true,
   );
+});
+
+// The index does not say whether a member site is a call, so the item says what it is: `member`. A call through an object
+// of another file is found by the compiler only, so a list of a method without compiler facts is not said to be whole.
+test('a method gives its calls through this, and says that the list can be incomplete', async (t) => {
+  const world = await indexed(t, {
+    'k.ts': 'export class Box {\n  open(): void {}\n  run(): void {\n    this.open();\n  }\n}\n',
+    'm.ts': "import { Box } from './k';\nexport function use(box: Box): void {\n  box.open();\n}\n",
+  });
+  for (const kind of ['callers', 'references'] as const) {
+    const answer = await world.ask({ kind, target: { symbol: 'open' } });
+    assert.deepEqual(
+      itemsOf(answer).map((item) => [item.name, item.use, item.confidence]),
+      [['Box.run', 'member', 'INFERRED']],
+      kind,
+    );
+    assert.deepEqual([gapsOf(answer), answer.last], [['precise_tier_missing'], undefined], kind);
+  }
 });
 
 test('a symbol with a line names what is defined there, and a kind about a symbol says when it got a file', async (t) => {
