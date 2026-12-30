@@ -14,9 +14,17 @@ export const HOOK_PORT_RANGE = { from: 20_000, below: 32_768 } as const;
 
 export const HOOK_PORT_TRIES = 32;
 
+/** The ports a person allows, `from` and `to` both included. */
+export interface AllowedPorts {
+  readonly from: number;
+  readonly to: number;
+}
+
 export interface PickHookPortOptions {
-  /** TEST ONLY: the source of candidates. */
-  readonly draw?: () => number;
+  /** The person's range. Absent: `HOOK_PORT_RANGE`, with `HOOK_PORT_TRIES` tries. */
+  readonly range?: AllowedPorts;
+  /** TEST ONLY: a random whole number from `from` up to, not including, `below`. */
+  readonly draw?: (from: number, below: number) => number;
   /** TEST ONLY: whether a candidate can be listened on. */
   readonly isFree?: (port: number) => Promise<boolean>;
 }
@@ -30,12 +38,32 @@ function canListen(port: number): Promise<boolean> {
   });
 }
 
-/** A free port, or undefined when none of the tries found one. */
+/**
+ * Every port of the range in a random order, each tried once, so the range is never called full while one of its ports is
+ * free. The order is shuffled one step for each try.
+ */
+async function pickAllowed(
+  range: AllowedPorts,
+  draw: (from: number, below: number) => number,
+  isFree: (port: number) => Promise<boolean>,
+): Promise<number | undefined> {
+  const ports = Array.from({ length: range.to - range.from + 1 }, (_, at) => range.from + at);
+  for (let at = 0; at < ports.length; at += 1) {
+    const other = draw(at, ports.length);
+    const port = ports[other] as number;
+    ports[other] = ports[at] as number;
+    if (await isFree(port)) return port;
+  }
+  return undefined;
+}
+
+/** A free port, or undefined when none was found: in the whole of a given range, else in `HOOK_PORT_TRIES` tries. */
 export async function pickHookPort(options: PickHookPortOptions = {}): Promise<number | undefined> {
-  const draw = options.draw ?? (() => randomInt(HOOK_PORT_RANGE.from, HOOK_PORT_RANGE.below));
+  const draw = options.draw ?? ((from: number, below: number) => randomInt(from, below));
   const isFree = options.isFree ?? canListen;
+  if (options.range !== undefined) return pickAllowed(options.range, draw, isFree);
   for (let attempt = 0; attempt < HOOK_PORT_TRIES; attempt += 1) {
-    const port = draw();
+    const port = draw(HOOK_PORT_RANGE.from, HOOK_PORT_RANGE.below);
     if (await isFree(port)) return port;
   }
   return undefined;

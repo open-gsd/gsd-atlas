@@ -44,6 +44,8 @@ export interface UserConfig {
   readonly host?: {
     /** The port the resident host serves agent hooks on. Read it with `hookPortOf`, which knows the default. */
     readonly hookPort?: number;
+    /** The ports `init` may choose from, both ends included (D-26). Read it with `hookPortRangeOf`. */
+    readonly hookPortRange?: { readonly from: number; readonly to: number };
   };
   readonly rules?: {
     /** The absolute folder of the rules the person shares over their repositories (D-24). */
