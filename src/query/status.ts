@@ -4,6 +4,7 @@
  * value statistics (tokens saved, calls avoided; value-dashboard ADR decision 10). The stale paths and the failed
  * paths are counted and never listed, and the path the store moved a corrupt file to is reduced to a flag.
  */
+import path from 'node:path';
 import type { DegradedCode, Envelope } from '../facts/index.ts';
 import { okEnvelope } from '../facts/index.ts';
 import { cleanField } from './cite.ts';
@@ -24,7 +25,15 @@ export const POLICY_OFF: PolicyMode = 'off';
 export const BUG_HINT = 'something went wrong; run gsd-atlas bug';
 
 /** Why the index is degraded, in the fixed order reasons are reported. */
-export const HEALTH_REASONS = ['follower', 'rebuilding', 'reconciling', 'stale_files', 'watch_fallback', 'indexer_failures'] as const;
+export const HEALTH_REASONS = [
+  'follower',
+  'rebuilding',
+  'reconciling',
+  'stale_files',
+  'watch_fallback',
+  'indexer_failures',
+  'worktree_failed',
+] as const;
 
 export type HealthReason = (typeof HEALTH_REASONS)[number];
 
@@ -234,9 +243,17 @@ export function guideLines(guide: GuideStatus): string[] {
   return [...said, ...refusalLines(guide), outageLine(guide), ...pendingLines(guide)];
 }
 
-/** The worktree states as the text of `status`: one line for each. */
-export function worktreeLines(_states: readonly WorktreeStateLike[]): string[] {
-  return [];
+/** Why a worktree is in its state, in words. The reasons are a closed list (ADR 65): none holds repository text. */
+const WORKTREE_REASON_WORDS: Readonly<Record<string, string>> = {
+  not_used_yet: 'not used yet',
+  requested: 'asked about',
+  wake_failed: 'could not be woken',
+  follower: 'another process holds the writer',
+};
+
+/** The worktree states as text: one line for each, under the folder's own name. */
+export function worktreeLines(states: readonly WorktreeStateLike[]): string[] {
+  return states.map(({ worktree, state, reason }) => `${path.basename(worktree)}: ${state} (${WORKTREE_REASON_WORDS[reason] ?? reason})`);
 }
 
 const UNAVAILABLE_MESSAGE ='The index status is not available from this host right now.';
@@ -264,6 +281,8 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
     add('stale_files', worktrees.some((entry) => entry.staleCount > 0));
     add('watch_fallback', indexer !== null && indexer.watchMode === 'reconcile-only');
     add('indexer_failures', indexer !== null && indexer.failed.length > 0);
+    // A sleeping worktree is no fault; one that could not be woken is.
+    add('worktree_failed', states.some((each) => each.reason === 'wake_failed'));
     const guide = await guideOf(ports, repo);
 
     snapshot = {
