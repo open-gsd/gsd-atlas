@@ -11,7 +11,7 @@
  * never share a set. Internal; not exported from index.ts.
  */
 import { createHash } from 'node:crypto';
-import type { RefSiteKey, RelationKind, SymbolIdentity } from '../facts/index.ts';
+import type { Clock, RefSiteKey, RelationKind, SymbolIdentity } from '../facts/index.ts';
 import type { Db } from '../sqlite/index.ts';
 
 /** What one pointer is kept for: the overlay contents, the resolution context and the file. */
@@ -296,6 +296,20 @@ export function mergeIntoSet(db: Db, key: SetKey, rows: AnswerRows): void {
     );
     if (previous !== undefined) dropIfUnused(db, previous);
   });
+}
+
+/** What collection needs of an open store; `StoreParts` has it. */
+export interface CollectParts {
+  readonly writeDb: Db;
+  readonly deps: { readonly clock: Pick<Clock, 'now'> };
+  readonly settings: { readonly chunkSize: number };
+}
+
+/** Delete the sets no pointer names. Not built yet. */
+export function collectAnswerSets(parts: CollectParts, budgetMs: number): { readonly removed: number; readonly complete: boolean } {
+  void parts;
+  void budgetMs;
+  return { removed: 0, complete: true };
 }
 
 /** The columns of a relation of a set, under the names `resolved_relations` has. */

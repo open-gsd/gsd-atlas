@@ -7,12 +7,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import type { FileFacts, Span } from '../facts/index.ts';
+import type { FileFacts, Span, SymbolIdentity } from '../facts/index.ts';
 import { generatedFacts, generatedHash, generatedPath } from '../../scripts/test-helpers/store-facts.ts';
 import { pollUntil } from '../../scripts/test-helpers/child-lines.ts';
 import { openDatabase } from '../sqlite/index.ts';
 import type { DriverName } from '../sqlite/index.ts';
 import { FakeClock, makeTempDir, realPath } from '../test-kit/index.ts';
+import { overlaySnapshotId } from './cache.ts';
 import { UnknownWorktree, WriterBusy } from './errors.ts';
 import { COMPACT_SLICE_LIMITS, lifecycleTestHooks, resetLifecycleTestHooks } from './lifecycle.ts';
 import { IDLE_MAINTENANCE, maintainStore } from './maintain.ts';
@@ -921,3 +922,198 @@ describe('test hygiene (IN-08)', () => {
     assert.deepStrictEqual(Object.values(lifecycleTestHooks).filter((hook) => hook !== undefined), []);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------
+// Plan 06-11: the upkeep removes the compiler's answers that no snapshot uses (MAP-18).
+// ---------------------------------------------------------------------------------------------------------
+
+const RUN: SymbolIdentity = { repo: 'repo', path: 'src/lib.ts', qualifiedName: 'run', kind: 'function' };
+const blob = (n: number): string => n.toString(16).padStart(40, '0');
+
+/** A resolver that binds every site to `run`, and counts its calls. */
+function bindingRun(): { readonly resolver: Resolver; readonly calls: () => number } {
+  let calls = 0;
+  const resolver: Resolver = async function* (sites) {
+    calls += 1;
+    for (const site of sites) yield { site, target: RUN, confidence: 'EXTRACTED', resolver: 'scripted' };
+  };
+  return { resolver, calls: () => calls };
+}
+
+/** A file that imports `run` and calls it once, on line `line`. */
+async function commitCaller(writer: Writer, worktree: string, file: string, n: number, line: number): Promise<void> {
+  await writer.commitFile({
+    worktree,
+    path: file,
+    hash: blob(n),
+    facts: {
+      ...named(file, blob(n), '0.23.2', ['main']),
+      imports: [{ path: './lib', span: span(0), style: 'es', bindings: [{ imported: 'run', local: 'run' }] }],
+      refSites: [{ name: 'run', span: span(line), kind: 'call', enclosing: 0, importPath: './lib' }],
+    },
+  });
+}
+
+/**
+ * `main` calls `run` in src/use.ts; `other` holds the same file and one more, src/extra.ts. The compiler has answered
+ * both, so the two share the set of src/use.ts and only `other` has one for src/extra.ts.
+ */
+async function twoAnswered(store: FactStore): Promise<void> {
+  const writer = store.writer();
+  for (const worktree of ['main', 'other']) {
+    await writer.commitFile({ worktree, path: 'src/lib.ts', hash: blob(1), facts: named('src/lib.ts', blob(1), '0.23.2', ['run']) });
+    await commitCaller(writer, worktree, 'src/use.ts', 2, 3);
+  }
+  await commitCaller(writer, 'other', 'src/extra.ts', 3, 5);
+  writer.release();
+  for (const worktree of ['main', 'other']) assert.equal((await store.resolve(worktree, { budgetMs: 60_000 })).complete, true);
+}
+
+/** The sets, the rows that belong to them and the pointers, as counts. */
+async function stored(rig: Rig): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  for (const table of ['answer_sets', 'answer_set_edges', 'answer_set_asked', 'snapshot_answer_sets']) {
+    out[table] = await rig.scalar(`SELECT count(*) AS n FROM ${table}`);
+  }
+  return out;
+}
+
+const counts = (sets: number, pointers: number): Record<string, unknown> => ({
+  answer_sets: sets,
+  answer_set_edges: sets,
+  answer_set_asked: sets,
+  snapshot_answer_sets: pointers,
+});
+
+const references = async (store: FactStore, worktree: string): Promise<string> => JSON.stringify(await store.at(worktree).refs(RUN));
+
+for (const driver of ['node:sqlite', 'better-sqlite3'] as const satisfies readonly DriverName[]) {
+  describe(`unused answer sets (${driver})`, () => {
+    const answered = async (
+      run: (rig: Rig, store: FactStore, calls: () => number) => Promise<void>,
+      extra: Partial<StoreOpenOptions> = {},
+    ): Promise<void> => {
+      const { resolver, calls } = bindingRun();
+      await withRig(driver, async (rig) => {
+        const deps: StoreDeps = { resolver, clock: rig.clock, gitHas: async () => true };
+        const store = await openFactStore(rig.dir, deps, { driver, repo: 'repo', version: '9.9.9', ...extra });
+        try {
+          await twoAnswered(store);
+          await run(rig, store, calls);
+        } finally {
+          await store.close();
+        }
+      });
+    };
+
+    it('a forgotten worktree: its pointers go, then the sets only it used; a set another snapshot uses stays', async () => {
+      await answered(async (rig, store, calls) => {
+        assert.deepStrictEqual(await stored(rig), counts(2, 3));
+        const before = await references(store, 'main');
+        const asked = calls();
+
+        await store.forgetWorktree('other');
+        assert.deepStrictEqual(await stored(rig), counts(2, 1), 'the pointers of the forgotten worktree are gone');
+
+        const result = await store.maintain(60_000);
+        assert.equal(result.complete, true);
+        assert.deepStrictEqual(await stored(rig), counts(1, 1));
+        assert.equal(await references(store, 'main'), before);
+        assert.equal(calls(), asked, 'the set in use still answers');
+      });
+    });
+
+    it('the pointers and sets of a snapshot no overlay has any more go, with no question in between', async () => {
+      await answered(async (rig, store) => {
+        const writer = store.writer();
+        await commitCaller(writer, 'other', 'src/extra.ts', 4, 7);
+        writer.release();
+
+        const result = await store.collect({ budgetMs: 60_000 });
+        assert.equal(result.complete, true);
+        assert.equal(result.processed, 2, 'the old version of src/extra.ts and its set');
+        assert.deepStrictEqual(await stored(rig), counts(1, 1), 'the set of src/use.ts stays for main');
+      });
+    });
+
+    it('with a budget of zero the sets go one piece at a time, and complete covers them', async () => {
+      await answered(async (rig, store) => {
+        await store.forgetWorktree('other');
+        await store.forgetWorktree('main');
+        assert.deepStrictEqual(await stored(rig), counts(2, 0));
+
+        const seen: unknown[] = [];
+        let complete = false;
+        for (let call = 0; call < 20 && !complete; call += 1) {
+          complete = (await store.maintain(0)).complete;
+          seen.push(await rig.scalar('SELECT count(*) AS n FROM answer_sets'));
+        }
+        assert.ok(complete);
+        assert.deepStrictEqual([...new Set(seen)], [2, 1, 0]);
+        assert.deepStrictEqual(await stored(rig), counts(0, 0));
+        const again = await store.collect({ budgetMs: 60_000 });
+        assert.deepStrictEqual({ complete: again.complete, processed: again.processed }, { complete: true, processed: 0 });
+      }, { chunkSize: 1 });
+    });
+
+    it('a store with only the earlier tables: their rows of a gone snapshot go, those of a live one stay', async () => {
+      const { resolver } = bindingRun();
+      await withRig(driver, async (rig) => {
+        const deps: StoreDeps = { resolver, clock: rig.clock, gitHas: async () => true };
+        const options = { driver, repo: 'repo', version: '9.9.9' } as const;
+        const first = await openFactStore(rig.dir, deps, options);
+        await twoAnswered(first);
+        await first.close();
+        const tamper = await openDatabase(rig.file, { driver });
+        for (const table of ['answer_sets', 'answer_set_edges', 'answer_set_asked', 'answer_set_relations', 'snapshot_answer_sets']) {
+          tamper.exec(`DROP TABLE ${table}`);
+        }
+        const overlay = new Map<string, Map<string, string>>();
+        for (const row of tamper.prepare('SELECT worktree, path, hash FROM overlay_files').all()) {
+          const files = overlay.get(String(row.worktree)) ?? new Map<string, string>();
+          overlay.set(String(row.worktree), files.set(String(row.path), String(row.hash)));
+        }
+        const live = overlaySnapshotId(overlay.get('main') ?? new Map());
+        for (const snapshot of [live, 'a-gone-snapshot']) {
+          tamper.prepare('INSERT INTO resolved_asked VALUES (?, 1, ?, 3, 0, 4, 1, ?)').run(snapshot, 'src/use.ts', 'run');
+        }
+        tamper.close();
+
+        const store = await rig.open();
+        const result = await store.collect({ budgetMs: 60_000 });
+        assert.equal(result.complete, true);
+        assert.equal(await rig.scalar(`SELECT count(*) AS n FROM resolved_asked WHERE snapshot = '${live}'`), 1);
+        assert.equal(await rig.scalar('SELECT count(*) AS n FROM resolved_asked'), 1);
+      });
+    });
+
+    it('a follower reads the same answers while the leader collects', async () => {
+      await answered(async (rig, store, calls) => {
+        const deps: StoreDeps = { resolver: noResolver, clock: rig.clock, gitHas: async () => true };
+        const follower = await openFactStore(rig.dir, deps, { driver, repo: 'repo', version: '9.9.9', lease: 'acquire' });
+        const reader = await openDatabase(rig.file, { readOnly: true, driver });
+        const sets = (): number => Number(reader.prepare('SELECT count(*) AS n FROM answer_sets').get()?.n);
+        try {
+          await assert.rejects(follower.collect({ budgetMs: 1000 }), WriterBusy, 'the follower does not hold the lease');
+          await store.forgetWorktree('other');
+          const before = await references(follower, 'main');
+          const asked = calls();
+
+          reader.exec('BEGIN');
+          assert.equal(sets(), 2); // the read transaction starts here
+          assert.equal((await store.collect({ budgetMs: 60_000 })).processed, 2, 'the retired file and its set');
+          assert.equal(sets(), 2, 'a read under way sees the store as it was');
+          assert.equal(await references(follower, 'main'), before);
+          reader.exec('COMMIT');
+
+          assert.equal(sets(), 1);
+          assert.equal(await references(follower, 'main'), before);
+          assert.equal(calls(), asked);
+        } finally {
+          reader.close();
+          await follower.close();
+        }
+      }, { lease: 'acquire' });
+    });
+  });
+}
