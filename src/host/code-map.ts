@@ -366,7 +366,7 @@ export function codeMapFor(tenant: Tenant, sdkOf: () => Promise<OpenedSdk>, vers
       const run = async (view: ReadView, pending?: PendingPaths): Promise<Envelope> => {
         const sdk = await sdkOf();
         const state = (of: string) => alphaState(() => tenant.mapReading(of).catch(() => UNREAD), version)();
-        const backEnds = { alpha: createAlphaBackEnd({ reader: view.at, tree: view.text, config: view.config, state }) };
+        const backEnds = { alpha: createAlphaBackEnd({ reader: view.at, tree: view.text, config: view.config, state, notIndexed: view.notIndexed }) };
         const readText = async (of: string, file: string): Promise<string | null> => {
           const read = await view.text.readText(of, file);
           return read.kind === 'ok' ? read.text : null;

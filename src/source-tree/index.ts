@@ -4,6 +4,7 @@
  * deliberately NOT exported here; the module's own tests import it by relative path.
  */
 export { createSourceTree, stampOf } from './real.ts';
+export { extensionOf } from './source-set.ts';
 export type { SourceTreeOptions } from './real.ts';
 export { createFakeSourceTree } from './fake.ts';
 export { TIMELINE_LIMITS } from './timeline.ts';

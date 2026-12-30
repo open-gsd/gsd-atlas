@@ -85,6 +85,7 @@ export function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
       log.unignored.push([...paths]);
       return tree.unignoredPaths(worktree, paths);
     },
+    listPaths: (worktree) => tree.listPaths(worktree),
     worktrees: () => tree.worktrees(),
     readText: (worktree, relPath, options) => {
       log.readTexts.push(relPath);

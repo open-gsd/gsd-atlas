@@ -70,6 +70,11 @@ export interface CompletenessDeps {
    * nothing, `sourceOf` is asked for each file.
    */
   readonly computed?: (() => Promise<ReadonlyMap<string, readonly ComputedLoad[]> | undefined>) | undefined;
+  /**
+   * The source files that the worktree has now and that the snapshot does not hold. They are told as changed files.
+   * Where it fails, or does not end in the time of the question, the list is not known to be complete.
+   */
+  readonly notIndexed?: (() => Promise<readonly string[]>) | undefined;
   /** The name of the folder of the repository, which a path can end in to load the repository itself. */
   readonly root?: string | undefined;
   /** The text of a file. Without it, no file is taken away and no file gets the mark `inTextOnly`. */
@@ -225,6 +230,16 @@ function couldLoad(deps: CompletenessDeps, own: ReadonlySet<string>): (name: str
   };
 }
 
+/** What `work` gives; undefined where the time of the question is over before it ends. */
+function unlessLate<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
+  if (signal === undefined) return work;
+  const late = new Promise<undefined>((resolve) => {
+    if (signal.aborted) resolve(undefined);
+    else signal.addEventListener('abort', () => resolve(undefined), { once: true });
+  });
+  return Promise.race([work, late]);
+}
+
 /**
  * Compare a list of users of `name` with a text search. The caller takes the snapshot first and the list after it. The
  * search gets that snapshot and gives back what changed since.
@@ -242,12 +257,15 @@ export async function completeness(name: string | readonly string[], listed: Lis
     return false;
   });
 
+  // Started before the search, so that it runs beside it. Undefined says that it failed.
+  const looked = deps.notIndexed === undefined ? Promise.resolve([]) : deps.notIndexed().catch(() => undefined);
   const found: TextHits =
     searched.length === 0
       ? { hits: [], changed: [], cut: false, watermark: snapshot.watermark }
       : await deps.searchText(searched, { snapshot, files: COMPLETE_LIMITS.files, bytes: COMPLETE_LIMITS.bytes, signal });
-  const changed = new Set(found.changed);
-  let cut = found.cut;
+  const added = await unlessLate(looked, signal);
+  const changed = new Set([...found.changed, ...(added ?? [])]);
+  let cut = found.cut || added === undefined;
 
   /** For each file beside the list, the lines of each name that it holds. */
   const named = new Map<string, Map<string, readonly number[]>>();

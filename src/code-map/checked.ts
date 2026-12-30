@@ -147,6 +147,7 @@ export function compare(of: Comparison, names: Names, listed: Omit<Listed, 'more
       defines: async (file, name) => (await searcher.resolve(worktree, { symbol: name, path: file })).targets.length > 0,
       computed: searcher.computedImports === undefined ? undefined : () => searcher.computedImports!(worktree),
       readText: readText === undefined ? undefined : (file) => readText(worktree, file),
+      notIndexed: searcher.notIndexed === undefined ? undefined : () => searcher.notIndexed!(worktree, of.snapshot, of.signal),
       root: basename(worktree),
       signal: of.signal,
     },

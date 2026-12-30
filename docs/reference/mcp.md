@@ -181,7 +181,7 @@ The index does not follow each way in which code takes a name. Thus Atlas also d
 | `check` | At most 20 files to examine, by path. Each holds a name, or loads a module from a calculated path that could name a file of the targets. Each has `path`, at most 5 `lines`, and `in_text_only: true` where the names are only in comments and strings of the file. Where there are more than 20 files, those that hold a name are chosen first. |
 | `check_total` | The number of files to examine, also those that `check` does not name. |
 | `computed_total` | The number of files, not counted in `check_total`, that load a module from a calculated path whose end Atlas does not know. Such a path can name any file. |
-| `changed` | The files that changed after Atlas read the index, by path. |
+| `changed` | The files that changed after Atlas read the index, by path. A new source file that the index does not hold is one of them. |
 | `changed_total` | The number of those files. |
 | `watermark` | `seq` of the index that the lists were compared with. |
 

@@ -237,3 +237,4 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `src/query/status.ts`, the lines of `codeMapLines` that `gsd-atlas status` writes | not measured | open | New. A line is joined from the back-end, its state, its tiers and what it has read. |
 | `docs/reference/mcp.md`, the paragraph about the gap `stale`, the row `code_map` of `atlas_status` and the section "Code Map" | not measured | open | New. |
 | `docs/reference/cli.md`, the bullet `data.code_map`, the lines of the Code Map without `--json`, and the row `--json` of the options table | not measured | open | New, and one changed sentence. |
+| `docs/reference/mcp.md`, the row `changed` of the field `incomplete` | not measured | open | One new sentence. |

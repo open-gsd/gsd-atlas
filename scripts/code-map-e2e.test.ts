@@ -721,12 +721,28 @@ test('a new file that no event reported is named as changed, and a later answer 
   await reaches(['late.ts', 'main.ts']);
 });
 
-test('a file that is too large for the index does not mark each answer', async (t) => {
+/** A user of `load` that is over the Indexer's cap on the size of a file. */
+const LARGE = `${USES}// ${'x'.repeat(DEFAULT_INDEXER_CONFIG.maxFileBytes)}\n`;
+
+test('a new file that is too large for the index is not named as new', async (t) => {
   const { main, ask } = await drivenHost(t);
-  write(main, { 'large.ts': `${USES}// ${'x'.repeat(DEFAULT_INDEXER_CONFIG.maxFileBytes)}\n` });
+  write(main, { 'large.ts': LARGE });
   const seen = await ask(main);
   assert.deepEqual([seen.changed, current(seen)], [[], true], JSON.stringify(seen));
 });
+
+test(
+  'a file that is too large and that the store holds as not read does not name it as changed',
+  { todo: 'The text search of the alpha back-end names each file that the store holds with no facts as changed.' },
+  async (t) => {
+    const { repo, main, ask, start, build } = await drivenHost(t);
+    await commit(repo, main, { 'large.ts': LARGE });
+    await start();
+    await build(main);
+    const seen = await ask(main);
+    assert.deepEqual(seen.changed, [], JSON.stringify(seen));
+  },
+);
 
 test('of two changes in quick order the later one counts', async (t) => {
   const { main, manual, ask, settled } = await drivenHost(t);

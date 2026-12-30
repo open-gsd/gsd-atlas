@@ -406,6 +406,10 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
       return found;
     },
 
+    listPaths(worktree: string): Promise<ReadonlySet<string>> {
+      return tree.unignoredPaths(worktree, [...Object.keys(committed), ...Object.keys(working)]);
+    },
+
     sourceSet(_worktree: string, files: ReadonlyMap<string, string>, options: SourceSetOptions): Promise<SourceSetResult> {
       return filterSourceSet({
         files,
