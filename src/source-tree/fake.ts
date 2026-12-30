@@ -22,14 +22,18 @@ import { defaultsExclude, ignoredByRuleFiles, parseRuleFile } from './fake-rules
 import type { RuleFile } from './fake-rules.ts';
 import { DEFAULT_READ_TEXT_BYTES } from './read-text.ts';
 import { filterSourceSet, SOURCE_PEEK_BYTES } from './source-set.ts';
+import { assertTimelineQuestion, lookIsOver } from './timeline.ts';
+import { assertWalkQuestion } from './walk.ts';
 import type { PathAttributes, PeekResult } from './source-set.ts';
 import type {
+  ChangedFile,
   DirectoryListing,
   DirectoryStatus,
   HashPathsResult,
   HooksPath,
   ListDirectoryOptions,
   ListTreeResult,
+  PastCommit,
   ReadManyResult,
   ReadTextResult,
   SnapshotResult,
@@ -39,7 +43,11 @@ import type {
   SourceTreeIdentity,
   SourceTreeWorld,
   StagedListing,
+  Timeline,
+  TimelineQuestion,
   TreeEntry,
+  WalkQuestion,
+  WalkedCommit,
   WorktreeInfo,
 } from './types.ts';
 import { assertReadArguments, assertRepoRelative, assertRevision, batchPathReason, escapesWorktree, isObjectId, unhashableReason } from './validate.ts';
@@ -69,6 +77,46 @@ function commitId(committed: Readonly<Record<string, string>>): string {
   return h.digest('hex');
 }
 
+/** The date of every commit of a fake, the one the real harness commits with. */
+const FAKE_DATE = '2026-01-01T00:00:00Z';
+
+const linesOf = (content: string): string[] => {
+  const lines = content.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  return lines;
+};
+
+/** For each line of `after`, the place of the same line in `before` by a longest common subsequence, or -1. */
+function sameLines(before: readonly string[], after: readonly string[]): number[] {
+  const longest = Array.from({ length: before.length + 1 }, () => new Array<number>(after.length + 1).fill(0));
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    for (let j = after.length - 1; j >= 0; j -= 1) {
+      longest[i]![j] = before[i] === after[j] ? 1 + longest[i + 1]![j + 1]! : Math.max(longest[i + 1]![j]!, longest[i]![j + 1]!);
+    }
+  }
+  const found = new Array<number>(after.length).fill(-1);
+  for (let i = 0, j = 0; i < before.length && j < after.length; ) {
+    if (before[i] === after[j]) {
+      found[j] = i;
+      i += 1;
+      j += 1;
+    } else if (longest[i + 1]![j]! >= longest[i]![j + 1]!) i += 1;
+    else j += 1;
+  }
+  return found;
+}
+
+/** The lines `[first, last]` of `before` that stand where the lines `[start, end]` of `after` stand (0-based, both included). */
+function rangeBefore(before: readonly string[], after: readonly string[], start: number, end: number): [number, number] {
+  const same = sameLines(before, after);
+  // A line at the edge that is not new says where the range was; else the nearest one outside the range that is not new.
+  const above = same.slice(0, start).findLast((at) => at !== -1) ?? -1;
+  const below = same.slice(end + 1).find((at) => at !== -1) ?? before.length;
+  const first = same[start] ?? -1;
+  const last = same[end] ?? -1;
+  return [first === -1 ? above + 1 : first, last === -1 ? below - 1 : last];
+}
+
 export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): SourceTree {
   const committed = world.committed ?? {};
   const working = world.working ?? {};
@@ -89,13 +137,18 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
   });
   const rootCommit = hasCommits ? (commitIds[0] ?? null) : null;
   /** Every commit: the history first, at its own indexes, then the side branches. `parent` is an index into this list. */
-  const all = history.map((files, i) => ({ id: commitIds[i] ?? '', files, parent: i === 0 ? null : i - 1 }));
+  const all = history.map((files, i) => ({
+    id: commitIds[i] ?? '',
+    files,
+    parent: i === 0 ? null : i - 1,
+    subject: i === 0 ? 'initial' : `commit ${String(i + 1)}`,
+  }));
   const heads = new Map<string, number>([['main', history.length - 1]]);
   for (const [name, branch] of Object.entries(world.branches ?? {})) {
     let parent = branch.from;
-    for (const files of branch.commits) {
+    for (const [n, files] of branch.commits.entries()) {
       const above = parent === null ? name : (all[parent]?.id ?? '');
-      all.push({ id: createHash('sha1').update(`${above}\n${commitId(files)}`).digest('hex'), files, parent });
+      all.push({ id: createHash('sha1').update(`${above}\n${commitId(files)}`).digest('hex'), files, parent, subject: `${name} ${String(n)}` });
       parent = all.length - 1;
     }
     if (parent !== null) heads.set(name, parent);
@@ -161,20 +214,104 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
   })();
   const atlasignoreHides = (rel: string): boolean => atlas.files.length > 0 && ignoredByRuleFiles(atlas.files, rel);
 
+  /** The mode the world gives `rel` in the commit at `index`; only the last commit of the history has modes. */
+  const modeAt = (index: number, rel: string): string | undefined => (isLast(index) ? modes[rel] : undefined);
+  const pastCommit = (index: number): PastCommit => ({ id: all[index]?.id ?? '', date: FAKE_DATE, subject: all[index]?.subject ?? '' });
+
+  /**
+   * The commits that changed `rel`, or the lines of it, from `from` back along the parents. A rename is followed only when
+   * the content stayed as it was; git also follows one with edits, which no case of the contract asks of the fake.
+   */
+  function changesOf(from: number, path: string, span: TimelineQuestion['span']): PastCommit[] {
+    let range: [number, number] | undefined;
+    if (span !== undefined) {
+      const files = all[from]?.files ?? {};
+      const content = files[path];
+      if (content === undefined && !Object.keys(files).some((rel) => rel.startsWith(`${path}/`))) return [];
+      const lines = content === undefined ? 0 : linesOf(content).length;
+      if (span.start > lines) throw new SourceTreeError('git_failed', 'git log failed: the file has fewer lines than the span starts at');
+      range = [span.start - 1, Math.min(span.end, lines) - 1];
+    }
+    const found: PastCommit[] = [];
+    let rel = path;
+    for (let at: number | null = from; at !== null; ) {
+      const commit: (typeof all)[number] = all[at]!;
+      const parent: (typeof all)[number] | undefined = commit.parent === null ? undefined : all[commit.parent];
+      const now = commit.files[rel];
+      let was = rel;
+      if (now !== undefined && parent !== undefined && parent.files[rel] === undefined) {
+        was = Object.keys(parent.files).find((old) => !Object.hasOwn(commit.files, old) && parent.files[old] === now) ?? rel;
+      }
+      const before = parent?.files[was];
+      if (range === undefined) {
+        const moded = now !== undefined && before !== undefined && modeAt(at, rel) !== modeAt(commit.parent ?? at, was);
+        if (was !== rel || now !== before || moded) found.push(pastCommit(at));
+      } else if (before === undefined) {
+        found.push(pastCommit(at));
+        break;
+      } else {
+        const is = linesOf(now ?? '');
+        const then = linesOf(before);
+        const [first, last] = rangeBefore(then, is, ...range);
+        if (is.slice(range[0], range[1] + 1).join('\n') !== then.slice(first, last + 1).join('\n')) found.push(pastCommit(at));
+        if (last < first) break;
+        range = [first, last];
+      }
+      rel = was;
+      at = commit.parent;
+    }
+    return found;
+  }
+
+  /** The blob of `rel` in the commit at `index`, or null when it is no file there. */
+  const blobAt = (index: number | null, rel: string): string | null => {
+    const content = index === null ? undefined : all[index]?.files[rel];
+    const mode = index === null ? undefined : modeAt(index, rel);
+    return content === undefined || mode === 'symlink' || mode === 'gitlink' ? null : blobId(content);
+  };
+
+  /** What the commit at `index` changed against its parent, by path. */
+  function changedIn(index: number): ChangedFile[] {
+    const parent = all[index]?.parent ?? null;
+    const paths = new Set([...Object.keys(all[index]?.files ?? {}), ...Object.keys(parent === null ? {} : (all[parent]?.files ?? {}))]);
+    return [...paths].sort(compareCodeUnits).flatMap((rel): ChangedFile[] => {
+      const before = blobAt(parent, rel);
+      const after = blobAt(index, rel);
+      if (before === null) return after === null ? [] : [{ path: rel, status: 'A', before, after }];
+      if (after === null) return [{ path: rel, status: 'D', before, after }];
+      const moded = modeAt(index, rel) !== modeAt(parent ?? index, rel);
+      return before === after && !moded ? [] : [{ path: rel, status: 'M', before, after }];
+    });
+  }
+
+  async function* walkOf(question: WalkQuestion, signal?: AbortSignal): AsyncGenerator<WalkedCommit> {
+    const over = (): void => {
+      if (signal?.aborted === true) throw lookIsOver();
+    };
+    assertWalkQuestion(question);
+    over();
+    let at = commitIndex(question.commit);
+    if (at === null) throw notFound(question.commit);
+    for (let left = question.limit ?? Number.POSITIVE_INFINITY; at !== null && left > 0; left -= 1) {
+      yield { ...pastCommit(at), files: changedIn(at) };
+      over();
+      at = all[at]?.parent ?? null;
+    }
+  }
+
   const tree: SourceTree = {
     // The fake starts no process, so what is left of the rule is that nothing is answered once the look is over.
-    during: ({ signal }) =>
-      Object.fromEntries(
+    during: ({ signal }) => ({
+      ...(Object.fromEntries(
         Object.entries(tree).map(([name, method]) => [
           name,
           NEEDS_NO_GIT.has(name)
             ? method
-            : (...args: unknown[]) =>
-                signal.aborted
-                  ? Promise.reject(new SourceTreeError('git_failed', 'the look at the working tree is over'))
-                  : (method as (...given: unknown[]) => unknown)(...args),
+            : (...args: unknown[]) => (signal.aborted ? Promise.reject(lookIsOver()) : (method as (...given: unknown[]) => unknown)(...args)),
         ]),
-      ) as unknown as SourceTree,
+      ) as unknown as SourceTree),
+      walk: (worktree: string, question: WalkQuestion) => walkOf(question, signal),
+    }),
 
     worktrees(): Promise<readonly WorktreeInfo[]> {
       return Promise.resolve(
@@ -492,6 +629,17 @@ export function createFakeSourceTree(world: Partial<SourceTreeWorld> = {}): Sour
     identity(): Promise<SourceTreeIdentity> {
       return Promise.resolve({ rootCommit, storeId, commonDir: `${FAKE_WORKTREE}/.git` });
     },
+
+    // async so that invalid arguments reject, exactly as the real tree's does.
+    async timeline(_worktree: string, question: TimelineQuestion): Promise<Timeline> {
+      assertTimelineQuestion(question);
+      const index = commitIndex(question.commit);
+      if (index === null) throw notFound(question.commit);
+      const found = changesOf(index, question.path, question.span);
+      return { commits: found.slice(0, question.limit), ended: found.length <= question.limit };
+    },
+
+    walk: (_worktree: string, question: WalkQuestion) => walkOf(question),
   };
   return tree;
 }

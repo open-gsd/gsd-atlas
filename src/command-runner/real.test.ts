@@ -5,13 +5,14 @@
  * npx, a .cmd file or a shell.
  */
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { makeTempDir } from '../test-kit/index.ts';
 import { compilerWorkerShape, hostLauncherShape } from './builtins.ts';
 import { allowAll, createAsyncQueue, createRealRunner, launchDetached } from './index.ts';
-import type { BuiltinShape, CommandSpec, DetachedSpawn } from './index.ts';
+import type { BuiltinShape, CommandResult, CommandSpec, CommandStream, DetachedSpawn } from './index.ts';
 import { bufferedStdoutBytes, DEFAULT_RUN_TIMEOUT_MS } from './real.ts';
 
 const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
@@ -277,6 +278,161 @@ describe('streaming', () => {
     for await (const chunk of stream.stdout) assert.fail('unexpected output: ' + text(chunk));
     const result = await stream.result;
     assert.equal(result.denied?.code, 'command_denied');
+  });
+});
+
+describe('a stream with a bound on unread output (maxUnreadBytes)', () => {
+  const BOUNDED = { timeout: 30_000 } as const;
+  const CHUNK = 64 * 1024;
+  const BOUND = 256 * 1024;
+  const TOTAL = 8 * 1024 * 1024;
+  /** Prints TOTAL bytes, waiting whenever the pipe is full. */
+  const PRINTS = `const c = Buffer.alloc(${CHUNK}, 'a'); let n = ${TOTAL / CHUNK}; (function go() { while (n > 0) { n -= 1; if (!process.stdout.write(c)) return process.stdout.once('drain', go); } })();`;
+  /** Writes its pid to PIDFILE and prints without an end. */
+  const FLOODS = `require('node:fs').writeFileSync(process.env.PIDFILE, String(process.pid)); const c = Buffer.alloc(${CHUNK}, 'a'); (function go() { while (process.stdout.write(c)); process.stdout.once('drain', go); })();`;
+
+  type After = { after(fn: () => void): void; diagnostic(message: string): void };
+
+  /** Waits for what `ready` says; the test's timeout is the end of the wait. */
+  async function until(ready: () => boolean): Promise<void> {
+    while (!ready()) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  const unread = (stream: CommandStream): number => bufferedStdoutBytes(stream) ?? Number.NaN;
+
+  async function drain(stream: CommandStream): Promise<number> {
+    let bytes = 0;
+    for await (const chunk of stream.stdout) bytes += chunk.length;
+    return bytes;
+  }
+
+  /** A stream of a child that never stops printing, held at its bound, and the pid of that child. */
+  async function held(t: After, extra: Partial<CommandSpec> = {}, signal?: AbortSignal): Promise<{ stream: CommandStream; pid: number }> {
+    const dir = makeTempDir();
+    const file = path.join(dir.path, 'pid');
+    const stream = runner.stream(
+      node(FLOODS, { env: { PIDFILE: file }, maxUnreadBytes: BOUND, maxStdoutBytes: Number.MAX_SAFE_INTEGER, ...extra }),
+      signal === undefined ? {} : { signal },
+    );
+    t.after(() => {
+      stream.kill();
+      dir.cleanup();
+    });
+    await until(() => unread(stream) > BOUND);
+    return { stream, pid: Number(fs.readFileSync(file, 'utf8')) };
+  }
+
+  /** The child is gone and `result` has said so. */
+  async function over(stream: CommandStream, pid: number): Promise<CommandResult> {
+    const result = await stream.result;
+    await until(() => !alive(pid));
+    return result;
+  }
+
+  it('holds no more than the bound and one chunk while the caller waits, and gives every byte in the end', BOUNDED, async (t) => {
+    const stream = runner.stream(node(PRINTS, { maxUnreadBytes: BOUND }));
+    t.after(() => stream.kill());
+    await until(() => unread(stream) > BOUND);
+    // The same child once more, without a bound, printing everything: the first had all that time to be read further.
+    assert.equal((await runner.run(node(PRINTS))).stdout.length, TOTAL);
+    const waiting = unread(stream);
+    assert.ok(waiting <= BOUND + CHUNK, `${String(waiting)} bytes are held for a bound of ${String(BOUND)}`);
+
+    let bytes = 0;
+    let most = waiting;
+    for await (const chunk of stream.stdout) {
+      bytes += chunk.length;
+      most = Math.max(most, unread(stream));
+    }
+    t.diagnostic(`most unread bytes: ${String(most)} for a bound of ${String(BOUND)}`);
+    assert.equal(bytes, TOTAL);
+    assert.ok(most <= BOUND + CHUNK, `${String(most)} bytes were held`);
+    assert.equal(unread(stream), 0);
+    const result = await stream.result;
+    assert.deepEqual([result.ok, result.exitCode, result.truncated], [true, 0, false]);
+  });
+
+  it('a held child is ended by kill()', BOUNDED, async (t) => {
+    const { stream, pid } = await held(t);
+    stream.kill();
+    const result = await over(stream, pid);
+    assert.deepEqual([result.ok, result.signal], [false, 'SIGKILL']);
+  });
+
+  it('a held child is ended by the signal of the call, and no listener stays', BOUNDED, async (t) => {
+    const look = new AbortController();
+    const { stream, pid } = await held(t, {}, look.signal);
+    assert.equal(getEventListeners(look.signal, 'abort').length, 1);
+    look.abort();
+    const result = await over(stream, pid);
+    assert.deepEqual([result.ok, result.stopped], [false, true]);
+    assert.equal(getEventListeners(look.signal, 'abort').length, 0);
+  });
+
+  it('a held child is ended at its timeoutMs', BOUNDED, async (t) => {
+    const { stream, pid } = await held(t, { timeoutMs: 3_000 });
+    const result = await over(stream, pid);
+    assert.deepEqual([result.ok, result.timedOut], [false, true]);
+  });
+
+  it('leaving the loop early ends a held child', BOUNDED, async (t) => {
+    const look = new AbortController();
+    const { stream, pid } = await held(t, {}, look.signal);
+    for await (const chunk of stream.stdout) {
+      assert.ok(chunk.length > 0);
+      break;
+    }
+    const result = await over(stream, pid);
+    assert.equal(result.ok, false);
+    assert.equal(unread(stream), 0, 'what nobody will read is dropped');
+    assert.equal(getEventListeners(look.signal, 'abort').length, 0);
+  });
+
+  it('a child that ended while its output waits gives every byte and then its result, and is not timed out', BOUNDED, async (t) => {
+    const dir = makeTempDir();
+    t.after(() => dir.cleanup());
+    const file = path.join(dir.path, 'pid');
+    const SMALL = 32 * 1024;
+    const started = Date.now();
+    const stream = runner.stream(
+      node(`require('node:fs').writeFileSync(process.env.PIDFILE, String(process.pid)); process.stdout.write('b'.repeat(${SMALL}));`, {
+        env: { PIDFILE: file },
+        maxUnreadBytes: 1024,
+        timeoutMs: 5_000,
+      }),
+    );
+    t.after(() => stream.kill());
+    await until(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8') !== '' && !alive(Number(fs.readFileSync(file, 'utf8'))));
+    // Past the deadline, with the output still unread.
+    await until(() => Date.now() - started > 5_500);
+    assert.equal(await drain(stream), SMALL);
+    const result = await stream.result;
+    assert.deepEqual([result.ok, result.exitCode, result.timedOut], [true, 0, false]);
+  });
+
+  it('keeps the cap on the whole output, and counts what waits', BOUNDED, async (t) => {
+    const cap = 1024 * 1024;
+    const stream = runner.stream(node(PRINTS, { maxUnreadBytes: BOUND, maxStdoutBytes: cap }));
+    t.after(() => stream.kill());
+    assert.equal(await drain(stream), cap);
+    assert.equal(unread(stream), 0);
+    const result = await stream.result;
+    assert.deepEqual([result.ok, result.truncated], [false, true]);
+    assert.ok(result.diagnostics.some((d) => d.code === 'output_cap_exceeded'));
+  });
+
+  it('a stream without the bound does not wait for its reader, and counts every part', BOUNDED, async (t) => {
+    const stream = runner.stream(node(PRINTS));
+    t.after(() => stream.kill());
+    const result = await stream.result;
+    assert.equal(result.ok, true);
+    assert.equal(unread(stream), TOTAL);
+    let taken = 0;
+    for await (const chunk of stream.stdout) {
+      taken += chunk.length;
+      assert.equal(unread(stream) + taken, TOTAL);
+    }
+    assert.equal(taken, TOTAL);
   });
 });
 

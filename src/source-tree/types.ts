@@ -254,6 +254,73 @@ export interface SourceTreeLook {
   timeLeft?(): number;
 }
 
+/** One commit of a history. It names no person: no author and no committer. */
+export interface PastCommit {
+  /** The full commit id (40 hex characters in a SHA-1 repository, 64 in a SHA-256 one). */
+  readonly id: string;
+  /** The committer's date in ISO 8601 form, as git prints it. */
+  readonly date: string;
+  /**
+   * The subject as git gives it (`%s`): the first paragraph of the message with its lines joined by a space, so not always
+   * its first line. Empty for a commit without a message. It is text that anybody who committed has written.
+   */
+  readonly subject: string;
+}
+
+/** What {@link SourceTree.timeline} is asked. */
+export interface TimelineQuestion {
+  /** The full id of the commit whose history is asked for; never the name of a branch or a tag. */
+  readonly commit: string;
+  /** Repo-relative POSIX path, taken by its letters: no pattern and no pathspec magic. */
+  readonly path: string;
+  /** With it, the history of these lines of the file as it is in `commit` (1 is the first line, both are included). */
+  readonly span?: { readonly start: number; readonly end: number };
+  /** The most commits in the answer: 1 to `TIMELINE_LIMITS.commits`. */
+  readonly limit: number;
+}
+
+/** What {@link SourceTree.timeline} found. It is kept and given again, so nothing may change it. */
+export interface Timeline {
+  /** The commits that changed the file or the lines, newest first, in git's order. */
+  readonly commits: readonly PastCommit[];
+  /**
+   * True when git's output ended within the limit, false when more commits were left out. True does NOT say that nothing
+   * came before the oldest commit of the list: git follows a rename by how alike the two files are, so a repository with a
+   * very small `diff.renameLimit` can end a history at a rename with edits, and a shallow clone ends where it was cut. An
+   * answer in words must not claim more than git gave.
+   */
+  readonly ended: boolean;
+}
+
+/** One file that a commit of the walk changed. A link and a submodule are not files, as in {@link SourceTree.listTree}. */
+export interface ChangedFile {
+  /** Repo-relative POSIX path, verbatim. */
+  readonly path: string;
+  /** Added, modified (its content or its mode) or deleted. A rename is a deleted path and an added one. */
+  readonly status: 'A' | 'M' | 'D';
+  /** The blob id before the commit, or null when the path was no file then. */
+  readonly before: string | null;
+  /** The blob id after the commit, or null when the path is no file any more. */
+  readonly after: string | null;
+}
+
+/**
+ * One commit of the walk, with what it changed against its parent. A first commit has every file as added, and so does
+ * the oldest commit of a shallow clone, whose parents git does not have.
+ */
+export interface WalkedCommit extends PastCommit {
+  /** In git's order, by path. Empty for a commit that changed no file. */
+  readonly files: readonly ChangedFile[];
+}
+
+/** What {@link SourceTree.walk} is asked. */
+export interface WalkQuestion {
+  /** The full id of the commit to start at. */
+  readonly commit: string;
+  /** With it, at most this many commits: 1 to 999,999. */
+  readonly limit?: number;
+}
+
 /**
  * The Source Tree seam: everything the rest of the system learns from git and the file system.
  *
@@ -403,6 +470,32 @@ export interface SourceTree {
    * lowercase hex characters throws `invalid_argument` before git starts.
    */
   readBlobs(blobs: readonly string[], options?: { readonly maxBlobBytes?: number }): Promise<ReadManyResult>;
+  /**
+   * The commits that changed a file, or a line range of it, on the way to `question.commit`, newest first and across
+   * renames (HIST-04), from one `git log` run in `worktree`. A file or a line range that no commit touched, and a path
+   * that the commit never had, give an empty list. A file that was deleted keeps its history; a line range of a path that
+   * `commit` does not have is empty.
+   *
+   * A commit never changes, so an answer is kept in memory (never on disk) by commit, path, span and limit, and the same
+   * question starts no git again; at most `TIMELINE_LIMITS.kept` answers are kept. Equal questions that run at the same
+   * time share one git run. A stop of one caller ends that run only when nobody else waits for it, and keeps nothing.
+   *
+   * Throws {@link SourceTreeError}: `invalid_argument` before git starts, `commit_not_found`, or `git_failed` when git
+   * fails, takes longer than `TIMELINE_LIMITS.waitMs`, or prints a record that is not whole.
+   */
+  timeline(worktree: string, question: TimelineQuestion): Promise<Timeline>;
+  /**
+   * `question.commit` and the commits before it that are not merges, newest first in git's order, each with the blob ids
+   * of every file before and after (HIST-04). The one reading of past commits: there is no other walk. It is read from one
+   * `git log` as a stream, one commit after the other, and nothing of it is kept. The caller sets the pace: at most about
+   * 1 MiB of git's output waits for it, and git waits beyond that, so memory does not grow with the history. git has no
+   * time limit here. Leaving a `for await` ends git before the loop is left; a caller that takes the walk by hand has to
+   * call `return()` if it stops early, or git stays.
+   *
+   * The iteration throws {@link SourceTreeError}: `invalid_argument` before git starts, `commit_not_found`, or
+   * `git_failed` when git fails, the look is over or the output is cut; a commit that was not read whole is never given.
+   */
+  walk(worktree: string, question: WalkQuestion): AsyncIterable<WalkedCommit>;
 }
 
 /**
@@ -430,6 +523,8 @@ export interface SourceTreeWorld {
   /**
    * The history (oldest first): each element is the complete file map of one commit. Absent: one commit made of
    * `committed`. HEAD is the last element; when present, `committed` should equal it. `HEAD~N` addresses earlier ones.
+   * The real harness commits them with the messages `initial`, `commit 2`, `commit 3` and so on (a branch's commits
+   * with `<name> 0`, `<name> 1`), all with the date `2026-01-01T00:00:00Z`, and the fake says the same of its commits.
    */
   readonly commits?: readonly Readonly<Record<string, string>>[];
   /**

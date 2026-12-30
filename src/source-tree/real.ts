@@ -26,6 +26,9 @@ import { assertReadArguments, assertRepoRelative, assertRevision, batchPathReaso
 import { pickRootCommit } from './identity.ts';
 import { listConfinedDirectory } from './list-directory.ts';
 import { DEFAULT_READ_TEXT_BYTES, readConfinedText } from './read-text.ts';
+import { createTimelineStore, timelineOf } from './timeline.ts';
+import type { TimelineStore } from './timeline.ts';
+import { walkCommits } from './walk.ts';
 import { filterSourceSet, SOURCE_PEEK_BYTES } from './source-set.ts';
 import type { PathAttributes, PeekResult } from './source-set.ts';
 import type {
@@ -41,7 +44,11 @@ import type {
   SourceTreeIdentity,
   SourceTreeLook,
   StagedListing,
+  Timeline,
+  TimelineQuestion,
   TreeEntry,
+  WalkQuestion,
+  WalkedCommit,
   WorktreeInfo,
 } from './types.ts';
 import type { WorktreeHashes } from './kept-hashes.ts';
@@ -290,11 +297,14 @@ function commonGitDir(gitDir: string): string {
 }
 
 export function createSourceTree(options: SourceTreeOptions): SourceTree {
-  return treeFor(options);
+  return treeFor(options, createTimelineStore());
 }
 
-/** The tree of `options`; with `look`, the view of it that {@link SourceTree.during} gives. */
-function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree {
+/**
+ * The tree of `options`; with `look`, the view of it that {@link SourceTree.during} gives. `timelines` holds the history
+ * answers of the tree and of every view of it.
+ */
+function treeFor(options: SourceTreeOptions, timelines: TimelineStore, look?: SourceTreeLook): SourceTree {
   const { runner, repoDir } = options;
   const env = options.envOverlay;
   const ctx: RunContext = { repo: repoDir, ...(look === undefined ? {} : { signal: look.signal }) };
@@ -1184,8 +1194,29 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     return readConfinedText(worktree, relPath, readOptions?.maxBytes ?? DEFAULT_READ_TEXT_BYTES);
   }
 
+  /** The history reads run under the signal of the question they share, which is not this look's. */
+  function timeline(worktree: string, question: TimelineQuestion): Promise<Timeline> {
+    return timelineOf(
+      {
+        runner,
+        repo: repoDir,
+        env,
+        store: timelines,
+        signal: look?.signal,
+        entriesOf: (commit, signal) => treeFor(options, timelines, { signal }).listTree(commit),
+        holds: (commit, signal) => treeFor(options, timelines, { signal }).hasObject(commit),
+      },
+      worktree,
+      question,
+    );
+  }
+
+  function walk(worktree: string, question: WalkQuestion): AsyncIterable<WalkedCommit> {
+    return walkCommits({ runner, repo: repoDir, env, signal: look?.signal, holds: hasObject }, worktree, question);
+  }
+
   return {
-    during: (next) => treeFor(options, next),
+    during: (next) => treeFor(options, timelines, next),
     snapshot,
     hashPaths,
     unignoredPaths,
@@ -1205,6 +1236,8 @@ function treeFor(options: SourceTreeOptions, look?: SourceTreeLook): SourceTree 
     readBlobs,
     mergeBase,
     hooksPath,
+    timeline,
+    walk,
   };
 }
 
