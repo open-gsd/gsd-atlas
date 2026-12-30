@@ -40,6 +40,7 @@ export type {
   MapSnapshot,
   MapTier,
   MapUse,
+  PendingPaths,
   QuestionKind,
   Resolution,
   SdkDeps,

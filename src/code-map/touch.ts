@@ -27,6 +27,7 @@ import type {
   MapSnapshot,
   MapTier,
   MapUse,
+  PendingPaths,
   QuestionKind,
   SdkDeps,
   SdkUse,
@@ -64,6 +65,11 @@ export interface TouchOptions {
   /** The time the question may take; what is not read by then is left out, with the gap `capped`. */
   readonly waitMs?: number;
   readonly signal?: AbortSignal;
+  /**
+   * The files that the question gives as they will be. The back-end that the caller hands in reads them; here they are
+   * marked, and codegraph, which cannot read them, is not asked.
+   */
+  readonly pending?: PendingPaths;
 }
 
 /** What each back-end is asked with. */
@@ -202,6 +208,9 @@ export async function askBackEnd(backEnd: BackEnd, refs: readonly TargetRef[], a
  * Ask the back-ends of the route of one kind and language, in order. One that is not there or not ready, one that does
  * not answer this kind (`ask` gives undefined) and one that fails becomes a gap, and the next one is asked. Only
  * `NotInRepo` and `MapClosed` are thrown.
+ *
+ * With `pending`, the question is about content that is not written. codegraph reads the files on disk, so it is not
+ * asked: the alpha is, in its place, and a gap says so.
  */
 export async function askRoute<T>(
   deps: TouchDeps,
@@ -210,13 +219,19 @@ export async function askRoute<T>(
   worktree: string,
   ask: (backEnd: BackEnd) => Promise<T> | undefined,
   gaps: Gap[],
+  pending = false,
 ): Promise<{ readonly id: BackEndId; readonly answered: T } | undefined> {
   const route = routeFor(kind, language, deps.routing);
   if (route === 'not_routed') {
     gaps.push({ code: 'not_routed', about: kind });
     return undefined;
   }
-  for (const id of route.backEnds) {
+  let { backEnds } = route;
+  if (pending && (backEnds.includes('codegraph') || route.shadow === 'codegraph')) {
+    gaps.push({ code: 'pending_answered_by_alpha', about: 'codegraph' });
+    backEnds = [...new Set(backEnds.map((id) => (id === 'codegraph' ? 'alpha' : id)))];
+  }
+  for (const id of backEnds) {
     const backEnd = deps.backEnds[id];
     try {
       const state = backEnd === undefined ? undefined : (await backEnd.status(worktree)).state;
@@ -323,7 +338,12 @@ interface Walked {
   readonly answeredBy: BackEndId | null;
 }
 
-async function walkOf(deps: TouchDeps, byLanguage: ReadonlyMap<Language, readonly TargetRef[]>, asking: Asking): Promise<Walked> {
+async function walkOf(
+  deps: TouchDeps,
+  byLanguage: ReadonlyMap<Language, readonly TargetRef[]>,
+  asking: Asking,
+  pending: boolean,
+): Promise<Walked> {
   const targets = new Map<string, Target>();
   const reached: Reached[] = [];
   const gaps: Gap[] = [];
@@ -331,7 +351,8 @@ async function walkOf(deps: TouchDeps, byLanguage: ReadonlyMap<Language, readonl
   const ofIndex: BackEndRead[] = [];
   let answeredBy: BackEndId | null = null;
   for (const [language, ofLanguage] of byLanguage) {
-    const result = await askRoute(deps, 'impact', language, asking.worktree, (backEnd) => askBackEnd(backEnd, ofLanguage, asking), gaps);
+    const ask = (backEnd: BackEnd) => askBackEnd(backEnd, ofLanguage, asking);
+    const result = await askRoute(deps, 'impact', language, asking.worktree, ask, gaps, pending);
     if (result === undefined) continue;
     const { id, answered } = result;
     answeredBy ??= id;
@@ -355,6 +376,11 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
   const limit = options.files ?? defaultLimit;
 
   if (refs.length === 0) gaps.push({ code: 'no_target', about: '' });
+  const { pending } = options;
+  for (const path of pending?.notRead ?? []) gaps.push({ code: 'pending_not_read', about: path });
+  const handed = new Set(pending?.read);
+  /** `item` with the mark of content that is not written, when its file was read from such content. */
+  const marked = <T extends { readonly path: string }>(item: T): T => (handed.has(item.path) ? { ...item, pending: true } : item);
   const byLanguage = new Map<Language, TargetRef[]>();
   for (const ref of refs) byLanguage.set(languageOf(ref), [...(byLanguage.get(languageOf(ref)) ?? []), ref]);
 
@@ -390,7 +416,7 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
     const { list: walked, snapshot, moved } = await withSnapshot(
       searcher,
       asking.worktree,
-      () => walkOf(deps, byLanguage, asking),
+      () => walkOf(deps, byLanguage, asking, pending !== undefined),
       (walk) => walk.ofIndex,
       failed,
     );
@@ -398,7 +424,7 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
     answeredBy = walked.answeredBy;
     gaps.push(...walked.gaps);
     for (const read of walked.reads) seen(read);
-    files = orderFiles(walked.reached);
+    files = orderFiles(walked.reached.map(({ use, target }) => ({ use: marked(use), target })));
     const sought = depth === 0 ? [] : [...targets.values()].sort(byPlace);
 
     let names: Names | undefined;
@@ -469,10 +495,10 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
     if (all.length > limit) gaps.push({ code: 'capped', about: name });
     return { items: all.slice(0, limit), back_end: answeredBy, tier: weakestTier(tiers), total: all.length };
   };
-  const users = section('users', files.users, tiersOf(files.users));
+  const users = section('users', files.users.map(marked), tiersOf(files.users));
   const note = tests.unsearched ? `${TEST_NOTES.may_be_missing} ${TEST_NOTES.not_searched}` : TEST_NOTES.may_be_missing;
-  const testSection = { ...section('tests', tests.items, tiersOf(tests.items)), note };
-  const distant = section('distant', files.distant, tiersOf(files.distant));
+  const testSection = { ...section('tests', tests.items.map(marked), tiersOf(tests.items)), note };
+  const distant = section('distant', files.distant.map(marked), tiersOf(files.distant));
   const subsystems = section<Subsystem>('subsystems', subsystemsOf(affected, packages), tiersOf(affected));
   const used = sdkUses(sources, deps.sdk);
   // An import is read from the syntax of its file, so the section has the lowest tier.
@@ -491,5 +517,6 @@ export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options
     gaps: once(gaps),
     degraded: [...degraded],
     ...(watermark === undefined ? {} : { watermark }),
+    ...(pending === undefined ? {} : { pending: [...pending.read] }),
   };
 }

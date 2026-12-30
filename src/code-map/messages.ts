@@ -20,6 +20,9 @@ export const GAPS: Readonly<Record<GapCode, string>> = {
   bad_cursor: 'Atlas did not use `cursor`. Ask the question again without it.',
   list_changed: 'The list changed after the previous page. A result can be missing. Ask the question again without `cursor`.',
   local_calls_missing: 'This list does not show calls to local names of the function. Read the function.',
+  pending_answered_by_alpha:
+    'Atlas did not ask `codegraph`, because `codegraph` cannot read content that is not written. A different part of Atlas gave the answer.',
+  pending_not_read: 'Atlas did not use what `pending` gives for this file. If the file is on disk, the answer uses that file.',
 };
 
 /** The line at the top of an answer whose lists of users may miss files (D-15). */

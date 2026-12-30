@@ -96,6 +96,7 @@ Every input schema is strict: an argument that is not listed is refused. Each to
 | `session` | object | no | Who is asking: `surface`, `session_id`, `agent_id`, `caller` (`agent` or `person`) and `worktree`. |
 | `base` | string | no | For `atlas_check`: a commit, branch or tag. The working tree is compared with its merge base in place of the last commit. |
 | `include_older` | boolean | no | For `atlas_check`: also list the breaks that were there before the change. |
+| `pending` | array of object | no | For `atlas_impact` only; the other intents refuse it. Files as you will write them. See [content that is not written](#content-that-is-not-written). |
 
 Result `data`: `rules`, `approved_way`, `facts`, `result` and `profile` (`status`, `advising_only`), and for `atlas_how` the fields of [its rules](#the-rules-in-an-atlas_how-answer). For `atlas_check` see [its answer](#the-answer-of-atlas_check). In an `atlas_impact` answer `rules` and `facts` are empty and `approved_way` is `null`. For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. An `atlas_how` question that names no symbol has `result` `null` and a hint that asks for one; `degraded` has `no_rules` when the answer names no rule. For `atlas_impact`, `result` is described in [the answer of atlas_impact](#the-answer-of-atlas_impact). `atlas_history`, `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
 
@@ -110,6 +111,7 @@ The envelope's `tier` is the one of the code tool that answered. An answer about
 | Field | What it holds |
 |-------|---------------|
 | `incomplete` | Present only when `users`, `tests` or `distant` can miss files. It says why, and which files to examine. See [the incomplete field](#the-incomplete-field). |
+| `pending` | Present only when the question has `pending`: the paths that Atlas answered from that content. |
 | `targets` | What the question names. |
 | `users` | The files that use a target directly. A test file is not in it. |
 | `tests` | The test files that use a target, and then those whose text holds the name of a target's file. `note` says that a test can be missing, and also when not all test files were examined. |
@@ -128,6 +130,7 @@ The envelope's `tier` is the one of the code tool that answered. An answer about
 | `of` | The names of the targets that it uses. Where two targets have one name, each is given as `path:line`. |
 | `places` | At most 5 of these uses, with `name`, `kind`, `line`, `col`, `via`, `confidence` and `citation`. `inside` is `true` where the use is in the file of a target that it uses. |
 | `named_in_text` | In `tests` only: `true` when only the text of the file names a target's file. The item then has `lines`, at most 5 line numbers, and no `hop`, and `places` is empty. |
+| `pending` | `true` when Atlas read the file from the content of `pending`, not from the disk. |
 
 `subsystems` has the same four fields, and `total` is the number of subsystems. One item is one folder: `path`, the number of its affected `files`, their smallest `hop` and `by`. `by` is `package` for the nearest folder above the files that holds a `package.json`; the root does not count. It is `path` for files with no such folder: the folder is then the first two folders of their paths, and `.` for a file in the root. `hop` is absent where each file is there only because its text names a target's file. Subsystems with a smaller `hop` come first, then those with more files, then paths in code-point order.
 
@@ -147,6 +150,23 @@ In each section of files, files with a smaller `hop` come first, then files with
 A file is a test when its name ends in `.test.*` or `.spec.*`, or a folder of its path is `test`, `tests` or `__tests__`. The text search looks in the indexed test files for the name of a target's file, as a whole word. It takes the name without its ending. When other indexed files have the same name, it adds the folder, such as `code-map/index`, and more folders until only one file has that name or the path is complete. For a file in the root whose name others have, it takes the name with its ending. In such a path, a hyphen is part of a name, and a separator written with backslashes is read as `/`. A target that is a test file is not searched for.
 
 One question follows at most 2 steps, shows at most 50 entries in each section and takes about 5 seconds at most. One pass of the text search finds the words for `tests` and for `incomplete`; it reads at most 10000 indexed files and 64 MiB. When there is no name to look for, the search reads at most 2000 test files and 16 MiB. The token budget cuts entries from the end, so `sdk` is cut first, then `subsystems`, then `distant`; the files of `incomplete` are kept longest. Each cut is told by the gap `capped`, whose `about` is `users`, `tests`, `distant`, `subsystems`, `sdk`, `check`, `changed`, `time`, or the symbol or path that the question gave.
+
+#### Content that is not written
+
+`pending` asks what a change will touch before you write it. Each item has these fields.
+
+| Field of an item | What it holds |
+|------------------|---------------|
+| `path` | The file, relative to the session's directory, like `paths`. It must be in the worktree. The file does not have to exist. |
+| `content` | The full new text of the file, or `null` for a file that you will remove. |
+
+One question takes at most 50 files and 1048576 bytes of content, and each path one time only. The Host also takes a request of at most 1048576 bytes, and the escapes of JSON count. So content near that size is refused with `body_too_large`.
+
+Atlas reads the content for this question only. It does not write it to the index or to disk, and the next question sees the disk again. The record of the question holds the paths and sizes, not the content. The answer can cite lines of the content, as it cites lines of files. Atlas reads a file of `pending` with the grammar tier only, so a use in that file has the tier `grammar`.
+
+Atlas does not use an item when no language module reads its kind of file, such as `package.json` or `tsconfig.json`, when the index leaves its path out, or when its content can not be parsed. The gap `pending_not_read` names each such path, and the answer uses the file on disk, if it is there. The rules that leave a path out apply to files that are on disk, so Atlas reads the content of a new file that Git would ignore.
+
+Only the alpha back-end of the Code Map reads `pending`. Where Atlas would ask codegraph, it asks the alpha instead, and the answer has the gap `pending_answered_by_alpha`. At this time, the alpha back-end gives each answer.
 
 #### The incomplete field
 

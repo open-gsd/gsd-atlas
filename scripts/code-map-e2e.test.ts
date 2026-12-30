@@ -351,7 +351,7 @@ test('the five groups come as users, tests, distant files, subsystems and SDK us
 
 test('atlas_impact answers over files that are not written yet, and the next answer is as before', async (t) => {
   const { server } = await serve(t);
-  type Marked = Touched & {
+  type Marked = Omit<Touched, 'users'> & {
     readonly pending?: readonly string[];
     readonly users: { readonly items: ReadonlyArray<FileRow & { readonly pending?: boolean }> };
   };
