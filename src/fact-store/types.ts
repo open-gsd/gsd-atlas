@@ -27,6 +27,22 @@ import type {
 /** Names one worktree overlay of a repo (a checkout, or a branch overlay without a checkout). */
 export type WorktreeId = string;
 
+/** What the store knows about the use of one worktree. Times are `Clock.now()` milliseconds. */
+export interface WorktreeUse {
+  readonly worktree: WorktreeId;
+  readonly lastUsedAt: number;
+  /** When its folder was first seen to be gone; null while it is there. */
+  readonly goneSince: number | null;
+}
+
+/** One write of {@link FactStore.recordUse}. */
+export interface WorktreeUseEntry {
+  readonly worktree: WorktreeId;
+  readonly at: number;
+  /** Absent: kept as it is. Null: cleared. */
+  readonly goneSince?: number | null;
+}
+
 /**
  * Which resolution tier produced an edge (fact-store-interface ADR decision 4).
  * `precise` is a compiler or SCIP result (worktree overlays only); `base_commit` is a precise result mapped
@@ -588,6 +604,25 @@ export interface FactStore {
    * index it. A second call changes nothing. Needs write authority: a follower gets `WriterBusy`.
    */
   markBuilt(): Promise<void>;
+
+  /**
+   * When each worktree was last used and since when its folder is gone, ordered by worktree (ADR 65 section 2, MAP-15).
+   * A worktree without an entry was not recorded yet. It outlives the process.
+   */
+  worktreeUse(): Promise<readonly WorktreeUse[]>;
+
+  /**
+   * Record uses, all in one transaction. The later time of use is kept: an earlier one never replaces it. `goneSince`
+   * changes only when an entry names it. A write: a follower is refused with `WriterBusy`.
+   */
+  recordUse(entries: readonly WorktreeUseEntry[]): Promise<void>;
+
+  /**
+   * Forget one worktree whole, in one transaction: its overlay, the compiler answers no other overlay's contents share,
+   * and its record of use. Facts another overlay references stay. A worktree the store does not know changes nothing. A
+   * write: a follower is refused with `WriterBusy`.
+   */
+  forgetWorktree(root: WorktreeId): Promise<void>;
 
   close(): Promise<void>;
 }

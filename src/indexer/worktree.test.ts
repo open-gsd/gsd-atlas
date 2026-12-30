@@ -85,9 +85,10 @@ describe('start passes over a worktree that is gone', () => {
     assert.equal(manual.subscriptions(), 1, 'the subscription of the one that is gone is closed');
   });
 
-  it('pruned later, its overlay is dropped as that of any removed worktree', async (t) => {
+  it('pruned later, it is reported as unlisted like any removed worktree, and its overlay is not dropped here', async (t) => {
     const manual = createManualEventSource();
-    const world = await makeWorld(t, { files: THREE_FILES });
+    const unlisted: string[] = [];
+    const world = await makeWorld(t, { files: THREE_FILES, onUnlisted: (root) => void unlisted.push(root) });
     const gone = await world.addWorktree('gone');
     await world.indexer.build(gone);
     await world.indexer.stop();
@@ -98,7 +99,9 @@ describe('start passes over a worktree that is gone', () => {
     assert.equal(await namesIn(world, gone, 'helper'), 1, 'kept while git lists it');
     await world.repo.git(['worktree', 'prune']);
     manual.emitWorktrees();
-    await eventually(async () => (await namesIn(world, gone, 'helper')) === null, 'the overlay to be dropped');
+    await eventually(async () => unlisted.includes(gone), 'it to be reported');
+    await eventually(async () => next.status().unwatched.length === 0, 'and no longer to be passed over');
+    assert.equal(await namesIn(world, gone, 'helper'), 1, 'forgetting is not the Indexer\'s');
   });
 
   /** Holds the next snapshot of `worktree` once it is taken, so that what is written afterwards is not in it. */
@@ -433,23 +436,23 @@ describe('start gives each worktree its own first Reconcile', () => {
     return { world, manual, next, one, two, finish };
   }
 
-  it('a root the sync dropped before its turn, and that is back, is left as not built', async (t) => {
+  it('a root the sync found gone before its turn, and that is back, keeps its overlay and is watched by the next look', async (t) => {
     const { world, manual, next, two, finish } = await heldBetweenTurns(t, (root) => fs.renameSync(`${root}.moved`, root));
     // Away when the sync looks, and back before its turn comes.
     fs.renameSync(two, `${two}.moved`);
     manual.emitWorktrees();
     await finish();
 
-    assert.equal(await namesIn(world, two, 'helper'), null);
-    assert.deepEqual(next.status().unwatched, []);
+    assert.equal(await namesIn(world, two, 'helper'), 1, 'git listed it all along');
+    assert.deepEqual(next.status().unwatched, [{ worktree: two, code: 'gone' }]);
     assert.equal(manual.subscriptions(), 1);
 
-    await next.build(two);
-    await next.attach(two);
+    manual.emitWorktrees();
+    await eventually(async () => next.status().unwatched.length === 0, 'it to be watched again');
     assert.equal(manual.subscriptions(), 2);
   });
 
-  it('a root the sync dropped before its turn, and that was removed, is not named', async (t) => {
+  it('a root the sync found removed before its turn is not named, and is not covered again by itself', async (t) => {
     const { world, manual, next, one, two, finish } = await heldBetweenTurns(t);
     await world.repo.git(['worktree', 'remove', '--force', two]);
     manual.emitWorktrees();
@@ -460,8 +463,7 @@ describe('start gives each worktree its own first Reconcile', () => {
     manual.emitWorktrees();
     // An attach takes its turn after the sync, so the sync is over when it resolves.
     await next.attach(one);
-    assert.equal(await namesIn(world, two, 'helper'), null, 'it waits for a build');
-    assert.equal(manual.subscriptions(), 1);
+    assert.equal(manual.subscriptions(), 1, 'it waits for a request');
   });
 
   it('a writer lease held elsewhere still rejects the start, and names no worktree', async (t) => {
@@ -687,9 +689,10 @@ describe('Indexer worktrees: every worktree is covered by one leader over one sh
     assert.equal(await namesIn(world, world.dir, 'missed_in_main'), 0, 'the main worktree was not asked');
   });
 
-  it('a worktree added after start is subscribed and indexed, and a removed one is unsubscribed and its overlay dropped', async (t) => {
+  it('a worktree added after start is subscribed and indexed, and a removed one is unsubscribed and reported', async (t) => {
     const manual = createManualEventSource();
-    const world = await makeWorld(t, { files: THREE_FILES, source: manual.source });
+    const unlisted: string[] = [];
+    const world = await makeWorld(t, { files: THREE_FILES, source: manual.source, onUnlisted: (root) => void unlisted.push(root) });
     await world.indexer.start();
     assert.equal(manual.subscriptions(), 1);
 
@@ -702,7 +705,8 @@ describe('Indexer worktrees: every worktree is covered by one leader over one sh
     manual.emitWorktrees();
     await eventually(async () => manual.subscriptions() === 1, 'the removed worktree to be unsubscribed');
     await idle(world);
-    await assert.rejects(async () => world.store.at(added).find('helper'), (error: unknown) => error instanceof UnknownWorktree);
+    assert.deepEqual(unlisted, [added]);
+    assert.equal(await namesIn(world, added, 'helper'), 1, 'its overlay is left to who forgets it');
     assert.equal((await world.reader.find('helper')).data.length, 1, 'the other overlay and the shared facts remain');
   });
 
@@ -858,9 +862,9 @@ describe('Indexer branch switches: only the changed files are parsed and each br
 
 describe('a start that covers no worktree, and one worktree at a time', () => {
   /** Two linked worktrees, built, and a second Indexer told to cover none of them. */
-  async function twoAsleep(t: TestContext) {
+  async function twoAsleep(t: TestContext, onUnlisted?: (root: string) => void) {
     const manual = createManualEventSource();
-    const world = await makeWorld(t, { files: THREE_FILES });
+    const world = await makeWorld(t, { files: THREE_FILES, ...(onUnlisted === undefined ? {} : { onUnlisted }) });
     const roots = [await world.addWorktree('one'), await world.addWorktree('two')] as const;
     for (const root of roots) await world.indexer.build(root);
     await world.indexer.stop();
@@ -895,15 +899,17 @@ describe('a start that covers no worktree, and one worktree at a time', () => {
     assert.equal(manual.subscriptions(), 1, 'the other one is covered');
   });
 
-  it('a worktree removed while nothing covers it is dropped when git says the worktrees changed', async (t) => {
-    const { world, manual, roots } = await twoAsleep(t);
+  it('a worktree removed while nothing covers it is reported when git says the worktrees changed', async (t) => {
+    const unlisted: string[] = [];
+    const { world, manual, roots } = await twoAsleep(t, (root) => void unlisted.push(root));
     const [one, two] = roots;
 
     await world.repo.git(['worktree', 'remove', '--force', one]);
     manual.emitWorktrees();
 
-    await eventually(async () => (await namesIn(world, one, 'helper')) === null, 'its overlay to be dropped');
-    assert.equal(await namesIn(world, two, 'helper'), 1, 'the other one keeps its own');
+    await eventually(async () => unlisted.includes(one), 'it to be reported');
+    assert.equal(unlisted.includes(two), false, 'the other one is listed');
+    assert.equal(await namesIn(world, one, 'helper'), 1, 'its overlay is left to who forgets it');
     assert.equal(manual.subscriptions(), 0, 'and nothing was covered for it');
   });
 });
@@ -1029,9 +1035,10 @@ describe('the regular check keeps the worktrees right without an event (MAP-08)'
     assert.equal(manual.subscriptions(), 2);
   });
 
-  it('one removed without an event is dropped, and one added is not woken, when only named ones are covered', async (t) => {
+  it('one removed without an event is reported, and one added is not woken, when only named ones are covered', async (t) => {
     const manual = createManualEventSource();
-    const world = await makeWorld(t, { files: THREE_FILES, source: manual.source });
+    const unlisted: string[] = [];
+    const world = await makeWorld(t, { files: THREE_FILES, source: manual.source, onUnlisted: (root) => void unlisted.push(root) });
     const asleep = await world.addWorktree('asleep');
     await world.indexer.build(asleep);
     await world.indexer.start({ worktrees: [world.dir] });
@@ -1040,13 +1047,62 @@ describe('the regular check keeps the worktrees right without an event (MAP-08)'
 
     await world.clock.advance(idleReconcileIntervalMs);
 
-    await eventually(async () => (await namesIn(world, asleep, 'helper')) === null, 'the overlay of the removed one to be dropped');
+    await eventually(async () => unlisted.includes(asleep), 'the removed one to be reported');
+    assert.equal(await namesIn(world, asleep, 'helper'), 1, 'its overlay is left to who forgets it');
     // An attach takes its turn after the check.
     await world.indexer.attach(world.dir);
     manual.emit(world.dir, '.claude/worktrees/late/x.toy');
     assert.equal(world.indexer.status().nestedDropped, 1, 'the new one is known');
     assert.equal(await namesIn(world, added, 'helper'), null, 'and it was not woken');
     assert.equal(manual.subscriptions(), 1);
+  });
+
+  it('a covered worktree that git calls prunable loses its watch and keeps its overlay', async (t) => {
+    const manual = createManualEventSource();
+    const unlisted: string[] = [];
+    const world = await makeWorld(t, { files: THREE_FILES, source: manual.source, onUnlisted: (root) => void unlisted.push(root) });
+    const gone = await world.addWorktree('gone');
+    await world.indexer.start();
+    assert.equal(manual.subscriptions(), 2);
+    fs.rmSync(gone, { recursive: true, force: true });
+
+    await world.clock.advance(idleReconcileIntervalMs);
+
+    await eventually(async () => manual.subscriptions() === 1, 'its watch to be closed');
+    await idle(world);
+    assert.deepEqual(world.indexer.status().unwatched, [{ worktree: gone, code: 'gone' }]);
+    assert.equal(await namesIn(world, gone, 'helper'), 1, 'kept until its grace period is over');
+    assert.deepEqual(unlisted, [], 'git lists it still');
+  });
+
+  it('a list without a single worktree is not believed', async (t) => {
+    const manual = createManualEventSource();
+    const unlisted: string[] = [];
+    let empty = false;
+    let asked = 0;
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      source: manual.source,
+      onUnlisted: (root) => void unlisted.push(root),
+      wrapTree: (tree) => ({
+        ...tree,
+        worktrees: () => {
+          if (!empty) return tree.worktrees();
+          asked += 1;
+          return Promise.resolve([]);
+        },
+      }),
+    });
+    await world.indexer.start();
+
+    empty = true;
+    await world.clock.advance(idleReconcileIntervalMs);
+    await eventually(async () => asked > 0, 'the list to be asked for');
+    await idle(world);
+    empty = false;
+
+    assert.equal(manual.subscriptions(), 1);
+    assert.deepEqual(unlisted, []);
   });
 
   it('a HEAD that changed without an event is reconciled by the regular check', async (t) => {

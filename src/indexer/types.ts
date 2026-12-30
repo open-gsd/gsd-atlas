@@ -83,6 +83,11 @@ export interface IndexerDeps {
   readonly keptHashes?: () => KeptHashes;
   readonly config?: Partial<IndexerConfig>;
   readonly onNotice?: (notice: IndexerNotice) => void;
+  /**
+   * A worktree that was covered or that the store holds is not in `git worktree list` any more. The Indexer has stopped
+   * watching it and has changed nothing in the store. It is called again at each look while the store still holds it.
+   */
+  readonly onUnlisted?: (root: string) => void;
 }
 
 export type IndexerErrorCode = 'lease_held' | 'unknown_worktree' | 'stopped';

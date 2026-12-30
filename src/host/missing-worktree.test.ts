@@ -14,7 +14,12 @@ import { makeWorld, writeFiles } from './harness.test.ts';
 import type { World } from './harness.test.ts';
 
 interface Status {
-  readonly tenant: { readonly startup: string; readonly startError?: string; readonly indexer: { readonly unwatched: readonly { readonly worktree: string; readonly code: string }[] } | null };
+  readonly tenant: {
+    readonly startup: string;
+    readonly startError?: string;
+    readonly indexer: { readonly unwatched: readonly { readonly worktree: string; readonly code: string }[] } | null;
+    readonly store: { readonly worktrees: readonly { readonly worktree: string }[] };
+  };
 }
 
 /** Poll until `check` holds; the work behind it runs on real I/O. */
@@ -64,7 +69,7 @@ async function restarted(world: World) {
   const ask = (kind: string, args: unknown) => next.handle({ protocol: PROTOCOL_VERSION, kind, args });
   const status = async (): Promise<Status['tenant']> => ((await ask('status', { repo: world.repo.dir })).data as Status).tenant;
   await eventually(async () => (await status()).startup !== 'pending', 'the start-up to settle');
-  return { ask, status };
+  return { ask, status, close: () => next.close() };
 }
 
 /** A built main worktree and a built one beside it, with no Host running. */
@@ -128,6 +133,25 @@ describe('Host: a worktree the start-up passed over', () => {
     fs.rmSync(away, { recursive: true, force: true });
     const host = await restarted(world);
     assert.deepEqual((await host.status()).indexer?.unwatched, [{ worktree: away, code: 'gone' }]);
+  });
+
+  it('is forgotten by a later Host once its folder has been gone longer than the grace period, with git left as it is', async (t) => {
+    const { world, clock, away } = await twoBuilt(t);
+    fs.rmSync(away, { recursive: true, force: true });
+    const listed = () => world.repo.git(['worktree', 'list', '--porcelain']);
+    const before = await listed();
+    const stored = async (host: Awaited<ReturnType<typeof restarted>>) => (await host.status()).store.worktrees.map((each) => each.worktree);
+
+    // The first Host after the folder went records since when; the period is the store's `gc.graceMs`, 24 hours.
+    const first = await restarted(world);
+    assert.deepEqual(await stored(first), [world.repo.dir, away].sort());
+    await first.close();
+    await clock.advance(24 * 60 * 60 * 1000 + 1);
+
+    const later = await restarted(world);
+    assert.deepEqual(await stored(later), [world.repo.dir]);
+    assert.equal((await later.ask('code_find', { name: 'helper', repo: world.repo.dir })).ok, true);
+    assert.equal(await listed(), before, 'nothing is pruned, unlocked or removed');
   });
 
   it('is forgotten once pruned, and a new worktree there is indexed at its first question', async (t) => {

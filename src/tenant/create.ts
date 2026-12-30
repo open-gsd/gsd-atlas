@@ -9,7 +9,15 @@
  * while nothing was running.
  */
 import path from 'node:path';
-import { IDLE_MAINTENANCE, StoreClosed, UnknownWorktree, WriterBusy, openFactStore, resolveStoreLocation } from '../fact-store/index.ts';
+import {
+  DEFAULT_GC_GRACE_MS,
+  IDLE_MAINTENANCE,
+  StoreClosed,
+  UnknownWorktree,
+  WriterBusy,
+  openFactStore,
+  resolveStoreLocation,
+} from '../fact-store/index.ts';
 import type { FactStore, MaintenanceResult, ResolveResult, Resolver } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, createAnswerId, createSessionId, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Diagnostic, Envelope, ProjectContextProvider, Request } from '../facts/index.ts';
@@ -319,6 +327,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         governor,
         clock,
         onNotice: onIndexerNotice,
+        // Nothing waits for this look: the sync that reports it is what a forgetting has to wait for.
+        onUnlisted: () => void workingSet.tidy().catch(ignore),
         ...(projectProvider === undefined ? {} : { outputFilter: createOutputFilter(projectProvider) }),
         ...(source === undefined ? {} : { source }),
         ...(deps.indexer === undefined ? {} : { config: deps.indexer }),
@@ -717,6 +727,10 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   const workingSet = createWorkingSet({
     clock,
     limits: tuning,
+    goneGraceMs: deps.graceMs ?? DEFAULT_GC_GRACE_MS,
+    worktreeUse: () => store.worktreeUse(),
+    recordUse: (entries) => store.recordUse(entries),
+    forget: (root) => store.forgetWorktree(root),
     // A request that arrives while the Indexer is still starting waits no longer than the deadline of the first open.
     startingWaitMs: () => (starting === undefined ? undefined : tuning.startupReconcileDeadlineMs),
     wake,
@@ -728,7 +742,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       try {
         const entries = await tree.worktrees();
         const eligible = eligibleWorktrees(entries, identity.commonDir);
-        return entries.filter((entry) => eligible.has(entry.path));
+        return entries.map((entry) => ({ ...entry, watchable: eligible.has(entry.path) }));
       } catch {
         return null;
       }
@@ -765,9 +779,10 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       leaseLost = false;
       if (indexer !== undefined || starting !== undefined) return;
       if ((await store.status()).worktrees.length === 0) return;
+      // First, so that the start is not told of a worktree that is about to be forgotten.
+      await workingSet.tidy().catch(ignore);
       beginIndexing();
       // What was asked about in this process while it followed is woken now, and no other worktree.
-      await workingSet.tidy().catch(ignore);
       for (const root of asked) wakeBeside(root);
       return;
     }
@@ -919,10 +934,11 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
   } catch (error) {
     return abandon(error);
   }
-  // A follower starts nothing: no Indexer, no watcher. It starts one when it takes over (`applyLease`). No worktree
-  // is woken here: the Working Set only learns which ones the store knows.
-  if (opening.writerLeaseHeld && opening.worktrees.length > 0) beginIndexing();
+  // No worktree is woken here: the Working Set learns which ones the store knows, and forgets those that are due
+  // before the start is told of the gone ones. A follower forgets nothing and starts nothing: no Indexer, no watcher.
+  // It starts one when it takes over (`applyLease`).
   await workingSet.tidy().catch(ignore);
+  if (opening.writerLeaseHeld && opening.worktrees.length > 0) beginIndexing();
 
   async function snapshot(): Promise<TenantStatus> {
     // As in `handle`: counts read while the start-up was pending are reported as pending, though it may have settled since.

@@ -1,8 +1,8 @@
 /**
  * Which worktrees the Indexer covers (STO-03). Source Tree lists the worktrees of the repository
  * (`git worktree list`); the Indexer covers the ones that are real, and keeps its set in step when a worktree is
- * added or removed: a new one is subscribed, a gone one is unsubscribed and its overlay dropped. The shared
- * facts stay, so a worktree added later links to what the others already parsed.
+ * added or removed: a new one is subscribed, a gone one is unsubscribed and handed back. What the store keeps of
+ * it is not touched here: when a worktree is forgotten is the Working Set's to decide (ADR 65 section 2).
  */
 import type { WorktreeInfo } from '../source-tree/index.ts';
 import { gitDirNameOf } from './git-dir.ts';
@@ -35,8 +35,8 @@ export interface WorktreeSyncInput {
   subscribe(root: string, gitDirName: string): Promise<void>;
   /** Stop watching `root`. */
   unsubscribe(root: string): Promise<void>;
-  /** Drop `root`'s overlay from the store. */
-  drop(root: string): Promise<void>;
+  /** `root` was covered and is not eligible now: not listed any more, or listed and not to be watched. */
+  gone(root: string): Promise<void>;
 }
 
 export interface WorktreeSyncResult {
@@ -54,7 +54,7 @@ export async function syncWorktrees(input: WorktreeSyncInput): Promise<WorktreeS
   const removed = [...covered].filter((root) => !eligible.has(root)).sort(compareCodeUnits);
   for (const root of removed) {
     await input.unsubscribe(root);
-    await input.drop(root);
+    await input.gone(root);
   }
 
   const added = input.addNew ? [...eligible.keys()].filter((root) => !covered.has(root)).sort(compareCodeUnits) : [];

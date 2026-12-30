@@ -255,7 +255,23 @@ CREATE TABLE IF NOT EXISTS relations_asked (
   PRIMARY KEY (snapshot, context_id, file_path)
 ) WITHOUT ROWID;
 `);
+  createWorktreeUse(db);
   createFuzzyIndex(db, fuzzy);
+}
+
+/**
+ * When each worktree was last used, and since when its folder is gone (ADR 65 section 2, MAP-15). Additive: a store made
+ * before the table existed gains it from the process that may write, and the schema version does not move. An older
+ * gsd-atlas ignores it. A follower that takes the lease over calls this too, for it never ran `createSchema`.
+ */
+export function createWorktreeUse(db: Db): void {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS worktree_use (
+  worktree TEXT NOT NULL PRIMARY KEY,
+  last_used_at INTEGER NOT NULL,
+  gone_since INTEGER
+) WITHOUT ROWID;
+`);
 }
 
 /** The `meta` entry that records which fuzzy-name path kept `names_fts` in step with `names`. */

@@ -638,14 +638,17 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     return track(done);
   }
 
-  /** Bring the covered worktrees in step with `git worktree list`: subscribe new ones, drop the overlay of gone ones. */
+  /** Bring the covered worktrees in step with `git worktree list`: subscribe new ones, stop watching gone ones. */
   async function syncNow(): Promise<void> {
     if (stopped) return;
     const listed = await listWorktrees();
+    // Git lists at least the main worktree, so a list without one was not read.
+    if (listed.length === 0) return;
     const commonDir = await commonDirOf();
     if (passedOver.size > 0) await coverReturned(listed);
-    // A passed-over root that git no longer lists was removed: its overlay goes like any other. So does the overlay of
-    // one that nothing covers because nobody asked for it, when only named worktrees are covered.
+    // A passed-over root that git no longer lists was removed, and it is reported like any other. So is one that nothing
+    // covers because nobody asked for it, when only named worktrees are covered. No overlay is dropped here: when a
+    // worktree is forgotten is the Working Set's to decide (ADR 65 section 2).
     const listedRoots = new Set(listed.map((info) => info.path));
     const stored = coverAll ? [] : (await deps.store.status()).worktrees.map((entry) => entry.worktree);
     const unlisted = [...passedOver.keys(), ...stored].filter((root) => !listedRoots.has(root));
@@ -665,15 +668,15 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         });
       },
       unsubscribe: uncover,
-      drop: async (root) => {
+      gone: async (root) => {
         for (const key of [...failures.keys()]) if (failures.get(key)?.worktree === root) failures.delete(key);
-        try {
-          await takeWriter().dropOverlay(root);
-          // Nothing of it is left: a worktree added there later is a new one, and waits for a build.
-          passedOver.delete(root);
-        } catch (error) {
-          if (!(error instanceof IndexerError)) throw error;
+        if (listedRoots.has(root)) {
+          // Git lists it still and it cannot be watched: passed over, and looked at again by the next sync.
+          passedOver.set(root, 'gone');
+          return;
         }
+        passedOver.delete(root);
+        deps.onUnlisted?.(root);
       },
     });
   }

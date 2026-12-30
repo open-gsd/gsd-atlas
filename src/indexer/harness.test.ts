@@ -199,6 +199,7 @@ export interface WorldOptions {
   /** Where the language modules are looked up. Default: the toy fixture module. */
   readonly builtinDir?: string | null;
   readonly onNotice?: (notice: IndexerNotice) => void;
+  readonly onUnlisted?: (root: string) => void;
   /** The event source the Indexer is built with. Absent: the Indexer runs reconcile-only. */
   readonly source?: EventSource;
   /** Makes the hashes the Indexer keeps for a worktree. Default: the Indexer's own, told by the system clock. */
@@ -259,6 +260,7 @@ export async function makeWorld(t: TestContext, options: WorldOptions): Promise<
       ...(options.keptHashes === undefined ? {} : { keptHashes: options.keptHashes }),
       ...(options.config === undefined ? {} : { config: options.config }),
       ...(options.onNotice === undefined ? {} : { onNotice: options.onNotice }),
+      ...(options.onUnlisted === undefined ? {} : { onUnlisted: options.onUnlisted }),
     });
     created.push(indexer);
     return indexer;

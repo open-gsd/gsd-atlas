@@ -17,7 +17,7 @@ import {
   quarantine,
   runQuickCheck,
 } from './recovery.ts';
-import { FUZZY_PATH_META, SCHEMA_VERSION, STORE_FILE_NAME, createSchema } from './schema.ts';
+import { FUZZY_PATH_META, SCHEMA_VERSION, STORE_FILE_NAME, createSchema, createWorktreeUse } from './schema.ts';
 import type { FuzzyIndex } from './schema.ts';
 import {
   REBUILD_PENDING_META,
@@ -516,13 +516,17 @@ export async function openFactStore(
    * put right; the caller then does not claim leadership.
    */
   const recoverAfterTakeover = async (): Promise<void> => {
-    if (!isDirty(dir)) {
-      // This process may write now, so a store that an earlier gsd-atlas built gets its mark.
+    // This process may write now, so a store that an earlier gsd-atlas built gets its mark and its record of use.
+    const bringUpToDate = (): void => {
       markLiveStore(conns.writeDb);
+      createWorktreeUse(conns.writeDb);
+    };
+    if (!isDirty(dir)) {
+      bringUpToDate();
       return;
     }
     if (runQuickCheck(conns.writeDb)) {
-      markLiveStore(conns.writeDb);
+      bringUpToDate();
       clearDirty(dir);
       return;
     }

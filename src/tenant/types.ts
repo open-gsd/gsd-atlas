@@ -38,6 +38,8 @@ export interface TenantTuning {
   readonly worktreeSleepAfterMs: number;
   /** The longest a request waits for its sleeping worktree to wake before it is answered `reconciling` (D-05). */
   readonly wakeWaitMs: number;
+  /** How long a worktree is kept without a request before Atlas forgets what it keeps for it (D-04). */
+  readonly worktreeForgetAfterMs: number;
   /** Quiet time (no request) before the Tenant runs one idle maintenance round. */
   readonly idleAfterMs: number;
   /** A follower retries the writer lease after a jittered delay between these two bounds. */
