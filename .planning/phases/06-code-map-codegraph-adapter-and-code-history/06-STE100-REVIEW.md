@@ -170,3 +170,16 @@ The test result below is from `node --test scripts/ste100.test.ts`. No reviewer 
 | `src/code-map/messages.ts`, `GAPS.not_routed` | pass | open | New. |
 | `src/code-map/messages.ts`, `GAPS.back_end_failed` | pass | open | New. |
 | `src/code-map/messages.ts`, `GAPS.back_end_unavailable` | pass | open | New. |
+
+## Results of plan 06-29: `atlas_impact` groups files and lists affected tests
+
+The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts yet.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `atlas_impact`, the description before the shared paragraphs | pass | open | It names the files that use a target directly, the tests that a change can break and the files that use a target through other files. |
+| `src/code-map/messages.ts`, `GAPS.capped` | pass | open | The answer is in files now. It tells how to get more: a smaller question, a larger `budget_tokens` or `code_impact`. |
+| `src/code-map/messages.ts`, `GAPS.depth_zero` | pass | open | New. |
+| `src/code-map/messages.ts`, `GAPS.depth_reduced` | pass | open | New. |
+| `src/code-map/messages.ts`, `TEST_NOTES.may_be_missing` | pass | open | New. |
+| `src/code-map/messages.ts`, `TEST_NOTES.not_searched` | pass | open | New. |

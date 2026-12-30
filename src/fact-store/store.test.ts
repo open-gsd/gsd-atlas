@@ -472,5 +472,30 @@ for (const driver of ['node:sqlite', 'better-sqlite3'] as const satisfies readon
         writer.release();
       });
     });
+
+    it('files lists every path with its content hash', async () => {
+      await withRig(driver, async (rig) => {
+        const store = await rig.open();
+        const writer = store.writer();
+        for (const [path, hash] of [['src/b.ts', H(2)], ['src/a.ts', H(1)]] as const) {
+          await writer.commitFile({ worktree: 'main', path, hash, facts: citedFacts(path, hash) });
+        }
+        await writer.commitFile({ worktree: 'other', path: 'src/o.ts', hash: H(3), facts: citedFacts('src/o.ts', H(3)) });
+        await writer.setOverlay('main', 'main', new Map([['src/b.ts', H(2)], ['src/a.ts', H(1)], ['src/pending.ts', H(4)]]));
+
+        const reader = store.at('main');
+        assert.equal(typeof reader.files, 'function', 'the reader lists the files');
+        const listed = await reader.files();
+        // A path whose facts are pending is in the index too, and the watermark names it as stale.
+        assert.deepStrictEqual(
+          [...listed.data].sort(),
+          [['src/a.ts', H(1)], ['src/b.ts', H(2)], ['src/pending.ts', H(4)]],
+        );
+        assert.deepStrictEqual(listed.watermark, (await reader.fileFacts('src/a.ts')).watermark);
+        assert.deepStrictEqual(listed.watermark.stalePaths, ['src/pending.ts']);
+        await assert.rejects(store.at('nobody').files(), UnknownWorktree);
+        writer.release();
+      });
+    });
   });
 }

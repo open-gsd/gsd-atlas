@@ -1,28 +1,59 @@
 /**
  * `touch`, the default question of the Code Map (ADR 34 decision 1, proposed): what a change to these targets touches.
  * The routing table names the back-ends to ask. The first one that is available and does not fail says what the refs
- * name and who uses that; the answer is put in one order, whichever back-end gave it.
+ * name and who uses that. The answer lists files, in the one order of `orderFiles`, whichever back-end gave them.
  */
 import { symbolKey } from '../facts/index.ts';
 import type { DegradedCode, SymbolIdentity, Watermark } from '../facts/index.ts';
 import { DEFAULT_QUERY_CONFIG, weakestTier } from '../query/index.ts';
+import { affectedTests, isTestPath } from './affected-tests.ts';
+import type { AffectedTests, TestSearch } from './affected-tests.ts';
+import { TEST_NOTES } from './messages.ts';
 import { languageOf, routeFor } from './routing.ts';
 import type { Language, RoutingTable } from './routing.ts';
 import { MapClosed, NotInRepo } from './types.ts';
-import type { BackEnd, BackEndId, BackEndRead, Gap, MapUse, Target, TargetRef, TouchAnswer } from './types.ts';
+import type {
+  BackEnd,
+  BackEndId,
+  BackEndRead,
+  FileUse,
+  Gap,
+  MapUse,
+  Section,
+  Target,
+  TargetRef,
+  TestFile,
+  TouchAnswer,
+  UsePlace,
+} from './types.ts';
 
 export interface TouchDeps {
   readonly backEnds: Readonly<Partial<Record<BackEndId, BackEnd>>>;
   readonly routing: RoutingTable;
 }
 
+/** The time a question may take where its caller names none. */
+export const DEFAULT_WAIT_MS = 5000;
+
+/** The most test files, and bytes of their text, that one question searches. */
+const TEST_SEARCH = { files: 2000, bytes: 16 * 1024 * 1024 } as const;
+
 export interface TouchOptions {
   readonly worktree: string;
-  /** Hops of users; 1, the default, gives the direct users only. */
+  /** Hops of users: 2 by default, at most 5; 0 gives the targets only. */
   readonly depth?: number;
-  /** The most users of one hop. */
-  readonly cap?: number;
+  /** The most files of one section of the answer. */
+  readonly files?: number;
+  /** The time the question may take; what is not read by then is left out, with the gap `capped`. */
+  readonly waitMs?: number;
   readonly signal?: AbortSignal;
+}
+
+/** What each back-end is asked with. */
+interface Asking {
+  readonly worktree: string;
+  readonly depth: number;
+  readonly signal: AbortSignal;
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -44,36 +75,110 @@ const labelOf = (ref: TargetRef): string => {
   return ref.line === undefined ? ref.path : `${ref.path}:${String(ref.line)}`;
 };
 
+/** A use and the target that it was found from. */
+export interface Reached {
+  readonly use: MapUse;
+  readonly target: Target;
+}
+
+/** What orders a file among the files of its section. */
+export interface Ranked {
+  /** Absent where no walk reaches the file; such a file comes last. */
+  readonly hop?: number;
+  readonly uses: number;
+  readonly path: string;
+}
+
+/** The order inside one section: the smaller hop, then more uses, then the path. */
+export const compareFiles = (a: Ranked, b: Ranked): number =>
+  (a.hop ?? Number.MAX_SAFE_INTEGER) - (b.hop ?? Number.MAX_SAFE_INTEGER) || b.uses - a.uses || byText(a.path, b.path);
+
+export interface OrderedFiles {
+  readonly users: readonly FileUse[];
+  readonly tests: readonly FileUse[];
+  readonly distant: readonly FileUse[];
+}
+
+/** A target is no use of itself, a file neither imports nor uses itself, and a test is no affected test of itself. */
+function isItself({ use, target }: Reached): boolean {
+  if (use.path !== target.path) return false;
+  if (target.identity === null || isTestPath(target.path)) return true;
+  return use.identity === null ? use.via === 'import' : symbolKey(use.identity) === symbolKey(target.identity);
+}
+
+/**
+ * The one ranking rule of a `touch` answer (D-14): the files that use a target directly, then the tests that a change
+ * may break, then the files that are further away, by hop. Inside a section, files with more uses come first, and then
+ * the order of their paths. A file stands once, at its smallest hop, with the uses of that hop.
+ */
+export function orderFiles(reached: readonly Reached[]): OrderedFiles {
+  const found = new Map<string, { hop: number; readonly places: Map<string, UsePlace>; readonly of: Map<string, Target> }>();
+  for (const each of reached) {
+    const { use, target } = each;
+    if (isItself(each)) continue;
+    let file = found.get(use.path);
+    if (file === undefined || use.hop < file.hop) {
+      file = { hop: use.hop, places: new Map(), of: new Map() };
+      found.set(use.path, file);
+    }
+    if (use.hop > file.hop) continue;
+    file.of.set(keyOf(target), target);
+    const known = file.places.get(keyOf(use));
+    const inside = known?.inside === true || use.path === target.path;
+    const kept = known === undefined || byPlace(use, known) < 0 ? use : known;
+    file.places.set(keyOf(use), inside ? { ...kept, inside: true } : kept);
+  }
+  const files: FileUse[] = [...found].map(([path, file]) => ({
+    path,
+    hop: file.hop,
+    uses: file.places.size,
+    of: [...file.of.values()].sort(byPlace),
+    places: [...file.places.values()].sort((a, b) => byPlace(a, b) || byText(a.name, b.name)),
+  }));
+  files.sort(compareFiles);
+  const others = files.filter((file) => !isTestPath(file.path));
+  return {
+    users: others.filter((file) => file.hop === 1),
+    tests: files.filter((file) => isTestPath(file.path)),
+    distant: others.filter((file) => file.hop > 1),
+  };
+}
+
 /** What one back-end said about the refs of one language. */
 interface Answered {
   readonly targets: readonly Target[];
-  readonly uses: readonly MapUse[];
+  readonly reached: readonly Reached[];
   readonly gaps: readonly Gap[];
   readonly reads: readonly BackEndRead[];
 }
 
-async function askBackEnd(backEnd: BackEnd, refs: readonly TargetRef[], options: TouchOptions): Promise<Answered> {
+/** One walk for each target, so that each use says which target it reaches. */
+async function askBackEnd(backEnd: BackEnd, refs: readonly TargetRef[], asking: Asking): Promise<Answered> {
   const targets = new Map<string, Target>();
+  const reached: Reached[] = [];
   const gaps: Gap[] = [];
   const reads: BackEndRead[] = [];
   for (const ref of refs) {
-    const found = await backEnd.resolve(options.worktree, ref);
+    const found = await backEnd.resolve(asking.worktree, ref);
     reads.push(found);
     if (found.targets.length === 0) gaps.push({ code: 'not_found', about: labelOf(ref) });
     if ('symbol' in ref && found.targets.length > 1) gaps.push({ code: 'ambiguous', about: ref.symbol });
     if (found.capped) gaps.push({ code: 'capped', about: labelOf(ref) });
     for (const target of found.targets) targets.set(keyOf(target), target);
   }
-  if (targets.size === 0) return { targets: [], uses: [], gaps, reads };
-  const found = await backEnd.dependents([...targets.values()], {
-    worktree: options.worktree,
-    depth: options.depth ?? 1,
-    cap: options.cap ?? DEFAULT_QUERY_CONFIG.impactRowCapPerHop,
-    signal: options.signal,
-  });
-  reads.push(found);
-  if (found.capped) gaps.push({ code: 'capped', about: 'users' });
-  return { targets: [...targets.values()], uses: found.uses, gaps, reads };
+  for (const target of asking.depth === 0 ? [] : targets.values()) {
+    if (asking.signal.aborted) break;
+    const found = await backEnd.dependents([target], {
+      worktree: asking.worktree,
+      depth: asking.depth,
+      cap: DEFAULT_QUERY_CONFIG.impactRowCapPerHop,
+      signal: asking.signal,
+    });
+    reads.push(found);
+    if (found.capped) gaps.push({ code: 'capped', about: 'users' });
+    for (const use of found.uses) reached.push({ use, target });
+  }
+  return { targets: [...targets.values()], reached, gaps, reads };
 }
 
 /**
@@ -84,7 +189,7 @@ async function askRoute(
   deps: TouchDeps,
   language: Language,
   refs: readonly TargetRef[],
-  options: TouchOptions,
+  asking: Asking,
   gaps: Gap[],
 ): Promise<{ readonly id: BackEndId; readonly answered: Answered } | undefined> {
   const route = routeFor('impact', language, deps.routing);
@@ -95,12 +200,12 @@ async function askRoute(
   for (const id of route.backEnds) {
     const backEnd = deps.backEnds[id];
     try {
-      const state = backEnd === undefined ? undefined : (await backEnd.status(options.worktree)).state;
+      const state = backEnd === undefined ? undefined : (await backEnd.status(asking.worktree)).state;
       if (backEnd === undefined || (state !== 'ready' && state !== 'behind')) {
         gaps.push({ code: 'back_end_unavailable', about: id });
         continue;
       }
-      return { id, answered: await askBackEnd(backEnd, refs, options) };
+      return { id, answered: await askBackEnd(backEnd, refs, asking) };
     } catch (error) {
       if (error instanceof NotInRepo || error instanceof MapClosed) throw error;
       gaps.push({ code: 'back_end_failed', about: id });
@@ -109,40 +214,111 @@ async function askRoute(
   return undefined;
 }
 
+/** The signal of a question: its caller's, and one that fires when its time is over. */
+function timed(options: TouchOptions): { readonly signal: AbortSignal; stop(): void } {
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), options.waitMs ?? DEFAULT_WAIT_MS);
+  return {
+    signal: options.signal === undefined ? late.signal : AbortSignal.any([options.signal, late.signal]),
+    stop: () => clearTimeout(timer),
+  };
+}
+
+/** Each gap once, in the order in which it was first found. */
+const once = (gaps: readonly Gap[]): Gap[] => [...new Map(gaps.map((gap) => [`${gap.code}\u0000${gap.about}`, gap])).values()];
+
+/**
+ * The search of the test files, by the alpha back-end, whichever back-end gave the list: over a snapshot taken for this
+ * question. `seen` gets the watermark of that snapshot.
+ */
+function testSearch(deps: TouchDeps, asking: Asking, seen: (read: Watermark) => void): TestSearch | undefined {
+  const alpha = deps.backEnds.alpha;
+  if (alpha?.snapshot === undefined || alpha.searchText === undefined) return undefined;
+  return async (wordsFor) => {
+    const snapshot = await alpha.snapshot!(asking.worktree);
+    seen(snapshot.watermark);
+    const files = [...snapshot.files.keys()];
+    const paths = files.filter(isTestPath);
+    return alpha.searchText!(asking.worktree, wordsFor(files), { ...TEST_SEARCH, snapshot, paths, signal: asking.signal });
+  };
+}
+
 export async function touch(deps: TouchDeps, refs: readonly TargetRef[], options: TouchOptions): Promise<TouchAnswer> {
   const targets = new Map<string, Target>();
-  const uses = new Map<string, MapUse>();
+  const reached: Reached[] = [];
   const gaps: Gap[] = [];
   const degraded = new Set<DegradedCode>();
   let watermark: Watermark | undefined;
   let answeredBy: BackEndId | null = null;
 
+  const { impactDefaultDepth, impactMaxDepth, defaultLimit } = DEFAULT_QUERY_CONFIG;
+  const wanted = options.depth ?? impactDefaultDepth;
+  const depth = Math.max(0, Math.min(Math.floor(wanted), impactMaxDepth));
+  const limit = options.files ?? defaultLimit;
+
   if (refs.length === 0) gaps.push({ code: 'no_target', about: '' });
   const byLanguage = new Map<Language, TargetRef[]>();
   for (const ref of refs) byLanguage.set(languageOf(ref), [...(byLanguage.get(languageOf(ref)) ?? []), ref]);
 
-  for (const [language, ofLanguage] of byLanguage) {
-    const result = await askRoute(deps, language, ofLanguage, options, gaps);
-    if (result === undefined) continue;
-    const { id, answered } = result;
-    answeredBy ??= id;
-    gaps.push(...answered.gaps);
-    for (const read of answered.reads) {
-      if (watermark === undefined || read.watermark.seq > watermark.seq) watermark = read.watermark;
-      for (const code of read.degraded) degraded.add(code);
+  const later = (read: Watermark): void => {
+    if (watermark === undefined || read.seq > watermark.seq) watermark = read;
+  };
+
+  const time = timed(options);
+  const asking: Asking = { worktree: options.worktree, depth, signal: time.signal };
+  let files: OrderedFiles;
+  let tests: AffectedTests;
+  try {
+    for (const [language, ofLanguage] of byLanguage) {
+      const result = await askRoute(deps, language, ofLanguage, asking, gaps);
+      if (result === undefined) continue;
+      const { id, answered } = result;
+      answeredBy ??= id;
+      gaps.push(...answered.gaps);
+      reached.push(...answered.reached);
+      for (const read of answered.reads) {
+        later(read.watermark);
+        for (const code of read.degraded) degraded.add(code);
+      }
+      for (const target of answered.targets) targets.set(keyOf(target), target);
     }
-    for (const target of answered.targets) targets.set(keyOf(target), target);
-    for (const use of answered.uses) {
-      const known = uses.get(keyOf(use));
-      if (known === undefined || use.hop < known.hop) uses.set(keyOf(use), use);
+    files = orderFiles(reached);
+    const sought = depth === 0 ? [] : [...targets.values()].sort(byPlace);
+    try {
+      tests = await affectedTests(files.tests, testSearch(deps, asking, later), sought);
+    } catch (error) {
+      if (error instanceof NotInRepo || error instanceof MapClosed) throw error;
+      gaps.push({ code: 'back_end_failed', about: 'alpha' });
+      tests = await affectedTests(files.tests, undefined, sought);
     }
+    if (tests.cut) gaps.push({ code: 'capped', about: 'tests' });
+    if (time.signal.aborted) gaps.push({ code: 'capped', about: 'time' });
+  } finally {
+    time.stop();
   }
 
-  const users = [...uses.values()].sort((a, b) => a.hop - b.hop || byPlace(a, b));
+  if (targets.size > 0 && depth === 0) gaps.push({ code: 'depth_zero', about: '' });
+  if (targets.size > 0 && wanted > impactMaxDepth) gaps.push({ code: 'depth_reduced', about: '' });
+
+  const section = <T extends TestFile>(name: 'users' | 'tests' | 'distant', all: readonly T[]): Section<T> => {
+    if (all.length > limit) gaps.push({ code: 'capped', about: name });
+    return {
+      items: all.slice(0, limit),
+      back_end: answeredBy,
+      tier: weakestTier(all.flatMap((file) => file.places.map((place) => place.tier))),
+      total: all.length,
+    };
+  };
+  const users = section('users', files.users);
+  const note = tests.unsearched ? `${TEST_NOTES.may_be_missing} ${TEST_NOTES.not_searched}` : TEST_NOTES.may_be_missing;
+  const affected = { ...section('tests', tests.items), note };
+  const distant = section('distant', files.distant);
   return {
     targets: [...targets.values()].sort(byPlace),
-    users: { items: users, back_end: answeredBy, tier: weakestTier(users.map((use) => use.tier)), total: users.length },
-    gaps,
+    users,
+    tests: affected,
+    distant,
+    gaps: once(gaps),
     degraded: [...degraded],
     ...(watermark === undefined ? {} : { watermark }),
   };

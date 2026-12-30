@@ -1,6 +1,7 @@
 /**
  * The alpha pipeline (Source Tree, Indexer, Grammar Engine, Fact Store) as a back-end of the Code Map (ADR 34 decision
- * 4, proposed). Users are found by the walk that `code_impact` does, over the reader that the caller hands in.
+ * 4, proposed). Users are found by the walk that `code_impact` does, over the reader that the caller hands in; text is
+ * searched in the files that this reader lists.
  */
 import path from 'node:path';
 import { symbolKey } from '../../facts/index.ts';
@@ -9,12 +10,16 @@ import { StoreClosed, UnknownWorktree } from '../../fact-store/index.ts';
 import type { Reader, SymbolRecord } from '../../fact-store/index.ts';
 import { DEFAULT_QUERY_CONFIG, MAX_TARGETS, findTargets, walkDependents } from '../../query/index.ts';
 import type { QueryConfig } from '../../query/index.ts';
+import type { SourceTree } from '../../source-tree/index.ts';
 import { MapClosed, NotInRepo } from '../types.ts';
+import { searchSnapshot } from './search.ts';
 import type { BackEnd, Dependents, DependentsOptions, MapUse, Resolution, Target, TargetRef } from '../types.ts';
 
 export interface AlphaDeps {
   /** The reader of one worktree. */
   readonly reader: (worktree: string) => Reader;
+  /** Where the text search reads files and asks for their hashes. */
+  readonly tree: Pick<SourceTree, 'readText' | 'hashPaths'>;
   readonly config?: QueryConfig;
 }
 
@@ -105,14 +110,21 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
     };
 
     for (const target of targets) {
-      options.signal?.throwIfAborted();
+      // The time of the question is over: what was found is given, as a cut answer.
+      if (options.signal?.aborted === true) {
+        capped = true;
+        break;
+      }
       if (target.identity === null) {
         if (options.depth < 1) continue;
         const importers = await reader.importers(target.path, { depth: options.depth });
         reads.add(importers);
         const ofHop = new Map<number, number>();
+        /** A file with two import statements counts once against the cap. */
+        const listed = new Set<string>();
         for (const record of importers.data) {
-          if (record.importer === target.path) continue;
+          if (record.importer === target.path || listed.has(record.importer)) continue;
+          listed.add(record.importer);
           const hop = record.hops;
           const count = (ofHop.get(hop) ?? 0) + 1;
           ofHop.set(hop, count);
@@ -143,6 +155,7 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
         cap: options.cap,
         timeoutMs: config.resolveTimeoutMs,
         hint: null,
+        signal: options.signal,
       });
       reads.add(walk);
       capped ||= walk.cappedHops.length > 0;
@@ -169,5 +182,11 @@ export function createAlphaBackEnd(deps: AlphaDeps): BackEnd {
     status: () => Promise.resolve({ id: 'alpha', state: 'ready' }),
     resolve: (worktree, ref) => mapped(() => resolve(worktree, ref)),
     dependents: (targets, options) => mapped(() => dependents(targets, options)),
+    snapshot: (worktree) =>
+      mapped(async () => {
+        const listed = await deps.reader(worktree).files();
+        return { watermark: listed.watermark, files: listed.data };
+      }),
+    searchText: (worktree, words, options) => mapped(() => searchSnapshot({ tree: deps.tree, worktree }, words, options)),
   };
 }

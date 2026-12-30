@@ -75,8 +75,56 @@ export interface Section<T> {
   readonly total: number;
 }
 
+/** A use as the row of its file holds it. */
+export interface UsePlace extends MapUse {
+  /** True when the use stands in the file of a target that it uses. */
+  readonly inside?: true;
+}
+
+/** One file that uses the targets, directly or through others. */
+export interface FileUse {
+  readonly path: string;
+  /** The smallest number of hops at which the file uses a target. */
+  readonly hop: number;
+  /** The number of its uses at that hop. */
+  readonly uses: number;
+  /** The targets that those uses reach, by path and place. */
+  readonly of: readonly Target[];
+  /** Those uses, by line. */
+  readonly places: readonly UsePlace[];
+}
+
+/** One test file that a change may break. */
+export interface TestFile {
+  readonly path: string;
+  /** As in {@link FileUse}; absent where no walk reaches the file. */
+  readonly hop?: number;
+  readonly uses: number;
+  /** The targets that the file uses or names. */
+  readonly of: readonly Target[];
+  readonly places: readonly UsePlace[];
+  /** True when the file is here only because its text holds the name of a target's file. */
+  readonly namedInText?: true;
+  /** With `namedInText`: the lines that hold it, counted from 1. */
+  readonly lines?: readonly number[];
+}
+
+/** The affected tests, with the fixed words that say what the list may miss. */
+export interface TestSection extends Section<TestFile> {
+  readonly note: string;
+}
+
 /** What an answer lacks. The words of each code are in ./messages.ts. */
-export type GapCode = 'not_found' | 'ambiguous' | 'capped' | 'no_target' | 'not_routed' | 'back_end_failed' | 'back_end_unavailable';
+export type GapCode =
+  | 'not_found'
+  | 'ambiguous'
+  | 'capped'
+  | 'depth_zero'
+  | 'depth_reduced'
+  | 'no_target'
+  | 'not_routed'
+  | 'back_end_failed'
+  | 'back_end_unavailable';
 
 export interface Gap {
   readonly code: GapCode;
@@ -87,8 +135,12 @@ export interface Gap {
 export interface TouchAnswer {
   /** By path, then place. */
   readonly targets: readonly Target[];
-  /** By hop, then path and place. */
-  readonly users: Section<MapUse>;
+  /** The files that use a target directly. In the order of `orderFiles` (./touch.ts), as `distant` is. */
+  readonly users: Section<FileUse>;
+  /** The test files among those that use a target, and those that name its file. */
+  readonly tests: TestSection;
+  /** The files that use a target only through other files. */
+  readonly distant: Section<FileUse>;
   readonly gaps: readonly Gap[];
   readonly degraded: readonly DegradedCode[];
   /** Absent when nothing was read. */
@@ -138,6 +190,41 @@ export interface BackEndQuestion {
   readonly limit?: number | undefined;
 }
 
+/** The files of one worktree as the index held them at one time: each path with the hash of its content. */
+export interface MapSnapshot {
+  readonly watermark: Watermark;
+  readonly files: ReadonlyMap<string, string>;
+}
+
+export interface SearchOptions {
+  readonly snapshot: MapSnapshot;
+  /** The most files that are read. */
+  readonly files: number;
+  /** The most bytes of text that are read. */
+  readonly bytes: number;
+  /** The files to search; without it, every file of the snapshot. */
+  readonly paths?: readonly string[] | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+/** The lines of one file, counted from 1, that hold one word. */
+export interface TextHit {
+  readonly path: string;
+  readonly word: string;
+  readonly lines: readonly number[];
+}
+
+export interface TextHits {
+  /** By path. */
+  readonly hits: readonly TextHit[];
+  /** The searched files that are another one than in the snapshot, or are gone; they give no hit. */
+  readonly changed: readonly string[];
+  /** True when a cap or the signal stopped the search before every file was read. */
+  readonly cut: boolean;
+  /** That of the snapshot. */
+  readonly watermark: Watermark;
+}
+
 /** A graph back-end (ADR 34 decision 4). It throws `NotInRepo` and `MapClosed`, and any other error is its failure. */
 export interface BackEnd {
   readonly id: BackEndId;
@@ -146,6 +233,10 @@ export interface BackEnd {
   dependents(targets: readonly Target[], options: DependentsOptions): Promise<Dependents>;
   /** A back-end without it answers `touch` only. */
   answer?(question: BackEndQuestion): Promise<Section<unknown>>;
+  /** What a search reads. Only the alpha back-end has this and `searchText`; lists of the others are checked with it. */
+  snapshot?(worktree: string): Promise<MapSnapshot>;
+  /** Whole words in the files of one snapshot. */
+  searchText?(worktree: string, words: readonly string[], options: SearchOptions): Promise<TextHits>;
 }
 
 /** The repository of the question has no index that the Code Map can read. */

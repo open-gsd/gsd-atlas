@@ -11,7 +11,8 @@ import type { BackEnd, BackEndId, TargetRef, TouchAnswer } from './types.ts';
 
 export { createAlphaBackEnd } from './alpha/adapter.ts';
 export type { AlphaDeps } from './alpha/adapter.ts';
-export { GAPS } from './messages.ts';
+export { isTestPath } from './affected-tests.ts';
+export { GAPS, TEST_NOTES } from './messages.ts';
 export type { TouchOptions } from './touch.ts';
 export { MapClosed, NotInRepo } from './types.ts';
 export type {
@@ -22,16 +23,24 @@ export type {
   BackEndStatus,
   Dependents,
   DependentsOptions,
+  FileUse,
   Gap,
   GapCode,
+  MapSnapshot,
   MapTier,
   MapUse,
   QuestionKind,
   Resolution,
+  SearchOptions,
   Section,
   Target,
   TargetRef,
+  TestFile,
+  TestSection,
+  TextHit,
+  TextHits,
   TouchAnswer,
+  UsePlace,
   UseVia,
 } from './types.ts';
 

@@ -101,6 +101,8 @@ export interface WalkSettings {
   readonly cap: number;
   readonly timeoutMs: number;
   readonly hint: string | null;
+  /** Once aborted, the walk reads no more and reports the hop it was at as cut. `code_impact` gives none. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 function walkedOf(
@@ -165,7 +167,14 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
   const items: Walked[] = [];
   const cappedHops: number[] = [];
 
+  /** Asked anew each time, since the signal can fire while a read is awaited. */
+  const over = (): boolean => settings.signal?.aborted === true;
+
   for (let hop = 1; hop <= settings.depth && (symbols.length > 0 || files.length > 0); hop += 1) {
+    if (over()) {
+      cappedHops.push(hop);
+      break;
+    }
     /** True when a symbol of this hop had more relations than the read returns (the hop is reported as cut). */
     let relationsCut = false;
     const symbolEdges = new Map<string, { identity: SymbolIdentity; edge: Edge }>();
@@ -184,6 +193,10 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
     };
 
     for (const source of symbols) {
+      if (over()) {
+        relationsCut = true;
+        break;
+      }
       const answer = await reader.refs(source.identity, { timeoutMs: settings.timeoutMs });
       watermark = laterOf(watermark, answer.watermark);
       for (const code of answer.degraded ?? []) degraded.add(code);

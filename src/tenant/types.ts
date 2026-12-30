@@ -239,8 +239,8 @@ export interface ExplainSummary {
 export interface ReadView {
   /** The reader of a worktree, the same one that a code request gets: while a first index runs it reads as empty. */
   readonly at: (worktree: string) => Reader;
-  /** Where the text of a cited line is read. */
-  readonly text: QueryDeps['text'];
+  /** Where the text of a cited line is read, and where a search of the Code Map reads files and asks for their hashes. */
+  readonly text: Pick<SourceTree, 'readText' | 'hashPaths'>;
   readonly config: QueryConfig;
 }
 

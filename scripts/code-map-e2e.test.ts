@@ -18,12 +18,14 @@ import { startMcp } from './test-helpers/mcp-client.ts';
 import type { Envelope, McpClient } from './test-helpers/mcp-client.ts';
 import { stopResidentHost } from './test-helpers/resident-host.ts';
 
-/** `b.ts` and `c.ts` use `load`; `d.ts` uses it only through `run`. */
+/** `b.ts` and `c.ts` use `load`; `d.ts` uses it only through `run`. One test imports it, one only names its file. */
 const FILES: Readonly<Record<string, string>> = {
   'a.ts': 'export function load(): number {\n  return 1;\n}\n',
   'b.ts': "import { load } from './a';\nexport function run(): number {\n  return load();\n}\n",
   'c.ts': "import { load } from './a';\nexport function main(): number {\n  return load();\n}\n",
   'd.ts': "import { run } from './b';\nexport function other(): number {\n  return run();\n}\n",
+  'load.test.ts': "import { load } from './a';\nload();\n",
+  'test/start.ts': "export const script = 'node ./a.ts';\n",
 };
 
 interface Row {
@@ -34,9 +36,29 @@ interface Row {
   readonly citation?: string;
 }
 
+interface FileRow {
+  readonly path: string;
+  readonly hop: number;
+  readonly uses: number;
+  readonly of: readonly string[];
+  readonly places: ReadonlyArray<{ readonly name: string; readonly citation?: string }>;
+}
+
+interface Files {
+  readonly items: readonly FileRow[];
+  readonly back_end: string | null;
+  readonly tier: string;
+  readonly total: number;
+}
+
 interface Touched {
   readonly targets: readonly Row[];
-  readonly users: { readonly items: readonly Row[]; readonly back_end: string | null; readonly tier: string; readonly total: number };
+  readonly users: Files;
+  readonly tests: Omit<Files, 'items'> & {
+    readonly note: string;
+    readonly items: ReadonlyArray<FileRow & { readonly named_in_text?: boolean; readonly lines?: readonly number[] }>;
+  };
+  readonly distant: Files;
   readonly gaps: ReadonlyArray<{ readonly code: string; readonly about: string; readonly text: string }>;
 }
 
@@ -73,9 +95,9 @@ function touched(envelope: Envelope): Touched {
   return result as Touched;
 }
 
-const filesOf = (rows: readonly Row[]): string[] => [...new Set(rows.map((row) => row.path))].sort();
+const filesOf = (rows: ReadonlyArray<{ readonly path: string }>): string[] => rows.map((row) => row.path);
 
-test('atlas_impact gives the targets and their direct users, and code_impact answers as before', async (t) => {
+test('atlas_impact gives the targets and the files that use them, and code_impact answers as before', async (t) => {
   const { server, secrets } = await serve(t);
   const asked = async (args: Record<string, unknown>): Promise<Envelope> => (await server.callTool('atlas_impact', args)).envelope;
 
@@ -86,13 +108,28 @@ test('atlas_impact gives the targets and their direct users, and code_impact ans
     [{ name: 'load', file: 'a.ts', line: 1 }],
   );
   assert.deepEqual(filesOf(result.users.items), ['b.ts', 'c.ts']);
+  assert.deepEqual(filesOf(result.distant.items), ['d.ts']);
+  // The order of D-14, in the files and in the fields of the answer.
+  assert.deepEqual(Object.keys(result), ['targets', 'users', 'tests', 'distant', 'gaps']);
+  assert.deepEqual(
+    result.tests.items.map((file) => [file.path, file.named_in_text ?? false, file.lines]),
+    [
+      ['load.test.ts', false, undefined],
+      ['test/start.ts', true, [1]],
+    ],
+  );
+  assert.equal(result.tests.note, 'A test can be missing from this list.');
+  assert.deepEqual(result.users.items[0]?.of, ['load']);
   assert.equal(result.users.back_end, 'alpha');
   assert.equal(result.users.tier, 'grammar');
   assert.equal(result.users.total, result.users.items.length);
   assert.deepEqual(result.gaps, []);
   const cited = (bySymbol as { readonly citations?: ReadonlyArray<{ readonly id: string; readonly path: string }> }).citations;
   const citations = new Map((cited ?? []).map((each) => [each.id, each.path]));
-  for (const row of [...result.targets, ...result.users.items]) assert.equal(citations.get(row.citation as string), row.path, row.name);
+  for (const row of result.targets) assert.equal(citations.get(row.citation as string), row.path, row.name);
+  for (const file of [...result.users.items, ...result.tests.items, ...result.distant.items]) {
+    for (const place of file.places) assert.equal(citations.get(place.citation as string), file.path, place.name);
+  }
 
   const byPath = touched(await asked({ paths: ['a.ts'] }));
   assert.deepEqual(
@@ -118,14 +155,18 @@ test('atlas_impact gives the targets and their direct users, and code_impact ans
   assert.deepEqual(filesOf(byLine.users.items), ['b.ts', 'c.ts']);
   assert.deepEqual(touched(await asked({ symbols: ['load'], paths: ['b.ts'] })).targets, []);
 
-  // The budget cuts users from the end; their number and a gap say so.
+  // The budget cuts files from the end; their numbers and the gaps say so.
   const small = await asked({ symbols: ['load'], budget_tokens: 1 });
   const cut = touched(small);
   assert.equal(cut.users.items.length < cut.users.total, true);
   assert.equal(cut.users.total, result.users.total);
   assert.deepEqual(
     cut.gaps.map((gap) => [gap.code, gap.about]),
-    [['capped', 'users']],
+    [
+      ['capped', 'users'],
+      ['capped', 'tests'],
+      ['capped', 'distant'],
+    ],
   );
 
   // A path that leaves the repository is only looked up in the index, and no answer says where the repository is.

@@ -97,9 +97,40 @@ Every input schema is strict: an argument that is not listed is refused. Each to
 | `base` | string | no | For `atlas_check`: a commit, branch or tag. The working tree is compared with its merge base in place of the last commit. |
 | `include_older` | boolean | no | For `atlas_check`: also list the breaks that were there before the change. |
 
-Result `data`: `rules`, `approved_way`, `facts`, `result` and `profile` (`status`, `advising_only`), and for `atlas_how` the fields of [its rules](#the-rules-in-an-atlas_how-answer). For `atlas_check` see [its answer](#the-answer-of-atlas_check). In an `atlas_impact` answer `rules` and `facts` are empty and `approved_way` is `null`. For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. An `atlas_how` question that names no symbol has `result` `null` and a hint that asks for one; `degraded` has `no_rules` when the answer names no rule. For `atlas_impact`, `result` has `targets` (what the question names), `users` (the symbols and files that use a target directly, in `items`, with `back_end`, `tier` and their number in `total`) and `gaps` (`code`, `about` and `text` of what the answer lacks); it is not the `data` of [`code_impact`](#code_impact), and it has no `more`. `paths` without `symbols` is a question about those files, and `path:line` names what is defined at that line. Without `symbols` and `paths`, the gap `no_target` says that a target is needed, and `degraded` has `no_rules`. `atlas_history`, `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
+Result `data`: `rules`, `approved_way`, `facts`, `result` and `profile` (`status`, `advising_only`), and for `atlas_how` the fields of [its rules](#the-rules-in-an-atlas_how-answer). For `atlas_check` see [its answer](#the-answer-of-atlas_check). In an `atlas_impact` answer `rules` and `facts` are empty and `approved_way` is `null`. For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. An `atlas_how` question that names no symbol has `result` `null` and a hint that asks for one; `degraded` has `no_rules` when the answer names no rule. For `atlas_impact`, `result` is described in [the answer of atlas_impact](#the-answer-of-atlas_impact). `atlas_history`, `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
 
-The envelope's `tier` is the one of the code tool that answered. An answer about several symbols has the weakest of theirs, and one from `code_find` is `grammar`. An `atlas_impact` answer has the `tier` of its `users`.
+The envelope's `tier` is the one of the code tool that answered. An answer about several symbols has the weakest of theirs, and one from `code_find` is `grammar`. An `atlas_impact` answer has the weakest `tier` of its sections that hold a file.
+
+### The answer of atlas_impact
+
+`paths` without `symbols` is a question about those files, and `path:line` names what is defined at that line. Without `symbols` and `paths`, the gap `no_target` says that a target is needed, and `degraded` has `no_rules`. The answer is not the `data` of [`code_impact`](#code_impact), and it has no `more`.
+
+`result` has these fields, in this order.
+
+| Field | What it holds |
+|-------|---------------|
+| `targets` | What the question names. |
+| `users` | The files that use a target directly. A test file is not in it. |
+| `tests` | The test files that use a target, and then those whose text holds the name of a target's file. `note` says that a test can be missing, and also when not all test files were examined. |
+| `distant` | The files that use a target only through other files. A test file is not in it. |
+| `gaps` | `code`, `about` and `text` of what the answer lacks. |
+
+`users`, `tests` and `distant` each have `items`, `back_end`, `tier` and the number of files in `total`. One item is one file:
+
+| Field of an item | What it holds |
+|------------------|---------------|
+| `path` | The file. |
+| `hop` | The smallest number of steps from the file to a target. 1 is a direct use. |
+| `uses` | The number of its uses at that step. |
+| `of` | The names of the targets that it uses. Where two targets have one name, each is given as `path:line`. |
+| `places` | At most 5 of these uses, with `name`, `kind`, `line`, `col`, `via`, `confidence` and `citation`. `inside` is `true` where the use is in the file of a target that it uses. |
+| `named_in_text` | In `tests` only: `true` when only the text of the file names a target's file. The item then has `lines`, at most 5 line numbers, and no `hop`, and `places` is empty. |
+
+In each section, files with a smaller `hop` come first, then files with more uses, then paths in code-point order. Files that `named_in_text` marks come last, by path.
+
+A file is a test when its name ends in `.test.*` or `.spec.*`, or a folder of its path is `test`, `tests` or `__tests__`. The text search looks in the indexed test files for the name of a target's file, as a whole word. It takes the name without its ending. When other indexed files have the same name, it adds the folder, such as `code-map/index`, and more folders until only one file has that name or the path is complete. For a file in the root whose name others have, it takes the name with its ending. In such a path, a hyphen is part of a name, and a separator written with backslashes is read as `/`. A target that is a test file is not searched for.
+
+One question follows at most 2 steps, shows at most 50 files in each section and takes about 5 seconds at most. The text search reads at most 2000 test files and 16 MiB. The token budget cuts files from the end, so `distant` is cut first. Each cut is told by the gap `capped`, whose `about` is `users`, `tests`, `distant`, `time`, or the symbol or path that the question gave.
 
 ### The rules in an atlas_how answer
 

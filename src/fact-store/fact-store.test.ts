@@ -67,6 +67,7 @@ const readerShape = {
   callers: async () => ({ data: [], watermark: { seq: 0, stalePaths: [] }, degraded: ['cache_unavailable'] }),
   symbol: async () => ({ data: null, watermark: { seq: 0, stalePaths: [] } }),
   fileFacts: async () => ({ data: null, watermark: { seq: 0, stalePaths: [] } }),
+  files: async () => ({ data: new Map<string, string>(), watermark: { seq: 0, stalePaths: [] } }),
   importers: async () => ({ data: [], watermark: { seq: 0, stalePaths: [] } }),
   emittedAs: async () => ({ data: [], watermark: { seq: 0, stalePaths: [] } }),
   relations: async () => ({ data: [], watermark: { seq: 0, stalePaths: [] } }),

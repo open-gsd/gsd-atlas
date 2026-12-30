@@ -192,6 +192,10 @@ describe('fresh paths: one Reader per request', () => {
         calls.push('importers');
         return real.importers(path, options);
       },
+      files: () => {
+        calls.push('files');
+        return real.files();
+      },
       emittedAs: (path) => {
         calls.push('emittedAs');
         return real.emittedAs(path);

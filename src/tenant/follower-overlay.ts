@@ -544,6 +544,17 @@ export function createOverlayReader(base: Reader, patch: Patch, context: Overlay
       }
       return result(out.slice(0, limitOf(options?.limit, Number.POSITIVE_INFINITY)));
     },
+
+    async files() {
+      const stored = await base.files();
+      const merged = new Map(observe(stored));
+      for (const [filePath, facts] of patch) {
+        if (facts === null) merged.delete(filePath);
+        else merged.set(filePath, facts.contentHash);
+      }
+      // The watermark of the read that listed the files, not the latest one of the request.
+      return { data: merged, watermark: stored.watermark, degraded: [...codes] };
+    },
   };
 }
 

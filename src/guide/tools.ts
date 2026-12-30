@@ -38,7 +38,7 @@ const ABOUT: Readonly<Record<Intent, { readonly title: string; readonly about: s
   impact: {
     title: 'Ask about the effects of a change',
     about:
-      'Ask before you change code. Give symbols in `symbols` or files in `paths`. The answer gives their definitions and the code that uses them directly. `gaps` shows what the answer does not have.',
+      'Ask before you change code. Give symbols in `symbols` or files in `paths`. The answer gives their definitions and the files that use them directly. It also gives the tests that a change can break. It also gives the files that use your symbols or files through other files. `gaps` shows what the answer does not have.',
   },
   history: { title: 'Ask about code history', about: `Ask about the history of the code and of the decisions about it.\n${NOT_BUILT}` },
   check: {
