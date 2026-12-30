@@ -180,11 +180,11 @@ test('a list without users and no text match is complete, and one text match is 
 
 test('the files come in the order of their paths, twice the same', async (t) => {
   const reads = 'export const read = (bag: any) => bag.all.LIMIT;\n';
-  const check = await checker(t, { ...FOUR, 'z.ts': reads, 'B.ts': reads, 'm/a.ts': reads, 'a.ts': reads });
+  const check = await checker(t, { ...FOUR, 'z.ts': reads, 'Y.ts': reads, 'm/a.ts': reads, 'a.ts': reads });
   const first = await check({ name: 'LIMIT', listed: LISTED });
   assert.deepEqual(
     first.check.map((place) => place.path),
-    ['B.ts', 'a.ts', 'm/a.ts', 'z.ts'],
+    ['Y.ts', 'a.ts', 'm/a.ts', 'z.ts'],
   );
   assert.deepEqual(await check({ name: 'LIMIT', listed: LISTED }), first);
 });
@@ -240,7 +240,7 @@ describe('two files that define the same name', () => {
     const answer = await check({ name: 'LIMIT', listed: LISTED });
     assert.deepEqual(
       answer.check.map((place) => place.path),
-      ['other.ts', 'z.ts'],
+      ['other.ts', 'x.ts', 'z.ts'],
     );
   });
 

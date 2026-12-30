@@ -187,7 +187,8 @@ export type GapCode =
   | 'needs_symbol'
   | 'precise_tier_missing'
   | 'bad_cursor'
-  | 'list_changed';
+  | 'list_changed'
+  | 'local_calls_missing';
 
 export interface Gap {
   readonly code: GapCode;
