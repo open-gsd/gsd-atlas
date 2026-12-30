@@ -457,7 +457,7 @@ const gapRows = (gaps: readonly HistoryGap[]) =>
   gaps.map(({ code, about, text }) => ({ code, about: cleanField(about), text: text ?? HISTORY_GAPS[code] }));
 
 /** The answer of `since` at one of its sizes. Paths and names are text of the repository, and are cleaned. */
-function renderSince(found: SinceAnswer, [files, symbols, commits]: readonly [number, number, number]): Envelope {
+export function renderSince(found: SinceAnswer, [files, symbols, commits]: readonly [number, number, number]): Envelope {
   const nonce = newNonce();
   const messages = new Map<string, string>();
   const cut = found.files.length > files || found.symbols.length > symbols || found.commits.length > commits;
@@ -485,7 +485,7 @@ function renderSince(found: SinceAnswer, [files, symbols, commits]: readonly [nu
 }
 
 /** The answer of the lists with at most `size` commits in each. */
-function renderPage(lists: readonly ChangeList[], whole: readonly HistoryGap[], size: number): Envelope {
+export function renderPage(lists: readonly ChangeList[], whole: readonly HistoryGap[], size: number): Envelope {
   const nonce = newNonce();
   const messages = new Map<string, string>();
   const gaps: HistoryGap[] = [...whole];
@@ -525,7 +525,7 @@ export const CODE_MAP_RULE_SCHEMA = 'gsd-atlas.rule-changes/1';
  * The answer of a rule's history with at most `size` changes. The version that applies comes first, as each change below
  * it is of an earlier time or may not be committed. `changes: null` says that the history is not known.
  */
-function renderRule(found: RuleHistory, rule: string, size: number): Envelope {
+export function renderRule(found: RuleHistory, rule: string, size: number): Envelope {
   const nonce = newNonce();
   const messages = new Map<string, string>();
   const page = found.changes === null ? null : found.changes.slice(0, size);
