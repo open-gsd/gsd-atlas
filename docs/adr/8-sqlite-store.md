@@ -75,3 +75,20 @@ Atlas is alpha. The Open GSD team said on 2026-12-18 that its ADRs and PRD "are 
 3. The release-gate budgets in decision 8 were tied to the dropped registered evaluation; budgets are re-set with the new evaluation.
 
 Sources: [PRD](../PRD.md); [30-atlas-module-map](30-atlas-module-map.md); the Open GSD team's answers of 2026-12-21.
+
+## Amendment 2026-12-29: the compiler's answers are stored once for each content (Proposed)
+
+Sources: MAP-18; [65-working-set-of-worktrees](65-working-set-of-worktrees.md), section 5, step 1; `src/fact-store/answer-sets.ts`, `src/fact-store/maintain.ts`. Like the rest of this record this is a proposal. The text above is unchanged.
+
+The answers of one file form a set. A set is found by the SHA-256 of its rows, and the path of the file is part of it.
+
+| Table | Holds |
+| --- | --- |
+| `answer_sets` | one row for each set: its hash, and whether the relations of the file were asked |
+| `answer_set_edges`, `answer_set_asked`, `answer_set_relations` | the rows of a set |
+| `snapshot_answer_sets` | which set a snapshot and a resolution context have for a file |
+
+1. **The tables are additive.** The process that may write creates them when they are not there, and the schema version does not move. So the drop and rebuild of the 2026-10-16 amendment, point 5, does not happen. An older gsd-atlas ignores them and keeps to its four tables (`resolved_edges`, `resolved_asked`, `resolved_relations`, `relations_asked`). This Atlas reads those after the sets and writes no more rows to them.
+2. **A set is never changed.** An answer that adds rows gives another set. The pointer of the asking snapshot moves to it, and the set it left is deleted if no other pointer names it. Only the storage is shared: a snapshot points only at a set that holds what was asked for its own file, contents and context.
+3. **The collect task of the upkeep removes what nothing uses.** It runs after the collection of retired files, in the idle time of the Host and with `gsd-atlas maintain collect`, and only in the process that holds the writer lease. First it deletes the rows and pointers of snapshots that no overlay has any more, in the earlier tables too. Then it deletes the sets that no pointer of any context names. It works in pieces, each in one transaction, and checks its time budget after each. Every delete of a set looks again for a pointer in the same statement, so a set that a question takes into use after it was picked stays.
+4. **What a removal costs.** A removed set that would have matched a later question is a cache miss, and the compiler is asked again. The pages that the rows leave free are returned by the compaction of decision 6.

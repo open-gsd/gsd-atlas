@@ -4,13 +4,12 @@ import { WriterBusy } from './errors.ts';
 import type { Lease } from './lease.ts';
 import {
   checkStore,
-  collectRetired,
   compactStore,
   forgetWorktreeRows,
   readWorktreeUse,
   writeWorktreeUse,
 } from './lifecycle.ts';
-import { maintainStore } from './maintain.ts';
+import { collectStore, maintainStore } from './maintain.ts';
 import { assertOpen, readTransaction } from './parts.ts';
 import type { StoreParts } from './parts.ts';
 import { createReader, readHashes } from './reader.ts';
@@ -249,7 +248,7 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
     },
     async collect(options) {
       requireAuthority();
-      return dirtied(() => collectRetired(parts, options));
+      return dirtied(() => collectStore(parts, options));
     },
     async compact(options) {
       requireAuthority();
@@ -291,7 +290,7 @@ export function createStore(parts: StoreParts, lifecycle: StoreLifecycle = {}): 
         return await dirtied(() =>
           maintainStore(
             {
-              collect: (options) => collectRetired(parts, options),
+              collect: (options) => collectStore(parts, options),
               compact: (options) => compactStore(parts, options),
               check: (options) => checkStore(parts, lifecycle.rebuild, options?.checkIntervalMs),
             },

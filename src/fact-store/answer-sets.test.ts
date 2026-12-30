@@ -4,9 +4,9 @@ import { describe, it } from 'node:test';
 import { allowAll, createRealRunner } from '../command-runner/index.ts';
 import { openDatabase } from '../sqlite/index.ts';
 import type { Db, DriverName } from '../sqlite/index.ts';
-import { makeTempDir } from '../test-kit/index.ts';
-import { SET_RELATIONS_TO, answerSetHash, mergeIntoSet, readSet } from './answer-sets.ts';
-import type { AnswerRows, SetEdge, SetKey, SetRelation } from './answer-sets.ts';
+import { FakeClock, makeTempDir } from '../test-kit/index.ts';
+import { SET_RELATIONS_TO, answerSetHash, collectAnswerSets, mergeIntoSet, readSet } from './answer-sets.ts';
+import type { AnswerRows, CollectParts, SetEdge, SetKey, SetRelation } from './answer-sets.ts';
 import { createSchema } from './schema.ts';
 
 const DRIVERS: readonly DriverName[] = ['node:sqlite', 'better-sqlite3'];
@@ -285,6 +285,147 @@ for (const driver of DRIVERS) {
         try {
           assert.equal(after.pragma('quick_check'), 'ok');
           assert.deepStrictEqual({ sizes: sizes(after), set: setOf(after, keyOf('one')), rows: readSet(after, keyOf('one')) }, before);
+        } finally {
+          after.close();
+        }
+      } finally {
+        tmp.cleanup();
+      }
+    });
+  });
+}
+
+/** What collection needs of a store, over a database in memory or in a file. */
+const partsOf = (db: Db, chunkSize = 100, clock = new FakeClock(1000)): CollectParts => ({ writeDb: db, deps: { clock }, settings: { chunkSize } });
+
+/** A set whose only pointer is gone, as when its snapshot went. */
+function unused(db: Db, key: SetKey, rows: AnswerRows): void {
+  mergeIntoSet(db, key, rows);
+  db.prepare('DELETE FROM snapshot_answer_sets WHERE snapshot = ? AND context_id = ? AND file_path = ?').run(key.snapshot, key.contextId, key.path);
+}
+
+/** The same connection, with `before` run as a statement that starts with `start` is made. */
+const watching = (db: Db, start: string, before: () => void): Db => ({
+  ...db,
+  exec: (sql) => db.exec(sql),
+  transaction: (fn) => db.transaction(fn),
+  savepoint: (name, fn) => db.savepoint(name, fn),
+  prepare: (sql) => {
+    if (sql.startsWith(start)) before();
+    return db.prepare(sql);
+  },
+});
+
+/** A file with an edge, two asked marks and a relation: rows in all three tables of a set. */
+const fullRows = (file: string): AnswerRows => ({ ...rowsOf(file), relations: [extendsBase(file, 'A')], relationFiles: [file] });
+
+for (const driver of DRIVERS) {
+  describe(`collection of unused answer sets (${driver})`, () => {
+    it('a set no pointer of any context names goes with all its rows, and a set in use stays whole', async () => {
+      await withDb(driver, (db) => {
+        mergeIntoSet(db, keyOf('one', 'src/use.ts', 1), fullRows('src/use.ts'));
+        mergeIntoSet(db, keyOf('one', 'src/use.ts', 2), fullRows('src/use.ts'));
+        unused(db, keyOf('gone', 'src/old.ts'), fullRows('src/old.ts'));
+        db.prepare('DELETE FROM snapshot_answer_sets WHERE context_id = 1').run();
+
+        assert.deepStrictEqual(collectAnswerSets(partsOf(db), 60_000), { removed: 1, complete: true });
+        assert.deepStrictEqual(sizes(db), { answer_sets: 1, answer_set_edges: 1, answer_set_asked: 2, answer_set_relations: 1, snapshot_answer_sets: 1 });
+        assert.deepStrictEqual(readSet(db, keyOf('one', 'src/use.ts', 2)), {
+          edges: [edge('src/use.ts', 3)],
+          asked: rowsOf('src/use.ts').asked,
+          relations: [extendsBase('src/use.ts', 'A')],
+          relationFiles: ['src/use.ts'],
+        });
+      });
+    });
+
+    it('a set that is taken into use during collection is kept', async () => {
+      await withDb(driver, (db) => {
+        unused(db, keyOf('gone', 'src/use.ts'), fullRows('src/use.ts'));
+        unused(db, keyOf('gone', 'src/old.ts'), fullRows('src/old.ts'));
+        let asked = false;
+        // Between the look for unused sets and their deletion, a question of a new snapshot points at one of them.
+        const raced = watching(db, 'DELETE FROM answer_set_edges', () => {
+          if (asked) return;
+          asked = true;
+          mergeIntoSet(db, keyOf('new', 'src/use.ts'), fullRows('src/use.ts'));
+        });
+
+        assert.deepStrictEqual(collectAnswerSets(partsOf(raced), 60_000), { removed: 1, complete: true });
+        assert.ok(asked, 'the question ran during the collection');
+        assert.deepStrictEqual(sizes(db), { answer_sets: 1, answer_set_edges: 1, answer_set_asked: 2, answer_set_relations: 1, snapshot_answer_sets: 1 });
+        assert.equal(readSet(db, keyOf('new', 'src/use.ts')).edges.length, 1);
+      });
+    });
+
+    it('a slice ends within its budget, the next call goes on and a second full pass removes nothing', async () => {
+      await withDb(driver, (db) => {
+        for (let index = 0; index < 5; index += 1) unused(db, keyOf('gone', `src/f${index}.ts`), rowsOf(`src/f${index}.ts`));
+        let now = 0;
+        // Each set takes 6 ms of a budget of 10: two chunks of one set in each call.
+        const slow = watching(db, 'DELETE FROM answer_sets', () => {
+          now += 6;
+        });
+        const parts: CollectParts = { writeDb: slow, deps: { clock: { now: () => now } }, settings: { chunkSize: 1 } };
+
+        assert.deepStrictEqual(collectAnswerSets(parts, 10), { removed: 2, complete: false });
+        assert.deepStrictEqual(collectAnswerSets(parts, 10), { removed: 2, complete: false });
+        assert.deepStrictEqual(collectAnswerSets(parts, 10), { removed: 1, complete: true });
+        assert.deepStrictEqual(collectAnswerSets(parts, 10), { removed: 0, complete: true });
+        assert.equal(sizes(db).answer_sets, 0);
+
+        unused(db, keyOf('gone', 'src/last.ts'), rowsOf('src/last.ts'));
+        unused(db, keyOf('gone', 'src/more.ts'), rowsOf('src/more.ts'));
+        assert.equal(collectAnswerSets(partsOf(db, 1), 0).removed, 1, 'a budget of zero still does one chunk');
+      });
+    });
+
+    it('a writer that is killed in the middle of a slice leaves every set whole', async () => {
+      const tmp = makeTempDir();
+      const file = path.join(tmp.path, 'facts.db');
+      try {
+        const db = await openDatabase(file, { driver });
+        db.transaction(() => createSchema(db, FUZZY));
+        mergeIntoSet(db, keyOf('one', 'src/use.ts'), fullRows('src/use.ts'));
+        unused(db, keyOf('gone', 'src/old.ts'), fullRows('src/old.ts'));
+        unused(db, keyOf('gone', 'src/older.ts'), fullRows('src/older.ts'));
+        const before = sizes(db);
+        db.close();
+
+        const sqlite = new URL('../sqlite/index.ts', import.meta.url).href;
+        const sets = new URL('./answer-sets.ts', import.meta.url).href;
+        const code = `
+          import { openDatabase } from ${JSON.stringify(sqlite)};
+          import { collectAnswerSets } from ${JSON.stringify(sets)};
+          const db = await openDatabase(${JSON.stringify(file)}, { driver: ${JSON.stringify(driver)} });
+          let deleted = 0;
+          const dying = { ...db, exec: (sql) => db.exec(sql), transaction: (fn) => db.transaction(fn), prepare: (sql) => {
+            const statement = db.prepare(sql);
+            if (!sql.startsWith('DELETE FROM answer_sets')) return statement;
+            // The rows of two sets and one of the two set rows are deleted when the process dies.
+            return { run: (...args) => {
+              deleted += 1;
+              if (deleted === 2) { process.kill(process.pid, 'SIGKILL'); for (;;) {} }
+              return statement.run(...args);
+            } };
+          } };
+          collectAnswerSets({ writeDb: dying, deps: { clock: { now: () => 0 } }, settings: { chunkSize: 100 } }, 1000);
+          process.stdout.write('survived');
+        `;
+        const runner = createRealRunner({ decide: allowAll });
+        const run = runner.stream({ executable: process.execPath, args: ['--input-type=module', '--eval', code] });
+        let output = '';
+        for await (const chunk of run.stdout) output += String(chunk);
+        const result = await run.result;
+        assert.equal(output, '', 'the child died inside the slice');
+        assert.equal(JSON.stringify(result).includes('SIGKILL'), true, JSON.stringify(result));
+
+        const after = await openDatabase(file, { driver });
+        try {
+          assert.equal(after.pragma('quick_check'), 'ok');
+          assert.deepStrictEqual(sizes(after), before);
+          assert.deepStrictEqual(collectAnswerSets(partsOf(after), 60_000), { removed: 2, complete: true });
+          assert.equal(sizes(after).answer_sets, 1);
         } finally {
           after.close();
         }
