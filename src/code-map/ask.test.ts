@@ -99,6 +99,7 @@ const FILES: Readonly<Record<string, string>> = {
   'f.test.ts': "import { load } from './a';\nload();\n",
   'g.ts': "export function load(): string {\n  return 'g';\n}\n",
   'h.ts': 'export async function plugin(name: string): Promise<unknown> {\n  return import(name);\n}\n',
+  'i.ts': 'export class Shelf {}\nexport class Rack extends Shelf {}\n',
 };
 
 const LOAD = { symbol: 'load', path: 'a.ts' };
@@ -109,6 +110,8 @@ interface Case {
   /** What the answer holds, as far as a second back-end must give the same. */
   readonly of: (answer: MapAnswer) => unknown;
   readonly expected: unknown;
+  /** False where the answer says that the list can be incomplete, so that its last page is not said to be whole. */
+  readonly whole?: false;
 }
 
 const CASES: readonly Case[] = [
@@ -132,6 +135,19 @@ const CASES: readonly Case[] = [
     question: { kind: 'callers', target: LOAD },
     of: (answer) => distinct(itemsOf(answer).map((item) => item.name)),
     expected: ['e.ts', 'f.test.ts', 'run'],
+  },
+  {
+    title: 'callees gives what a function calls, with the definition',
+    question: { kind: 'callees', target: { symbol: 'run' } },
+    of: (answer) => itemsOf(answer).map((item) => [item.name, item.path]),
+    expected: [['load', 'a.ts']],
+  },
+  {
+    title: 'hierarchy gives the class that extends a class',
+    question: { kind: 'hierarchy', target: { symbol: 'Shelf' } },
+    of: (answer) => itemsOf(answer).map((item) => [item.name, item.direction, item.relation]),
+    expected: [['Rack', 'subtype', 'extends']],
+    whole: false,
   },
   {
     title: 'imports gives what a file imports and who imports it, in two lists',
@@ -163,7 +179,7 @@ for (const [at, backEnd] of BACK_ENDS.entries()) {
         const section = answer.results ?? answer.files;
         assert.equal(section?.back_end, backEnd.name);
         assert.equal(section?.tier, 'grammar');
-        assert.equal(answer.last, true);
+        assert.equal(answer.last, each.whole === false ? undefined : true);
       });
     }
   });
@@ -366,6 +382,134 @@ test('a page after the index changed says that the list changed, and a change el
   await world.write('b.ts', "import { load } from './a';\nload();\n");
   const changed = await world.ask({ ...question, cursor: first.more! });
   assert.deepEqual([gapsOf(changed), changed.degraded.includes('watermark_moved')], [['list_changed'], true]);
+});
+
+const CALLS: Readonly<Record<string, string>> = {
+  'util.ts': 'export function helper(): void {}\nexport function later(): void {}\nexport class Thing {}\n',
+  'main.ts': [
+    "import { helper, later as soon, Thing } from './util';",
+    "import * as u from './util';",
+    '',
+    'function local(): void {}',
+    '',
+    'export function main(list: number[]): void {',
+    '  helper();',
+    '  soon();',
+    '  local();',
+    '  list.push(1);',
+    '  new Thing();',
+    '  helper();',
+    '  function inner(): void {',
+    '    u.later();',
+    '    local();',
+    '  }',
+    '  inner();',
+    '}',
+    '',
+    'export function other(): void {',
+    '  local();',
+    '}',
+    '',
+  ].join('\n'),
+};
+
+test('callees come from inside the function', async (t) => {
+  const world = await indexed(t, CALLS);
+  const answer = await world.ask({ kind: 'callees', target: { symbol: 'main' } });
+  // In the order of the first call; `inner()` is a name of the function itself, which the index does not keep.
+  assert.deepEqual(
+    itemsOf(answer).map((item) => [item.name, item.path, item.identity !== null, item.at?.span.startLine]),
+    [
+      ['helper', 'util.ts', true, 6],
+      ['later', 'util.ts', true, 7],
+      ['local', 'main.ts', true, 8],
+      ['push', 'main.ts', false, 9],
+      ['Thing', 'util.ts', true, 10],
+    ],
+  );
+  assert.equal(
+    itemsOf(answer).every((item) => item.tier === 'grammar' && item.confidence === 'INFERRED'),
+    true,
+  );
+  const nested = await world.ask({ kind: 'callees', target: { symbol: 'inner' } });
+  assert.deepEqual(
+    itemsOf(nested).map((item) => [item.name, item.path]),
+    [
+      ['later', 'util.ts'],
+      ['local', 'main.ts'],
+    ],
+  );
+  assert.deepEqual(gapsOf(await world.ask({ kind: 'callees', target: { path: 'main.ts' } })), ['needs_symbol']);
+});
+
+const SHAPES: Readonly<Record<string, string>> = {
+  'base.ts': 'export class Base {\n  run(): void {}\n}\nexport interface Runs {\n  run(): void;\n}\n',
+  'mid.ts': "import { Base } from './base';\nimport type { Runs } from './base';\nexport class Mid extends Base implements Runs {\n  run(): void {}\n}\n",
+  'leaf.ts': "import { Mid } from './mid';\nexport class Leaf extends Mid {\n  run(): void {}\n}\n",
+};
+
+const hierarchyOf = (answer: MapAnswer) => itemsOf(answer).map((item) => [item.name, item.direction, item.relation, item.tier, item.confidence]);
+
+test('without the compiler, a hierarchy comes from the heritage names and says precise_tier_missing', async (t) => {
+  const world = await indexed(t, SHAPES);
+  const mid = await world.ask({ kind: 'hierarchy', target: { symbol: 'Mid' } });
+  assert.deepEqual(hierarchyOf(mid), [
+    ['Base', 'supertype', 'extends', 'grammar', 'INFERRED'],
+    ['Runs', 'supertype', 'implements', 'grammar', 'INFERRED'],
+    ['Leaf', 'subtype', 'extends', 'grammar', 'INFERRED'],
+  ]);
+  assert.deepEqual([gapsOf(mid), mid.last], [['precise_tier_missing'], undefined]);
+  const runs = await world.ask({ kind: 'hierarchy', target: { symbol: 'Runs' } });
+  assert.deepEqual(hierarchyOf(runs), [['Mid', 'subtype', 'implements', 'grammar', 'INFERRED']]);
+  const method = await world.ask({ kind: 'hierarchy', target: { symbol: 'run', path: 'mid.ts' } });
+  assert.deepEqual([hierarchyOf(method), gapsOf(method)], [[], ['precise_tier_missing']]);
+});
+
+/** A compiler that knows the relations of `SHAPES`. */
+function compiler(): Resolver {
+  const of = (file: string, qualifiedName: string, kind: 'class' | 'interface' | 'method') => ({ repo: 'toy', path: file, qualifiedName, kind });
+  const base = of('base.ts', 'Base', 'class');
+  const mid = of('mid.ts', 'Mid', 'class');
+  const relations = [
+    { from: mid, to: base, relation: 'extends' as const },
+    { from: mid, to: of('base.ts', 'Runs', 'interface'), relation: 'implements' as const },
+    { from: of('leaf.ts', 'Leaf', 'class'), to: mid, relation: 'extends' as const },
+    { from: of('mid.ts', 'Mid.run', 'method'), to: of('base.ts', 'Base.run', 'method'), relation: 'overrides' as const },
+    { from: of('leaf.ts', 'Leaf.run', 'method'), to: of('mid.ts', 'Mid.run', 'method'), relation: 'overrides' as const },
+  ];
+  return Object.assign(async function* () {}, {
+    relations: async function* (files: readonly string[]) {
+      for (const relation of relations) if (files.includes(relation.from.path)) yield { ...relation, resolver: 'scripted' };
+    },
+  }) as Resolver;
+}
+
+test('with the compiler, a hierarchy gives both directions and the methods that override', async (t) => {
+  const world = await indexed(t, SHAPES, { resolver: compiler() });
+  const mid = await world.ask({ kind: 'hierarchy', target: { symbol: 'Mid' } });
+  assert.deepEqual(hierarchyOf(mid), [
+    ['Base', 'supertype', 'extends', 'precise', 'EXTRACTED'],
+    ['Runs', 'supertype', 'implements', 'precise', 'EXTRACTED'],
+    ['Leaf', 'subtype', 'extends', 'precise', 'EXTRACTED'],
+    ['Leaf.run', 'subtype', 'overrides', 'precise', 'EXTRACTED'],
+  ]);
+  assert.deepEqual([gapsOf(mid), mid.results?.tier, mid.last], [[], 'precise', true]);
+  const method = await world.ask({ kind: 'hierarchy', target: { symbol: 'run', path: 'mid.ts' } });
+  assert.deepEqual(
+    itemsOf(method).map((item) => [item.name, item.direction, item.relation, item.path]),
+    [
+      ['Base.run', 'supertype', 'overrides', 'base.ts'],
+      ['Leaf.run', 'subtype', 'overrides', 'leaf.ts'],
+    ],
+  );
+});
+
+test('a kind nobody can answer says so', async (t) => {
+  const world = await indexed(t, FILES);
+  for (const kind of ['routes', 'cycles', 'dead_code'] as const) {
+    const answer = await world.ask({ kind, target: LOAD });
+    assert.deepEqual([answer.gaps, answer.results, answer.files, answer.last], [[{ code: 'not_routed', about: kind }], undefined, undefined, undefined], kind);
+  }
 });
 
 // Made-up back-ends from here on.
