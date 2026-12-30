@@ -258,6 +258,8 @@ gsd-atlas health [--repo <dir>] [--cwd <dir>]   (index status, the atlas_status 
 - Options: `--repo`, `--cwd` (ignored).
 - Result schema: `gsd-atlas.atlas-status/1`. The `data` fields are listed in the MCP reference (`docs/reference/mcp.md`), under `atlas_status`.
 - `data.health` is `ok` or `degraded`; `data.reasons` lists why (see [Health reasons](#health-reasons)).
+- `data.states` says of each worktree whether it is `asleep`, `waking` or `awake`, and why (see [Worktree states](mcp.md#worktree-states)). The command also writes one line for each on stderr, as `<folder>: <state> (<reason>)`.
+- `health` is a request of the worktree it is asked from, so it wakes that worktree and keeps it awake.
 - A repository with no index answers `not_indexed` with the resident host's part in the envelope's `guide` field, as [`gsd-atlas status`](#gsd-atlas-status) does. `health` prints no text lines for it.
 
 ### gsd-atlas build
@@ -297,7 +299,7 @@ gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   
 - Result schema: `gsd-atlas.status/1`.
 - `data.range`: `since` and `until` in milliseconds since the epoch.
 - `data.report`: `answers` (`total`, `ok`, `byTool`, `truncated`, `latency`), `degraded` (code to count), `freshness`, `indexHealth` (`files`, `errorFiles`, `staleFiles`, `sizeBytes`, `at`), `tokens` (`estimatedTotal`, `byTool`, `label`). Hour and day buckets that overlap the window are included whole. Histograms give `count`, `p50UpperBoundMs`, `p95UpperBoundMs`, `overflow` and per-bucket counts; the percentiles are bucket upper bounds. Token figures are estimates (characters divided by four) and are labelled `estimate`. `rules` holds the `verdicts`, `findings` and `unchecked` of [`data.guide.counts`](#gsd-atlas-status), with `shadow` (`agreed`, `disagreed`) and `grilling` (`lookup`, `question`), which nothing records yet.
-- `data.tenant`: `storeId`, `location` (`dir`, `kind`), `leader`, `store`, `indexer`, `governor`, `metrics`, `startup`, `idle`. `startup` is `pending`, `ready`, `failed` or `none`. It is `failed` when watching the worktrees could not start: `startError` then holds the code, and the answers of `code_*` and `atlas_status` carry `stale` until a build of their worktree succeeds or the host is started again. `indexer.unwatched` lists the built worktrees that the indexer was to watch and does not, each as `worktree` (the root) and `code`: `gone` when it was gone or not to be watched, else the code of the error that reading it failed with, such as `git_failed`. Their answers carry `stale` too. Each is tried again when git's list of worktrees changes and about every 10 minutes, and is watched once that succeeds. Such a worktree does not make `startup` `failed`, even when none can be read. One that was removed or pruned leaves the list when git's list changes; a worktree added at its path later needs a build.
+- `data.tenant`: `storeId`, `location` (`dir`, `kind`), `leader`, `store`, `indexer`, `governor`, `metrics`, `startup`, `idle`. `startup` is `pending`, `ready`, `failed` or `none`. It is `failed` when watching the worktrees could not start: `startError` then holds the code, and the answers of `code_*` and `atlas_status` carry `stale` until a build of their worktree succeeds or the host is started again. `indexer.unwatched` lists the worktrees that the indexer was to watch and does not, each as `worktree` (the root) and `code`: `gone` when it was gone or not to be watched, else the code of the error that reading it failed with, such as `git_failed`. Their answers carry `stale` too. Each is tried again when git's list of worktrees changes and about every 10 minutes, and is watched once that succeeds. Such a worktree does not make `startup` `failed`, even when none can be read. One that was removed or pruned leaves the list when git's list changes; a worktree added at its path later is indexed when a question first names it.
 - `data.guide`: what the resident host says about the profile and about itself. It is absent where no resident host answers, as on Windows, which is not supported yet.
   - `profile` (`unconfirmed`, `confirmed` or `changed`), `advising_only` (true until a person confirms the profile) and `difference` (when `changed`, one `{ field, confirmed, proposed }` per field a new confirmation would change). The profile is `changed` only when a value of the profile differs: an edit to a file it is read from that changes no value, such as a new `description` in `package.json`, leaves it `confirmed`. `field` can also be `typescript_declared` or `types_node_declared`, the ranges `package.json` declares for `typescript` and `@types/node`.
   - `pending`: present while the profile file in the worktree waits for a person and the committed profile applies. It is `no_concept` (the file is gone), `unreadable` (it does not read as a profile), `no_current_human_verification` (no person's confirmation is recorded in it) or `edited_after_confirmation`.
@@ -997,7 +999,7 @@ A degraded answer still carries its data. The `degraded` codes, their order and 
 
 ### Health reasons
 
-`data.reasons` of `health` lists, in this order: `follower` (this process does not hold the writer lease), `rebuilding` (a corrupt store was found, moved aside and rebuilt), `reconciling`, `stale_files` (a worktree has stale paths), `watch_fallback` (the watch mode is `reconcile-only`), `indexer_failures` (the indexer gave up on one or more paths). `follower`, `rebuilding`, `reconciling` and `stale_files` also appear in `degraded` as `follower`, `rebuilding`, `reconciling` and `stale`.
+`data.reasons` of `health` lists, in this order: `follower` (this process does not hold the writer lease), `rebuilding` (a corrupt store was found, moved aside and rebuilt), `reconciling`, `stale_files` (a worktree has stale paths), `watch_fallback` (the watch mode is `reconcile-only`), `indexer_failures` (the indexer gave up on one or more paths), `worktree_failed` (a worktree could not be woken, or its first index failed; its entry in `data.states` has the reason `wake_failed`). `follower`, `rebuilding`, `reconciling` and `stale_files` also appear in `degraded` as `follower`, `rebuilding`, `reconciling` and `stale`.
 
 ## Defaults and limits
 
@@ -1016,6 +1018,9 @@ A degraded answer still carries its data. The `degraded` codes, their order and 
 | Impact maximum depth | 5 | A larger `--depth` is reduced to this. |
 | Impact row cap per hop | 200 | Items one hop keeps for each seed; anything cut is reported. |
 | History file cap | 2000 | Source files `history` reads from one commit. |
+| Sleep after | 30 minutes | Time without a request after which a worktree is no longer watched (`worktreeSleepAfterMs`). |
+| Wake wait | 2000 | Milliseconds a request waits for a sleeping or a new worktree (`wakeWaitMs`); 1500 while the host is still starting. |
+| Forget after | 14 days | Time without a request after which Atlas forgets what it keeps for a worktree (`worktreeForgetAfterMs`). The worktree itself is not touched. |
 | Context references | 10 | References `context` shows. |
 | Reference targets | 5 | Definitions `refs` and `impact` follow, and alternatives `context` lists. |
 
@@ -1038,7 +1043,7 @@ The configuration file is `<user-dir>/config.json`, read only from there and nev
 | `store.dir` | absolute path | Same as `GSD_ATLAS_STORE_DIR`. |
 | `indexer.debounceMs` | positive whole number | Debounce of file events. Default 100. |
 | `indexer.maxWaitMs` | positive whole number | Longest a changed path waits before indexing; not below `debounceMs`. Default 500. |
-| `gc.graceMs` | whole number, 0 or more | How long a retired file version is kept when git does not have its blob. Default 24 hours. |
+| `gc.graceMs` | whole number, 0 or more | How long a retired file version is kept when git does not have its blob, and how long Atlas keeps what it has for a worktree whose folder is gone (not for a locked one). Default 24 hours. |
 | `permissions.allow` | array of `{ repo, executable, argsPrefix?, sha256? }` | Commands the command runner may start beyond its built-in read-only git rule. `repo` is an absolute path. `sha256` binds the entry to one exact command (executable, arguments and working directory); `gsd-atlas allow` writes entries of the form `{ repo, executable, sha256 }`. |
 | `host.hookPort` | whole number from 1024 to 65535 | The port the resident host serves agent hooks on, read when it starts. `gsd-atlas init` writes it; without it the host listens on 46375, unless a `host.hookPortRange` leaves that port out. |
 | `host.hookPortRange` | `{ from, to }`, whole numbers from 1024 to 65535 | The ports `host.hookPort` may be, both ends included; `to` is not below `from`. See [Hook port range](#hook-port-range). |
@@ -1053,7 +1058,7 @@ Those two are the exception to the defaults, since the file may have turned them
 
 By default the store is the folder `gsd-atlas` inside the repository's git common directory, shared by every worktree of the repository; nothing is written to the working tree. The folder holds `facts.db`, `lease.db`, `metrics.db` (the metrics counters and the `ratings` table) and, while a process holds the writer lease, `lease.json`; the folder `flight` holds the flight recorder, `flight.jsonl`.
 
-The store moves to `<cache root>/gsd-atlas/<store id>` when the git common directory is missing, not writable, inside a synced folder (iCloud Drive, Dropbox, OneDrive, Google Drive), on a network mount, or when `gsd-atlas` there is itself a symbolic link. A `store.dir` or `GSD_ATLAS_STORE_DIR` setting wins over all of this and puts the store at `<dir>/<store id>`. Only `build` creates a store.
+The store moves to `<cache root>/gsd-atlas/<store id>` when the git common directory is missing, not writable, inside a synced folder (iCloud Drive, Dropbox, OneDrive, Google Drive), on a network mount, or when `gsd-atlas` there is itself a symbolic link. A `store.dir` or `GSD_ATLAS_STORE_DIR` setting wins over all of this and puts the store at `<dir>/<store id>`. Only `build` creates a store. In a repository that has one, a worktree that is new to it is indexed when a question first names it.
 
 ## See also
 

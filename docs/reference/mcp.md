@@ -297,6 +297,7 @@ Result `data`:
 | --- | --- |
 | `repo` | The repository path the request named, or `null`. |
 | `worktrees[]` | One entry per worktree the index holds: `worktree`, `seq` (its watermark), `staleCount`. |
+| `states[]` | One entry per worktree that this process knows and git still lists: `worktree`, `state` (`asleep`, `waking` or `awake`) and `reason` (see [Worktree states](#worktree-states)). |
 | `store` | `schemaVersion` (2; a store written by an earlier development build, with version 1, is derived data: this build deletes and recreates it when it opens it, and the repository reports `not_indexed` until `gsd-atlas build` has run once; a version 2 store that lacks the table of citation gaps stays at 2, because that table is additive derived data), `sizeBytes`, `writerLeaseHeld` (this process holds the writer lease), `rebuilt` (a corrupt store was found, moved aside and rebuilt). |
 | `indexer` | `null` when this process runs no indexer; otherwise `watchMode` (`native`, `poll` or `reconcile-only`), `queued`, `running`, `failed` (a count; the paths are not listed), `reconciling`, `lastReconcileAt` and `lastIndexedAt` (milliseconds since the epoch, or `null`) and `excluded`: `{ byDefaults, byAtlasignore }`, how many files the last Reconcile left out of the index because of the built-in exclusions and because of `.atlasignore` (numbers only; `null` before a Reconcile has run; it adds no health reason and no degraded code, see [the index exclusions reference](index-exclusions.md)). |
 | `governor` | `queued`, `running`, `leases`. |
@@ -304,18 +305,51 @@ Result `data`:
 | `tiers[]` | One entry per loaded language module: `module`, `grammar`, `precise`, `platform` (whether each tier is active). |
 | `policy` | `off`. |
 | `health` | `ok` or `degraded`. |
-| `reasons[]` | Why the index is degraded, in this order: `follower`, `rebuilding`, `reconciling`, `stale_files`, `watch_fallback`, `indexer_failures`. |
+| `reasons[]` | Why the index is degraded, in this order: `follower`, `rebuilding`, `reconciling`, `stale_files`, `watch_fallback`, `indexer_failures`, `worktree_failed` (a worktree has the reason `wake_failed`; a sleeping worktree is no fault). |
 | `guide` | Present when the resident host answers: the profile status, the host, the hook port, the hook calls it refused and the outages; `rules`, the rules of the repository; `surfaces`, when each agent host was last seen; and `counts`, what the rules did in the last 7 days. The members are those of [`data.guide` of `gsd-atlas status`](cli.md#gsd-atlas-status). It adds no health reason and no degraded code. |
+
+#### Worktree states
+
+A worktree the index knows is kept up to date only while it is in use (see [which worktrees are kept up to date](../explanation/how-freshness-and-the-writer-lease-work.md#which-worktrees-are-kept-up-to-date)). A request that names a worktree wakes it. `atlas_status` is such a request, so it wakes, and keeps awake, the worktree it is asked from.
+
+| State | Meaning |
+| --- | --- |
+| `awake` | Watched and reconciled. |
+| `waking` | A request named it, and its reconcile or first index runs. |
+| `asleep` | Its file list and stored compiler answers are kept. Nothing runs for it. |
+
+| `reason` | State | Meaning |
+| --- | --- | --- |
+| `not_used_yet` | `asleep` | No request named it since this process opened the index. |
+| `requested` | `waking`, `awake` | A request named it. |
+| `first_index` | `waking` | Atlas indexes a new worktree for the first time. |
+| `idle` | `asleep` | No request named it for 30 minutes. |
+| `wake_failed` | `asleep` | The last wake, or the first index, failed. The next request tries again. |
+| `sleep_failed` | `asleep` | Ending the work for it failed. |
+| `follower` | `asleep` | Another process holds the writer lease. Every worktree reads so. |
+| `folder_gone` | `asleep` | Its folder is gone, or git calls it prunable. It is forgotten after the grace period. |
+| `folder_gone_locked` | `asleep` | The same for a locked worktree, which is kept while it is locked. |
+| `unused_too_long` | `asleep` | Shown only while Atlas forgets a worktree that no request named for 14 days. |
+| `git_unreadable` | any | Git cannot read the worktree, for example because its index file is damaged. Its answers carry `stale`. This reason replaces the one above. |
+
+| Limit | Value | Name in the code |
+| --- | --- | --- |
+| Time without a request after which a worktree falls asleep | 30 minutes | `worktreeSleepAfterMs` |
+| Time without a request after which a worktree is forgotten | 14 days | `worktreeForgetAfterMs` |
+| Longest wait of a request for a wake or a first index | 2,000 ms (1500 ms while the host is still starting) | `wakeWaitMs` (`startupReconcileDeadlineMs`) |
+| Grace period for a worktree whose folder is gone | 24 hours | `gc.graceMs` of [the user configuration](cli.md#environment-and-user-configuration) |
+
+A worktree that git no longer lists is forgotten at once. Forgetting removes what Atlas keeps for a worktree. Atlas never deletes, prunes or unlocks a worktree. A first index runs no compiler pass.
 
 A repository with no index has no `data` to report: the answer is the [`not_indexed` error envelope](#error-envelopes). When the resident host answers, that envelope also carries an optional top-level `guide` field with the same object as `data.guide`.
 
-The answer carries `degraded` codes for the reasons `follower`, `rebuilding`, `reconciling` (as `reconciling`) and `stale_files` (as `stale`).
+The answer carries `degraded` codes for the reasons `follower`, `rebuilding`, `reconciling` (as `reconciling`) and `stale_files` (as `stale`). An answer about a worktree that is still being woken or indexed also carries `reconciling`, and one about a worktree that could not be woken or that git cannot read carries `stale`.
 
 Example `data` (the path is the directory the server was asked about):
 
 <!-- verified-by: cli: gsd-atlas health -->
 ```json
-{"repo":"/path/to/atlas-demo","worktrees":[{"worktree":"/path/to/atlas-demo","seq":3,"staleCount":0}],"store":{"schemaVersion":2,"sizeBytes":147456,"writerLeaseHeld":true,"rebuilt":false},"indexer":{"watchMode":"native","queued":0,"running":0,"failed":0,"reconciling":false,"lastReconcileAt":1798045820588,"lastIndexedAt":1798045810711,"excluded":{"byDefaults":0,"byAtlasignore":0}},"governor":{"queued":0,"running":1,"leases":0},"citations":{"filesWithGaps":0},"tiers":[{"module":"javascript","grammar":true,"precise":false,"platform":false},{"module":"typescript","grammar":true,"precise":true,"platform":false}],"policy":"off","health":"ok","reasons":[],"guide":{"profile":"unconfirmed","advising_only":true,"difference":[],"hook_port":"listening","hook_refusals":{"token_rejected":0,"token_unreadable":0,"malformed":0,"last_at":null},"host":{"transport":"unix-socket","pid":87972,"started_at":"2026-12-23T17:08:32.834Z","previous":null},"outages":{"count":0,"last_reason":null,"last_at":null,"since":null,"pending":{"count":0,"last_reason":null,"last_at":null,"since":null}}}}
+{"repo":"/path/to/atlas-demo","worktrees":[{"worktree":"/path/to/atlas-demo","seq":3,"staleCount":0}],"states":[{"worktree":"/path/to/atlas-demo","state":"awake","reason":"requested"}],"store":{"schemaVersion":2,"sizeBytes":147456,"writerLeaseHeld":true,"rebuilt":false},"indexer":{"watchMode":"native","queued":0,"running":0,"failed":0,"reconciling":false,"lastReconcileAt":1798045820588,"lastIndexedAt":1798045810711,"excluded":{"byDefaults":0,"byAtlasignore":0}},"governor":{"queued":0,"running":1,"leases":0},"citations":{"filesWithGaps":0},"tiers":[{"module":"javascript","grammar":true,"precise":false,"platform":false},{"module":"typescript","grammar":true,"precise":true,"platform":false}],"policy":"off","health":"ok","reasons":[],"guide":{"profile":"unconfirmed","advising_only":true,"difference":[],"hook_port":"listening","hook_refusals":{"token_rejected":0,"token_unreadable":0,"malformed":0,"last_at":null},"host":{"transport":"unix-socket","pid":87972,"started_at":"2026-12-23T17:08:32.834Z","previous":null},"outages":{"count":0,"last_reason":null,"last_at":null,"since":null,"pending":{"count":0,"last_reason":null,"last_at":null,"since":null}}}}
 ```
 
 ### lang_list
@@ -390,10 +424,10 @@ Every answer of a `code_` tool, of `atlas_status` and of `lang_list`, an error a
 | `fresh_timeout` | The paths named with `fresh` were not all stored within the wait (2000 ms), or no way to index them was available; the answer comes from the store. |
 | `precise_base_commit` | Reserved: nothing in this build reports it. |
 | `precise_unavailable` | The precise tier is off, or no `tsconfig.json` covers a TypeScript file in the answer. The answer also carries an `info` diagnostic with the same code that says which. |
-| `stale` | Some files are marked stale and are served from their still-valid facts, or a citation has no source text because its line could not be trusted, or the worktree is not watched (watching could not start, or the folder was gone or could not be read at the time), so the index may lack later changes. |
+| `stale` | Some files are marked stale and are served from their still-valid facts, or a citation has no source text because its line could not be trusted, or the worktree is not watched (watching could not start, or the folder was gone or could not be read at the time, or the worktree could not be woken, or git cannot read it), so the index may lack later changes. |
 | `follower` | The answer came from a process that does not hold the writer lease. |
 | `cache_unavailable` | A reader without the lease computed its result without the cache. |
-| `reconciling` | The index is catching up with the working tree after start-up. |
+| `reconciling` | The index is catching up with the working tree: after start-up, or while the worktree asked about is being woken or indexed for the first time. |
 | `rebuilding` | The store is being rebuilt. |
 | `watermark_moved` | The index advanced since the `more` cursor was issued. |
 | `memory_budget` | The compiler worker was stopped, or not started, because of the memory budget; answers come from the grammar tier. |
@@ -436,8 +470,9 @@ An error answer has schema `gsd-atlas.error/1`, `ok: false`, `data: null` and on
 
 | Code | Condition | Text |
 | --- | --- | --- |
-| `not_indexed` | The repository has no index at all. | `Atlas did not index this repository. Run "gsd-atlas build" in a terminal in it. Then ask again.` |
-| `not_indexed` | The repository has an index but this worktree was never built. | `This repository has not been indexed yet. Run "gsd-atlas build" in it, then ask again.` |
+| `not_indexed` | Nobody built the repository. A built repository does not get this answer when every file list of it has been forgotten: the question indexes the worktree. | `Atlas did not index this repository. Run "gsd-atlas build" in a terminal in it. Then ask again.` |
+| `not_indexed` | The repository has an index, this worktree is not in it, and the question did not index it: the worktree is not one git lists that may be watched, or git cannot be asked. | `This repository has not been indexed yet. Run "gsd-atlas build" in it, then ask again.` |
+| `not_indexed` | A `code_` tool was asked about a new worktree, and its first index failed. | `Atlas could not make the first index of this worktree (wake_failed). Ask again to start a new index. If this occurs again, run "gsd-atlas build" in this worktree.` |
 | `not_a_repo` | `repo` is not an existing directory inside a git repository. | `repo must be an existing directory inside a git repository.` |
 | `unknown_worktree` | An intent tool or `atlas_tell` was given a worktree that is not an absolute directory inside a git repository. | `The worktree must be an absolute directory in a git repository.` |
 | `bad_request` | An intent tool or `atlas_tell` was given a question or an event that the Guide does not accept. | `not a correct question: see <field>` or `not a correct event: see <field>` |
@@ -459,7 +494,7 @@ An error answer has schema `gsd-atlas.error/1`, `ok: false`, `data: null` and on
 
 `gsd-atlas maintain` returns `not_indexed` with a third text for a worktree that was never built: `Atlas did not index this worktree. gsd-atlas process <pid> (version <version>) has the writer lease of this repository. Thus "gsd-atlas build" in a terminal gives lease_held (exit 3). Stop the agent session that started that process. Run "gsd-atlas build" in a terminal. Then start the agent again.`
 
-Only `build` creates an index. No MCP tool creates, opens for writing or changes one.
+Only `build` creates an index. No MCP tool creates one. A question about a new worktree of a built repository adds that worktree to the index that is there, and a question about a sleeping worktree brings it up to date; the answer carries the hint `Atlas indexes this worktree for the first time. The results do not include all files. Ask again after a short time.` while a first index runs.
 
 ## Diagnostics of a build
 
@@ -482,8 +517,8 @@ One process at a time holds the writer lease of a repository's store. That is no
 
 | Aspect | Behaviour |
 | --- | --- |
-| Holder permits | Indexing (`build`), watching the working tree, the start-up reconcile, maintenance (including idle maintenance after 30000 ms without a request). |
-| Other processes | Read-only. Their answers carry `degraded: follower`; `atlas_status` shows `store.writerLeaseHeld: false`, `indexer: null` and the reason `follower`. For `fresh` paths a follower parses them into an in-memory overlay for that one request. |
+| Holder permits | Indexing (`build`, and the first index of a new worktree), watching and reconciling the awake worktrees, forgetting worktrees, maintenance (including idle maintenance after 30000 ms without a request). |
+| Other processes | Read-only. They index nothing, forget nothing and record no use of a worktree. Their answers carry `degraded: follower`; `atlas_status` shows `store.writerLeaseHeld: false`, `indexer: null` and the reason `follower`. For `fresh` paths a follower parses them into an in-memory overlay for that one request. |
 | Taking over | A follower retries the lease at a jittered interval between 10000 and 30000 ms. The operating system releases the lock when the holder ends, including when it is killed. |
 | Release | When the process exits, or when its tenant has had no request and none in flight for 1800000 ms (30 minutes); the next request opens it again. |
 | `build` and `maintain` | The resident host runs them, also while agent sessions are open. When another process holds the lease: `lease_held`; the command line exits 3. `maintain resolve` does not need the lease while no precise tier is active. |
