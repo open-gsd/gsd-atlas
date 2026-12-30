@@ -19,6 +19,7 @@ import { createTempGitRepo, FakeClock, makeTempDir } from '../test-kit/index.ts'
 import { createDiffCheck, DIFF_CHECK_DEADLINE_MS } from './diff-check.ts';
 import type { DiffCheck, DiffRepo, DiffResult, FileFindings } from './diff-check.ts';
 import { setupRunner } from './harness.test.ts';
+import { createKeptAnswers } from './kept-answers.ts';
 
 const RULE = 'atlas/experimental-api';
 const KEY = 'node:widgets#frobnicate';
@@ -65,7 +66,14 @@ async function ledgerIn(t: TestContext): Promise<{ readonly ledger: Ledger; read
 type Rules = (repo: DiffRepo, file: string | null, content: string | null) => Promise<FileFindings>;
 
 /** A diff check over `repo` with these rules, and what a test does to and asks of it in the session `s1`. */
-async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(), rules: Rules = findingsOf, hashes?: KeptHashes) {
+async function checking(
+  t: TestContext,
+  repo: DiffRepo,
+  clock = new FakeClock(),
+  rules: Rules = findingsOf,
+  hashes?: KeptHashes,
+  expecting?: (repo: DiffRepo, files: readonly string[], changed: number) => void,
+) {
   const { ledger, dir } = await ledgerIn(t);
   const check: DiffCheck<DiffRepo> = createDiffCheck({
     sourceTree: (at) => at.tree,
@@ -74,6 +82,7 @@ async function checking(t: TestContext, repo: DiffRepo, clock = new FakeClock(),
     clock,
     deadlineMs: DIFF_CHECK_DEADLINE_MS,
     ...(hashes === undefined ? {} : { hashes }),
+    ...(expecting === undefined ? {} : { expecting }),
   });
   const session = { session_id: 's1' };
   return {
@@ -1382,4 +1391,138 @@ test('in a large repository the looks are complete within a few commands, and a 
   asked = 0;
   assert.deepEqual((await world.after('c3')).breaks, []);
   assert.ok(asked <= 1, `${String(asked)} files hashed`);
+});
+
+/**
+ * git that never gets to the end of hashing a file of `stuck`: it prints the ids of the files before it, and the time the
+ * run was given is over. `tried` is every one of them a hash run was asked for.
+ */
+function stuckGit(clock: FakeClock) {
+  const real = createRealRunner();
+  const stuck = new Set<string>();
+  const tried: string[] = [];
+  const runner: CommandRunner = {
+    async run(spec, ctx) {
+      if (!spec.args.includes('hash-object')) return real.run(spec, ctx);
+      const asked = String(spec.stdin).split('\n').filter(Boolean);
+      const at = asked.findIndex((file) => stuck.has(file));
+      if (at === -1) return real.run(spec, ctx);
+      tried.push(...asked.filter((file) => stuck.has(file)));
+      const done = at === 0 ? new Uint8Array() : (await real.run({ ...spec, stdin: `${asked.slice(0, at).join('\n')}\n` }, ctx)).stdout;
+      // A run that was given all the time a look has, or more, ends with the look.
+      await clock.advance(Math.min(spec.timeoutMs ?? DIFF_CHECK_DEADLINE_MS, DIFF_CHECK_DEADLINE_MS));
+      return { ok: false, exitCode: null, signal: 'SIGKILL', stdout: done, stderr: new Uint8Array(), truncated: false, timedOut: true, diagnostics: [] };
+    },
+    stream: (spec, ctx) => real.stream(spec, ctx),
+  };
+  return { runner, stuck, tried };
+}
+
+/** The largest file of the tree, with `times` uses. */
+const large = (times: number): string => `${calls(times)}${'// filler\n'.repeat(200)}`;
+
+/** A real repository whose git can be made to stick at a file, looked at with kept hashes. */
+async function sticking(t: TestContext) {
+  const repo = await createTempGitRepo({ runner: setupRunner, files: { 'src/a.ts': calls(0), 'src/b.ts': calls(0), 'src/slow.ts': large(1) } });
+  t.after(() => repo.cleanup());
+  const clock = new FakeClock();
+  const git = stuckGit(clock);
+  const worktree = fs.realpathSync.native(repo.dir);
+  const tree = createSourceTree({ runner: git.runner, repoDir: repo.dir, envOverlay: repo.envOverlay });
+  // Every file written here is old to the memory, and to what the check reads of a file's stamp.
+  const hashes = createKeptHashes({ now: () => Date.now() + 60_000 });
+  return {
+    ...(await checking(t, { tree, worktree }, clock, findingsOf, hashes)),
+    stuck: git.stuck,
+    tried: git.tried,
+    write: (file: string, text: string): void => fs.writeFileSync(path.join(worktree, file), text),
+  };
+}
+
+test('one slow file leaves only itself unchecked', async (t) => {
+  const world = await sticking(t);
+  world.stuck.add('src/slow.ts');
+  await assert.doesNotReject(world.before());
+  world.write('src/a.ts', calls(1));
+  const result = await world.after();
+  assert.deepEqual([brokenIn(result.breaks), result.unchecked, paths(result.changes)], [['src/a.ts'], [], ['src/a.ts']]);
+
+  world.tried.length = 0;
+  await world.before('c2');
+  assert.ok(world.tried.includes('src/slow.ts'), 'the next look tries it again');
+
+  // A file the command writes that can not be hashed is unchecked, and holds up nothing else.
+  world.stuck.add('src/new.ts');
+  world.write('src/new.ts', large(1));
+  world.write('src/b.ts', calls(1));
+  const next = await world.after('c2');
+  assert.deepEqual([brokenIn(next.breaks), next.unchecked, next.elsewhere], [['src/b.ts'], UNFINISHED, []]);
+});
+
+test('a slow file that the command changed is unchecked, and no use of another file is told as new', async (t) => {
+  const world = await sticking(t);
+  world.stuck.add('src/slow.ts');
+  await assert.doesNotReject(world.before());
+  world.write('src/slow.ts', large(0));
+  world.write('src/a.ts', calls(1));
+  const result = await world.after();
+  assert.deepEqual([result.breaks, result.unchecked], [[], UNFINISHED]);
+});
+
+test('a use is not new in a file that could not be hashed before the command', async (t) => {
+  const world = await sticking(t);
+  world.stuck.add('src/slow.ts');
+  await assert.doesNotReject(world.before());
+  world.stuck.clear();
+  const unchanged = await world.after();
+  assert.deepEqual([unchanged.breaks, unchanged.unchecked, unchanged.changes], [[], [], []]);
+
+  world.stuck.add('src/slow.ts');
+  world.write('src/slow.ts', large(2));
+  await world.before('c2');
+  world.write('src/slow.ts', large(3));
+  world.stuck.clear();
+  const changed = await world.after('c2');
+  assert.deepEqual([changed.breaks, changed.unchecked, changed.changes], [[], UNFINISHED, []]);
+});
+
+test('a file hashed before the command and not after it is unchecked, and may have given a use away', async (t) => {
+  const world = await sticking(t);
+  await world.before();
+  world.stuck.add('src/slow.ts');
+  world.write('src/slow.ts', large(0));
+  world.write('src/a.ts', calls(1));
+  let result: DiffResult | undefined;
+  await assert.doesNotReject(async () => {
+    result = await world.after();
+  });
+  assert.deepEqual([result?.breaks, result?.unchecked], [[], UNFINISHED]);
+});
+
+test('9,000 uncommitted files keep their answers', async (t) => {
+  const FILES = 9_000;
+  const answers = createKeptAnswers<FileFindings>();
+  let judged = 0;
+  const rules: Rules = async (repo, file, content) => {
+    if (file === null || content === null) return findingsOf(repo, file, content);
+    const key = JSON.stringify([file, content]);
+    let held = answers.get(key);
+    if (held === undefined) {
+      judged += 1;
+      held = await findingsOf(repo, file, content);
+      answers.set(key, held, { worktree: repo.worktree, file });
+    }
+    return held;
+  };
+  const names = Array.from({ length: FILES }, (_, at) => `src/f${String(at).padStart(4, '0')}.ts`);
+  const working: Record<string, string> = Object.fromEntries(names.map((name) => [name, `${calls(0)}// changed\n`]));
+  const tree = createFakeSourceTree({ committed: Object.fromEntries(names.map((name) => [name, calls(0)])), working, ignored: [] });
+  const watched: SourceTree = { ...tree, during: () => watched };
+  const world = await checking(t, { tree: watched, worktree: '/fake' }, new FakeClock(), rules, undefined, (repo, files, changed) =>
+    answers.expect(repo.worktree, files, changed),
+  );
+  await world.before();
+  assert.equal(judged, FILES);
+  await world.before('c2');
+  assert.equal(judged - FILES, 0, 'none is pushed out by a file of the same look');
 });

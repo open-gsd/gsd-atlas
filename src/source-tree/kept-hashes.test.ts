@@ -356,7 +356,71 @@ describe('hashes are kept with a git older than 2.42 too (plan 06-12)', () => {
   });
 });
 
+describe('a file that can not be hashed in its time (plan 06-12)', () => {
+  /** git that sticks at `stuck`: a hash run that names it prints the ids of the files before it, and its time is over. */
+  function stickingGit(stuck: ReadonlySet<string>): CommandRunner {
+    const real = createRealRunner();
+    return {
+      run: async (spec, ctx) => {
+        const asked = spec.args.includes('hash-object') ? String(spec.stdin).split('\n').filter(Boolean) : [];
+        const at = asked.findIndex((file) => stuck.has(file));
+        if (at === -1) return real.run(spec, ctx);
+        const done = at === 0 ? new Uint8Array() : (await real.run({ ...spec, stdin: `${asked.slice(0, at).join('\n')}\n` }, ctx)).stdout;
+        return { ok: false, exitCode: null, signal: 'SIGKILL', stdout: done, stderr: new Uint8Array(), truncated: false, timedOut: true, diagnostics: [] };
+      },
+      stream: (spec, ctx) => real.stream(spec, ctx),
+    };
+  }
+
+  const PLACES: ReadonlyArray<readonly [string, string]> = [
+    ['the largest file', 'x'.repeat(400)],
+    ['the smallest file', ''],
+  ];
+
+  for (const [name, text] of PLACES) {
+    it(`leaves out ${name} alone, and the next look tries it again`, async (t) => {
+      const stuck = new Set(['slow.ts']);
+      const made = await world(t, { files: { 'a.ts': 'a = 1\n', 'b.ts': 'b = 22\n', 'slow.ts': text } }, stickingGit(stuck));
+      const kept = later();
+      const view = () => made.tree.during({ signal: new AbortController().signal, kept, timeLeft: () => 1_000 });
+
+      let first: SnapshotResult | undefined;
+      await assert.doesNotReject(async () => {
+        first = await view().snapshot(made.repo.dir);
+      });
+      assert.deepEqual([[...(first?.files.keys() ?? [])], first?.slowPaths], [['a.ts', 'b.ts'], ['slow.ts']]);
+
+      made.recording.reset();
+      const paths = await view().hashPaths(made.repo.dir, ['a.ts', 'slow.ts']);
+      assert.deepEqual([[...paths.files.keys()], paths.slowPaths], [['a.ts'], ['slow.ts']]);
+      assert.deepEqual(made.hashed(), [['slow.ts']], 'it alone is asked for again');
+
+      stuck.clear();
+      const last = await view().snapshot(made.repo.dir);
+      assert.deepEqual([[...last.files.keys()], last.slowPaths], [['a.ts', 'b.ts', 'slow.ts'], undefined]);
+      assert.deepEqual(last, await made.tree.snapshot(made.repo.dir));
+    });
+  }
+});
+
 describe('what is kept is bounded (plan 05-69)', () => {
+  it('holds every file of a listing that is larger than the limit, and drops those that are gone first (plan 06-12)', () => {
+    const kept = createKeptHashes({ maxEntries: 2 });
+    const slot = kept.of('/w', 'b');
+    slot.prune(['a', 'b', 'c']);
+    for (const rel of ['a', 'b', 'c']) slot.set(rel, 's', '', 'h');
+    assert.equal(kept.size, 3);
+    slot.prune(['c', 'd']);
+    slot.set('d', 's', '', 'h');
+    assert.deepEqual(['a', 'b', 'c', 'd'].map((rel) => slot.get(rel, 's', '')), [undefined, undefined, 'h', 'h']);
+  });
+
+  it('never has a limit below 8,192 entries (plan 06-12)', async () => {
+    const { KEPT_HASHES_MAX } = await import('./index.ts');
+    assert.ok(KEPT_HASHES_MAX(0) >= 8_192);
+    assert.equal(KEPT_HASHES_MAX(1_000_000), 1_000_000);
+  });
+
   it('forgets what another basis worked out', () => {
     const kept = createKeptHashes();
     kept.of('/w', 'one').set('a', 's', '', 'h');
