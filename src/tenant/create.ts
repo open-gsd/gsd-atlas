@@ -656,6 +656,24 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     return now !== undefined && (now.reconciling || now.queued > 0 || now.running > 0);
   }
 
+  /**
+   * Hold `worktree` for a build or a maintenance request, which counts as other work until the returned function is
+   * called. A hold that fails counts as nothing: idle work must not be put off for good.
+   */
+  async function holdForWork(worktree: string): Promise<() => void> {
+    working += 1;
+    try {
+      const release = await workingSet.hold(worktree);
+      return () => {
+        working -= 1;
+        release();
+      };
+    } catch (error) {
+      working -= 1;
+      throw error;
+    }
+  }
+
   let cancelSleepCheck: (() => void) | undefined;
   /** The check in flight, if any: `close` waits for it. */
   let sleepCheck: Promise<void> | undefined;
@@ -1221,9 +1239,8 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
 
     async build(worktree: string): Promise<Envelope> {
       idle.touch();
-      working += 1;
       // Nothing of this worktree is ended while it is built.
-      const release = await workingSet.hold(worktree);
+      const release = await holdForWork(worktree);
       try {
         if (!(await isLeader())) return await leaseHeld();
         const ix = getIndexer();
@@ -1249,7 +1266,6 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       } catch (error) {
         return failure(error);
       } finally {
-        working -= 1;
         release();
         idle.touch();
       }
@@ -1258,8 +1274,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     async maintain(task: MaintainTask, options: MaintainOptions): Promise<Envelope> {
       const tasks: readonly SingleTask[] = task === 'all' ? ALL_TASKS : [task];
       idle.touch();
-      working += 1;
-      const release = await workingSet.hold(options.worktree);
+      const release = await holdForWork(options.worktree);
       try {
         // Only `resolve` while nothing can answer it (no precise tier is active) needs neither the writer nor an overlay.
         const resolving = hasResolver();
@@ -1276,7 +1291,6 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       } catch (error) {
         return failure(error);
       } finally {
-        working -= 1;
         release();
         idle.touch();
       }
