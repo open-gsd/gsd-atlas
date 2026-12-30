@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { HISTORY_GAPS, SINCE_TEXTS } from '../code-map/history/messages.ts';
-import type { HistoryGap } from '../code-map/history/timeline.ts';
+import { HISTORY_GAPS } from '../code-map/index.ts';
+import type { HistoryGap } from '../code-map/index.ts';
 import { renderSince } from './code-map.ts';
 
 describe('an answer of `since` that its budget cut', () => {
@@ -24,9 +24,9 @@ describe('an answer of `since` that its budget cut', () => {
   };
   const cut = { code: 'capped', about: '', text: HISTORY_GAPS.capped };
   const already: ReadonlyArray<readonly [string, HistoryGap]> = [
-    ['names', { code: 'capped', about: 'a.ts', text: SINCE_TEXTS.names_capped }],
-    ['commits', { code: 'capped', about: '', text: SINCE_TEXTS.commits_capped }],
-    ['definitions', { code: 'capped', about: '', text: SINCE_TEXTS.symbols_capped }],
+    ['names', { code: 'capped', about: 'a.ts', text: 'Words on names.' }],
+    ['commits', { code: 'capped', about: '', text: 'Words on commits.' }],
+    ['definitions', { code: 'capped', about: '', text: 'Words on definitions.' }],
   ];
 
   for (const [what, gap] of already) {
