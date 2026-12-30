@@ -187,7 +187,7 @@ test('a session event sent again shows what changed, and a tool event replays it
   assert.deepEqual(again.data, first.data);
 });
 
-const UNBLOCKED = /does not check edits, and it stops no edit/;
+const UNBLOCKED = /does not check changes, and it stops no edit/;
 const SINCE = '2026-01-02T03:04:05.000Z';
 
 /** Hold the host lease, so that no host can serve until the returned release is called. */

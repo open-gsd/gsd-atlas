@@ -412,7 +412,7 @@ describe('the Claude Code adapter: SessionStart and PreCompact', () => {
   it('unreachable session start says edits are not blocked', () => {
     const output = accepted(sessionStartOutput({ unreachable: 'connect_failed' }));
     assert.equal(output['hookEventName'], 'SessionStart');
-    for (const part of [/does not give an answer/, /does not check edits/, /stops no edit/, /`gsd-atlas status`/, /connect_failed/]) {
+    for (const part of [/does not give an answer/, /does not check changes/, /stops no edit/, /`gsd-atlas status`/, /connect_failed/]) {
       assert.match(String(output['additionalContext']), part);
     }
   });
@@ -426,7 +426,7 @@ describe('the Claude Code adapter: SessionStart and PreCompact', () => {
 
   it('unreachable compaction output says Atlas was unreachable', () => {
     const text = preCompactOutput({ unreachable: 'timeout' });
-    for (const part of [/Atlas gave no answer/, /does not check edits/, /stops no edit/, /timeout/]) assert.match(text, part);
+    for (const part of [/Atlas gave no answer/, /does not check changes/, /stops no edit/, /timeout/]) assert.match(text, part);
     assert.throws(() => JSON.parse(text) as unknown);
   });
 

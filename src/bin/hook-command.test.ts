@@ -158,7 +158,7 @@ async function holdingHost(world: World): Promise<{ readonly held: Promise<http.
   return { held };
 }
 
-const UNBLOCKED = /does not check edits, and it stops no edit/;
+const UNBLOCKED = /does not check changes, and it stops no edit/;
 const START = fixture('session-start-startup.json');
 
 test('no host can be started: the unreachable output, and one outage line', { skip: SKIP }, async (t) => {
