@@ -41,8 +41,8 @@ import { HOST_DEFAULTS } from './defaults.ts';
 import { DIAGNOSTICS_KIND, factsFromStatus, handleDiagnostics, platformFactsOf } from './diagnostics.ts';
 import type { DiagnosticsDeps, RepoFacts } from './diagnostics.ts';
 import { NODE_DATA_PROVIDER, createFactsKeeper, factsRange } from './facts.ts';
-import { codeMapFor, codeMapState, openSdk } from './code-map.ts';
-import type { ImpactQuestion } from './code-map.ts';
+import { codeMapFor, codeMapState, historyFor, openSdk } from './code-map.ts';
+import type { ImpactQuestion, WhenQuestion } from './code-map.ts';
 import { ASK_KIND, TELL_KIND, composeGuide, statusGuide } from './guide.ts';
 import { HISTORY_KIND, runHistory } from './history.ts';
 import { LINTER_PROVIDER } from './linter.ts';
@@ -913,6 +913,29 @@ export function createHost(options: HostOptions): Host {
     return stampAnswer(request.kind, await repoRequest(request, 'code_impact', context, made));
   }
 
+  /**
+   * One Source Tree for the history questions of each repository. It keeps what git said of a commit, so the pages
+   * after the first start no `git log`.
+   */
+  const timelineTrees = new Map<string, SourceTree>();
+
+  /**
+   * `ask history`: the commits of files and symbols. It passes what a code request passes. It is not one of the kinds
+   * that are recorded and get an answer id, as the answer holds no fact that `explain` could open.
+   */
+  async function whenChangedRequest(question: WhenQuestion, context: RequestContext): Promise<Envelope> {
+    if (closed) return errorEnvelope('host_closed', 'This host was closed.');
+    const { worktree } = question;
+    const request: Request = { protocol: PROTOCOL_VERSION, kind: 'atlas_history', args: { repo: worktree }, worktree };
+    const made: Made = (tenant, root, turn, repo) => {
+      const tree = timelineTrees.get(repo.repoDir) ?? repo.tree;
+      timelineTrees.set(repo.repoDir, tree);
+      const shallow = (): boolean => existsSync(path.join(repo.identity.commonDir, 'shallow'));
+      return historyFor(tenant, { repository: repo.identity.storeId, tree, shallow })(request, root, turn, question);
+    };
+    return repoRequest(request, 'code_impact', context, made);
+  }
+
   // `ask` and `tell` (ADR 31): one Guide for every surface. Its ledger is opened by the first of them.
   const guide = composeGuide({
     // Where nothing is loaded ahead, the first edit loads what it needs and waits for it.
@@ -926,6 +949,7 @@ export function createHost(options: HostOptions): Host {
     // The very path a `code_*` request takes, with the powers of whoever asked.
     query: dispatch,
     impact,
+    whenChanged: whenChangedRequest,
     resolveRepo: (directory) => resolveRepository({ repo: directory }, hostCwd, makeTree),
     freshness,
     outageLog: options.outageLog,

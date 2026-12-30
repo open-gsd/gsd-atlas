@@ -189,6 +189,15 @@ test('a file that is not committed has no commit, and the answer says it', async
   const absent = await history(server, { paths: ['never.ts'] });
   assert.deepEqual(onlyList(absent).commits, []);
   assert.deepEqual(codes(absent), ['no_history']);
+
+  // What can have no history says why.
+  repo.write('src/inner.ts', 'export const inner = 1;\n');
+  assert.deepEqual(codes(await history(server, { paths: ['.'] })), ['folder']);
+  assert.deepEqual(codes(await history(server, { paths: ['../elsewhere.ts'] })), ['outside_repository']);
+  assert.deepEqual(codes(await history(server, {})), ['no_target']);
+  const lined = await history(server, { paths: ['a.ts:1'] });
+  assert.equal(onlyList(lined).total, 12);
+  assert.deepEqual(codes(lined), ['line_not_used']);
 });
 
 test('a file with an uncommitted change says so', async (t) => {
@@ -228,14 +237,14 @@ test('a file with an uncommitted change says so', async (t) => {
   const gone = await asked('a.ts');
   assert.equal(gone.list.total, 12);
   assert.equal(gone.list.uncommitted, true);
-  assert.deepEqual(gone.codes, ['working_tree_lacks']);
+  assert.deepEqual(gone.codes, ['not_in_working_tree']);
   repo.write('a.ts', version(11));
 
   // A new name that is not committed: the old path keeps its commits, the new one has none.
   await repo.git(['mv', 'a.ts', 'renamed.ts']);
   const before = await asked('a.ts');
   assert.equal(before.list.total, 12);
-  assert.deepEqual(before.codes, ['working_tree_lacks']);
+  assert.deepEqual(before.codes, ['not_in_working_tree']);
   const after = await asked('renamed.ts');
   assert.deepEqual(after.list.commits, []);
   assert.deepEqual(after.codes, ['not_committed']);
