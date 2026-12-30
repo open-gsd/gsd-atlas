@@ -22,7 +22,7 @@ The examples ask about a function named `parseConfig`. Name your own symbol inst
    gsd-atlas ask impact --symbol parseConfig
    ```
 
-   `data.result` lists the callers, referrers and importing files that depend on the symbol.
+   `data.result.targets` holds what the name is. `data.result.users.items` lists the symbols and files that use it directly, each with a citation. `data.result.gaps` says what the answer lacks. With `--path` and no `--symbol`, the question is about the file.
 
 3. If several definitions have the name, pick one by its file:
 
@@ -30,9 +30,9 @@ The examples ask about a function named `parseConfig`. Name your own symbol inst
    gsd-atlas ask impact --symbol parseConfig --path src/config.ts
    ```
 
-   Without `--path`, `how` answers about one definition and lists the others in `data.result.alternatives`, and `impact` starts from all of them and lists them in `data.result.seeds`.
+   Without `--path`, `how` answers about one definition and lists the others in `data.result.alternatives`, and `impact` takes all of them as targets, lists them in `data.result.targets` and has the gap `ambiguous`.
 
-To ask about several symbols at once, repeat `--symbol`. Each gets its own entry in `data.result.symbols`. At most 5 are answered, and they share the budget, which is 2000 tokens unless you give `--budget`.
+To ask about several symbols at once, repeat `--symbol`. At most 5 are answered, and the budget is 2000 tokens unless you give `--budget`. For `how`, each symbol gets its own entry in `data.result.symbols`, and they share the budget. For `impact`, they are the targets of one answer.
 
 ## Check the change before you commit it
 
@@ -90,7 +90,7 @@ The verdict is `proceed` with `no_rules`. `profile_unconfirmed` stays in it unti
 ## If the answer is weaker than you need
 
 - `not_indexed`: the repository has no index. Run `gsd-atlas build`.
-- `data.result` is `null` for `how` or `impact`: the question named no symbol. Name one with `--symbol`. No back-end reads the words of `--question` yet.
+- `data.result` is `null` for `how`: the question named no symbol. Name one with `--symbol`. For `impact`, the gap `no_target` says that the question named no symbol and no path. No back-end reads the words of `--question` yet.
 - `linter_config_not_committed` in `data.unchecked`: an ESLint config file is not that of the last commit, or could not be compared. The commit hook and CI judge those rules.
 - `not_built`: `history`, `plan` and `review` are not built yet. Read the code, or ask a person.
 

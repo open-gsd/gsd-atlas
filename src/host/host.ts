@@ -32,7 +32,7 @@ import type { ProfileReading } from '../rulebook/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { DEFAULT_TENANT_TUNING, FLIGHT_FILE, FLIGHT_PREVIOUS_FILE, createFlightRecorder, createTenant, noRecentEnvelope, notIndexedNoStore } from '../tenant/index.ts';
-import type { CommandGate, Tenant } from '../tenant/index.ts';
+import type { CommandGate, Tenant, Turn } from '../tenant/index.ts';
 import { ALLOW_KIND, handleAllow, needsApprovalFrom, permissionsFor } from './allow.ts';
 import type { AllowDeps } from './allow.ts';
 import { BUG_KIND, BUG_SCHEMA, configFactsOf, createBugState, handleBug, readTenant } from './bug.ts';
@@ -41,6 +41,8 @@ import { HOST_DEFAULTS } from './defaults.ts';
 import { DIAGNOSTICS_KIND, factsFromStatus, handleDiagnostics, platformFactsOf } from './diagnostics.ts';
 import type { DiagnosticsDeps, RepoFacts } from './diagnostics.ts';
 import { NODE_DATA_PROVIDER, createFactsKeeper, factsRange } from './facts.ts';
+import { codeMapFor } from './code-map.ts';
+import type { ImpactQuestion } from './code-map.ts';
 import { ASK_KIND, TELL_KIND, composeGuide, statusGuide } from './guide.ts';
 import { HISTORY_KIND, runHistory } from './history.ts';
 import { LINTER_PROVIDER } from './linter.ts';
@@ -72,6 +74,9 @@ const errorName = (error: unknown): string => {
   if (typeof code === 'string' && code !== '') return code;
   return error instanceof Error ? error.name : 'Error';
 };
+
+/** What answers over a Tenant in place of its Query, for one request that passed the same gates. */
+type Made = (tenant: Tenant, worktree: string, turn: Turn) => Promise<Envelope>;
 
 const NOT_A_REPO = 'repo must be an existing directory inside a git repository.';
 
@@ -323,7 +328,7 @@ export function createHost(options: HostOptions): Host {
     return state === 'indexed' || state === 'built_empty' || state === 'newer_schema';
   }
 
-  async function repoRequest(request: Request, kind: RepoKind, context: RequestContext): Promise<Envelope> {
+  async function repoRequest(request: Request, kind: RepoKind, context: RequestContext, made?: Made): Promise<Envelope> {
     const parsed: RepoArgs = parseRepoArgs(kind, request.args);
     if (!parsed.ok) return errorEnvelope('invalid_args', parsed.message);
 
@@ -335,7 +340,7 @@ export function createHost(options: HostOptions): Host {
     const key = resolved.identity.storeId;
     tenantIdle.begin(key);
     try {
-      return await serveRepo(request, kind, parsed, resolved, context);
+      return await serveRepo(request, kind, parsed, resolved, context, made);
     } finally {
       tenantIdle.end(key);
       if (!tenants.has(key)) tenantIdle.forget(key);
@@ -348,6 +353,7 @@ export function createHost(options: HostOptions): Host {
     parsed: Extract<RepoArgs, { readonly ok: true }>,
     resolved: Resolved,
     context: RequestContext,
+    made?: Made,
   ): Promise<Envelope> {
     // A tenant that is being closed (idle eviction, `closeTenant`) releases its writer lease before a new one may
     // open the same store; otherwise the new tenant would find the lease taken and start as a follower.
@@ -403,7 +409,7 @@ export function createHost(options: HostOptions): Host {
           return inSlot(async () => (parsed.rate === undefined ? errorEnvelope('invalid_args', 'rate: scope and value are required.') : tenant.rate(parsed.rate)));
         default:
           // A question may wait for its fresh paths or for the start-up, so the Tenant takes the slot after that.
-          return tenant.handle(forwarded(request, kind), resolved.worktree, inSlot);
+          return made === undefined ? tenant.handle(forwarded(request, kind), resolved.worktree, inSlot) : made(tenant, resolved.worktree, inSlot);
       }
     };
     const reply = await (isAdmissionOnly(kind) ? admitted(tenant.storeId, cls, run) : run());
@@ -877,6 +883,23 @@ export function createHost(options: HostOptions): Host {
     return warming;
   }
 
+  /**
+   * `ask impact`: the Code Map over the repository's Tenant. It passes what a `code_impact` request passes, and it is
+   * marked and recorded as one.
+   */
+  async function impact(question: ImpactQuestion, context: RequestContext): Promise<Envelope> {
+    if (closed) return errorEnvelope('host_closed', 'This host was closed.');
+    const { worktree, refs, budgetTokens } = question;
+    const request: Request = {
+      protocol: PROTOCOL_VERSION,
+      kind: 'code_impact',
+      args: { repo: worktree, refs, ...(budgetTokens === undefined ? {} : { budget_tokens: budgetTokens }) },
+      worktree,
+    };
+    const made: Made = (tenant, root, turn) => codeMapFor(tenant).touch(request, root, turn, question);
+    return stampAnswer(request.kind, await repoRequest(request, 'code_impact', context, made));
+  }
+
   // `ask` and `tell` (ADR 31): one Guide for every surface. Its ledger is opened by the first of them.
   const guide = composeGuide({
     // Where nothing is loaded ahead, the first edit loads what it needs and waits for it.
@@ -889,6 +912,7 @@ export function createHost(options: HostOptions): Host {
     cwd: hostCwd,
     // The very path a `code_*` request takes, with the powers of whoever asked.
     query: dispatch,
+    impact,
     resolveRepo: (directory) => resolveRepository({ repo: directory }, hostCwd, makeTree),
     freshness,
     outageLog: options.outageLog,

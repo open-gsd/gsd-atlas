@@ -228,6 +228,13 @@ const CASES: Case[] = [
   { group: 'rulebook', what: 'importing node:child_process fails (no process)', at: 'src/rulebook/x.ts', code: imp('node:child_process'), expect: 'fail', rule: 'no-restricted-imports' },
   { group: 'rulebook', what: 'cli importing rulebook fails (adapters import only host-client)', at: 'src/cli/x.ts', code: imp('../rulebook/index.ts'), expect: 'fail', rule: 'no-restricted-imports', says: 'Adapters' },
 
+  // The Code Map (ADR 34, proposed): no database and no process of its own, and reached only through index.ts.
+  { group: 'code-map', what: 'a SQLite driver in code-map fails', at: 'src/code-map/x.ts', code: imp('node:sqlite'), expect: 'fail', rule: 'no-restricted-imports' },
+  { group: 'code-map', what: 'importing src/sqlite fails (not an owner)', at: 'src/code-map/x.ts', code: imp('../sqlite/index.ts'), expect: 'fail', rule: 'no-restricted-imports' },
+  { group: 'code-map', what: 'importing node:child_process fails', at: 'src/code-map/alpha/x.ts', code: imp('node:child_process'), expect: 'fail', rule: 'no-restricted-imports' },
+  { group: 'code-map', what: 'a deep import of code-map fails', at: 'src/host/x.ts', code: imp('../code-map/touch.ts'), expect: 'fail', rule: 'no-restricted-imports', says: 'index.ts' },
+  { group: 'code-map', what: 'importing code-map through index.ts passes (control)', at: 'src/host/x.ts', code: imp('../code-map/index.ts'), expect: 'pass' },
+
   // No stray console output: stdout carries protocol frames (HST-01, research Pitfall 8). process.stdout.write is the
   // sanctioned path and is not a console call.
   { group: 'console', what: 'console.log in query fails', at: 'src/query/x.ts', code: `console.log('x');`, expect: 'fail', rule: 'no-console' },
@@ -257,8 +264,8 @@ for (const c of CASES) {
 test('config exports the documented tables', async () => {
   const config = (await import(pathToFileURL(path.join(root, 'eslint.config.js')).href)) as ConfigExports;
   assert.equal(new Set(config.MODULES).size, config.MODULES.length, 'MODULES has duplicates');
-  assert.equal(config.MODULES.length, 27);
-  for (const m of ['indexer', 'query', 'tenant', 'host', 'diagnostics', 'project-model', 'guide', 'host-transport', 'hook-adapters', 'rulebook']) {
+  assert.equal(config.MODULES.length, 28);
+  for (const m of ['indexer', 'query', 'tenant', 'host', 'diagnostics', 'project-model', 'guide', 'host-transport', 'hook-adapters', 'rulebook', 'code-map']) {
     assert.ok(config.MODULES.includes(m), `MODULES lacks ${m}`);
     assert.deepEqual(config.TEST_CONTEXT_FILES[m], [`src/${m}/**/*.test.ts`, `src/${m}/**/contract.ts`]);
   }

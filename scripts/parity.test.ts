@@ -389,8 +389,8 @@ describe('CLI and MCP parity on the Guide', () => {
         args: { symbols: ['parse'], worktree: fixture.dir },
       });
       assert.equal(impact.code, 0);
-      const reached = (impact.envelope.data as { result: { results: Row[] } }).result.results.map((row) => row.name);
-      assert.ok(reached.includes('load'), `the walk reaches the caller, got ${reached.join(', ')}`);
+      const users = (impact.envelope.data as { result: { users: { items: Row[] } } }).result.users.items.map((row) => row.name);
+      assert.ok(users.includes('load'), `the caller is among the users, got ${users.join(', ')}`);
       const check = await askGuide(fixture, server, {
         cli: ['ask', 'check', '--repo', fixture.dir],
         tool: 'atlas_check',

@@ -27,7 +27,7 @@ import { readGrammarVersion, resolveModules } from '../lang/index.ts';
 import { createNoopMetrics, openMetrics } from '../metrics/index.ts';
 import type { Metrics } from '../metrics/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
-import { BUG_HINT, DEFAULT_QUERY_CONFIG, createQuery, errorEnvelope } from '../query/index.ts';
+import { BUG_HINT, DEFAULT_QUERY_CONFIG, createQuery, errorEnvelope, resolveQueryConfig } from '../query/index.ts';
 import type { ExplainPort, FreshPort, TierInfo } from '../query/index.ts';
 import { chooseAdrDirs, createAdrDirectory } from './adr.ts';
 import { DEFAULT_TENANT_TUNING } from './defaults.ts';
@@ -56,7 +56,7 @@ import { createStatusPort, mayBeBehind } from './status-port.ts';
 import { createWorkingSet } from './working-set.ts';
 import type { Usable } from './working-set.ts';
 import { BUILD_SCHEMA, MAINTAIN_SCHEMA, STATUS_SCHEMA } from './types.ts';
-import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, TaskReport, Tenant, TenantDeps, TenantStatus, TenantTuning, Turn } from './types.ts';
+import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, TaskReport, ReadView, Tenant, TenantDeps, TenantStatus, TenantTuning, Turn } from './types.ts';
 
 /** The part of a `code_explain` fact explanation that `explainSummary` reads. */
 interface ExplanationShape {
@@ -537,11 +537,15 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     },
   });
 
+  // While a first index runs, the worktree reads as empty until the store holds something of it (D-02).
+  const readerAt = (worktree: string) => (indexingFirst.has(worktree) ? emptyUntilStored(store.at(worktree)) : store.at(worktree));
+  /** What `withReader` lends: what Query reads through. */
+  const view: ReadView = { at: readerAt, text: tree, config: resolveQueryConfig(undefined) };
+
   let query: ReturnType<typeof createQuery>;
   try {
     query = createQuery({
-      // While a first index runs, the worktree reads as empty until the store holds something of it (D-02).
-      store: { ...store, at: (worktree) => (indexingFirst.has(worktree) ? emptyUntilStored(store.at(worktree)) : store.at(worktree)) },
+      store: { ...store, at: readerAt },
       text: tree,
       adr: adrDirectory,
       explain: explainPort,
@@ -1212,29 +1216,48 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     return stamped;
   }
 
+  /**
+   * `handle` and `withReader`: wake the worktree, get ready what reads, and answer in the request's turn. What `ready`
+   * waits for takes no turn.
+   */
+  async function served(
+    request: Request,
+    worktree: string,
+    turn: Turn,
+    ready: () => Promise<() => Promise<Envelope>>,
+  ): Promise<Envelope> {
+    const started = clock.now();
+    idle.touch();
+    opener ??= worktree;
+    // Both waits are for jobs of the Indexer, which need slots: they come before the turn.
+    const used = await useWorktree(worktree);
+    try {
+      // Read before the query too: the wake may end while the query still holds what it read before that.
+      const before: Before = {
+        waking: !used.settled || waking.has(worktree),
+        unwatched: unwatched(worktree),
+        follower: !used.usable && used.reason === 'follower',
+        ...(used.first === true ? { first: used.usable ? 'running' : 'failed' } : {}),
+      };
+      const read = await ready();
+      return await turn(() => answer(request, worktree, read, started, before));
+    } finally {
+      used.release();
+    }
+  }
+
   return {
     storeId: identity.storeId,
     location,
 
-    async handle(request: Request, worktree: string, turn: Turn = (work) => work()): Promise<Envelope> {
-      const started = clock.now();
-      idle.touch();
-      opener ??= worktree;
-      // Both waits are for jobs of the Indexer, which need slots: they come before the turn.
-      const used = await useWorktree(worktree);
-      try {
-        // Read before the query too: the wake may end while the query still holds what it read before that.
-        const before: Before = {
-          waking: !used.settled || waking.has(worktree),
-          unwatched: unwatched(worktree),
-          follower: !used.usable && used.reason === 'follower',
-          ...(used.first === true ? { first: used.usable ? 'running' : 'failed' } : {}),
-        };
-        const read = await query.ready({ ...request, worktree }).catch((error: unknown) => () => Promise.reject(error as Error));
-        return await turn(() => answer(request, worktree, read, started, before));
-      } finally {
-        used.release();
-      }
+    handle(request: Request, worktree: string, turn: Turn = (work) => work()): Promise<Envelope> {
+      const ready = (): Promise<() => Promise<Envelope>> =>
+        query.ready({ ...request, worktree }).catch((error: unknown) => () => Promise.reject(error as Error));
+      return served(request, worktree, turn, ready);
+    },
+
+    withReader(request, worktree, turn, read): Promise<Envelope> {
+      return served(request, worktree, turn, () => Promise.resolve(() => read(view)));
     },
 
     async build(worktree: string): Promise<Envelope> {
