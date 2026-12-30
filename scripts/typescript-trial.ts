@@ -865,7 +865,9 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
       `- System: ${os.type()} ${os.release()} (${os.arch()}), ${String(Math.round(os.totalmem() / 1024 ** 3))} GB memory, Node ${process.version}`,
       `- Dependencies of the clone: ${dependencies}`,
       `- Index: ${String(index.files)} code files (${String(index.outputs)} compiler outputs left out), ${String(index.symbolCount)} symbols, ${String(index.siteCount)} reference sites`,
-      `- Asked: ${String(sitesAsked)} sites, those in files a config includes. The other ${String(index.siteCount - sitesAsked)} are in files no config includes, which Atlas does not send to a compiler.`,
+      index.added === 0
+        ? `- Asked: ${String(sitesAsked)} sites, those in files a config includes. The other ${String(index.siteCount - sitesAsked)} are in files no config includes, which Atlas does not send to a compiler.`
+        : `- Asked: ${String(sitesAsked)} sites: those in files the repository's configs include and those of the files the trial's own config adds.`,
       `- Configs: ${index.facts.configs.map((config) => `\`${config}\``).join(', ')}`,
       ...(index.added === 0
         ? []
