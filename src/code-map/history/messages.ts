@@ -20,6 +20,12 @@ export const HISTORY_GAPS = {
   history_unavailable: 'git did not give the history of this file. Ask the question again.',
   commit_missing: 'git does not have all commits that this question needs.',
   capped: 'The answer does not show all files or definitions. Ask about a smaller number of them.',
+  symbol_not_found: 'Atlas found no definition with this name.',
+  symbol_not_committed: 'The last commit does not have this definition, thus the list is empty. The definition is new, or it has a new name that is not committed.',
+  symbol_place_unsure: 'The number of definitions with this name changed after the last commit. The list can be for a different one of them.',
+  symbol_unread: 'Atlas could not read the definitions of this file in the last commit. Thus the list is the history of the file.',
+  symbol_history_unavailable: 'git did not give the history of the lines of this symbol. Thus the list is the history of the file.',
+  name_new: 'This name is new in the oldest commit of the list. For older changes of the same lines, ask about the file in `paths`.',
 } as const satisfies Readonly<Record<string, string>>;
 
 export type HistoryGapCode = keyof typeof HISTORY_GAPS;

@@ -265,3 +265,27 @@ test('two questions at once each get a whole answer', async (t) => {
     assert.equal(onlyList(together[1] as Envelope).total, pair[1] === 'a.ts' ? 12 : 1);
   }
 });
+
+test('atlas_history follows a symbol by the lines it has in the commit', async (t) => {
+  const two = (first: number, second: number): string =>
+    `export function alpha(): number {\n  return ${String(first)};\n}\n\n\n\nexport function beta(): number {\n  return ${String(second)};\n}\n`;
+  const { repo, server } = await serve(t, async (made) => {
+    await commit(made, 'add both', { 'a.ts': two(1, 1) });
+    await commit(made, 'change beta', { 'a.ts': two(1, 2) });
+    await commit(made, 'change alpha', { 'a.ts': two(2, 2) });
+  });
+  // The function is thirty lines further down in the working tree than in the commit.
+  repo.write('a.ts', `${'// a line\n'.repeat(30)}${two(2, 2)}`);
+
+  const answer = await history(server, { symbols: ['beta'] });
+  const list = onlyList(answer);
+  assert.equal(list.path, 'a.ts');
+  assert.equal(list.symbol, 'beta');
+  assert.deepEqual(messages(answer), ['change beta', 'add both']);
+  assert.equal(list.total, 2);
+  assert.deepEqual(codes(answer), ['uncommitted_changes']);
+
+  const unknown = await history(server, { symbols: ['nobody'] });
+  assert.deepEqual(changes(unknown).lists, []);
+  assert.deepEqual(codes(unknown), ['symbol_not_found']);
+});

@@ -1,6 +1,9 @@
 /**
- * When a file changed (HIST-01): the commits of `SourceTree.timeline` at the commit that the worktree has checked out,
- * ten at a time, and what the working tree holds that no commit does.
+ * When a file or a symbol changed (HIST-01): the commits of `SourceTree.timeline` at the commit that the worktree has
+ * checked out, ten at a time, and what the working tree holds that no commit does.
+ *
+ * The lines of a symbol are the ones it has in that commit, not in the working tree, which may have moved it. The index
+ * names the symbol; the file of the commit is read and parsed to find its lines.
  *
  * A page is named by a cursor. It holds the commit of the first page, so a commit made in between moves no page, and it
  * is bound to the repository, the worktree and the question. A caller can write any cursor, so it is checked as input,
@@ -9,8 +12,12 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
+import type { Reader } from '../../fact-store/index.ts';
+import type { LocalSymbol } from '../../facts/index.ts';
+import { findTargets } from '../../query/index.ts';
+import type { QueryConfig } from '../../query/index.ts';
 import { SourceTreeError, TIMELINE_LIMITS } from '../../source-tree/index.ts';
-import type { PastCommit, SourceTree, StagedListing } from '../../source-tree/index.ts';
+import type { PastCommit, SourceTree, StagedListing, TimelineQuestion } from '../../source-tree/index.ts';
 import type { TargetRef } from '../types.ts';
 import type { HistoryGapCode } from './messages.ts';
 
@@ -20,6 +27,10 @@ export const PAGE_COMMITS = 10;
 export const MAX_LISTS = 5;
 /** Longer than any cursor that Atlas makes. */
 const CURSOR_MAX_CHARS = 512;
+/** How many parsed files of commits are kept, so that a next page parses nothing again. */
+const PARSED_KEPT = 200;
+/** A file with a zero byte in this much of its start is not text. */
+const BINARY_PEEK_BYTES = 8000;
 
 export interface ChangeQuestion {
   /** The root of the worktree. */
@@ -29,7 +40,18 @@ export interface ChangeQuestion {
   readonly cursor?: string | undefined;
 }
 
-export type TimelineTree = Pick<SourceTree, 'worktrees' | 'resolveCommit' | 'timeline' | 'listTree' | 'listStaged' | 'hashPaths'>;
+export type TimelineTree = Pick<SourceTree, 'worktrees' | 'resolveCommit' | 'timeline' | 'listTree' | 'listStaged' | 'hashPaths' | 'readMany'>;
+
+/** One definition of the working tree, as the index holds it. */
+export interface Defined {
+  readonly path: string;
+  readonly qualifiedName: string;
+  readonly kind: string;
+  /** Its place among the definitions of its file with this name and kind, from 0. */
+  readonly place: number;
+  /** How many definitions of its file have this name and kind. */
+  readonly of: number;
+}
 
 export interface HistoryDeps {
   /** What a cursor is bound to beside its question: the id of the repository's store. */
@@ -37,6 +59,27 @@ export interface HistoryDeps {
   readonly tree: TimelineTree;
   /** True when the clone was cut, so git does not have every commit. */
   readonly shallow: () => boolean;
+  /** The definitions of the working tree that have this name; with `path`, those of that file. */
+  readonly definitions: (name: string, path: string | undefined) => Promise<readonly Defined[]>;
+  /** What a content of a file defines; undefined where it cannot be read. */
+  readonly parse: (path: string, text: string, blob: string) => Promise<readonly LocalSymbol[] | undefined>;
+}
+
+const namedAs = (symbol: LocalSymbol): string => symbol.qualifiedName ?? symbol.name;
+
+/** The definitions of one worktree from its index, with their places among those of one name, as the store counts them. */
+export function definitionsIn(reader: Reader, worktree: string, config: QueryConfig): HistoryDeps['definitions'] {
+  return async (name, path) => {
+    const { targets } = await findTargets(reader, { worktree, config }, { name, path }, MAX_LISTS + 1);
+    const found: Defined[] = [];
+    for (const { record } of targets) {
+      const { qualifiedName, kind, discriminator } = record.identity;
+      const symbols = (await reader.fileFacts(record.source_path)).data?.symbols ?? [];
+      const of = symbols.filter((symbol) => namedAs(symbol) === qualifiedName && symbol.kind === kind).length;
+      found.push({ path: record.source_path, qualifiedName, kind, place: Number(discriminator ?? 0), of: Math.max(of, 1) });
+    }
+    return found;
+  };
 }
 
 export interface HistoryGap {
@@ -107,6 +150,31 @@ const isFolder = (held: Held, path: string): boolean => path === '' || [...held.
 
 const leavesRepository = (path: string): boolean => path.startsWith('/') || /^[A-Za-z]:/.test(path) || path.split('/').includes('..') || path.includes('\0');
 
+/** What a file of a commit holds; `symbols` is undefined where its definitions cannot be read. */
+type Content = 'absent' | { readonly symbols: readonly LocalSymbol[] | undefined };
+
+/** The definitions of contents that were parsed, by repository, path and blob id: the one used longest ago goes first. */
+const parsed = new Map<string, readonly LocalSymbol[] | undefined>();
+
+async function contentOf(deps: HistoryDeps, commit: string, path: string): Promise<Content> {
+  const { blobs, diagnostics } = await deps.tree.readMany(commit, [path]);
+  const bytes = blobs.get(path);
+  // A file that is too large is there and is not read; with no note, the commit does not have the path.
+  if (bytes === undefined || bytes === null) return diagnostics.length > 0 ? { symbols: undefined } : 'absent';
+  if (bytes.subarray(0, BINARY_PEEK_BYTES).includes(0)) return { symbols: undefined };
+  const blob = createHash('sha1').update(`blob ${String(bytes.length)}\0`).update(bytes).digest('hex');
+  const key = [deps.repository, path, blob].join('\0');
+  const known = parsed.has(key);
+  const symbols = known ? parsed.get(key) : await deps.parse(path, new TextDecoder().decode(bytes), blob);
+  // A reading that failed is tried again by the next question.
+  if (symbols !== undefined) {
+    parsed.delete(key);
+    parsed.set(key, symbols);
+    if (parsed.size > PARSED_KEPT) parsed.delete(parsed.keys().next().value as string);
+  }
+  return { symbols };
+}
+
 /** What one question reads once, however many lists it has. */
 interface Reading {
   readonly deps: HistoryDeps;
@@ -117,6 +185,7 @@ interface Reading {
   readonly commit: string | null;
   held(commit: string): Promise<Held>;
   staged(): Promise<StagedListing>;
+  content(commit: string, path: string): Promise<Content>;
 }
 
 function once<T>(read: () => Promise<T>): () => Promise<T> {
@@ -126,6 +195,7 @@ function once<T>(read: () => Promise<T>): () => Promise<T> {
 
 function readingOf(deps: HistoryDeps, worktree: string, head: string | null, commit: string | null): Reading {
   const trees = new Map<string, Promise<Held>>();
+  const contents = new Map<string, Promise<Content>>();
   return {
     deps,
     worktree,
@@ -143,6 +213,15 @@ function readingOf(deps: HistoryDeps, worktree: string, head: string | null, com
       return found;
     },
     staged: once(() => deps.tree.listStaged(worktree)),
+    content(of, path) {
+      const key = [of, path].join('\0');
+      let found = contents.get(key);
+      if (found === undefined) {
+        found = contentOf(deps, of, path);
+        contents.set(key, found);
+      }
+      return found;
+    },
   };
 }
 
@@ -174,11 +253,11 @@ interface History {
   readonly failed?: 'history_unavailable' | 'commit_missing';
 }
 
-async function historyOf(reading: Reading, path: string): Promise<History> {
+async function historyOf(reading: Reading, path: string, span?: TimelineQuestion['span']): Promise<History> {
   const { deps, worktree, commit } = reading;
   if (commit === null) return { commits: [], ended: true };
   try {
-    return await deps.tree.timeline(worktree, { commit, path, limit: TIMELINE_LIMITS.commits });
+    return await deps.tree.timeline(worktree, { commit, path, ...(span === undefined ? {} : { span }), limit: TIMELINE_LIMITS.commits });
   } catch (error) {
     if (!(error instanceof SourceTreeError)) throw error;
     if (error.code === 'commit_not_found') return { commits: [], ended: false, failed: 'commit_missing' };
@@ -229,15 +308,113 @@ const fileWanted = (reading: Reading, path: string, line: boolean): Wanted => ({
   read: () => fileList(reading, path, line),
 });
 
-/** The lists that the refs ask for, each one once. */
-function wantedBy(reading: Reading, refs: readonly TargetRef[]): Wanted[] {
-  const wanted = new Map<string, Wanted>();
-  for (const ref of refs) {
-    if ('symbol' in ref) continue;
-    const made = fileWanted(reading, ref.path, ref.line !== undefined);
-    if (!wanted.has(made.key)) wanted.set(made.key, made);
+/**
+ * Where the name of a symbol is new in the list: the number of commits, from the newest, whose file has the name, when
+ * the one before them has the file and not the name. git follows the lines of a symbol through a change of its name, so
+ * the older commits are those of another name. Undefined where nothing shows that.
+ */
+async function commitsWithName(reading: Reading, path: string, name: string, commits: readonly PastCommit[]): Promise<number | undefined> {
+  const has = async (at: number): Promise<boolean | undefined> => {
+    const content = await reading.content((commits[at] as PastCommit).id, path);
+    return content === 'absent' ? undefined : content.symbols?.some((symbol) => namedAs(symbol) === name);
+  };
+  let without = commits.length - 1;
+  if (without < 1 || (await has(without)) !== false || (await has(0)) !== true) return undefined;
+  let withIt = 0;
+  while (without - withIt > 1) {
+    const middle = Math.floor((withIt + without) / 2);
+    const found = await has(middle);
+    if (found === undefined) return undefined;
+    if (found) withIt = middle;
+    else without = middle;
   }
-  return [...wanted.values()];
+  return without;
+}
+
+const linesOf = ({ span }: LocalSymbol): { start: number; end: number } => ({
+  start: span.startLine + 1,
+  // A definition that ends at the start of a line does not have that line.
+  end: span.endColumn === 0 && span.endLine > span.startLine ? span.endLine : span.endLine + 1,
+});
+
+/** The gaps of the working tree that hold for a symbol of a file too. */
+const OF_THE_FILE: ReadonlySet<HistoryGapCode> = new Set(['uncommitted_changes', 'not_in_working_tree']);
+
+/** A symbol to give the list of. `of` is undefined where the index does not hold it. */
+type Sought = Omit<Defined, 'of'> & { readonly of?: number };
+
+async function symbolList(reading: Reading, sought: Sought): Promise<Found> {
+  const { path, qualifiedName, kind, place, of } = sought;
+  const { commit } = reading;
+  if (commit === null) return nothing('no_commit');
+  const state = await workingState(reading, path, 0);
+  const gaps: HistoryGapCode[] = state.gaps.filter((gap) => OF_THE_FILE.has(gap));
+  const found = (history: History, ...more: HistoryGapCode[]): Found => ({
+    commits: history.commits,
+    ended: history.ended,
+    uncommitted: state.uncommitted,
+    gaps: [...more, ...(history.failed === undefined ? [] : [history.failed]), ...gaps],
+  });
+  const none: History = { commits: [], ended: true };
+  const ofTheFile = async (why: HistoryGapCode): Promise<Found> => found(await historyOf(reading, path), why);
+
+  const content = await reading.content(commit, path);
+  if (content === 'absent') return found(none, 'symbol_not_committed');
+  if (content.symbols === undefined) return ofTheFile('symbol_unread');
+  const same = content.symbols.filter((symbol) => namedAs(symbol) === qualifiedName && symbol.kind === kind);
+  // With another number of them in the commit, the one at this place may be a different one.
+  const unsure: HistoryGapCode[] = of !== undefined && same.length > 0 && same.length !== of && Math.max(same.length, of) > 1 ? ['symbol_place_unsure'] : [];
+  const symbol = same[place];
+  if (symbol === undefined) return found(none, 'symbol_not_committed', ...unsure);
+
+  const history = await historyOf(reading, path, linesOf(symbol));
+  if (history.failed === 'history_unavailable') return ofTheFile('symbol_history_unavailable');
+  const kept = await commitsWithName(reading, path, qualifiedName, history.commits);
+  if (kept === undefined) return found(history, ...unsure);
+  return found({ commits: history.commits.slice(0, kept), ended: true }, ...unsure, 'name_new');
+}
+
+const symbolWanted = (reading: Reading, sought: Sought): Wanted => ({
+  key: hashOf([sought.path, sought.qualifiedName, sought.kind, sought.place]),
+  path: sought.path,
+  symbol: sought.qualifiedName,
+  read: () => symbolList(reading, sought),
+});
+
+/**
+ * The definitions of a name: those of the index, and, where the question names a file and the index has none in it,
+ * those of the file in the commit, for one that the working tree no longer has.
+ */
+async function sought(reading: Reading, name: string, path: string | undefined): Promise<readonly Sought[]> {
+  const indexed = await reading.deps.definitions(name, path);
+  if (indexed.length > 0 || path === undefined || reading.commit === null) return indexed;
+  const content = await reading.content(reading.commit, path);
+  const symbols = content === 'absent' ? [] : (content.symbols ?? []);
+  return symbols
+    .filter((symbol) => symbol.name === name || namedAs(symbol) === name)
+    .map((symbol) => {
+      const same = symbols.filter((each) => namedAs(each) === namedAs(symbol) && each.kind === symbol.kind);
+      return { path, qualifiedName: namedAs(symbol), kind: symbol.kind, place: same.indexOf(symbol) };
+    });
+}
+
+/** The lists that the refs ask for, each one once, and what of them nothing was found for. */
+async function wantedBy(reading: Reading, refs: readonly TargetRef[]): Promise<{ readonly lists: Wanted[]; readonly gaps: HistoryGap[] }> {
+  const lists = new Map<string, Wanted>();
+  const gaps: HistoryGap[] = [];
+  const add = (made: Wanted): void => {
+    if (!lists.has(made.key)) lists.set(made.key, made);
+  };
+  for (const ref of refs) {
+    if (!('symbol' in ref)) add(fileWanted(reading, ref.path, ref.line !== undefined));
+    else if (ref.path !== undefined && leavesRepository(ref.path)) gaps.push({ code: 'outside_repository', about: ref.path });
+    else {
+      const found = await sought(reading, ref.symbol, ref.path);
+      if (found.length === 0) gaps.push({ code: 'symbol_not_found', about: ref.symbol });
+      for (const each of found) add(symbolWanted(reading, each));
+    }
+  }
+  return { lists: [...lists.values()], gaps };
 }
 
 export async function whenChanged(deps: HistoryDeps, question: ChangeQuestion): Promise<WhenChanged> {
@@ -253,7 +430,7 @@ export async function whenChanged(deps: HistoryDeps, question: ChangeQuestion): 
 
   const head = (await deps.tree.worktrees()).find((each) => each.path === worktree)?.head ?? null;
   const commit = cursor?.c ?? head;
-  const all = wantedBy(readingOf(deps, worktree, head, commit), refs);
+  const { lists: all, gaps: unfound } = await wantedBy(readingOf(deps, worktree, head, commit), refs);
   const picked = cursor === undefined ? all.slice(0, MAX_LISTS) : all.filter((each) => each.key === cursor.l);
   if (cursor !== undefined && picked.length === 0) return { refused: 'bad_cursor' };
   const offset = cursor?.n ?? 0;
@@ -281,5 +458,5 @@ export async function whenChanged(deps: HistoryDeps, question: ChangeQuestion): 
     });
   }
   const more = cursor === undefined && all.length > MAX_LISTS;
-  return { lists, gaps: more ? [{ code: 'capped', about: '' }] : [] };
+  return { lists, gaps: more ? [...unfound, { code: 'capped', about: '' }] : unfound };
 }

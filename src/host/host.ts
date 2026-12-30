@@ -931,7 +931,17 @@ export function createHost(options: HostOptions): Host {
       const tree = timelineTrees.get(repo.repoDir) ?? repo.tree;
       timelineTrees.set(repo.repoDir, tree);
       const shallow = (): boolean => existsSync(path.join(repo.identity.commonDir, 'shallow'));
-      return historyFor(tenant, { repository: repo.identity.storeId, tree, shallow })(request, root, turn, question);
+      // The module host of the history questions reads the files of commits; it is not disposed under a reading.
+      const parse = async (file: string, text: string, blob: string) => {
+        historyIdle.begin(repo.repoDir);
+        try {
+          const outcome = await historyModuleHost(repo.repoDir).extract(file, text, blob);
+          return outcome.kind === 'facts' ? outcome.facts.symbols : undefined;
+        } finally {
+          historyIdle.end(repo.repoDir);
+        }
+      };
+      return historyFor(tenant, { repository: repo.identity.storeId, tree, shallow, parse })(request, root, turn, question);
     };
     return repoRequest(request, 'code_impact', context, made);
   }

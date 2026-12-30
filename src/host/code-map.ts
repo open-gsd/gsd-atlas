@@ -16,6 +16,7 @@ import {
   createAlphaBackEnd,
   createAlphaStatus,
   createCodeMap,
+  definitionsIn,
   mapStatus,
   whenChanged,
 } from '../code-map/index.ts';
@@ -453,10 +454,10 @@ function renderPage(lists: readonly ChangeList[], whole: readonly HistoryGap[], 
 export const noHistoryTarget = (): Envelope => renderPage([], [{ code: 'no_target', about: '' }], PAGE_COMMITS);
 
 /** `ask history` of one worktree. The Tenant keeps the worktree awake while git runs, and marks the answer. */
-export function historyFor(tenant: Tenant, deps: HistoryDeps) {
+export function historyFor(tenant: Tenant, deps: Omit<HistoryDeps, 'definitions'>) {
   return (request: Request, worktree: string, turn: Turn, question: WhenQuestion): Promise<Envelope> =>
     tenant.withReader(request, worktree, turn, async (view) => {
-      const found = await whenChanged(deps, question);
+      const found = await whenChanged({ ...deps, definitions: definitionsIn(view.at(worktree), worktree, view.config) }, question);
       if (found.refused !== undefined) return errorEnvelope('bad_cursor', CURSOR_REFUSED);
       const { defaultBudgetTokens, hardCeilingTokens } = view.config;
       const budget = Math.min(question.budgetTokens ?? defaultBudgetTokens, hardCeilingTokens);
