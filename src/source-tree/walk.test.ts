@@ -10,6 +10,7 @@ import { describe, it } from 'node:test';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 import { DEFAULT_MAX_STDOUT_BYTES, allowAll, createRealRunner } from '../command-runner/index.ts';
+import { bufferedStdoutBytes } from '../command-runner/real.ts';
 import type { CommandResult, CommandRunner, CommandSpec, CommandStream } from '../command-runner/index.ts';
 import { createTempGitRepo } from '../test-kit/index.ts';
 import type { TempGitRepo } from '../test-kit/index.ts';
@@ -59,16 +60,24 @@ const filesOf = (one: WalkedCommit | undefined): string[] =>
   (one?.files ?? []).map((file) => `${file.status} ${file.path} ${file.before ?? '-'} ${file.after ?? '-'}`);
 
 /** The production runner, keeping what each streamed history run printed and how it ended. */
-function watching(): CommandRunner & { readonly walks: Array<{ spec: CommandSpec; printed: Uint8Array[]; result: Promise<CommandResult> }> } {
+interface Watched {
+  readonly spec: CommandSpec;
+  readonly printed: Uint8Array[];
+  readonly result: Promise<CommandResult>;
+  /** The bytes git printed that the walk has not taken. */
+  readonly unread: () => number;
+}
+
+function watching(): CommandRunner & { readonly walks: Watched[] } {
   const inner = createRealRunner();
-  const walks: Array<{ spec: CommandSpec; printed: Uint8Array[]; result: Promise<CommandResult> }> = [];
+  const walks: Watched[] = [];
   return {
     walks,
     run: (spec, ctx) => inner.run(spec, ctx),
     stream(spec, ctx) {
       const stream = inner.stream(spec, ctx);
       const printed: Uint8Array[] = [];
-      walks.push({ spec, printed, result: stream.result });
+      walks.push({ spec, printed, result: stream.result, unread: () => bufferedStdoutBytes(stream) ?? Number.NaN });
       return {
         result: stream.result,
         kill: () => stream.kill(),
@@ -337,6 +346,39 @@ describe('the walk over past commits', () => {
     t.diagnostic(`grew by ${(walked.grown / MiB).toFixed(1)} MiB; ${(kept / MiB).toFixed(1)} MiB with every commit kept`);
     assert.ok(kept > 16 * MiB);
     assert.equal(held.length, commits);
+  });
+
+  it('a reader that is slower than git keeps what waits bounded', BOUND, async (t) => {
+    const repo = await repository(t);
+    const data = (text: string): string => `data ${String(Buffer.byteLength(text))}\n${text}\n`;
+    const commits = 2_000;
+    let stream = '';
+    for (let n = 1; n <= commits; n += 1) {
+      stream += `commit refs/heads/main\ncommitter Test Author <test@example.invalid> ${String(1_767_225_600 + n)} +0000\n`;
+      stream += `${data(`${String(n)} ${'s'.repeat(4_000)}`)}M 100644 inline f.txt\n${data(`${String(n)}\n`)}`;
+    }
+    await repo.git(['fast-import', '--quiet'], stream);
+    const at = await head(repo);
+    const MiB = 1024 * 1024;
+    const bound = MiB + 64 * 1024;
+    const runner = watching();
+    let seen = 0;
+    let most = 0;
+    for await (const one of walkOf(treeOf(repo, runner), repo.dir, { commit: at })) {
+      const watched = runner.walks[0] as Watched;
+      if (seen === 0) {
+        assert.ok(one.subject.startsWith(`${String(commits)} `));
+        // The reader stays at the first commit while the same history is read once more from its start to its end.
+        while (watched.unread() <= MiB) await new Promise((resolve) => setTimeout(resolve, 5));
+        assert.equal((await collect(walkOf(treeOf(repo), repo.dir, { commit: at }))).length, commits);
+      }
+      most = Math.max(most, watched.unread());
+      seen += 1;
+    }
+    assert.equal(seen, commits);
+    t.diagnostic(`most unread bytes of ${String(Buffer.concat(runner.walks[0]?.printed ?? []).length)} printed: ${String(most)}`);
+    assert.ok(most <= bound, `${String(most)} bytes waited for the reader`);
+    assert.equal((await runner.walks[0]?.result)?.ok, true);
   });
 
   it('reads a history of 6,000 commits whole', BOUND, async (t) => {
