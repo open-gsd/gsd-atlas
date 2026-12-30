@@ -335,3 +335,82 @@ test('tool and CLI give the same history answer', async (t) => {
   assert.equal(symbol.symbol, 'version');
   assert.equal(symbol.total, 12);
 });
+
+interface ChangedSince {
+  readonly from: { readonly commit: string | null; readonly noted_at?: number } | null;
+  readonly files: ReadonlyArray<{ readonly path: string; readonly status: string; readonly uncommitted: boolean }>;
+  readonly total: number;
+  readonly symbols: ReadonlyArray<{ readonly path: string; readonly added: string[]; readonly removed: string[]; readonly changed: string[] }>;
+  readonly commits: readonly Row[];
+  readonly gaps: Changes['gaps'];
+}
+
+function since(envelope: Envelope): ChangedSince {
+  assert.equal(envelope.ok, true, JSON.stringify(envelope.diagnostics));
+  const { result } = envelope.data as { readonly result: ChangedSince | null };
+  assert.equal(Array.isArray(result?.files), true, `the answer has files: ${JSON.stringify(envelope).slice(0, 400)}`);
+  return result as ChangedSince;
+}
+
+const filesOf = (envelope: Envelope): string[] => since(envelope).files.map((file) => `${file.status} ${file.path}`);
+const gapsOf = (envelope: Envelope): string[] => since(envelope).gaps.map((gap) => gap.code);
+
+test('since the start of this session', async (t) => {
+  const { server, repo, env, outside } = await serve(t, twelveCommits);
+  const tool = (await server.listTools()).find((each) => each.name === 'atlas_history');
+  assert.ok(JSON.stringify(tool).includes('"since"'), 'atlas_history takes `since`');
+  const session = { surface: 'claude-code', session_id: 'session-e2e', caller: 'agent', worktree: repo.dir };
+  // Changed before the session began, and left so.
+  repo.write('b.ts', 'export const other = 1;\n');
+  const tell = async (event: Record<string, unknown>): Promise<void> => {
+    const { envelope } = await server.callTool('atlas_tell', { ...event, session });
+    assert.equal(envelope.ok, true, JSON.stringify(envelope.diagnostics));
+  };
+  await tell({ id: 'start-1', kind: 'session_start' });
+  // Its reply lets the edit run, so the start is noted by now.
+  await tell({ id: 'edit-1', kind: 'before_action', action: 'edit', paths: ['a.ts'] });
+  const start = (await repo.git(['rev-parse', 'HEAD'])).trim();
+  await commit(repo, 'change 12', { 'a.ts': version(12) });
+  repo.write('new.ts', 'export function added(): number {\n  return 1;\n}\n');
+
+  const answer = await history(server, { since: 'session', session });
+  assert.deepEqual(filesOf(answer), ['changed a.ts', 'added new.ts']);
+  assert.deepEqual(
+    since(answer).files.map((file) => file.uncommitted),
+    [false, true],
+  );
+  assert.equal(since(answer).from?.commit, start);
+  assert.deepEqual(since(answer).symbols, [
+    { path: 'a.ts', added: [], removed: [], changed: ['version'] },
+    { path: 'new.ts', added: ['added'], removed: [], changed: [] },
+  ]);
+  const [row] = since(answer).commits;
+  assert.equal(since(answer).commits.length, 1);
+  assert.equal(messageOf(answer, row as Row), 'change 12');
+  assert.equal(JSON.stringify(answer.data).includes('change 12'), false);
+  assert.match(since(answer).gaps.find((gap) => gap.code === 'since_first_seen')?.text ?? '', /first event or question/);
+
+  // Named by its id, from a question of no session, and the paths narrow it.
+  assert.deepEqual(filesOf(await history(server, { since: 'session:session-e2e' })), ['changed a.ts', 'added new.ts']);
+  assert.deepEqual(filesOf(await history(server, { since: 'session:session-e2e', paths: ['a.ts'] })), ['changed a.ts']);
+  assert.deepEqual(gapsOf(await history(server, { since: 'session' })), ['since_no_session']);
+  assert.deepEqual(gapsOf(await history(server, { since: 'session:never-seen' })), ['unknown_session']);
+  assert.deepEqual(gapsOf(await history(server, { since: 'HEAD', symbols: ['version'] })), ['since_no_symbols']);
+
+  const runner = createRealRunner({ decide: allowAll });
+  const decoder = new TextDecoder();
+  for (const [flag, args] of [
+    ['session:session-e2e', { since: 'session:session-e2e' }],
+    [start, { since: start }],
+    ['session', { since: 'session' }],
+  ] as const) {
+    const run = await runner.run({ executable: process.execPath, args: [CLI_BIN, 'ask', 'history', '--since', flag, '--repo', repo.dir], cwd: outside, env });
+    assert.equal(run.exitCode, 0, decoder.decode(run.stderr));
+    const call = await server.callTool('atlas_history', { ...args, worktree: repo.dir });
+    assert.equal(maskNonce(decoder.decode(run.stdout).trim()), maskNonce(call.result.content[0]?.text ?? ''), flag);
+  }
+
+  // Only `atlas_history` reads it: another question refuses it, and does not answer as if it had not been given.
+  const refused = await server.callTool('atlas_impact', { paths: ['a.ts'], since: 'HEAD' });
+  assert.equal(refused.envelope.ok, false);
+});
