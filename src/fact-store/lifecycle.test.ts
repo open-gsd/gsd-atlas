@@ -1,5 +1,6 @@
 /**
- * Collection of retired versions and unused names (STO-05, D-16, plan 02-18). Real SQLite in a temp directory,
+ * Collection of retired versions and unused names (STO-05, D-16, plan 02-18), and the record of when each worktree
+ * was last used, with forgetting one whole (ADR 65 section 2, MAP-15). Real SQLite in a temp directory,
  * a fake clock and a fake `gitHas`, through the public FactStore interface; the only internals used are the
  * test hook that lets a commit land between `collect`'s selection and its delete, and a read-only connection
  * that counts rows.
@@ -11,7 +12,8 @@ import type { FileFacts, Span } from '../facts/index.ts';
 import { openDatabase } from '../sqlite/index.ts';
 import type { DriverName } from '../sqlite/index.ts';
 import { FakeClock, makeTempDir, realPath } from '../test-kit/index.ts';
-import { WriterBusy } from './errors.ts';
+import { overlaySnapshotId } from './cache.ts';
+import { UnknownWorktree, WriterBusy } from './errors.ts';
 import { lifecycleTestHooks, resetLifecycleTestHooks } from './lifecycle.ts';
 import { DEFAULT_GC_GRACE_MS, openFactStore } from './open.ts';
 import type { StoreOpenOptions } from './open.ts';
@@ -496,6 +498,201 @@ for (const driver of ['node:sqlite', 'better-sqlite3'] as const satisfies readon
         } finally {
           await store.close();
         }
+      });
+    });
+  });
+}
+
+/** Run `sql` on a writable connection of its own, as an earlier gsd-atlas or a finished compiler run would have. */
+async function change(rig: Rig, driver: DriverName, sql: string): Promise<void> {
+  const db = await openDatabase(rig.file, { driver });
+  try {
+    db.exec(sql);
+  } finally {
+    db.close();
+  }
+}
+
+/** One overlay per worktree, so that each has a snapshot id of its own unless its content is that of another. */
+async function overlays(store: FactStore, worktrees: Readonly<Record<string, Readonly<Record<string, string>>>>): Promise<void> {
+  const writer = store.writer();
+  try {
+    for (const [worktree, files] of Object.entries(worktrees)) {
+      for (const [filePath, hash] of Object.entries(files)) {
+        await writer.commitFile({ worktree, path: filePath, hash, facts: facts(filePath, hash, [`in_${hash.slice(-2)}`]) });
+      }
+      await writer.setOverlay(worktree, 'refs/heads/x', new Map(Object.entries(files)));
+    }
+  } finally {
+    writer.release();
+  }
+}
+
+/** The compiler was asked about one site under the snapshot of `files`. */
+const answered = (rig: Rig, driver: DriverName, files: Readonly<Record<string, string>>): Promise<void> =>
+  change(
+    rig,
+    driver,
+    `INSERT OR IGNORE INTO resolved_asked (snapshot, context_id, site_path, start_line, start_column, end_line, end_column, name)
+     VALUES ('${overlaySnapshotId(new Map(Object.entries(files)))}', 1, 'a.ts', 1, 0, 2, 0, 'x')`,
+  );
+
+const answersUnder = (rig: Rig, files: Readonly<Record<string, string>>): Promise<number> =>
+  rig.count(`SELECT count(*) AS n FROM resolved_asked WHERE snapshot = '${overlaySnapshotId(new Map(Object.entries(files)))}'`);
+
+const worktreesOf = async (store: FactStore): Promise<readonly string[]> => (await store.status()).worktrees.map((entry) => entry.worktree);
+
+const USE_TABLE = "SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'worktree_use'";
+
+function assertRecords(store: FactStore): void {
+  assert.equal(typeof store.recordUse, 'function', 'the store can record a use');
+  assert.equal(typeof store.worktreeUse, 'function', 'the store can say when each worktree was used');
+  assert.equal(typeof store.forgetWorktree, 'function', 'the store can forget one worktree');
+}
+
+for (const driver of ['node:sqlite', 'better-sqlite3'] as const satisfies readonly DriverName[]) {
+  describe(`the record of use and forgetting one worktree (${driver})`, () => {
+    it('a use keeps the later time, and since when a folder is gone is set and cleared', async () => {
+      await withRig(driver, async (rig) => {
+        const store = await rig.open();
+        assertRecords(store);
+        assert.deepStrictEqual(await store.worktreeUse(), []);
+        await store.recordUse([{ worktree: '/w/b', at: 200 }, { worktree: '/w/a', at: 100 }]);
+        await store.recordUse([{ worktree: '/w/b', at: 150 }]);
+        assert.deepStrictEqual(await store.worktreeUse(), [
+          { worktree: '/w/a', lastUsedAt: 100, goneSince: null },
+          { worktree: '/w/b', lastUsedAt: 200, goneSince: null },
+        ]);
+
+        await store.recordUse([{ worktree: '/w/a', at: 300, goneSince: 310 }]);
+        await store.recordUse([{ worktree: '/w/a', at: 400 }]);
+        assert.deepStrictEqual((await store.worktreeUse())[0], { worktree: '/w/a', lastUsedAt: 400, goneSince: 310 }, 'not named: kept');
+        await store.recordUse([{ worktree: '/w/a', at: 100, goneSince: null }]);
+        assert.deepStrictEqual((await store.worktreeUse())[0], { worktree: '/w/a', lastUsedAt: 400, goneSince: null });
+        await store.close();
+
+        const again = await rig.open();
+        assert.equal((await again.worktreeUse()).length, 2, 'the record outlives the process');
+      });
+    });
+
+    it('forgetting a worktree keeps what another one uses', async () => {
+      await withRig(driver, async (rig) => {
+        const store = await rig.open();
+        assertRecords(store);
+        const shared = { 'a.ts': H(1) };
+        const own = { 'a.ts': H(2), 'b.ts': H(1) };
+        await overlays(store, { main: shared, twin: shared, gone: own });
+        await answered(rig, driver, shared);
+        await answered(rig, driver, own);
+        await store.recordUse(['main', 'twin', 'gone'].map((worktree) => ({ worktree, at: 1000 })));
+
+        await store.forgetWorktree('gone');
+        await store.forgetWorktree('twin');
+
+        assert.deepStrictEqual(await worktreesOf(store), ['main']);
+        await assert.rejects(store.at('gone').find('in_02'), UnknownWorktree);
+        assert.equal((await store.at('main').find('in_01')).data.length, 1, 'the facts another worktree uses stay');
+        assert.equal(await rig.count("SELECT count(*) AS n FROM files WHERE state = 'live'"), 1);
+        assert.equal(await rig.count("SELECT count(*) AS n FROM files WHERE state = 'retired'"), 1, 'its own version waits for collection');
+        assert.equal(await answersUnder(rig, own), 0, 'the answers only it used are gone');
+        assert.equal(await answersUnder(rig, shared), 1, 'those another worktree uses stay');
+        assert.deepStrictEqual(
+          (await store.worktreeUse()).map((use) => use.worktree),
+          ['main'],
+        );
+      });
+    });
+
+    it('a forget that fails in the middle leaves the overlay and the record as they were', async () => {
+      await withRig(driver, async (rig) => {
+        const store = await rig.open();
+        assertRecords(store);
+        const files = { 'a.ts': H(1) };
+        await overlays(store, { gone: files });
+        await answered(rig, driver, files);
+        await store.recordUse([{ worktree: 'gone', at: 1000 }]);
+        const before = await store.status();
+        lifecycleTestHooks.onForget = () => {
+          throw new Error('interrupted');
+        };
+
+        await assert.rejects(store.forgetWorktree('gone'), /interrupted/);
+
+        assert.deepStrictEqual((await store.status()).worktrees, before.worktrees);
+        assert.equal((await store.at('gone').find('in_01')).data.length, 1);
+        assert.equal(await rig.count("SELECT count(*) AS n FROM files WHERE state = 'live'"), 1);
+        assert.equal(await answersUnder(rig, files), 1);
+        assert.equal((await store.worktreeUse()).length, 1);
+      });
+    });
+
+    it('forgetting a worktree the store does not know changes nothing', async () => {
+      await withRig(driver, async (rig) => {
+        const store = await rig.open();
+        assertRecords(store);
+        const files = { 'a.ts': H(1) };
+        await overlays(store, { main: files });
+        await answered(rig, driver, { 'a.ts': H(9) });
+        await store.recordUse([{ worktree: 'main', at: 1000 }]);
+        const before = await store.status();
+
+        await store.forgetWorktree('/nowhere');
+
+        assert.deepStrictEqual(await store.status(), before);
+        assert.equal(await answersUnder(rig, { 'a.ts': H(9) }), 1, 'no cache row is touched either');
+        assert.equal((await store.worktreeUse()).length, 1);
+      });
+    });
+
+    it('a follower neither records a use nor forgets', async () => {
+      await withRig(driver, async (rig) => {
+        const leader = await rig.open({ lease: 'acquire' });
+        await overlays(leader, { main: { 'a.ts': H(1) } });
+        const follower = await rig.open({ lease: 'acquire' });
+        assertRecords(follower);
+        await assert.rejects(async () => follower.recordUse([{ worktree: 'main', at: 1 }]), WriterBusy);
+        await assert.rejects(async () => follower.forgetWorktree('main'), WriterBusy);
+        assert.deepStrictEqual(await worktreesOf(leader), ['main']);
+      });
+    });
+
+    it('a store made before the record existed gains it on the next open, with its rows and version kept', async () => {
+      await withRig(driver, async (rig) => {
+        const first = await rig.open();
+        await overlays(first, { '/w/a': { 'a.ts': H(1) }, '/w/b': { 'a.ts': H(2) } });
+        const before = await first.status();
+        await first.close();
+        await change(rig, driver, 'DROP TABLE IF EXISTS worktree_use');
+
+        const store = await rig.open();
+
+        assert.equal(await rig.count(USE_TABLE), 1);
+        assert.equal((await store.status()).schemaVersion, before.schemaVersion);
+        assert.equal(before.schemaVersion, 2);
+        assert.deepStrictEqual((await store.status()).worktrees, before.worktrees);
+        assert.equal((await store.at('/w/b').find('in_02')).data.length, 1);
+        assert.deepStrictEqual(await store.worktreeUse(), [], 'nothing is known about their use yet');
+      });
+    });
+
+    it('a follower that takes over a store without the record makes it', async () => {
+      await withRig(driver, async (rig) => {
+        const leader = await rig.open({ lease: 'acquire' });
+        await overlays(leader, { main: { 'a.ts': H(1) } });
+        let tookOver = (): void => {};
+        const leading = new Promise<void>((resolve) => {
+          tookOver = resolve;
+        });
+        const follower = await rig.open({ lease: 'acquire', takeover: { retryMinMs: 10, retryMaxMs: 10 }, onLeaseChange: () => tookOver() });
+        await change(rig, driver, 'DROP TABLE IF EXISTS worktree_use');
+        await leader.close();
+        await rig.clock.advance(10);
+        await leading;
+
+        assert.equal(await rig.count(USE_TABLE), 1);
+        await follower.recordUse([{ worktree: 'main', at: 5 }]);
+        assert.equal((await follower.worktreeUse()).length, 1);
       });
     });
   });
