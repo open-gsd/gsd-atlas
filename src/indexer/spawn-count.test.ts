@@ -159,3 +159,18 @@ describe('git spawns for writes in a nested worktree (MAP-17)', () => {
     assert.equal(world.indexer.status().nestedDropped, 1);
   });
 });
+
+describe('git spawns of the regular check', () => {
+  it('with no worktree awake, one round starts one git process, however many worktrees there are', async (t) => {
+    const { world, runner } = await nestedWorld(t);
+    for (const branch of ['one', 'two', 'three']) await world.addWorktree(branch);
+    await world.indexer.start({ worktrees: [] });
+    runner.reset();
+
+    await world.clock.advance(DEFAULT_INDEXER_CONFIG.idleReconcileIntervalMs);
+    // A detach takes its turn after the check.
+    await world.indexer.detach(world.dir);
+
+    assert.deepEqual(sequence(runner), ['worktree']);
+  });
+});

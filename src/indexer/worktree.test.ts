@@ -6,7 +6,8 @@ import type { TestContext } from 'node:test';
 import { UnknownWorktree } from '../fact-store/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { makeTempDir, realPath } from '../test-kit/index.ts';
-import { DEFAULT_INDEXER_CONFIG, createManualEventSource, gitDirNameOf, isInside } from './index.ts';
+import { DEFAULT_INDEXER_CONFIG, createManualEventSource, createParcelEventSource, gitDirNameOf, isInside } from './index.ts';
+import type { GitSourceEvent } from './index.ts';
 import {
   SpyClock,
   THREE_FILES,
@@ -18,7 +19,7 @@ import {
 } from './harness.test.ts';
 import type { EngineLog, World } from './harness.test.ts';
 
-const { debounceMs } = DEFAULT_INDEXER_CONFIG;
+const { debounceMs, idleReconcileIntervalMs } = DEFAULT_INDEXER_CONFIG;
 
 /** Wait until no Reconcile is running; a HEAD or worktrees event starts its run synchronously. */
 const idle = (world: World): Promise<void> =>
@@ -1012,5 +1013,135 @@ describe('events below a nested worktree are dropped by their path (MAP-17)', ()
     await eventually(async () => world.indexer.status().queued === 1, 'the path to be looked at again');
     await world.clock.advance(debounceMs);
     await eventually(async () => (await namesIn(world, world.dir, 'in_between')) === 1, 'the main checkout to index it');
+  });
+});
+
+describe('the regular check keeps the worktrees right without an event (MAP-08)', () => {
+  it('a worktree added without an event is found by the regular check', async (t) => {
+    const manual = createManualEventSource();
+    const world = await makeWorld(t, { files: THREE_FILES, source: manual.source });
+    await world.indexer.start();
+    const added = await world.addWorktree('unheard');
+
+    await world.clock.advance(idleReconcileIntervalMs);
+
+    await eventually(async () => (await namesIn(world, added, 'helper')) === 1, 'the new worktree to be indexed');
+    assert.equal(manual.subscriptions(), 2);
+  });
+
+  it('one removed without an event is dropped, and one added is not woken, when only named ones are covered', async (t) => {
+    const manual = createManualEventSource();
+    const world = await makeWorld(t, { files: THREE_FILES, source: manual.source });
+    const asleep = await world.addWorktree('asleep');
+    await world.indexer.build(asleep);
+    await world.indexer.start({ worktrees: [world.dir] });
+    await world.repo.git(['worktree', 'remove', '--force', asleep]);
+    const added = await addNested(world, 'late');
+
+    await world.clock.advance(idleReconcileIntervalMs);
+
+    await eventually(async () => (await namesIn(world, asleep, 'helper')) === null, 'the overlay of the removed one to be dropped');
+    // An attach takes its turn after the check.
+    await world.indexer.attach(world.dir);
+    manual.emit(world.dir, '.claude/worktrees/late/x.toy');
+    assert.equal(world.indexer.status().nestedDropped, 1, 'the new one is known');
+    assert.equal(await namesIn(world, added, 'helper'), null, 'and it was not woken');
+    assert.equal(manual.subscriptions(), 1);
+  });
+
+  it('a HEAD that changed without an event is reconciled by the regular check', async (t) => {
+    const manual = createManualEventSource();
+    const world = await makeWorld(t, { files: THREE_FILES, source: manual.source });
+    const awake = await world.addWorktree('awake');
+    await world.indexer.start({ worktrees: [awake] });
+    await world.repo.git(['-C', awake, 'checkout', '--quiet', '-b', 'other']);
+    writeFiles(awake, { 'a.toy': 'fn main {\n}\nfn on_other {\n}\n' });
+    await world.repo.git(['-C', awake, 'commit', '--quiet', '-am', 'other']);
+
+    await world.clock.advance(idleReconcileIntervalMs);
+
+    await eventually(async () => (await namesIn(world, awake, 'on_other')) === 1, 'the awake worktree to be reconciled');
+  });
+
+  it('a check that cannot list the worktrees leaves the list as it was', async (t) => {
+    const manual = createManualEventSource();
+    let broken = false;
+    let refused = 0;
+    const world = await makeWorld(t, {
+      files: THREE_FILES,
+      source: manual.source,
+      wrapTree: (tree) => ({
+        ...tree,
+        worktrees: () => {
+          if (!broken) return tree.worktrees();
+          refused += 1;
+          return Promise.reject(new Error('git cannot be asked'));
+        },
+      }),
+    });
+    await addNested(world, 'a');
+    await world.indexer.start({ worktrees: [world.dir] });
+
+    broken = true;
+    await world.clock.advance(idleReconcileIntervalMs);
+    await eventually(async () => refused > 0, 'the list to be asked for');
+    await idle(world);
+    broken = false;
+
+    manual.emit(world.dir, '.claude/worktrees/a/x.toy');
+    assert.equal(world.indexer.status().nestedDropped, 1);
+  });
+});
+
+describe('a look at the git directory reads only what changed', () => {
+  /** A git directory with `count` linked worktrees, as files only: the look reads nothing else. */
+  function gitDirWith(t: TestContext, count: number): string {
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    const common = realPath(tmp.path);
+    fs.writeFileSync(path.join(common, 'HEAD'), 'ref: refs/heads/main\n');
+    for (let n = 0; n < count; n += 1) {
+      const dir = path.join(common, 'worktrees', `w${String(n)}`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'HEAD'), `ref: refs/heads/w${String(n)}\n`);
+      fs.writeFileSync(path.join(dir, 'gitdir'), `/nowhere/w${String(n)}/.git\n`);
+    }
+    return common;
+  }
+
+  it('with 300 linked worktrees it opens only the file that changed, and reports that HEAD', async (t) => {
+    const common = gitDirWith(t, 300);
+    let batch = (): void => {};
+    const source = createParcelEventSource({
+      platform: 'darwin',
+      watcher: () =>
+        Promise.resolve({
+          subscribe: (_dir, fn) => {
+            batch = () => void fn(null, []);
+            return Promise.resolve({ unsubscribe: () => Promise.resolve() });
+          },
+          writeSnapshot: (_dir, snapshot) => Promise.resolve(snapshot),
+          getEventsSince: () => Promise.resolve([]),
+        }),
+    });
+    const seen: GitSourceEvent[] = [];
+    const unsubscribe = await source.subscribeGit(common, (event) => void seen.push(event));
+    t.after(unsubscribe);
+
+    const opened = t.mock.method(fs, 'openSync');
+    const openedHere = (): string[] =>
+      opened.mock.calls.map((call) => String(call.arguments[0])).filter((file) => file.startsWith(common));
+    batch();
+    assert.deepEqual(openedHere(), [], 'nothing changed, so nothing is opened');
+    assert.deepEqual(seen, []);
+
+    // As git writes it: a new file renamed over the old one.
+    const head = path.join(common, 'worktrees', 'w150', 'HEAD');
+    fs.writeFileSync(`${head}.lock`, 'ref: refs/heads/another\n');
+    fs.renameSync(`${head}.lock`, head);
+    opened.mock.resetCalls();
+    batch();
+    assert.deepEqual(openedHere(), [head]);
+    assert.deepEqual(seen, [{ kind: 'head', gitDirName: 'w150' }]);
   });
 });
