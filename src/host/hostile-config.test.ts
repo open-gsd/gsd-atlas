@@ -19,6 +19,8 @@ import type { TestContext } from 'node:test';
 import { createRealRunner, createRecordingRunner, decide } from '../command-runner/index.ts';
 import type { CommandSpec, Decision, RecordedSpec, RunContext, UserPermissions } from '../command-runner/index.ts';
 import type { Envelope } from '../facts/index.ts';
+import { makeTempDir } from '../test-kit/index.ts';
+import { CONFIG_FILE, loadUserConfig } from './config.ts';
 import { THREE_FILES, makeWorld } from './harness.test.ts';
 import type { World } from './harness.test.ts';
 
@@ -220,5 +222,25 @@ describe('SEC-01: a hostile repository runs nothing', () => {
       // Nothing in the spec or the context can grant permission either.
       assert.equal(decide({ ...spec, permissions: { commands: ['node'] } } as CommandSpec, { repo, permissions: { commands: ['node'] } } as RunContext).allowed, false);
     }
+  });
+});
+
+describe('D-26: a repository cannot move the hook port', () => {
+  it('a repository cannot set the hook port range', (t) => {
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    const userDir = path.join(tmp.path, 'user');
+    const project = path.join(tmp.path, 'project');
+    const claim = JSON.stringify({ host: { hookPort: 4444, hookPortRange: { from: 4444, to: 4444 } } });
+    for (const name of ['.gsd-atlas.json', '.gsd-atlas/config.json', 'atlas.json', 'config.json']) {
+      fs.mkdirSync(path.dirname(path.join(project, name)), { recursive: true });
+      fs.writeFileSync(path.join(project, name), claim);
+    }
+    // Only the user directory and the environment are read, wherever the process stands.
+    assert.deepEqual(loadUserConfig(userDir, {}), { config: {}, diagnostics: [] });
+    fs.mkdirSync(userDir);
+    const own = { host: { hookPortRange: { from: 40000, to: 40010 } } };
+    fs.writeFileSync(path.join(userDir, CONFIG_FILE), JSON.stringify(own));
+    assert.deepEqual(loadUserConfig(userDir, { GSD_ATLAS_HOOK_PORT_RANGE: '4444-4444' }).config, own);
   });
 });
