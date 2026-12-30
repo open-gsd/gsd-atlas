@@ -260,6 +260,12 @@ test('every text an agent reads is in the inventory', () => {
   }
 });
 
+test('the sentences of the front matter of an okf file are measured at their places', (t) => {
+  const front = '---\ntype: Decision\nx-atlas-verdict:\n  verdict: keep\n  evidence:\n    - "Atlas waits; then it answers."\n---';
+  const folder = repository(t, { '.claude/CLAUDE.md': '# Atlas\n', 'okf/a.md': `${front}\n\nAtlas waits.\n` });
+  assert.deepEqual(faultsOf(fileTexts(folder), []), ['okf/a.md 6:19 semicolon ;']);
+});
+
 test('a text outside the pending list is named with rule and place', () => {
   const faults = faultsOf([given('a#long', 'Atlas waits; then it answers.'), given('a#short', 'Atlas waits.')], []);
   assert.deepEqual(faults, ['a#long 1:12 semicolon ;']);
