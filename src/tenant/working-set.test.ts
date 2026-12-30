@@ -94,7 +94,7 @@ function world(...roots: string[]): World {
 
 const asleep = (worktree: string): WorktreeState => ({ worktree, state: 'asleep', reason: 'not_used_yet' });
 const awake = (worktree: string): WorktreeState => ({ worktree, state: 'awake', reason: 'requested' });
-const USABLE = { usable: true } as const;
+const USABLE = { usable: true, settled: true } as const;
 
 /** Wait for work that is already in flight. */
 async function turns(): Promise<void> {
@@ -113,10 +113,10 @@ describe('Working Set', () => {
 
   it('a request wakes its own worktree and no other', async () => {
     const { set, calls } = world('/w/a', '/w/b', '/w/c');
-    assert.deepEqual(await set.use('/w/b'), USABLE);
+    assert.deepEqual(await request(set, '/w/b'), USABLE);
     assert.deepEqual(calls, ['wake /w/b']);
     assert.deepEqual(set.status(), [asleep('/w/a'), awake('/w/b'), asleep('/w/c')]);
-    assert.deepEqual(await set.use('/w/b'), USABLE);
+    assert.deepEqual(await request(set, '/w/b'), USABLE);
     assert.deepEqual(calls, ['wake /w/b'], 'an awake worktree is not woken again');
   });
 
@@ -125,12 +125,11 @@ describe('Working Set', () => {
     const release = hold('/w/a');
     const first = set.use('/w/a');
     const second = set.use('/w/a');
-    assert.equal(second, first, 'the second request gets the same promise');
     await turns();
     assert.deepEqual(set.status(), [{ worktree: '/w/a', state: 'waking', reason: 'requested' }]);
     const third = set.use('/w/a');
     release();
-    assert.deepEqual(await Promise.all([first, second, third]), [USABLE, USABLE, USABLE]);
+    assert.deepEqual((await Promise.all([first, second, third])).map(answerOf), [USABLE, USABLE, USABLE]);
     assert.deepEqual(calls, ['wake /w/a']);
     assert.deepEqual(set.status(), [awake('/w/a')]);
   });
@@ -138,12 +137,12 @@ describe('Working Set', () => {
   it('a failed wake stops no other worktree', async () => {
     const w = world('/w/a', '/w/b');
     const broken = w.break('/w/a');
-    assert.deepEqual(await w.set.use('/w/a'), { usable: false, reason: 'wake_failed' });
-    assert.deepEqual(await w.set.use('/w/b'), USABLE);
+    assert.deepEqual(await request(w.set, '/w/a'), { usable: false, reason: 'wake_failed', settled: true });
+    assert.deepEqual(await request(w.set, '/w/b'), USABLE);
     assert.deepEqual(w.set.status(), [{ worktree: '/w/a', state: 'asleep', reason: 'wake_failed' }, awake('/w/b')]);
     assert.equal(JSON.stringify(w.set.status()).includes('secret'), false, 'no error text in a reason');
     broken.heal();
-    assert.deepEqual(await w.set.use('/w/a'), USABLE, 'the next request tries again');
+    assert.deepEqual(await request(w.set, '/w/a'), USABLE, 'the next request tries again');
     assert.deepEqual(w.calls, ['wake /w/a', 'wake /w/b', 'wake /w/a']);
   });
 
@@ -151,7 +150,7 @@ describe('Working Set', () => {
     const { set, calls } = world();
     await set.tidy();
     assert.deepEqual(set.status(), []);
-    assert.deepEqual(await set.use('/w/new'), { usable: false, reason: 'not_used_yet' });
+    assert.deepEqual(await request(set, '/w/new'), { usable: false, reason: 'not_used_yet', settled: true });
     assert.deepEqual(calls, []);
     assert.deepEqual(set.status(), []);
   });
@@ -181,7 +180,7 @@ describe('Working Set', () => {
   it('a follower wakes nothing and says why', async () => {
     const w = world('/w/a', '/w/b');
     w.leader = false;
-    assert.deepEqual(await w.set.use('/w/a'), { usable: false, reason: 'follower' });
+    assert.deepEqual(await request(w.set, '/w/a'), { usable: false, reason: 'follower', settled: true });
     assert.deepEqual(w.calls, []);
     assert.deepEqual(w.set.status(), [
       { worktree: '/w/a', state: 'asleep', reason: 'follower' },
@@ -216,7 +215,7 @@ const answerOf = (used: Usable): Record<string, unknown> => Object.fromEntries(O
 /** One request that is answered and done. */
 async function request(set: WorkingSet, root: string): Promise<Record<string, unknown>> {
   const used = await set.use(root);
-  used.release?.();
+  used.release();
   return answerOf(used);
 }
 
@@ -256,8 +255,8 @@ describe('Working Set: sleep, wake and the bounded wait', () => {
     await w.clock.advance(31 * 60 * 1000);
     await w.set.tidy();
     assert.deepEqual(sleepsOf(w.calls), [], 'a request is in flight');
-    used.release?.();
-    used.release?.();
+    used.release();
+    used.release();
     await w.clock.advance(SLEEP_AFTER);
     await w.set.tidy();
     assert.deepEqual(sleepsOf(w.calls), [], 'the time counts from the end of the request');
@@ -404,7 +403,10 @@ describe('Working Set: one folder has one name', () => {
     const others = [link, ...spellings(root).filter((each) => fs.existsSync(each))];
     if (process.platform === 'darwin') assert.equal(others.length, 3, 'macOS reads all of them as one folder');
     const all = await Promise.all(others.map((each) => set.use(each)));
-    assert.deepEqual(all, others.map(() => USABLE));
+    assert.deepEqual(
+      all.map(answerOf),
+      others.map(() => USABLE),
+    );
     assert.deepEqual(calls, [`wake ${root}`], 'one wake, under the spelling the store knows');
     assert.deepEqual(set.status(), [awake(root)]);
   });
@@ -412,7 +414,7 @@ describe('Working Set: one folder has one name', () => {
   it('a store that knows a worktree by another spelling still wakes it once', async (t) => {
     const { root, link } = folder(t);
     const { set, calls } = world(link);
-    assert.deepEqual(await set.use(root), USABLE);
+    assert.deepEqual(await request(set, root), USABLE);
     assert.deepEqual(calls, [`wake ${link}`]);
     assert.deepEqual(set.status(), [awake(link)]);
   });

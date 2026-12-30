@@ -651,6 +651,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
 
   const workingSet = createWorkingSet({
     clock,
+    limits: tuning,
     wake,
     sleep: async (root) => {
       await indexer?.detach(root);

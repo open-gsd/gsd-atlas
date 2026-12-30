@@ -1,7 +1,10 @@
 /**
  * The Working Set (ADR 65 section 1): how much effort each worktree of one repository gets, and the only place that
- * starts work for one. A worktree the store knows is asleep until a request names it. It starts nothing by itself: the
- * Tenant passes the functions that wake and put to sleep, and what the store and git know.
+ * starts work for one. A worktree the store knows is asleep until a request names it, and falls asleep again when no
+ * request has named it for a while. It starts nothing by itself: the Tenant passes the functions that wake and put to
+ * sleep, and what the store and git know, and calls `tidy` when unused worktrees are to be put to sleep.
+ *
+ * A request waits a bounded time for a wake. The wake goes on after that, and the answer says that it was not waited for.
  *
  * One folder has one name. A worktree may be named through a link, in another letter case or with an accented letter in
  * two parts; all of them are compared by the real path the file system gives, and the root is kept as the store spells it.
@@ -10,9 +13,10 @@ import fs from 'node:fs';
 
 import type { Clock } from '../facts/index.ts';
 import type { WorktreeInfo } from '../source-tree/index.ts';
+import type { TenantTuning } from './types.ts';
 
 /** Why a worktree is in its state. A closed list of words: no file name and no error text ever goes into a reason. */
-export const WORKTREE_REASONS = ['not_used_yet', 'requested', 'wake_failed', 'follower'] as const;
+export const WORKTREE_REASONS = ['not_used_yet', 'requested', 'idle', 'wake_failed', 'sleep_failed', 'follower'] as const;
 export type WorktreeReason = (typeof WORKTREE_REASONS)[number];
 
 export interface WorktreeState {
@@ -22,11 +26,23 @@ export interface WorktreeState {
   readonly reason: WorktreeReason;
 }
 
+/** Whether a worktree can be answered from, or why it cannot. */
+type Outcome = { readonly usable: true } | { readonly usable: false; readonly reason: WorktreeReason };
+
 /** What `use` settles with. */
-export type Usable = { readonly usable: true } | { readonly usable: false; readonly reason: WorktreeReason };
+export type Usable = Outcome & {
+  /** False when the wait ran out: the wake goes on, and an answer given now may lag the working tree. */
+  readonly settled: boolean;
+  /** The request is done. The time to sleep counts from here. Safe to call twice. */
+  release(): void;
+};
 
 export interface WorkingSetDeps {
   readonly clock: Clock;
+  /** How long a worktree stays awake without a request, and the longest one request waits for a wake. */
+  readonly limits: Pick<TenantTuning, 'worktreeSleepAfterMs' | 'wakeWaitMs'>;
+  /** A shorter wait while the process itself is still starting; undefined once it has started. */
+  startingWaitMs?(): number | undefined;
   /** Start work for the root: watch it and Reconcile it. */
   wake(root: string): Promise<void>;
   /** End the work for the root. */
@@ -40,22 +56,40 @@ export interface WorkingSetDeps {
 }
 
 export interface WorkingSet {
-  /** Somebody works in this worktree. Settles when it can be answered from, or says why it cannot. */
+  /**
+   * Somebody works in this worktree. Settles when it can be answered from, says why it cannot, or gives up waiting. The
+   * worktree stays awake until the result is released.
+   */
   use(root: string): Promise<Usable>;
-  /** Compare with what the store and git know. Safe to call at any time. */
+  /** Keep the worktree from falling asleep while work runs there, without waking it. Call the result to end. */
+  hold(root: string): Promise<() => void>;
+  /** Compare with what the store and git know, then put unused worktrees to sleep. Safe to call at any time. */
   tidy(): Promise<void>;
   /** Each known worktree, its state and the reason for it, ordered by root in code units. */
   status(): readonly WorktreeState[];
+  /** End every pending wait at once, and settle when no sleep runs any more. Nothing falls asleep after this. */
+  close(): Promise<void>;
 }
 
-const USABLE: Usable = { usable: true };
-const unusable = (reason: WorktreeReason): Usable => ({ usable: false, reason });
+/** One wake, and the one deadline that all requests waiting for it share. */
+interface Waking {
+  readonly work: Promise<Outcome>;
+  /** Settles when the deadline has passed. */
+  readonly late: Promise<void>;
+  /** End the wait now. */
+  pass(): void;
+}
+
+const USABLE: Outcome = { usable: true };
+const unusable = (reason: WorktreeReason): Outcome => ({ usable: false, reason });
+const ignore = (): void => {};
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The path as the file system spells it, or `root` itself when there is no such folder. */
 const realOf = (root: string): Promise<string> => fs.promises.realpath(root).catch(() => root);
 
 export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
+  const { worktreeSleepAfterMs: sleepAfterMs, wakeWaitMs } = deps.limits;
   /** The real path of each root the store knows, by the store's spelling. */
   const roots = new Map<string, string>();
   /** The known roots that git did not list when it was last asked. */
@@ -63,9 +97,16 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
   /** A root without an entry is asleep and was not used yet. */
   const states = new Map<string, Omit<WorktreeState, 'worktree'>>();
   /** The wake in progress of each root, by the store's spelling. */
-  const wakes = new Map<string, Promise<Usable>>();
-  /** The `use` in progress of each spelling that was asked. */
-  const uses = new Map<string, Promise<Usable>>();
+  const wakes = new Map<string, Waking>();
+  /** The sleep in progress of each root, by the store's spelling. It never rejects. */
+  const sleeps = new Map<string, Promise<void>>();
+  /** Every wake that has not ended, also one that a lost lease dropped from `wakes`: what `close` ends the wait of. */
+  const waiting = new Set<Waking>();
+  /** How many requests and other pieces of work are in flight, by real path. */
+  const inFlight = new Map<string, number>();
+  /** When the last of them began or ended, by real path. */
+  const lastUsedAt = new Map<string, number>();
+  let closed = false;
   let following = false;
   /** How often the lease was lost: a wake that ends after a loss records nothing. */
   let losses = 0;
@@ -77,7 +118,6 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
       losses += 1;
       states.clear();
       wakes.clear();
-      uses.clear();
     }
     following = follows;
   }
@@ -111,10 +151,29 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
     return [...roots.keys()].sort(compareCodeUnits).find((root) => roots.get(root) === real);
   }
 
-  async function wake(root: string): Promise<Usable> {
+  /** One piece of work in the folder `key` begins; the result ends it. */
+  function begin(key: string): () => void {
+    inFlight.set(key, (inFlight.get(key) ?? 0) + 1);
+    lastUsedAt.set(key, deps.clock.now());
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      const left = (inFlight.get(key) ?? 1) - 1;
+      if (left > 0) inFlight.set(key, left);
+      else inFlight.delete(key);
+      lastUsedAt.set(key, deps.clock.now());
+    };
+  }
+
+  async function wake(root: string): Promise<Outcome> {
     const before = losses;
     states.set(root, { state: 'waking', reason: 'requested' });
     try {
+      // A sleep that runs ends first, so that nobody is answered by a half-stopped Indexer.
+      const falling = sleeps.get(root);
+      if (falling !== undefined) await falling;
+      if (before !== losses) return unusable('follower');
       await deps.wake(root);
     } catch {
       // The error's text may quote the repository: only the fixed word is kept.
@@ -127,37 +186,93 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
     return USABLE;
   }
 
-  async function ask(asked: string): Promise<Usable> {
+  function startWaking(root: string): Waking {
+    let resolve = ignore;
+    const late = new Promise<void>((done) => {
+      resolve = done;
+    });
+    let cancel: (() => void) | undefined;
+    const disarm = (): void => {
+      cancel?.();
+      cancel = undefined;
+    };
+    const pass = (): void => {
+      disarm();
+      resolve();
+    };
+    if (closed) resolve();
+    else cancel = deps.clock.after(Math.min(wakeWaitMs, deps.startingWaitMs?.() ?? wakeWaitMs), pass);
+    const waking: Waking = {
+      late,
+      pass,
+      work: wake(root).finally(() => {
+        disarm();
+        waiting.delete(waking);
+        if (wakes.get(root) === waking) wakes.delete(root);
+      }),
+    };
+    waiting.add(waking);
+    wakes.set(root, waking);
+    return waking;
+  }
+
+  async function use(asked: string): Promise<Usable> {
     await lookAtLease();
     await refresh(false);
-    if (following) return unusable('follower');
+    if (following) return { ...unusable('follower'), settled: true, release: ignore };
     const root = await rootOf(asked);
-    if (root === undefined) return unusable('not_used_yet');
-    if (unlisted.has(root)) await askGit();
-    if (states.get(root)?.state === 'awake') return USABLE;
-    const running = wakes.get(root);
-    if (running !== undefined) return running;
-    const work: Promise<Usable> = wake(root).finally(() => {
-      if (wakes.get(root) === work) wakes.delete(root);
-    });
-    wakes.set(root, work);
+    if (root === undefined) return { ...unusable('not_used_yet'), settled: true, release: ignore };
+    // Counted before anything else is waited for, so that it cannot fall asleep under this request.
+    const release = begin(roots.get(root) ?? root);
+    try {
+      if (unlisted.has(root)) await askGit();
+      if (states.get(root)?.state === 'awake') return { ...USABLE, settled: true, release };
+      const waking = wakes.get(root) ?? startWaking(root);
+      const outcome = await Promise.race([waking.work, waking.late.then(() => undefined)]);
+      return outcome === undefined ? { ...USABLE, settled: false, release } : { ...outcome, settled: true, release };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  function fallAsleep(root: string): Promise<void> {
+    const fallen = { state: 'asleep', reason: 'idle' } as const;
+    states.set(root, fallen);
+    const work: Promise<void> = (async () => deps.sleep(root))()
+      .catch(() => {
+        // The fixed word only, as for a wake. A request that has arrived since says `waking`, which stays.
+        if (states.get(root) === fallen) states.set(root, { state: 'asleep', reason: 'sleep_failed' });
+      })
+      .finally(() => {
+        if (sleeps.get(root) === work) sleeps.delete(root);
+      });
+    sleeps.set(root, work);
     return work;
   }
 
+  /** Put each awake worktree to sleep that nothing runs in and no request has named for longer than the limit. */
+  async function sweep(): Promise<void> {
+    for (const root of [...roots.keys()].sort(compareCodeUnits)) {
+      if (closed || following) return;
+      if (states.get(root)?.state !== 'awake') continue;
+      const key = roots.get(root) ?? root;
+      if (inFlight.has(key) || deps.clock.now() - (lastUsedAt.get(key) ?? 0) <= sleepAfterMs) continue;
+      await fallAsleep(root);
+    }
+  }
+
   return {
-    use(asked) {
-      const running = uses.get(asked);
-      if (running !== undefined) return running;
-      const work: Promise<Usable> = ask(asked).finally(() => {
-        if (uses.get(asked) === work) uses.delete(asked);
-      });
-      uses.set(asked, work);
-      return work;
+    use,
+
+    async hold(asked) {
+      return begin(roots.get(asked) ?? (await realOf(asked)));
     },
 
     async tidy() {
       await lookAtLease();
       await refresh(true);
+      await sweep();
     },
 
     status() {
@@ -169,6 +284,12 @@ export function createWorkingSet(deps: WorkingSetDeps): WorkingSet {
             ? { worktree, state: 'asleep', reason: 'follower' }
             : { worktree, ...(states.get(worktree) ?? { state: 'asleep', reason: 'not_used_yet' }) },
         );
+    },
+
+    async close() {
+      closed = true;
+      for (const each of waiting) each.pass();
+      await Promise.all(sleeps.values());
     },
   };
 }
