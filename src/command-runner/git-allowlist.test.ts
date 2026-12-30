@@ -441,3 +441,32 @@ describe('production git rule: log is exact forms and nothing else (06-36, HIST-
     assert.equal(log(file(), { git_literal_pathspecs: '1' }), false);
   });
 });
+
+describe('production git rule: a path of a history question is taken by its letters (06-36, T-06-80)', () => {
+  it('src/[id].ts gets its own history and no other', async (t) => {
+    const repo = await createTempGitRepo({ runner: setupRunner, files: { 'src/[id].ts': 'own\n' } });
+    t.after(() => repo.cleanup());
+    const own = (await repo.git(['rev-parse', 'HEAD'])).trim();
+    // As a pattern, `src/[id].ts` also matches this file.
+    repo.write('src/i.ts', 'another\n');
+    await repo.commitAll('another file');
+    const tip = (await repo.git(['rev-parse', 'HEAD'])).trim();
+
+    const common = ['--no-ext-diff', '--no-textconv', '--no-show-signature', '--encoding=UTF-8', `--format=${LOG_FORMATS.timeline}`, '-n', '10'];
+    const questions: ReadonlyArray<readonly string[]> = [
+      ['log', ...common, '--follow', tip, '--', 'src/[id].ts'],
+      ['log', ...common, '--no-patch', '-L1,1:src/[id].ts', tip],
+    ];
+    for (const sub of questions) {
+      const spec = gitSpec(sub, { worktree: repo.dir, env: { ...repo.envOverlay, GIT_LITERAL_PATHSPECS: '1' } });
+      const result = await createRealRunner().run(spec);
+      assert.equal(result.ok, true, result.denied?.message ?? decoder.decode(result.stderr));
+      const ids = decoder.decode(result.stdout).split('\n').filter((line) => line !== '').map((line) => line.split('\0')[0]);
+      assert.deepEqual(ids, [own], sub.join(' '));
+    }
+
+    // The control: without the variable git reads the name as a pattern and answers with the commit of the other file too.
+    const loose = await repo.git(['log', '--format=%H', tip, '--', 'src/[id].ts']);
+    assert.deepEqual(loose.split('\n').filter((line) => line !== '').sort(), [own, tip].sort());
+  });
+});
