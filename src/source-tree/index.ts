@@ -3,7 +3,7 @@
  * system. Production surface only. The shared contract suite (`contract.ts`) is test code and is
  * deliberately NOT exported here; the module's own tests import it by relative path.
  */
-export { createSourceTree } from './real.ts';
+export { createSourceTree, stampOf } from './real.ts';
 export type { SourceTreeOptions } from './real.ts';
 export { createFakeSourceTree } from './fake.ts';
 export { SOURCE_TREE_CODES, SourceTreeError } from './types.ts';
@@ -17,6 +17,7 @@ export type {
   HooksPath,
   ListDirectoryOptions,
   ListTreeResult,
+  LookResult,
   ReadManyResult,
   ReadTextResult,
   SnapshotResult,
@@ -30,5 +31,5 @@ export type {
   TreeEntry,
   WorktreeInfo,
 } from './types.ts';
-export { createKeptHashes } from './kept-hashes.ts';
+export { createKeptHashes, KEPT_HASHES_MAX } from './kept-hashes.ts';
 export type { KeptHashes, KeptHashesOptions, WorktreeHashes } from './kept-hashes.ts';
