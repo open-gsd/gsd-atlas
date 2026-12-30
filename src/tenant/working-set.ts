@@ -39,6 +39,7 @@ export const WORKTREE_REASONS = [
   'folder_gone',
   'folder_gone_locked',
   'unused_too_long',
+  'git_unreadable',
 ] as const;
 export type WorktreeReason = (typeof WORKTREE_REASONS)[number];
 

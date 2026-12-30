@@ -204,6 +204,20 @@ export interface IndexerStatus {
    * a Reconcile of it succeeded. One git no longer lists leaves at the next change of the set, with its overlay.
    */
   readonly unwatched: readonly UnwatchedWorktree[];
+  /**
+   * The covered roots whose last Reconcile could not read them through git, sorted by root (MAP-14). The facts of one
+   * are as old as its last Reconcile that succeeded. It leaves once a Reconcile of it succeeded, or once it is not covered.
+   */
+  readonly unreadable: readonly UnreadableWorktree[];
+}
+
+/** Why git cannot read a worktree: its index, or git itself. No message of git goes with it. */
+export type UnreadableCode = 'git_index_unreadable' | 'git_unavailable';
+
+/** A covered root git cannot read, and why. */
+export interface UnreadableWorktree {
+  readonly worktree: string;
+  readonly code: UnreadableCode;
 }
 
 /** A root the Indexer was to cover and does not, and why. */

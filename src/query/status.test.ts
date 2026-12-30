@@ -663,6 +663,7 @@ describe('atlas_status worktree states (ADR 65)', () => {
       { worktree: root('wt-b'), state: 'asleep', reason: 'wake_failed' },
       { worktree: root('wt-c'), state: 'asleep', reason: 'follower' },
       { worktree: root('wt-d'), state: 'waking', reason: 'requested' },
+      { worktree: root('wt-e'), state: 'awake', reason: 'git_unreadable' },
     ]);
 
     assert.deepEqual(lines, [
@@ -671,6 +672,7 @@ describe('atlas_status worktree states (ADR 65)', () => {
       'wt-b: asleep (could not be woken)',
       'wt-c: asleep (another process holds the writer)',
       'wt-d: waking (asked about)',
+      'wt-e: awake (git cannot read it)',
     ]);
   });
 });

@@ -174,6 +174,7 @@ export function scriptedIndexers(options: ScriptedOptions = {}): ScriptedIndexer
       lastReconcile: null,
       nestedDropped: 0,
       unwatched: [],
+      unreadable: [],
     });
     const indexer: ScriptedIndexer = {
       deps,

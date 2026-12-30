@@ -1,6 +1,6 @@
 import { UnknownWorktree, WriterBusy } from '../fact-store/index.ts';
 import type { Writer } from '../fact-store/index.ts';
-import { createKeptHashes } from '../source-tree/index.ts';
+import { SOURCE_TREE_CODES, SourceTreeError, createKeptHashes } from '../source-tree/index.ts';
 import type { KeptHashes, WorktreeInfo } from '../source-tree/index.ts';
 import { runBuild } from './build.ts';
 import { DEFAULT_INDEXER_CONFIG } from './defaults.ts';
@@ -29,6 +29,7 @@ import type {
   ReconcileOutcome,
   RefreshOutcome,
   StartOptions,
+  UnreadableCode,
   WatchProblemRecord,
 } from './types.ts';
 
@@ -63,6 +64,13 @@ function resolveConfig(partial: Partial<IndexerConfig> | undefined): IndexerConf
 const codeOf = (error: unknown): string => {
   const code = (error as { readonly code?: unknown } | null)?.code;
   return typeof code === 'string' && code !== '' ? code : 'internal_error';
+};
+
+/** Why git cannot read the worktree `error` came from, or undefined where git is not the reason. */
+const unreadableOf = (error: unknown): UnreadableCode | undefined => {
+  if (error instanceof SourceTreeError && error.unreadable !== undefined) return error.unreadable;
+  const code = codeOf(error);
+  return code === 'git_failed' || code === 'filter_enumeration_failed' ? SOURCE_TREE_CODES.gitUnavailable : undefined;
 };
 
 /** Whether `error` is about the Indexer itself, stopped or without the writer lease, and not about one worktree. */
@@ -148,6 +156,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
   const keptHashes = new Map<string, KeptHashes>();
   /** The roots that were to be covered and could not be, each with why: `gone`, or the code of its Reconcile's error. */
   const passedOver = new Map<string, string>();
+  /** The covered roots whose last Reconcile git could not read, each with why. */
+  const unreadable = new Map<string, UnreadableCode>();
   const slots = new Map<string, ReconcileSlot>();
   /** For each worktree with a Reconcile running: the paths other jobs committed since it began. */
   const touchedPaths = new Map<string, Set<string>>();
@@ -201,7 +211,9 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     return work;
   };
 
+  /** The writer slot. Never after a stop: a caller that was still starting would take it and nothing would give it back. */
   function takeWriter(): Writer {
+    assertRunning();
     if (writer !== undefined) return writer;
     try {
       writer = deps.store.writer();
@@ -448,9 +460,21 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     slots.set(worktree, slot);
     const begin = (): Promise<ReconcileOutcome> => {
       const run: Promise<ReconcileOutcome> = track(
-        executeReconcile(worktree, priority).finally(() => {
-          if (slot.current === run) slot.current = undefined;
-        }),
+        executeReconcile(worktree, priority)
+          .then(
+            (outcome) => {
+              unreadable.delete(worktree);
+              return outcome;
+            },
+            (error: unknown) => {
+              const why = unreadableOf(error);
+              if (why !== undefined && covered.has(worktree)) unreadable.set(worktree, why);
+              throw error;
+            },
+          )
+          .finally(() => {
+            if (slot.current === run) slot.current = undefined;
+          }),
       );
       slot.current = run;
       return run;
@@ -595,6 +619,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     const entry = covered.get(root);
     covered.delete(root);
     keptHashes.delete(root);
+    unreadable.delete(root);
     // A watcher that fails to stop must not keep the worktree from being dropped.
     if (entry?.unsubscribe !== undefined) await closeLate(entry.unsubscribe);
   }
@@ -716,6 +741,9 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       lastReconcile,
       nestedDropped,
       unwatched: [...passedOver]
+        .map(([worktree, code]) => ({ worktree, code }))
+        .sort((a, b) => compareCodeUnits(a.worktree, b.worktree)),
+      unreadable: [...unreadable]
         .map(([worktree, code]) => ({ worktree, code }))
         .sort((a, b) => compareCodeUnits(a.worktree, b.worktree)),
     };
@@ -856,6 +884,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           const startedAt = deps.clock.now();
           let processed = 0;
           for (let from = 0; from < stale.length; from += REFRESH_CHUNK) {
+            assertRunning();
             const results = await processBatch(ctx, refreshing, worktree, stale.slice(from, from + REFRESH_CHUNK), {
               job: { cls: 'maintenance' },
               force: true,

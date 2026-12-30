@@ -35,17 +35,24 @@ export const SOURCE_TREE_CODES = {
   atlasignoreUnusable: 'atlasignore_unusable',
   /** A look was to keep file hashes and could not: git does not tell what they depend on. One pathless info note. */
   hashesNotKept: 'hashes_not_kept',
+  /** git ran and would not list the worktree: it cannot read the worktree's index (MAP-14). */
+  indexUnreadable: 'git_index_unreadable',
+  /** git could not be used for the worktree for any other reason, such as a git that does not start (MAP-14). */
+  gitUnavailable: 'git_unavailable',
 } as const;
 
 /** Thrown for failures that make a result untrustworthy (a failed git command, a hash batch that does not line up). */
 export class SourceTreeError extends Error {
   /** A stable machine-readable code: a {@link SOURCE_TREE_CODES} value, `git_failed` or `invalid_argument`. */
   readonly code: string;
+  /** Present where the failed command tells that git cannot read the worktree's index. */
+  readonly unreadable?: typeof SOURCE_TREE_CODES.indexUnreadable;
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, unreadable?: typeof SOURCE_TREE_CODES.indexUnreadable) {
     super(message);
     this.name = 'SourceTreeError';
     this.code = code;
+    if (unreadable !== undefined) this.unreadable = unreadable;
   }
 }
 
