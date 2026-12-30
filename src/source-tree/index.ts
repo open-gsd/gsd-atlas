@@ -6,6 +6,7 @@
 export { createSourceTree, stampOf } from './real.ts';
 export type { SourceTreeOptions } from './real.ts';
 export { createFakeSourceTree } from './fake.ts';
+export { TIMELINE_LIMITS } from './timeline.ts';
 export { SOURCE_TREE_CODES, SourceTreeError } from './types.ts';
 export { ATLASIGNORE_FILE, ATLASIGNORE_MAX_BYTES, INDEX_DEFAULT_EXCLUDES, defaultPatterns } from './default-excludes.ts';
 export type { IndexDefaultEcosystem, IndexDefaultExclude } from './default-excludes.ts';
@@ -18,6 +19,7 @@ export type {
   ListDirectoryOptions,
   ListTreeResult,
   LookResult,
+  PastCommit,
   ReadManyResult,
   ReadTextResult,
   SnapshotResult,
@@ -28,6 +30,8 @@ export type {
   SourceTreeLook,
   SourceTreeWorld,
   StagedListing,
+  Timeline,
+  TimelineQuestion,
   TreeEntry,
   WorktreeInfo,
 } from './types.ts';

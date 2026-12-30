@@ -10,8 +10,8 @@ import { allowAll, createRealRunner, createRecordingRunner } from '../command-ru
 import type { CommandResult, CommandRunner, CommandSpec, ScriptedResult } from '../command-runner/index.ts';
 import { createTempGitRepo } from '../test-kit/index.ts';
 import type { TempGitRepo } from '../test-kit/index.ts';
-import { createSourceTree } from './index.ts';
-import type { SourceTree } from './index.ts';
+import { TIMELINE_LIMITS, createSourceTree } from './index.ts';
+import type { SourceTree, Timeline, TimelineQuestion } from './index.ts';
 
 /** No case may wait without an end. */
 const BOUND = { timeout: 60_000 } as const;
@@ -71,10 +71,7 @@ async function commit(repo: TempGitRepo, message: string, files: Readonly<Record
   await repo.git(['commit', '--quiet', '--no-verify', '--allow-empty-message', '-m', message]);
 }
 
-function ask(tree: SourceTree, worktree: string, question: Parameters<SourceTree['timeline']>[1]): ReturnType<SourceTree['timeline']> {
-  assert.equal(typeof (tree as Partial<SourceTree>).timeline, 'function', 'Source Tree has a timeline');
-  return tree.timeline(worktree, question);
-}
+const ask = (tree: SourceTree, worktree: string, question: TimelineQuestion): Promise<Timeline> => tree.timeline(worktree, question);
 
 const subjects = (timeline: { readonly commits: ReadonlyArray<{ readonly subject: string }> }): string[] =>
   timeline.commits.map((found) => found.subject);
@@ -214,8 +211,7 @@ describe('the timeline of a file', () => {
     assert.equal(stub.starts.length, 501, 'f0 was used after f1, so f1 is the one that went');
     await file(1);
     assert.equal(stub.starts.length, 502);
-    const index = (await import('./index.ts')) as { readonly TIMELINE_LIMITS?: unknown };
-    assert.deepEqual(index.TIMELINE_LIMITS, { commits: 1000, waitMs: 2000, kept: 500 });
+    assert.deepEqual(TIMELINE_LIMITS, { commits: 1000, waitMs: 2000, kept: 500 });
   });
 
   it('two equal questions at once start git once', BOUND, async (t) => {
@@ -272,12 +268,13 @@ describe('the timeline of a file', () => {
     const runner = watching();
     const tree = treeOf(repo, runner);
     const at = await head(repo);
+    const changed = await head(repo, 'HEAD~1');
     await ask(tree, repo.dir, { commit: at, path: 'new.ts', limit: 10 });
     await ask(tree, repo.dir, { commit: at, path: 'new.ts', span: { start: 1, end: 3 }, limit: 10 });
     assert.equal(runner.logs.length, 2);
     for (const { result } of runner.logs) {
       const printed = decoder.decode((await result).stdout);
-      assert.ok(printed.includes(at));
+      assert.ok(printed.includes(changed), 'the output is the one that was searched');
       assert.doesNotMatch(printed, /Atlas Test|atlas@example/);
     }
   });

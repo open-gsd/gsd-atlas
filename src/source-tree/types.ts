@@ -254,6 +254,44 @@ export interface SourceTreeLook {
   timeLeft?(): number;
 }
 
+/** One commit of a history. It names no person: no author and no committer. */
+export interface PastCommit {
+  /** The full commit id (40 hex characters in a SHA-1 repository, 64 in a SHA-256 one). */
+  readonly id: string;
+  /** The committer's date in ISO 8601 form, as git prints it. */
+  readonly date: string;
+  /**
+   * The subject as git gives it (`%s`): the first paragraph of the message with its lines joined by a space, so not always
+   * its first line. Empty for a commit without a message. It is text that anybody who committed has written.
+   */
+  readonly subject: string;
+}
+
+/** What {@link SourceTree.timeline} is asked. */
+export interface TimelineQuestion {
+  /** The full id of the commit whose history is asked for; never the name of a branch or a tag. */
+  readonly commit: string;
+  /** Repo-relative POSIX path, taken by its letters: no pattern and no pathspec magic. */
+  readonly path: string;
+  /** With it, the history of these lines of the file as it is in `commit` (1 is the first line, both are included). */
+  readonly span?: { readonly start: number; readonly end: number };
+  /** The most commits in the answer: 1 to `TIMELINE_LIMITS.commits`. */
+  readonly limit: number;
+}
+
+/** What {@link SourceTree.timeline} found. It is kept and given again, so nothing may change it. */
+export interface Timeline {
+  /** The commits that changed the file or the lines, newest first, in git's order. */
+  readonly commits: readonly PastCommit[];
+  /**
+   * True when git's output ended within the limit, false when more commits were left out. True does NOT say that nothing
+   * came before the oldest commit of the list: git follows a rename by how alike the two files are, so a repository with a
+   * very small `diff.renameLimit` can end a history at a rename with edits, and a shallow clone ends where it was cut. An
+   * answer in words must not claim more than git gave.
+   */
+  readonly ended: boolean;
+}
+
 /**
  * The Source Tree seam: everything the rest of the system learns from git and the file system.
  *
@@ -403,6 +441,20 @@ export interface SourceTree {
    * lowercase hex characters throws `invalid_argument` before git starts.
    */
   readBlobs(blobs: readonly string[], options?: { readonly maxBlobBytes?: number }): Promise<ReadManyResult>;
+  /**
+   * The commits that changed a file, or a line range of it, on the way to `question.commit`, newest first and across
+   * renames (HIST-04), from one `git log` run in `worktree`. A file or a line range that no commit touched, and a path
+   * that the commit never had, give an empty list. A file that was deleted keeps its history; a line range of a path that
+   * `commit` does not have is empty.
+   *
+   * A commit never changes, so an answer is kept in memory (never on disk) by commit, path, span and limit, and the same
+   * question starts no git again; at most `TIMELINE_LIMITS.kept` answers are kept. Equal questions that run at the same
+   * time share one git run. A stop of one caller ends that run only when nobody else waits for it, and keeps nothing.
+   *
+   * Throws {@link SourceTreeError}: `invalid_argument` before git starts, `commit_not_found`, or `git_failed` when git
+   * fails, takes longer than `TIMELINE_LIMITS.waitMs`, or prints a record that is not whole.
+   */
+  timeline(worktree: string, question: TimelineQuestion): Promise<Timeline>;
 }
 
 /**
@@ -430,6 +482,8 @@ export interface SourceTreeWorld {
   /**
    * The history (oldest first): each element is the complete file map of one commit. Absent: one commit made of
    * `committed`. HEAD is the last element; when present, `committed` should equal it. `HEAD~N` addresses earlier ones.
+   * The real harness commits them with the messages `initial`, `commit 2`, `commit 3` and so on (a branch's commits
+   * with `<name> 0`, `<name> 1`), all with the date `2026-01-01T00:00:00Z`, and the fake says the same of its commits.
    */
   readonly commits?: readonly Readonly<Record<string, string>>[];
   /**

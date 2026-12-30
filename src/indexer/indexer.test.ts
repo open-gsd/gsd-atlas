@@ -92,6 +92,7 @@ function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
     readBlobs: (blobs, options) => tree.readBlobs(blobs, options),
     mergeBase: (a, b) => tree.mergeBase(a, b),
     hooksPath: (worktree) => tree.hooksPath(worktree),
+    timeline: (worktree, question) => tree.timeline(worktree, question),
   });
 }
 
