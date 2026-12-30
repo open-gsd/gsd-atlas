@@ -4,18 +4,31 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { TestContext } from 'node:test';
 
+import type { WorktreeUse } from '../fact-store/index.ts';
 import { FakeClock, makeTempDir, realPath } from '../test-kit/index.ts';
 import type { WorktreeInfo } from '../source-tree/index.ts';
 import { DEFAULT_TENANT_TUNING } from './defaults.ts';
 import { createWorkingSet } from './working-set.ts';
 import type { Usable, WorkingSet, WorktreeState } from './working-set.ts';
 
-const info = (root: string): WorktreeInfo => ({ path: root, bare: false, prunable: false }) as WorktreeInfo;
+const info = (root: string, locked = false): WorktreeInfo => ({ path: root, bare: false, locked, prunable: false }) as WorktreeInfo;
+
+const DAY = 24 * 60 * 60 * 1000;
 
 interface World {
   readonly set: WorkingSet;
-  /** `wake <root>` and `sleep <root>`, in order. */
+  /** `wake <root>`, `sleep <root>` and `forget <root>`, in order. */
   readonly calls: string[];
+  /** The roots whose folder is gone, and the roots git lists as locked. */
+  readonly gone: Set<string>;
+  readonly locked: Set<string>;
+  /** What the store recorded about use, and how often it was written. */
+  readonly uses: Map<string, WorktreeUse>;
+  writes: number;
+  /** Make every forgetting of `root` fail. */
+  readonly stuck: Set<string>;
+  /** Make the next forgetting of `root` wait; call the result to end it. */
+  holdForget(root: string): (error?: Error) => void;
   /** The roots the store knows. */
   known: string[];
   /** What git lists; null when git cannot be asked. Undefined: the same as `known`. */
@@ -36,8 +49,15 @@ interface World {
   built: boolean;
 }
 
-function world(...roots: string[]): World {
+/** A Working Set over a store, a git and a disk that the test sets. */
+const world = (...roots: string[]): World => worldOver(false, roots);
+
+/** The same over the real disk: a folder is gone when it is not there. */
+const diskWorld = (...roots: string[]): World => worldOver(true, roots);
+
+function worldOver(disk: boolean, roots: string[]): World {
   const held = new Map<string, Promise<void>>();
+  const heldForgets = new Map<string, Promise<void>>();
   const heldSleeps = new Map<string, Promise<void>>();
   const broken = new Set<string>();
   const gateIn = (into: Map<string, Promise<void>>, root: string): ((error?: Error) => void) => {
@@ -51,6 +71,12 @@ function world(...roots: string[]): World {
   };
   const state: World = {
     calls: [],
+    gone: new Set(),
+    locked: new Set(),
+    uses: new Map(),
+    writes: 0,
+    stuck: new Set(),
+    holdForget: (root) => gateIn(heldForgets, root),
     known: roots,
     listed: undefined,
     leader: true,
@@ -70,6 +96,28 @@ function world(...roots: string[]): World {
     set: createWorkingSet({
       clock: state.clock,
       limits: DEFAULT_TENANT_TUNING,
+      goneGraceMs: DAY,
+      ...(disk ? {} : { folderGone: (root: string) => Promise.resolve(state.gone.has(root)) }),
+      worktreeUse: () => Promise.resolve([...state.uses.values()]),
+      recordUse: (entries) => {
+        state.writes += 1;
+        for (const { worktree, at, goneSince } of entries) {
+          const before = state.uses.get(worktree);
+          state.uses.set(worktree, {
+            worktree,
+            lastUsedAt: Math.max(at, before?.lastUsedAt ?? at),
+            goneSince: goneSince === undefined ? (before?.goneSince ?? null) : goneSince,
+          });
+        }
+        return Promise.resolve();
+      },
+      forget: async (root) => {
+        state.calls.push(`forget ${root}`);
+        await heldForgets.get(root);
+        if (state.stuck.has(root)) throw new Error(`secret text about ${root}`);
+        state.known = state.known.filter((each) => each !== root);
+        state.uses.delete(root);
+      },
       startingWaitMs: () => state.startingWaitMs,
       wake: async (root) => {
         state.calls.push(`wake ${root}`);
@@ -94,7 +142,7 @@ function world(...roots: string[]): World {
       listed: () => {
         state.asked += 1;
         const listed = state.listed === undefined ? state.known : state.listed;
-        return Promise.resolve(listed === null ? null : listed.map(info));
+        return Promise.resolve(listed === null ? null : listed.map((root) => info(root, state.locked.has(root))));
       },
       leader: () => Promise.resolve(state.leader),
     }),
@@ -511,5 +559,258 @@ describe('Working Set: the first index of a worktree (D-02)', () => {
 
     assert.deepEqual([unbuilt.calls, foreign.calls, follower.calls], [[], [], []]);
     assert.deepEqual(foreign.set.status(), []);
+  });
+});
+
+const FORGET_AFTER = 14 * DAY;
+
+const forgetsOf = (calls: readonly string[]): string[] => calls.filter((call) => call.startsWith('forget '));
+const goneState = (worktree: string, reason: 'folder_gone' | 'folder_gone_locked' = 'folder_gone'): WorktreeState => ({
+  worktree,
+  state: 'asleep',
+  reason,
+});
+
+/** A record as an earlier process left it, `age` before the world's clock. */
+const used = (w: World, root: string, age: number): void => {
+  w.uses.set(root, { worktree: root, lastUsedAt: w.clock.now() - age, goneSince: null });
+};
+
+describe('Working Set: forgetting (ADR 65 section 2)', () => {
+  it('a worktree git no longer lists is forgotten at once, also an awake one, but not under a request', async () => {
+    const w = world('/w/a', '/w/b', '/w/c');
+    await request(w.set, '/w/b');
+    const busy = await w.set.use('/w/c');
+    w.listed = ['/w/a'];
+    await w.set.tidy();
+    assert.deepEqual(w.calls, ['wake /w/b', 'wake /w/c', 'sleep /w/b', 'forget /w/b']);
+    assert.deepEqual(w.known, ['/w/a', '/w/c']);
+    assert.deepEqual(w.set.status(), [asleep('/w/a')]);
+    busy.release();
+    await w.set.tidy();
+    assert.deepEqual(w.known, ['/w/a']);
+  });
+
+  it('a worktree whose folder is gone is asleep, and forgotten one millisecond after the grace period', async () => {
+    const w = world('/w/a', '/w/b');
+    w.gone.add('/w/b');
+    const start = w.clock.now();
+    await w.set.tidy();
+    assert.deepEqual(w.set.status(), [asleep('/w/a'), goneState('/w/b')]);
+    assert.equal(w.uses.get('/w/b')?.goneSince, start);
+    await w.clock.advance(DAY);
+    await w.set.tidy();
+    assert.deepEqual(forgetsOf(w.calls), [], 'at the grace period to the millisecond it is kept');
+    await w.clock.advance(1);
+    await w.set.tidy();
+    assert.deepEqual(forgetsOf(w.calls), ['forget /w/b']);
+    assert.deepEqual(w.set.status(), [asleep('/w/a')]);
+  });
+
+  it('an awake worktree whose folder is gone is put to sleep and kept', async () => {
+    const w = world('/w/a');
+    await request(w.set, '/w/a');
+    w.gone.add('/w/a');
+    await w.set.tidy();
+    assert.deepEqual(w.calls, ['wake /w/a', 'sleep /w/a']);
+    assert.deepEqual(w.set.status(), [goneState('/w/a')]);
+  });
+
+  it('a folder that comes back clears since when it was gone', async () => {
+    const w = world('/w/a');
+    w.gone.add('/w/a');
+    await w.set.tidy();
+    await w.clock.advance(DAY);
+    w.gone.delete('/w/a');
+    await w.set.tidy();
+    assert.equal(w.uses.get('/w/a')?.goneSince, null);
+    assert.deepEqual(w.set.status(), [asleep('/w/a')]);
+    w.gone.add('/w/a');
+    await w.clock.advance(1);
+    await w.set.tidy();
+    assert.deepEqual(forgetsOf(w.calls), [], 'the grace period counts again from the start');
+  });
+
+  it('a locked worktree whose folder is gone is kept', async () => {
+    const w = world('/w/a');
+    w.gone.add('/w/a');
+    w.locked.add('/w/a');
+    await w.set.tidy();
+    await w.clock.advance(30 * DAY);
+    await w.set.tidy();
+    assert.deepEqual(forgetsOf(w.calls), []);
+    assert.deepEqual(w.set.status(), [goneState('/w/a', 'folder_gone_locked')]);
+  });
+
+  it('an unused worktree is forgotten after 14 days', async () => {
+    const w = world('/w/a');
+    w.built = true;
+    await w.set.tidy();
+    await w.clock.advance(FORGET_AFTER);
+    await w.set.tidy();
+    assert.deepEqual(forgetsOf(w.calls), [], 'at 14 days to the millisecond it is kept');
+    await w.clock.advance(1);
+    w.listed = ['/w/a'];
+    await w.set.tidy();
+    assert.deepEqual(forgetsOf(w.calls), ['forget /w/a']);
+    assert.deepEqual(w.set.status(), []);
+    assert.deepEqual(await request(w.set, '/w/a'), USABLE);
+    assert.equal(w.calls.at(-1), 'index /w/a', 'asked again, it is indexed as a new worktree (D-02)');
+  });
+
+  it('the days count from the last request, also one recorded by an earlier process', async () => {
+    const w = world('/w/fresh', '/w/old', '/w/unrecorded');
+    used(w, '/w/fresh', FORGET_AFTER - 1);
+    used(w, '/w/old', FORGET_AFTER + 1);
+    await w.set.tidy();
+    assert.deepEqual(forgetsOf(w.calls), ['forget /w/old']);
+    assert.equal(w.uses.get('/w/unrecorded')?.lastUsedAt, w.clock.now(), 'one without a record is recorded, not forgotten');
+    await request(w.set, '/w/fresh');
+    await w.clock.advance(FORGET_AFTER);
+    await w.set.tidy();
+    await w.set.tidy();
+    assert.deepEqual(forgetsOf(w.calls), ['forget /w/old']);
+  });
+
+  it('an awake worktree is never forgotten for lack of use', async () => {
+    const w = world('/w/a');
+    await request(w.set, '/w/a');
+    await w.clock.advance(FORGET_AFTER + 1);
+    await w.set.tidy();
+    assert.deepEqual(w.calls, ['wake /w/a', 'sleep /w/a']);
+  });
+
+  it('nothing is forgotten when git cannot be asked', async () => {
+    const w = world('/w/a', '/w/b');
+    used(w, '/w/a', 30 * DAY);
+    w.gone.add('/w/b');
+    for (const listed of [null, []]) {
+      w.listed = listed;
+      await w.set.tidy();
+      await w.clock.advance(30 * DAY);
+      await w.set.tidy();
+    }
+    assert.deepEqual(w.calls, []);
+    assert.equal(w.writes, 0);
+    assert.deepEqual(w.set.status(), [asleep('/w/a'), asleep('/w/b')]);
+  });
+
+  it('a store without worktrees is left alone', async () => {
+    const w = world();
+    w.listed = ['/w/main'];
+    await w.set.tidy();
+    assert.deepEqual(w.calls, []);
+    assert.equal(w.writes, 0);
+    assert.deepEqual(w.set.status(), []);
+  });
+
+  it('a second tidy changes nothing', async () => {
+    const w = world('/w/a', '/w/b', '/w/c', '/w/d');
+    w.gone.add('/w/b');
+    w.gone.add('/w/c');
+    w.locked.add('/w/c');
+    used(w, '/w/d', FORGET_AFTER + 1);
+    const seen = (): unknown => ({ calls: [...w.calls], uses: [...w.uses.values()], writes: w.writes, status: w.set.status() });
+    await w.set.tidy();
+    const first = seen();
+    await w.set.tidy();
+    assert.deepEqual(seen(), first);
+  });
+
+  it('worktrees are looked at in the order of their paths, and one that cannot be forgotten does not stop the next', async () => {
+    const w = world('/w/c', '/w/a', '/w/b');
+    for (const root of w.known) used(w, root, FORGET_AFTER + 1);
+    w.stuck.add('/w/a');
+    await w.set.tidy();
+    assert.deepEqual(forgetsOf(w.calls), ['forget /w/a', 'forget /w/b', 'forget /w/c']);
+    assert.deepEqual(w.set.status(), [{ worktree: '/w/a', state: 'asleep', reason: 'unused_too_long' }]);
+    w.stuck.delete('/w/a');
+    await w.set.tidy();
+    assert.deepEqual(w.set.status(), []);
+  });
+
+  it('a follower forgets nothing, and what it was asked about counts as used when it takes over', async () => {
+    const w = world('/w/a', '/w/b');
+    used(w, '/w/a', FORGET_AFTER + 1);
+    used(w, '/w/b', FORGET_AFTER + 1);
+    w.gone.add('/w/b');
+    w.listed = ['/w/b'];
+    w.leader = false;
+    await request(w.set, '/w/a');
+    await w.set.tidy();
+    await w.set.close();
+    assert.deepEqual(w.calls, []);
+    assert.equal(w.writes, 0);
+
+    const next = world('/w/a');
+    used(next, '/w/a', FORGET_AFTER + 1);
+    next.leader = false;
+    await request(next.set, '/w/a');
+    next.leader = true;
+    await next.set.tidy();
+    assert.deepEqual(next.calls, []);
+  });
+
+  it('a question costs no write: the time of use is written at most once a minute, at sleep and at close', async () => {
+    const w = world('/w/a');
+    await w.set.tidy();
+    assert.equal(w.writes, 1, 'the first sight of it');
+    await w.clock.advance(59_999);
+    await request(w.set, '/w/a');
+    await w.set.tidy();
+    assert.equal(w.writes, 1);
+    await w.clock.advance(1);
+    await request(w.set, '/w/a');
+    assert.equal(w.writes, 1, 'not on the way of the request');
+    await w.set.tidy();
+    assert.equal(w.writes, 2);
+    assert.equal(w.uses.get('/w/a')?.lastUsedAt, w.clock.now());
+
+    await w.clock.advance(1);
+    await request(w.set, '/w/a');
+    const asked = w.clock.now();
+    await w.clock.advance(SLEEP_AFTER + 1);
+    await w.set.tidy();
+    assert.equal(w.uses.get('/w/a')?.lastUsedAt, asked, 'written when it falls asleep');
+
+    await w.clock.advance(1);
+    await request(w.set, '/w/a');
+    await w.set.close();
+    assert.equal(w.uses.get('/w/a')?.lastUsedAt, w.clock.now(), 'written at close');
+  });
+
+  it('a request for a worktree that is being forgotten waits, and then indexes it again', async () => {
+    const w = world('/w/a');
+    w.built = true;
+    w.listed = ['/w/a'];
+    used(w, '/w/a', FORGET_AFTER + 1);
+    const release = w.holdForget('/w/a');
+    const tidying = w.set.tidy();
+    await turns();
+    const asked = w.set.use('/w/a');
+    const seen = watch(asked);
+    await turns();
+    assert.equal(seen.done, false);
+    release();
+    await tidying;
+    assert.deepEqual(answerOf(await asked), USABLE);
+    assert.deepEqual(w.calls, ['sleep /w/a', 'forget /w/a', 'index /w/a']);
+  });
+
+  it('on the real disk, a folder that was removed is gone, and one known under a link is still listed', async (t) => {
+    const tmp = makeTempDir();
+    t.after(() => tmp.cleanup());
+    const root = path.join(realPath(tmp.path), 'tree');
+    const link = path.join(realPath(tmp.path), 'link');
+    fs.mkdirSync(root);
+    fs.symlinkSync(root, link, 'junction');
+    const w = diskWorld(link);
+    w.listed = [root];
+    await w.set.tidy();
+    assert.deepEqual(w.set.status(), [asleep(link)]);
+    fs.rmSync(root, { recursive: true });
+    w.listed = [link];
+    await w.set.tidy();
+    assert.deepEqual(w.set.status(), [goneState(link)]);
   });
 });
