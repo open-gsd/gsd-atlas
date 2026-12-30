@@ -121,7 +121,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **HIST-01**: "When did this change?" for a file or symbol returns the commits with their messages cited, following the symbol's current span. [PRD 4.5]
 - [ ] **HIST-02**: "What changed since commit X or session Y?" returns the changed files and symbols. [PRD 4.5]
 - [ ] **HIST-03**: "When did this rule change?" for an Atlas rule or the profile returns the history of its OKF file and lifecycle keys. [FEATURES 4.5]
-- [ ] **HIST-04**: History is derived from git through Source Tree and cached per commit, with no separate history store; `git log` and `git diff-tree` run only through the Command Runner allowlist with `--no-ext-diff` and `--no-textconv`; the walk over past commits (each one that is not a merge, with the blobs before and after) is written once there, and the commit cases (EVAL-05) and Replay (MEAS-04) read it. [ADR 34 d10; ADR 55; ADR 60; SUMMARY Phase 6]
+- [x] **HIST-04**: History is derived from git through Source Tree and cached per commit, with no separate history store; `git log` and `git diff-tree` run only through the Command Runner allowlist with `--no-ext-diff` and `--no-textconv`; the walk over past commits (each one that is not a merge, with the blobs before and after) is written once there, and the commit cases (EVAL-05) and Replay (MEAS-04) read it. [ADR 34 d10; ADR 55; ADR 60; SUMMARY Phase 6]
 - [ ] **HIST-05**: When Memory holds them, history answers link to the decisions and activity that explain the change. [PRD 4.5]
 
 ### Memory (MEM)
@@ -384,7 +384,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | HIST-01 | Phase 6 | Pending |
 | HIST-02 | Phase 6 | Pending |
 | HIST-03 | Phase 6 | Pending |
-| HIST-04 | Phase 6 | Pending |
+| HIST-04 | Phase 6 | Complete |
 | HIST-05 | Phase 7 | Pending |
 | MEM-01 | Phase 7 | Pending |
 | MEM-02 | Phase 7 | Pending |
