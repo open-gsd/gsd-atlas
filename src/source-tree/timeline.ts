@@ -7,6 +7,9 @@
  * a second file that is nearly equal to it. Where git takes the past of a file that stays, and the same commit removes
  * another that is nearly equal, the list ends at that commit.
  *
+ * Where that second look fails or can not be made, the list is what is certain of it, as a list that did not end: up to
+ * the commit where the path begins, or the newest commit alone where that commit is not known.
+ *
  * The arguments are the ones the Command Runner's gate allows, token by token. The formats hold the commit id, the
  * committer's date and the subject, set apart by NUL, so no name or address of a person reaches Atlas and no message can
  * break the parsing.
@@ -101,13 +104,16 @@ function parseTimeline(text: string): PastCommit[] {
   return commits;
 }
 
+type Read = (signal: AbortSignal, notKept: () => void) => Promise<Timeline>;
+
 /** The kept answers of one repository, and the questions that are running. */
 export interface TimelineStore {
   /**
    * The answer of `key`: the kept one, the running one, or the one `read` gives. `signal` is the caller's own. `read` gets
-   * another, which is raised only when every caller that waits has stopped; only an answer it gives without that is kept.
+   * another, which is raised only when every caller that waits has stopped; only an answer it gives without that is kept,
+   * and none that it calls `notKept` for, so that the next question reads again.
    */
-  ask(key: string, signal: AbortSignal | undefined, read: (signal: AbortSignal) => Promise<Timeline>): Promise<Timeline>;
+  ask(key: string, signal: AbortSignal | undefined, read: Read): Promise<Timeline>;
 }
 
 interface Flight {
@@ -127,15 +133,18 @@ export function createTimelineStore(): TimelineStore {
     if (kept.size > TIMELINE_LIMITS.kept) kept.delete(kept.keys().next().value as string);
   }
 
-  function start(key: string, read: (signal: AbortSignal) => Promise<Timeline>): Flight {
+  function start(key: string, read: Read): Flight {
     const stop = new AbortController();
+    let keeping = true;
     const forget = (): void => {
       if (running.get(key)?.stop === stop) running.delete(key);
     };
-    const answer = read(stop.signal).then(
+    const answer = read(stop.signal, () => {
+      keeping = false;
+    }).then(
       (found) => {
         forget();
-        if (!stop.signal.aborted) keep(key, found);
+        if (keeping && !stop.signal.aborted) keep(key, found);
         return found;
       },
       (error: unknown) => {
@@ -267,49 +276,73 @@ function lineCount(bytes: Uint8Array): number {
 }
 
 /**
- * The commits of `found`, a `--follow` list, that are of the file at `path` itself. git follows the lines of a range
- * through a move and not through a copy, so the range of the whole file, at the commit where the path begins, tells how
- * far back the file goes. It costs at most five runs: one `cat-file` over the commits of the list, and only where one of
- * them lacks the path, the two of a read, one `log` of the range and one of a single commit.
+ * The answer for `found`, a `--follow` list: the commits that are of the file at `path` itself. git follows the lines of
+ * a range through a move and not through a copy, so the range of the whole file, at the commit where the path begins,
+ * tells how far back the file goes. It costs at most five runs: one `cat-file` over the commits of the list, and only
+ * where one of them lacks the path, the two of a read, one `log` of the range and one of a single commit. A run that
+ * fails does not fail the question, which git has answered: see `upTo`.
  */
 async function ownPast(
   source: TimelineSource,
   worktree: string,
   { path, limit }: TimelineQuestion,
-  found: PastCommit[],
+  found: readonly PastCommit[],
   signal: AbortSignal,
-): Promise<PastCommit[]> {
+  notKept: () => void,
+): Promise<Timeline> {
+  const whole = (commits: readonly PastCommit[]): Timeline => ({ commits: commits.slice(0, limit), ended: commits.length <= limit });
+  // The first `certain` commits, where Atlas can not tell how much of the rest is of this file.
+  const upTo = (certain: number): Timeline => ({ commits: found.slice(0, Math.min(certain, limit)), ended: false });
+  if (found.length < 2) return whole(found);
+  // The newest commit is one of this path. More is certain once it is known where the path begins.
+  let certain = 1;
   // The batch is one name on a line.
-  if (found.length < 2 || /[\r\n]/.test(path)) return found;
-  const has = await having(source, worktree, found, path, signal);
-  // Commits at the start of the list that lack the path removed it.
-  const newest = has.indexOf(true);
-  const lacking = newest === -1 ? -1 : has.indexOf(false, newest);
-  if (lacking === -1) return found;
-  const begins = lacking - 1;
-  const commit = (found[begins] as PastCommit).id;
+  if (/[\r\n]/.test(path)) return upTo(certain);
+  try {
+    const has = await having(source, worktree, found, path, signal);
+    // Commits at the start of the list that lack the path removed it.
+    const newest = has.indexOf(true);
+    const lacking = newest === -1 ? -1 : has.indexOf(false, newest);
+    if (lacking === -1) return whole(found);
+    const begins = lacking - 1;
+    const commit = (found[begins] as PastCommit).id;
+    certain = lacking;
 
-  const bytes = await source.bytesOf(commit, path, signal);
-  const lines = bytes === null ? 0 : lineCount(bytes);
-  // git pairs no empty file with another; a file over the read cap is left as git gave it.
-  if (lines === 0) return found;
-  const form = ['-n', String(limit + 1), '--no-patch', '-M', `-L1,${String(lines)}:${path}`, commit];
-  const { result, commits: range } = await logOf(source, worktree, form, signal);
-  if (!result.ok) throw historyFailure(result);
-  // A range that is cut by the limit does not say where the file began.
-  if (range.length === 0 || range.length > limit) return found;
+    const bytes = await source.bytesOf(commit, path, signal);
+    // The path is there, so this is a file over the read cap.
+    if (bytes === null) return upTo(certain);
+    const lines = lineCount(bytes);
+    // git pairs no empty file with another.
+    if (lines === 0) return whole(found);
+    const form = ['-n', String(limit + 1), '--no-patch', '-M', `-L1,${String(lines)}:${path}`, commit];
+    const { result, commits: range } = await logOf(source, worktree, form, signal);
+    if (!result.ok) throw historyFailure(result);
+    // A range that is cut by the limit does not say where the file began.
+    if (range.length === 0 || range.length > limit) return whole(found);
 
-  // The oldest commit that both have. It is not the oldest of the range where git's two ways took two different files.
-  const inRange = new Set(range.map((one) => one.id));
-  const end = Math.max(begins, found.findLastIndex((one) => inRange.has(one.id)));
-  if (end === found.length - 1) return found;
-  // A range also ends where all of its lines were added to a file that was there. Only a commit that adds a file begins
-  // one; `begins` does, because the commit before it in the list lacks the path.
-  if (end !== begins && !(await source.addsFile((found[end] as PastCommit).id, signal))) return found;
-  return found.slice(0, end + 1);
+    // The oldest commit that both have. It is not the oldest of the range where git's two ways took two different files.
+    const inRange = new Set(range.map((one) => one.id));
+    const end = Math.max(begins, found.findLastIndex((one) => inRange.has(one.id)));
+    if (end === found.length - 1) return whole(found);
+    // A range also ends where all of its lines were added to a file that was there. Only a commit that adds a file begins
+    // one; `begins` does, because the commit before it in the list lacks the path.
+    if (end !== begins && !(await source.addsFile((found[end] as PastCommit).id, signal))) return whole(found);
+    return whole(found.slice(0, end + 1));
+  } catch (error) {
+    if (signal.aborted) throw lookIsOver();
+    if (!(error instanceof SourceTreeError)) throw error;
+    notKept();
+    return upTo(certain);
+  }
 }
 
-async function read(source: TimelineSource, worktree: string, question: TimelineQuestion, signal: AbortSignal): Promise<Timeline> {
+async function read(
+  source: TimelineSource,
+  worktree: string,
+  question: TimelineQuestion,
+  signal: AbortSignal,
+  notKept: () => void,
+): Promise<Timeline> {
   const { commit, path, span, limit } = question;
   // Room for one commit more than the limit, so that the answer knows whether the history ended.
   const count = ['-n', String(limit + 1)];
@@ -320,8 +353,8 @@ async function read(source: TimelineSource, worktree: string, question: Timeline
   const { result, commits: listed } = await logOf(source, worktree, form, signal);
   if (!result.ok) return explain(source, question, result, signal);
   // A line range does not follow a copy.
-  const commits = span === undefined ? await ownPast(source, worktree, question, listed, signal) : listed;
-  return { commits: commits.slice(0, limit), ended: commits.length <= limit };
+  if (span === undefined) return ownPast(source, worktree, question, listed, signal, notKept);
+  return { commits: listed.slice(0, limit), ended: listed.length <= limit };
 }
 
 /** {@link SourceTree.timeline} of one tree. */
@@ -329,5 +362,5 @@ export async function timelineOf(source: TimelineSource, worktree: string, quest
   assertTimelineQuestion(question);
   const { commit, path, span, limit } = question;
   const key = JSON.stringify([commit, path, span?.start ?? null, span?.end ?? null, limit]);
-  return source.store.ask(key, source.signal, (signal) => read(source, worktree, question, signal));
+  return source.store.ask(key, source.signal, (signal, notKept) => read(source, worktree, question, signal, notKept));
 }

@@ -284,7 +284,8 @@ export interface Timeline {
   /** The commits that changed the file or the lines, newest first, in git's order. */
   readonly commits: readonly PastCommit[];
   /**
-   * True when git's output ended within the limit, false when more commits were left out. True does NOT say that nothing
+   * True when git's output ended within the limit, false when more commits were left out, or when Atlas could not tell
+   * how far back the file goes and left out what is not certain. True does NOT say that nothing
    * came before the oldest commit of the list: git follows a rename by how alike the two files are, so a repository with a
    * very small `diff.renameLimit` can end a history at a rename with edits, and a shallow clone ends where it was cut. An
    * answer in words must not claim more than git gave.
