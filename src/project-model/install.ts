@@ -23,6 +23,8 @@ const FALLBACK_REASONS: Readonly<Record<Exclude<TypeScriptInstallCase, ProjectCo
   none: 'no project compiler',
   'project-7-unstable': 'project compiler is 7.x with the unstable layout',
   'project-7-unknown-layout': 'project compiler is 7.x with an unknown layout',
+  // Never chosen from a package.json: only the compiler process can find that a program does not start.
+  'project-7-no-program': 'project compiler is 7.x and its program does not start',
   'project-other': 'project compiler is not 6.x',
 };
 
@@ -37,12 +39,13 @@ export function publishesSync7(pkg: { readonly version: string; readonly exportK
 
 const none = (diagnostics: readonly Diagnostic[] = []): TypeScriptInstall => ({ case: 'none', exportKeys: [], diagnostics });
 
-/** Which case a parsed `package.json` falls in. The layout rule is research Pattern 5, unchanged. */
-function classify(major: number, exportKeys: readonly string[]): TypeScriptInstallCase {
+/** Which case a parsed `package.json` falls in. The published interface is asked first; only then the older layouts. */
+function classify(version: string, major: number, exportKeys: readonly string[]): TypeScriptInstallCase {
   if (major === 6) return 'project-6';
   if (major === 7) {
-    if (exportKeys.includes('./unstable/sync')) return 'project-7-unstable';
-    if (exportKeys.includes('./sync')) return 'project-7-sync';
+    if (publishesSync7({ version, exportKeys })) return 'project-7-sync';
+    // A `./sync` that did not count is a 7.0's: that release has no published interface, whatever it exports.
+    if (exportKeys.includes('./unstable/sync') || exportKeys.includes('./sync')) return 'project-7-unstable';
     return 'project-7-unknown-layout';
   }
   return 'project-other';
@@ -53,8 +56,9 @@ function classify(major: number, exportKeys: readonly string[]): TypeScriptInsta
  * above it, nearest first, through the confined reader only (TSM-02, D-12, D-14). The package is data here: it is
  * never imported, required or run, so a hostile repository cannot execute anything through it.
  *
- * 6.x gives `project-6`. 7.x gives `project-7-unstable` when `exports` has `./unstable/sync`, else
- * `project-7-sync` when it has `./sync`, else `project-7-unknown-layout`. Another major gives `project-other`.
+ * 6.x gives `project-6`. A 7 that {@link publishesSync7} gives `project-7-sync`; any other 7 gives
+ * `project-7-unstable` when `exports` has `./unstable/sync` or `./sync`, else `project-7-unknown-layout`. Another major
+ * gives `project-other`.
  * No package gives `none`; so does a package.json that cannot be used (a `typescript_package_invalid`
  * diagnostic) and one reached through a link that leaves the repository (`compiler_outside_repo`).
  */
@@ -88,7 +92,7 @@ export async function detectTypeScriptInstall(fs: ProjectFs, ownerDir: string): 
         typeof exportsField === 'object' && exportsField !== null && !Array.isArray(exportsField)
           ? Object.keys(exportsField).filter((k) => k.startsWith('.')).sort().slice(0, MAX_EXPORT_KEYS)
           : [];
-      return { case: classify(Number(match[1]), exportKeys), version, dir: packageDir, exportKeys, diagnostics: [] };
+      return { case: classify(version, Number(match[1]), exportKeys), version, dir: packageDir, exportKeys, diagnostics: [] };
     }
     if (dir === '') return none();
   }

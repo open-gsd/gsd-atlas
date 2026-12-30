@@ -8,10 +8,10 @@
  */
 import type { CommandRunner } from '../../command-runner/index.ts';
 import { diagnostic } from '../../facts/index.ts';
-import type { DegradedCode, Diagnostic, NoticingResolverPort, PreciseFacts, RelationsPort, ResolutionContext, ResolvedEdge, ResolvedRelation } from '../../facts/index.ts';
+import type { CompilerFacts, DegradedCode, Diagnostic, NoticingResolverPort, PreciseFacts, RelationsPort, ResolutionContext, ResolvedEdge, ResolvedRelation } from '../../facts/index.ts';
 import { TYPESCRIPT_RESOLVER_ID, createTuningMemory, createTypeScriptResolver } from './client.ts';
 import type { PreciseLimits, RelationStats, ResolverMemory, TypeScriptResolver, WireEvent, WorkerInfo } from './client.ts';
-import { compilerFallbackText } from './compiler.ts';
+import { BUNDLED_TYPESCRIPT_VERSION, compilerFallbackText } from './compiler.ts';
 import { createStats } from './identity.ts';
 import type { KindStats, Stats } from './identity.ts';
 
@@ -73,6 +73,18 @@ export interface TypeScriptTierDeps extends TypeScriptTierTuning {
   readonly runner: CommandRunner;
   /** True when the user turned the provider off: the tier then starts nothing. */
   readonly disabled?: boolean;
+}
+
+/**
+ * The compiler a `compiler_fallback` is about, among the project's: one that was chosen as bundled, else a TypeScript
+ * 7.1 that was to answer and did not, which only its compiler process can find out (plan 06-23).
+ */
+function fallenBack(facts: PreciseFacts): CompilerFacts | undefined {
+  const all = [facts.compiler, ...facts.configs.map((config) => facts.compilerOf?.(config) ?? facts.compiler)];
+  const chosen = all.find((compiler) => compiler.source === 'bundled');
+  if (chosen !== undefined) return chosen;
+  if (!all.some((compiler) => compiler.case === 'project-7-sync')) return undefined;
+  return { source: 'bundled', version: BUNDLED_TYPESCRIPT_VERSION, case: 'project-7-no-program' };
 }
 
 /** The text for the codes the tier explains. Fixed words only: no repository text, path or version string. */
@@ -158,7 +170,8 @@ export function createTypeScriptTier(deps: TypeScriptTierDeps): PreciseTier {
     explain(code, facts) {
       if (disabled) return code === 'precise_unavailable' ? diagnostic(code, 'info', PROVIDER_OFF_TEXT) : undefined;
       if (code === 'compiler_fallback') {
-        const text = facts === undefined ? undefined : compilerFallbackText(facts.compiler);
+        const choice = facts === undefined ? undefined : fallenBack(facts);
+        const text = choice === undefined ? undefined : compilerFallbackText(choice);
         // A state, not a fault: the answer is still precise. `info` keeps the CLI's stderr for problems.
         return text === undefined ? undefined : diagnostic(code, 'info', text);
       }

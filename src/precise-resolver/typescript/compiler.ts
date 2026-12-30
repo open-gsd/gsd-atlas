@@ -58,8 +58,8 @@ export function compilerFallbackText(choice: CompilerFacts): string | undefined 
       return `the project has no TypeScript compiler; ${bundled}`;
     case 'project-7-unstable':
       return `the project TypeScript is 7.x with the unstable API; ${bundled}`;
-    case 'project-7-sync':
-      return `the project TypeScript is 7.x with the sync API; ${bundled}`;
+    case 'project-7-no-program':
+      return `the project TypeScript is 7.x and its program does not start; ${bundled}`;
     case 'project-7-unknown-layout':
       return `the project TypeScript is 7.x with an unknown layout; ${bundled}`;
     case 'project-other':

@@ -3,8 +3,9 @@
  * request/response protocol over its stdin and stdout, and the identity mapping from compiler declarations to the grammar
  * tier's symbols.
  *
- * - One worker per worktree, started lazily with the exact built-in shape of plan 03-19 (the heap flag, the worker path
- *   and `GSD_ATLAS_WORKER=1` are all it may carry; the compiler's location travels in the first stdin message).
+ * - One worker per worktree and compiler, started lazily with the exact built-in shape of plan 03-19 (the heap flag, the
+ *   worker path and `GSD_ATLAS_WORKER=1` are all it may carry; the compiler's location travels in the first stdin message).
+ *   A repository has one compiler unless a package's TypeScript 7.1 or its neighbour's differs (D-28).
  * - Requests are sent one at a time, grouped by owner config, at most `precise.sitesPerRequest` sites each. Every
  *   response line is validated and size-capped; a protocol violation kills the worker.
  * - Edges are yielded in request order after the worker answered, so the order is deterministic. A target is kept only
@@ -19,6 +20,7 @@ import { COMPILER_WORKER_ID, createAsyncQueue } from '../../command-runner/index
 import { ResolverFailure, isResolverNotice, symbolKey } from '../../facts/index.ts';
 import type {
   Clock,
+  CompilerFacts,
   DegradedCode,
   OverlaySnapshot,
   PreciseFacts,
@@ -198,6 +200,8 @@ export interface CompilerWorker extends PoolWorker {
   readonly configs: ReadonlySet<string>;
   readonly compilerDir: string | null;
   readonly expectedSource: 'project' | 'bundled';
+  /** The name the pool holds this worker under. */
+  readonly poolKey: string;
   /** One listener per request in flight; it is given each message of the request and the size of its line in bytes. */
   readonly listeners: Map<number, (message: Response, bytes: number) => void>;
   readonly exitWaiters: Set<(info: ExitInfo) => void>;
@@ -284,6 +288,27 @@ const WINDOWS_ABORT_CODES = new Set([3, 134, 3221226505]);
 
 const decoder = new TextDecoder('utf-8');
 
+/** The configs one compiler answers for. */
+interface CompilerPart {
+  readonly compiler: CompilerFacts;
+  readonly configs: readonly string[];
+}
+
+/** True when two choices load the same compiler folder, so one worker serves both. */
+const sameFolder = (a: CompilerFacts, b: CompilerFacts): boolean => a.source === b.source && (a.source === 'bundled' || a.dir === b.dir);
+
+/** The configs of `project` by the compiler that answers for them: one part where there is one compiler. */
+function partsOf(project: PreciseFacts): CompilerPart[] {
+  const parts: Array<{ readonly compiler: CompilerFacts; readonly configs: string[] }> = [];
+  for (const config of project.configs) {
+    const compiler = project.compilerOf?.(config) ?? project.compiler;
+    const part = parts.find((each) => sameFolder(each.compiler, compiler));
+    if (part === undefined) parts.push({ compiler, configs: [config] });
+    else part.configs.push(config);
+  }
+  return parts;
+}
+
 /** What a memory stop is remembered under: the resolution context (its id and the hashes of the configs it derives from). */
 const contextKeyOf = (context: ResolutionContext): string => `${context.id}\u0001${context.configHashes.join(',')}`;
 
@@ -327,12 +352,16 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
   const tenant = `${deps.worktree}#${String((tenantCounter += 1))}`;
   const stats = createStats();
 
+  /** The worker last used, which `info` reports. */
   let live: CompilerWorker | undefined;
+  /** The running workers by their place in the pool: one, and one more for each other compiler of the repository. */
+  const workers = new Map<string, CompilerWorker>();
   let closed = false;
-  // The memory-stop latch (T-03-272) lives in the pool, per tenant: the context key of the read a worker was stopped for
+  // The memory-stop latch (T-03-272) lives in the pool, per place: the context key of the read a worker was stopped for
   // memory under. While it matches, the answer is `memory_budget` without starting a worker. A different key (a config or
   // compiler change), `clearMemoryStop` or a new resolver (a Host restart) is a new question. No timer.
-  let currentKey = '';
+  const latchKeys = new Map<string, string>();
+  const poolKeys = (): Set<string> => new Set([tenant, ...latchKeys.keys()]);
   let nextId = 1;
   let lock: Promise<unknown> = Promise.resolve();
 
@@ -394,16 +423,17 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
     const result = await candidate.stream.result;
     const info = classifyExit(result.exitCode, result.signal, result.stderr, result.denied !== undefined, result.spawnError !== undefined);
     candidate.exit = info;
-    if (info.memory) memory.pool.markMemoryStop(tenant, currentKey);
+    if (info.memory) memory.pool.markMemoryStop(candidate.poolKey, latchKeys.get(candidate.poolKey) ?? '');
     candidate.signal.reject(exitFailure(info));
     for (const waiter of [...candidate.exitWaiters]) waiter(info);
     candidate.exitWaiters.clear();
     candidate.listeners.clear();
     if (live === candidate) live = undefined;
-    memory.pool.notifyExit(tenant, candidate);
+    if (workers.get(candidate.poolKey) === candidate) workers.delete(candidate.poolKey);
+    memory.pool.notifyExit(candidate.poolKey, candidate);
   }
 
-  function start(request: CompilerRequest, expectedSource: 'project' | 'bundled', configs: readonly string[]): CompilerWorker {
+  function start(request: CompilerRequest, expectedSource: 'project' | 'bundled', configs: readonly string[], poolKey: string): CompilerWorker {
     const input = createAsyncQueue<string>();
     const spec: CommandSpec = {
       executable: execPath,
@@ -430,6 +460,7 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       configs: new Set(configs),
       compilerDir: request.compilerDir,
       expectedSource,
+      poolKey,
       listeners: new Map(),
       exitWaiters: new Set(),
       ready,
@@ -459,9 +490,10 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
   }
 
   /** Start a worker and wait until it said `ready` (or failed, or was too slow). The pool calls this once it holds the share. */
-  async function startAndWait(request: CompilerRequest, expectedSource: 'project' | 'bundled', configs: readonly string[]): Promise<CompilerWorker> {
-    const started = start(request, expectedSource, configs);
+  async function startAndWait(request: CompilerRequest, expectedSource: 'project' | 'bundled', configs: readonly string[], poolKey: string): Promise<CompilerWorker> {
+    const started = start(request, expectedSource, configs, poolKey);
     live = started;
+    workers.set(poolKey, started);
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
@@ -483,35 +515,61 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
   }
 
   /**
-   * The worker for `project`, held until `memory.pool.release(tenant)`: the one running when it fits, else a new one, started
-   * only when the pool can hold it. A project stopped for memory under this very context is answered `memory_budget` without
-   * asking the pool (the latch).
+   * The worker of one compiler, held until the pool's `release` of its `poolKey`: the one running when it fits, else a new
+   * one, started only when the pool can hold it. A project stopped for memory under this very context is answered
+   * `memory_budget` without asking the pool (the latch). The project's compiler has the tenant's own place in the pool;
+   * another package's compiler has its own, so the two do not replace each other.
    */
-  async function ensure(project: PreciseFacts, contextKey: string): Promise<CompilerWorker> {
-    const request = compilerForRequest(project.compiler, deps.worktree, bundledDir);
+  async function ensure(project: PreciseFacts, part: CompilerPart, contextKey: string): Promise<CompilerWorker> {
+    const request = compilerForRequest(part.compiler, deps.worktree, bundledDir);
     const expectedSource = request.compilerDir === null ? 'bundled' : 'project';
+    const poolKey = sameFolder(part.compiler, project.compiler) ? tenant : `${tenant}\u0000${request.compilerDir ?? ''}`;
     const key = `${contextKey}\u0000${request.compilerDir ?? ''}`;
-    currentKey = key;
-    if (memory.pool.memoryStopped(tenant, key)) {
+    latchKeys.set(poolKey, key);
+    if (memory.pool.memoryStopped(poolKey, key)) {
       throw new ResolverFailure('memory_budget', 'the compiler worker was stopped for memory under this project context');
     }
-    const handle = await memory.pool.acquire(tenant, {
+    const handle = await memory.pool.acquire(poolKey, {
       ...(reserveMb === undefined ? {} : { mb: reserveMb }),
-      matches: (running) => running.compilerDir === request.compilerDir && project.configs.every((config) => running.configs.has(config)),
-      start: () => startAndWait(request, expectedSource, project.configs),
+      matches: (running) => running.compilerDir === request.compilerDir && part.configs.every((config) => running.configs.has(config)),
+      start: () => startAndWait(request, expectedSource, part.configs, poolKey),
     });
     live = handle;
     return handle;
   }
 
-  /** Run `work` on the worker for `project`, and give the worker back to the pool when it is done, whatever happens. */
-  async function withWorker<T>(project: PreciseFacts, contextKey: string, work: (candidate: CompilerWorker) => Promise<T>): Promise<T> {
-    const candidate = await ensure(project, contextKey);
+  /** Run `work` on the worker for `part`, and give the worker back to the pool when it is done, whatever happens. */
+  async function withWorker<T>(project: PreciseFacts, part: CompilerPart, contextKey: string, work: (candidate: CompilerWorker) => Promise<T>): Promise<T> {
+    const candidate = await ensure(project, part, contextKey);
     try {
       return await work(candidate);
     } finally {
-      memory.pool.release(tenant);
+      memory.pool.release(candidate.poolKey);
     }
+  }
+
+  /**
+   * Run `work` for each config of `groups`, on the worker of that config's compiler, one compiler after another. True when
+   * any of them answered with the bundled compiler where it was not meant to, or was meant to because the project's cannot.
+   */
+  async function eachCompiler<T>(
+    project: PreciseFacts,
+    overlay: OverlaySnapshot,
+    context: ResolutionContext,
+    groups: ReadonlyMap<string, readonly T[]>,
+    work: (candidate: CompilerWorker, config: string, members: readonly T[]) => Promise<void>,
+  ): Promise<boolean> {
+    let fallback = false;
+    for (const part of partsOf(project)) {
+      const asked = [...groups].filter(([config]) => part.configs.includes(config));
+      if (asked.length === 0) continue;
+      await withWorker(project, part, contextKeyOf(context), async (candidate) => {
+        await sync(candidate, project, overlay, context);
+        for (const [config, members] of asked) await work(candidate, config, members);
+        if (candidate.info?.compiler.source !== candidate.expectedSource || part.compiler.source === 'bundled') fallback = true;
+      });
+    }
+    return fallback;
   }
 
   /**
@@ -684,24 +742,20 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       if (project === undefined || groups.size === 0 || symbols === undefined) return;
 
       const answers = new Map<string, Target[]>();
-      const fallback = await serial(() => withWorker(project, contextKeyOf(context), async (candidate) => {
-        await sync(candidate, project, overlay, context);
-        for (const [config, members] of groups) {
-          for (let at = 0; at < members.length; at += limits.sitesPerRequest) {
-            const chunk = members.slice(at, at + limits.sitesPerRequest);
-            const counts = await ask(candidate, (id) => ({ t: 'resolve', id, config, sites: chunk.map((member) => member.wire) }), {
-              kind: 'edge',
-              onItem: (message) => {
-                answers.set(siteKey(message.site.path, message.site.row, message.site.col, message.site.name), message.targets);
-              },
-              maxItems: chunk.length,
-              maxBytes: Number.POSITIVE_INFINITY,
-            });
-            stats.sites.asked += counts.asked;
-            stats.sites.answered += counts.answered;
-          }
+      const fallback = await serial(() => eachCompiler(project, overlay, context, groups, async (candidate, config, members) => {
+        for (let at = 0; at < members.length; at += limits.sitesPerRequest) {
+          const chunk = members.slice(at, at + limits.sitesPerRequest);
+          const counts = await ask(candidate, (id) => ({ t: 'resolve', id, config, sites: chunk.map((member) => member.wire) }), {
+            kind: 'edge',
+            onItem: (message) => {
+              answers.set(siteKey(message.site.path, message.site.row, message.site.col, message.site.name), message.targets);
+            },
+            maxItems: chunk.length,
+            maxBytes: Number.POSITIVE_INFINITY,
+          });
+          stats.sites.asked += counts.asked;
+          stats.sites.answered += counts.answered;
         }
-        return candidate.info?.compiler.source !== candidate.expectedSource || project.compiler.source === 'bundled';
       }));
       if (fallback) yield { kind: 'notice', degraded: 'compiler_fallback' };
 
@@ -779,24 +833,20 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
       if (project === undefined || groups.size === 0 || symbols === undefined) return;
 
       const received: Array<Extract<Response, { t: 'relation' }>> = [];
-      const fallback = await serial(() => withWorker(project, contextKeyOf(context), async (candidate) => {
-        await sync(candidate, project, overlay, context);
-        for (const [config, members] of groups) {
-          for (let at = 0; at < members.length; at += limits.sitesPerRequest) {
-            const chunk = members.slice(at, at + limits.sitesPerRequest);
-            const counts = await ask(candidate, (id) => ({ t: 'relations', id, config, files: chunk }), {
-              kind: 'relation',
-              onItem: (message) => {
-                received.push(message);
-              },
-              maxItems: Number.POSITIVE_INFINITY,
-              maxBytes: limits.maxLineBytes,
-            });
-            relationStats.files.asked += counts.asked;
-            relationStats.files.answered += counts.answered;
-          }
+      const fallback = await serial(() => eachCompiler(project, overlay, context, groups, async (candidate, config, members) => {
+        for (let at = 0; at < members.length; at += limits.sitesPerRequest) {
+          const chunk = members.slice(at, at + limits.sitesPerRequest);
+          const counts = await ask(candidate, (id) => ({ t: 'relations', id, config, files: chunk }), {
+            kind: 'relation',
+            onItem: (message) => {
+              received.push(message);
+            },
+            maxItems: Number.POSITIVE_INFINITY,
+            maxBytes: limits.maxLineBytes,
+          });
+          relationStats.files.asked += counts.asked;
+          relationStats.files.answered += counts.answered;
         }
-        return candidate.info?.compiler.source !== candidate.expectedSource || project.compiler.source === 'bundled';
       }));
       if (fallback) yield { kind: 'notice', degraded: 'compiler_fallback' };
 
@@ -864,7 +914,9 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
     async warm(project, context) {
       if (closed) return;
       try {
-        await serial(() => withWorker(project, contextKeyOf(context), async () => undefined));
+        // The project's own compiler only: another package's starts when a question needs it.
+        const part: CompilerPart = { compiler: project.compiler, configs: partsOf(project).find((each) => sameFolder(each.compiler, project.compiler))?.configs ?? [] };
+        await serial(() => withWorker(project, part, contextKeyOf(context), async () => undefined));
       } catch {
         // A warm start that fails says nothing: the first question meets the same failure, or none, by itself.
       }
@@ -874,13 +926,12 @@ export function createTypeScriptResolver(deps: TypeScriptResolverDeps): TypeScri
     info: () =>
       live?.info === undefined ? undefined : { ...live.info, programs: live.programs, lastRssMb: live.lastRssMb, peakRssMb: live.peakRssMb },
     clearMemoryStop() {
-      memory.pool.clearMemoryStop(tenant);
+      for (const poolKey of poolKeys()) memory.pool.clearMemoryStop(poolKey);
     },
     async close() {
       closed = true;
-      await memory.pool.drop(tenant);
-      const candidate = live;
-      if (candidate !== undefined) await stop(candidate);
+      for (const poolKey of poolKeys()) await memory.pool.drop(poolKey);
+      for (const candidate of [...workers.values()]) await stop(candidate);
       // A private pool is this resolver's alone; the Host's pool outlives its tenants and is closed by the Host.
       if (ownsMemory) await memory.pool.close();
     },
