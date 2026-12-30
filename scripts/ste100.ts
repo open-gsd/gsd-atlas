@@ -10,7 +10,7 @@ import { parse as parseYaml } from 'yaml';
  */
 export const STE_LIMITS = { instructionWords: 20, sentenceWords: 25, paragraphSentences: 6 } as const;
 
-/** `markdown` has front matter; `string` is a text of the code, with `{slot}` in the place of a value. */
+/** `markdown` has front matter and wraps its lines; `string` is a text of the code, where each line stands by itself. */
 export type TextForm = 'markdown' | 'string';
 
 export type SteRule = 'long-instruction' | 'long-sentence' | 'long-paragraph' | 'semicolon' | 'contraction';
@@ -157,8 +157,10 @@ function blocksOf(text: string, form: TextForm): Block[] {
     if ((quote !== '') !== quoted) open = undefined;
     quoted = quote !== '';
     const line = whole.slice(quote.length);
+    // A message is built line by line, so a line of one never goes on in the next.
+    if (form === 'string') open = undefined;
 
-    const fence = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    const fence= /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence !== undefined) {
       const closing = new RegExp(`^[\\s>]*${fence[0] as string}{${String(fence.length)},}\\s*$`);
       do at += 1;
