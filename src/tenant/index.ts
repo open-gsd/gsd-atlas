@@ -35,6 +35,7 @@ export type {
   ExplainSummary,
   MaintainOptions,
   MaintainTask,
+  PendingView,
   PreciseReport,
   ReadView,
   TaskReport,

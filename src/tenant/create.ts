@@ -18,7 +18,7 @@ import {
   openFactStore,
   resolveStoreLocation,
 } from '../fact-store/index.ts';
-import type { FactStore, MaintenanceResult, ResolveResult, Resolver } from '../fact-store/index.ts';
+import type { FactStore, MaintenanceResult, Reader, ResolveResult, Resolver } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, createAnswerId, createSessionId, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Diagnostic, Envelope, ProjectContextProvider, Request } from '../facts/index.ts';
 import { DEFAULT_INDEXER_CONFIG, IndexerError, createIndexer, createModuleHost, eligibleWorktrees } from '../indexer/index.ts';
@@ -31,7 +31,7 @@ import { BUG_HINT, DEFAULT_QUERY_CONFIG, createQuery, errorEnvelope, resolveQuer
 import type { ExplainPort, FreshPort, TierInfo } from '../query/index.ts';
 import { chooseAdrDirs, createAdrDirectory } from './adr.ts';
 import { DEFAULT_TENANT_TUNING } from './defaults.ts';
-import { createFollowerFresh } from './follower-overlay.ts';
+import { createFollowerFresh, createPendingReader } from './follower-overlay.ts';
 import { createFlightRecorder } from './flight.ts';
 import type { FlightEventInput, FlightRecorder } from './flight.ts';
 import { createIdleMaintainer } from './idle.ts';
@@ -46,6 +46,7 @@ import {
   firstIndexFailed,
   leaseHeldEnvelope,
   notIndexedEnvelope,
+  pendingRefusedEnvelope,
   storeUnavailableEnvelope,
   worktreeBeingIndexed,
 } from './messages.ts';
@@ -407,9 +408,11 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       if (followerModules !== undefined) await followerModules.dispose();
     },
   };
+  // The store names its symbols after its directory unless it was told otherwise; the Tenant never tells it.
+  const storeRepo = path.basename(path.resolve(location.dir));
+  const indexerSettings = { ...DEFAULT_INDEXER_CONFIG, ...deps.indexer };
   let followerFresh: FreshPort;
   try {
-    const indexerSettings = { ...DEFAULT_INDEXER_CONFIG, ...deps.indexer };
     followerFresh = createFollowerFresh({
       tree,
       modules: followerModulesLazy,
@@ -417,8 +420,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       clock,
       maxRaceRetries: indexerSettings.maxRaceRetries,
       maxFileBytes: indexerSettings.maxFileBytes,
-      // The store names its symbols after its directory unless it was told otherwise; the Tenant never tells it.
-      repo: path.basename(path.resolve(location.dir)),
+      repo: storeRepo,
     });
   } catch (error) {
     return abandon(error);
@@ -1258,6 +1260,26 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
 
     withReader(request, worktree, turn, read): Promise<Envelope> {
       return served(request, worktree, turn, () => Promise.resolve(() => read(view)));
+    },
+
+    withPending(request, worktree, turn, pending, use): Promise<Envelope> {
+      // The recorder is given the request with the files, and keeps their paths and sizes only (record.ts).
+      const args = typeof request.args === 'object' && request.args !== null ? (request.args as Record<string, unknown>) : {};
+      // The reader and the files in it are this question's own, and go with it (T-06-73).
+      const read = async (): Promise<Envelope> => {
+        const made = await createPendingReader(view.at(worktree), pending, {
+          worktree,
+          tree,
+          modules: followerModulesLazy,
+          clock,
+          repo: storeRepo,
+          maxFileBytes: indexerSettings.maxFileBytes,
+        });
+        if (!made.ok) return pendingRefusedEnvelope(made.field, made.rule);
+        const at = (asked: string): Reader => (asked === worktree ? made.reader : view.at(asked));
+        return use({ at, text: made.text, config: view.config, read: made.read, notRead: made.notRead });
+      };
+      return served({ ...request, args: { ...args, pending } }, worktree, turn, () => Promise.resolve(read));
     },
 
     async build(worktree: string): Promise<Envelope> {

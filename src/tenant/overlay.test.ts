@@ -886,6 +886,10 @@ describe('content that is not written (plan 06-34)', () => {
       const { answer_id: _id, ...rest } = reply;
       return rest;
     };
+    // A leader keeps the compiler's answers about the files on the disk, so the same is asked without pending content first.
+    await leader.withReader(request('code_impact', { repo: dir }), dir, (work) => work(), async (view) =>
+      okEnvelope('gsd-atlas.probe/1', { users: await usersOfLoad(view.at(dir)) }, []),
+    );
     const before = storeSnapshot(world.storeDir);
 
     const [led, followed] = [await ask(leader), await ask(follower)];

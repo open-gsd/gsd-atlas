@@ -5,7 +5,7 @@
  */
 import type { CommandResult, CommandRunner } from '../command-runner/index.ts';
 import type { Reader, Resolver, StoreLocation, StoreStatus, openFactStore } from '../fact-store/index.ts';
-import type { Clock, DegradedCode, Diagnostic, Envelope, Request } from '../facts/index.ts';
+import type { Clock, DegradedCode, Diagnostic, Envelope, PendingFile, Request } from '../facts/index.ts';
 import type { Governor, GovernorStatus } from '../governor/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
 import type { EventSource, Indexer, IndexerConfig, IndexerDeps, IndexerStatus } from '../indexer/index.ts';
@@ -15,6 +15,7 @@ import type { PreciseTier } from '../precise-resolver/index.ts';
 import type { QueryConfig, QueryDeps, StatusPort, TierInfo } from '../query/index.ts';
 import type { SourceTree, SourceTreeIdentity } from '../source-tree/index.ts';
 import type { FlightEvent } from './flight.ts';
+import type { PendingSkip } from './follower-overlay.ts';
 import type { RateInput } from './rate.ts';
 
 /** Schema of a `build` reply. */
@@ -244,6 +245,17 @@ export interface ReadView {
   readonly config: QueryConfig;
 }
 
+/**
+ * What a Tenant lends to a question that hands in files before they are written (plan 06-34): `at` of its worktree reads
+ * the store under those files, and `text` gives their content. It lasts as long as the question.
+ */
+export interface PendingView extends ReadView {
+  /** The paths answered from the handed-in content, sorted. */
+  readonly read: readonly string[];
+  /** The handed-in paths that are not read, sorted by path. */
+  readonly notRead: readonly PendingSkip[];
+}
+
 /** Runs `work` when it is its turn, or answers for it without running it. */
 export type Turn = (work: () => Promise<Envelope>) => Promise<Envelope>;
 
@@ -260,6 +272,18 @@ export interface Tenant {
    * the same record under the name of `request.kind`.
    */
   withReader(request: Request, worktree: string, turn: Turn, read: (view: ReadView) => Promise<Envelope>): Promise<Envelope>;
+  /**
+   * `withReader` for a question that hands in files before they are written: `use` reads them laid over the store, which
+   * is not written. A list that breaks a limit, or a path that leaves the worktree, is refused and `use` is not called.
+   * The recorder keeps the path and the size of each file, never its content.
+   */
+  withPending(
+    request: Request,
+    worktree: string,
+    turn: Turn,
+    pending: readonly PendingFile[],
+    use: (view: PendingView) => Promise<Envelope>,
+  ): Promise<Envelope>;
   /** Index `worktree` and then watch it (D-11). `lease_held` on a follower. */
   build(worktree: string): Promise<Envelope>;
   /**
