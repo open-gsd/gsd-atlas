@@ -19,7 +19,7 @@ import { createGrammarEngine } from '../src/grammar-engine/index.ts';
 import { PROTOCOL_VERSION } from '../src/host-client/index.ts';
 import { createHost } from '../src/host/index.ts';
 import type { Host } from '../src/host/index.ts';
-import { createManualEventSource } from '../src/indexer/index.ts';
+import { DEFAULT_INDEXER_CONFIG, createManualEventSource } from '../src/indexer/index.ts';
 import type { EventSource } from '../src/indexer/index.ts';
 import { createTempGitRepo, makeTempDir, realPath } from '../src/test-kit/index.ts';
 import type { TempGitRepo } from '../src/test-kit/index.ts';
@@ -547,7 +547,7 @@ test('a commit, a change of branch and an edit in one worktree reach its answer 
 });
 
 /**
- * A runner whose `git ls-files` waits while `hold` is in force. Only a look at a whole worktree runs that command, so the
+ * A runner whose `git ls-files` waits while `hold` is in force. Only a look that hashes a whole worktree lists with `-s`, so the
  * look after a change of HEAD stays unfinished, and a question is answered in the meantime.
  */
 function heldListing() {
@@ -557,7 +557,8 @@ function heldListing() {
   let waiting = 0;
   const runner: CommandRunner = {
     run: async (spec, context) => {
-      if (spec.args.includes('ls-files')) {
+      // `-s` is the listing of a snapshot. A question lists the names too, and it must not wait here.
+      if (spec.args.includes('ls-files') && spec.args.includes('-s')) {
         waiting += 1;
         await gate;
       }
@@ -693,18 +694,39 @@ test('before the watcher reports a change of files that Atlas holds, the answer 
   assert.deepEqual(switched.changed, ['idle.ts', 'main.ts'], JSON.stringify(switched));
 });
 
-test(
-  'before the watcher reports a new file, the answer does not look current',
-  { todo: 'A back-end learns of a new file only from the watcher, and until then the answer has no mark.' },
-  async (t) => {
-    const { repo, main, ask, branches } = await drivenHost(t);
-    await branches();
+test('before the watcher reports a new file, the answer does not look current', async (t) => {
+  const { repo, main, ask, branches } = await drivenHost(t);
+  await branches();
 
-    await repo.git(['switch', 'added']);
-    const seen = await ask(main);
-    assert.equal(seen.users.includes('late.ts') || !current(seen), true, JSON.stringify(seen));
-  },
-);
+  await repo.git(['switch', 'added']);
+  const seen = await ask(main);
+  assert.equal(seen.users.includes('late.ts') || !current(seen), true, JSON.stringify(seen));
+});
+
+test('a new file that no event reported is named as changed, and a later answer has it', async (t) => {
+  const { main, ask, reaches } = await drivenHost(t).then(async (host) => ({
+    ...host,
+    /** The answer once it has `users` and names no file as changed. */
+    reaches: async (users: readonly string[]): Promise<void> => {
+      await until(`the users ${users.join()}`, async () => {
+        const last = await host.ask(host.main);
+        return same(last.users, users) && current(last);
+      });
+    },
+  }));
+  write(main, { 'late.ts': USES });
+  const first = await ask(main);
+  assert.deepEqual([first.users, first.changed], [['main.ts'], ['late.ts']], JSON.stringify(first));
+  // No event is ever emitted: the question itself handed the file to the Indexer.
+  await reaches(['late.ts', 'main.ts']);
+});
+
+test('a file that is too large for the index does not mark each answer', async (t) => {
+  const { main, ask } = await drivenHost(t);
+  write(main, { 'large.ts': `${USES}// ${'x'.repeat(DEFAULT_INDEXER_CONFIG.maxFileBytes)}\n` });
+  const seen = await ask(main);
+  assert.deepEqual([seen.changed, current(seen)], [[], true], JSON.stringify(seen));
+});
 
 test('of two changes in quick order the later one counts', async (t) => {
   const { main, manual, ask, settled } = await drivenHost(t);
