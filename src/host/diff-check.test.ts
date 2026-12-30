@@ -89,7 +89,10 @@ async function checking(
     check,
     ledger,
     dir,
-    before: (id = 'c1') => check.before(repo, session, id),
+    /** A command, up to the end of the look before it: it rejects as that look does. */
+    before: async (id = 'c1') => (await check.before(repo, session, id))?.rest,
+    /** A command, up to the moment the check lets it run. */
+    begin: (id = 'c1') => check.before(repo, session, id),
     after: (id = 'c1') => check.after(repo, session, id),
     atStop: () => check.atStop(repo, session),
     /** An event of a command while the check is off. Without arguments, the end of one that no case looks at. */
@@ -1525,4 +1528,204 @@ test('9,000 uncommitted files keep their answers', async (t) => {
   assert.equal(judged, FILES);
   await world.before('c2');
   assert.equal(judged - FILES, 0, 'none is pushed out by a file of the same look');
+});
+
+/** What a command waits for the look before it at most, and what a listing takes in the cases below, on their clock. */
+const WAIT_MS = 300;
+const LISTING_MS = 900;
+
+/** Lets what runs without the test's clock go on until `done` holds, and at most for a second. */
+async function until(done: () => boolean): Promise<void> {
+  const end = Date.now() + 1_000;
+  while (!done() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 2));
+}
+
+/**
+ * A real repository looked at on the test's clock. Its next listing takes `hold.listing` of it, and the next text judged
+ * takes `hold.judging`; neither is set unless a case sets it. `files` are written and not committed.
+ */
+async function held(t: TestContext, committed: Record<string, string>, files: Record<string, string> = {}) {
+  const repo = await createTempGitRepo({ runner: setupRunner, files: committed });
+  t.after(() => repo.cleanup());
+  const worktree = fs.realpathSync.native(repo.dir);
+  const clock = new FakeClock();
+  const hold: { listing?: number | undefined; judging?: number | undefined } = {};
+  let listings = 0;
+  const wrap = (inner: SourceTree): SourceTree => ({
+    ...inner,
+    during: (run) => wrap(inner.during(run)),
+    snapshot: async (at) => {
+      listings += 1;
+      const ms = hold.listing;
+      hold.listing = undefined;
+      if (ms !== undefined) await clock.sleep(ms);
+      return inner.snapshot(at);
+    },
+  });
+  const rules: Rules = async (at, file, content) => {
+    const ms = file !== null && content !== null ? hold.judging : undefined;
+    if (ms !== undefined) {
+      hold.judging = undefined;
+      await clock.sleep(ms);
+    }
+    return findingsOf(at, file, content);
+  };
+  const write = (file: string, text: string): void => fs.writeFileSync(path.join(worktree, file), text);
+  // Written one after the other, so a look judges the last one first: it goes by the time each was written.
+  for (const [at, [file, text]] of Object.entries(files).entries()) {
+    write(file, text);
+    fs.utimesSync(path.join(worktree, file), 1_000 + at, 1_000 + at);
+  }
+  const tree = wrap(createSourceTree({ runner: setupRunner, repoDir: repo.dir, envOverlay: repo.envOverlay }));
+  const world = await checking(t, { tree, worktree }, clock, rules);
+  // What was written above is older than any command, also by the file system's coarse time.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  return {
+    ...world,
+    worktree,
+    clock,
+    hold,
+    listings: () => listings,
+    write,
+    remove: (file: string) => fs.rmSync(path.join(worktree, file)),
+    /** A command that is let go after `WAIT_MS`, while its look waits for what `hold` says. */
+    async start(id = 'c1') {
+      let let_go = false;
+      const starting = world.begin(id).then((started) => {
+        let_go = true;
+        return started;
+      });
+      // The deadline of the look, the wait of the command, and what the look waits for.
+      await until(() => clock.pending() >= 3);
+      await clock.advance(WAIT_MS);
+      await until(() => let_go);
+      assert.ok(let_go, 'the command starts while the look goes on');
+      return starting;
+    },
+    record: (id = 'c1') => world.ledger.snapshots(worktree, 's1', '/ran', id).find((each) => each.commandId === id)?.snapshot ?? {},
+  };
+}
+
+/** Ends the held part of a look, and gives what `look` then comes to. */
+async function onceHeld<T>(world: { readonly clock: FakeClock }, look: Promise<T>): Promise<T> {
+  let ended = false;
+  const ending = look.finally(() => {
+    ended = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(ended, false, 'it waits for the look before the command');
+  await world.clock.advance(LISTING_MS - WAIT_MS);
+  return ending;
+}
+
+const TWO = { 'src/a.ts': calls(0), 'src/b.ts': calls(1) };
+
+test('a command starts after 300 ms while the look goes on', async (t) => {
+  const world = await held(t, TWO);
+  world.hold.listing = LISTING_MS;
+  const started = await world.start();
+  assert.deepEqual(Object.keys(world.record()), ['/unread'], 'a note says that a look is under way');
+  let done = false;
+  const rest = started.rest.then(() => {
+    done = true;
+  });
+  await world.clock.advance(LISTING_MS - WAIT_MS - 1);
+  assert.equal(done, false);
+  await world.clock.advance(1);
+  await rest;
+  assert.deepEqual(Object.keys(world.record()).filter((key) => !key.startsWith('/')).sort(), ['src/a.ts', 'src/b.ts']);
+  assert.equal(Object.hasOwn(world.record(), '/unread'), false);
+});
+
+test('a command that ends before the look before it waits for it, and a file not reached by then is unchecked', async (t) => {
+  const world = await held(t, TWO);
+  world.hold.listing = LISTING_MS;
+  await world.start();
+  world.write('src/a.ts', calls(1));
+  const result = await onceHeld(world, world.after());
+  assert.deepEqual([result.breaks, result.unchecked, result.changes, result.elsewhere], [[], UNFINISHED, [], []]);
+  const stop = await world.atStop();
+  assert.deepEqual([stop.open, stop.elsewhere], [[], []]);
+});
+
+test('a file that a command removed before the look listed it is unchecked, not unchanged', async (t) => {
+  const world = await held(t, TWO);
+  world.hold.listing = LISTING_MS;
+  await world.start();
+  world.remove('src/b.ts');
+  const result = await onceHeld(world, world.after());
+  assert.deepEqual([result.breaks, result.unchecked, result.elsewhere], [[], UNFINISHED, []]);
+});
+
+test('a file the look read before the command started keeps the hash it had then', async (t) => {
+  const world = await held(t, TWO, { 'src/u.ts': `${calls(1)}// not committed\n` });
+  world.hold.judging = LISTING_MS;
+  await world.start();
+  world.write('src/a.ts', calls(1));
+  const result = await onceHeld(world, world.after());
+  assert.deepEqual([brokenIn(result.breaks), result.unchecked, paths(result.changes)], [['src/a.ts'], [], ['src/a.ts']]);
+});
+
+test('a file that the command changed before the look judged it is unchecked, not unchanged', async (t) => {
+  const world = await held(t, TWO, { 'src/later.ts': `${calls(1)}// later\n`, 'src/first.ts': `${calls(1)}// first\n` });
+  world.hold.judging = LISTING_MS;
+  await world.start();
+  world.write('src/later.ts', calls(2));
+  const result = await onceHeld(world, world.after());
+  assert.deepEqual([result.breaks, result.unchecked], [[], UNFINISHED]);
+});
+
+test('two commands at once share one look when no file changed between their starts', async (t) => {
+  const world = await held(t, TWO);
+  world.hold.listing = LISTING_MS;
+  const both = [world.begin('c1'), world.begin('c2')];
+  await until(() => world.clock.pending() >= 4);
+  await world.clock.advance(WAIT_MS);
+  let let_go = false;
+  const all = Promise.all(both).then((each) => {
+    let_go = true;
+    return each;
+  });
+  await until(() => let_go);
+  assert.ok(let_go, 'both commands start while the look goes on');
+  const started = await all;
+  await world.clock.advance(LISTING_MS - WAIT_MS);
+  await Promise.all(started.map((each) => each.rest));
+  assert.equal(world.listings(), 1);
+  assert.deepEqual(world.record('c2'), world.record('c1'));
+  assert.ok(Object.hasOwn(world.record('c1'), 'src/a.ts'));
+});
+
+test('a command that begins after an edit of the session or after another command started looks for itself', async (t) => {
+  const world = await held(t, TWO);
+  world.hold.listing = LISTING_MS;
+  const first = world.begin('c1');
+  await until(() => world.clock.pending() >= 3);
+  await world.letThrough([{ path: 'src/a.ts', text: calls(1) }]);
+  world.write('src/a.ts', calls(1));
+  await (await world.begin('c2')).rest;
+  assert.equal(world.listings(), 2, 'a file changed between their starts');
+  await world.clock.advance(WAIT_MS);
+  await first;
+
+  world.hold.listing = LISTING_MS;
+  await world.start('c3');
+  await (await world.begin('c4')).rest;
+  assert.equal(world.listings(), 4, 'the third command may have changed a file');
+});
+
+test('at Stop a look before a command that never ended counts as one that did not finish', async (t) => {
+  const world = await held(t, TWO);
+  world.hold.listing = 1_000_000;
+  const started = await world.start();
+  await world.clock.advance(DIFF_CHECK_DEADLINE_MS - WAIT_MS);
+  await assert.rejects(started.rest, /deadline/);
+  world.write('src/a.ts', calls(1));
+  world.hold.listing = 1_000_000;
+  const after = assert.rejects(world.after(), /deadline/);
+  await until(() => world.clock.pending() >= 2);
+  await world.clock.advance(DIFF_CHECK_DEADLINE_MS);
+  await after;
+  const stop = await world.atStop();
+  assert.deepEqual([stop.open, stop.unchecked, stop.elsewhere], [[], UNFINISHED, []]);
 });
