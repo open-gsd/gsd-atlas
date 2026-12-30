@@ -906,3 +906,111 @@ describe('a start that covers no worktree, and one worktree at a time', () => {
     assert.equal(manual.subscriptions(), 0, 'and nothing was covered for it');
   });
 });
+
+/** A linked worktree below the main checkout, where agent tools put them; returns its canonical root. */
+async function addNested(world: World, name: string): Promise<string> {
+  const where = path.join(world.dir, '.claude', 'worktrees', name);
+  await world.repo.git(['worktree', 'add', '-b', name, where]);
+  return realPath(where);
+}
+
+describe('events below a nested worktree are dropped by their path (MAP-17)', () => {
+  /** What the Indexer did with one event of the main checkout: queued it, or dropped it. */
+  function verdictOf(world: World, emit: () => void): 'queued' | 'dropped' {
+    const before = world.indexer.status();
+    emit();
+    const after = world.indexer.status();
+    if (after.nestedDropped === before.nestedDropped + 1 && after.queued === before.queued) return 'dropped';
+    return 'queued';
+  }
+
+  async function started(t: TestContext, names: readonly string[], wrapTree?: (tree: SourceTree) => SourceTree) {
+    const manual = createManualEventSource();
+    const world = await makeWorld(t, { files: THREE_FILES, source: manual.source, ...(wrapTree === undefined ? {} : { wrapTree }) });
+    const nested: string[] = [];
+    for (const name of names) nested.push(await addNested(world, name));
+    await world.indexer.start({ worktrees: [world.dir] });
+    const of = (rel: string) => verdictOf(world, () => manual.emit(world.dir, rel));
+    return { world, manual, nested, of };
+  }
+
+  it('a path is below a nested worktree by whole segments', async (t) => {
+    const { of } = await started(t, ['a']);
+    assert.equal(of('.claude/worktrees/a/x.toy'), 'dropped');
+    assert.equal(of('.claude/worktrees/a/deep/er/x.toy'), 'dropped');
+    assert.equal(of('.claude/worktrees/a'), 'dropped', 'the folder of the worktree itself');
+    assert.equal(of('.claude/worktrees/ab/x.toy'), 'queued');
+    assert.equal(of('.claude/worktrees/x.toy'), 'queued');
+    assert.equal(of('a.toy'), 'queued');
+  });
+
+  it('another spelling of the folder counts where the file system takes it for the same folder', async (t) => {
+    const composed = 'caf\u00e9';
+    const { world, of } = await started(t, [composed]);
+    for (const spelling of [composed.normalize('NFD'), composed.toUpperCase()]) {
+      const same = fs.existsSync(path.join(world.dir, '.claude', 'worktrees', spelling));
+      assert.equal(of(`.claude/worktrees/${spelling}/x.toy`), same ? 'dropped' : 'queued', JSON.stringify(spelling));
+    }
+  });
+
+  it('a folder that git does not list is an ordinary folder', async (t) => {
+    const { world, of } = await started(t, ['a']);
+    writeFiles(world.dir, { '.claude/worktrees/look-alike/x.toy': 'fn ordinary {\n}\n' });
+    assert.equal(of('.claude/worktrees/look-alike/x.toy'), 'queued');
+    await world.clock.advance(debounceMs);
+    await eventually(async () => (await namesIn(world, world.dir, 'ordinary')) === 1, 'the main checkout to index it');
+  });
+
+  it('after git worktree remove, a write at the same path counts for the main checkout again', async (t) => {
+    const { world, manual, of } = await started(t, ['a']);
+    assert.equal(of('.claude/worktrees/a/x.toy'), 'dropped');
+
+    await world.repo.git(['worktree', 'remove', '--force', '.claude/worktrees/a']);
+    manual.emitWorktrees();
+    // An attach takes its turn after the sync, so the list is new when it resolves.
+    await world.indexer.attach(world.dir);
+
+    writeFiles(world.dir, { '.claude/worktrees/a/x.toy': 'fn back_again {\n}\n' });
+    assert.equal(of('.claude/worktrees/a/x.toy'), 'queued');
+    await world.clock.advance(debounceMs);
+    await eventually(async () => (await namesIn(world, world.dir, 'back_again')) === 1, 'the main checkout to index it');
+  });
+
+  it('paths dropped while the list was read are looked at again', async (t) => {
+    let holding = false;
+    let entered = (): void => {};
+    let release = (): void => {};
+    const inside = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { world, manual, of } = await started(t, ['a'], (tree) => ({
+      ...tree,
+      worktrees: async () => {
+        if (holding) {
+          holding = false;
+          entered();
+          await gate;
+        }
+        return tree.worktrees();
+      },
+    }));
+
+    holding = true;
+    manual.emitWorktrees();
+    await inside;
+    // Released even when an assertion fails: a `stop()` would otherwise wait for this read for ever.
+    try {
+      await world.repo.git(['worktree', 'remove', '--force', '.claude/worktrees/a']);
+      writeFiles(world.dir, { '.claude/worktrees/a/x.toy': 'fn in_between {\n}\n' });
+      assert.equal(of('.claude/worktrees/a/x.toy'), 'dropped', 'judged by the list that was current before');
+    } finally {
+      release();
+    }
+    await eventually(async () => world.indexer.status().queued === 1, 'the path to be looked at again');
+    await world.clock.advance(debounceMs);
+    await eventually(async () => (await namesIn(world, world.dir, 'in_between')) === 1, 'the main checkout to index it');
+  });
+});
