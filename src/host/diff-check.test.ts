@@ -297,7 +297,11 @@ test('a listing over the deadline before a command leaves a note, and the look a
     },
   };
   const clock = new FakeClock();
-  const world = await checking(t, { tree: slow, worktree: '/fake' }, clock);
+  // The diff check tells `expecting` when a look has read the files.
+  let filesRead = 0;
+  const world = await checking(t, { tree: slow, worktree: '/fake' }, clock, findingsOf, undefined, () => {
+    filesRead += 1;
+  });
   let ended = false;
   const recording = assert.rejects(
     world.before().finally(() => {
@@ -313,13 +317,29 @@ test('a listing over the deadline before a command leaves a note, and the look a
   working['src/a.ts'] = calls(1);
   held = false;
   listed();
-  for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  await until(() => filesRead > 0, 'the late listing did not end');
   const result = await world.after();
   assert.deepEqual([result.changes, result.breaks, result.elsewhere], [[], [], []], 'the file is not called another\'s');
   assert.deepEqual(result.unchecked, [{ rule_id: RULE, reason: 'look_unfinished' }]);
   assert.deepEqual((await world.atStop()).elsewhere, []);
   assert.deepEqual(world.ledger.snapshots('/fake', 's1', '/ran', 'c1'), []);
 });
+
+/**
+ * Waits for `done`, and fails with `what` when it does not come. The work of a look that passed its deadline goes on with
+ * nobody to await it, and it asks the file system, so no number of turns of the event loop says that it has ended.
+ */
+async function until(done: () => boolean, what: string): Promise<void> {
+  const end = Date.now() + 10_000;
+  while (!done()) {
+    if (Date.now() > end) assert.fail(what);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/** How many records hold what a look read after their command. After noting it, a late look writes nothing more. */
+const readAfterCommand = (ledger: Ledger): number =>
+  ledger.snapshots('/fake', 's1', '/ran').filter(({ snapshot }) => Object.hasOwn(snapshot, '/left')).length;
 
 /** A world whose listing can be held, so that one look passes its deadline. */
 async function stalling(t: TestContext) {
@@ -341,7 +361,10 @@ async function stalling(t: TestContext) {
   return {
     ...world,
     working,
-    /** Runs `look` past its deadline; the listing it waits for ends only afterwards. */
+    /**
+     * Runs `look`, one after a command, past its deadline. The listing it waits for ends only afterwards, and this
+     * returns once the look has noted what it read then.
+     */
     async late(look: () => Promise<unknown>): Promise<void> {
       held = new Promise((resolve) => {
         release = resolve;
@@ -356,9 +379,10 @@ async function stalling(t: TestContext) {
       while (clock.pending() === 0 && !ended) await new Promise((resolve) => setImmediate(resolve));
       await clock.advance(DIFF_CHECK_DEADLINE_MS);
       await failing;
+      const noted = readAfterCommand(world.ledger);
       release();
       held = undefined;
-      for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+      await until(() => readAfterCommand(world.ledger) > noted, 'the late look did not note what it read');
     },
   };
 }
@@ -610,9 +634,10 @@ test('such a record is not filled in by a look that does not finish either', asy
   while (clock.pending() === 0 && !ended) await new Promise((resolve) => setImmediate(resolve));
   await clock.advance(DIFF_CHECK_DEADLINE_MS);
   await late;
+  const noted = readAfterCommand(world.ledger);
   release();
   listing = () => Promise.resolve();
-  for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  await until(() => readAfterCommand(world.ledger) > noted, 'the late look did not note what it read');
   assert.deepEqual((await world.atStop()).open, []);
 });
 
@@ -1538,12 +1563,6 @@ test('9,000 uncommitted files keep their answers', async (t) => {
 const WAIT_MS = 300;
 const LISTING_MS = 900;
 
-/** Lets what runs without the test's clock go on until `done` holds, and at most for a second. */
-async function until(done: () => boolean): Promise<void> {
-  const end = Date.now() + 1_000;
-  while (!done() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 2));
-}
-
 /**
  * A real repository looked at on the test's clock. Its next listing takes `hold.listing` of it, and the next text judged
  * takes `hold.judging`; neither is set unless a case sets it. `files` are written and not committed.
@@ -1617,8 +1636,7 @@ async function held(t: TestContext, committed: Record<string, string>, files: Re
       });
       await reached;
       await clock.advance(WAIT_MS);
-      await until(() => let_go);
-      assert.ok(let_go, 'the command starts while the look goes on');
+      await until(() => let_go, 'the command starts while the look goes on');
       return starting;
     },
     record: (id = 'c1') => world.ledger.snapshots(worktree, 's1', '/ran', id).find((each) => each.commandId === id)?.snapshot ?? {},
@@ -1706,8 +1724,7 @@ test('two commands at once share one look when no file changed between their sta
     let_go = true;
     return each;
   });
-  await until(() => let_go);
-  assert.ok(let_go, 'both commands start while the look goes on');
+  await until(() => let_go, 'both commands start while the look goes on');
   const started = await all;
   await world.clock.advance(LISTING_MS - WAIT_MS);
   await Promise.all(started.map((each) => each.rest));
