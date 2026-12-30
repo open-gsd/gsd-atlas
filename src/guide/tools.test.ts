@@ -10,6 +10,7 @@ import { PROTOCOL_VERSION } from '../facts/index.ts';
 import { ASK_KIND, TELL_KIND } from '../host/index.ts';
 import { ACTIONS, EVENT_KINDS, INTENTS, INTENT_TOOL_NAMES, TELL_TOOL_NAME, askRequestSchema, tellEventSchema } from './schema.ts';
 import { GUIDE_TOOLS, buildGuideRequest } from './tools.ts';
+import { verdictSchema } from './verdict.ts';
 
 const jsonOf = (schema: z.ZodType): unknown => z.toJSONSchema(schema, { target: 'draft-2020-12', io: 'input' });
 
@@ -24,6 +25,26 @@ describe('GUIDE_TOOLS', () => {
     assert.deepEqual(
       GUIDE_TOOLS.map((tool) => tool.intent),
       [...INTENTS, 'tell'],
+    );
+  });
+
+  it('intents, event kinds, actions and verdict words are the written list', () => {
+    assert.deepEqual(INTENTS, ['how', 'impact', 'history', 'check', 'plan', 'review']);
+    assert.deepEqual(EVENT_KINDS, [
+      'session_start',
+      'session_end',
+      'before_compaction',
+      'stop',
+      'before_action',
+      'after_action',
+      'grilling_answer',
+      'decision',
+      'external_event',
+    ]);
+    assert.deepEqual(ACTIONS, ['edit', 'write', 'search', 'command', 'commit', 'push', 'pull_request']);
+    assert.deepEqual(
+      verdictSchema.options.map((option) => option.shape.kind.value),
+      ['proceed', 'redirect', 'escalate'],
     );
   });
 
