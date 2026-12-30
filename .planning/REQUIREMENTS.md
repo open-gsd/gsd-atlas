@@ -95,7 +95,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 
 ### Code Map (MAP)
 
-- [ ] **MAP-01**: `touch(target)` returns the resolved targets, dependents to a given depth, affected subsystems, affected tests, the SDK symbols used (reported, not judged), which back-end and tier answered each section, and gaps (stale, ambiguous, not found, capped, back-end failed, precise tier missing). [PRD 4.4; ADR 34 d1, d11]
+- [x] **MAP-01**: `touch(target)` returns the resolved targets, dependents to a given depth, affected subsystems, affected tests, the SDK symbols used (reported, not judged), which back-end and tier answered each section, and gaps (stale, ambiguous, not found, capped, back-end failed, precise tier missing). [PRD 4.4; ADR 34 d1, d11]
 - [ ] **MAP-02**: The Code Map answers definitions, references, callers, callees, hierarchy (inheritance and conformance), imports, paged impact, routes, cycles and dead code, and `status` shows active tiers, the routing table, back-end versions and the watermark per back-end. [PRD 4.4; ADR 34 d1]
 - [ ] **MAP-03**: codegraph is reached only through Atlas's own adapter at one locked version; the adapter refuses any other version, and the back-end then drops out of routing with a gap instead of throwing. [PRD 6.3, answer 2; ADR 34 d4]
 - [ ] **MAP-04**: codegraph runs out of Atlas's process, as a child started through `start(spec)` on its own supported Node runtime, while Atlas itself runs on its supported Node versions. [STACK; SUMMARY cross-cutting 1]
@@ -103,7 +103,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **MAP-06**: Routing is configuration: a table maps each question kind and language to an ordered list of back-ends with an optional shadow back-end whose disagreements are counted in Metrics, and changing it needs no caller change. [ADR 34 d5]
 - [ ] **MAP-07**: Every result carries Atlas's symbol identity and back-end ids never leave the Code Map; identity contract tests (rename, move, overload, same name in two files) pass across a re-index, a file move and every codegraph version change. [ADR 34 d9; ADR 6 amendment; Pitfall 6]
 - [ ] **MAP-08**: Answers stay current on every branch and worktree: Source Tree's snapshot is the truth, each back-end reports what it has synced, the watermark compares the two, and there is one watcher per worktree. [PRD 4.4; ADR 34 d8; ADR 11 amendment]
-- [ ] **MAP-09**: A caller can pass pending content for unwritten paths and get answers on a throw-away overlay that is never stored and never moves the watermark. [ADR 34 d2]
+- [x] **MAP-09**: A caller can pass pending content for unwritten paths and get answers on a throw-away overlay that is never stored and never moves the watermark. [ADR 34 d2]
 - [ ] **MAP-10**: The TypeScript compiler refiner rebinds name-matched edges at the same span over any back-end's results. [ADR 34 d6; ADR 5 amendment]
 - [ ] **MAP-11**: Swift and Objective-C questions are answered by codegraph's parser tier wherever no Mac build is available, and the answer says so. [PRD 4.4, 6.3]
 - [ ] **MAP-12**: On a Mac with Xcode, the precise Swift tier (sourcekit-lsp and IndexStoreDB, started through the Command Runner) answers references and call hierarchy labelled with its tier and build watermark, and falls back to the parser tier, saying so, when its index is stale or missing. [PRD 4.4, answer 4; ADR 34 d6, d7; Pitfall 10]
@@ -113,15 +113,15 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [x] **MAP-16**: A new or forgotten worktree of a repository somebody has built is indexed at the first request that names it, also when the store holds no other worktree; until that is done the answer says so instead of `not_indexed`. A repository nobody has built still answers `not_indexed`. [ADR 65 section 3; its open question 2 (first question, or only on `build`) is put to the team before this is planned]
 - [x] **MAP-17**: A file event below another worktree's root (a worktree nested in the main checkout) is dropped by its path before git is asked, so writing files there starts no git process for the outer worktree. [ADR 65 section 4]
 - [x] **MAP-18**: Compiler answers are stored once per content: the answers of one file form a set with a hash, a snapshot points at sets, and equal sets are stored once whichever tree they came from. A worktree that differs by one line adds only the sets that differ, its answers are the same as before, and the Fact Store and Precise Resolver interfaces do not change. Planned after the store's growth per worktree has been measured with MAP-14 to MAP-17 in place. [ADR 65 section 5 step 1]
-- [ ] **MAP-19**: A list of references or callers holds every file that a text search finds using the name, or says that places may be missing. That covers a name taken out of a variable that holds a module, a member read from such a variable, and a `require` whose path is computed; each has a test, and a way of taking a name that is not followed is told in the answer instead of left out. [PRD 4.4; ADR 60 d9; trial of 2026-12-25]
+- [x] **MAP-19**: A list of references or callers holds every file that a text search finds using the name, or says that places may be missing. That covers a name taken out of a variable that holds a module, a member read from such a variable, and a `require` whose path is computed; each has a test, and a way of taking a name that is not followed is told in the answer instead of left out. [PRD 4.4; ADR 60 d9; trial of 2026-12-25]
 - [x] **MAP-20**: In a project that has TypeScript 7, the compiler tier answers with the project's own 7.x through its published interface instead of falling back to the bundled 6.0.3. Which version Atlas bundles is decided by the owner after a trial of both on gsd-core. [ADR 5; team decision 2026-12-23; 06-CONTEXT.md D-25]
 
 ### Code History (HIST)
 
-- [ ] **HIST-01**: "When did this change?" for a file or symbol returns the commits with their messages cited, following the symbol's current span. [PRD 4.5]
-- [ ] **HIST-02**: "What changed since commit X or session Y?" returns the changed files and symbols. [PRD 4.5]
-- [ ] **HIST-03**: "When did this rule change?" for an Atlas rule or the profile returns the history of its OKF file and lifecycle keys. [FEATURES 4.5]
-- [ ] **HIST-04**: History is derived from git through Source Tree and cached per commit, with no separate history store; `git log` and `git diff-tree` run only through the Command Runner allowlist with `--no-ext-diff` and `--no-textconv`; the walk over past commits (each one that is not a merge, with the blobs before and after) is written once there, and the commit cases (EVAL-05) and Replay (MEAS-04) read it. [ADR 34 d10; ADR 55; ADR 60; SUMMARY Phase 6]
+- [x] **HIST-01**: "When did this change?" for a file or symbol returns the commits with their messages cited, following the symbol's current span. [PRD 4.5]
+- [x] **HIST-02**: "What changed since commit X or session Y?" returns the changed files and symbols. [PRD 4.5]
+- [x] **HIST-03**: "When did this rule change?" for an Atlas rule or the profile returns the history of its OKF file and lifecycle keys. [FEATURES 4.5]
+- [x] **HIST-04**: History is derived from git through Source Tree and cached per commit, with no separate history store; `git log` and `git diff-tree` run only through the Command Runner allowlist with `--no-ext-diff` and `--no-textconv`; the walk over past commits (each one that is not a merge, with the blobs before and after) is written once there, and the commit cases (EVAL-05) and Replay (MEAS-04) read it. [ADR 34 d10; ADR 55; ADR 60; SUMMARY Phase 6]
 - [ ] **HIST-05**: When Memory holds them, history answers link to the decisions and activity that explain the change. [PRD 4.5]
 
 ### Memory (MEM)
@@ -361,7 +361,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | INTG-05 | Phase 8 | Pending |
 | INTG-06 | Phase 4 | Complete |
 | INTG-07 | Phase 9 | Pending |
-| MAP-01 | Phase 6 | Pending |
+| MAP-01 | Phase 6 | Complete |
 | MAP-02 | Phase 6 | Pending |
 | MAP-03 | Phase 6 | Pending |
 | MAP-04 | Phase 6 | Pending |
@@ -369,7 +369,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | MAP-06 | Phase 6 | Pending |
 | MAP-07 | Phase 6 | Pending |
 | MAP-08 | Phase 6 | Pending |
-| MAP-09 | Phase 6 | Pending |
+| MAP-09 | Phase 6 | Complete |
 | MAP-10 | Phase 6 | Pending |
 | MAP-11 | Phase 9 | Pending |
 | MAP-12 | Phase 10 | Pending |
@@ -379,12 +379,12 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | MAP-16 | Phase 6 | Complete |
 | MAP-17 | Phase 6 | Complete |
 | MAP-18 | Phase 6 | Complete |
-| MAP-19 | Phase 6 | Pending |
+| MAP-19 | Phase 6 | Complete |
 | MAP-20 | Phase 6 | Complete |
-| HIST-01 | Phase 6 | Pending |
-| HIST-02 | Phase 6 | Pending |
-| HIST-03 | Phase 6 | Pending |
-| HIST-04 | Phase 6 | Pending |
+| HIST-01 | Phase 6 | Complete |
+| HIST-02 | Phase 6 | Complete |
+| HIST-03 | Phase 6 | Complete |
+| HIST-04 | Phase 6 | Complete |
 | HIST-05 | Phase 7 | Pending |
 | MEM-01 | Phase 7 | Pending |
 | MEM-02 | Phase 7 | Pending |

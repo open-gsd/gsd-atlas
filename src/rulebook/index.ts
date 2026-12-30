@@ -56,6 +56,8 @@ export type {
 } from './bundle/load.ts';
 export { BUNDLE_MAX_ENTRIES, BUNDLE_MAX_LEVELS, createFolderReader, createTextsReader } from './bundle/reader.ts';
 export type { BundleReader } from './bundle/reader.ts';
+export { loadCommitBundle, loadSharedBundle, loadWorkingBundle, readWorkingConcept, ruleFile, ruleName } from './bundle/places.ts';
+export type { NamedRule, RuleFile } from './bundle/places.ts';
 export { createUseAnalyser } from './uses/analyse.ts';
 export type { AnalyseInput, Analysis, ApiUse, UnanalysedReason, UseAnalyser } from './uses/analyse.ts';
 export { foldKey, holdersOfKey } from './uses/key.ts';
@@ -77,7 +79,7 @@ export type { DraftReading } from './drafts.ts';
 export { confirmProfile, createRepositoryWriter, HUMAN_ID, previewConfirm, PROFILE_EDITABLE_FIELDS } from './profile/confirm.ts';
 export type { ConfirmOrigin, ProfilePreview, ProfileRefusal, ProfileRefusalReason, RepositoryWriter } from './profile/confirm.ts';
 export { proposeProfile } from './profile/propose.ts';
-export { profileDifference, readProfileStatus } from './profile/status.ts';
+export { profileDifference, readConfirmed, readProfileStatus } from './profile/status.ts';
 export type { ProfileDifference, ProfileReading, ProfileUnconfirmedReason } from './profile/status.ts';
 export type {
   Evidence,

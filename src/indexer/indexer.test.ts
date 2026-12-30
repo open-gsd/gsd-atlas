@@ -75,6 +75,7 @@ function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
       log.unignored.push([...paths]);
       return tree.unignoredPaths(worktree, paths);
     },
+    listPaths: (worktree) => tree.listPaths(worktree),
     worktrees: () => tree.worktrees(),
     readText: (worktree, path, options) => {
       log.readTexts.push(path);
@@ -92,6 +93,8 @@ function recordingTree(log: TreeLog): (tree: SourceTree) => SourceTree {
     readBlobs: (blobs, options) => tree.readBlobs(blobs, options),
     mergeBase: (a, b) => tree.mergeBase(a, b),
     hooksPath: (worktree) => tree.hooksPath(worktree),
+    timeline: (worktree, question) => tree.timeline(worktree, question),
+    walk: (worktree, question) => tree.walk(worktree, question),
   });
 }
 
@@ -831,6 +834,97 @@ describe('Indexer.refresh: a forced re-extract of stale files (STO-10)', () => {
       world.indexer.refresh(path.join(world.dir, 'nowhere')),
       (error: unknown) => error instanceof IndexerError && error.code === 'unknown_worktree',
     );
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// A store built by an older version of a module (plan 06-31)
+
+describe('Indexer over a store that an older version of a module built', () => {
+  const builtinModules = path.resolve(import.meta.dirname, '..', '..', 'modules');
+  const FILES = {
+    'a.cjs': "const limits = require('./limits');\nuse(limits.MAX);\n",
+    'b.cjs': 'require(name);\n',
+    'limits.cjs': 'exports.MAX = 1;\n',
+  };
+  const ALL = Object.keys(FILES);
+
+  /** A repository indexed as the 0.1.0 javascript module stamped it: the upstream grammar ref alone, and none of the new facts. */
+  async function oldWorld(t: TestContext): Promise<World> {
+    const world = await makeWorld(t, { files: FILES, builtinDir: builtinModules });
+    const writer = world.store.writer();
+    for (const [file, text] of Object.entries(FILES)) {
+      const hash = blobId(text);
+      const facts = {
+        path: file,
+        contentHash: hash,
+        module: 'javascript',
+        grammarVersion: '0.25.0',
+        symbols: [],
+        refSites: [],
+        imports: [],
+        exports: [],
+        parse: { errorBytes: 0, totalBytes: Buffer.byteLength(text) },
+      };
+      assert.equal((await writer.commitFile({ worktree: world.dir, path: file, hash, facts })).status, 'committed');
+    }
+    writer.release();
+    assert.deepEqual((await world.reader.fileFacts('a.cjs')).watermark.stalePaths, []);
+    return world;
+  }
+
+  it('answers that the index is behind until each file is extracted again', async (t) => {
+    const world = await oldWorld(t);
+    await world.indexer.start({ worktrees: [] });
+    const before = await world.reader.fileFacts('a.cjs');
+    assert.deepEqual(before.watermark.stalePaths, ALL);
+    assert.equal(before.degraded?.includes('stale'), true);
+    assert.equal(before.data?.grammarVersion, '0.25.0', 'the old facts are served meanwhile');
+
+    assert.deepEqual((await world.indexer.ensureFresh(world.dir, ['a.cjs'])).stalePaths, []);
+    const one = await world.reader.fileFacts('a.cjs');
+    assert.equal(one.data?.grammarVersion, '0.25.0+0.3.0');
+    assert.deepEqual(
+      one.data?.refSites.filter((site) => site.kind === 'member').map((site) => [site.name, site.importPath]),
+      [['MAX', './limits']],
+    );
+    assert.deepEqual(one.watermark.stalePaths, ['b.cjs', 'limits.cjs']);
+
+    await world.indexer.reconcile(world.dir);
+    const after = await world.reader.fileFacts('b.cjs');
+    assert.deepEqual(after.watermark.stalePaths, []);
+    assert.equal(after.degraded?.includes('stale') ?? false, false);
+    assert.deepEqual(
+      after.data?.imports.map((site) => [site.path, site.computed]),
+      [['', true]],
+    );
+  });
+
+  it('the references of an export then include the member read, the destructured name and the uses of its alias', async (t) => {
+    const world = await makeWorld(t, {
+      builtinDir: builtinModules,
+      files: {
+        'limits.cjs': 'function max() {}\nfunction top() {}\nmodule.exports = { max, top };\n',
+        'a.cjs': "const limits = require('./limits');\nuse(limits.max);\nconst { top: most } = limits;\nuse(most);\n",
+      },
+    });
+    await world.indexer.build(world.dir);
+    const linesOf = async (name: string): Promise<number[]> => {
+      const [definition] = (await world.reader.find(name)).data;
+      assert.ok(definition, name);
+      const refs = (await world.reader.refs(definition.identity)).data;
+      return refs.filter((ref) => ref.source_path === 'a.cjs').map((ref) => ref.span.startLine);
+    };
+    assert.deepEqual(await linesOf('max'), [1]);
+    assert.deepEqual(await linesOf('top'), [2, 3]);
+  });
+
+  it('a build extracts each of those files again and attaches no old facts', async (t) => {
+    const world = await oldWorld(t);
+    const result = await world.indexer.build(world.dir);
+    assert.equal(result.parsed, 3);
+    assert.equal(result.linked, 0);
+    assert.deepEqual((await world.reader.fileFacts('a.cjs')).watermark.stalePaths, []);
   });
 });
 

@@ -227,6 +227,16 @@ export interface UnwatchedWorktree {
   readonly code: string;
 }
 
+/** What the Indexer knows of one worktree that the store does not hold yet, from memory alone. */
+export interface IndexerUnread {
+  /** The paths it was told of and has not read, and those it failed to read, sorted. */
+  readonly paths: readonly string[];
+  /** A first look at the worktree runs, or one after a change of `HEAD` or a problem of the watcher. */
+  readonly checking: boolean;
+  /** A watcher tells it of changes. Without one a change can be in no list. */
+  readonly watched: boolean;
+}
+
 /** Options of {@link Indexer.start}. */
 export interface StartOptions {
   /**
@@ -288,6 +298,15 @@ export interface Indexer {
    */
   refresh(worktree: string): Promise<RefreshOutcome>;
   status(): IndexerStatus;
+  /** See {@link IndexerUnread}. It reads nothing and starts nothing. */
+  unread(worktree: string): IndexerUnread;
+  /**
+   * The files that were tried and that only other content can put into the index, each with the hash of the content
+   * that was tried. {@link Indexer.unread} does not list them. A file of which the store still holds facts of other
+   * content is not one of them: it stays unread, so that those facts are not given with no mark. It reads nothing and
+   * starts nothing.
+   */
+  leftOut(worktree: string): ReadonlyMap<string, string>;
   /**
    * Cancel timers, end the work in progress after the piece it is on, release the writer slot. Work not done by then
    * is left for the next start. Safe to call twice.

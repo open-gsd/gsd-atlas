@@ -101,7 +101,8 @@ const refuse = (problem: ConceptProblem, field?: string): ConceptRefusal =>
   field === undefined ? { ok: false, problem } : { ok: false, problem, field };
 
 const SLASHED_ID = /^[a-z0-9.-]+(?:\/[a-z0-9.-]+)*$/;
-const isId = (id: string): boolean => id.length <= 512 && SLASHED_ID.test(id) && id.split('/').every((part) => part !== '.' && part !== '..');
+/** Whether `id` can be the id of a concept: names with `/`, none of which leads anywhere. */
+export const isId = (id: string): boolean => id.length <= 512 && SLASHED_ID.test(id) && id.split('/').every((part) => part !== '.' && part !== '..');
 
 /**
  * A symbol key: `<module>` or `<module>#<Member.path>`, where `<module>` is `node:<name>`, `global`, `lib` or a specifier.

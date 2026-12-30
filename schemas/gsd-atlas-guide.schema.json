@@ -89,6 +89,48 @@
         },
         "include_older": {
           "type": "boolean"
+        },
+        "pending": {
+          "description": "Only `atlas_impact` reads this: files before you write them. For each one, give its `path` and its new `content`. Give `null` as the `content` of a file that you will remove. Atlas uses the content for this question only and does not keep it.",
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "content": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 1048576
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "since": {
+          "description": "Only `atlas_history` reads this: the start to compare with. Give a commit, or `session`, or `session:` and the id of a session. `session` alone is the start of your session, and it needs the `session` argument. The answer gives the changed files, definitions and new commits, also for changes that are not committed. With `paths`, you get only their files and definitions, but `paths` does not narrow the commits. Do not give `symbols` or `cursor` with `since`.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "rule": {
+          "description": "Only `atlas_history` reads this: a rule, to get the commits that changed it. Give its id as a verdict gives it, such as `repo/` and the name, or `environment-profile`. The answer names the keys that changed. It does not give their values. Do not give `paths`, `symbols` or `since` with it.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 520
         }
       },
       "required": [

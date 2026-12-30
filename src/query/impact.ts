@@ -17,6 +17,8 @@ import { UnknownWorktree } from '../fact-store/index.ts';
 import type { Reader, SymbolRecord } from '../fact-store/index.ts';
 import type { Confidence, DegradedCode, Envelope, Span, SymbolIdentity, Watermark } from '../facts/index.ts';
 import { okEnvelope, symbolKey } from '../facts/index.ts';
+import { breathe } from './breathe.ts';
+import type { Breathe } from './breathe.ts';
 import { cleanField, createCitations, memoLineText } from './cite.ts';
 import { CODE_IMPACT_SCHEMA, errorEnvelope, weakestTier, withDegraded } from './envelope.ts';
 import { CURSOR_TOO_LONG_HINT, OUTPUT_TOO_LARGE_MESSAGE, TRUNCATED_HINT, notIndexed } from './find.ts';
@@ -75,7 +77,7 @@ const compareEdges = (a: Edge, b: Edge): number =>
 const chainOf = (before: Confidence, edge: Confidence): Confidence => (before === 'EXTRACTED' && edge === 'EXTRACTED' ? 'EXTRACTED' : 'INFERRED');
 
 /** One item of the walk. */
-interface Walked {
+export interface Walked {
   readonly hop: number;
   readonly via: ImpactVia;
   readonly isFile: boolean;
@@ -96,11 +98,15 @@ interface Walked {
   readonly key: SortKey;
 }
 
-interface WalkSettings {
+export interface WalkSettings {
   readonly depth: number;
   readonly cap: number;
   readonly timeoutMs: number;
   readonly hint: string | null;
+  /** Once aborted, the walk reads no more and reports the hop it was at as cut. `code_impact` gives none. */
+  readonly signal?: AbortSignal | undefined;
+  /** Lets the event loop turn between reads. Default: that of the process; a test gives its own clock. */
+  readonly breathe?: Breathe | undefined;
 }
 
 function walkedOf(
@@ -146,7 +152,7 @@ const lastSegment = (qualifiedName: string): string => {
   return dot < 0 ? qualifiedName : qualifiedName.slice(dot + 1);
 };
 
-interface SeedWalk {
+export interface SeedWalk {
   readonly items: readonly Walked[];
   /** The hops that had more items than the cap, in order. */
   readonly cappedHops: readonly number[];
@@ -165,7 +171,16 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
   const items: Walked[] = [];
   const cappedHops: number[] = [];
 
+  /** Asked anew each time, since the signal can fire while the event loop turns. */
+  const over = (): boolean => settings.signal?.aborted === true;
+  /** The reads are done at once, so only this lets the signal of the question fire (./breathe.ts). */
+  const turn = settings.breathe ?? breathe;
+
   for (let hop = 1; hop <= settings.depth && (symbols.length > 0 || files.length > 0); hop += 1) {
+    if (over()) {
+      cappedHops.push(hop);
+      break;
+    }
     /** True when a symbol of this hop had more relations than the read returns (the hop is reported as cut). */
     let relationsCut = false;
     const symbolEdges = new Map<string, { identity: SymbolIdentity; edge: Edge }>();
@@ -184,6 +199,11 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
     };
 
     for (const source of symbols) {
+      await turn();
+      if (over()) {
+        relationsCut = true;
+        break;
+      }
       const answer = await reader.refs(source.identity, { timeoutMs: settings.timeoutMs });
       watermark = laterOf(watermark, answer.watermark);
       for (const code of answer.degraded ?? []) degraded.add(code);
@@ -211,6 +231,11 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
       }
     }
     for (const source of files) {
+      await turn();
+      if (over()) {
+        relationsCut = true;
+        break;
+      }
       const answer = await reader.importers(source.path, { depth: 1 });
       watermark = laterOf(watermark, answer.watermark);
       for (const code of answer.degraded ?? []) degraded.add(code);
@@ -251,7 +276,9 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
     }
 
     const walked: Walked[] = [];
+    // What the hop found is given also when the time is over: it is at most `examine` reads of one definition.
     for (const candidate of symbolList) {
+      await turn();
       const found = await reader.symbol(candidate.identity);
       watermark = laterOf(watermark, found.watermark);
       const record = found.data;
@@ -301,6 +328,9 @@ async function walkSeed(reader: Reader, seed: SymbolRecord, start: Watermark, se
   }
   return { items, cappedHops, watermark, degraded: [...degraded] };
 }
+
+/** The same walk for the Code Map, which asks it for the direct users of one symbol (ADR 34, proposed). */
+export { walkSeed as walkDependents };
 
 /** One entry of `data.results` of `code_impact`. */
 export interface ImpactResult {

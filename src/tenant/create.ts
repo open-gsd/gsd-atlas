@@ -18,7 +18,7 @@ import {
   openFactStore,
   resolveStoreLocation,
 } from '../fact-store/index.ts';
-import type { FactStore, MaintenanceResult, ResolveResult, Resolver } from '../fact-store/index.ts';
+import type { FactStore, MaintenanceResult, Reader, ResolveResult, Resolver } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, createAnswerId, createSessionId, okEnvelope } from '../facts/index.ts';
 import type { DegradedCode, Diagnostic, Envelope, ProjectContextProvider, Request } from '../facts/index.ts';
 import { DEFAULT_INDEXER_CONFIG, IndexerError, createIndexer, createModuleHost, eligibleWorktrees } from '../indexer/index.ts';
@@ -27,11 +27,11 @@ import { readGrammarVersion, resolveModules } from '../lang/index.ts';
 import { createNoopMetrics, openMetrics } from '../metrics/index.ts';
 import type { Metrics } from '../metrics/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
-import { BUG_HINT, DEFAULT_QUERY_CONFIG, createQuery, errorEnvelope } from '../query/index.ts';
+import { BUG_HINT, DEFAULT_QUERY_CONFIG, createQuery, errorEnvelope, resolveQueryConfig } from '../query/index.ts';
 import type { ExplainPort, FreshPort, TierInfo } from '../query/index.ts';
 import { chooseAdrDirs, createAdrDirectory } from './adr.ts';
 import { DEFAULT_TENANT_TUNING } from './defaults.ts';
-import { createFollowerFresh } from './follower-overlay.ts';
+import { createFollowerFresh, createPendingReader } from './follower-overlay.ts';
 import { createFlightRecorder } from './flight.ts';
 import type { FlightEventInput, FlightRecorder } from './flight.ts';
 import { createIdleMaintainer } from './idle.ts';
@@ -46,17 +46,19 @@ import {
   firstIndexFailed,
   leaseHeldEnvelope,
   notIndexedEnvelope,
+  pendingRefusedEnvelope,
   storeUnavailableEnvelope,
   worktreeBeingIndexed,
 } from './messages.ts';
 import type { LeaseHolderName } from './messages.ts';
+import { createNotIndexed } from './not-indexed.ts';
 import { createOutputFilter, createTenantProjectProvider, preciseAdapterIds } from './project.ts';
 import type { ProjectProvider } from './project.ts';
 import { createStatusPort, mayBeBehind } from './status-port.ts';
 import { createWorkingSet } from './working-set.ts';
 import type { Usable } from './working-set.ts';
 import { BUILD_SCHEMA, MAINTAIN_SCHEMA, STATUS_SCHEMA } from './types.ts';
-import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, TaskReport, Tenant, TenantDeps, TenantStatus, TenantTuning, Turn } from './types.ts';
+import type { CommandReport, ExplainSummary, MaintainOptions, MaintainTask, MapReading, TaskReport, ReadView, Tenant, TenantDeps, TenantStatus, TenantTuning, Turn } from './types.ts';
 
 /** The part of a `code_explain` fact explanation that `explainSummary` reads. */
 interface ExplanationShape {
@@ -407,9 +409,14 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       if (followerModules !== undefined) await followerModules.dispose();
     },
   };
+  // The store names its symbols after its directory unless it was told otherwise; the Tenant never tells it.
+  const storeRepo = path.basename(path.resolve(location.dir));
+  /** The largest file that is read, for the content of a question too. */
+  let maxFileBytes: number;
   let followerFresh: FreshPort;
   try {
     const indexerSettings = { ...DEFAULT_INDEXER_CONFIG, ...deps.indexer };
+    maxFileBytes = indexerSettings.maxFileBytes;
     followerFresh = createFollowerFresh({
       tree,
       modules: followerModulesLazy,
@@ -417,8 +424,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
       clock,
       maxRaceRetries: indexerSettings.maxRaceRetries,
       maxFileBytes: indexerSettings.maxFileBytes,
-      // The store names its symbols after its directory unless it was told otherwise; the Tenant never tells it.
-      repo: path.basename(path.resolve(location.dir)),
+      repo: storeRepo,
     });
   } catch (error) {
     return abandon(error);
@@ -537,26 +543,89 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     },
   });
 
+  // While a first index runs, the worktree reads as empty until the store holds something of it (D-02).
+  const readerAt = (worktree: string) => (indexingFirst.has(worktree) ? emptyUntilStored(store.at(worktree)) : store.at(worktree));
+  /** See {@link Indexer.leftOut}. A follower has no Indexer, and knows of no such file. */
+  const leftOut = (worktree: string): ReadonlyMap<string, string> => indexer?.leftOut(worktree) ?? new Map<string, string>();
+  const notIndexedFiles = createNotIndexed({
+    tree,
+    extensions: () => followerModulesLazy.extensions(),
+    maxBytes: maxFileBytes,
+    ...(projectProvider === undefined ? {} : { outputs: createOutputFilter(projectProvider).exclude }),
+    leftOut: (worktree) => leftOut(worktree),
+    // A follower has no Indexer. A wake and a first index read the whole worktree, so they need no telling.
+    hand: (worktree, file) => {
+      if (!leaseLost && !waking.has(worktree) && !indexingFirst.has(worktree)) indexer?.submit(worktree, file);
+    },
+  });
+  /** What `withReader` lends: what Query reads through. */
+  const view: ReadView = { at: readerAt, text: tree, config: resolveQueryConfig(undefined), notIndexed: notIndexedFiles, leftOut };
+
+  /** What a worktree's Code Map was when it fell asleep: what `status` shows of it until it is woken. */
+  const rested = new Map<string, MapReading>();
+
+  /** The tiers that answer now, in the order of their strength. */
+  const activeTiers = (): string[] => {
+    const active = new Set(statusPort.tiers().flatMap((module) => module.tiers.filter((each) => each.active).map((each) => each.tier)));
+    return (['grammar', 'precise', 'platform'] as const).filter((tier) => active.has(tier));
+  };
+
+  /** What the store counts and the Indexer holds in memory of `root` now. It reads no file and starts nothing. */
+  async function readingNow(root: string): Promise<MapReading> {
+    const entry = (await store.status()).worktrees.find((each) => each.worktree === root);
+    // Any path does: the watermark of every read lists the files whose facts are old or not there yet.
+    const old = entry === undefined || entry.stalePaths === 0 ? [] : (await store.at(root).fileFacts('')).watermark.stalePaths;
+    const known = indexer?.unread(root);
+    // A file that was tried at its content and left out of the index is not one that waits to be read.
+    const left = leftOut(root);
+    const unsure =
+      known === undefined ||
+      !known.watched ||
+      known.checking ||
+      waking.has(root) ||
+      indexingFirst.has(root) ||
+      (startError !== undefined && !builtSince.has(root)) ||
+      failedToWake(root) ||
+      unwatched(root);
+    return {
+      tiers: activeTiers(),
+      stored: entry !== undefined,
+      ...(entry === undefined ? {} : { seq: entry.seq }),
+      unread: [...new Set([...old.filter((file) => !left.has(file)), ...(known?.paths ?? [])])],
+      unsure,
+    };
+  }
+
+  /** A sleeping worktree is told as it was when it fell asleep; asking about it does not wake it. */
+  async function mapReading(root: string): Promise<MapReading> {
+    const before = rested.get(root);
+    const asleep = workingSet.status().some((each) => each.worktree === root && each.state === 'asleep');
+    return before !== undefined && asleep ? { ...before, asOf: 'last_request' } : readingNow(root);
+  }
+
+  const codeMap = deps.codeMap;
+  const statusPort = createStatusPort({
+    store,
+    indexer: () => indexer,
+    worktreeStates: () => workingSet.status(),
+    governor,
+    roots,
+    ...(deps.knownAdapters === undefined ? {} : { knownAdapters: deps.knownAdapters }),
+    ...(deps.providers?.disabled === undefined ? {} : { disabledAdapters: deps.providers.disabled }),
+    ...(flight === null ? {} : { recentInternalError }),
+    ...(deps.guide === undefined ? {} : { guide: deps.guide }),
+    ...(codeMap === undefined ? {} : { codeMap: (worktree: string) => codeMap(worktree, () => mapReading(worktree)) }),
+  });
+
   let query: ReturnType<typeof createQuery>;
   try {
     query = createQuery({
-      // While a first index runs, the worktree reads as empty until the store holds something of it (D-02).
-      store: { ...store, at: (worktree) => (indexingFirst.has(worktree) ? emptyUntilStored(store.at(worktree)) : store.at(worktree)) },
+      store: { ...store, at: readerAt },
       text: tree,
       adr: adrDirectory,
       explain: explainPort,
       fresh,
-      status: createStatusPort({
-        store,
-        indexer: () => indexer,
-        worktreeStates: () => workingSet.status(),
-        governor,
-        roots,
-        ...(deps.knownAdapters === undefined ? {} : { knownAdapters: deps.knownAdapters }),
-        ...(deps.providers?.disabled === undefined ? {} : { disabledAdapters: deps.providers.disabled }),
-        ...(flight === null ? {} : { recentInternalError }),
-        ...(deps.guide === undefined ? {} : { guide: deps.guide }),
-      }),
+      status: statusPort,
       clock,
     });
   } catch (error) {
@@ -721,6 +790,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
 
   /** Wake one worktree: watch it and Reconcile it (ADR 65 section 2). The Working Set alone calls this. */
   function wake(root: string): Promise<void> {
+    rested.delete(root);
     return bringUp(root, async () => {
       // After a start that failed nothing watches, until a build reads the worktree or the lease is gained again.
       if (startError !== undefined && !builtSince.has(root)) throw new IndexerError('stopped', 'the indexer did not start');
@@ -733,6 +803,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
    * question that needs the compiler asks for its own sites. The Working Set alone calls this.
    */
   function firstIndex(root: string): Promise<void> {
+    rested.delete(root);
     indexingFirst.add(root);
     return bringUp(root, async () => {
       await getIndexer().build(root);
@@ -748,8 +819,10 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
    */
   async function sleep(root: string): Promise<void> {
     if (root === opener) openerWarmed = true;
+    // Before the watcher goes: what is true of the worktree now is what it is asleep with. A failure keeps nothing.
+    await readingNow(root).then((reading) => rested.set(root, reading), ignore);
     let failed: { readonly error: unknown } | undefined;
-    for (const step of [() => indexer?.detach(root), () => tier?.release?.(root)]) {
+    for (const step of [() => indexer?.detach(root), () => tier?.release?.(root), () => store.dropKeptRows(root)]) {
       try {
         await step();
       } catch (error) {
@@ -765,7 +838,10 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     goneGraceMs: deps.graceMs ?? DEFAULT_GC_GRACE_MS,
     worktreeUse: () => store.worktreeUse(),
     recordUse: (entries) => store.recordUse(entries),
-    forget: (root) => store.forgetWorktree(root),
+    forget: (root) => {
+      rested.delete(root);
+      return store.forgetWorktree(root);
+    },
     // A request that arrives while the Indexer is still starting waits no longer than the deadline of the first open.
     startingWaitMs: () => (starting === undefined ? undefined : tuning.startupReconcileDeadlineMs),
     wake,
@@ -1212,29 +1288,73 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
     return stamped;
   }
 
+  /**
+   * `handle` and `withReader`: wake the worktree, get ready what reads, and answer in the request's turn. What `ready`
+   * waits for takes no turn.
+   */
+  async function served(
+    request: Request,
+    worktree: string,
+    turn: Turn,
+    ready: () => Promise<() => Promise<Envelope>>,
+  ): Promise<Envelope> {
+    const started = clock.now();
+    idle.touch();
+    opener ??= worktree;
+    // Both waits are for jobs of the Indexer, which need slots: they come before the turn.
+    const used = await useWorktree(worktree);
+    try {
+      // Read before the query too: the wake may end while the query still holds what it read before that.
+      const before: Before = {
+        waking: !used.settled || waking.has(worktree),
+        unwatched: unwatched(worktree),
+        follower: !used.usable && used.reason === 'follower',
+        ...(used.first === true ? { first: used.usable ? 'running' : 'failed' } : {}),
+      };
+      const read = await ready();
+      return await turn(() => answer(request, worktree, read, started, before));
+    } finally {
+      used.release();
+    }
+  }
+
   return {
     storeId: identity.storeId,
     location,
 
-    async handle(request: Request, worktree: string, turn: Turn = (work) => work()): Promise<Envelope> {
-      const started = clock.now();
-      idle.touch();
-      opener ??= worktree;
-      // Both waits are for jobs of the Indexer, which need slots: they come before the turn.
-      const used = await useWorktree(worktree);
-      try {
-        // Read before the query too: the wake may end while the query still holds what it read before that.
-        const before: Before = {
-          waking: !used.settled || waking.has(worktree),
-          unwatched: unwatched(worktree),
-          follower: !used.usable && used.reason === 'follower',
-          ...(used.first === true ? { first: used.usable ? 'running' : 'failed' } : {}),
-        };
-        const read = await query.ready({ ...request, worktree }).catch((error: unknown) => () => Promise.reject(error as Error));
-        return await turn(() => answer(request, worktree, read, started, before));
-      } finally {
-        used.release();
-      }
+    mapReading,
+
+    handle(request: Request, worktree: string, turn: Turn = (work) => work()): Promise<Envelope> {
+      const ready = (): Promise<() => Promise<Envelope>> =>
+        query.ready({ ...request, worktree }).catch((error: unknown) => () => Promise.reject(error as Error));
+      return served(request, worktree, turn, ready);
+    },
+
+    withReader(request, worktree, turn, read): Promise<Envelope> {
+      return served(request, worktree, turn, () => Promise.resolve(() => read(view)));
+    },
+
+    withPending(request, worktree, turn, pending, use): Promise<Envelope> {
+      // The recorder is given the request with the files, and keeps their paths and sizes only (record.ts).
+      const args = typeof request.args === 'object' && request.args !== null ? (request.args as Record<string, unknown>) : {};
+      // The reader and the files in it are this question's own, and go with it (T-06-73).
+      const read = async (): Promise<Envelope> => {
+        const made = await createPendingReader(view.at(worktree), pending, {
+          worktree,
+          tree,
+          modules: followerModulesLazy,
+          clock,
+          repo: storeRepo,
+          maxFileBytes,
+        });
+        if (!made.ok) return pendingRefusedEnvelope(made.field, made.rule);
+        const at = (asked: string): Reader => (asked === worktree ? made.reader : view.at(asked));
+        // A file that the content takes away is on the disk and not in this reader's index. It is not a new file.
+        const notIndexed: ReadView['notIndexed'] = (asked, held, signal) =>
+          notIndexedFiles(asked, asked === worktree ? new Map([...held, ...made.read.map((file): [string, string] => [file, ''])]) : held, signal);
+        return use({ at, text: made.text, config: view.config, notIndexed, read: made.read, notRead: made.notRead });
+      };
+      return served({ ...request, args: { ...args, pending } }, worktree, turn, () => Promise.resolve(read));
     },
 
     async build(worktree: string): Promise<Envelope> {
@@ -1245,6 +1365,7 @@ export async function createTenant(deps: TenantDeps): Promise<Tenant> {
         if (!(await isLeader())) return await leaseHeld();
         const ix = getIndexer();
         const result = await ix.build(worktree);
+        rested.delete(worktree);
         // D-02: from now on a question may index a worktree of this repository that the store does not know.
         await store.markBuilt();
         await ix.attach(worktree);

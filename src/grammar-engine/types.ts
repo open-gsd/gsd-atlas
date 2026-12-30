@@ -38,6 +38,8 @@ export interface Capture {
    * span is always exact.
    */
   readonly text: string;
+  /** On `import.computed` only: the name that the loaded path is certain to end in (./computed-end.ts). */
+  readonly fixedEnd?: string;
 }
 
 export interface GrammarRunResult {

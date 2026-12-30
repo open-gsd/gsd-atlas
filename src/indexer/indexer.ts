@@ -25,6 +25,7 @@ import type {
   IndexerDeps,
   IndexerNotice,
   IndexerStatus,
+  IndexerUnread,
   LastReconcile,
   ReconcileOutcome,
   RefreshOutcome,
@@ -39,6 +40,12 @@ import type {
  * Governor submission holds.
  */
 const REFRESH_CHUNK = 256;
+
+/**
+ * The failures that only other content can change: the file is over the cap, or its parse ends without facts. A parse
+ * that ran out of time, a read that failed, a file that did not stand still: there another try can succeed.
+ */
+const CONTENT_FAILURES: ReadonlySet<string> = new Set<string>([SOURCE_TREE_CODES.sourceTooLarge, 'parse_failed', 'match_limit_exceeded']);
 
 const finiteAtLeast0 = (value: number): boolean => Number.isFinite(value) && value >= 0;
 const integerAtLeast0 = (value: number): boolean => Number.isInteger(value) && value >= 0;
@@ -80,6 +87,8 @@ const isAboutTheIndexer = (error: unknown): boolean => error instanceof IndexerE
 interface ReconcileSlot {
   current?: Promise<ReconcileOutcome>;
   next?: Promise<ReconcileOutcome>;
+  /** The run in progress is the check of the idle timer, which no change asked for. */
+  periodic?: boolean;
 }
 
 /** A worktree the Indexer covers: the name of its git directory and its file subscription, when it has one. */
@@ -149,6 +158,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
   const unsubscribes: Array<() => Promise<void>> = [];
   const problems = new Map<string, WatchProblemRecord>();
   const failures = new Map<string, FailedPath>();
+  /** For the paths of `failures` where it is known: the hash of the content that was tried. */
+  const tried = new Map<string, string>();
   const counters: ProcessCounters = { batched: 0, running: 0 };
   /** The worktrees `start` and `attach` cover, by root. */
   const covered = new Map<string, Covered>();
@@ -161,6 +172,20 @@ export function createIndexer(deps: IndexerDeps): Indexer {
   const slots = new Map<string, ReconcileSlot>();
   /** For each worktree with a Reconcile running: the paths other jobs committed since it began. */
   const touchedPaths = new Map<string, Set<string>>();
+  /** For each worktree: the paths that an event named and that nothing has read since. */
+  const heard = new Map<string, Set<string>>();
+
+  /** Queue an event of `path`, and remember it until the path was read. */
+  function hear(worktree: string, path: string): void {
+    const paths = heard.get(worktree) ?? new Set<string>();
+    heard.set(worktree, paths.add(path));
+    queue.submit(worktree, path);
+  }
+
+  /** `path` was read. One that changed again meanwhile is still to be read. */
+  function wasRead(worktree: string, path: string): void {
+    if (!queue.holds(worktree, path)) heard.get(worktree)?.delete(path);
+  }
 
   /** A listener that throws must not stop the queue. */
   const notify = (notice: IndexerNotice): void => {
@@ -211,7 +236,13 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     return work;
   };
 
-  /** The writer slot. Never after a stop: a caller that was still starting would take it and nothing would give it back. */
+  /** Done when the writer taken last has marked the facts that another version of a module wrote. */
+  let marked: Promise<unknown> = Promise.resolve();
+
+  /**
+   * The writer slot. Never after a stop: a caller that was still starting would take it and nothing would give it back.
+   * Taking it marks the facts behind that another version of a module wrote, before anything is written with it.
+   */
   function takeWriter(): Writer {
     assertRunning();
     if (writer !== undefined) return writer;
@@ -223,7 +254,18 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       }
       throw error;
     }
-    return writer;
+    const taken = writer;
+    marked = Promise.all(host.versions().map((version) => taken.markStale(version)));
+    // A failure reaches the callers that wait for the marking.
+    marked.catch(() => {});
+    return taken;
+  }
+
+  /** The writer slot, once the marking that came with it is done. */
+  async function writerAfterMarking(): Promise<Writer> {
+    const taken = takeWriter();
+    await marked;
+    return taken;
   }
 
   /** Ask git for the worktrees again and remember them by root. */
@@ -246,7 +288,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       roots = indexRoots(listed.filter((info) => !info.prunable).map((info) => info.path));
     }
     for (const { worktree, path } of dropped.values()) {
-      if (!stopped && !belongsToAnother(worktree, path, roots)) queue.submit(worktree, path);
+      if (!stopped && !belongsToAnother(worktree, path, roots)) hear(worktree, path);
     }
     return listed;
   }
@@ -279,10 +321,15 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       if (result.outcome === 'failed') {
         const code = result.code ?? 'internal_error';
         failures.set(key, { worktree, path: result.path, code });
+        if (result.tried === undefined) tried.delete(key);
+        else tried.set(key, result.tried);
+        // One that another try can not change was read: it is left out of the index, not waiting to be read.
+        if (CONTENT_FAILURES.has(code) && result.tried !== undefined) wasRead(worktree, result.path);
         notify({ kind: 'failed', worktree, path: result.path, code });
         continue;
       }
       failures.delete(key);
+      wasRead(worktree, result.path);
       if (result.outcome === 'skipped') continue;
       lastIndexedAt = now;
       notify({ kind: 'indexed', worktree, path: result.path, lagMs: Math.max(0, now - (firstAt.get(result.path) ?? startedAt)) });
@@ -309,6 +356,8 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     if (stopped) return;
     // Looked at again: the files of a worktree added just now are reported before git is asked for the list.
     const paths = queuedPaths.filter((path) => !dropNested(worktree, path));
+    // What was dropped is not a path of this worktree.
+    for (const path of queuedPaths) if (!paths.includes(path)) wasRead(worktree, path);
     if (paths.length === 0) return;
     const startedAt = deps.clock.now();
     try {
@@ -336,7 +385,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
 
   function submit(worktree: string, path: string): void {
     if (stopped || !isRepoRelative(path) || dropNested(worktree, path)) return;
-    queue.submit(worktree, path);
+    hear(worktree, path);
   }
 
   async function ensureFresh(worktree: string, paths: readonly string[], waitMs: number = config.ensureFreshWaitMs): Promise<FreshResult> {
@@ -417,7 +466,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     let taken: ReadonlyMap<string, number> = new Map();
     const kept = keptFor(worktree);
     try {
-      const report = await reconcileWorktree(ctx, takeWriter(), { worktree, ref }, priority, {
+      const report = await reconcileWorktree(ctx, await writerAfterMarking(), { worktree, ref }, priority, {
         touched,
         ...(kept === undefined ? {} : { kept }),
         covering: (paths) => {
@@ -425,9 +474,14 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         },
         observe: (results, departed) => {
           account(worktree, results, taken, startedAt);
-          for (const rel of departed) failures.delete(keyOf(worktree, rel));
+          for (const rel of departed) {
+            failures.delete(keyOf(worktree, rel));
+            wasRead(worktree, rel);
+          }
         },
       });
+      // The run looked at these too, also where it found nothing to change.
+      for (const rel of taken.keys()) wasRead(worktree, rel);
       lastReconcile = {
         at: deps.clock.now(),
         changed: report.changed,
@@ -477,6 +531,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           }),
       );
       slot.current = run;
+      slot.periodic = priority === 'maintenance';
       return run;
     };
     if (slot.current === undefined) return begin();
@@ -701,6 +756,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           return;
         }
         passedOver.delete(root);
+        heard.delete(root);
         deps.onUnlisted?.(root);
       },
     });
@@ -723,6 +779,18 @@ export function createIndexer(deps: IndexerDeps): Indexer {
       scheduleSync();
       for (const worktree of covered.keys()) requestReconcile(worktree, 'maintenance', false).catch(ignore);
     });
+  }
+
+  /** See {@link Indexer.leftOut}. */
+  function leftOut(worktree: string): ReadonlyMap<string, string> {
+    const left = new Map<string, string>();
+    for (const [key, each] of failures) {
+      const hash = tried.get(key);
+      if (each.worktree !== worktree || hash === undefined || !CONTENT_FAILURES.has(each.code)) continue;
+      // A path that an event named since is to be read again.
+      if (heard.get(worktree)?.has(each.path) !== true) left.set(each.path, hash);
+    }
+    return left;
   }
 
   function status(): IndexerStatus {
@@ -757,7 +825,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
           const info = await resolveWorktree(worktree, true);
           const ref = info.branch ?? info.head ?? 'HEAD';
           const startedAt = deps.clock.now();
-          return runBuild(ctx, takeWriter(), { worktree, ref }, (results, departed) => {
+          return runBuild(ctx, await writerAfterMarking(), { worktree, ref }, (results, departed) => {
             account(worktree, results, new Map(), startedAt);
             for (const rel of departed) failures.delete(keyOf(worktree, rel));
           });
@@ -785,7 +853,7 @@ export function createIndexer(deps: IndexerDeps): Indexer {
         }
       }
       // Told to cover nothing yet: the writer slot is still taken now, so that upkeep cannot take it from a later attach.
-      if (options.worktrees !== undefined && targets.length === 0) takeWriter();
+      if (options.worktrees !== undefined && targets.length === 0) await writerAfterMarking();
       armIdle();
       // Every subscription first, so an edit made while the first Reconcile runs is not missed.
       await watchGitDir(await commonDirOf());
@@ -901,6 +969,19 @@ export function createIndexer(deps: IndexerDeps): Indexer {
     },
 
     status,
+
+    leftOut,
+
+    unread(worktree: string): IndexerUnread {
+      const left = leftOut(worktree);
+      const failed = [...failures.values()].filter((each) => each.worktree === worktree && !left.has(each.path)).map((each) => each.path);
+      const slot = slots.get(worktree);
+      return {
+        paths: [...new Set([...(heard.get(worktree) ?? []), ...failed])].sort(compareCodeUnits),
+        checking: slot !== undefined && (slot.next !== undefined || (slot.current !== undefined && slot.periodic !== true)),
+        watched: covered.get(worktree)?.unsubscribe !== undefined,
+      };
+    },
 
     stop(): Promise<void> {
       if (stopping !== undefined) return stopping;

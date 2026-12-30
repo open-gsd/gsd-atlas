@@ -125,3 +125,11 @@ The amendment of 2026-12-21 proposed that the SDK catalog, rule families and mem
 5. **It is a cache.** Deleting it loses nothing a person wrote. A corrupt catalog is rejected and left in place until a person's `gsd-atlas rules refresh`, run with the download on, removes it and builds it again. An older Atlas refuses a catalog with a newer schema version, so an upgrade of the file is one-way.
 
 Sources: [PRD](../PRD.md); [33-sdk-catalog](33-sdk-catalog.md); `src/fact-store/catalog/`, `src/host/facts.ts`, `src/host/rules.ts`.
+
+## Amendment 2026-12-30: the reader lists the files of an overlay (Proposed)
+
+Proposed: `Reader` gains `files()`. It gives the path and the content hash of every file in the index of one overlay, with the watermark of the same read. A path whose facts are pending is in it, and the watermark names that path as stale. The reader that a follower lays over the store's reader gives the hash of the new content for a path that it parsed, and leaves out a path that it hides.
+
+The Code Map ([34](34-code-map-routing.md)) needs it: a text search reads the files of one snapshot and names the files that are another one by now. It is an added read. The other methods stay as they are, no table changes and the schema version does not change.
+
+Sources: `src/fact-store/reader.ts`, `src/tenant/follower-overlay.ts`, `src/code-map/alpha/search.ts`.

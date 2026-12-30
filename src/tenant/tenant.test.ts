@@ -152,13 +152,13 @@ describe('Tenant.maintain', () => {
     const writer = store.writer();
     assert.equal(await writer.markStale({ module: 'toy', grammarVersion: 'upgraded' }), 3);
     writer.release();
+    const stale = await store.at(repo.dir).find('helper');
+    assert.deepEqual(stale.watermark.stalePaths, ['a.toy', 'b.toy', 'c.toy']);
+    assert.ok(stale.degraded?.includes('stale'));
     await store.close();
 
+    // Refresh is asked for before any question: a question wakes the worktree, and its Reconcile extracts stale files too.
     const second = await open();
-    const stale = await second.handle(find('helper', repo.dir), repo.dir);
-    assert.deepEqual(stale.watermark?.stalePaths, ['a.toy', 'b.toy', 'c.toy']);
-    assert.ok(stale.degraded?.includes('stale'));
-
     const refreshed = await second.maintain('refresh', { worktree: repo.dir });
     assert.equal(refreshed.ok, true, JSON.stringify(refreshed.diagnostics));
     assert.equal((refreshed.data as TaskData).tasks['refresh']?.processed, 3);

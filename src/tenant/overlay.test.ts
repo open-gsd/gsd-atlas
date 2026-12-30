@@ -6,7 +6,7 @@ import type { TestContext } from 'node:test';
 import { createRealRunner } from '../command-runner/index.ts';
 import { openFactStore } from '../fact-store/index.ts';
 import type { FactStore, Reader, Resolver } from '../fact-store/index.ts';
-import { systemClock } from '../facts/index.ts';
+import { okEnvelope, systemClock } from '../facts/index.ts';
 import type { Clock, Envelope, FileFacts, ImportBinding, RefKind } from '../facts/index.ts';
 import { createGrammarEngine } from '../grammar-engine/index.ts';
 import { createModuleHost } from '../indexer/index.ts';
@@ -14,9 +14,10 @@ import type { ExtractOutcome, ModuleHost } from '../indexer/index.ts';
 import { createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { FakeClock, makeTempDir } from '../test-kit/index.ts';
-import { THREE_FILES, buildOk, captureStore, find, makeTenantWorld, toyModules } from './harness.test.ts';
+import { THREE_FILES, buildOk, captureStore, find, makeTenantWorld, request, toyModules } from './harness.test.ts';
 import type { StoreCapture, TenantWorld } from './harness.test.ts';
 import { createFollowerFresh, createOverlayReader } from './index.ts';
+import * as tenantSeam from './index.ts';
 import type { Tenant } from './index.ts';
 
 const has = (reply: { readonly degraded?: readonly string[] }, code: string): boolean => reply.degraded?.includes(code) ?? false;
@@ -764,5 +765,288 @@ describe('follower overlay: paths the index excludes (quick task 261021-re7, D-0
     const found = await follower.handle(find('freshOneFn', dir, { fresh: ['fresh.toy'] }), dir);
 
     assert.equal(resultsOf(found).length, 1);
+  });
+});
+
+describe('follower overlay: the files of the index', () => {
+  it('a parsed path has the hash of its new content, and a hidden path is not there', async () => {
+    const stored = new Map([['a.toy', 'old-a'], ['b.toy', 'old-b'], ['c.toy', 'old-c']]);
+    const base = {
+      files: () => Promise.resolve({ data: stored, watermark: { seq: 4, stalePaths: [] } }),
+    } as unknown as Reader;
+    const parsed = (filePath: string): FileFacts => ({ path: filePath, contentHash: `new-${filePath}` }) as unknown as FileFacts;
+    const patch = new Map([
+      ['a.toy', parsed('a.toy')],
+      ['b.toy', null],
+      ['d.toy', parsed('d.toy')],
+    ]);
+    const reader = createOverlayReader(base, patch, { repo: 'r', clock: systemClock, extensions: ['.toy'] });
+
+    assert.equal(typeof reader.files, 'function', 'the overlay reader lists the files');
+    const listed = await reader.files();
+    assert.deepEqual(
+      [...listed.data].sort(),
+      [['a.toy', 'new-a.toy'], ['c.toy', 'old-c'], ['d.toy', 'new-d.toy']],
+    );
+    assert.equal(listed.watermark.seq, 4);
+    assert.deepEqual(listed.degraded, ['follower']);
+    assert.equal(stored.size, 3, 'the store read is left as it was');
+  });
+
+  it('a reader over handed-in text is not a follower, and no file it was handed is behind', async () => {
+    const stored = new Map([['a.toy', 'old-a'], ['c.toy', 'old-c']]);
+    const base = {
+      files: () => Promise.resolve({ data: stored, watermark: { seq: 4, stalePaths: ['a.toy', 'c.toy'] } }),
+    } as unknown as Reader;
+    const patch = new Map([['a.toy', null]]);
+    const context = { repo: 'r', clock: systemClock, extensions: ['.toy'], handed: true } as const;
+
+    const listed = await createOverlayReader(base, patch, context).files();
+
+    assert.deepEqual(listed.watermark, { seq: 4, stalePaths: ['c.toy'] });
+    assert.deepEqual(listed.degraded, []);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Content that is not written (plan 06-34): the same merge, over text that a caller hands in.
+// ---------------------------------------------------------------------------------------------------------
+
+const shippedModules = path.resolve(import.meta.dirname, '..', '..', 'modules');
+
+const TS_FILES: Readonly<Record<string, string>> = {
+  'a.ts': 'export function load(): number {\n  return 1;\n}\n',
+  'b.ts': "import { load } from './a';\nexport function run(): number {\n  return load();\n}\n",
+  'c.ts': 'export function first(name: string): unknown {\n  return import(name);\n}\n',
+  'd.ts': 'export function second(name: string): unknown {\n  return import(name);\n}\n',
+  '.gitignore': 'ignored.ts\n',
+  'notes.md': '# notes\n',
+};
+
+const SECRET = 'sk-SECRET-1234';
+
+/** The store of a built TypeScript repository, and a maker of readers for pending content over it. */
+async function pendingWorld(t: TestContext) {
+  const world = await makeTenantWorld(t, TS_FILES);
+  const capture = captureStore();
+  const roots = { repoRoot: world.repo.dir, userDir: path.join(world.tmp.path, 'user'), builtinDir: shippedModules, npmRoots: [] };
+  const leader = await world.open({ roots, openStore: capture.open });
+  await buildOk(leader, world.repo);
+  const store = capture.store();
+  assert.ok(store, 'the tenant opened a store');
+  const engine = createGrammarEngine();
+  const modules = createModuleHost({ engine, roots });
+  t.after(async () => {
+    await modules.dispose();
+    await engine.dispose();
+  });
+  const tree = createSourceTree({ runner: createRealRunner(), repoDir: world.repo.dir, envOverlay: world.repo.envOverlay });
+  const context = { worktree: world.repo.dir, tree, modules, clock: systemClock, repo: path.basename(path.resolve(world.storeDir)) };
+  const stored = (): Reader => store.at(world.repo.dir);
+
+  const read = (pending: ReadonlyArray<{ path: string; content: string | null }>, over: object = {}) => {
+    assert.equal(typeof tenantSeam.createPendingReader, 'function', 'the tenant makes a reader for pending content');
+    return tenantSeam.createPendingReader(stored(), pending, { ...context, ...over });
+  };
+  const taken = async (pending: ReadonlyArray<{ path: string; content: string | null }>, over: object = {}) => {
+    const made = await read(pending, over);
+    if (!made.ok) throw new assert.AssertionError({ message: `refused: ${made.field} (${made.rule})` });
+    return made;
+  };
+  return { world, dir: world.repo.dir, tree, stored, read, taken };
+}
+
+/** The files that use `load` of `a.ts`, each once. */
+async function usersOfLoad(reader: Reader): Promise<string[]> {
+  const [load] = (await reader.find('load')).data;
+  assert.ok(load, 'load is defined');
+  return [...new Set((await reader.refs(load.identity)).data.map((ref) => ref.source_path))].sort();
+}
+
+describe('content that is not written (plan 06-34)', () => {
+  it('lends a reader for one question: a leader and a follower give the same, and neither writes to the store', async (t) => {
+    const world = await makeTenantWorld(t, TS_FILES);
+    const roots = { repoRoot: world.repo.dir, userDir: path.join(world.tmp.path, 'user'), builtinDir: shippedModules, npmRoots: [] };
+    const leader = await world.open({ roots });
+    await buildOk(leader, world.repo);
+    const follower = await world.open({ roots });
+    assert.equal((await follower.status()).leader, false, 'the second tenant is a follower');
+    const dir = world.repo.dir;
+    const pending = [{ path: 'new.ts', content: "import { load } from './a';\nload();\n" }, { path: 'b.ts', content: null }];
+    let turns = 0;
+    const ask = async (tenant: Tenant) => {
+      assert.equal(typeof tenant.withPending, 'function', 'the tenant lends a reader for pending content');
+      const turn = (work: () => Promise<Envelope>) => {
+        turns += 1;
+        return work();
+      };
+      const reply = await tenant.withPending(request('code_impact', { repo: dir }), dir, turn, pending, async (view) =>
+        okEnvelope('gsd-atlas.probe/1', { users: await usersOfLoad(view.at(dir)), read: view.read, notRead: view.notRead, other: await usersOfLoad(view.at(`${dir}-other`)).catch(() => 'no overlay') }, []),
+      );
+      const { answer_id: _id, ...rest } = reply;
+      return rest;
+    };
+    // A leader keeps the compiler's answers about the files on the disk, so the same is asked without pending content first.
+    await leader.withReader(request('code_impact', { repo: dir }), dir, (work) => work(), async (view) =>
+      okEnvelope('gsd-atlas.probe/1', { users: await usersOfLoad(view.at(dir)) }, []),
+    );
+    const before = storeSnapshot(world.storeDir);
+
+    const [led, followed] = [await ask(leader), await ask(follower)];
+
+    assert.equal(led.ok, true, JSON.stringify(led.diagnostics));
+    assert.deepEqual((led.data as { users: string[] }).users, ['new.ts']);
+    assert.deepEqual((led.data as { read: string[] }).read, ['b.ts', 'new.ts']);
+    assert.deepEqual(followed, led);
+    assert.equal(turns, 2, 'the content is read in the turn of the request');
+    assert.deepEqual(storeSnapshot(world.storeDir), before, 'the shared store was not touched');
+  });
+
+  it('pending content is read instead of the file', async (t) => {
+    const { world, dir, tree, stored, taken } = await pendingWorld(t);
+    const added = "import { load } from './a';\nload();\n";
+    const stays = 'export function run(): number {\n  return 0;\n}\n';
+    assert.deepEqual(await usersOfLoad(stored()), ['b.ts']);
+
+    const made = await taken([{ path: 'new.ts', content: added }, { path: 'b.ts', content: stays }]);
+
+    assert.deepEqual(await usersOfLoad(made.reader), ['new.ts'], 'the new file uses it, and the changed file does not');
+    assert.deepEqual((await made.reader.importers('a.ts')).data.map((record) => record.importer), ['new.ts']);
+    assert.deepEqual(made.read, ['b.ts', 'new.ts']);
+    assert.deepEqual(made.notRead, []);
+    assert.deepEqual(await made.text.readText(dir, 'b.ts'), { kind: 'ok', text: stays });
+    assert.deepEqual(await made.text.readText(dir, 'a.ts'), { kind: 'ok', text: TS_FILES['a.ts'] });
+    assert.deepEqual(await made.text.readText(dir, 'b.ts', { maxBytes: 3 }), { kind: 'too_large' });
+    assert.equal((await made.reader.find('load')).degraded?.includes('follower') ?? false, false);
+
+    // The disk and the store are as they were.
+    assert.equal(fs.existsSync(path.join(dir, 'new.ts')), false);
+    assert.deepEqual(await usersOfLoad(stored()), ['b.ts']);
+
+    // The hash is the one the file gets when it is written, in the reader and in the text port.
+    const listed = (await made.reader.files()).data;
+    const hashed = (await made.text.hashPaths(dir, ['new.ts', 'a.ts'])).files;
+    write(world, 'new.ts', added);
+    const onDisk = (await tree.hashPaths(dir, ['new.ts'])).files.get('new.ts');
+    assert.equal(listed.get('new.ts'), onDisk);
+    assert.equal(hashed.get('new.ts'), onDisk);
+    assert.equal(hashed.get('a.ts'), listed.get('a.ts'));
+  });
+
+  it('a file that is taken away is not there, for the reader and for the text port', async (t) => {
+    const { dir, taken } = await pendingWorld(t);
+
+    const made = await taken([{ path: 'a.ts', content: null }]);
+
+    assert.deepEqual((await made.reader.find('load')).data, []);
+    assert.equal((await made.reader.fileFacts('a.ts')).data, null);
+    assert.equal((await made.reader.files()).data.has('a.ts'), false);
+    assert.deepEqual(await made.text.readText(dir, 'a.ts'), { kind: 'missing' });
+    assert.deepEqual([...(await made.text.hashPaths(dir, ['a.ts', 'b.ts'])).files.keys()], ['b.ts']);
+    assert.deepEqual(made.read, ['a.ts']);
+  });
+
+  it('the computed loads of the reader are those of the pending content', async (t) => {
+    const { taken } = await pendingWorld(t);
+
+    const made = await taken([
+      { path: 'c.ts', content: 'export const none = 1;\n' },
+      { path: 'e.ts', content: 'export const later = (name: string) => import(name);\n' },
+    ]);
+
+    const loads = (await made.reader.computedImports?.())?.data;
+    assert.deepEqual([...(loads?.keys() ?? [])].sort(), ['d.ts', 'e.ts']);
+    assert.deepEqual(loads?.get('e.ts'), [{ line: 0 }]);
+  });
+
+  it('a path need not exist, and its folders need not either', async (t) => {
+    const { taken } = await pendingWorld(t);
+
+    const made = await taken([{ path: './src/deep/new.ts', content: "import { load } from '../../a';\nload();\n" }]);
+
+    assert.deepEqual(made.read, ['src/deep/new.ts']);
+    assert.deepEqual(await usersOfLoad(made.reader), ['b.ts', 'src/deep/new.ts']);
+  });
+
+  it('more files or bytes than the limit are refused, with the limit in words, before any content is parsed', async (t) => {
+    const { read } = await pendingWorld(t);
+    const modules = { extensions: () => ['.ts'], extract: () => assert.fail('nothing is parsed') };
+    const files = (count: number) => Array.from({ length: count }, (_, at) => ({ path: `${String(at)}.ts`, content: null }));
+
+    assert.deepEqual(await read(files(51), { modules }), { ok: false, field: 'pending', rule: 'at most 50 files' });
+    const half = `// ${SECRET}\n`.padEnd(600_000, 'x');
+    assert.deepEqual(await read([{ path: 'x.ts', content: half }, { path: 'y.ts', content: half }], { modules }), {
+      ok: false,
+      field: 'pending',
+      rule: 'at most 1048576 bytes of content',
+    });
+    // The bytes are counted, not the characters.
+    assert.equal((await read([{ path: 'x.ts', content: 'é'.repeat(524_289) }], { modules })).ok, false);
+    assert.equal((await read(files(50), { modules })).ok, true);
+  });
+
+  it('a path that leaves the worktree, or is there two times, is refused', async (t) => {
+    const { world, dir, read } = await pendingWorld(t);
+    fs.mkdirSync(path.join(world.tmp.path, 'outside'));
+    fs.symlinkSync(path.join(world.tmp.path, 'outside'), path.join(dir, 'link'));
+    const good = { path: 'new.ts', content: SECRET };
+
+    for (const bad of ['../x.ts', path.join(dir, 'a.ts'), 'src/../../x.ts', 'link/new.ts', '.', 'src/', 'a\0.ts']) {
+      const made = await read([good, { path: bad, content: SECRET }]);
+      assert.deepEqual(made, { ok: false, field: 'pending.1.path', rule: 'a relative path of a file in this worktree' }, JSON.stringify(bad));
+    }
+    assert.deepEqual(await read([{ path: 'a.ts', content: null }, { path: './a.ts', content: SECRET }]), {
+      ok: false,
+      field: 'pending.1.path',
+      rule: 'each path one time only',
+    });
+  });
+
+  it('a path that the index would not hold, and a language that Atlas cannot read, are named as not read', async (t) => {
+    const { world, dir, taken } = await pendingWorld(t);
+    write(world, 'ignored.ts', 'export {};\n');
+
+    const made = await taken(
+      [
+        { path: 'ignored.ts', content: 'load();\n' },
+        { path: 'notes.md', content: 'load\n' },
+        { path: 'package.json', content: '{}\n' },
+        { path: 'b.ts', content: `// ${'long '.repeat(20)}\n` },
+      ],
+      { maxFileBytes: 60 },
+    );
+
+    assert.deepEqual(made.read, []);
+    assert.deepEqual(made.notRead, [
+      { path: 'b.ts', code: 'source_too_large' },
+      { path: 'ignored.ts', code: 'excluded' },
+      { path: 'notes.md', code: 'extension_not_claimed' },
+      { path: 'package.json', code: 'extension_not_claimed' },
+    ]);
+    // What is not read stays as it is on the disk and in the store.
+    assert.equal((await made.reader.files()).data.has('ignored.ts'), false);
+    assert.deepEqual(await usersOfLoad(made.reader), ['b.ts']);
+    assert.deepEqual(await made.text.readText(dir, 'notes.md'), { kind: 'ok', text: '# notes\n' });
+  });
+
+  it('a parser that fails on the content names the file as not read and repeats none of the content', async (t) => {
+    const { dir, taken } = await pendingWorld(t);
+    const modules = {
+      extensions: () => ['.ts'],
+      extract: async (file: string, text: string): Promise<ExtractOutcome> => {
+        if (file === 'boom.ts') throw new Error(`could not parse ${text}`);
+        return { kind: 'failed', code: 'parse_timeout' };
+      },
+    };
+
+    const made = await taken([{ path: 'slow.ts', content: SECRET }, { path: 'boom.ts', content: SECRET }], { modules });
+
+    assert.deepEqual(made.read, []);
+    assert.deepEqual(made.notRead, [
+      { path: 'boom.ts', code: 'parse_failed' },
+      { path: 'slow.ts', code: 'parse_timeout' },
+    ]);
+    assert.equal(JSON.stringify([made.read, made.notRead]).includes(SECRET), false);
+    assert.deepEqual(await made.text.readText(dir, 'boom.ts'), { kind: 'missing' });
   });
 });

@@ -328,6 +328,18 @@ describe('validateFileFacts with the Phase 2 optional fields', () => {
     assert.equal(out[0]!.code, 'facts_invalid');
   });
 
+  it('accepts a computed import with an empty path, and rejects the mark beside a path or with another value', () => {
+    const withImport = (site: Record<string, unknown>) =>
+      validateFileFacts({ ...goodFacts(), imports: [{ span: span(6, 0, 6, 12), ...site }] });
+    assert.deepEqual(withImport({ path: '', style: 'cjs', computed: true }), []);
+    for (const bad of [{ path: './b', computed: true }, { path: '', computed: false }]) {
+      assert.deepEqual(
+        withImport(bad).map((d) => d.code),
+        ['facts_invalid'],
+      );
+    }
+  });
+
   it('flags an export without a span as span_missing', () => {
     const bad = { ...goodFacts(), exports: [{ name: 'A' }] };
     const out = validateFileFacts(bad);

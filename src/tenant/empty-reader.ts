@@ -4,7 +4,7 @@
  */
 import { UnknownWorktree } from '../fact-store/index.ts';
 import type { Reader } from '../fact-store/index.ts';
-import type { Answer } from '../facts/index.ts';
+import type { Answer, ComputedLoad } from '../facts/index.ts';
 
 async function or<T>(read: () => Promise<Answer<T>>, nothing: T): Promise<Answer<T>> {
   try {
@@ -17,7 +17,9 @@ async function or<T>(read: () => Promise<Answer<T>>, nothing: T): Promise<Answer
 
 /** `reader`, except that a worktree without an overlay reads as empty. Every other failure stays one. */
 export function emptyUntilStored(reader: Reader): Reader {
+  const computed = reader.computedImports?.bind(reader);
   return {
+    ...(computed === undefined ? {} : { computedImports: () => or(computed, new Map<string, readonly ComputedLoad[]>()) }),
     find: (name, options) => or(() => reader.find(name, options), []),
     refs: (id, options) => or(() => reader.refs(id, options), []),
     callers: (id, options) => or(() => reader.callers(id, options), []),
@@ -27,6 +29,7 @@ export function emptyUntilStored(reader: Reader): Reader {
     citations: (query, options) => or(() => reader.citations(query, options), []),
     citationGaps: (options) => or(() => reader.citationGaps(options), { files: 0 }),
     fileFacts: (path) => or(() => reader.fileFacts(path), null),
+    files: () => or(() => reader.files(), new Map<string, string>()),
     importers: (path, options) => or(() => reader.importers(path, options), []),
     emittedAs: (path) => or(() => reader.emittedAs(path), []),
   };

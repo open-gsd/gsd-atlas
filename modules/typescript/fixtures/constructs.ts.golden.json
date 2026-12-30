@@ -69,12 +69,30 @@
     },
     {
       "query": "refs",
+      "name": "member.object",
+      "startLine": 9,
+      "startColumn": 8,
+      "endLine": 9,
+      "endColumn": 15,
+      "text": "Promise"
+    },
+    {
+      "query": "refs",
       "name": "reference.read",
       "startLine": 9,
       "startColumn": 8,
       "endLine": 9,
       "endColumn": 15,
       "text": "Promise"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 9,
+      "startColumn": 16,
+      "endLine": 9,
+      "endColumn": 23,
+      "text": "resolve"
     },
     {
       "query": "refs",

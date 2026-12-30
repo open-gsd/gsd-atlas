@@ -205,6 +205,7 @@ export function scriptedIndexers(options: ScriptedOptions = {}): ScriptedIndexer
         });
       },
       reconcile: () => Promise.resolve({ changed: 0, parsed: 0, linked: 0, removed: 0, durationMs: 0 }),
+      leftOut: () => new Map(),
       async refresh(worktree) {
         log.push(`refresh:${worktree}`);
         indexer.refreshes.push(worktree);
@@ -215,6 +216,7 @@ export function scriptedIndexers(options: ScriptedOptions = {}): ScriptedIndexer
         return { processed: 0 };
       },
       status,
+      unread: () => ({ paths: [], checking: false, watched: true }),
       stop() {
         indexer.stops += 1;
         log.push('stop');

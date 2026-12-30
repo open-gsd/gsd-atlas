@@ -177,6 +177,15 @@
     },
     {
       "query": "refs",
+      "name": "member.object",
+      "startLine": 20,
+      "startColumn": 0,
+      "endLine": 20,
+      "endColumn": 6,
+      "text": "module"
+    },
+    {
+      "query": "refs",
       "name": "reference.read",
       "startLine": 20,
       "startColumn": 0,
@@ -232,6 +241,15 @@
     {
       "query": "imports",
       "name": "cjs.property",
+      "startLine": 20,
+      "startColumn": 7,
+      "endLine": 20,
+      "endColumn": 14,
+      "text": "exports"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
       "startLine": 20,
       "startColumn": 7,
       "endLine": 20,

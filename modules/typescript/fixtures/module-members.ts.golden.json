@@ -1,0 +1,1151 @@
+{
+  "schema": 1,
+  "fixture": "module-members.ts",
+  "convention": "0-based line, 0-based UTF-16 column, end exclusive",
+  "hadBom": false,
+  "captures": [
+    {
+      "query": "imports",
+      "name": "import.es",
+      "startLine": 2,
+      "startColumn": 0,
+      "endLine": 2,
+      "endColumn": 35,
+      "text": "import * as limits from './limits';"
+    },
+    {
+      "query": "imports",
+      "name": "import.namespace",
+      "startLine": 2,
+      "startColumn": 12,
+      "endLine": 2,
+      "endColumn": 18,
+      "text": "limits"
+    },
+    {
+      "query": "imports",
+      "name": "import.path",
+      "startLine": 2,
+      "startColumn": 24,
+      "endLine": 2,
+      "endColumn": 34,
+      "text": "'./limits'"
+    },
+    {
+      "query": "imports",
+      "name": "import.namespace",
+      "startLine": 3,
+      "startColumn": 6,
+      "endLine": 3,
+      "endColumn": 12,
+      "text": "config"
+    },
+    {
+      "query": "imports",
+      "name": "require.callee",
+      "startLine": 3,
+      "startColumn": 15,
+      "endLine": 3,
+      "endColumn": 22,
+      "text": "require"
+    },
+    {
+      "query": "imports",
+      "name": "require.callee",
+      "startLine": 3,
+      "startColumn": 15,
+      "endLine": 3,
+      "endColumn": 22,
+      "text": "require"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 3,
+      "startColumn": 15,
+      "endLine": 3,
+      "endColumn": 22,
+      "text": "require"
+    },
+    {
+      "query": "imports",
+      "name": "import.cjs",
+      "startLine": 3,
+      "startColumn": 15,
+      "endLine": 3,
+      "endColumn": 34,
+      "text": "require('./config')"
+    },
+    {
+      "query": "imports",
+      "name": "import.cjs",
+      "startLine": 3,
+      "startColumn": 15,
+      "endLine": 3,
+      "endColumn": 34,
+      "text": "require('./config')"
+    },
+    {
+      "query": "imports",
+      "name": "import.path",
+      "startLine": 3,
+      "startColumn": 23,
+      "endLine": 3,
+      "endColumn": 33,
+      "text": "'./config'"
+    },
+    {
+      "query": "imports",
+      "name": "import.path",
+      "startLine": 3,
+      "startColumn": 23,
+      "endLine": 3,
+      "endColumn": 33,
+      "text": "'./config'"
+    },
+    {
+      "query": "imports",
+      "name": "import.cjs",
+      "startLine": 4,
+      "startColumn": 0,
+      "endLine": 4,
+      "endColumn": 36,
+      "text": "import legacy = require('./legacy');"
+    },
+    {
+      "query": "imports",
+      "name": "import.namespace",
+      "startLine": 4,
+      "startColumn": 7,
+      "endLine": 4,
+      "endColumn": 13,
+      "text": "legacy"
+    },
+    {
+      "query": "imports",
+      "name": "import.path",
+      "startLine": 4,
+      "startColumn": 24,
+      "endLine": 4,
+      "endColumn": 34,
+      "text": "'./legacy'"
+    },
+    {
+      "query": "tags",
+      "name": "definition.function",
+      "startLine": 6,
+      "startColumn": 8,
+      "endLine": 6,
+      "endColumn": 49,
+      "text": "function use(...values: unknown[]): void;"
+    },
+    {
+      "query": "tags",
+      "name": "name",
+      "startLine": 6,
+      "startColumn": 17,
+      "endLine": 6,
+      "endColumn": 20,
+      "text": "use"
+    },
+    {
+      "query": "tags",
+      "name": "export",
+      "startLine": 8,
+      "startColumn": 0,
+      "endLine": 13,
+      "endColumn": 1,
+      "text": "export function reads(): void {\n  use(limits.MAX, config.port, legacy?.flag);\n  limits.MAX = 1;\n  use('café 😀', limits.MIN);\n  limits.clamp(2);\n}"
+    },
+    {
+      "query": "tags",
+      "name": "definition.function",
+      "startLine": 8,
+      "startColumn": 7,
+      "endLine": 13,
+      "endColumn": 1,
+      "text": "function reads(): void {\n  use(limits.MAX, config.port, legacy?.flag);\n  limits.MAX = 1;\n  use('café 😀', limits.MIN);\n  limits.clamp(2);\n}"
+    },
+    {
+      "query": "tags",
+      "name": "name",
+      "startLine": 8,
+      "startColumn": 16,
+      "endLine": 8,
+      "endColumn": 21,
+      "text": "reads"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 9,
+      "startColumn": 2,
+      "endLine": 9,
+      "endColumn": 5,
+      "text": "use"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 9,
+      "startColumn": 6,
+      "endLine": 9,
+      "endColumn": 12,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 9,
+      "startColumn": 6,
+      "endLine": 9,
+      "endColumn": 12,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 9,
+      "startColumn": 13,
+      "endLine": 9,
+      "endColumn": 16,
+      "text": "MAX"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 9,
+      "startColumn": 18,
+      "endLine": 9,
+      "endColumn": 24,
+      "text": "config"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 9,
+      "startColumn": 18,
+      "endLine": 9,
+      "endColumn": 24,
+      "text": "config"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 9,
+      "startColumn": 25,
+      "endLine": 9,
+      "endColumn": 29,
+      "text": "port"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 9,
+      "startColumn": 31,
+      "endLine": 9,
+      "endColumn": 37,
+      "text": "legacy"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 9,
+      "startColumn": 31,
+      "endLine": 9,
+      "endColumn": 37,
+      "text": "legacy"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 9,
+      "startColumn": 39,
+      "endLine": 9,
+      "endColumn": 43,
+      "text": "flag"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 10,
+      "startColumn": 2,
+      "endLine": 10,
+      "endColumn": 8,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 10,
+      "startColumn": 2,
+      "endLine": 10,
+      "endColumn": 8,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 10,
+      "startColumn": 9,
+      "endLine": 10,
+      "endColumn": 12,
+      "text": "MAX"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 11,
+      "startColumn": 2,
+      "endLine": 11,
+      "endColumn": 5,
+      "text": "use"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 11,
+      "startColumn": 17,
+      "endLine": 11,
+      "endColumn": 23,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 11,
+      "startColumn": 17,
+      "endLine": 11,
+      "endColumn": 23,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 11,
+      "startColumn": 24,
+      "endLine": 11,
+      "endColumn": 27,
+      "text": "MIN"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 12,
+      "startColumn": 2,
+      "endLine": 12,
+      "endColumn": 8,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 12,
+      "startColumn": 2,
+      "endLine": 12,
+      "endColumn": 8,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 12,
+      "startColumn": 9,
+      "endLine": 12,
+      "endColumn": 14,
+      "text": "clamp"
+    },
+    {
+      "query": "refs",
+      "name": "reference.member",
+      "startLine": 12,
+      "startColumn": 9,
+      "endLine": 12,
+      "endColumn": 14,
+      "text": "clamp"
+    },
+    {
+      "query": "tags",
+      "name": "export",
+      "startLine": 15,
+      "startColumn": 0,
+      "endLine": 22,
+      "endColumn": 1,
+      "text": "export function destructured(): void {\n  const { MIN, STEP: stride, BASE = 1, TOP: ceiling = 2 } = limits;\n  use(MIN, stride, BASE, ceiling);\n  const { nested } = config;\n  use(nested.depth);\n  const { deeper } = nested;\n  use(deeper.none);\n}"
+    },
+    {
+      "query": "tags",
+      "name": "definition.function",
+      "startLine": 15,
+      "startColumn": 7,
+      "endLine": 22,
+      "endColumn": 1,
+      "text": "function destructured(): void {\n  const { MIN, STEP: stride, BASE = 1, TOP: ceiling = 2 } = limits;\n  use(MIN, stride, BASE, ceiling);\n  const { nested } = config;\n  use(nested.depth);\n  const { deeper } = nested;\n  use(deeper.none);\n}"
+    },
+    {
+      "query": "tags",
+      "name": "name",
+      "startLine": 15,
+      "startColumn": 16,
+      "endLine": 15,
+      "endColumn": 28,
+      "text": "destructured"
+    },
+    {
+      "query": "refs",
+      "name": "member.local",
+      "startLine": 16,
+      "startColumn": 10,
+      "endLine": 16,
+      "endColumn": 13,
+      "text": "MIN"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 16,
+      "startColumn": 10,
+      "endLine": 16,
+      "endColumn": 13,
+      "text": "MIN"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 16,
+      "startColumn": 15,
+      "endLine": 16,
+      "endColumn": 19,
+      "text": "STEP"
+    },
+    {
+      "query": "refs",
+      "name": "member.local",
+      "startLine": 16,
+      "startColumn": 21,
+      "endLine": 16,
+      "endColumn": 27,
+      "text": "stride"
+    },
+    {
+      "query": "refs",
+      "name": "member.local",
+      "startLine": 16,
+      "startColumn": 29,
+      "endLine": 16,
+      "endColumn": 33,
+      "text": "BASE"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 16,
+      "startColumn": 29,
+      "endLine": 16,
+      "endColumn": 33,
+      "text": "BASE"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 16,
+      "startColumn": 39,
+      "endLine": 16,
+      "endColumn": 42,
+      "text": "TOP"
+    },
+    {
+      "query": "refs",
+      "name": "member.local",
+      "startLine": 16,
+      "startColumn": 44,
+      "endLine": 16,
+      "endColumn": 51,
+      "text": "ceiling"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 16,
+      "startColumn": 60,
+      "endLine": 16,
+      "endColumn": 66,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 16,
+      "startColumn": 60,
+      "endLine": 16,
+      "endColumn": 66,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 16,
+      "startColumn": 60,
+      "endLine": 16,
+      "endColumn": 66,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 16,
+      "startColumn": 60,
+      "endLine": 16,
+      "endColumn": 66,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 16,
+      "startColumn": 60,
+      "endLine": 16,
+      "endColumn": 66,
+      "text": "limits"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 17,
+      "startColumn": 2,
+      "endLine": 17,
+      "endColumn": 5,
+      "text": "use"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 17,
+      "startColumn": 6,
+      "endLine": 17,
+      "endColumn": 9,
+      "text": "MIN"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 17,
+      "startColumn": 11,
+      "endLine": 17,
+      "endColumn": 17,
+      "text": "stride"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 17,
+      "startColumn": 19,
+      "endLine": 17,
+      "endColumn": 23,
+      "text": "BASE"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 17,
+      "startColumn": 25,
+      "endLine": 17,
+      "endColumn": 32,
+      "text": "ceiling"
+    },
+    {
+      "query": "refs",
+      "name": "member.local",
+      "startLine": 18,
+      "startColumn": 10,
+      "endLine": 18,
+      "endColumn": 16,
+      "text": "nested"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 18,
+      "startColumn": 10,
+      "endLine": 18,
+      "endColumn": 16,
+      "text": "nested"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 18,
+      "startColumn": 21,
+      "endLine": 18,
+      "endColumn": 27,
+      "text": "config"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 18,
+      "startColumn": 21,
+      "endLine": 18,
+      "endColumn": 27,
+      "text": "config"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 19,
+      "startColumn": 2,
+      "endLine": 19,
+      "endColumn": 5,
+      "text": "use"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 19,
+      "startColumn": 6,
+      "endLine": 19,
+      "endColumn": 12,
+      "text": "nested"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 19,
+      "startColumn": 6,
+      "endLine": 19,
+      "endColumn": 12,
+      "text": "nested"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 19,
+      "startColumn": 13,
+      "endLine": 19,
+      "endColumn": 18,
+      "text": "depth"
+    },
+    {
+      "query": "refs",
+      "name": "member.local",
+      "startLine": 20,
+      "startColumn": 10,
+      "endLine": 20,
+      "endColumn": 16,
+      "text": "deeper"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 20,
+      "startColumn": 10,
+      "endLine": 20,
+      "endColumn": 16,
+      "text": "deeper"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 20,
+      "startColumn": 21,
+      "endLine": 20,
+      "endColumn": 27,
+      "text": "nested"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 20,
+      "startColumn": 21,
+      "endLine": 20,
+      "endColumn": 27,
+      "text": "nested"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 21,
+      "startColumn": 2,
+      "endLine": 21,
+      "endColumn": 5,
+      "text": "use"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 21,
+      "startColumn": 6,
+      "endLine": 21,
+      "endColumn": 12,
+      "text": "deeper"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 21,
+      "startColumn": 6,
+      "endLine": 21,
+      "endColumn": 12,
+      "text": "deeper"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 21,
+      "startColumn": 13,
+      "endLine": 21,
+      "endColumn": 17,
+      "text": "none"
+    },
+    {
+      "query": "tags",
+      "name": "export",
+      "startLine": 24,
+      "startColumn": 0,
+      "endLine": 29,
+      "endColumn": 1,
+      "text": "export function others(box: { MAX: number; fill(): void }): void {\n  use(box.MAX);\n  box.fill();\n  const { MAX: own } = box;\n  use(own);\n}"
+    },
+    {
+      "query": "tags",
+      "name": "definition.function",
+      "startLine": 24,
+      "startColumn": 7,
+      "endLine": 29,
+      "endColumn": 1,
+      "text": "function others(box: { MAX: number; fill(): void }): void {\n  use(box.MAX);\n  box.fill();\n  const { MAX: own } = box;\n  use(own);\n}"
+    },
+    {
+      "query": "tags",
+      "name": "name",
+      "startLine": 24,
+      "startColumn": 16,
+      "endLine": 24,
+      "endColumn": 22,
+      "text": "others"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 25,
+      "startColumn": 2,
+      "endLine": 25,
+      "endColumn": 5,
+      "text": "use"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 25,
+      "startColumn": 6,
+      "endLine": 25,
+      "endColumn": 9,
+      "text": "box"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 25,
+      "startColumn": 6,
+      "endLine": 25,
+      "endColumn": 9,
+      "text": "box"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 25,
+      "startColumn": 10,
+      "endLine": 25,
+      "endColumn": 13,
+      "text": "MAX"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 26,
+      "startColumn": 2,
+      "endLine": 26,
+      "endColumn": 5,
+      "text": "box"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 26,
+      "startColumn": 2,
+      "endLine": 26,
+      "endColumn": 5,
+      "text": "box"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 26,
+      "startColumn": 6,
+      "endLine": 26,
+      "endColumn": 10,
+      "text": "fill"
+    },
+    {
+      "query": "refs",
+      "name": "reference.member",
+      "startLine": 26,
+      "startColumn": 6,
+      "endLine": 26,
+      "endColumn": 10,
+      "text": "fill"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 27,
+      "startColumn": 10,
+      "endLine": 27,
+      "endColumn": 13,
+      "text": "MAX"
+    },
+    {
+      "query": "refs",
+      "name": "member.local",
+      "startLine": 27,
+      "startColumn": 15,
+      "endLine": 27,
+      "endColumn": 18,
+      "text": "own"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 27,
+      "startColumn": 23,
+      "endLine": 27,
+      "endColumn": 26,
+      "text": "box"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 27,
+      "startColumn": 23,
+      "endLine": 27,
+      "endColumn": 26,
+      "text": "box"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 28,
+      "startColumn": 2,
+      "endLine": 28,
+      "endColumn": 5,
+      "text": "use"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 28,
+      "startColumn": 6,
+      "endLine": 28,
+      "endColumn": 9,
+      "text": "own"
+    },
+    {
+      "query": "imports",
+      "name": "import.namespace",
+      "startLine": 31,
+      "startColumn": 4,
+      "endLine": 31,
+      "endColumn": 11,
+      "text": "swapped"
+    },
+    {
+      "query": "imports",
+      "name": "require.callee",
+      "startLine": 31,
+      "startColumn": 14,
+      "endLine": 31,
+      "endColumn": 21,
+      "text": "require"
+    },
+    {
+      "query": "imports",
+      "name": "require.callee",
+      "startLine": 31,
+      "startColumn": 14,
+      "endLine": 31,
+      "endColumn": 21,
+      "text": "require"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 31,
+      "startColumn": 14,
+      "endLine": 31,
+      "endColumn": 21,
+      "text": "require"
+    },
+    {
+      "query": "imports",
+      "name": "import.cjs",
+      "startLine": 31,
+      "startColumn": 14,
+      "endLine": 31,
+      "endColumn": 34,
+      "text": "require('./swapped')"
+    },
+    {
+      "query": "imports",
+      "name": "import.cjs",
+      "startLine": 31,
+      "startColumn": 14,
+      "endLine": 31,
+      "endColumn": 34,
+      "text": "require('./swapped')"
+    },
+    {
+      "query": "imports",
+      "name": "import.path",
+      "startLine": 31,
+      "startColumn": 22,
+      "endLine": 31,
+      "endColumn": 33,
+      "text": "'./swapped'"
+    },
+    {
+      "query": "imports",
+      "name": "import.path",
+      "startLine": 31,
+      "startColumn": 22,
+      "endLine": 31,
+      "endColumn": 33,
+      "text": "'./swapped'"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 33,
+      "startColumn": 0,
+      "endLine": 33,
+      "endColumn": 3,
+      "text": "use"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
+      "startLine": 33,
+      "startColumn": 4,
+      "endLine": 33,
+      "endColumn": 11,
+      "text": "swapped"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 33,
+      "startColumn": 4,
+      "endLine": 33,
+      "endColumn": 11,
+      "text": "swapped"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 33,
+      "startColumn": 12,
+      "endLine": 33,
+      "endColumn": 16,
+      "text": "LAST"
+    },
+    {
+      "query": "tags",
+      "name": "export",
+      "startLine": 36,
+      "startColumn": 0,
+      "endLine": 41,
+      "endColumn": 1,
+      "text": "export function loads(name: string): unknown {\n  require(name);\n  require('./' + name);\n  require(`./locales/${name}`);\n  return import(name);\n}"
+    },
+    {
+      "query": "tags",
+      "name": "definition.function",
+      "startLine": 36,
+      "startColumn": 7,
+      "endLine": 41,
+      "endColumn": 1,
+      "text": "function loads(name: string): unknown {\n  require(name);\n  require('./' + name);\n  require(`./locales/${name}`);\n  return import(name);\n}"
+    },
+    {
+      "query": "tags",
+      "name": "name",
+      "startLine": 36,
+      "startColumn": 16,
+      "endLine": 36,
+      "endColumn": 21,
+      "text": "loads"
+    },
+    {
+      "query": "imports",
+      "name": "require.callee",
+      "startLine": 37,
+      "startColumn": 2,
+      "endLine": 37,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 37,
+      "startColumn": 2,
+      "endLine": 37,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "imports",
+      "name": "import.cjs",
+      "startLine": 37,
+      "startColumn": 2,
+      "endLine": 37,
+      "endColumn": 15,
+      "text": "require(name)"
+    },
+    {
+      "query": "imports",
+      "name": "import.computed",
+      "startLine": 37,
+      "startColumn": 2,
+      "endLine": 37,
+      "endColumn": 15,
+      "text": "require(name)"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 37,
+      "startColumn": 10,
+      "endLine": 37,
+      "endColumn": 14,
+      "text": "name"
+    },
+    {
+      "query": "imports",
+      "name": "require.callee",
+      "startLine": 38,
+      "startColumn": 2,
+      "endLine": 38,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 38,
+      "startColumn": 2,
+      "endLine": 38,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "imports",
+      "name": "import.cjs",
+      "startLine": 38,
+      "startColumn": 2,
+      "endLine": 38,
+      "endColumn": 22,
+      "text": "require('./' + name)"
+    },
+    {
+      "query": "imports",
+      "name": "import.computed",
+      "startLine": 38,
+      "startColumn": 2,
+      "endLine": 38,
+      "endColumn": 22,
+      "text": "require('./' + name)"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 38,
+      "startColumn": 17,
+      "endLine": 38,
+      "endColumn": 21,
+      "text": "name"
+    },
+    {
+      "query": "imports",
+      "name": "require.callee",
+      "startLine": 39,
+      "startColumn": 2,
+      "endLine": 39,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "refs",
+      "name": "reference.call",
+      "startLine": 39,
+      "startColumn": 2,
+      "endLine": 39,
+      "endColumn": 9,
+      "text": "require"
+    },
+    {
+      "query": "imports",
+      "name": "import.cjs",
+      "startLine": 39,
+      "startColumn": 2,
+      "endLine": 39,
+      "endColumn": 30,
+      "text": "require(`./locales/${name}`)"
+    },
+    {
+      "query": "imports",
+      "name": "import.computed",
+      "startLine": 39,
+      "startColumn": 2,
+      "endLine": 39,
+      "endColumn": 30,
+      "text": "require(`./locales/${name}`)"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 39,
+      "startColumn": 23,
+      "endLine": 39,
+      "endColumn": 27,
+      "text": "name"
+    },
+    {
+      "query": "imports",
+      "name": "import.computed",
+      "startLine": 40,
+      "startColumn": 9,
+      "endLine": 40,
+      "endColumn": 21,
+      "text": "import(name)"
+    },
+    {
+      "query": "imports",
+      "name": "import.es",
+      "startLine": 40,
+      "startColumn": 9,
+      "endLine": 40,
+      "endColumn": 21,
+      "text": "import(name)"
+    },
+    {
+      "query": "refs",
+      "name": "reference.read",
+      "startLine": 40,
+      "startColumn": 16,
+      "endLine": 40,
+      "endColumn": 20,
+      "text": "name"
+    }
+  ]
+}

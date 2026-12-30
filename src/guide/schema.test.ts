@@ -277,6 +277,27 @@ describe('published guide schema', () => {
   });
 });
 
+describe('content that is not written (plan 06-34)', () => {
+  const ask = { intent: 'impact', paths: ['src/a.ts'] };
+  const accepted = (pending: unknown): boolean => askRequestSchema.safeParse({ ...ask, pending }).success;
+
+  it('takes a new file, a changed file and a file that is taken away', () => {
+    assert.equal(accepted([{ path: 'src/new.ts', content: 'export {};\n' }, { path: 'src/a.ts', content: '' }, { path: 'src/gone.ts', content: null }]), true);
+    assert.equal(accepted(undefined), true);
+  });
+
+  it('refuses more than 50 files, more than 1 MiB in one file, an unknown key and a file without content', () => {
+    const files = (count: number) => Array.from({ length: count }, (_, at) => ({ path: `src/${String(at)}.ts`, content: '' }));
+    assert.equal(accepted(files(50)), true);
+    assert.equal(accepted(files(51)), false);
+    assert.equal(accepted([{ path: 'a.ts', content: 'x'.repeat(1_048_576) }]), true);
+    assert.equal(accepted([{ path: 'a.ts', content: 'x'.repeat(1_048_577) }]), false);
+    assert.equal(accepted([{ path: 'a.ts', content: '', mode: 'write' }]), false);
+    assert.equal(accepted([{ path: 'a.ts' }]), false);
+    assert.equal(accepted([{ path: '', content: '' }]), false);
+  });
+});
+
 describe('the adapter seam', () => {
   it('re-exports the Guide contract through host-client', () => {
     assert.equal(SEAM_INTENTS, INTENTS);

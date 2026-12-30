@@ -22,13 +22,19 @@ import type { Db } from '../sqlite/index.ts';
 import type { EventKind, Intent, TellEvent } from './schema.ts';
 import type { Verdict } from './verdict.ts';
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 /** The approved sqlite.busyTimeoutMs: how long a write waits while another process holds the file. */
 const BUSY_TIMEOUT_MS = 5000;
 
 /** A command whose after-event never comes leaves its snapshot behind, so a session keeps only its newest. */
 const SNAPSHOTS_PER_SESSION = 32;
+
+/** Where a session had more changed files than this at its start, only their number is kept. */
+const START_FILES_MAX = 2000;
+
+/** A session start is kept 30 days (a decision of the Open GSD team). One of that age is not given and is removed. */
+const START_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * What makes two events the same one. The surface is not part of it: an event of one session gets one verdict whichever
@@ -70,6 +76,30 @@ const snapshotSchema = z.record(
   }),
 );
 const openBreaksSchema = z.array(z.object({ rule: z.string(), target: z.string(), key: z.string(), baseline: z.number().optional() }));
+
+const startFilesSchema = z.array(z.object({ path: z.string(), hash: z.string() }));
+
+/** A file that was changed when a session began, with the hash of its content; an empty hash says it was deleted. */
+export type StartFile = z.infer<typeof startFilesSchema>[number];
+
+/** Where a session began, as it was looked at. */
+export interface StartNote {
+  /** The commit that was checked out; null for a branch without commits. */
+  readonly commit: string | null;
+  /** Every file that differed from that commit; null where Atlas could not tell which did. */
+  readonly files: readonly StartFile[] | null;
+}
+
+/** Where a session began, as it is kept (HIST-02). */
+export interface SessionStart {
+  readonly commit: string | null;
+  /** How many files were changed; null where Atlas could not tell which were. */
+  readonly changed: number | null;
+  /** Null where their number is over `START_FILES_MAX`, or not known. */
+  readonly files: readonly StartFile[] | null;
+  /** When it was noted, in milliseconds. */
+  readonly startedAt: number;
+}
 
 /**
  * The files as they were just before a command, by path from the worktree root. `hash` is of the content, null for a
@@ -130,6 +160,12 @@ export interface Ledger {
   noteFiles(repository: string, sessionId: string, files: readonly SessionFile[]): void;
   /** Path to content hash, as last noted. */
   knownFiles(repository: string, sessionId: string): ReadonlyMap<string, string | null>;
+  /**
+   * Keeps where the session began. The first note of a session stays for 30 days: a later one changes nothing until then.
+   * It also removes the starts of that age, of every repository and session.
+   */
+  noteSessionStart(repository: string, sessionId: string, start: StartNote): void;
+  sessionStart(repository: string, sessionId: string): SessionStart | undefined;
   /** The ids of the exceptions a person is to review in the worktree, found under the rules `seen` is the hash of. */
   exceptionReviews(repository: string, worktree: string, seen: string): readonly string[];
   /** Replaces the worktree's whole list, whatever rules that was found under; an empty one removes it. */
@@ -149,7 +185,10 @@ export interface Ledger {
 
 export interface LedgerOptions {
   readonly file: string;
-  /** Times the surfaces. Verdicts and snapshots are ordered by a sequence number, not by time. */
+  /**
+   * Times the surfaces and the session starts, so it has to be a wall clock: their times are compared across restarts.
+   * Verdicts and snapshots are ordered by a sequence number, not by time.
+   */
   readonly clock: Clock;
 }
 
@@ -196,11 +235,24 @@ function addExceptionReviews(db: Db): void {
   );
 }
 
+/**
+ * Only creates a table. It holds where each session began: a commit, and the path and hash of each changed file, never
+ * the text of one. It grows by one row for each session in each worktree, and a row that is `START_KEPT_MS` old is
+ * removed at the next open of the file or note of a start.
+ */
+function addSessionStarts(db: Db): void {
+  db.exec(
+    `CREATE TABLE session_starts (repository TEXT NOT NULL, session_id TEXT NOT NULL, commit_id TEXT, dirty_count INTEGER,
+      dirty_files TEXT, started_at INTEGER NOT NULL, PRIMARY KEY (repository, session_id))`,
+  );
+}
+
 /** Each step takes the file to the version beside it. */
 const STEPS: ReadonlyArray<readonly [number, (db: Db) => void]> = [
   [2, createVerdicts],
   [3, addSessionRecords],
   [4, addExceptionReviews],
+  [5, addSessionStarts],
 ];
 
 function createSchema(db: Db): void {
@@ -294,6 +346,16 @@ export async function openLedger(options: LedgerOptions): Promise<Ledger> {
   const readReviews = db.prepare('SELECT id FROM exception_reviews WHERE repository = ? AND worktree = ? AND seen = ? ORDER BY id');
   const writeReview = db.prepare('INSERT INTO exception_reviews (repository, worktree, seen, id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING');
   const dropReviews = db.prepare('DELETE FROM exception_reviews WHERE repository = ? AND worktree = ?');
+  const readStart = db.prepare('SELECT commit_id, dirty_count, dirty_files, started_at FROM session_starts WHERE repository = ? AND session_id = ? AND started_at > ?');
+  // The key leaves a second note out, so of two that are written at once the first one stays. A row that is too old to
+  // be given is replaced, also where it could not be removed.
+  const writeStart = db.prepare(
+    `INSERT INTO session_starts (repository, session_id, commit_id, dirty_count, dirty_files, started_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (repository, session_id) DO UPDATE SET commit_id = excluded.commit_id, dirty_count = excluded.dirty_count,
+        dirty_files = excluded.dirty_files, started_at = excluded.started_at WHERE session_starts.started_at <= ?`,
+  );
+  const findOldStart = db.prepare('SELECT 1 AS old FROM session_starts WHERE started_at <= ? LIMIT 1');
+  const dropOldStarts = db.prepare('DELETE FROM session_starts WHERE started_at <= ?');
   const readNotice = db.prepare('SELECT 1 AS given FROM notices WHERE repository = ? AND notice = ?');
   const writeNotice = db.prepare('INSERT INTO notices (repository, notice) VALUES (?, ?) ON CONFLICT DO NOTHING');
   const readSurfaces = db.prepare('SELECT surface, last_seen FROM surfaces');
@@ -302,6 +364,20 @@ export async function openLedger(options: LedgerOptions): Promise<Ledger> {
       ON CONFLICT (surface) DO UPDATE SET last_seen = excluded.last_seen`,
   );
   const marks = new Map<string, Set<Intent>>();
+
+  /** The latest time at which a start is too old to be kept. */
+  const tooOld = (): number => options.clock.now() - START_KEPT_MS;
+
+  /** It asks first, so that no write lock is taken where there is nothing to remove. A failure waits for the next time. */
+  function removeOldStarts(): void {
+    try {
+      const until = tooOld();
+      if (findOldStart.get(until) !== undefined) dropOldStarts.run(until);
+    } catch {
+      // Another process holds the file, or the file can not be written. An old row is not given all the same.
+    }
+  }
+  removeOldStarts();
 
   const settle = (key: EventKey, verdict: Verdict, redirected: readonly Redirected[]): void => {
     db.transaction(() => {
@@ -368,6 +444,21 @@ export async function openLedger(options: LedgerOptions): Promise<Ledger> {
         if (typeof file === 'string' && (hash === null || typeof hash === 'string')) known.set(file, hash);
       }
       return known;
+    },
+    noteSessionStart(repository, sessionId, { commit, files }) {
+      const kept = files === null || files.length > START_FILES_MAX ? null : JSON.stringify(startFilesSchema.parse(files));
+      removeOldStarts();
+      writeStart.run(repository, sessionId, commit, files?.length ?? null, kept, options.clock.now(), tooOld());
+    },
+    sessionStart(repository, sessionId) {
+      const row = readStart.get(repository, sessionId, tooOld());
+      if (row === undefined) return undefined;
+      return {
+        commit: typeof row.commit_id === 'string' ? row.commit_id : null,
+        changed: typeof row.dirty_count === 'number' ? row.dirty_count : null,
+        files: parseStored(startFilesSchema, row.dirty_files) ?? null,
+        startedAt: Number(row.started_at),
+      };
     },
     exceptionReviews: (repository, worktree, seen) => readReviews.all(repository, worktree, seen).map((row) => String(row.id)),
     setExceptionReviews(repository, worktree, seen, ids) {

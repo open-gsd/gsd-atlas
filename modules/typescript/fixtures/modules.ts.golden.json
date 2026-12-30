@@ -1203,6 +1203,15 @@
     },
     {
       "query": "refs",
+      "name": "member.object",
+      "startLine": 32,
+      "startColumn": 0,
+      "endLine": 32,
+      "endColumn": 6,
+      "text": "module"
+    },
+    {
+      "query": "refs",
       "name": "reference.read",
       "startLine": 32,
       "startColumn": 0,
@@ -1258,6 +1267,15 @@
     {
       "query": "imports",
       "name": "cjs.property",
+      "startLine": 32,
+      "startColumn": 7,
+      "endLine": 32,
+      "endColumn": 14,
+      "text": "exports"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
       "startLine": 32,
       "startColumn": 7,
       "endLine": 32,
@@ -1329,6 +1347,15 @@
     },
     {
       "query": "refs",
+      "name": "member.object",
+      "startLine": 33,
+      "startColumn": 0,
+      "endLine": 33,
+      "endColumn": 7,
+      "text": "exports"
+    },
+    {
+      "query": "refs",
       "name": "reference.read",
       "startLine": 33,
       "startColumn": 0,
@@ -1355,6 +1382,15 @@
       "text": "direct"
     },
     {
+      "query": "refs",
+      "name": "member.name",
+      "startLine": 33,
+      "startColumn": 8,
+      "endLine": 33,
+      "endColumn": 14,
+      "text": "direct"
+    },
+    {
       "query": "imports",
       "name": "cjs.value",
       "startLine": 33,
@@ -1366,6 +1402,15 @@
     {
       "query": "imports",
       "name": "cjs.object",
+      "startLine": 34,
+      "startColumn": 0,
+      "endLine": 34,
+      "endColumn": 6,
+      "text": "module"
+    },
+    {
+      "query": "refs",
+      "name": "member.object",
       "startLine": 34,
       "startColumn": 0,
       "endLine": 34,
@@ -1393,6 +1438,15 @@
     {
       "query": "imports",
       "name": "cjs.property",
+      "startLine": 34,
+      "startColumn": 7,
+      "endLine": 34,
+      "endColumn": 14,
+      "text": "exports"
+    },
+    {
+      "query": "refs",
+      "name": "member.name",
       "startLine": 34,
       "startColumn": 7,
       "endLine": 34,

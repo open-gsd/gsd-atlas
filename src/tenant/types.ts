@@ -4,17 +4,19 @@
  * Engine, the CommandRunner and the Governor are shared across tenants and arrive as dependencies.
  */
 import type { CommandResult, CommandRunner } from '../command-runner/index.ts';
-import type { Resolver, StoreLocation, StoreStatus, openFactStore } from '../fact-store/index.ts';
-import type { Clock, DegradedCode, Diagnostic, Envelope, Request } from '../facts/index.ts';
+import type { Reader, Resolver, StoreLocation, StoreStatus, openFactStore } from '../fact-store/index.ts';
+import type { Clock, DegradedCode, Diagnostic, Envelope, PendingFile, Request } from '../facts/index.ts';
 import type { Governor, GovernorStatus } from '../governor/index.ts';
 import type { GrammarEngine } from '../grammar-engine/index.ts';
 import type { EventSource, Indexer, IndexerConfig, IndexerDeps, IndexerStatus } from '../indexer/index.ts';
 import type { Roots } from '../lang/index.ts';
 import type { Metrics, MetricsStatus } from '../metrics/index.ts';
 import type { PreciseTier } from '../precise-resolver/index.ts';
-import type { StatusPort, TierInfo } from '../query/index.ts';
+import type { QueryConfig, QueryDeps, StatusPort, TierInfo } from '../query/index.ts';
 import type { SourceTree, SourceTreeIdentity } from '../source-tree/index.ts';
 import type { FlightEvent } from './flight.ts';
+import type { PendingSkip } from './follower-overlay.ts';
+import type { NotIndexed } from './not-indexed.ts';
 import type { RateInput } from './rate.ts';
 
 /** Schema of a `build` reply. */
@@ -106,6 +108,11 @@ export interface TenantDeps {
   readonly commands?: CommandGate;
   /** What the resident Host adds to `atlas_status` about itself. */
   readonly guide?: StatusPort['guide'];
+  /**
+   * The Code Map that `atlas_status` shows, built by the Host from what `reading` says of the worktree. Absent: it shows
+   * none.
+   */
+  readonly codeMap?: (worktree: string, reading: () => Promise<MapReading>) => ReturnType<NonNullable<StatusPort['codeMap']>>;
   /** The version of this build, recorded in a new store. */
   readonly version?: string;
   /**
@@ -235,17 +242,76 @@ export interface ExplainSummary {
   readonly cache?: string;
 }
 
+/** What a Tenant lends to a caller that makes an answer itself over one read of a worktree. */
+export interface ReadView {
+  /** The reader of a worktree, the same one that a code request gets: while a first index runs it reads as empty. */
+  readonly at: (worktree: string) => Reader;
+  /** Where the text of a cited line is read, and where a search of the Code Map reads files and asks for their hashes. */
+  readonly text: Pick<SourceTree, 'readText' | 'hashPaths'>;
+  readonly config: QueryConfig;
+  /** The source files that a worktree has now and that `held`, the files of the index, does not have (./not-indexed.ts). */
+  readonly notIndexed?: NotIndexed;
+  /** The files that were tried and left out of the index, each with the hash of the content tried. */
+  readonly leftOut?: (worktree: string) => ReadonlyMap<string, string>;
+}
+
+/**
+ * What a Tenant lends to a question that hands in files before they are written (plan 06-34): `at` of its worktree reads
+ * the store under those files, and `text` gives their content. It lasts as long as the question.
+ */
+export interface PendingView extends ReadView {
+  /** The paths answered from the handed-in content, sorted. */
+  readonly read: readonly string[];
+  /** The handed-in paths that are not read, sorted by path. */
+  readonly notRead: readonly PendingSkip[];
+}
+
 /** Runs `work` when it is its turn, or answers for it without running it. */
 export type Turn = (work: () => Promise<Envelope>) => Promise<Envelope>;
+
+/** What a Tenant knows of one worktree without reading a file of it: the state of the Code Map comes from this. */
+export interface MapReading {
+  /** The tiers that answer now. */
+  readonly tiers: readonly string[];
+  /** The store holds the worktree. */
+  readonly stored: boolean;
+  /** The store's sequence number for it, which an answer gives as its watermark. */
+  readonly seq?: number;
+  /** Files that changed, or whose facts are old, and that the store has not read. */
+  readonly unread: readonly string[];
+  /** A change could have been missed, or a look at the worktree still runs. */
+  readonly unsure: boolean;
+  /** The worktree sleeps: this is what it was when it fell asleep. */
+  readonly asOf?: 'last_request';
+}
 
 export interface Tenant {
   readonly storeId: string;
   readonly location: StoreLocation;
+  /** See {@link MapReading}. It wakes no worktree and starts nothing. */
+  mapReading(worktree: string): Promise<MapReading>;
   /**
    * Answer a code request (`code_find`, `code_refs`, `code_context`, `code_impact`, `atlas_status`) for `worktree`. What
    * the request waits for happens first; `turn` then runs the part that works (the Host: in a Governor slot).
    */
   handle(request: Request, worktree: string, turn?: Turn): Promise<Envelope>;
+  /**
+   * Answer as `handle` does, with `read` in place of Query: the same wake, the same turn, the same marks on the answer and
+   * the same record under the name of `request.kind`.
+   */
+  withReader(request: Request, worktree: string, turn: Turn, read: (view: ReadView) => Promise<Envelope>): Promise<Envelope>;
+  /**
+   * `withReader` for a question that hands in files before they are written: `use` reads them laid over the store, which
+   * is not written. A list that breaks a limit, or a path that leaves the worktree, is refused and `use` is not called.
+   * The recorder keeps the path and the size of each file, never its content.
+   */
+  withPending(
+    request: Request,
+    worktree: string,
+    turn: Turn,
+    pending: readonly PendingFile[],
+    use: (view: PendingView) => Promise<Envelope>,
+  ): Promise<Envelope>;
   /** Index `worktree` and then watch it (D-11). `lease_held` on a follower. */
   build(worktree: string): Promise<Envelope>;
   /**

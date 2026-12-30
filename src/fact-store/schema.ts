@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS imports (
   ord INTEGER NOT NULL,
   path TEXT NOT NULL,
   style TEXT,
+  fixed_end TEXT,
   start_line INTEGER NOT NULL,
   start_col INTEGER NOT NULL,
   end_line INTEGER NOT NULL,
@@ -256,9 +257,22 @@ CREATE TABLE IF NOT EXISTS relations_asked (
   PRIMARY KEY (snapshot, context_id, file_path)
 ) WITHOUT ROWID;
 `);
+  addFixedEnds(db);
   createAnswerSets(db);
   createWorktreeUse(db);
   createFuzzyIndex(db, fuzzy);
+}
+
+/**
+ * `imports.fixed_end`: the name that the computed path of a load is certain to end in, NULL where none is known. Additive: a
+ * store made before the column gains it from the process that may write, and the schema version does not move. Its rows
+ * say NULL until their files are extracted again. An older gsd-atlas names the columns that it writes and reads, so it
+ * ignores this one. A follower that takes the lease over calls this too, for it never ran `createSchema`; until then it
+ * reads rows without the column.
+ */
+export function addFixedEnds(db: Db): void {
+  if (db.prepare("SELECT 1 FROM pragma_table_info('imports') WHERE name = 'fixed_end'").get() !== undefined) return;
+  db.exec('ALTER TABLE imports ADD COLUMN fixed_end TEXT');
 }
 
 /**

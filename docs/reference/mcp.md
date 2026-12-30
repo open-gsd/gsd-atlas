@@ -46,7 +46,8 @@ The server instructions, sent to the client at `initialize`:
 ```
 gsd-atlas gives answers to questions about a repository from a local index of its code, with citations.
 Ask before you edit. `atlas_how` shows how the code that you will change operates. `atlas_impact` shows the effects of a change to that code. Before you commit, check your change with `atlas_check`. It gives the same verdict as the commit hook and CI.
-`atlas_history`, `atlas_plan` and `atlas_review` give no result at this time. Their answer has `not_built`.
+`atlas_history` tells when a file, a symbol or a rule changed.
+`atlas_plan` and `atlas_review` give no result at this time. Their answer has `not_built`.
 Use `atlas_tell` to tell Atlas about an event, for example an edit or a decision. It gives a verdict. Until a person confirms the environment profile, Atlas only recommends and stops no change.
 Lookups:
 `code_find` finds the definition of a symbol.
@@ -91,15 +92,316 @@ Every input schema is strict: an argument that is not listed is refused. Each to
 | `symbols` | array of string | no | The symbol names asked about. At most 5 are answered. `atlas_how` also reads a name as a Node API: `module.member`, `node:module`, a global, or a bare member name that at most 3 modules have. |
 | `paths` | array of string | no | Paths relative to the session's directory. A single path narrows each symbol to the definition in that file. For `atlas_how` they also select the rules. |
 | `budget_tokens` | integer, greater than 0 | no | Largest answer wanted. The default is 2000. `atlas_how` spends it on the rules first; the symbols share what is left. |
-| `cursor` | string | no | The `more` value of an earlier answer about one symbol. |
+| `cursor` | string | no | The `more` value of an earlier answer about one symbol. For `atlas_history`: the `cursor` of one list of an earlier answer to the same question. |
 | `worktree` | string | no | The repository or worktree to ask about; without it, the working directory. |
 | `session` | object | no | Who is asking: `surface`, `session_id`, `agent_id`, `caller` (`agent` or `person`) and `worktree`. |
 | `base` | string | no | For `atlas_check`: a commit, branch or tag. The working tree is compared with its merge base in place of the last commit. |
 | `include_older` | boolean | no | For `atlas_check`: also list the breaks that were there before the change. |
+| `pending` | array of object | no | For `atlas_impact` only; the other intents refuse it. Files as you will write them. See [content that is not written](#content-that-is-not-written). |
+| `since` | string | no | For `atlas_history` only; the other intents refuse it. A commit, `session` for the start of the session in `session`, or `session:<id>` for that of another one. See [what changed since a start](#what-changed-since-a-start). |
+| `rule` | string | no | For `atlas_history` only; the other intents refuse it. The id of a rule as a verdict gives it (`repo/…`, `shared/…`, `atlas/…`), or `environment-profile`. Give it without `paths`, `symbols` and `since`. See [when a rule changed](#when-a-rule-changed). |
 
-Result `data`: `rules`, `approved_way`, `facts`, `result` and `profile` (`status`, `advising_only`), and for `atlas_how` the fields of [its rules](#the-rules-in-an-atlas_how-answer). For `atlas_check` see [its answer](#the-answer-of-atlas_check). In an `atlas_impact` answer `rules` and `facts` are empty and `approved_way` is `null`. For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. For `atlas_impact`, it is the `data` of [`code_impact`](#code_impact). With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. A question that names no symbol has `result` `null` and a hint that asks for one; `degraded` has `no_rules` when the answer names no rule. `atlas_history`, `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
+Result `data`: `rules`, `approved_way`, `facts`, `result` and `profile` (`status`, `advising_only`), and for `atlas_how` the fields of [its rules](#the-rules-in-an-atlas_how-answer). For `atlas_check` see [its answer](#the-answer-of-atlas_check). In an `atlas_impact` answer `rules` and `facts` are empty and `approved_way` is `null`. For `atlas_how`, `result` is the `data` of [`code_context`](#code_context), or of [`code_find`](#code_find) when no definition has the name exactly. With several symbols, `result.symbols[]` holds one such object for each, and citation ids carry the prefix `s1-`, `s2-` and so on. An `atlas_how` question that names no symbol has `result` `null` and a hint that asks for one; `degraded` has `no_rules` when the answer names no rule. For `atlas_impact`, `result` is described in [the answer of atlas_impact](#the-answer-of-atlas_impact). For `atlas_history`, `result` is described in [the answer of atlas_history](#the-answer-of-atlas_history). `atlas_plan` and `atlas_review` are not built yet: they answer with `result` `null` and `degraded` `not_built`.
 
-The envelope's `tier` is the one of the code tool that answered. An answer about several symbols has the weakest of theirs, and one from `code_find` is `grammar`.
+The envelope's `tier` is the one of the code tool that answered. An answer about several symbols has the weakest of theirs, and one from `code_find` is `grammar`. An `atlas_impact` answer has the weakest `tier` of its sections that hold a file.
+
+### The answer of atlas_history
+
+`atlas_history` answers one of three questions.
+
+| Arguments | Question |
+|-----------|----------|
+| `paths` or `symbols` | When did this file or this symbol change? See [the lists of commits](#the-lists-of-commits). |
+| `since`, with `paths` or without | What changed since a start? See [what changed since a start](#what-changed-since-a-start). |
+| `rule` | When did this rule or the environment profile change? See [when a rule changed](#when-a-rule-changed). |
+
+In each of these answers, `rules` and `facts` of `data` are empty, `approved_way` is `null`, and a commit has these fields. Atlas gives no name or address of an author. No answer says why a change was made.
+
+| Field of a commit | What it holds |
+|-------------------|---------------|
+| `id` | The full commit id. |
+| `date` | The date of the committer. |
+| `text_ref` | The `ref` of the entry in `untrusted_text` that holds the first line of the message, at most 200 characters. It is absent when the message is empty. |
+| `cut` | `true` when the entry does not hold the full line. |
+
+#### The lists of commits
+
+`result` has `lists` and `gaps`. There is one list for each file of `paths`, and one for each definition of a name of `symbols`, at most 5 lists. The gap `capped` says when the question asks for more. A single path narrows each symbol to the definitions of that file.
+
+| Field of a list | What it holds |
+|-----------------|---------------|
+| `path` | The file. |
+| `symbol` | In the list of a symbol only: its name. |
+| `commits` | At most 10 commits, newest first, from the commit that the worktree has checked out. Merge commits are not listed. |
+| `total` | The number of commits of the list. It is `null` when Atlas could not read or confirm all of them. |
+| `uncommitted` | `true` when the working tree or git's index differs from the last commit for this file. |
+| `cursor` | Present when more commits follow. |
+
+- For the next commits, ask the same question again with the `cursor` of one list. The cursor holds the commit of the first page, so a new commit does not move the pages. A cursor of a different question is refused with `bad_cursor`.
+- When the token budget is small, a page has fewer commits, the answer has `truncated`, and the `cursor` continues after what the page shows. When not one commit fits, the error is `output_too_large`.
+- The history of a file follows a move to a new path. It does not follow a copy: it ends at the commit that added the file as a copy of another file.
+- A list reads at most 1000 commits, and git has 2 seconds for it.
+- The list of a symbol is the history of the lines that the symbol has in the last commit. It starts where the qualified name is new, and the gap `name_new` says so. A commit that only moved the file can be absent from it.
+- A line number, as in `src/a.ts:12`, does not narrow a list: the list is of the full file.
+- The envelope's `tier` is `grammar` where the answer has the list of a symbol, and `none` in each other case.
+
+#### What changed since a start
+
+With `since`, `atlas_history` compares a start with the working tree. Changes that are not committed are part of it. Its `result` has:
+
+| Field | Meaning |
+| --- | --- |
+| `from` | The `commit` of the start, and for a session `noted_at`, in milliseconds. `null` where there is no start to compare with. |
+| `files` | At most 200 files by path, each with `path`, `status` (`added`, `changed` or `deleted`) and `uncommitted`. |
+| `total` | How many files differ. |
+| `symbols` | For at most 50 of these files, the `path` and the names of the definitions that are `added`, `removed` or `changed`, at most 20 names in each. A definition that only moved is not there. |
+| `commits` | At most 10 commits of the checked-out line that the start does not have, newest first. Merge commits are not there. |
+| `gaps` | What the answer does not have, each with `code`, `about` and `text`. |
+
+A session begins, for Atlas, at the first event or question of it that Atlas saw, in that worktree. Atlas then notes the commit and the number of changed files. When at most 2,000 files have changes, it also notes the path and the hash of each.
+
+Atlas does this in every repository where it hears of a session, with a confirmed profile or without one. The note stays in the session ledger on your machine. Atlas does not send it. The reply to `session_start`, and to the event before a command, waits at most 1.5 seconds for this note.
+
+Atlas keeps the note for 30 days. A note that is 30 days old is not used. Atlas removes it, for every repository, the next time it opens the session ledger or notes a start. A session that is older than that gets a new note at its next event or question, so its recorded start can be later than the session began.
+
+An edit hook starts no process, so where Atlas first hears of a session before an edit, it keeps the commit only. It also does so where the session can have changed files before the note. A gap then says that files in the list can have older changes. A file that was changed at the start and is the same at the time of the question is not listed.
+
+The MCP server adds no session id to a question. Thus `session` for the start of your session needs the argument `session`. Without it, the gap `since_no_session` says so. `symbols` and `cursor` do not go with `since`. `paths` narrows the files and definitions to those files. It does not narrow the commits. The comparison has 30 seconds.
+
+#### When a rule changed
+
+`rule` takes the id of a rule as a verdict gives it (`repo/…`, `shared/…` or `atlas/…`), or `environment-profile`. Give it without `paths`, `symbols` and `since`. The answer names what changed in each commit. It holds no value of a key and no text of a version.
+
+| Field | What it holds |
+|-------|---------------|
+| `rule` | The id that was asked about. |
+| `holds` | The version that applies now: `current` (the file in the working tree), `committed` (that of the last commit), `none`, or `null` where Atlas does not know. |
+| `path` | The file of the rule, in the repository or in the shared folder. Absent where Atlas found none. |
+| `uncommitted` | `true` when the file differs from the last commit, and `null` where Atlas does not know. |
+| `changes` | At most 10 commits, newest first. `null` says that the history is not known, and a gap gives the cause. It does not say that nothing changed. |
+| `total` | The number of commits. It is `null` when Atlas could not read or confirm all of them. |
+| `cursor` | As for the lists of commits. |
+| `gaps` | `code`, `about` and `text` of what the answer lacks. |
+
+Each entry of `changes` has the fields of a commit, and these.
+
+| Field of a change | What it holds |
+|-------------------|---------------|
+| `keys` | The parts of the rule that changed, from the table below. `null` where Atlas could not compare. |
+| `words` | `true` when the title or the text changed. A change of white space only is not a change. `null` where Atlas could not compare. |
+| `file` | `added`, `removed` or `moved` (from the drafts to its place). Absent in each other commit. |
+| `unreadable` | `true` when the version of this commit does not read as a rule. |
+
+| Part in `keys` | Keys of the frontmatter |
+|----------------|-------------------------|
+| `status` | `status` |
+| `approval` | `verified`, `x-atlas-approval` |
+| `lifecycle` | each key that starts with `x-atlas-lifecycle` |
+| `check` | `x-atlas-check` |
+| `approved_way` | `x-atlas-approved-way` |
+| `platforms` | `x-atlas-platforms` |
+| `sources` | `sources` |
+| `generated` | `generated` |
+| `profile` | `x-atlas-profile` |
+| `confirmation` | `x-atlas-confirmation` |
+| `other_keys` | each other key |
+
+The list has these limits:
+
+- It starts at the commit that added the file. A rule with a new name starts at the new name.
+- A rule that a commit removed, and that the working tree does not have, gives `rule_not_found`.
+- It is the history of the file of the rule. A change of an exception to the rule is not in it.
+- Merge commits are not listed.
+- In a shallow clone, the commit at its edge has `keys` and `words` `null`.
+- A shared folder has a history only when it is the top folder of its own git repository and is not the home folder.
+- The question has 30 seconds. In a very large history, the gap `history_cut` says that this time ended it.
+
+#### The gaps of an atlas_history answer
+
+Each gap has a `code`, `about` (a path, a name, a commit or an empty string) and `text`.
+
+| Code | Meaning |
+|------|---------|
+| `no_target` | The question names no file and no symbol. |
+| `outside_repository` | A path is not in the repository. |
+| `folder` | A path is a folder. |
+| `line_not_used` | The line number did not narrow the list. |
+| `no_commit` | The branch has no commit. |
+| `not_committed` | The last commit does not have the file, and Atlas found no commit for it. |
+| `no_history` | No commit has the path. |
+| `removed_by_commit` | The last commit does not have the file. The list is that of the path. |
+| `uncommitted_changes` | The file has changes that are not committed. |
+| `not_in_working_tree` | The working tree does not have the file. In a sparse checkout, this is also so for a file that is not checked out. |
+| `history_cut` | Atlas could not read or confirm the full history, so older commits can be absent and `total` is `null`. |
+| `shallow_clone` | The clone is shallow, so older commits can be absent. |
+| `history_unavailable` | git did not give the history. |
+| `commit_missing` | git does not have a commit that the question needs. |
+| `capped` | The answer does not show all files, definitions or commits. |
+| `symbol_not_found` | No definition has the name. |
+| `symbol_not_committed` | The last commit does not have the definition. |
+| `symbol_place_unsure` | The number of definitions with this name changed, so the list can be that of a different one. |
+| `symbol_unread` | Atlas could not read the definitions, so the list is that of the file. |
+| `symbol_history_unavailable` | git did not give the history of the lines, so the list is that of the file. |
+| `name_new` | The name is new in the oldest commit of the list. |
+| `unknown_session` | `since`: Atlas has no recorded start for the session in this worktree. It keeps a start for 30 days. |
+| `commit_not_found` | `since`: git does not have the commit. |
+| `session_start_files_unknown` | `since`: files in the list can have changes from before the session. |
+| `since_first_seen` | `since`: the start is the first event or question of the session for which Atlas had no start. |
+| `other_line` | `since`: the history of the last commit does not have the start commit. |
+| `merges_not_listed` | The commits shown do not include merge commits. |
+| `links_left_out` | `since`: links and submodules are not listed. |
+| `excluded_folders` | `since`: files of some tool and build folders, and files that `.atlasignore` names, can be absent. |
+| `files_unread` | `since`: Atlas did not read all files in the time. |
+| `since_unfinished` | `since`: Atlas did not finish the comparison. |
+| `since_no_session` | `since`: the question has no session. |
+| `since_no_symbols` | `since`: `symbols` is not read. |
+| `symbols_uncompared` | `since`: Atlas could not compare the definitions of a file. |
+| `rule_not_found` | `rule`: no rule has this id. For `environment-profile`, the working tree and the last commit have no profile. |
+| `rule_builtin` | `rule`: the rule is a part of Atlas and changes only with its version, which `text` gives. |
+| `rule_not_committed` | `rule`: no commit has the rule. |
+| `rule_ignored` | `rule`: git ignores the file of the rule. |
+| `rule_shared_not_set` | `rule`: your settings name no shared folder. |
+| `rule_shared_no_repository` | `rule`: the shared folder has no git repository of its own, or it is the home folder. |
+| `rule_shared_unavailable` | `rule`: git did not give the history of the shared folder. |
+| `rule_is_draft` | `rule`: the rule is a draft and does not apply. |
+| `rule_unread` | `rule`: a version of the rule does not read, so the changes of one commit are not given. |
+| `rule_same` | `rule`: a commit in the list did not change a part of the rule. |
+
+### The answer of atlas_impact
+
+`paths` without `symbols` is a question about those files, and `path:line` names what is defined at that line. Without `symbols` and `paths`, the gap `no_target` says that a target is needed, and `degraded` has `no_rules`. The answer is not the `data` of [`code_impact`](#code_impact), and it has no `more`.
+
+`result` has these fields, in this order. Read `incomplete` first, then `users`, then `tests`.
+
+| Field | What it holds |
+|-------|---------------|
+| `incomplete` | Present only when `users`, `tests` or `distant` can miss files. It says why, and which files to examine. See [the incomplete field](#the-incomplete-field). |
+| `pending` | Present only when the question has `pending`: the paths that Atlas answered from that content. |
+| `targets` | What the question names. |
+| `users` | The files that use a target directly. A test file is not in it. |
+| `tests` | The test files that use a target, and then those whose text holds the name of a target's file. `note` says that a test can be missing, and also when not all test files were examined. |
+| `distant` | The files that use a target only through other files. A test file is not in it. |
+| `subsystems` | The packages or folders that hold the files of `users`, `tests` and `distant`. |
+| `sdk` | The symbols of built-in modules and of packages that the files of the targets and of `users` use. |
+| `gaps` | `code`, `about` and `text` of what the answer lacks. |
+
+`users`, `tests` and `distant` each have `items`, `back_end`, `tier` and the number of files in `total`. `back_end` names the part of the Code Map that answered, and is `null` where none did. At this time it is `alpha`, which reads the index; an answer by codegraph is not built. `tier` is `precise` where the compiler gave the facts, and `grammar` where the parser did. One item is one file:
+
+| Field of an item | What it holds |
+|------------------|---------------|
+| `path` | The file. |
+| `hop` | The smallest number of steps from the file to a target. 1 is a direct use. |
+| `uses` | The number of its uses at that step. |
+| `of` | The names of the targets that it uses. Where two targets have one name, each is given as `path:line`. |
+| `places` | At most 5 of these uses, with `name`, `kind`, `line`, `col`, `via`, `confidence` and `citation`. `inside` is `true` where the use is in the file of a target that it uses. |
+| `named_in_text` | In `tests` only: `true` when only the text of the file names a target's file. The item then has `lines`, at most 5 line numbers, and no `hop`, and `places` is empty. |
+| `pending` | `true` when Atlas read the file from the content of `pending`, not from the disk. |
+
+`subsystems` has the same four fields, and `total` is the number of subsystems. One item is one folder: `path`, the number of its affected `files`, their smallest `hop` and `by`. `by` is `package` for the nearest folder above the files that holds a `package.json`; the root does not count. It is `path` for files with no such folder: the folder is then the first two folders of their paths, and `.` for a file in the root. `hop` is absent where each file is there only because its text names a target's file. Subsystems with a smaller `hop` come first, then those with more files, then paths in code-point order.
+
+`sdk` has the same four fields, and `total` is the number of symbols. Its uses are read from the imports of the files of the targets, and then of the files of `users`, at most 50 files. Each use is reported and none is judged: [`atlas_check`](#the-answer-of-atlas_check) judges a change. One item is one symbol, in the order in which the files first use it:
+
+| Field of an item | What it holds |
+|------------------|---------------|
+| `symbol` | The name of the symbol in the SDK catalog, such as `node:fs#readFileSync`, `express` or `@babel/core#transform`. A named import is a use of that name. Where a module is imported as a whole, each member that is read from it is a use, and the module itself is one where no member is read. |
+| `uses` | The number of places in the files that were read. |
+| `places` | At most 10 of them, each with `path`, `line`, `col` and `citation`. |
+| `facts` | What the SDKs of the project say, or `null` where none lists the symbol or there was none to ask. One entry for each SDK: `sdk`, and then `listed` with the value `false`, or `availability`, `source`, `read_at`, `privacy_reason` where there is one, and `text_ref` where the SDK has a declaration, which is in `untrusted_text`. |
+
+The SDKs are, of each Node line that the confirmed `engines` range reaches, the newest data in the catalog, and the installed type packages of the project that the running Atlas has read, for example for a check or a hook. The question reads what the catalog holds and downloads nothing. The gap `sdk_facts_missing` says that there was no SDK to ask: no Node data for a use of a built-in module, or no SDK at all. A package that has no type package has `facts: null` without this gap.
+
+In each section of files, files with a smaller `hop` come first, then files with more uses, then paths in code-point order. Files that `named_in_text` marks come last, by path.
+
+A file is a test when its name ends in `.test.*` or `.spec.*`, or a folder of its path is `test`, `tests` or `__tests__`. The text search looks in the indexed test files for the name of a target's file, as a whole word. It takes the name without its ending. When other indexed files have the same name, it adds the folder, such as `code-map/index`, and more folders until only one file has that name or the path is complete. For a file in the root whose name others have, it takes the name with its ending. In such a path, a hyphen is part of a name, and a separator written with backslashes is read as `/`. A target that is a test file is not searched for.
+
+One question follows at most 2 steps, shows at most 50 entries in each section and takes about 5 seconds at most. One pass of the text search finds the words for `tests` and for `incomplete`; it reads at most 10000 indexed files and 64 MiB. When there is no name to look for, the search reads at most 2000 test files and 16 MiB. The token budget cuts entries from the end, so `sdk` is cut first, then `subsystems`, then `distant`; the files of `incomplete` are kept longest. Each cut is told by the gap `capped`, whose `about` is `users`, `tests`, `distant`, `subsystems`, `sdk`, `check`, `changed`, `time`, or the symbol or path that the question gave.
+
+#### The gaps of an atlas_impact answer
+
+| Code | Meaning |
+|------|---------|
+| `no_target` | The question names no symbol and no file. |
+| `not_found` | No definition and no file has this name. |
+| `ambiguous` | More than one definition has this name. The answer shows all of them. |
+| `capped` | A part of the answer was cut. `about` names it. |
+| `not_routed` | No back-end answers this kind of question. |
+| `back_end_failed` | A back-end could not answer. Results can be missing. |
+| `back_end_unavailable` | A back-end that the question needs is not available. |
+| `stale` | The back-end has not read all changes to the files. |
+| `sdk_facts_missing` | There was no SDK to ask about some symbols of `sdk`. |
+| `pending_answered_by_alpha` | The alpha back-end answered, because codegraph cannot read content that is not written. |
+| `pending_not_read` | Atlas did not use the content of `pending` for a file. |
+
+The Code Map has more codes, for questions that no tool or command asks at this time: `atlas_impact` does not give them.
+
+| Code | Meaning |
+|------|---------|
+| `depth_zero` | Atlas asked for no users, because the depth is 0. No argument sets a depth. |
+| `depth_reduced` | Atlas used a smaller depth than the question gives. |
+| `needs_symbol` | The question needs a symbol, not a file. |
+| `precise_tier_missing` | A list has no compiler facts. |
+| `bad_cursor` | Atlas did not use `cursor`. |
+| `list_changed` | The list changed after the previous page. |
+| `local_calls_missing` | A list of calls does not show calls to local names. |
+
+#### Content that is not written
+
+`pending` asks what a change will touch before you write it. Each item has these fields.
+
+| Field of an item | What it holds |
+|------------------|---------------|
+| `path` | The file, relative to the session's directory, like `paths`. It must be in the worktree. The file does not have to exist. |
+| `content` | The full new text of the file, or `null` for a file that you will remove. |
+
+One question takes at most 50 files and 1048576 bytes of content, and each path one time only. The Host also takes a request of at most 1048576 bytes, and the escapes of JSON count. So content near that size is refused with `body_too_large`.
+
+Atlas reads the content for this question only. It does not write it to the index or to disk, and the next question sees the disk again. The record of the question holds the paths and sizes, not the content. The answer can cite lines of the content, as it cites lines of files. Atlas reads a file of `pending` with the grammar tier only, so a use in that file has the tier `grammar`.
+
+Atlas does not use an item when no language module reads its kind of file, such as `package.json` or `tsconfig.json`, when the index leaves its path out, or when its content can not be parsed. The gap `pending_not_read` names each such path. For that file, the answer uses only what the index holds of the file on disk. The rules that leave a path out apply to files that are on disk, so Atlas reads the content of a new file that Git would ignore.
+
+Only the alpha back-end of the Code Map reads `pending`. Where Atlas would ask codegraph, it asks the alpha instead. When the alpha gives the answer, the answer has the gap `pending_answered_by_alpha`. At this time, the alpha back-end gives each answer.
+
+The gap `stale` says that the back-end that answered has not read all changes to the files. `about` is a number of files that Atlas has not read. More files than that can be unread. It is empty when the number is not known, for example when nothing watches the worktree. The answer then also has the degraded code `stale`. A file that Atlas read from `pending` is not in the number. A target that is not found can be in a new source file. Thus Atlas then also looks for the source files that the index can take and does not hold yet, and `about` gives their number. The state of each back-end is in [`code_map`](#code-map) of `atlas_status`.
+
+#### The incomplete field
+
+The index does not follow each way in which code takes a name. Thus Atlas also does a text search, as a whole word, in the indexed files for the name of each symbol target. For a file target it looks for the names that the file exports, at most 10 for each file. A match is not a user. It is a place to examine.
+
+An answer does not say that a list is complete. Without `incomplete`, the comparison found no reason to add the field, and the comparison is about the text that it searched. It can miss a use:
+
+- in a file that the index does not hold, such as a shell script or a JSON file;
+- by a new name that a re-export gave to the target;
+- by a name that the program makes from parts;
+- through a load from a calculated path, where Atlas compares the last name only.
+
+A file that the index does not hold is not examined. Atlas cannot take a file into the index when it is too large, when it is binary, or when it cannot be parsed. A binary file is not examined. Where the index holds the path of one of the other two kinds, the text search reads the file, within its limits, and a name in it puts the file in `check`. The loads of such a file from calculated paths are not known, and they are not counted. While the file has the content that Atlas tried, it is not in `changed` and not in the number of the gap `stale`. This is not so for a file of which the index holds the facts of an older content. These facts can be wrong. Thus, while Atlas cannot read such a file, it stays in `changed` and in the number of the gap `stale`.
+
+| Field | What it holds |
+|-------|---------------|
+| `text` | One or two sentences for the agent. |
+| `why` | `code` and `text` of each reason. |
+| `check` | At most 20 files to examine, by path. Each holds a name, or loads a module from a calculated path that could name a file of the targets. Each has `path`, at most 5 `lines`, and `in_text_only`, which is `true` where the names are only in comments and strings of the file. Where there are more than 20 files, those that hold a name are chosen first. |
+| `check_total` | The number of files to examine, also those that `check` does not name. |
+| `computed_total` | The number of files, not counted in `check_total`, that load a module from a calculated path whose end Atlas does not know. Such a path can name any file. |
+| `changed` | The files that changed after Atlas read the index, by path. A new source file that the index can take and does not hold yet is one of them. |
+| `changed_total` | The number of those files. |
+| `watermark` | `seq` of the index that the lists were compared with. |
+
+| Code in `why` | Meaning |
+|---------------|---------|
+| `name_found_in_text` | A file holds a name of a target, but the lists do not show that it uses the name. |
+| `computed_path` | A file loads a module from a path that the program calculates. |
+| `name_too_short` | A name has one or two letters, and Atlas did not look for it. |
+| `names_not_searched` | Atlas did not look for all the names, or could not compare the lists. |
+| `more_names` | A file target exports more than 10 names. |
+| `list_capped` | A list does not show all its files. |
+| `search_cut` | The text search did not read all files: a limit, or the time of the question. |
+| `files_changed` | Files changed after Atlas read the index. |
+| `snapshot_moved` | The index changed while Atlas made the lists. |
+
+`require(name)` is an example of a load from a calculated path. For some such paths, Atlas knows their end: the name of the last file or folder. `path.join(__dirname, 'lib', 'x.cjs')`, `dir + '/x.cjs'` and a `const` with one of these values are examples. Where the end is known, the load counts only when that name could load a file of the targets. Atlas compares the last name only, with the file name (with or without its extension), with the folder of an index file, and with a folder that has a `package.json`. A load that names a different file does not count. Thus, for a file target, Atlas does not name a file that gets the target only through such a load of a second file, which supplies the target again.
+
+A file that imports the same name from another definition by a known path is not in `check`. A test file that `named_in_text` marks can also be in `check`, when it holds a name of a symbol too.
 
 ### The rules in an atlas_how answer
 
@@ -307,6 +609,28 @@ Result `data`:
 | `health` | `ok` or `degraded`. |
 | `reasons[]` | Why the index is degraded, in this order: `follower`, `rebuilding`, `reconciling`, `stale_files`, `watch_fallback`, `indexer_failures`, `worktree_failed` (a worktree has the reason `wake_failed`; a sleeping worktree is no fault). |
 | `guide` | Present when the resident host answers: the profile status, the host, the hook port, the hook calls it refused and the outages; `rules`, the rules of the repository; `surfaces`, when each agent host was last seen; and `counts`, what the rules did in the last 7 days. The members are those of [`data.guide` of `gsd-atlas status`](cli.md#gsd-atlas-status). It adds no health reason and no degraded code. |
+| `code_map` | The back-ends of the Code Map and the routing table, for the worktree asked about: see [Code Map](#code-map). It adds no health reason and no degraded code. |
+
+#### Code Map
+
+The Code Map is the part of Atlas that `atlas_impact` asks. `code_map` shows what answers it, from what the host holds in memory and in the counts of the store. To show it, Atlas reads no file of the repository, and starts no index, compiler or back-end. `data.code_map` of [`gsd-atlas status`](cli.md#gsd-atlas-status) has the same two lists.
+
+`back_ends[]` has one entry for each back-end that is there or that the routing table names.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | `alpha` or `codegraph`. The alpha is the index that Atlas makes itself. |
+| `state` | `ready`, `behind`, `starting`, `not_installed`, `failed` or `off`. |
+| `version` | The version of the back-end, or `null` when it is not known. The version of the alpha is the version of Atlas. |
+| `tiers[]` | The tiers that answer: `grammar`, `precise`, `platform`. |
+| `synced` | `current`: the store has each change that Atlas was told of. `behind`: it does not, or Atlas can fail to see a change. `none`: the back-end has read nothing of the worktree. |
+| `watermark` | The `seq` of the index that the back-end has read for the worktree. For the alpha it is the `watermark.seq` of an answer of `atlas_impact`, thus the two can be compared. `null` when the back-end has none or it is not known: it is `off` or `failed`, or it has read nothing of the worktree. |
+| `reason` | Only when `state` is `failed`: `no_index`, `closed` or `internal_error`. The text of the failure is not given. |
+| `as_of` | `last_request` when the worktree is asleep. The entry is then what it was when the worktree fell asleep. |
+
+A file that Atlas tried and cannot take into the index at its content is not a file that is not read yet, if the index holds no facts of an older content of it. The alpha is `behind` when a file that changed is not read yet, when a first look at the worktree runs, and when nothing watches the worktree. It is also `behind` in a process that does not hold the writer lease, and for a worktree that this process has not used.
+
+`routing[]` has one entry for each kind of question: `kind`, `languages`, `back_ends` (in the order in which Atlas asks them). Where Atlas also asks a second back-end to compare, the entry has `shadow`. A kind whose languages have different routes has one entry for each. `back_ends` is empty where Atlas has no part for the kind.
 
 #### Worktree states
 
@@ -434,8 +758,8 @@ Every answer of a `code_` tool, of `atlas_status` and of `lang_list`, an error a
 | `compiler_fallback` | A compiler other than the project's own did the resolving, for example the bundled 6.0.3 because the project has none or has 7.0. The answer also carries an `info` diagnostic with the same code that names the case. |
 | `needs_approval` | A tier exists but its command is not approved for this repository. A command that was denied at run time also leaves a `warning` diagnostic with the same code. |
 | `profile_unconfirmed` | No person has confirmed the environment profile, so every finding only advises. `atlas_tell` reports it, also for an event after a command and at Stop, where nothing is looked at without a confirmed profile; an intent tool shows the same state in `data.profile`. |
-| `no_rules` | No rule applies, or none exists yet, so nothing can block. `atlas_tell` reports it, and so does `atlas_how` or `atlas_impact` with no symbol. `atlas_tell` also reports it for an event after a command and at Stop without a confirmed profile, since nothing is looked at there. |
-| `not_built` | The request is one the schema names, but the part that answers it is not built yet. `atlas_history`, `atlas_plan` and `atlas_review` report it, and so does `atlas_tell` for a `grilling_answer`, `decision` or `external_event`. |
+| `no_rules` | No rule applies, or none exists yet, so nothing can block. `atlas_tell` reports it, and so does `atlas_how` with no symbol, or `atlas_impact` with no symbol and no path. `atlas_tell` also reports it for an event after a command and at Stop without a confirmed profile, since nothing is looked at there. |
+| `not_built` | The request is one the schema names, but the part that answers it is not built yet. `atlas_plan` and `atlas_review` report it, and so does `atlas_tell` for a `grilling_answer`, `decision` or `external_event`. |
 
 When the Host cannot answer, the result is the fixed text ``gsd-atlas: the Host could not give an answer. Try again. If this occurs again, run `gsd-atlas health` in the repository.`` with `isError: true`.
 

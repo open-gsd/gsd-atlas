@@ -46,7 +46,11 @@ A language module can declare a `precise.command`. It runs only after the user a
 
 - **Windows.** Windows is not supported in the alpha; see [Platforms](#platforms).
 - **Rule packs.** No rule pack is downloaded or shipped. The rules are the built-in ones, the files under a repository's `okf/` folder and the person's shared rule folder.
-- **Three of the Guide's questions.** `atlas_history`, `atlas_plan` and `atlas_review`, and the same words of `gsd-atlas ask`, answer `not_built`. A decision told with `atlas_tell` is not added to a memory.
+- **Two of the Guide's questions.** `atlas_plan` and `atlas_review`, and the same words of `gsd-atlas ask`, answer `not_built`. A decision told with `atlas_tell` is not added to a memory.
+- **codegraph, and what needs it.** One back-end of the Code Map exists: the alpha, which reads the Atlas index. Atlas lists no routes, finds no cycles and finds no dead code. These need codegraph, which is work of a later block.
+- **A list of users that is known to be complete.** `atlas_impact` compares its lists with a text search and says what that search found. A list without that line can still miss a use, for example in a file that the index does not hold, such as a shell script or a JSON file, through a load from a calculated path, or by a new name that a re-export gave ([the incomplete field](mcp.md#the-incomplete-field)).
+- **A mark on old facts in the lookups.** When an indexed file grows too large or no longer parses, `code_find`, `code_refs`, `code_context` and `code_impact` can show the facts of its older content, with no mark. `atlas_impact` marks such a file.
+- **History that the answer does not give.** `atlas_history` lists no merge commits, names no author, does not follow a copy of a file and does not say why a change was made. It does not report files that change together.
 - **A TypeScript 7.0 resolver.** A 7.0 project is answered by the shipped 6.0.3 compiler.
 - **An importer for a module's `precise.command`.** The command is gated by approval and only its exit status, signal, time-out flag and duration are reported.
 - **Submission or automatic intake of diagnostics.** A diagnostics report and a bug bundle are files on this machine. Nothing is submitted.
@@ -69,6 +73,7 @@ A language module can declare a `precise.command`. It runs only after the user a
 ## Privacy
 
 - gsd-atlas opens no network connection when it indexes a repository. It sends no telemetry and no usage data. The resident host listens on 127.0.0.1 for the Claude Code hook.
+- For each agent session and worktree that it hears of, gsd-atlas keeps in its session ledger, on this machine, the commit and the number of changed files. When at most 2,000 files have changes, it also keeps the path and a hash of each. Above that number, it keeps only the commit and the number. It sends none of this, and keeps each entry for 30 days ([what changed since a start](mcp.md#what-changed-since-a-start)).
 - Once a person has confirmed a profile that names a Node range, gsd-atlas downloads Node's API data from `https://nodejs.org`. The requests carry no name, path, code or setting of the project. `nodejs-api-data` in `providers.disabled` of [the user configuration](cli.md#environment-and-user-configuration) turns the download off.
 - A check that runs the project's linter loads the repository's ESLint configuration as code (see [the linter](what-atlas-checks.md#the-linter)).
 - Diagnostics are off by default, each data type is approved separately, and a report is a local file. `gsd-atlas bug` writes a bundle on this machine and uploads nothing.

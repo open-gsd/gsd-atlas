@@ -84,8 +84,8 @@ describe('GUIDE_TOOLS', () => {
     assert.match(about.check ?? '', /compares the working tree with the last commit/);
     assert.match(about.check ?? '', /With `base`, it compares the working tree with the merge base of `base` and `HEAD`/);
     assert.match(about.check ?? '', /can run the ESLint of the project/);
-    for (const built of ['how', 'impact', 'check']) assert.doesNotMatch(about[built] ?? '', /gives no result at this time/, built);
-    for (const unbuilt of ['history', 'plan', 'review']) assert.match(about[unbuilt] ?? '', /gives no result at this time/, unbuilt);
+    for (const built of ['how', 'impact', 'history', 'check']) assert.doesNotMatch(about[built] ?? '', /gives no result at this time/, built);
+    for (const unbuilt of ['plan', 'review']) assert.match(about[unbuilt] ?? '', /gives no result at this time/, unbuilt);
   });
 
   it('promises rules, the approved way and facts only for a tool whose answer holds them', () => {

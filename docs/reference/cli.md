@@ -57,7 +57,7 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | `--limit` | whole number | `find`, `refs`, `context`, `impact`, `history` | Positive. Default 50. A larger value is clamped to 200. |
 | `--more` | cursor text | `find`, `refs`, `context`, `impact` | The `more` value of an earlier answer, sent with the same query. At most 1024 characters. |
 | `--fresh` | repo-relative path | `find`, `refs`, `context`, `impact` | Repeatable. The paths are indexed before the answer is read; the wait is bounded by 2000 ms. |
-| `--cursor` | cursor text | `ask` | The `more` value of an earlier answer about one symbol, sent with the same question. |
+| `--cursor` | cursor text | `ask` | The `more` value of an earlier answer about one symbol, or for `ask history` the `cursor` of one list or of a rule. Send it with the same question. |
 
 ### Query
 
@@ -75,6 +75,8 @@ A relative `--repo` or `--cwd` resolves against the process working directory. W
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
 | `--at` | revision name or commit id | `history` | Required. A value that is empty or starts with a dash is refused. |
+| `--since` | a commit, or `session:<id>` | `ask history` | What changed since that commit, or since that session began. See [`gsd-atlas ask`](#gsd-atlas-ask). `status` has its own `--since`, a time window. |
+| `--rule` | the id of a rule, or `environment-profile` | `ask history` | When that rule changed. See [`gsd-atlas ask`](#gsd-atlas-ask). |
 
 ### Maintenance, status and init
 
@@ -113,7 +115,7 @@ Accepted by `rate`, `allow`, `diagnostics` and `bug`. The rating names and value
 
 | Option | Value | Commands | Meaning |
 | --- | --- | --- | --- |
-| `--json` | none | `profile`, `status`, `rules`, `rules refresh`, `check` | `profile`: print the two envelopes of the Host instead of the report. `status`: leave out the text lines about the resident host. `rules`, `rules refresh`, `check`: print the envelope of the Host instead of the report. |
+| `--json` | none | `profile`, `status`, `rules`, `rules refresh`, `check` | `profile`: print the two envelopes of the Host instead of the report. `status`: leave out the text lines about the resident host and the Code Map. `rules`, `rules refresh`, `check`: print the envelope of the Host instead of the report. |
 | `--set` | `<field>=<value>` | `profile confirm` | Repeatable. Confirm this value instead of the proposed one (see [gsd-atlas profile confirm](#gsd-atlas-profile-confirm)). |
 
 ### Rules
@@ -214,14 +216,18 @@ gsd-atlas explain <handle | answer id> [--repo <dir>] [--cwd <dir>]
 ### gsd-atlas ask
 
 ```
-gsd-atlas ask <how|impact|history|check|plan|review> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--repo <dir>] [--cwd <dir>]
+gsd-atlas ask <how|impact|history|check|plan|review> [--question <text>] [--symbol <name>]... [--path <file>]... [--budget <tokens>] [--cursor <cursor>] [--since <commit|session:id>] [--rule <id>] [--repo <dir>] [--cwd <dir>]
 ```
 
 - Asks the Guide with one intent and prints the envelope of the `atlas_<intent>` MCP tool.
-- Options: `--repo`, `--cwd`, `--question`, `--symbol`, `--path`, `--budget`, `--cursor`. `--repo` names the worktree asked about, and `--cwd` does when `--repo` is not given.
+- `ask impact` tells which files and tests a change reaches, as [the answer of atlas_impact](mcp.md#the-answer-of-atlas_impact) describes. No flag gives content that is not written: `pending` is an argument of `atlas_impact` only.
+- `ask history` tells when a file or a symbol changed. `--path` and `--symbol` name them. `--cursor` takes the `cursor` of one list of an earlier answer to the same question. It is not [`gsd-atlas history`](#gsd-atlas-history), which reads the code as of a commit. The fields and gaps of each `ask history` answer are in [the answer of atlas_history](mcp.md#the-answer-of-atlas_history).
+- `ask history --since <commit>` tells what changed since that commit: the files, the definitions that are new, gone or different in them, and the commits in between. Changes that are not committed are part of it. `ask history --since session:<id>` compares with the start of that session. A session begins, for Atlas, at the first event or question of it that Atlas saw. Atlas keeps that start for 30 days; a later event or question of the same session then notes a new one. `--since session` names the asking session, and the command line has none, so it answers with a gap that says so. `--path` narrows the files and definitions, not the commits. `--symbol` and `--cursor` do not go with `--since`.
+- `ask history --rule <id>` tells when a rule changed: the commits of its file, newest first, and the names of the keys that changed in each. Give the id as a verdict gives it, such as `repo/logger`, or `environment-profile` for the profile. `--path`, `--symbol` and `--since` do not go with `--rule`.
+- Options: `--repo`, `--cwd`, `--question`, `--symbol`, `--path`, `--budget`, `--cursor`, `--since`, `--rule`. `--repo` names the worktree asked about, and `--cwd` does when `--repo` is not given.
 - Takes exactly one intent. An unknown intent, none or two is a usage error (exit 1).
 - Result schema: `gsd-atlas.answer/1`. The arguments and the fields of `data` are in [the MCP reference](mcp.md#the-intent-tools).
-- Errors: `not_indexed`, `not_a_repo`, `unknown_worktree`, `bad_cursor`, `ledger_unavailable`, `host_unreachable`.
+- Errors: `not_indexed`, `not_a_repo`, `unknown_worktree`, `bad_cursor`, `output_too_large`, `ledger_unavailable`, `host_unreachable`.
 
 ### gsd-atlas tell
 
@@ -238,7 +244,7 @@ gsd-atlas tell --event <file | ->
 ### gsd-atlas history
 
 ```
-gsd-atlas history <find|refs|context|impact> <name> --at <revision> [--path <file>] [--kind <kind>] [--mode exact|prefix|fuzzy|auto] [--depth <hops>] [--limit <n>] [--budget <tokens>] [--repo <dir>] [--cwd <dir>]   (the code as of a commit, from git alone; never writes to the index)
+gsd-atlas history <find|refs|context|impact> <name> --at <revision> [--path <file>] [--kind <kind>] [--mode exact|prefix|fuzzy|auto] [--depth <hops>] [--limit <n>] [--budget <tokens>] [--repo <dir>] [--cwd <dir>]   (the code as of a commit, from git alone; never writes to the index; to ask when code changed, use ask history)
 ```
 
 - Tools: `find`, `refs`, `context`, `impact`, with the result data of the command of the same name.
@@ -300,6 +306,7 @@ gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   
 - `data.range`: `since` and `until` in milliseconds since the epoch.
 - `data.report`: `answers` (`total`, `ok`, `byTool`, `truncated`, `latency`), `degraded` (code to count), `freshness`, `indexHealth` (`files`, `errorFiles`, `staleFiles`, `sizeBytes`, `at`), `tokens` (`estimatedTotal`, `byTool`, `label`). Hour and day buckets that overlap the window are included whole. Histograms give `count`, `p50UpperBoundMs`, `p95UpperBoundMs`, `overflow` and per-bucket counts; the percentiles are bucket upper bounds. Token figures are estimates (characters divided by four) and are labelled `estimate`. `rules` holds the `verdicts`, `findings` and `unchecked` of [`data.guide.counts`](#gsd-atlas-status), with `shadow` (`agreed`, `disagreed`) and `grilling` (`lookup`, `question`), which nothing records yet.
 - `data.tenant`: `storeId`, `location` (`dir`, `kind`), `leader`, `store`, `indexer`, `governor`, `metrics`, `startup`, `idle`. `startup` is `pending`, `ready`, `failed` or `none`. It is `failed` when watching the worktrees could not start: `startError` then holds the code, and the answers of `code_*` and `atlas_status` carry `stale` until a build of their worktree succeeds or the host is started again. `indexer.unwatched` lists the worktrees that the indexer was to watch and does not, each as `worktree` (the root) and `code`: `gone` when it was gone or not to be watched, else the code of the error that reading it failed with, such as `git_failed`. Their answers carry `stale` too. Each is tried again when git's list of worktrees changes and about every 10 minutes, and is watched once that succeeds. Such a worktree does not make `startup` `failed`, even when none can be read. One that was removed or pruned leaves the list when git's list changes; a worktree added at its path later is indexed when a question first names it. `indexer.unreadable` lists the covered worktrees that git could not read at their last reconcile, each as `worktree` and `code` (`git_index_unreadable` or `git_unavailable`); in `atlas_status` their state has the reason `git_unreadable`. `indexer.nestedDropped` counts the file changes that were left out because they lie in a worktree nested below the one they were reported for; no git process is started for them.
+- `data.code_map`: the back-ends of the Code Map and the routing table, for the worktree asked about. The members are those of [`code_map` of `atlas_status`](mcp.md#code-map). `status` starts no index, compiler or back-end for it, and wakes no worktree: a sleeping worktree is shown as it was when it fell asleep, with `as_of: "last_request"`.
 - `data.guide`: what the resident host says about the profile and about itself. It is absent where no resident host answers, as on Windows, which is not supported yet.
   - `profile` (`unconfirmed`, `confirmed` or `changed`), `advising_only` (true until a person confirms the profile) and `difference` (when `changed`, one `{ field, confirmed, proposed }` per field a new confirmation would change). The profile is `changed` only when a value of the profile differs: an edit to a file it is read from that changes no value, such as a new `description` in `package.json`, leaves it `confirmed`. `field` can also be `typescript_declared` or `types_node_declared`, the ranges `package.json` declares for `typescript` and `@types/node`.
   - `pending`: present while the profile file in the worktree waits for a person and the committed profile applies. It is `no_concept` (the file is gone), `unreadable` (it does not read as a profile), `no_current_human_verification` (no person's confirmation is recorded in it) or `edited_after_confirmation`.
@@ -324,7 +331,7 @@ gsd-atlas status [--since <count>m|h|d] [--repo <dir>] [--cwd <dir>] [--json]   
   - `hook_port_hint`: present only while the host's port lies outside [`host.hookPortRange`](#hook-port-range): `hook_port_outside_range: The hook port is outside host.hookPortRange. Run gsd-atlas init to choose a port inside it.` It adds no health reason.
   - `hook_refusals`: the calls to the hook port that this host refused since it started: `token_rejected` (no token, or not the current one), `token_unreadable` (the token file held no token), `malformed` (the call was not an edit it could read) and `last_at`, the time of the last one or `null`. Claude Code goes on with an edit whose hook call was refused, so that edit was not checked. A call refused for its token is answered with a status that is not 2xx, which Claude Code counts as a failed hook and reports to the person with a `hook failed` notice ([hooks](https://code.claude.com/docs/en/hooks)). A `malformed` call is answered with an empty success, so no notice is shown. The session context does not name refused calls; these counts do. Only counts are kept, never what a call sent.
   - `outages`: `count`, `last_reason`, `last_at` and `since`, the start of the latest window with no host. `count` is the number this host has told a session about, and starts again at 0 with each host. An outage counts as told once the answer that names it has been sent to the client. When the client has gone before that, for example a `SessionStart` hook whose 3 seconds were over, the outage goes on waiting and the next session start is told. The other three describe the last outage told, which is kept in `last-outage.json` in the host directory and so outlives a restart. `pending` holds the same four keys for the outages no session has been told of yet: they wait in the outage log, and `status` reads them there without taking them. A host that ends between sending an answer and noting it leaves its outages waiting, so a session can be told of them again.
-- Without `--json`, stderr also carries lines for these, in this order: the profile, the rules, the rule counts, the host, `hook_port_hint` when present, each agent host, refused hook calls when there were any, the outages and, last, `outages no session has been told of yet: ...` when some wait. The outages line of a host that has told none names the last one an earlier host told. stdout is the same envelope either way.
+- Without `--json`, stderr also carries lines for these, in this order: the profile, the rules, the rule counts, the host, `hook_port_hint` when present, each agent host, refused hook calls when there were any, the outages and, last, `outages no session has been told of yet: ...` when some wait. The outages line of a host that has told none names the last one an earlier host told. Then come at most 8 lines of the Code Map, each starting `code map:`: one for each back-end of `data.code_map`, then which questions Atlas asks of it. When there is more to say, the last line tells how many lines were left out. stdout is the same envelope either way.
   - The profile line ends `; a change to it waits for a person (<pending>), and the committed one applies` when `pending` is present.
   - The rule lines give `<n> enforced, <m> advice only` and the state of Node's facts, then name each unreadable file and each list that has entries.
   - The count lines are `rule verdicts: ...` by moment, `rules followed: <n> at once, <n> after a redirect; breaks that reached a commit: <n>`, `a person overruled a rule: <n> (uses allowed <n>, rules lowered <n>)`, `advice committed unchanged: <n>` and `rules not checked: ...` by reason. With nothing counted there is one line, `rule counts: none yet`. Where nothing is recorded, a line reads `rule counts: not recording (<reason>)`.

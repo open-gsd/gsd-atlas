@@ -13,6 +13,8 @@ import { LineCounter, parseDocument, visit } from 'yaml';
 import { z } from 'zod';
 
 import { runHookCommand } from '../src/bin/hook-command.ts';
+import { CURSOR_REFUSED, HISTORY_GAPS, RULE_TEXTS, SINCE_TEXTS } from '../src/code-map/history/messages.ts';
+import { GAPS, INCOMPLETE_LINE, INCOMPLETE_WHY, TEST_NOTES } from '../src/code-map/messages.ts';
 import { ADVICE_MAX, VERDICT_WORDS, judgementContext } from '../src/guide/blocks.ts';
 import { CONTEXT_WORDS, renderSessionContext } from '../src/guide/context.ts';
 import type { SessionContext } from '../src/guide/context.ts';
@@ -332,6 +334,14 @@ export const AGENT_TEXTS: readonly AgentText[] = [
   ...sourceTexts(ROOT, 'src/guide/ask.ts'),
   ...sourceTexts(ROOT, 'src/guide/tell.ts'),
   ...sourceTexts(ROOT, 'src/host/guide.ts'),
+  ...tableTexts('src/code-map/messages.ts', 'GAPS', GAPS),
+  ...tableTexts('src/code-map/messages.ts', 'TEST_NOTES', TEST_NOTES),
+  ...tableTexts('src/code-map/messages.ts', 'INCOMPLETE_LINE', INCOMPLETE_LINE),
+  ...tableTexts('src/code-map/messages.ts', 'INCOMPLETE_WHY', INCOMPLETE_WHY),
+  ...tableTexts('src/code-map/history/messages.ts', 'HISTORY_GAPS', HISTORY_GAPS),
+  ...tableTexts('src/code-map/history/messages.ts', 'CURSOR', { refused: CURSOR_REFUSED }),
+  ...tableTexts('src/code-map/history/messages.ts', 'SINCE_TEXTS', SINCE_TEXTS),
+  ...tableTexts('src/code-map/history/messages.ts', 'RULE_TEXTS', RULE_TEXTS),
   ...tableTexts('src/hook-adapters/block-text.ts', 'BLOCK_WORDS', BLOCK_WORDS),
   ...blockTexts(),
   ...commonTexts(),

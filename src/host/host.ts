@@ -29,10 +29,10 @@ import { ERROR_SCHEMA, HOOK_PORT_HINT, TOOL_NAMES, errorEnvelope } from '../quer
 import type { GuideStatus, GuidedRefusal, RuleCounts } from '../query/index.ts';
 import { resolveLinterWorkerPath } from '../rulebook/index.ts';
 import type { ProfileReading } from '../rulebook/index.ts';
-import { createSourceTree } from '../source-tree/index.ts';
+import { createKeptHashes, createSourceTree } from '../source-tree/index.ts';
 import type { SourceTree } from '../source-tree/index.ts';
 import { DEFAULT_TENANT_TUNING, FLIGHT_FILE, FLIGHT_PREVIOUS_FILE, createFlightRecorder, createTenant, noRecentEnvelope, notIndexedNoStore } from '../tenant/index.ts';
-import type { CommandGate, Tenant } from '../tenant/index.ts';
+import type { CommandGate, Tenant, Turn } from '../tenant/index.ts';
 import { ALLOW_KIND, handleAllow, needsApprovalFrom, permissionsFor } from './allow.ts';
 import type { AllowDeps } from './allow.ts';
 import { BUG_KIND, BUG_SCHEMA, configFactsOf, createBugState, handleBug, readTenant } from './bug.ts';
@@ -41,6 +41,8 @@ import { HOST_DEFAULTS } from './defaults.ts';
 import { DIAGNOSTICS_KIND, factsFromStatus, handleDiagnostics, platformFactsOf } from './diagnostics.ts';
 import type { DiagnosticsDeps, RepoFacts } from './diagnostics.ts';
 import { NODE_DATA_PROVIDER, createFactsKeeper, factsRange } from './facts.ts';
+import { codeMapFor, codeMapState, historyFor, openSdk } from './code-map.ts';
+import type { ImpactQuestion, WhenQuestion } from './code-map.ts';
 import { ASK_KIND, TELL_KIND, composeGuide, statusGuide } from './guide.ts';
 import { HISTORY_KIND, runHistory } from './history.ts';
 import { LINTER_PROVIDER } from './linter.ts';
@@ -72,6 +74,9 @@ const errorName = (error: unknown): string => {
   if (typeof code === 'string' && code !== '') return code;
   return error instanceof Error ? error.name : 'Error';
 };
+
+/** What answers over a Tenant in place of its Query, for one request that passed the same gates. */
+type Made = (tenant: Tenant, worktree: string, turn: Turn, repo: Resolved) => Promise<Envelope>;
 
 const NOT_A_REPO = 'repo must be an existing directory inside a git repository.';
 
@@ -226,6 +231,9 @@ export function createHost(options: HostOptions): Host {
   const rootsOf = (repoDir: string): HostOptions['roots'] =>
     options.npmRootsPerRepo === true ? { ...options.roots, npmRoots: [repoDir] } : options.roots;
 
+  /** The version the Code Map names as its alpha's. */
+  const atlasVersion = options.version ?? '0.0.0';
+
   function tenantFor(resolved: Resolved): Promise<Tenant> {
     const key = resolved.identity.storeId;
     const known = tenants.get(key);
@@ -252,6 +260,7 @@ export function createHost(options: HostOptions): Host {
         ? {}
         : { guide: (worktree?: string) => guideStatus({ ...resolved, worktree: worktree ?? resolved.worktree }) }),
       ...(options.version === undefined ? {} : { version: options.version }),
+      codeMap: (worktree, reading) => codeMapState(worktree, reading, atlasVersion),
       ...(options.metrics === undefined ? {} : { metrics: options.metrics }),
       ...(options.eventSource === undefined ? {} : { eventSource: options.eventSource }),
       ...(options.indexerFactory === undefined ? {} : { indexerFactory: options.indexerFactory }),
@@ -323,7 +332,7 @@ export function createHost(options: HostOptions): Host {
     return state === 'indexed' || state === 'built_empty' || state === 'newer_schema';
   }
 
-  async function repoRequest(request: Request, kind: RepoKind, context: RequestContext): Promise<Envelope> {
+  async function repoRequest(request: Request, kind: RepoKind, context: RequestContext, made?: Made): Promise<Envelope> {
     const parsed: RepoArgs = parseRepoArgs(kind, request.args);
     if (!parsed.ok) return errorEnvelope('invalid_args', parsed.message);
 
@@ -335,7 +344,7 @@ export function createHost(options: HostOptions): Host {
     const key = resolved.identity.storeId;
     tenantIdle.begin(key);
     try {
-      return await serveRepo(request, kind, parsed, resolved, context);
+      return await serveRepo(request, kind, parsed, resolved, context, made);
     } finally {
       tenantIdle.end(key);
       if (!tenants.has(key)) tenantIdle.forget(key);
@@ -348,6 +357,7 @@ export function createHost(options: HostOptions): Host {
     parsed: Extract<RepoArgs, { readonly ok: true }>,
     resolved: Resolved,
     context: RequestContext,
+    made?: Made,
   ): Promise<Envelope> {
     // A tenant that is being closed (idle eviction, `closeTenant`) releases its writer lease before a new one may
     // open the same store; otherwise the new tenant would find the lease taken and start as a follower.
@@ -403,7 +413,7 @@ export function createHost(options: HostOptions): Host {
           return inSlot(async () => (parsed.rate === undefined ? errorEnvelope('invalid_args', 'rate: scope and value are required.') : tenant.rate(parsed.rate)));
         default:
           // A question may wait for its fresh paths or for the start-up, so the Tenant takes the slot after that.
-          return tenant.handle(forwarded(request, kind), resolved.worktree, inSlot);
+          return made === undefined ? tenant.handle(forwarded(request, kind), resolved.worktree, inSlot) : made(tenant, resolved.worktree, inSlot, resolved);
       }
     };
     const reply = await (isAdmissionOnly(kind) ? admitted(tenant.storeId, cls, run) : run());
@@ -462,6 +472,11 @@ export function createHost(options: HostOptions): Host {
     } else if (answered.data !== null && shown !== undefined) {
       reply = { ...answered, data: { ...(answered.data as object), guide: shown } };
     }
+    if (reply.data !== null) {
+      // The same section as `atlas_status` gives. Nothing is woken for it.
+      const codeMap = await codeMapState(resolved.worktree, () => tenant.mapReading(resolved.worktree), atlasVersion);
+      reply = { ...reply, data: { ...(reply.data as object), code_map: codeMap } };
+    }
     return withHookPortWarning(reply);
   }
 
@@ -482,6 +497,13 @@ export function createHost(options: HostOptions): Host {
    * been idle for `idleEvictMs` (WR-10), when it is disposed and the next question makes a new one.
    */
   const historyModules = new Map<string, ModuleHost>();
+  /**
+   * One Source Tree for the history questions of each repository. It keeps what git said of a commit, so the pages after
+   * the first start no `git log`. It goes when the module host of those questions goes.
+   */
+  const timelineTrees = new Map<string, SourceTree>();
+  /** The file hashes of the comparisons with a start, for the ones to come. */
+  const sinceHashes = createKeptHashes();
   function historyModuleHost(repoDir: string): ModuleHost {
     let found = historyModules.get(repoDir);
     if (found === undefined) {
@@ -494,6 +516,7 @@ export function createHost(options: HostOptions): Host {
   }
 
   async function disposeHistoryModule(repoDir: string): Promise<void> {
+    timelineTrees.delete(repoDir);
     const found = historyModules.get(repoDir);
     if (found === undefined) return;
     historyModules.delete(repoDir);
@@ -877,6 +900,60 @@ export function createHost(options: HostOptions): Host {
     return warming;
   }
 
+  /**
+   * `ask impact`: the Code Map over the repository's Tenant. It passes what a `code_impact` request passes, and it is
+   * marked and recorded as one.
+   */
+  async function impact(question: ImpactQuestion, context: RequestContext): Promise<Envelope> {
+    if (closed) return errorEnvelope('host_closed', 'This host was closed.');
+    const { worktree, refs, budgetTokens } = question;
+    const request: Request = {
+      protocol: PROTOCOL_VERSION,
+      kind: 'code_impact',
+      args: { repo: worktree, refs, ...(budgetTokens === undefined ? {} : { budget_tokens: budgetTokens }) },
+      worktree,
+    };
+    const made: Made = (tenant, root, turn, repo) => {
+      // The Node lines of the confirmed profile and the type packages that were read. Nothing is requested for them.
+      const sdkOf = async () => openSdk(catalogFile(cacheRoot), await factsRangeOf(repo), facts.typesOf(repo) ?? []);
+      return codeMapFor(tenant, sdkOf, atlasVersion).touch(request, root, turn, question);
+    };
+    return stampAnswer(request.kind, await repoRequest(request, 'code_impact', context, made));
+  }
+
+  /**
+   * `ask history`: the commits of files and symbols. It passes what a code request passes. It is not one of the kinds
+   * that are recorded and get an answer id, as the answer holds no fact that `explain` could open.
+   */
+  async function whenChangedRequest(question: WhenQuestion, context: RequestContext): Promise<Envelope> {
+    if (closed) return errorEnvelope('host_closed', 'This host was closed.');
+    const { worktree } = question;
+    const request: Request = { protocol: PROTOCOL_VERSION, kind: 'atlas_history', args: { repo: worktree }, worktree };
+    const made: Made = async (tenant, root, turn, repo) => {
+      // In flight for the whole question, so neither the module host nor the kept commits are disposed under it (WR-10).
+      historyIdle.begin(repo.repoDir);
+      try {
+        const tree = timelineTrees.get(repo.repoDir) ?? repo.tree;
+        timelineTrees.set(repo.repoDir, tree);
+        const shallow = (): boolean => existsSync(path.join(repo.identity.commonDir, 'shallow'));
+        // The module host of the history questions reads the files of commits.
+        const parse = async (file: string, text: string, blob: string) => {
+          const outcome = await historyModuleHost(repo.repoDir).extract(file, text, blob);
+          return outcome.kind === 'facts' ? outcome.facts.symbols : undefined;
+        };
+        const reads = (file: string): boolean => historyModuleHost(repo.repoDir).extensions().includes(path.extname(file).toLowerCase());
+        // The shared folder of a rule's history: only the person's own settings name it, and git runs in it as in a project.
+        const dir = config.rules?.sharedDir;
+        const rules = { version: atlasVersion, shared: dir === undefined ? undefined : { dir, home: os.homedir(), open: makeTree } };
+        const deps = { repository: repo.identity.storeId, tree, shallow, parse, reads, hashes: sinceHashes, rules };
+        return await historyFor(tenant, deps)(request, root, turn, question);
+      } finally {
+        historyIdle.end(repo.repoDir);
+      }
+    };
+    return repoRequest(request, 'code_impact', context, made);
+  }
+
   // `ask` and `tell` (ADR 31): one Guide for every surface. Its ledger is opened by the first of them.
   const guide = composeGuide({
     // Where nothing is loaded ahead, the first edit loads what it needs and waits for it.
@@ -889,6 +966,8 @@ export function createHost(options: HostOptions): Host {
     cwd: hostCwd,
     // The very path a `code_*` request takes, with the powers of whoever asked.
     query: dispatch,
+    impact,
+    whenChanged: whenChangedRequest,
     resolveRepo: (directory) => resolveRepository({ repo: directory }, hostCwd, makeTree),
     freshness,
     outageLog: options.outageLog,

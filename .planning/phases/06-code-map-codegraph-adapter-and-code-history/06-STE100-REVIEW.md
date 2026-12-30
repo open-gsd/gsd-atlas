@@ -155,3 +155,138 @@ The test result below is from `node --test scripts/ste100.test.ts`. A reviewer w
 | `okf/atlas/drafts/exceptions/node-sqlite.md`, the new text of `okf/atlas/exceptions/node-sqlite.md` | pass | pass | Short sentences in the active voice. "may" in the title is "is permitted to", and `node:sqlite` is in code marks. "through the module that comes with Node" is "with the module, which is a part of Node". "so that the package needs no native build to work" is "to make sure that it is not necessary to compile native code for the package to operate". "choice" is "decision". "used behind one adapter" is "In `src`, only the adapter in `src/sqlite` uses the module". "tests the driver" is "does a test of the driver". "A second driver is kept working behind the same interface" is "Atlas also makes sure that a second driver with the same interface continues to operate". "is therefore met in one folder" is "it is sufficient to change the code in one folder". "asks for nothing outside it" is "is applicable only to `src/sqlite`". After the review: the last sentence names `src/sqlite`, "with the same interface" stands with the second driver, "Only one adapter, in `src/sqlite`," is "only the adapter in `src/sqlite`", and "selection" is "decision". "In `src`" was added with the third change, because scripts outside `src` also import the module. |
 
 Words that stay as technical names with no entry in `GLOSSARY.md`: "store", "driver", "database", "interface", "module", "folder", "native code" and `ADR 8 (Proposed)`, where "Proposed" is the status of the record. "adapter" is a term of `GLOSSARY.md`, but the entry there is about a question to a different program. Here it is the code between Atlas and a database driver.
+
+## Results of plan 06-28: the answer of `atlas_impact`
+
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts checked them one time, after plan 06-33, and gave corrections. Each correction was compared with the code and then made. The reviewer did not read the texts again after these corrections.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `atlas_impact`, the description before the shared paragraphs | pass | corrected | The answer is now the definitions and the code that uses them directly. A file in `paths` can be named. A sentence on `gaps` is new. After the review: "their definitions" is "these targets", "your symbols or files" is "the targets", and two sentences on the other files are one. |
+| `src/code-map/messages.ts`, `GAPS.not_found` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.ambiguous` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.capped` | pass | corrected | New. After the review: "Where the question has" is "If the question has". |
+| `src/code-map/messages.ts`, `GAPS.no_target` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.not_routed` | pass | corrected | New. After the review: "can answer" is "can give an answer to". |
+| `src/code-map/messages.ts`, `GAPS.back_end_failed` | pass | corrected | New. After the review: "could not give an answer to". The second sentence says that results can be missing, and a third one that an empty list does not show that there are no results. |
+| `src/code-map/messages.ts`, `GAPS.back_end_unavailable` | pass | corrected | New. After the review: the part "is necessary for this question", and a second sentence on an empty list. |
+
+## Results of plan 06-29: `atlas_impact` groups files and lists affected tests
+
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts checked them one time, after plan 06-33, and gave corrections. Each correction was compared with the code and then made. The reviewer did not read the texts again after these corrections.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `atlas_impact`, the description before the shared paragraphs | pass | corrected | It names the files that use a target directly, the tests that a change can break and the files that use a target through other files. After the review: "their definitions" is "these targets", "your symbols or files" is "the targets", and two sentences on the other files are one. |
+| `src/code-map/messages.ts`, `GAPS.capped` | pass | corrected | The answer is in files now. It tells how to get more: a smaller question, a larger `budget_tokens` or `code_impact`. After the review: "Where the question has" is "If the question has". |
+| `src/code-map/messages.ts`, `GAPS.depth_zero` | pass | corrected | New. After the review: Atlas "did not examine which files use the targets". |
+| `src/code-map/messages.ts`, `GAPS.depth_reduced` | pass | pass | New. |
+| `src/code-map/messages.ts`, `TEST_NOTES.may_be_missing` | pass | pass | New. |
+| `src/code-map/messages.ts`, `TEST_NOTES.not_searched` | pass | pass | New. |
+
+## Results of plan 06-30: subsystems and SDK uses in `atlas_impact`
+
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts checked them one time, after plan 06-33, and gave corrections. Each correction was compared with the code and then made. The reviewer did not read the texts again after these corrections.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `atlas_impact`, the description before the shared paragraphs | pass | corrected | Two sentences are new: one on `subsystems` and one on `sdk`. After the review: "their definitions" is "these targets", "your symbols or files" is "the targets", and two sentences on the other files are one. |
+| `src/code-map/messages.ts`, `GAPS.sdk_facts_missing` | pass | corrected | New. After the review: "for some of the symbols in `sdk`". |
+
+## Results of plan 06-32: questions by kind through the Code Map
+
+The test result below is from `node --test scripts/ste100.test.ts`. A reviewer who did not write the texts checked them one time, after plan 06-33, and gave corrections. Each correction was compared with the code and then made. The reviewer did not read the texts again after these corrections.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `src/code-map/messages.ts`, `GAPS.needs_symbol` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.precise_tier_missing` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.bad_cursor` | pass | pass | New. |
+| `src/code-map/messages.ts`, `GAPS.list_changed` | pass | corrected | New. After the review: "after the first page" is "after the previous page", which is what the code compares. |
+| `src/code-map/messages.ts`, `GAPS.capped` | pass | corrected | Changed by plan 06-33. The words no longer name `code_impact`, and they say that only some questions have `budget_tokens`. After the review: "Where the question has" is "If the question has". |
+| `src/code-map/messages.ts`, `GAPS.local_calls_missing` | pass | corrected | New. After the review: "does not show calls to local names of the function". |
+| `src/code-map/messages.ts`, `INCOMPLETE_LINE.files` | pass | corrected | New. After the review: "this list" is `users`, `tests` or `distant`, the fields of the answer. |
+| `src/code-map/messages.ts`, `INCOMPLETE_LINE.no_files` | pass | corrected | New. After the review: "this list" is `users`, `tests` or `distant`. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.name_found_in_text` | pass | corrected | New. After the review: the text speaks of the lists and of a target. The reviewer gave "Files that are not in the lists contain the name of a target". A test file that only names a target in its text is in `tests` and can be the only such file, so the text now says that the lists do not show that the files use the name. The reviewer has not read this form. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.computed_path` | pass | corrected | New. `load` is used as the technical verb of GLOSSARY.md. After the review: `computed_total` counts the files that are not in `check_total` and have a calculated path with an unknown end. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.computed_path` (second form) | pass | corrected | Changed: it names `computed_total`. After the review: `computed_total` counts the files that are not in `check_total` and have a calculated path with an unknown end. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.name_too_short` | pass | pass | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.names_not_searched` | pass | pass | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.more_names` | pass | corrected | New. After the review: "The file" is "A file". |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.list_capped` | pass | corrected | New. After the review: "The list" is "A list". |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.search_cut` | pass | corrected | New. After the review: "the name" is "the names". |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.files_changed` | pass | pass | New. |
+| `src/code-map/messages.ts`, `INCOMPLETE_WHY.snapshot_moved` | pass | corrected | New. After the review: "this list" is "the lists". |
+| `src/code-map/alpha/answer.ts`, `COMPUTED` | not measured | corrected | New. The label stands for the path of an import that the program calculates when it runs. It uses the word of the mark `computed`. After the review: the label is `(calculated)`. The field names `computed` and `computed_total` did not change. |
+
+## Results of plan 06-34: content that is not written
+
+The test result below is from `node --test scripts/ste100.test.ts`. A separate reviewer, who did not write the texts, checked them one time and gave corrections. Each correction was compared with the code and then made. The reviewer did not read the texts again after these corrections.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `src/guide/schema.ts`, the description of `pending` in the question tools | pass | pass | New. |
+| `src/guide/ask.ts`, `PENDING_RULES.limits` | pass | pass | New. The rule stands after the name of the field in a refusal. |
+| `src/guide/ask.ts`, `PENDING_RULES.intent` | pass | pass | New. |
+| `src/tenant/follower-overlay.ts`, the four rules of a refusal of `pending`: the number of files, the number of bytes, the path of a file, and each path one time | not measured | pass | New. |
+| `src/tenant/messages.ts`, `pendingRefusedEnvelope` | not measured | pass | New. It joins the name of the field and the rule, as the refusal of a question does. |
+| `src/code-map/messages.ts`, `GAPS.pending_answered_by_alpha` | pass | corrected | New. After the review: one sentence in place of two: Atlas used its own index for the answer. The code gives the gap only when the alpha gave the answer. |
+| `src/code-map/messages.ts`, `GAPS.pending_not_read` | pass | corrected | New. After the review: the second sentence says that the answer uses only what the index holds of the file on disk. |
+| `docs/reference/mcp.md`, the row `pending` of the input table, the fields `pending` of the answer and of an item, and the section "Content that is not written" | not measured | corrected | New. After the review: the sentence on an item that Atlas does not use says the same. The sentence on the gap `pending_answered_by_alpha` follows the change of the code, and the reviewer did not give it. |
+| `src/code-map/messages.ts`, `GAPS.stale` | pass | corrected | New. After the review: the number in `about` is a minimum. |
+| `src/query/status.ts`, the lines of `codeMapLines` that `gsd-atlas status` writes | not measured | pass | New. A line is joined from the back-end, its state, its tiers and what it has read. |
+| `docs/reference/mcp.md`, the paragraph about the gap `stale`, the row `code_map` of `atlas_status` and the section "Code Map" | not measured | corrected | New. After the review: `about` is a number of files that Atlas has not read, and more files can be unread. |
+| `docs/reference/cli.md`, the bullet `data.code_map`, the lines of the Code Map without `--json`, and the row `--json` of the options table | not measured | pass | New, and one changed sentence. |
+| `docs/reference/mcp.md`, the row `changed` of the field `incomplete` | not measured | pass | One new sentence. |
+| `src/guide/tools.ts`, the description of `atlas_history` | pass | corrected | Changed. The tool gives a result now. After the review: "at most the 10 newest commits", a missing space, "Atlas did not write it" and a `total` that can be `null`. |
+| The 21 sentences of `HISTORY_GAPS` in the messages of the history | pass | corrected | New. After the review: `history_cut`, `capped` and `symbol_not_committed` cover each of their cases. |
+| `CURSOR_REFUSED` in the messages of the history | pass | pass | New. |
+| The server instructions of the MCP server: the sentence on `atlas_history`, and the sentence on `atlas_plan` and `atlas_review` | pass | pass | One new sentence, one changed sentence. |
+| `skills/gsd-atlas/SKILL.md`, the line of `atlas_history` and the paragraphs after the list of tools | pass | corrected | Changed. After the review: the line of `atlas_history` names a rule and `since`, and its paragraph says what `since` and `rule` give. |
+| The usage lines of `ask` and `history` in the command line | not measured | pass | Changed. Each line names the other question. |
+| `docs/reference/mcp.md`, the server instructions, the row `cursor`, the paragraph on the result of the intent tools and the row `not_built` | not measured | pass | Changed. |
+| `docs/reference/cli.md`, the bullet on `ask history` and the usage line of `gsd-atlas history` | not measured | pass | One new bullet, one changed line. |
+| `README.md` and `docs/reference/alpha-limitations.md`, the sentence on the questions that give no result | not measured | pass | Changed: `atlas_history` is not in it. |
+| `docs/reference/mcp.md`, the sentences on new files and on files that the index cannot take, at the gap `stale`, in the incomplete field and at `behind` | not measured | pass | New. |
+| `docs/reference/mcp.md`, the sentences on a file of which the index holds the facts of an older content, at the incomplete field and at `behind` | not measured | pass | New. |
+| The 13 new sentences of `HISTORY_GAPS` for `since`, from `unknown_session` to `symbols_uncompared` | pass | corrected | New. After the review: `since_no_session`, `since_unfinished`, `session_start_files_unknown`, `since_first_seen`, `unknown_session` and `excluded_folders`. |
+| The 7 texts of `SINCE_TEXTS` in the messages of the history | pass | corrected | New. After the review: `files_counted`, `nothing_to_compare`, `commits_capped` and `commits_unread`. |
+| `src/guide/schema.ts`, the description of `since` in the question tools | pass | corrected | New. After the review: the whole text is new, with the commits that `paths` does not narrow and the arguments that do not go with `since`. The sentences on `session` alone and on `paths` are not those of the reviewer. |
+| `src/guide/ask.ts`, `SINCE_RULE` | not measured | pass | New. It stands after the name of the field in a refusal. |
+| `src/guide/tools.ts`, the last sentence of the description of `atlas_history` | pass | corrected | One new sentence. After the review: "since a session began" is "since the start of a session". |
+| The usage line of `ask` in the command line | not measured | pass | Changed: it names `--since`. |
+| `docs/reference/cli.md`, the row `--since`, the bullet on `ask history --since` and the option list of `ask` | not measured | corrected | New, and one changed line. After the review: `--path` narrows the files and definitions, not the commits. |
+| `docs/reference/mcp.md`, the row `since` of the input table and the section "What changed since a start" | not measured | corrected | New. After the review: the note of a start with the number of changed files and a wait of at most 1.5 seconds, and what `paths` narrows. |
+| The 10 new sentences of `HISTORY_GAPS` for the history of a rule, from `rule_not_found` to `rule_same` | pass | corrected | New. After the review: `rule_unread` and `rule_shared_no_repository`. |
+| `RULE_TEXTS.builtin_version` in the messages of the history | pass | pass | New. |
+| `src/guide/schema.ts`, the description of `rule` in the question tools | pass | pass | New. |
+| `src/guide/ask.ts`, `RULE_RULES.intent` and `RULE_RULES.alone` | not measured | pass | New. They stand after the name of the field in a refusal. |
+| The usage line of `ask` in the command line, with `--rule` | not measured | pass | Changed: it names `--rule`. |
+| `docs/reference/cli.md`, the row `--rule`, the bullet on `ask history --rule` and the option list of `ask` | not measured | pass | New, and one changed line. |
+
+## Results of plan 06-42: the pages on `atlas_impact` and `atlas_history`
+
+A separate reviewer, who did not write the texts, checked them one time and gave corrections. Each correction was compared with the code and then made. The reviewer did not read the texts again after these corrections.
+
+| Text | Test | Reviewer | Change |
+|------|------|----------|--------|
+| `src/mcp-shim/server.ts`, the server instruction on `atlas_history` | pass | pass | Changed: it names a rule. |
+| `src/guide/tools.ts`, the first sentence and the two last sentences of the description of `atlas_history` | pass | pass | One changed sentence, two new ones on `rule`. |
+| `docs/reference/mcp.md`, the sections "The answer of atlas_history" and "The gaps of an atlas_history answer", and the row `rule` of the input table | not measured | corrected | New. The section on `since` is now a part of the first one. After the review: the rows `history_cut`, `unknown_session`, `excluded_folders` and `rule_shared_no_repository`, and the two sentences on `total`. The row `capped` follows the new words of its gap, and the reviewer did not give it. |
+| `docs/reference/mcp.md`, the section "The gaps of an atlas_impact answer", the sentences on what the incomplete field can miss, and the sentences on `back_end` and `tier` | not measured | pass | New. |
+| `docs/reference/cli.md`, the bullet on `ask impact`, one new sentence in the bullet on `ask history`, and the errors of `ask` | not measured | pass | New, and one changed line. |
+| `docs/reference/alpha-limitations.md`, four bullets under "Not available" and one under "Privacy" | not measured | pass | New. |
+
+## Texts that are new after this review
+
+The test result below is from `node --test scripts/ste100.test.ts`. No reviewer has read these texts.
+
+| Text | Test result | Reviewer result | What was changed |
+|------|-------------|-----------------|------------------|
+| `RULE_TEXTS.no_profile` in the messages of the history | pass | open | New. The gap `rule_not_found` of a repository without an environment profile. |
+| `docs/reference/mcp.md`, the row `rule_not_found` | not measured | open | One new sentence on `environment-profile`. |
+| `docs/reference/alpha-limitations.md`, `README.md` and `CHANGELOG.md`, the sentences on what Atlas keeps of the start of a session | not measured | open | Changed: above 2,000 changed files Atlas keeps no path and no hash. |
+| `docs/how-to/see-when-code-changed.md`, the sentences on the commits of a list and on `--path` with `--since` | not measured | open | Changed, as the reviewed texts say. |
+| `HISTORY_GAPS.since_first_seen` and `HISTORY_GAPS.unknown_session` | pass | open | Changed: a session start is kept for 30 days. |
+| `docs/reference/mcp.md`, the section "What changed since a start" and the rows `unknown_session` and `since_first_seen` | not measured | open | Changed: the note is kept for 30 days. |
+| `docs/reference/cli.md`, `docs/reference/alpha-limitations.md`, `docs/how-to/see-when-code-changed.md`, `README.md` and `CHANGELOG.md`, the sentences on how long a session start is kept | not measured | open | Changed: 30 days, in place of no removal. |

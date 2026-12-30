@@ -1,6 +1,7 @@
 import type {
   Answer,
   CitationSite,
+  ComputedLoad,
   EmitLookup,
   ExportSite,
   FileFacts,
@@ -102,10 +103,9 @@ function rebuildFacts(snap: Snapshot, path: string, fileId: number): FileFacts {
     list.push({ imported: str(row.imported), local: str(row.local_name) });
     bindings.set(num(row.import_ord), list);
   }
+  // Every column, since a store that an earlier gsd-atlas built has no `fixed_end` until a writer adds it.
   const imports: ImportSite[] = snap.db
-    .prepare(
-      'SELECT ord, path, style, start_line, start_col, end_line, end_col FROM imports WHERE file_id = ? ORDER BY ord',
-    )
+    .prepare('SELECT * FROM imports WHERE file_id = ? ORDER BY ord')
     .all(fileId)
     .map((row) => {
       const list = bindings.get(num(row.ord));
@@ -114,6 +114,9 @@ function rebuildFacts(snap: Snapshot, path: string, fileId: number): FileFacts {
         span: spanOf(row),
         ...(row.style === null ? {} : { style: str(row.style) as NonNullable<ImportSite['style']> }),
         ...(list === undefined ? {} : { bindings: list }),
+        // The extractor keeps an empty specifier only for a computed one, so no column is needed for the mark.
+        ...(str(row.path) === '' ? { computed: true as const } : {}),
+        ...fixedEndOf(row),
       };
     });
 
@@ -163,6 +166,10 @@ function rebuildFacts(snap: Snapshot, path: string, fileId: number): FileFacts {
     parse: { errorBytes: file.errorBytes, totalBytes: file.totalBytes },
   };
 }
+
+/** The fixed end of an import row, where the row has one. */
+const fixedEndOf = (row: Readonly<Record<string, unknown>>): { fixedEnd?: string } =>
+  typeof row.fixed_end === 'string' ? { fixedEnd: row.fixed_end } : {};
 
 /** `limit` as a whole number of rows, or all of them when absent. */
 function limitOf(limit: number | undefined): number {
@@ -267,11 +274,33 @@ export function createReader(parts: StoreParts, worktree: WorktreeId): Reader {
         return fileId === null ? null : rebuildFacts(snap, path, fileId);
       });
     },
+    async files() {
+      return answer(parts, worktree, (snap): ReadonlyMap<string, string> => new Map(overlayView(snap).hashes));
+    },
     async citations(query, options) {
       return answer(parts, worktree, (snap) => readCitations(snap, query, options?.limit));
     },
     async citationGaps(options) {
       return answer(parts, worktree, (snap) => ({ files: countCitationGaps(snap, options?.path) }));
+    },
+    async computedImports() {
+      return answer(parts, worktree, (snap): ReadonlyMap<string, readonly ComputedLoad[]> => {
+        const found = new Map<string, ComputedLoad[]>();
+        // The extractor keeps an empty specifier only for a computed one.
+        const rows = snap.db
+          .prepare(
+            `SELECT o.path AS file, i.* FROM overlay_files o JOIN imports i ON i.file_id = o.file_id
+             WHERE o.worktree = ? AND i.path = '' ORDER BY o.path, i.ord`,
+          )
+          .all(snap.worktree);
+        for (const row of rows) {
+          const file = str(row.file);
+          const loads = found.get(file) ?? [];
+          loads.push({ line: num(row.start_line), ...fixedEndOf(row) });
+          found.set(file, loads);
+        }
+        return found;
+      });
     },
     async emittedAs(path) {
       const pending = emitLookupFor(parts, worktree);

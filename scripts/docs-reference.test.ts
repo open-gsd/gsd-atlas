@@ -8,9 +8,27 @@ import { fileURLToPath } from 'node:url';
 
 import { COMMANDS, FLAGS } from '../src/cli/tool-commands.ts';
 import type { Command } from '../src/cli/tool-commands.ts';
+import { GAPS, HISTORY_GAPS, INCOMPLETE_WHY } from '../src/code-map/index.ts';
+import type {
+  ChangeList,
+  Completeness,
+  FileUse,
+  RuleChange,
+  RuleHistory,
+  RuleKey,
+  SdkUse,
+  SinceAnswer,
+  Subsystem,
+  Target,
+  TestFile,
+  TouchAnswer,
+  UsePlace,
+} from '../src/code-map/index.ts';
 import { DEGRADED_CODES } from '../src/facts/degraded.ts';
+import { renderPage, renderRule, renderSince, renderTouch } from '../src/host/code-map.ts';
 import { RATING_FEATURES, RATING_VALUES } from '../src/host-client/index.ts';
 import { TOOL_NAMES } from '../src/query/tools.ts';
+import type { SymbolFacts } from '../src/sdk/index.ts';
 import { INDEX_DEFAULT_EXCLUDES, SOURCE_TREE_CODES } from '../src/source-tree/index.ts';
 import { checkRelativeLinks } from './adr.ts';
 
@@ -808,4 +826,141 @@ test('the index exclusions reference lists every built-in pattern and the three 
     if (!new RegExp(`^\\|\\s*\`${code}\`\\s*\\|`, 'm').test(cli)) problems.push(`the diagnostic-code table of docs/reference/cli.md has no row for ${code}`);
   }
   assert.deepEqual(problems, []);
+});
+
+// ---------------------------------------------------------------- the answers of atlas_impact and atlas_history
+
+// The gap codes come from the code's own tables, and the fields from answers that the code renders out of values that
+// fill every field. The types of those values are `Required`, so a new field of an answer fails the type check until it
+// is filled here, and then fails below until the page names it.
+
+/** The text of one `###` section of a page, its `####` parts included. */
+function sectionOfPage(page: string, heading: string): string {
+  const lines = page.split('\n');
+  const start = lines.indexOf(`### ${heading}`);
+  if (start < 0) return '';
+  const end = lines.findIndex((line, at) => at > start && /^#{2,3} \S/.test(line));
+  return lines.slice(start, end < 0 ? lines.length : end).join('\n');
+}
+
+/** Every key of every object in a value. */
+function keysOf(value: unknown, into = new Set<string>()): Set<string> {
+  if (Array.isArray(value)) for (const each of value) keysOf(each, into);
+  else if (typeof value === 'object' && value !== null) {
+    for (const [key, held] of Object.entries(value)) {
+      into.add(key);
+      keysOf(held, into);
+    }
+  }
+  return into;
+}
+
+const unnamed = (names: Iterable<string>, section: string): string[] => [...names].filter((name) => !section.includes(`\`${name}\``) && !section.includes(`\`${name}[]\``));
+const rowless = (codes: readonly string[], section: string): string[] => codes.filter((code) => !new RegExp(`^\\|\\s*\`${code}\`\\s*\\|`, 'm').test(section));
+
+const span = { startLine: 0, startColumn: 0, endLine: 0, endColumn: 1 };
+const watermark = { seq: 1, stalePaths: [] };
+
+function fullTouch(): TouchAnswer {
+  const target: Required<Target> = { identity: null, name: 'parse', kind: 'function', path: 'a.ts', span, confidence: 'EXTRACTED', handle: 'h' };
+  const place: Required<UsePlace> = { ...target, hop: 1, via: 'call', tier: 'grammar', pending: true, inside: true };
+  const file: Required<FileUse> = { path: 'b.ts', hop: 1, uses: 1, of: [target], places: [place], pending: true };
+  const test: Required<TestFile> = { ...file, namedInText: true, lines: [1] };
+  const complete: Required<Completeness> = {
+    complete: false,
+    why: ['computed_path'],
+    check: [{ path: 'c.ts', lines: [1], inTextOnly: true }],
+    total: 1,
+    computed: 1,
+    changed: ['d.ts'],
+    watermark,
+    cut: false,
+  };
+  const subsystem: Required<Subsystem> = { path: '.', files: 1, hop: 1, by: 'package' };
+  const facts: Required<SymbolFacts> = { declaration: 'declare const x: number;', availability: [], privacy_reason: 'reason', source: 'source', read_at: 'then' };
+  const sdk: Required<SdkUse> = {
+    symbol: 'node:fs#readFileSync',
+    uses: 1,
+    places: [{ path: 'b.ts', span, confidence: 'EXTRACTED' }],
+    facts: [
+      { sdk: 'node:24', facts },
+      { sdk: 'node:26', facts: null },
+    ],
+  };
+  const section = <T>(items: readonly T[]) => ({ items, back_end: 'alpha' as const, tier: 'grammar' as const, total: items.length });
+  const answer: Required<TouchAnswer> = {
+    complete,
+    targets: [target],
+    users: section([file]),
+    tests: { ...section([test]), note: 'note' },
+    distant: section([file]),
+    subsystems: section([subsystem]),
+    sdk: section([sdk]),
+    gaps: [{ code: 'stale', about: '1' }],
+    degraded: [],
+    watermark,
+    pending: ['b.ts'],
+  };
+  return answer;
+}
+
+const past = { id: '0'.repeat(40), date: '2026-01-01T00:00:00Z', subject: 'a subject that is longer than nothing'.repeat(10) };
+
+test('the MCP reference names every field and every gap code of an atlas_impact answer', async () => {
+  const section = sectionOfPage(read('docs/reference/mcp.md'), 'The answer of atlas_impact');
+  const { data } = await renderTouch(fullTouch());
+  assert.deepEqual(unnamed(keysOf(data), section), [], 'fields that the section does not name');
+  assert.deepEqual(rowless(Object.keys(GAPS), section), [], 'gap codes without a table row');
+  assert.deepEqual(rowless(Object.keys(INCOMPLETE_WHY), section), [], 'reasons of the incomplete line without a table row');
+});
+
+test('the MCP reference names every field and every gap code of an atlas_history answer', () => {
+  const section = sectionOfPage(read('docs/reference/mcp.md'), 'The answer of atlas_history');
+  const list: Required<ChangeList> = {
+    path: 'a.ts',
+    symbol: 'parse',
+    commits: [past],
+    total: 2,
+    ended: true,
+    uncommitted: true,
+    gaps: ['uncommitted_changes'],
+    after: () => 'cursor',
+  };
+  const since: Required<SinceAnswer> = {
+    from: { commit: past.id, noted_at: 1 },
+    files: [{ path: 'a.ts', status: 'changed', uncommitted: true }],
+    total: 1,
+    symbols: [{ path: 'a.ts', added: ['x'], removed: ['y'], changed: ['z'] }],
+    commits: [past],
+    gaps: [{ code: 'other_line', about: '' }],
+  };
+  const change: Required<RuleChange> = { commit: past.id, date: past.date, subject: past.subject, keys: ['status'], words: true, file: 'moved', unreadable: true };
+  const rule: Required<Omit<RuleHistory, 'refused'>> = {
+    path: 'okf/atlas/rules/x.md',
+    holds: 'current',
+    uncommitted: false,
+    changes: [change],
+    total: 1,
+    gaps: [{ code: 'merges_not_listed', about: '' }],
+    after: () => 'cursor',
+  };
+  const keys = new Set<string>();
+  for (const envelope of [renderPage([list], [], 10), renderSince(since, [10, 10, 10]), renderRule(rule, 'repo/x', 10)]) keysOf(envelope.data, keys);
+  assert.deepEqual(unnamed(keys, section), [], 'fields that the section does not name');
+  // Each name of a part of a rule that a change can list: the `Record` fails the type check when a part is added.
+  const parts: Record<RuleKey, true> = {
+    status: true,
+    approval: true,
+    lifecycle: true,
+    check: true,
+    approved_way: true,
+    platforms: true,
+    sources: true,
+    generated: true,
+    profile: true,
+    confirmation: true,
+    other_keys: true,
+  };
+  assert.deepEqual(unnamed(Object.keys(parts), section), [], 'parts of a rule that the section does not name');
+  assert.deepEqual(rowless(Object.keys(HISTORY_GAPS), section), [], 'gap codes without a table row');
 });

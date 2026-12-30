@@ -8,8 +8,8 @@ export { REPO_CONFIG_FILE, REPO_CONFIG_IGNORED, REPO_CONFIG_MAX_BYTES, readRepoC
 export type { RepoConfig } from './repo-config.ts';
 export { createTenant } from './create.ts';
 export { DEFAULT_TENANT_TUNING } from './defaults.ts';
-export { createFollowerFresh, createOverlayReader } from './follower-overlay.ts';
-export type { FollowerFreshDeps, OverlayContext, Patch } from './follower-overlay.ts';
+export { createFollowerFresh, createOverlayReader, createPendingReader } from './follower-overlay.ts';
+export type { FollowerFreshDeps, OverlayContext, Patch, PendingContext, PendingRead, PendingSkip } from './follower-overlay.ts';
 export { createIdleMaintainer } from './idle.ts';
 export type { IdleMaintainer, IdleMaintainerOptions } from './idle.ts';
 export {
@@ -35,10 +35,14 @@ export type {
   ExplainSummary,
   MaintainOptions,
   MaintainTask,
+  MapReading,
+  PendingView,
   PreciseReport,
+  ReadView,
   TaskReport,
   Tenant,
   TenantDeps,
   TenantStatus,
   TenantTuning,
+  Turn,
 } from './types.ts';

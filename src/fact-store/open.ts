@@ -6,6 +6,7 @@ import { SchemaTooNew, StoreClosed } from './errors.ts';
 import { createLease, startTakeover } from './lease.ts';
 import { forgetLastCheck } from './lifecycle.ts';
 import type { Lease } from './lease.ts';
+import { createKeptRows } from './kept.ts';
 import { createProjectContextSource } from './parts.ts';
 import type { LifecycleSettings, StoreParts } from './parts.ts';
 import {
@@ -18,7 +19,7 @@ import {
   quarantine,
   runQuickCheck,
 } from './recovery.ts';
-import { FUZZY_PATH_META, SCHEMA_VERSION, STORE_FILE_NAME, createAnswerSets, createSchema, createWorktreeUse } from './schema.ts';
+import { FUZZY_PATH_META, SCHEMA_VERSION, STORE_FILE_NAME, addFixedEnds, createAnswerSets, createSchema, createWorktreeUse } from './schema.ts';
 import type { FuzzyIndex } from './schema.ts';
 import {
   REBUILD_PENDING_META,
@@ -415,6 +416,7 @@ export async function openFactStore(
     fuzzyTrigram: opened.fuzzyTrigram,
     settings,
     snapshotIds: new Map(),
+    kept: createKeptRows(),
     state: { closed: false, writerTaken: false },
     degradedNow: processDegraded(lifecycle, () => conns.readDb),
   };
@@ -509,6 +511,7 @@ export async function openFactStore(
       conns.writeDb = replaced.writeDb;
       conns.readDb = replaced.readDb;
       parts.snapshotIds.clear(); // a rebuilt store counts its sequence numbers from zero again
+      parts.kept.clear();
     } finally {
       lifecycle.recovering = false;
     }
@@ -520,10 +523,11 @@ export async function openFactStore(
    * put right; the caller then does not claim leadership.
    */
   const recoverAfterTakeover = async (): Promise<void> => {
-    // This process may write now, so a store that an earlier gsd-atlas built gets its mark, its record of use and the
-    // tables of the answer sets.
+    // This process may write now, so a store that an earlier gsd-atlas built gets its mark, its record of use, the
+    // tables of the answer sets and the column of the fixed ends.
     const bringUpToDate = (): void => {
       markLiveStore(conns.writeDb);
+      conns.writeDb.transaction(() => addFixedEnds(conns.writeDb));
       createWorktreeUse(conns.writeDb);
       conns.writeDb.transaction(() => createAnswerSets(conns.writeDb));
     };
@@ -579,6 +583,8 @@ export async function openFactStore(
   /** The follower won the lease: put a damaged store right, then report leadership, or give the lease back and try again. */
   const onTakeover = async (held: Lease): Promise<void> => {
     if (parts.state.closed) return;
+    // Nothing that was read while another process led is kept.
+    parts.kept.clear();
     try {
       await recoverAfterTakeover();
     } catch {

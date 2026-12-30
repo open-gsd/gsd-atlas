@@ -48,6 +48,9 @@ export const MODULES = [
   'hook-adapters',
   // The Rulebook: the environment profile now, rules later (PROF-01 to PROF-05). Compiler-free, like project-model.
   'rulebook',
+  // The Code Map (ADR 34, Proposed): what a change touches, over graph back-ends. Reached only through index.ts. Not a
+  // SQLite owner and not an adapter; it starts no process itself.
+  'code-map',
 ];
 
 /** The only modules that may touch src/sqlite (and so a SQLite driver). */

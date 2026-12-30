@@ -4,6 +4,15 @@ All notable changes to `@opengsd/gsd-atlas` are recorded here. The format follow
 
 ## [Unreleased]
 
+### Added
+
+- `atlas_impact` and `gsd-atlas ask impact` answer what a change reaches: the files that use a symbol or a file, the tests, the files further away, the subsystems and the SDK symbols. A line at the top says when files can be missing from these lists and which files to examine. With `pending`, an agent asks about files as it will write them, and Atlas keeps none of that content.
+- `atlas_history` and `gsd-atlas ask history` answer when a file or a symbol changed, what changed since a commit or since a session began, and when a rule or the environment profile changed. To compare with the start of a session, Atlas keeps the commit of that start and the number of changed files, on your machine only. When at most 2,000 files have changes, it also keeps the path and a hash of each. Atlas keeps these entries for 30 days.
+
+### Changed
+
+- A name that is read from a variable that holds a module, as in `limits.MAX` or `const { MAX } = limits`, is now a reference to that name, and `require(name)` and `import(name)` are recorded as imports from a calculated path. After the update, Atlas extracts the TypeScript and JavaScript files of each index again.
+
 ### Fixed
 
 - With four or more edit hooks or questions at the same moment, each waited two seconds and then went on with files that were not up to date, because each held one of the places that the work it waited for needed. A request now takes its place after it has waited.

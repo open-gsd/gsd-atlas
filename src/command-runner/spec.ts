@@ -54,6 +54,17 @@ export interface CommandSpec {
   readonly maxStdoutBytes?: number;
   /** Exceeding this truncates stderr without killing the child. Default {@link DEFAULT_MAX_STDERR_BYTES}. */
   readonly maxStderrBytes?: number;
+  /**
+   * For `stream()` only: how many bytes of stdout may wait for the caller. Past it the runner stops reading the pipe, so
+   * the child waits at its next write; it reads again when half of it is left. At most one chunk of the pipe more is held.
+   * The caller of such a stream must read it to its end or `kill()` it: with output left untaken, the child and `result`
+   * wait, and `result` settles only once the runner could reach the end of the output. Leaving a `for await` over its
+   * stdout kills the child and drops what was not taken. A `timeoutMs` also counts the time the child waits for the
+   * caller, but a child that has ended is not timed out because its output waits.
+   * Absent, or not a positive finite number: stdout is read as it comes and `result` needs no reader. `run()` and the
+   * permission rule take no notice of it.
+   */
+  readonly maxUnreadBytes?: number;
 }
 
 /** Per-call context. Repo identity comes from the caller (the host), never from repo contents. */
@@ -89,7 +100,7 @@ export interface CommandResult {
 }
 
 export interface CommandStream {
-  /** Stdout as it arrives. Ends when the child's stdout closes. */
+  /** Stdout as it arrives. Ends when the child's stdout closes. See {@link CommandSpec.maxUnreadBytes} for a bounded one. */
   readonly stdout: AsyncIterable<Uint8Array>;
   readonly result: Promise<CommandResult>;
   /** Kills the child (SIGKILL). Safe to call repeatedly or after exit. */

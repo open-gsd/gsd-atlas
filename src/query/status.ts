@@ -9,7 +9,7 @@ import type { DegradedCode, Envelope } from '../facts/index.ts';
 import { okEnvelope } from '../facts/index.ts';
 import { cleanField } from './cite.ts';
 import { ATLAS_STATUS_SCHEMA, errorEnvelope, withDegraded } from './envelope.ts';
-import type { GuideStatus, IndexerStatusLike, PolicyMode, RuleCounts, RuleStatus, StatusPort, WorktreeStateLike } from './types.ts';
+import type { CodeMapState, GuideStatus, IndexerStatusLike, PolicyMode, RuleCounts, RuleStatus, StatusPort, WorktreeStateLike } from './types.ts';
 
 /**
  * The policy mode until the Policy module lands in Phase 7 (the module does not exist yet). The Host's status port
@@ -95,6 +95,8 @@ export interface StatusSnapshot {
   readonly reasons: readonly HealthReason[];
   /** Present when the resident host answers. It adds no health reason: `health` is about the index. */
   readonly guide?: GuideStatus;
+  /** The back-ends of the Code Map and the routing table, for the worktree asked about. It adds no health reason. */
+  readonly code_map?: CodeMapState;
 }
 
 type Difference = GuideStatus['difference'][number];
@@ -265,6 +267,73 @@ export function worktreeLines(states: readonly WorktreeStateLike[]): string[] {
   return states.map(({ worktree, state, reason }) => `${path.basename(worktree)}: ${state} (${WORKTREE_REASON_WORDS[reason] ?? reason})`);
 }
 
+/** At most this many lines say what the Code Map is, the last of them saying what was left out. */
+const CODE_MAP_LINES = 8;
+
+type BackEndShown = CodeMapState['back_ends'][number];
+
+const SYNC_WORDS: Readonly<Record<BackEndShown['synced'], string>> = {
+  current: 'no change waits to be read',
+  behind: 'can be behind the files',
+  none: 'has not read the files',
+};
+
+/** The states of a back-end that answers no question now. */
+const DOWN_WORDS: Readonly<Record<Exclude<BackEndShown['state'], 'ready' | 'behind'>, string>> = {
+  not_installed: 'not installed',
+  starting: 'starts now',
+  failed: 'failed',
+  off: 'off',
+};
+
+const FAILURE_WORDS: Readonly<Record<NonNullable<BackEndShown['reason']>, string>> = {
+  no_index: 'because it has no index for this worktree',
+  closed: 'because it was closed',
+  internal_error: 'because of an internal error',
+};
+
+const listed = (words: readonly string[]): string =>
+  words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1) ?? ''}`;
+
+function backEndLine({ id, version, state, tiers, synced, reason, as_of }: BackEndShown): string {
+  const name = cleanField(version === null ? id : `${id} ${version}`);
+  const then = as_of === undefined ? '' : ', as it was at the last use of the worktree';
+  if (state !== 'ready' && state !== 'behind') {
+    return `code map: ${name}: ${DOWN_WORDS[state]}${reason === undefined ? '' : `, ${FAILURE_WORDS[reason]}`}${then}`;
+  }
+  const held = tiers.length === 0 ? '' : `${listed(tiers)} ${tiers.length === 1 ? 'tier' : 'tiers'}, `;
+  const read = synced === 'none' || state === 'ready' ? synced : 'behind';
+  return `code map: ${name}: ${held}${SYNC_WORDS[read]}${then}`;
+}
+
+/** One line for each route, over the kinds that share it. The languages are named only where those of a kind differ. */
+function routeLines(routing: CodeMapState['routing']): string[] {
+  const split = new Set(routing.map((row) => row.kind).filter((kind, at, kinds) => kinds.indexOf(kind) !== at));
+  const shared = new Map<string, { readonly row: CodeMapState['routing'][number]; readonly kinds: string[] }>();
+  for (const row of routing) {
+    const key = JSON.stringify([row.back_ends, row.shadow, split.has(row.kind) ? row.languages : null]);
+    const line = shared.get(key) ?? { row, kinds: [] };
+    line.kinds.push(row.kind.replaceAll('_', ' '));
+    shared.set(key, line);
+  }
+  return [...shared.values()].map(({ row, kinds }) => {
+    const languages = routing.some((each) => each !== row && each.kind === row.kind) ? ` (${row.languages.join(', ')})` : '';
+    const what = `${listed(kinds)}${languages}`;
+    if (row.back_ends.length === 0) return `code map: Atlas has no part for ${what}`;
+    const chain = `${row.back_ends.join(', then ')}${row.back_ends.length > 1 ? ',' : ''}`;
+    const beside = row.shadow === undefined ? '' : `, and also asks ${row.shadow}, to compare`;
+    return `code map: Atlas asks ${chain} about ${what}${beside}`;
+  });
+}
+
+/** The Code Map as text: each back-end, then which questions it gets. */
+export function codeMapLines({ back_ends, routing }: CodeMapState): string[] {
+  const lines = [...back_ends.map(backEndLine), ...routeLines(routing)];
+  if (lines.length <= CODE_MAP_LINES) return lines;
+  const left = lines.length - CODE_MAP_LINES + 1;
+  return [...lines.slice(0, CODE_MAP_LINES - 1), `code map: ${String(left)} more lines, which \`gsd-atlas status --json\` gives`];
+}
+
 const UNAVAILABLE_MESSAGE ='The index status is not available from this host right now.';
 
 const unavailable = (message: string): Envelope => errorEnvelope('unavailable', message);
@@ -293,6 +362,7 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
     // A sleeping worktree is no fault; one that could not be woken is.
     add('worktree_failed', states.some((each) => each.reason === 'wake_failed'));
     const guide = await guideOf(ports, repo);
+    const codeMap = await codeMapOf(ports, repo);
 
     snapshot = {
       repo: repo === undefined || repo === '' ? null : cleanField(repo),
@@ -329,6 +399,7 @@ export async function runStatus(ports: StatusPort | undefined, repo: string | un
       health: reasons.length === 0 ? 'ok' : 'degraded',
       reasons,
       ...(guide === undefined ? {} : { guide }),
+      ...(codeMap === undefined ? {} : { code_map: codeMap }),
     };
     hinted = store.rebuiltAfterCorruption !== undefined || recentInternalError(ports);
   } catch {
@@ -365,5 +436,15 @@ function recentInternalError(ports: StatusPort): boolean {
     return ports.recentInternalError?.() === true;
   } catch {
     return false;
+  }
+}
+
+/** The Code Map for the worktree named, or nothing: a port that throws does not make the index status unavailable. */
+async function codeMapOf(ports: StatusPort, repo: string | undefined): Promise<CodeMapState | undefined> {
+  if (repo === undefined || repo === '') return undefined;
+  try {
+    return await ports.codeMap?.(repo);
+  } catch {
+    return undefined;
   }
 }

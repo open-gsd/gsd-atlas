@@ -9,6 +9,7 @@
 import type {
   Answer,
   Clock,
+  ComputedLoad,
   Confidence,
   DegradedCode,
   Diagnostic,
@@ -351,6 +352,13 @@ export interface Reader {
   fileFacts(path: string): Promise<Answer<FileFacts | null>>;
 
   /**
+   * Path and content hash of every file in the index of this overlay, also of a file whose facts are pending (the
+   * watermark names it as stale). The files and the watermark are of one read, so a caller can later tell which of these
+   * files is another one.
+   */
+  files(): Promise<Answer<ReadonlyMap<string, string>>>;
+
+  /**
    * The files of this overlay that import `path`, `options.depth` import steps deep. A relative import
    * specifier, resolved against the importing file's directory with POSIX normalisation, names the files the
    * specifier rule matches (exact path, extension-stripped path, extension-stripped specifier, directory index
@@ -367,6 +375,12 @@ export interface Reader {
    * the overlay (they are usually ignored or dropped as emit outputs).
    */
   emittedAs(path: string): Promise<Answer<readonly string[]>>;
+
+  /**
+   * For each file of this overlay that loads a module from a computed path, those loads, in one read: the line where
+   * each starts, counted from 0 as in a span, and its fixed end where one is known. A reader that would have to read each file for it does not have this method.
+   */
+  computedImports?(): Promise<Answer<ReadonlyMap<string, readonly ComputedLoad[]>>>;
 }
 
 export interface CommitFileInput {
@@ -412,8 +426,9 @@ export interface Writer {
    * Attach an existing content hash to a path without new facts: branch switches and renames re-use facts
    * the store already holds. `committed` when the path now maps to `hash`; `unchanged` when it already did
    * (idempotent); `rejected` with the diagnostic code `hash_unknown` when the store holds no facts for
-   * `hash` (a collected or never-committed hash), in which case nothing is written. Advances the watermark
-   * only on `committed`.
+   * `hash` (a collected or never-committed hash), and with `facts_stale` when the facts it holds are marked
+   * stale, also for a path that maps to them already: the caller extracts the file instead. A rejected link
+   * writes nothing. Advances the watermark only on `committed`.
    */
   link(worktree: WorktreeId, path: string, hash: string): Promise<CommitResult>;
 
@@ -429,8 +444,9 @@ export interface Writer {
   dropOverlay(worktree: WorktreeId): Promise<void>;
 
   /**
-   * Mark every file extracted by `module` at an older `grammarVersion` as stale, so it is re-indexed lazily
-   * while its still-valid facts keep serving with `degraded: ['stale']`. Returns how many files were marked.
+   * Mark every file extracted by `module` at another `grammarVersion` as stale, so it is re-indexed lazily
+   * while its still-valid facts keep serving with `degraded: ['stale']`. A retired file is marked too.
+   * Returns how many files were marked.
    */
   markStale(selector: { readonly module: string; readonly grammarVersion: string }): Promise<number>;
 
@@ -565,6 +581,12 @@ export interface StoreStatus {
 export interface FactStore {
   /** A reader for one worktree overlay. Throws `UnknownWorktree` and `StoreClosed` only, at call time. */
   at(worktree: WorktreeId): Reader;
+
+  /**
+   * Let go of the rows that are held in memory for `worktree` between reads (kept.ts). The next read reads them again,
+   * so no answer changes.
+   */
+  dropKeptRows(worktree: WorktreeId): void;
 
   /**
    * The content hash of the facts the overlay serves for each of `paths`, from one query whose cost follows the

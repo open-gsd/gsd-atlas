@@ -1,5 +1,5 @@
 // The resident host's Guide (plan 04-10): `tell` and `ask` reach one Guide in the Host, with the repository's real
-// profile status, the alpha Query behind `how` and `impact`, and the session ledger under the state directory.
+// profile status, the alpha Query behind `how`, the Code Map behind `impact`, and the session ledger under the state directory.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { allowAll, createRealRunner, createRecordingRunner, eslintWorkerShape } 
 import { catalogFile, openCatalog } from '../fact-store/index.ts';
 import { PROTOCOL_VERSION, okEnvelope, systemClock } from '../facts/index.ts';
 import type { Envelope } from '../facts/index.ts';
-import { INTENTS } from '../guide/index.ts';
+import { INTENTS, openLedger } from '../guide/index.ts';
 import { createSocketHostClient, hostPaths } from '../host-client/index.ts';
 import { serveHostSocket } from '../host-transport/index.ts';
 import type { ProjectFs } from '../project-model/index.ts';
@@ -23,6 +23,10 @@ import { makeWorld, THREE_FILES, writeFiles } from './harness.test.ts';
 import type { World, WorldOptions } from './harness.test.ts';
 import type { HostOrigin } from './index.ts';
 import type { Resolved } from './route.ts';
+import { createCodeMap } from '../code-map/index.ts';
+import type { BackEnd } from '../code-map/index.ts';
+import { renderTouch } from './code-map.ts';
+import type { ImpactQuestion } from './code-map.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -333,7 +337,41 @@ test('ask answers several symbols with ids that stay apart under one nonce', asy
   for (const [, id] of JSON.stringify(result).matchAll(/"citation":"([^"]+)"/g)) assert.equal(ids.includes(id as string), true, id);
 });
 
-test('ask names the tier of the code tools, and the weakest one of several symbols', async (t) => {
+/** A Code Map over a made-up back-end: each symbol has one user, of the tier that the table gives for its name. */
+function impactOver(tiers: Readonly<Record<string, string>>): (question: ImpactQuestion) => Promise<Envelope> {
+  const read = { watermark: { seq: 1, stalePaths: [] }, degraded: [] };
+  const span = { startLine: 0, startColumn: 0, endLine: 0, endColumn: 1 };
+  const identity = (qualifiedName: string) => ({ repo: 'toy', path: 'a.toy', qualifiedName, kind: 'function' });
+  const backEnd: BackEnd = {
+    id: 'alpha',
+    status: () => Promise.resolve({ id: 'alpha', state: 'ready' }),
+    resolve: (_worktree, ref) => {
+      const name = 'symbol' in ref ? ref.symbol : ref.path;
+      const target = { identity: identity(name), name, kind: 'function', path: 'a.toy', confidence: 'EXTRACTED' } as const;
+      return Promise.resolve({ ...read, targets: [target], capped: false });
+    },
+    dependents: (targets) =>
+      Promise.resolve({
+        ...read,
+        capped: false,
+        uses: targets.map((target) => ({
+          identity: identity(`user_of_${target.name}`),
+          name: `user_of_${target.name}`,
+          kind: 'function',
+          path: 'a.toy',
+          span,
+          hop: 1,
+          via: 'call',
+          tier: tiers[target.name] === 'precise' ? 'precise' : 'grammar',
+          confidence: 'EXTRACTED',
+          handle: target.name,
+        })),
+      }),
+  };
+  return async (question) => renderTouch(await createCodeMap({ backEnds: { alpha: backEnd } }).touch(question.refs, { worktree: question.worktree }));
+}
+
+test('ask names the tier of the answer, and the weakest one of several symbols', async (t) => {
   const { world, stateDir } = await guideWorld(t);
   const tiers: Readonly<Record<string, string>> = { resolved: 'precise', compiled: 'precise', matched: 'grammar' };
   const guide = composeGuide({
@@ -344,6 +382,7 @@ test('ask names the tier of the code tools, and the weakest one of several symbo
       const tier = tiers[(args as { name: string }).name];
       return Promise.resolve(okEnvelope('query/1', { results: [{}] }, [], tier === undefined ? {} : { tier }));
     },
+    impact: impactOver(tiers),
     resolveRepo: () => Promise.resolve({ worktree: world.repo.dir, identity: { rootCommit: null } } as unknown as Resolved),
     freshness: () => Promise.resolve('fresh'),
   });
@@ -387,25 +426,61 @@ test('a profile whose reading fails still reaches the judge, as one that may be 
   assert.deepEqual(asked, [{ status: 'unconfirmed', advising_only: true, reason: 'unreadable', committed_unread: true }]);
 });
 
-test('ask impact answers with the Query impact of the named symbol', async (t) => {
+interface Touched {
+  readonly targets: ReadonlyArray<{ readonly name: string; readonly path: string }>;
+  readonly users: {
+    readonly items: ReadonlyArray<{ readonly path: string; readonly places: ReadonlyArray<{ readonly name: string }> }>;
+    readonly back_end: string;
+    readonly tier: string;
+  };
+  readonly gaps: ReadonlyArray<{ readonly code: string }>;
+}
+
+const named = (rows: ReadonlyArray<{ readonly name: string; readonly path: string }>): string[] => rows.map((row) => `${row.path} ${row.name}`);
+/** Each use of each file of a section. */
+const usedIn = (files: Touched['users']['items']): string[] => files.flatMap((file) => file.places.map((place) => `${file.path} ${place.name}`));
+
+test('ask impact gives the targets and the users of the named symbol', async (t) => {
   const { world } = await indexed(t);
 
   const reply = await askIn(world, { intent: 'impact', symbols: ['boot'] });
-  const impact = await world.ask('code_impact', { name: 'boot', repo: world.repo.dir });
-  assert.deepEqual(answerOf(reply).result, impact.data);
-  assert.deepEqual(comparable(reply), comparable(impact));
+  const result = answerOf(reply).result as Touched;
+  assert.deepEqual(named(result.targets), ['a.toy boot']);
+  assert.deepEqual(usedIn(result.users.items), ['a.toy main']);
+  assert.equal(result.users.back_end, 'alpha');
+  assert.equal(result.users.tier, 'grammar');
+  assert.equal(reply.tier, 'grammar');
+  assert.equal((reply.citations?.length ?? 0) > 0, true);
+  assert.equal(typeof reply.untrusted_text?.nonce, 'string');
+  assert.match(reply.answer_id ?? '', /^a_/);
 });
 
-test('ask with no symbol says to name one', async (t) => {
+test('ask how with no symbol says to name one', async (t) => {
   const { world } = await indexed(t);
 
-  for (const intent of ['how', 'impact']) {
-    const reply = await askIn(world, { intent, paths: ['a.toy'] });
-    assert.equal(answerOf(reply).result, null);
-    assert.deepEqual(reply.degraded, ['no_rules']);
-    assert.equal(reply.tier, 'none');
-    assert.equal(reply.hints?.length, 1);
-  }
+  const reply = await askIn(world, { intent: 'how', paths: ['a.toy'] });
+  assert.equal(answerOf(reply).result, null);
+  assert.deepEqual(reply.degraded, ['no_rules']);
+  assert.equal(reply.tier, 'none');
+  assert.equal(reply.hints?.length, 1);
+});
+
+test('ask impact answers about a path, and says that a question with no target needs one', async (t) => {
+  const { world } = await indexed(t);
+
+  const byPath = answerOf(await askIn(world, { intent: 'impact', paths: ['a.toy'] })).result as Touched;
+  assert.deepEqual(named(byPath.targets), ['a.toy a.toy']);
+  assert.deepEqual(byPath.gaps, []);
+
+  const empty = await askIn(world, { intent: 'impact' });
+  const result = answerOf(empty).result as Touched;
+  assert.deepEqual(result.targets, []);
+  assert.deepEqual(
+    result.gaps.map((gap) => gap.code),
+    ['no_target'],
+  );
+  assert.deepEqual(empty.degraded, ['no_rules']);
+  assert.equal(empty.tier, 'none');
 });
 
 test('ask passes a refusal of the code tools on and refuses what is not a question', async (t) => {
@@ -416,6 +491,11 @@ test('ask passes a refusal of the code tools on and refuses what is not a questi
   assert.equal(unindexed.data, null);
   assert.deepEqual(
     unindexed.diagnostics.map((entry) => entry.code),
+    ['not_indexed'],
+  );
+  const impact = await askIn(world, { intent: 'impact', paths: ['a.toy'] });
+  assert.deepEqual(
+    impact.diagnostics.map((entry) => entry.code),
     ['not_indexed'],
   );
   const invalid = await askIn(world, { intent: 'nothing' });
@@ -437,17 +517,21 @@ test('ask leaves the store and the ledger untouched', async (t) => {
   const files = [store, `${store}-wal`, ledger, `${ledger}-wal`];
   await send(world, 'tell', beforeEdit('event-1', world.repo.dir));
   answerOf(await askIn(world, { intent: 'how', symbols: ['boot'] }));
+  const session = sessionIn(world.repo.dir);
+  // The session was first heard of before an edit, so its start is noted after that reply. This question waits for it.
+  // A question of a session that is noted writes nothing.
+  answerOf(await askIn(world, { intent: 'history', since: 'session', session }));
   const before = bytesOf(files);
   assert.equal(before.some(([file]) => file === store), true, 'the store is where the test looks for it');
   assert.equal(before.some(([file]) => file === ledger), true, 'the ledger is where the test looks for it');
 
-  const session = sessionIn(world.repo.dir);
   for (const args of [
     { intent: 'how', symbols: ['boot'], session },
     { intent: 'impact', symbols: ['boot'], session },
     { intent: 'how', symbols: ['boot', 'helper'], session },
     { intent: 'how', symbols: ['Wid'], session },
     { intent: 'history', question: 'why', session },
+    { intent: 'history', since: 'session', session },
   ]) {
     answerOf(await askIn(world, args));
   }
@@ -1237,6 +1321,12 @@ function countedGuide(t: TestContext, profile: ProfileReading) {
     resolveRepo: () => Promise.resolve(repo),
     freshness: () => Promise.resolve('fresh'),
     readProfile: () => Promise.resolve(profile),
+    // The session is noted already, so that what is counted is only what the command and the Stop ask. The look that
+    // notes a start is made under every profile (plan 06-39) and has its own cases in session-start.test.ts.
+    openLedger: async (given) => ({
+      ...(await openLedger(given)),
+      sessionStart: () => ({ commit: null, changed: 0, files: [], startedAt: 0 }),
+    }),
     rulebook: {
       judgeEvent: () => Promise.resolve(undefined),
       findingsOf: (_repo, file, content) => {

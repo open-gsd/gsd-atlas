@@ -1158,7 +1158,10 @@ async function crowded(t: TestContext) {
 
 const UNFINISHED = [{ rule_id: RULE, reason: 'look_unfinished' }];
 
-/** Lets what still runs after a deadline run on as far as it would. */
+/**
+ * Lets what still runs after a deadline run on as far as it would. Turns are enough here: the next judging throws once
+ * the deadline has passed, and until then the fake tree and the ledger ask no file system and start no process.
+ */
 async function settle(): Promise<void> {
   for (let turn = 0; turn < 100; turn += 1) await new Promise((resolve) => setImmediate(resolve));
 }

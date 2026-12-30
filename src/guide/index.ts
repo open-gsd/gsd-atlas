@@ -33,7 +33,7 @@ export { ADVICE_MAX, VERDICT_MAX_BREAKS, blockVerdict, judgementContext, report,
 export { createGuide } from './guide.ts';
 export type { AskBackend, Guide, GuideDeps, Judged, JudgedBreak } from './guide.ts';
 export { eventKey, openLedger } from './ledger.ts';
-export type { EventKey, Ledger, LedgerOptions, OpenBreak, Snapshot } from './ledger.ts';
+export type { EventKey, Ledger, LedgerOptions, OpenBreak, SessionStart, Snapshot, StartFile, StartNote } from './ledger.ts';
 export { CONTEXT_MAX_CHARS, renderSessionContext } from './context.ts';
 export type { SessionContext, SessionRules } from './context.ts';
 export { CONFIG_NOT_COMMITTED, DEFAULT_BUDGET_TOKENS, NOTHING_ENFORCED } from './ask.ts';

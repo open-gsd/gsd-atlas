@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { ANSWER_ID_PATTERN, systemClock } from '../facts/index.ts';
+import type { TestContext } from 'node:test';
+import { ANSWER_ID_PATTERN, okEnvelope, systemClock } from '../facts/index.ts';
 import { LATENCY_BUCKETS_MS } from '../metrics/index.ts';
 import type { FactStore } from '../fact-store/index.ts';
 import { buildOk, captureStore, find, makeTenantWorld, recordingMetrics, request } from './harness.test.ts';
@@ -220,5 +221,65 @@ describe('Tenant: answer ids and the flight recorder', () => {
     assert.equal(bad.schema, refused.schema);
     assert.deepEqual(bad.diag, refused.diagnostics.map((entry) => entry.code));
     assert.equal(bad.seq, undefined, 'a refused request has no watermark');
+  });
+});
+
+describe('Tenant: content that is not written (plan 06-34)', () => {
+  // Shorter than the recorder's cut of a long string, so only its own rule can keep it out.
+  const SECRET = 'fn sk_SECRET_4815 {\n}\n';
+  const pending = [
+    { path: 'new.toy', content: SECRET },
+    { path: 'a.toy', content: null },
+    { path: 'notes.md', content: `é ${SECRET}` },
+  ];
+  const kept = [
+    { path: 'new.toy', bytes: Buffer.byteLength(SECRET) },
+    { path: 'a.toy', bytes: null },
+    { path: 'notes.md', bytes: Buffer.byteLength(SECRET) + 3 },
+  ];
+  const impact = (repo: string) => request('code_impact', { repo, pending });
+
+  async function built(t: TestContext) {
+    const world = await makeTenantWorld(t);
+    const tenant = await world.open();
+    await buildOk(tenant, world.repo);
+    assert.equal(typeof tenant.withPending, 'function', 'the tenant lends a reader for pending content');
+    const answers = () => readFlight(world.storeDir).filter((event) => event.kind === 'answer');
+    const raw = () => fs.readFileSync(path.join(world.storeDir, 'flight', 'flight.jsonl'), 'utf8');
+    return { world, tenant, dir: world.repo.dir, answers, raw };
+  }
+
+  it('pending content is not recorded', async (t) => {
+    const { tenant, dir, answers, raw } = await built(t);
+
+    const reply = await tenant.withPending(impact(dir), dir, (work) => work(), pending, async (view) => okEnvelope('gsd-atlas.probe/1', { read: view.read }, []));
+    const broken = tenant.withPending(impact(dir), dir, (work) => work(), pending, () => Promise.reject(new Error(`failed on ${SECRET}`)));
+    await assert.rejects(broken, /failed on/);
+
+    assert.deepEqual(reply.data, { read: ['a.toy', 'new.toy'] });
+    assert.deepEqual(
+      answers().map((event) => [event.tool, event.outcome, (event.args as Record<string, unknown>)['pending']]),
+      [
+        ['code_impact', 'ok', kept],
+        ['code_impact', 'internal_error', kept],
+      ],
+    );
+    assert.equal(answers()[0]?.id, reply.answer_id);
+    assert.equal(raw().includes('sk_SECRET'), false);
+  });
+
+  it('a refused list of pending files is recorded without its content, and nothing is read for it', async (t) => {
+    const { tenant, dir, answers, raw } = await built(t);
+    const bad = [{ path: '../x.toy', content: SECRET }];
+
+    const reply = await tenant.withPending(request('code_impact', { repo: dir }), dir, (work) => work(), bad, () => assert.fail('nothing is asked'));
+
+    assert.equal(reply.ok, false);
+    assert.deepEqual(
+      reply.diagnostics.map((entry) => [entry.code, entry.message]),
+      [['bad_request', 'not a correct question: see pending.0.path (a relative path of a file in this worktree)']],
+    );
+    assert.deepEqual((answers()[0]?.args as Record<string, unknown>)['pending'], [{ path: '../x.toy', bytes: Buffer.byteLength(SECRET) }]);
+    assert.equal(raw().includes('sk_SECRET'), false);
   });
 });

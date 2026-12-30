@@ -56,3 +56,21 @@ Sources: PRD sections 4.4, 4.5, 6 and 11; codegraph `src/index.ts`; [5](5-langua
 Sources: [65-working-set-of-worktrees](65-working-set-of-worktrees.md), "What this changes in other records", and its amendments of 2026-12-29. Like the rest of this record this is a proposal. The text above is unchanged.
 
 Decision 8 says that there is one watcher per worktree. As built there is one for each awake worktree. The Code Map still says what is fresh: Source Tree's snapshot is the truth, each back-end reports what it has synced, and the watermark compares the two. The Working Set only decides for which worktrees that is kept up all the time. A sleeping worktree is brought up to date when a request wakes it, and an answer given before that is done says so.
+
+## Amendment 2026-12-30: the Code Map over the alpha back-end (Proposed)
+
+Sources: decisions D-14, D-15 and D-16 of the Open GSD team, and the Code Map as built. Like the rest of this record this is a proposal. The text above is unchanged.
+
+The Code Map answers over one back-end, the alpha. The codegraph back-end of decision 4 is not built, and it is work of a later block. Until then there are no routes, cycles or dead code, and `ask` by kind of question has no tool or command.
+
+**Order of an answer.** `touch`, which `atlas_impact` asks, gives: `incomplete`, `pending`, the targets, the files that use a target directly, the affected tests, the more distant files, the subsystems, the SDK uses and the gaps. A list of users is a list of files. Each list says which back-end and tier answered it. The token budget cuts from the end.
+
+**The line at the top.** The index does not follow each way in which code takes a name. So the Code Map compares its lists with a whole-word text search over the indexed files. When a list can miss files, `incomplete` comes first: why, and which files to examine. `check_total` counts them, and `computed_total` counts the files, beside those, that load a module from a calculated path whose end is not known. Where the end of such a path is certain, the load counts only when that name could load a file of the targets. The line is about searched text. It does not see a file that the index does not hold, such as a shell script or a JSON file, or a use by a new name that a re-export gave. Thus no answer is called complete.
+
+**Content that is not written.** Decision 2 holds: `atlas_impact` takes `pending`, reads it through a reader that lives for one question, stores none of it and moves no watermark.
+
+**Freshness.** `status` and `atlas_status` give `code_map`: the back-ends, the routing table, and for each back-end what it has `synced`, with its watermark. An answer of a back-end that has not read all changes has the gap `stale`. A question is answered from one state of the store. The Indexer commits file by file, so during a new index that state can hold new facts of some files and old facts of others. The alpha back-end keeps the rows of one state of a worktree between reads, until a write to the store or until the worktree sleeps.
+
+**History.** The git reads lie in Source Tree: the history of a file or a line range, and one walk over past commits, each through a form that the Command Runner allows. What a list means lies in the Code Map. A file history follows a move and not a copy, and lists no merge commit. As D-16 says, an answer gives the 10 newest commits, the total when it is known and a way to ask for more, and no author. `atlas_history` also answers what changed since a commit or since a session began (`since`), and when a rule or the environment profile changed (`rule`). For `since`, the session ledger keeps the commit and the paths and hashes of changed files of each session, on the developer's machine. The ledger keeps this record for 30 days from the start of the session, and a later question about a removed record answers that no start is recorded.
+
+**Files that change together** are not in `touch` and are no history answer. Decisions 1 and 10 name them; they stay for a later milestone (COCH-01).

@@ -60,6 +60,10 @@ import type { ActiveException, ActiveRule, ApiFacts, FactsPort, FileChange, Prof
 import { originalOf } from '../sdk/index.ts';
 import { CHECK_SCHEMA, CheckRefused, runCheck } from './check.ts';
 import type { CheckRequestDeps } from './check.ts';
+import { CURSOR_REFUSED } from '../code-map/index.ts';
+import type { NotedStart } from '../code-map/index.ts';
+import { noHistoryTarget, noSinceAnswer, noTargetAnswer, refsOf } from './code-map.ts';
+import type { ImpactQuestion, WhenQuestion } from './code-map.ts';
 import { createDiffCheck } from './diff-check.ts';
 import type { LooksUnderWay, DiffCheck, LeftFile } from './diff-check.ts';
 import { createKeptHashes } from '../source-tree/index.ts';
@@ -73,6 +77,7 @@ import { ruleStatus } from './rule-status.ts';
 import { factsFrom, landingOf, landsOn } from './rulebook.ts';
 import type { HostRulebook } from './rulebook.ts';
 import type { RuleSets } from './rules.ts';
+import { createSessionStarts } from './session-start.ts';
 import type { HookPortState, HookRefusals, RequestContext } from './types.ts';
 import { countDecided } from './verdict-metrics.ts';
 import type { VerdictMetrics } from './verdict-metrics.ts';
@@ -94,6 +99,18 @@ const CONTEXT_EVENTS: ReadonlySet<EventKind> = new Set(['session_start', 'before
  * once, and again with the stored verdict.
  */
 const DECIDED_EVERY_TIME: ReadonlySet<EventKind> = new Set(['session_start', 'before_compaction', 'after_action', 'stop']);
+
+/**
+ * The events that may come after the session wrote. A session first seen at one of them has no list of the files that
+ * were changed before it began.
+ */
+const AFTER_A_CHANGE: ReadonlySet<EventKind> = new Set(['after_action', 'stop', 'before_compaction', 'session_end']);
+
+/** Settles at the next turn: after the reply, where nothing says when the reply arrived. */
+const nextTurn = (): Promise<void> =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 
 /** The one-time notice that the rules are in force (D-37), as the ledger keeps it for a repository. */
 const RULES_NOTICE = 'rules_in_force';
@@ -123,6 +140,13 @@ export interface ComposeGuideOptions {
   readonly cwd: string;
   /** The code tools as this caller may use them: the path a `code_*` request takes. */
   query(request: Request, context: RequestContext): Promise<Envelope>;
+  /**
+   * The Code Map's answer about one repository, behind the gates that a `code_impact` request passes. Absent: `impact`
+   * is not built.
+   */
+  readonly impact?: ((question: ImpactQuestion, context: RequestContext) => Promise<Envelope>) | undefined;
+  /** The commits of files and symbols of one repository, behind the gates of a code request. Absent: `history` is not built. */
+  readonly whenChanged?: ((question: WhenQuestion, context: RequestContext) => Promise<Envelope>) | undefined;
   /** The repository around `directory`, or null when there is none. */
   resolveRepo(directory: string): Promise<Resolved | null>;
   /** Brings `paths` (worktree-relative) up to date as far as it can. It never creates a store. */
@@ -314,7 +338,8 @@ export function fromRoot(repo: Resolved, directory: string, paths: readonly stri
 }
 
 // ---------------------------------------------------------------------------------------------
-// The back-ends of `ask how` and `ask impact`: the alpha's code tools, asked as a `code_*` request would ask them.
+// The back-ends of `ask how`, the alpha's code tool asked as a `code_*` request would ask it, and of `ask impact`, the
+// Code Map.
 
 /** The most symbols one question is answered about. */
 const MAX_SYMBOLS = 5;
@@ -322,22 +347,21 @@ const NAME_A_SYMBOL = 'To get facts, give a symbol in `symbols`.';
 const MORE_SYMBOLS = `Atlas gave answers for the first ${String(MAX_SYMBOLS)} symbols only. Ask again about the other symbols.`;
 const PAGE_ONE = 'Atlas does not show all results. To get the other results of a symbol, ask about that symbol only, with its `more` value as `cursor`.';
 
-type CodeTool = 'code_context' | 'code_impact';
 type Query = (request: Request) => Promise<Envelope>;
 
 const resultCount = (reply: Envelope): number => (reply.data as { results?: readonly unknown[] } | null)?.results?.length ?? 0;
 
 /** One symbol's answer. A name no definition has exactly gets the names near it, when there are any. */
-async function aboutSymbol(tool: CodeTool, name: string, asked: AskRequest, budget: number, query: Query): Promise<Envelope> {
+async function aboutSymbol(name: string, asked: AskRequest, budget: number, query: Query): Promise<Envelope> {
   const common = { name, repo: asked.worktree, budget_tokens: budget };
   const found = await query(
-    buildRequest(tool, {
+    buildRequest('code_context', {
       ...common,
       ...(asked.paths?.length === 1 ? { path: asked.paths[0] } : {}),
       ...(asked.cursor === undefined ? {} : { more: asked.cursor }),
     }),
   );
-  if (tool !== 'code_context' || !found.ok || found.truncated === true || resultCount(found) > 0) return found;
+  if (!found.ok || found.truncated === true || resultCount(found) > 0) return found;
   // A `code_find` cursor would not continue a context question, so none is given.
   const { more: _more, ...near } = await query(buildRequest('code_find', common));
   return near.ok && resultCount(near) > 0 ? near : found;
@@ -394,7 +418,7 @@ function together(replies: readonly Envelope[]): Envelope {
   return degraded.length === 0 ? envelope : { ...envelope, degraded };
 }
 
-function codeBackend(tool: CodeTool, query: Query): AskBackend {
+function howBackend(query: Query): AskBackend {
   return async (asked) => {
     const symbols = [...new Set(asked.symbols ?? [])];
     if (symbols.length === 0) {
@@ -405,12 +429,61 @@ function codeBackend(tool: CodeTool, query: Query): AskBackend {
     const budget = Math.max(1, Math.floor((asked.budget_tokens ?? DEFAULT_BUDGET_TOKENS) / named.length));
     const replies: Envelope[] = [];
     for (const name of named) {
-      const reply = await aboutSymbol(tool, name, asked, budget, query);
+      const reply = await aboutSymbol(name, asked, budget, query);
       if (!reply.ok) return reply;
       replies.push(reply);
     }
     const whole = replies.length === 1 ? (replies[0] as Envelope) : together(replies);
     return symbols.length === named.length ? whole : { ...whole, hints: [...(whole.hints ?? []), MORE_SYMBOLS] };
+  };
+}
+
+/**
+ * `ask history` is when each file or symbol that the question names last changed (HIST-01); with `since`, what changed
+ * since a commit or since a session began (HIST-02). `noted` reads where a session of this worktree began.
+ */
+function historyBackend(
+  whenChanged: (question: WhenQuestion) => Promise<Envelope>,
+  noted: (sessionId: string) => Promise<NotedStart | undefined>,
+  repo: Resolved,
+  directory: string,
+): AskBackend {
+  return async (asked) => {
+    const symbols = [...new Set(asked.symbols ?? [])];
+    const named = symbols.slice(0, MAX_SYMBOLS);
+    const rooted = (file: string): string => fromRoot(repo, directory, [file])[0] as string;
+    const refs = refsOf(named, asked.paths ?? [], rooted);
+    const { since: text, rule } = asked;
+    // The Guide refuses a rule together with anything else to ask about.
+    if (rule !== undefined) return whenChanged({ worktree: repo.worktree, refs: [], rule, cursor: asked.cursor, budgetTokens: asked.budget_tokens });
+    if (text !== undefined) {
+      if (asked.cursor !== undefined) return errorEnvelope('bad_cursor', CURSOR_REFUSED);
+      if (symbols.length > 0) return noSinceAnswer('since_no_symbols');
+      // `session` is the asking session's; `session:<id>` names one. Any other text is a revision.
+      const sessionId = text === 'session' ? asked.session?.session_id : text.startsWith('session:') ? text.slice('session:'.length) : undefined;
+      if (text === 'session' && sessionId === undefined) return noSinceAnswer('since_no_session');
+      const since = sessionId === undefined ? { commit: text } : { start: await noted(sessionId) };
+      return whenChanged({ worktree: repo.worktree, refs, budgetTokens: asked.budget_tokens, since });
+    }
+    if (refs.length === 0) return noHistoryTarget();
+    const reply = await whenChanged({ worktree: repo.worktree, refs, cursor: asked.cursor, budgetTokens: asked.budget_tokens });
+    return !reply.ok || symbols.length === named.length ? reply : { ...reply, hints: [...(reply.hints ?? []), MORE_SYMBOLS] };
+  };
+}
+
+/** `ask impact` is one question of the Code Map about every symbol and path it names (D-13). */
+function impactBackend(touch: (question: ImpactQuestion) => Promise<Envelope>, repo: Resolved, directory: string): AskBackend {
+  return async (asked) => {
+    const symbols = [...new Set(asked.symbols ?? [])];
+    const named = symbols.slice(0, MAX_SYMBOLS);
+    const rooted = (file: string): string => fromRoot(repo, directory, [file])[0] as string;
+    const refs = refsOf(named, asked.paths ?? [], rooted);
+    const worktree = repo.worktree;
+    if (refs.length === 0) return noTargetAnswer(worktree);
+    // Made a path from the worktree's root as `paths` are, so that one file has one name in the whole question.
+    const pending = asked.pending?.map(({ path: file, content }) => ({ path: rooted(file), content }));
+    const reply = await touch({ worktree, refs, budgetTokens: asked.budget_tokens, pending });
+    return !reply.ok || symbols.length === named.length ? reply : { ...reply, hints: [...(reply.hints ?? []), MORE_SYMBOLS] };
   };
 }
 
@@ -818,6 +891,8 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
   const looksUnderWay: LooksUnderWay = new Map();
   /** The file hashes of the last looks, for the looks to come. */
   const keptHashes = createKeptHashes();
+  /** Where each session began. */
+  const starts = createSessionStarts({ clock, hashes: keptHashes, waitMs: options.diffBeforeWaitMs });
 
   /** The diff check of one request: uses are counted under the profile read for it. */
   function diffCheckFor(reading: ProfileReading, ledgerOf: () => Promise<Ledger | undefined>): DiffCheck<Resolved> | undefined {
@@ -1063,6 +1138,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
     markHeldAtStop: () => undefined,
     clearHeldAtStop: () => undefined,
     noteFiles: () => undefined,
+    noteSessionStart: () => undefined,
   });
 
   /** The working tree's profile is not confirmed and the committed one could not be read. */
@@ -1097,6 +1173,16 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
         changesState = fromHook;
       }
       const own = changesState ? ledger : unchanged(ledger);
+      // Where the session began (HIST-02). The session's start and an event before a command hold their reply until that is
+      // noted; an edit hook only waits for a note that another event began.
+      if (changesState) {
+        const { kind, action, session } = parsed.data;
+        const id = session.session_id;
+        const answered = (): Promise<unknown> => context?.delivered ?? nextTurn();
+        if (kind === 'before_action' && (action === 'edit' || action === 'write')) await starts.beforeEdit(ledger, repo, id, answered());
+        else if (kind === 'session_start' || (kind === 'before_action' && action !== 'search')) await starts.beforeWrite(ledger, repo, id);
+        else starts.note(ledger, repo, id, answered(), AFTER_A_CHANGE.has(kind));
+      }
       const kept: Ledger = DECIDED_EVERY_TIME.has(parsed.data.kind) ? { ...own, get: () => undefined } : own;
       const reading = await readingOf(readProfile, repo);
       if (reading !== undefined) options.onReading?.(reading, repo);
@@ -1170,15 +1256,27 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       const repo = await resolve(directory);
       if (repo === null) return unknownWorktree();
       const query: Query = (asked) => options.query(asked, context);
+      const touch = options.impact;
+      const { whenChanged } = options;
+      /** Where the named session began here, once a note of it that is under way is done. */
+      const noted = async (sessionId: string) => {
+        await starts.ready(repo, sessionId);
+        return ledger.sessionStart(repo.worktree, sessionId);
+      };
       const backends: Partial<Record<BuiltIntent, AskBackend>> = {
-        how: codeBackend('code_context', query),
-        impact: codeBackend('code_impact', query),
+        how: howBackend(query),
+        ...(touch === undefined ? {} : { impact: impactBackend((question) => touch(question, context), repo, directory) }),
+        ...(whenChanged === undefined ? {} : { history: historyBackend((question) => whenChanged(question, context), noted, repo, directory) }),
         ...(options.asking === undefined ? {} : { check: checkBackend(options.asking, repo, directory) }),
       };
       const reading = await readingOf(readProfile, repo);
       const today = new Date(clock.now()).toISOString().slice(0, 10);
       const rulesFor = options.asking === undefined ? undefined : rulesOf(options.asking, repo, reading, directory, today);
-      return guideFor(ledger, repo, reading, { backends, rulesFor }).ask({ ...parsed.data, worktree: repo.worktree });
+      const reply = await guideFor(ledger, repo, reading, { backends, rulesFor }).ask({ ...parsed.data, worktree: repo.worktree });
+      // Noted after the answer, so a first question about the session says that nothing was noted before it.
+      const asking = parsed.data.session;
+      if (asking !== undefined) starts.note(ledger, repo, asking.session_id, context.delivered ?? nextTurn());
+      return reply;
     },
 
     async statusParts(repo) {
@@ -1203,6 +1301,7 @@ export function composeGuide(options: ComposeGuideOptions): HostGuide {
       closed = true;
       // A look that goes on beside a command still writes its record, and each ends by its deadline.
       await Promise.all([...looksUnderWay.values()].map((look) => look.rest.catch(() => undefined)));
+      await starts.settled();
       const ledger = await opening?.catch(() => undefined);
       opening = undefined;
       ledger?.close();

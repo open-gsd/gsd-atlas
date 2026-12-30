@@ -20,7 +20,7 @@ export type {
   UserPermissions,
 } from './spec.ts';
 export { COMMAND_CODES, DEFAULT_MAX_STDERR_BYTES, DEFAULT_MAX_STDOUT_BYTES } from './spec.ts';
-export { allowAll, decide } from './decide.ts';
+export { LOG_FORMATS, allowAll, decide } from './decide.ts';
 export {
   COMPILER_WORKER_ID,
   compilerWorkerShape,
@@ -37,7 +37,7 @@ export { createAsyncQueue } from './async-queue.ts';
 export type { AsyncQueue } from './async-queue.ts';
 export { canonicalCommand, commandHash } from './hash.ts';
 export type { HashableCommand } from './hash.ts';
-export { createRealRunner, launchDetached } from './real.ts';
+export { bufferedStdoutBytes, createRealRunner, launchDetached } from './real.ts';
 export type { DetachedChild, DetachedSpawn, LaunchOptions, LaunchResult, RealRunnerOptions } from './real.ts';
 export { createRecordingRunner } from './fake.ts';
 export type { RecordedSpec, RecordedStdin, RecordingRunner, RecordingRunnerOptions, ScriptedResult } from './fake.ts';

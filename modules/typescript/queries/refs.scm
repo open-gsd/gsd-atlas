@@ -1,18 +1,65 @@
 ; Reference sites for the typescript module (plan 02-13, D-06). Capture vocabulary: src/grammar-engine/extract.ts.
 ; The extractor keeps a site only when its name is a top-level definition, an import binding or an export name of the
-; same file (or the property of a member call), and never a declaration's own name, so these patterns may be broad.
-; Every identifier position is covered by exactly one pattern, so a site has one kind.
+; same file (or the property of a member call, or a name read from a variable that holds a module), and never a
+; declaration's own name, so these patterns may be broad.
+; Every identifier position is covered by exactly one `reference.*` pattern, so a site has one kind. A `member.name`
+; pattern may cover the property of a member call as well: the two give one site.
 
-; --- calls, constructions and member calls ---
+; --- calls and constructions ---
 (call_expression
   function: (identifier) @reference.call)
 
 (new_expression
   constructor: (identifier) @reference.new)
 
+; --- member calls: the property, whatever it is called on ---
 (call_expression
   function: (member_expression
     property: (property_identifier) @reference.member))
+
+; --- members read from a variable: a site only when the variable holds a module ---
+(member_expression
+  object: (identifier) @member.object
+  property: (property_identifier) @member.name)
+
+; --- destructuring: a key taken out of a variable, with the name it gets (`member.local`); a key that is taken apart
+; further gets none ---
+(variable_declarator
+  name: (object_pattern
+    (shorthand_property_identifier_pattern) @member.name @member.local)
+  value: (identifier) @member.object)
+
+(variable_declarator
+  name: (object_pattern
+    (object_assignment_pattern
+      left: (shorthand_property_identifier_pattern) @member.name @member.local))
+  value: (identifier) @member.object)
+
+(variable_declarator
+  name: (object_pattern
+    (pair_pattern
+      key: (property_identifier) @member.name
+      value: (identifier) @member.local))
+  value: (identifier) @member.object)
+
+(variable_declarator
+  name: (object_pattern
+    (pair_pattern
+      key: (property_identifier) @member.name
+      value: (assignment_pattern
+        left: (identifier) @member.local)))
+  value: (identifier) @member.object)
+
+(variable_declarator
+  name: (object_pattern
+    (pair_pattern
+      key: (property_identifier) @member.name
+      value: [
+        (object_pattern)
+        (array_pattern)
+        (assignment_pattern left: [(object_pattern) (array_pattern)])
+      ]))
+  value: (identifier) @member.object)
 
 ; --- heritage: class extends and implements, interface extends ---
 (extends_clause
