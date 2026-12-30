@@ -16,4 +16,4 @@ x-atlas-verdict:
     - "Is it better to remove the `sdk` entry of MODULES? There is no src/sdk/ folder at this time."
 ---
 
-The module boundaries are applicable to the new modules at this time. The proposal is to extend the boundaries. This is a proposal for the Open GSD team to examine.
+The module boundaries are applicable to the new modules at this time. The proposal, for the Open GSD team to examine, is to extend the boundaries.

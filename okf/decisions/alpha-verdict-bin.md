@@ -17,4 +17,4 @@ x-atlas-verdict:
     - "Configuration warnings previously went to the log of the MCP client. At this time they do not, because Atlas discards the standard error of the host (04-07-SUMMARY.md)."
 ---
 
-The composition root got the host entry point and the hook commands. The proposal is to extend it. This is a proposal for the Open GSD team to examine.
+The composition root got the host entry point and the hook commands. The proposal, for the Open GSD team to examine, is to extend it.

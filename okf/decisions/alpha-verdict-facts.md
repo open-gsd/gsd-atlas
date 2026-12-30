@@ -15,4 +15,4 @@ x-atlas-verdict:
     - "docs/reference/mcp.md has a list of all degraded codes. Thus, a new code must have a row there (04-02-SUMMARY.md). Is that list the correct location for Guide codes?"
 ---
 
-The types that the modules use together got the data that the Guide gives. The proposal is to extend these types. This is a proposal for the Open GSD team to examine.
+The types that the modules use together got the data that the Guide gives. The proposal, for the Open GSD team to examine, is to extend these types.

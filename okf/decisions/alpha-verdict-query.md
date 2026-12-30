@@ -18,4 +18,4 @@ x-atlas-verdict:
     - "When the computer has much work, the CLI and MCP answers can be different in the `reconciling` marker (04-01-SUMMARY.md)."
 ---
 
-The query module gave answers for the Guide, and its structure did not change. The proposal is to keep the module. This is a proposal for the Open GSD team to examine.
+The query module gave answers for the Guide, and its structure did not change. The proposal, for the Open GSD team to examine, is to keep the module.

@@ -17,4 +17,4 @@ x-atlas-verdict:
     - "One test of the retired evaluation previously compared the skill in the package with its registered hash, but does not at this time (04-06-SUMMARY.md)."
 ---
 
-The two skills stay as surfaces of Atlas. Phase 4 wrote them again to give only the procedure. The proposal is to keep them as they are at this time. This is a proposal for the Open GSD team to examine.
+The two skills stay as surfaces of Atlas. Phase 4 wrote them again to give only the procedure. The proposal, for the Open GSD team to examine, is to keep them as they are.

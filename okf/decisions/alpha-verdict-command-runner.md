@@ -16,4 +16,4 @@ x-atlas-verdict:
     - "A general start for processes that operate for a long time is work for Phase 6 (04-19-SUMMARY.md)."
 ---
 
-The one part of the code that starts a process got one launcher for only one command. The approval model of this part did not change. The proposal is to extend this part. This is a proposal for the Open GSD team to examine.
+The one part of the code that starts a process got one launcher for only one command. The approval model of this part did not change. The proposal, for the Open GSD team to examine, is to extend this part.

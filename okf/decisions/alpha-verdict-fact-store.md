@@ -15,4 +15,4 @@ x-atlas-verdict:
     - "A host that opened a store as follower gets the lease only when it tries again. Thus, a build can give `lease_held` after the process that had the lease stopped (04-17-SUMMARY.md)."
 ---
 
-The store did its work for the new host with almost no change. The proposal is to keep the store. This is a proposal for the Open GSD team to examine.
+The store did its work for the new host with almost no change. The proposal, for the Open GSD team to examine, is to keep the store.
