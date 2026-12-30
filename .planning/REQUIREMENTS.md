@@ -103,7 +103,7 @@ The private Apple validation app named in PRD section 5 is "a private, closed-so
 - [ ] **MAP-06**: Routing is configuration: a table maps each question kind and language to an ordered list of back-ends with an optional shadow back-end whose disagreements are counted in Metrics, and changing it needs no caller change. [ADR 34 d5]
 - [ ] **MAP-07**: Every result carries Atlas's symbol identity and back-end ids never leave the Code Map; identity contract tests (rename, move, overload, same name in two files) pass across a re-index, a file move and every codegraph version change. [ADR 34 d9; ADR 6 amendment; Pitfall 6]
 - [ ] **MAP-08**: Answers stay current on every branch and worktree: Source Tree's snapshot is the truth, each back-end reports what it has synced, the watermark compares the two, and there is one watcher per worktree. [PRD 4.4; ADR 34 d8; ADR 11 amendment]
-- [ ] **MAP-09**: A caller can pass pending content for unwritten paths and get answers on a throw-away overlay that is never stored and never moves the watermark. [ADR 34 d2]
+- [x] **MAP-09**: A caller can pass pending content for unwritten paths and get answers on a throw-away overlay that is never stored and never moves the watermark. [ADR 34 d2]
 - [ ] **MAP-10**: The TypeScript compiler refiner rebinds name-matched edges at the same span over any back-end's results. [ADR 34 d6; ADR 5 amendment]
 - [ ] **MAP-11**: Swift and Objective-C questions are answered by codegraph's parser tier wherever no Mac build is available, and the answer says so. [PRD 4.4, 6.3]
 - [ ] **MAP-12**: On a Mac with Xcode, the precise Swift tier (sourcekit-lsp and IndexStoreDB, started through the Command Runner) answers references and call hierarchy labelled with its tier and build watermark, and falls back to the parser tier, saying so, when its index is stale or missing. [PRD 4.4, answer 4; ADR 34 d6, d7; Pitfall 10]
@@ -369,7 +369,7 @@ Which phases cover which requirements. Each v0.2 requirement maps to exactly one
 | MAP-06 | Phase 6 | Pending |
 | MAP-07 | Phase 6 | Pending |
 | MAP-08 | Phase 6 | Pending |
-| MAP-09 | Phase 6 | Pending |
+| MAP-09 | Phase 6 | Complete |
 | MAP-10 | Phase 6 | Pending |
 | MAP-11 | Phase 9 | Pending |
 | MAP-12 | Phase 10 | Pending |
